@@ -18,7 +18,9 @@
 //! - **Never** to this machine, by any address of it, nor to another
 //!   network it is on, nor to the internet, either way; nor to a group.
 //! - **At most** what the radio can carry, and a half of it for one
-//!   address, so one busy host leaves room for the rest.
+//!   address, so one busy host leaves room for the rest; and an eighth for
+//!   all that may be to nobody, such as pings. An address is only what a
+//!   packet says, so this holds a busy machine and not a hostile one.
 //!
 //! One refused is told so where that helps whoever sent it, in few and
 //! short messages, and never one that isn't on the network it came by. All
@@ -47,6 +49,13 @@ pub fn is_service(port: u16) -> bool {
     port < 1024 || matches!(port, 1900 | 5350 | 5351 | 5353)
 }
 
+/// Whether a device has `port` opened to the home by registering it: not
+/// the system's own, nor those Thread's devices manage each other by, with
+/// CoAP and no proof of who asks but that they are on the network.
+pub fn opens(port: u16) -> bool {
+    port >= 1024 && !matches!(port, 5683 | 5684 | 61631)
+}
+
 /// The most of a packet looked at, longer than any passed on.
 pub const LOOKED_AT: usize = PACKET_MAX + 1;
 
@@ -55,6 +64,10 @@ pub const LOOKED_AT: usize = PACKET_MAX + 1;
 /// many pass at once, as when a controller speaks to every device it has.
 pub const INWARD: u32 = 12_800;
 pub const INWARD_EACH: u32 = INWARD / 2;
+
+/// What may be to nobody of that: pings, errors, and what is sent to an
+/// address no device registered, all of which any host can make up.
+pub const STRAYS: u32 = INWARD / 8;
 
 /// The same from it, which its radio keeps under by itself.
 pub const OUTWARD: u32 = 64_000;
@@ -83,7 +96,8 @@ pub const EXCHANGES_EACH: usize = 32;
 pub const ANSWERED: Duration = Duration::from_secs(120);
 
 /// The most ranges of the home's network that are passed between: it has one
-/// or two, and each takes room in what the Thread network is told.
+/// or two, and each takes room in what the Thread network is told. Those in
+/// use stay while the machine has them, whatever others anybody announces.
 pub const RANGES: usize = 3;
 
 /// Where the machine is, as it was last looked at.
@@ -110,7 +124,7 @@ impl Around {
             match address {
                 IpAddr::V6(address) => {
                     let near = Prefix::of(*address);
-                    let new = near != range && !v6.contains(&near) && v6.len() < RANGES;
+                    let new = near != range && !v6.contains(&near);
                     if *length == Prefix::LENGTH && near.is_for_hosts() && new {
                         v6.push(near);
                     }
@@ -125,6 +139,22 @@ impl Around {
             v4,
             own: addresses.iter().map(|(address, ..)| *address).collect(),
         }
+    }
+
+    /// Leaves out all but [`RANGES`] of the home's ranges: those `used`
+    /// stay, then come those the machine has had longest, which the system
+    /// lists last. Whether there were more.
+    fn keep(&mut self, used: &[Prefix]) -> bool {
+        let before = used.iter().filter(|range| self.v6.contains(range));
+        let mut kept: Vec<Prefix> = before.copied().collect();
+        for range in self.v6.iter().rev() {
+            if kept.len() < RANGES && !kept.contains(range) {
+                kept.push(*range);
+            }
+        }
+        let more = self.v6.len() > kept.len();
+        self.v6 = kept;
+        more
     }
 
     /// Whom devices are told an error by: this machine, by an address
@@ -305,16 +335,30 @@ struct Exchange {
     which: Which,
 }
 
+/// How a host's packet is let in: as one to a device there is, or as one
+/// that may be to nobody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Enters {
+    Known,
+    Stray,
+}
+
 /// What passes between the two networks.
 #[derive(Debug)]
 pub struct Gate {
     around: Option<Around>,
-    /// The ports registered as a Matter service's, each at its device.
+    /// The home's ranges last passed between, and whether it has more.
+    used: Vec<Prefix>,
+    is_crowded: bool,
+    /// Where devices registered, and the ports they did as a Matter
+    /// service's, each at its device.
+    registered: HashSet<Ipv6Addr>,
     ports: HashSet<(Ipv6Addr, u16)>,
     exchanges: HashMap<Exchange, Instant>,
     translator: Translator,
     begun: Way,
     inward: Way,
+    strays: Allowance,
     outward: Way,
     /// The errors told the home's network, and devices.
     told: (Allowance, Allowance),
@@ -327,11 +371,15 @@ impl Gate {
     pub fn new(mapped: Mapped) -> Gate {
         Gate {
             around: None,
+            used: Vec::new(),
+            is_crowded: false,
+            registered: HashSet::new(),
             ports: HashSet::new(),
             exchanges: HashMap::new(),
             translator: Translator::new(mapped),
             begun: Way::new(BEGUN, BEGUN_EACH),
             inward: Way::new(INWARD, INWARD_EACH),
+            strays: Allowance::new(STRAYS),
             outward: Way::new(OUTWARD, OUTWARD_EACH),
             told: (Allowance::new(ERRORS), Allowance::new(ERRORS)),
             sending: VecDeque::new(),
@@ -340,7 +388,11 @@ impl Gate {
     }
 
     /// The machine is here now, or nowhere: then nothing passes.
-    pub fn is_at(&mut self, around: Option<Around>, now: Instant) {
+    pub fn is_at(&mut self, mut around: Option<Around>, now: Instant) {
+        if let Some(around) = &mut around {
+            self.is_crowded = around.keep(&self.used);
+            self.used.clone_from(&around.v6);
+        }
         if around == self.around {
             return;
         }
@@ -351,13 +403,21 @@ impl Gate {
         self.expire(now);
     }
 
-    /// The Matter services devices have registered with Jadpo.
+    /// The home's ranges passed between now, and whether it has more.
+    pub fn ranges(&self) -> (&[Prefix], bool) {
+        let ranges = self.around.as_ref().map(|around| &around.v6[..]);
+        (ranges.unwrap_or_default(), self.is_crowded)
+    }
+
+    /// The Matter services devices have registered with Jadpo: none, where
+    /// they do with another border router.
     pub fn devices(&mut self, registered: &[Registered]) {
         let ports = registered.iter().flat_map(|one| {
             let addresses = one.addresses.iter();
             addresses.map(move |address| (*address, one.port))
         });
-        self.ports = ports.collect();
+        self.registered = ports.clone().map(|(address, _)| address).collect();
+        self.ports = ports.filter(|(_, port)| opens(*port)).collect();
     }
 
     pub fn passed(&self) -> Passed {
@@ -436,13 +496,13 @@ impl Gate {
         let Some((_, body)) = packet::body(&passing) else {
             return refuse(&mut self.passed.refused.broken);
         };
-        if !self.may_enter(&header, &body, now) {
+        let Some(enters) = self.may_enter(&header, &body, now) else {
             refuse(&mut self.passed.refused.not_matter);
             if matches!(body, Body::Datagram { .. }) {
                 tell(self, Undelivered::Prohibited);
             }
             return;
-        }
+        };
         if header.hop_limit <= 1 {
             refuse(&mut self.passed.refused.elsewhere);
             if !is_error {
@@ -450,11 +510,14 @@ impl Gate {
             }
             return;
         }
+        if enters == Enters::Stray && !self.strays.uses(cost(&passing), now) {
+            return refuse(&mut self.passed.refused.too_many);
+        }
         self.enters(header.from, passing, now);
     }
 
-    /// Whether what a host sends a device is let in.
-    fn may_enter(&self, header: &Header, body: &Body<'_>, now: Instant) -> bool {
+    /// Whether what a host sends a device is let in, and as what.
+    fn may_enter(&self, header: &Header, body: &Body<'_>, now: Instant) -> Option<Enters> {
         let (device, host) = (header.to, header.from);
         let answers = |which| {
             let exchange = Exchange {
@@ -465,28 +528,41 @@ impl Gate {
             let last = self.exchanges.get(&exchange);
             last.is_some_and(|last| now < *last + ANSWERED)
         };
+        let known = |is_known: bool| match is_known {
+            true => Enters::Known,
+            false => Enters::Stray,
+        };
         match *body {
-            Body::Datagram { from, to, .. } => {
-                from != 0 && (self.is_matters(device, to) || answers(Which::Datagram(to, from)))
+            Body::Datagram { from: 0, .. } => None,
+            Body::Datagram { from, to, .. } if answers(Which::Datagram(to, from)) => {
+                Some(Enters::Known)
             }
+            // Where none registered with Jadpo, there is no telling.
+            Body::Datagram { to, .. } => self
+                .is_matters(device, to)
+                .then(|| known(self.registered.is_empty() || self.registered.contains(&device))),
             Body::Message {
                 kind: packet::ECHO, ..
-            } => true,
+            } => Some(Enters::Stray),
             Body::Message {
                 kind: packet::ECHOED,
                 rest,
-            } => packet::echo(rest).is_some_and(|(number, ..)| answers(Which::Echo(number))),
+            } => packet::echo(rest)
+                .filter(|(number, ..)| answers(Which::Echo(*number)))
+                .map(|_| Enters::Known),
             Body::Message {
                 kind: 1..=4, rest, ..
-            } => packet::quoted(rest).is_some_and(|about| {
-                about.from == device
-                    && about.to == host
-                    && match about.which {
-                        Which::Datagram(from, _) if self.is_matters(device, from) => true,
-                        which => answers(which),
-                    }
-            }),
-            Body::Message { .. } => false,
+            } => {
+                let about = packet::quoted(rest)
+                    .filter(|about| about.from == device && about.to == host)?;
+                let is_matters = matches!(
+                    about.which,
+                    Which::Datagram(from, _) if self.is_matters(device, from)
+                );
+                let answers = answers(about.which);
+                (answers || is_matters).then(|| known(answers))
+            }
+            Body::Message { .. } => None,
         }
     }
 
@@ -624,16 +700,14 @@ impl Gate {
 
     /// Passes a packet to a host with no IPv6, in a session.
     fn leaves_v4(&mut self, outward: &Outward<'_>, body: &Body<'_>, now: Instant) {
-        let may = self.translator.is_in_one(outward) || self.begun.uses(outward.device, 1, now);
-        let session = may.then(|| self.translator.enter(outward, now)).flatten();
-        let Some(InSession {
+        if !self.translator.is_in_one(outward) && !self.begun.uses(outward.device, 1, now) {
+            return refuse(&mut self.passed.refused.too_many);
+        }
+        let InSession {
             number,
             begins,
             ends,
-        }) = session
-        else {
-            return refuse(&mut self.passed.refused.too_many);
-        };
+        } = self.translator.enter(outward, now);
         self.sending.extend(ends.map(Passing::Ends));
         self.sending
             .extend(begins.map(|far| Passing::Begins(number, far)));
@@ -659,19 +733,20 @@ impl Gate {
         }
         if !self.exchanges.contains_key(&exchange) {
             self.exchanges.retain(|_, last| now < *last + ANSWERED);
-            let its = |one: &Exchange| one.device == exchange.device;
-            let count = self.exchanges.keys().filter(|one| its(one)).count();
-            let oldest = |of: &dyn Fn(&Exchange) -> bool| {
-                let all = self.exchanges.iter().filter(|(one, _)| of(one));
-                all.min_by_key(|(_, last)| **last).map(|(one, _)| *one)
+            let count = |device: Ipv6Addr| {
+                let its = self.exchanges.keys().filter(|one| one.device == device);
+                its.count()
             };
-            let goes = if count >= EXCHANGES_EACH {
-                oldest(&its)
+            let of = if count(exchange.device) >= EXCHANGES_EACH {
+                Some(exchange.device)
             } else if self.exchanges.len() >= EXCHANGES {
-                oldest(&|_| true)
+                nat64::busiest(self.exchanges.iter().map(|(one, last)| (one.device, *last)))
             } else {
                 None
             };
+            let its = self.exchanges.iter();
+            let its = its.filter(|(one, _)| Some(one.device) == of);
+            let goes = its.min_by_key(|(_, last)| **last).map(|(one, _)| *one);
             if let Some(goes) = goes {
                 self.exchanges.remove(&goes);
             }
@@ -708,6 +783,13 @@ impl Gate {
     pub fn lost(&mut self) {
         self.passed.inward = self.passed.inward.saturating_sub(1);
         refuse(&mut self.passed.refused.too_many);
+    }
+
+    /// One of the packets that were to go to a host on the home's network
+    /// was for this machine after all, as the system has it.
+    pub fn was_here(&mut self) {
+        self.passed.outward = self.passed.outward.saturating_sub(1);
+        refuse(&mut self.passed.refused.here);
     }
 
     /// Nothing more can be sent in the session `number`, for `why`.

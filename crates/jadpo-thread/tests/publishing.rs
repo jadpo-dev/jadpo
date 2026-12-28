@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 
 use domain::base::iana::Rtype;
 use jadpo_thread::border::mdns::{Data, PORT};
-use jadpo_thread::border::nd::Prefix;
+use jadpo_thread::border::nd::{self, Prefix};
 use jadpo_thread::border::publish::{AT_ONCE, EVERY, TTL};
 use jadpo_thread::border::{BorderRouter, Links, Published, open};
 use rustix::fd::OwnedFd;
-use rustix::net::{AddressFamily, SocketType, socket, sockopt};
+use rustix::net::{AddressFamily, SendFlags, SocketType, ipproto, sendto, socket, sockopt};
 
 use crate::border::{ROLE, in_a_network_of_its_own};
 use crate::publisher::{INSTANCE, Line, Page, answer, name, plug, question, theirs};
@@ -105,6 +105,7 @@ fn router() {
             ["none"] => side.devices(Vec::new()),
             ["lost"] => side.lost(),
             ["another's"] => side.anothers(own.route),
+            ["the", "home's"] => side.anothers(own.range),
             ["keeps"] => others.push(UdpSocket::bind(("::", PORT)).unwrap()),
             ["shares"] => {
                 let shared = shared(AddressFamily::INET6);
@@ -377,13 +378,31 @@ fn finds() {
     );
     ears.iter().for_each(Ear::loses);
 
-    // The range is another border router's, which routes to it.
+    // The range is another border router's, by the word of the Thread
+    // network alone: no router here leads there.
     tells(&mut router, "at 5540 7200");
+    ears[0].finds(|found| found.is_at(5540, 1));
     tells(&mut router, "another's");
+    until(
+        "taken back",
+        || format!("{:?}", ears[0].hears(Duration::from_millis(500))),
+        |heard| heard.contains("ttl: 0").then_some(()),
+    );
+    ears.iter().for_each(Ear::loses);
+    // Then one does, as that border router itself.
+    leads(network(1).route);
     ears[0].finds(|found| found.is_at(5540, 1));
 
     // The radio is lost for a moment, and nothing with it.
     tells(&mut router, "lost");
+    ears[0].finds(|found| found.is_at(5540, 1));
+
+    // It is said to be the home's own range, which a router leads to and
+    // machines here are in.
+    tells(&mut router, "the home's");
+    leads(network(1).range);
+    ears.iter().for_each(Ear::loses);
+    tells(&mut router, "another's");
     ears[0].finds(|found| found.is_at(5540, 1));
 
     // The app stops, and takes it back before it is gone.
@@ -407,6 +426,16 @@ fn finds() {
     router.running.kill().unwrap();
     router.running.wait().unwrap();
     ears.iter().for_each(Ear::loses);
+}
+
+/// Says that a router on the link leads to `route`, which is on none.
+fn leads(route: Prefix) {
+    let raw = socket(AddressFamily::INET6, SocketType::RAW, Some(ipproto::ICMPV6)).unwrap();
+    sockopt::set_ipv6_multicast_hops(&raw, 255).unwrap();
+    let index = Ear::index();
+    let message = nd::advertisement(false, false, &[], &[(route, 1800)]);
+    let to = SocketAddrV6::new(nd::HOSTS, 0, 0, index);
+    sendto(&raw, &message, SendFlags::empty(), &to).unwrap();
 }
 
 fn two() {

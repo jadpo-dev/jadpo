@@ -192,7 +192,8 @@ impl Link {
     }
 
     fn registers(&mut self, registered: &[Registered]) {
-        self.own.devices(range(), registered, self.now);
+        self.own
+            .devices((range(), Some(address(0xAA))), registered, self.now);
     }
 
     /// Lets `time` pass: each message sent in it, how long after the start.
@@ -573,7 +574,7 @@ fn a_device_that_goes_is_taken_back_however_it_goes() {
     // The network's addresses are others now, or the app stops.
     let mut link = Link::settled(&[plug(later)]);
     let other = Prefix::new([0xFD, 0x22, 0, 0, 0, 0, 0, 1]);
-    link.own.devices(other, &[plug(later)], link.now);
+    link.own.devices((other, None), &[plug(later)], link.now);
     gone(&link.runs(secs(30)));
     let mut link = Link::settled(&[plug(later)]);
     let messages = link.own.stop();
@@ -812,7 +813,7 @@ fn two_border_routers_dont_fight_over_a_device() {
     let mut both = [1, 2].map(|seed| Publisher::new(MACHINE, seed, start));
     let day = secs(86_400);
     let lasts = start + day * 2;
-    both[0].devices(range(), &[plug(lasts)], now);
+    both[0].devices((range(), None), &[plug(lasts)], now);
     let mut packets = 0;
     let mut told = false;
     let mut handovers = 0;
@@ -823,7 +824,7 @@ fn two_border_routers_dont_fight_over_a_device() {
             told = true;
             let mut moved = plug(lasts);
             moved.port = 6000;
-            both[1].devices(range(), &[moved], now);
+            both[1].devices((range(), None), &[moved], now);
         }
         for own in 0..2 {
             while let Some(sending) = both[own].poll(now) {
@@ -890,6 +891,47 @@ fn only_what_a_matter_device_registers_is_said() {
     all.push(address(5));
     let mut link = Link::settled(&[with(&|one| one.addresses = all.clone())]);
     assert_eq!(link.asks("1234567890ABCDEF.local", Rtype::ANY), [AT]);
+}
+
+/// One device with services enough for all that are published leaves the
+/// rest theirs, however late they come.
+#[test]
+fn a_device_with_many_services_leaves_room_for_the_others() {
+    let mut link = Link::new();
+    let until = link.now + secs(7200);
+    let one = |number: usize, host: String| {
+        let mut one = plug(until);
+        one.instance = format!("0A1B2C3D4E5F6071-{number:016X}");
+        one.host = Some(host);
+        one
+    };
+    let mut all: Vec<Registered> = (0..SERVICES)
+        .map(|number| one(number, format!("{:016X}", number / 32)))
+        .collect();
+    all.push(one(0xFFFF, "EEEEEEEEEEEEEEEE".to_string()));
+    link.registers(&all);
+    link.runs(secs(300));
+    for number in [0, 0xFFFF] {
+        let name = format!("0A1B2C3D4E5F6071-{number:016X}._matter._tcp.local");
+        assert_eq!(link.asks(&name, Rtype::SRV).len(), 1, "{number}");
+    }
+}
+
+/// What a device says is at Jadpo's own address on the Thread network
+/// isn't said.
+#[test]
+fn jadpos_own_address_is_no_devices() {
+    let mut link = Link::new();
+    let mut both = plug(link.now + secs(7200));
+    both.addresses.push(address(0xAA));
+    let mut alone = lamp(link.now + secs(7200));
+    alone.addresses = vec![address(0xAA)];
+    link.registers(&[both, alone]);
+    let sent = link.runs(secs(5));
+    let said: Vec<String> = sent.iter().flat_map(|(_, page)| page.all()).collect();
+    assert!(said.iter().any(|line| line.ends_with("AAAA fd11:0:0:1::5")));
+    let own = |line: &String| line.contains("::aa") || line.contains(LAMP);
+    assert!(!said.iter().any(own), "{said:?}");
 }
 
 #[test]
@@ -1019,7 +1061,9 @@ fn a_crowd_is_said_in_few_packets_and_one_device_cant_flood_the_link() {
     let mut all: Vec<Registered> = (0..SERVICES + 50).map(device).collect();
     let mut link = Link::with(&all);
     let sent = link.runs(secs(180));
-    assert_eq!(link.count(), (SERVICES / 4, 0));
+    // More than there is room for, so some have fewer, and none has none.
+    let devices = all.len().div_ceil(4);
+    assert_eq!(link.count(), (devices, 0));
     let within = |sent: &[(Duration, Page)], window: Duration| {
         let most = AT_ONCE as usize + (window.as_millis() / EVERY.as_millis()) as usize;
         for (at, (from, _)) in sent.iter().enumerate() {
@@ -1053,7 +1097,7 @@ fn a_crowd_is_said_in_few_packets_and_one_device_cant_flood_the_link() {
         packets += link.runs(ms(100)).len();
     }
     assert!(packets < 100, "{packets}");
-    assert_eq!(link.count().0, SERVICES / 4);
+    assert_eq!(link.count().0, devices);
 }
 
 #[test]

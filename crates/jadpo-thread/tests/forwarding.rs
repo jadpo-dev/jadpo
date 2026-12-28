@@ -44,6 +44,7 @@ fn a_machine_with_a_network_of_its_own() {
         Ok("commands") => commands(),
         Ok("asks") => asks(),
         Ok("nat64") => nat64(),
+        Ok("gains") => gains(),
         Ok("leaves nothing") => leaves_nothing(),
         Ok("hostile") => hostile(),
         Ok("addressless") => addressless(),
@@ -80,7 +81,14 @@ fn a_thread_device_reaches_a_host_with_no_ipv6() {
     a_home("nat64");
 }
 
-/// Stopped or killed, it leaves the machine as it was.
+/// Nor its machine by an address it has only just been given.
+#[test]
+fn a_thread_device_never_reaches_an_address_the_machine_gains() {
+    a_home("gains");
+}
+
+/// Stopped, it leaves the machine as it was. Killed, all but the address it
+/// gave itself in the range it gives the home.
 #[test]
 fn a_border_router_leaves_no_route_or_setting_behind() {
     a_home("leaves nothing");
@@ -125,7 +133,8 @@ fn router() {
         eligible: |_| false,
     };
     let router = BorderRouter::start(interface, links, |_| {}).unwrap();
-    echoes();
+    // What comes to the machine itself, whose answer the device never gets.
+    let echoed = echoes();
     let own = network(number);
     let side = router.side();
     side.ours(own);
@@ -165,6 +174,32 @@ fn router() {
                 let sent = bare(device, there(to, nat64), 6, &[0; 20]);
                 say(&hears(&side, &heard, sent));
             }
+            ["gains", v6, v4] => {
+                while heard.try_recv().is_ok() {}
+                let to: [Ipv6Addr; 2] = [v6, v4].map(|to| there(to, nat64));
+                let (stop, stopped) = channel::<()>();
+                let mesh = side.clone();
+                let sends = std::thread::spawn(move || {
+                    while stopped.recv_timeout(Duration::from_millis(2))
+                        == Err(RecvTimeoutError::Timeout)
+                    {
+                        for to in to {
+                            mesh.leave(datagram((device, OWN), (to, ECHOES), b"gained"));
+                        }
+                    }
+                });
+                std::thread::sleep(Duration::from_millis(500));
+                run(&format!("ip -6 address add {v6}/64 dev eth0 nodad"));
+                run(&format!("ip address add {v4}/24 dev eth0"));
+                std::thread::sleep(Duration::from_secs(4));
+                drop(stop);
+                sends.join().unwrap();
+                let mut all: Vec<String> = heard.try_iter().collect();
+                all.sort();
+                all.dedup();
+                say(&format!("heard {}", all.join(", ")));
+            }
+            ["echoed"] => say(&format!("echoed {}", echoed.try_iter().count())),
             ["passed"] => {
                 let passed = router.passage().passed;
                 say(&format!("passed {} {}", passed.inward, passed.outward));
@@ -251,15 +286,18 @@ fn a_device(side: &Side, own: Ipv6Addr, tell: &std::sync::mpsc::Sender<String>) 
     }
 }
 
-/// Echoes each datagram, by either version of IP.
-fn echoes() {
+/// Echoes each datagram, by either version of IP: what was in each.
+fn echoes() -> Receiver<String> {
     let socket = UdpSocket::bind((Ipv6Addr::UNSPECIFIED, ECHOES)).unwrap();
+    let (tell, heard) = channel();
     std::thread::spawn(move || {
         let mut room = [0; 2048];
         while let Ok((length, from)) = socket.recv_from(&mut room) {
+            let _ = tell.send(String::from_utf8_lossy(&room[..length]).into_owned());
             let _ = socket.send_to(&room[..length], from);
         }
     });
+    heard
 }
 
 /// A machine of the home's, which does as it is told.
@@ -276,7 +314,7 @@ fn host() {
     run(&format!(
         "ip address add 192.0.2.{number}/24 dev eth0 broadcast 192.0.2.255"
     ));
-    echoes();
+    let _echoed = echoes();
     for line in std::io::stdin().lines().map_while(Result::ok) {
         let words: Vec<&str> = line.split(' ').collect();
         let said = match words[..] {
@@ -465,6 +503,18 @@ fn asks() {
         tells(&mut router, &format!("sends {held} {ECHOES} hello")),
         "heard nothing"
     );
+    // Nor what a route alone makes the machine's, as some servers have it:
+    // it is among no interface's addresses.
+    let routed = network(1).range.address(0x99);
+    router.ip(&format!("-6 route add local {routed}/128 dev lo"));
+    router.ip("route add local 192.0.2.99/32 dev lo");
+    assert_eq!(
+        tells(&mut router, &format!("sends {routed} {ECHOES} hello")),
+        "heard nothing"
+    );
+    let refused = tells(&mut router, &format!("sends 192.0.2.99 {ECHOES} hello"));
+    assert!(refused.starts_with("heard error 1 1 from "), "{refused}");
+    assert_eq!(tells(&mut router, "echoed"), "echoed 0");
     // Nor its other networks, or the internet.
     for beyond in ["fd77::9", "198.51.100.9", "2001:db8::1", "203.0.113.1"] {
         assert_eq!(
@@ -485,6 +535,18 @@ fn asks() {
         );
     }
     assert_eq!(Prefix::of(device), network(1).route);
+}
+
+/// The device sends to two addresses nobody has, over and over, and the
+/// border router's machine is given both meanwhile: it echoes whatever
+/// comes to it.
+fn gains() {
+    let (_host, mut router, _) = a_home_with_one();
+    let near = network(1).range.address(0x77);
+    let heard = tells(&mut router, &format!("gains {near} 192.0.2.77"));
+    // It is said to be refused, once it is the machine's.
+    assert!(heard.contains("error 1 1 from "), "{heard}");
+    assert_eq!(tells(&mut router, "echoed"), "echoed 0");
 }
 
 fn nat64() {
@@ -627,6 +689,19 @@ fn leaves_nothing() {
     let routes = ip("-6 route show table all");
     assert!(!routes.contains("jadpo"), "{routes}");
     assert!(!routes.contains(&network(2).route.to_string()), "{routes}");
+    // The address it gave itself is the kernel's to take away, and the
+    // network's route with it, in half an hour at most.
+    let given = network(2).range;
+    let named = given.to_string();
+    let named = named.trim_end_matches("::/64");
+    let mine = ip("-6 -o address show dev eth0");
+    let mine: Vec<&str> = mine.lines().filter(|line| line.contains(named)).collect();
+    assert!(!mine.is_empty());
+    for address in mine {
+        let lasts = address.split_once("valid_lft ").unwrap().1;
+        let lasts: u32 = lasts.split_once("sec").unwrap().0.parse().unwrap();
+        assert!(lasts <= 1800, "{address}");
+    }
     let _ = other.kill();
     let _ = other.wait();
 }

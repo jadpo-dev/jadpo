@@ -344,7 +344,7 @@ fn a_border_router_says_so_and_what_it_announces() {
             "thread up: router, 1 device"
         ]
     );
-    let mut closed = passing(0, 0, none, Value::Null);
+    let mut closed = passing(0, 0, none.clone(), Value::Null);
     closed["passing"]["open"] = json!(false);
     closed["passing"]["nat64_elsewhere"] = json!(true);
     closed["passing"]["reason"] = json!("This machine has no IPv6 address on `eth0`.");
@@ -359,6 +359,16 @@ fn a_border_router_says_so_and_what_it_announces() {
             "  next: Set `net.ipv6.conf.eth0.accept_ra=2` with `sysctl`",
             "nothing passed on: router, 1 device"
         ]
+    );
+    // More address ranges there than are passed between.
+    let mut crowded = passing(0, 0, none, Value::Null);
+    crowded["passing"]["reason"] = json!("This machine has addresses in more than 3 ranges.");
+    crowded["passing"]["next"] = json!("Look for the ranges nobody set up");
+    let crowded = lines(&router("joined", crowded)).join("\n");
+    assert!(crowded.contains("  passed: "), "{crowded}");
+    assert!(
+        crowded.ends_with("\nnot every machine reached: router, 1 device"),
+        "{crowded}"
     );
     // What it last announced is no news once the radio is off its network.
     let lost = router("lost", announcing(None));

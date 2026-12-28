@@ -102,7 +102,7 @@ const CHANGES: u32 = 6;
 const CHANGING: Duration = Duration::from_secs(10);
 
 /// The least time between two looks at what is registered.
-const SETTLING: Duration = Duration::from_millis(200);
+pub const SETTLING: Duration = Duration::from_millis(200);
 
 /// How long a message sent is known for its own, which the machine gives
 /// every program on it that listens.
@@ -435,6 +435,8 @@ pub struct Publisher {
     /// The Thread network's range, while there is one, and the services
     /// registered.
     range: Option<Prefix>,
+    /// Jadpo's own address there.
+    own: Option<Ipv6Addr>,
     /// When the radio is taken for gone, while it is lost.
     gone: Option<Instant>,
     registered: Vec<Registered>,
@@ -471,6 +473,7 @@ impl Publisher {
         Publisher {
             machine: own.to_string(),
             range: None,
+            own: None,
             gone: None,
             registered: Vec::new(),
             devices: Vec::new(),
@@ -492,15 +495,30 @@ impl Publisher {
     }
 
     /// The services registered are `registered`, and those at an address in
-    /// `range`, the Thread network's, are published.
-    pub fn devices(&mut self, range: Prefix, registered: &[Registered], now: Instant) {
-        (self.range, self.gone) = (Some(range), None);
-        self.registered = registered
-            .iter()
-            .filter(|one| is_matters(one, &self.machine))
-            .take(SERVICES)
-            .cloned()
+    /// `range`, the Thread network's, are published, but at `own`, which is
+    /// Jadpo's there.
+    pub fn devices(
+        &mut self,
+        (range, own): (Prefix, Option<Ipv6Addr>),
+        registered: &[Registered],
+        now: Instant,
+    ) {
+        (self.range, self.own, self.gone) = (Some(range), own, None);
+        // Each device's first service comes before any's second, so one
+        // with many leaves room for the rest.
+        let mut turns: HashMap<Option<&str>, usize> = HashMap::new();
+        let all = registered.iter();
+        let all = all.filter(|one| is_matters(one, &self.machine));
+        let mut shared: Vec<(usize, &Registered)> = all
+            .map(|one| {
+                let turn = turns.entry(one.host.as_deref()).or_default();
+                *turn += 1;
+                (*turn, one)
+            })
             .collect();
+        shared.sort_by_key(|(turn, _)| *turn);
+        shared.truncate(SERVICES);
+        self.registered = shared.into_iter().map(|(_, one)| one.clone()).collect();
         let soonest = self.settled.map_or(now, |last| now.max(last + SETTLING));
         self.settles = Some(soonest);
     }
@@ -1021,7 +1039,7 @@ impl Publisher {
         };
         for one in self.registered.iter().filter(|one| one.until > now) {
             let mut addresses: Vec<Ipv6Addr> = one.addresses.clone();
-            addresses.retain(|address| Prefix::of(*address) == range);
+            addresses.retain(|address| Prefix::of(*address) == range && Some(*address) != self.own);
             addresses.truncate(ADDRESSES_MAX);
             addresses.sort_unstable();
             addresses.dedup();

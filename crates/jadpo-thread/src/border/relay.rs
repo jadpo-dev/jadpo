@@ -20,10 +20,10 @@
 //! All of them are gone with the process, however it ends, and so is what
 //! they did.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::IoSliceMut;
-use std::net::{Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
 use std::time::Instant;
@@ -40,13 +40,13 @@ use rustix::net::{
 };
 use socket2::{SockFilter, SockRef};
 
-use super::Side;
-use super::gate::{Around, Gate, LOOKED_AT, Passed, Passing};
+use super::gate::{Around, COUNTED, Gate, LOOKED_AT, Passed, Passing};
 use super::links::Link;
 use super::nat64::{Far, Mapped};
 use super::nd::Prefix;
 use super::packet::Undelivered;
 use super::run::{BURST, errno};
+use super::{Side, netlink};
 use crate::srp::Registered;
 
 /// A packet that came to this machine's own hardware address (Linux's
@@ -67,6 +67,10 @@ struct Sockets {
     range: Prefix,
     heard: Async<OwnedFd>,
     says: OwnedFd,
+    /// What the kernel is asked of an address through, and those it said
+    /// are other machines'.
+    asks: OwnedFd,
+    others: HashSet<IpAddr>,
     sessions: HashMap<u32, OwnedFd>,
     /// Which of those have something to read.
     answered: Async<OwnedFd>,
@@ -111,6 +115,19 @@ impl Relay {
             self.gate.devices(registered);
             self.registered = Arc::clone(registered);
         }
+    }
+
+    /// The machine's addresses are others, or may be, so what is one of
+    /// them is asked again.
+    pub(super) fn moved(&mut self) {
+        if let Some(on) = &mut self.on {
+            on.others.clear();
+        }
+    }
+
+    /// The home's ranges passed between now, and whether it has more.
+    pub(super) fn ranges(&self) -> (&[Prefix], bool) {
+        self.gate.ranges()
     }
 
     pub(super) fn is_passing(&self) -> bool {
@@ -183,11 +200,20 @@ impl Relay {
     }
 
     /// Takes what came from the Thread network, and sends all there is to
-    /// send, each way: whether there may be more.
-    pub(super) fn pass(&mut self, side: &Side, now: Instant) -> bool {
+    /// send, each way: whether there may be more. Nothing is taken once the
+    /// machine's addresses `moved`, until it is told where the machine is.
+    pub(super) fn pass(
+        &mut self,
+        side: &Side,
+        now: Instant,
+        mut moved: impl FnMut() -> bool,
+    ) -> bool {
         self.gate.expire(now);
         let mut more = true;
         for _ in 0..BURST {
+            if moved() {
+                return true;
+            }
             let Some(packet) = side.left() else {
                 more = false;
                 break;
@@ -205,7 +231,11 @@ impl Relay {
                 continue;
             };
             match passing {
-                Passing::Home(packet) => on.put(&packet),
+                Passing::Home(packet) => {
+                    if !on.put(&packet) {
+                        self.gate.was_here();
+                    }
+                }
                 Passing::Thread(packet) => {
                     if !side.enter(packet) {
                         self.gate.lost();
@@ -262,6 +292,8 @@ impl Sockets {
             range,
             heard: watched(heard)?,
             says,
+            asks: netlink::socket()?,
+            others: HashSet::new(),
             sessions: HashMap::new(),
             answered: watched(epoll::create(epoll::CreateFlags::CLOEXEC)?)?,
         })
@@ -292,18 +324,45 @@ impl Sockets {
         events.iter().filter_map(number).collect()
     }
 
-    /// Sends a device's packet to the host it is to. One the network has no
-    /// room for is lost, as it may lose any.
-    fn put(&self, packet: &[u8]) {
-        if let Some(to) = packet.get(24..40).and_then(<[u8]>::first_chunk::<16>) {
-            let to = SocketAddrV6::new(Ipv6Addr::from(*to), 0, 0, self.link.index);
+    /// Whether `host` is another machine, by the kernel's word, which is
+    /// what decides where a packet goes: it is asked once of each until the
+    /// machine's addresses change, and one it doesn't answer for isn't.
+    fn is_another(&mut self, host: IpAddr) -> bool {
+        if self.others.contains(&host) {
+            return true;
+        }
+        let is_another = netlink::is_here(&self.asks, host) == Ok(false);
+        if is_another {
+            if self.others.len() >= COUNTED {
+                self.others.clear();
+            }
+            self.others.insert(host);
+        }
+        is_another
+    }
+
+    /// Sends a device's packet to the host it is to, unless that is this
+    /// machine: whether it isn't. One the network has no room for is lost,
+    /// as it may lose any.
+    fn put(&mut self, packet: &[u8]) -> bool {
+        let to = packet.get(24..40).and_then(<[u8]>::first_chunk::<16>);
+        let Some(to) = to.map(|to| Ipv6Addr::from(*to)) else {
+            return true;
+        };
+        let is_another = self.is_another(to.into());
+        if is_another {
+            let to = SocketAddrV6::new(to, 0, 0, self.link.index);
             let _ = sendto(&self.says, packet, SendFlags::NOSIGNAL, &to);
         }
+        is_another
     }
 
     /// Opens the socket of the session `number`, connected to who it is
     /// with, so that nobody else is heard by it.
     fn begin(&mut self, number: u32, far: Far) -> rustix::io::Result<()> {
+        if !self.is_another(far.host().into()) {
+            return Err(Errno::PERM);
+        }
         let (socket, to) = match far {
             Far::Datagrams(to) => (
                 socket(AddressFamily::INET, SocketType::DGRAM, ipproto::UDP)?,

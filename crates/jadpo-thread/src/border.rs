@@ -55,7 +55,7 @@ mod tun;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use announce::Ranges;
-use gate::Passed;
+use gate::{Passed, RANGES};
 pub use links::Links;
 use nat64::Mapped;
 use nd::Prefix;
@@ -578,6 +578,9 @@ pub struct Published {
 pub enum Unpublished {
     /// Another program has mDNS's port, and shares it with none.
     Taken,
+    /// Another border router gives the Thread network its address range, and
+    /// no router on the home's network leads there.
+    Unrouted,
     /// The system refused what it takes, for the reason it gave.
     Failed(String),
 }
@@ -588,6 +591,9 @@ impl Unpublished {
         match self {
             Unpublished::Taken => {
                 "another program on this machine keeps mDNS's port, UDP 5353, to itself, so nothing on the home's network finds the Thread network's devices".to_string()
+            }
+            Unpublished::Unrouted => {
+                "another border router gives the Thread network its address range, and no router on the home's network says it leads to one, so the devices registered with Jadpo aren't found there".to_string()
             }
             Unpublished::Failed(why) => format!(
                 "the system refused what it takes to have the Thread network's devices found on the home's: {why}"
@@ -601,6 +607,9 @@ impl Unpublished {
             Unpublished::Taken => {
                 "Find it with `ss -ulpn 'sport = 5353'`, and stop it or have it share the port"
                     .to_string()
+            }
+            Unpublished::Unrouted => {
+                "Look at whether that border router, such as a hub, is on the same network as this machine. With none that you know of, a device on the Thread network may be saying there is".to_string()
             }
             Unpublished::Failed(_) => {
                 "Look for what confines the server, such as a seccomp or SELinux policy".to_string()
@@ -632,6 +641,9 @@ pub enum Unreached {
     /// This machine has no address on this interface that others there
     /// would write to, so there is no telling which are.
     Addressless(String),
+    /// Routers give the network on this interface more address ranges than
+    /// are passed between.
+    Crowded(String),
 }
 
 impl Unreached {
@@ -641,6 +653,9 @@ impl Unreached {
             Unreached::Addressless(name) => format!(
                 "this machine has no IPv6 address on `{name}` but its link-local one, so Jadpo can't tell which hosts are on the home's network, and passes nothing between them and the Thread network"
             ),
+            Unreached::Crowded(name) => format!(
+                "this machine has addresses in more than {RANGES} ranges on `{name}`, and Jadpo passes packets between the Thread network and the {RANGES} it had first, so a host with an address in the others alone doesn't reach it"
+            ),
         }
     }
 
@@ -649,6 +664,9 @@ impl Unreached {
         match self {
             Unreached::Addressless(name) => format!(
                 "Set `net.ipv6.conf.{name}.accept_ra=2` with `sysctl`, which has this machine take the address its router offers, or give it one in the network's range"
+            ),
+            Unreached::Crowded(name) => format!(
+                "Look for the ranges nobody set up with `ip -6 address show dev {name}`, and for the router that gives them"
             ),
         }
     }

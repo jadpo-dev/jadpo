@@ -10,6 +10,7 @@
 //! [`Translator`] has no socket and no clock of its own: [`super::gate`]
 //! asks it, and `relay` has the sockets.
 
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
@@ -176,34 +177,35 @@ impl Translator {
         self.sessions.iter().any(|one| one.is_of(packet))
     }
 
-    /// The session `packet` is in, one it begins if there is none: none
-    /// where there is no room for another. A device that has as many as it
-    /// may ends the one it has left longest.
-    pub fn enter(&mut self, packet: &Outward<'_>, now: Instant) -> Option<InSession> {
+    /// The session `packet` is in, one it begins if there is none. That
+    /// ends another where there are as many as may be: the one left longest
+    /// of the device's own, or where it has room still, of the device's
+    /// that has the most.
+    pub fn enter(&mut self, packet: &Outward<'_>, now: Instant) -> InSession {
         let (near, far) = packet.ends();
         let last = packet.packet;
         let last = last.get(..QUOTED).unwrap_or(last).to_vec();
         if let Some(session) = self.sessions.iter_mut().find(|one| one.is_of(packet)) {
             session.used = now;
             session.last = last;
-            return Some(InSession {
+            return InSession {
                 number: session.number,
                 begins: None,
                 ends: None,
-            });
+            };
         }
-        let its = || {
-            self.sessions
-                .iter()
-                .filter(|one| one.device == packet.device)
+        let its = |device: Ipv6Addr| self.sessions.iter().filter(move |one| one.device == device);
+        let of = if its(packet.device).count() >= SESSIONS_EACH {
+            Some(packet.device)
+        } else if self.sessions.len() >= SESSIONS {
+            busiest(self.sessions.iter().map(|one| (one.device, one.used)))
+        } else {
+            None
         };
-        let oldest = its().min_by_key(|one| one.used).map(|one| one.number);
-        let ends = oldest.filter(|_| its().count() >= SESSIONS_EACH);
+        let oldest = of.and_then(|of| its(of).min_by_key(|one| one.used));
+        let ends = oldest.map(|one| one.number);
         if let Some(ends) = ends {
             self.end(ends);
-        }
-        if self.sessions.len() >= SESSIONS {
-            return None;
         }
         // Come round after four billion, it isn't one there is still.
         while self.sessions.iter().any(|one| one.number == self.next) {
@@ -219,11 +221,11 @@ impl Translator {
             used: now,
             last,
         });
-        Some(InSession {
+        InSession {
             number,
             begins: Some(far),
             ends,
-        })
+        }
     }
 
     /// Ends the session `number`.
@@ -283,6 +285,20 @@ impl Translator {
         let from = self.mapped.address(session.far.host());
         packet::error(from, session.device, why, &session.last)
     }
+}
+
+/// Whichever device has the most of `all`, each of them one's, with when it
+/// was last used: of two with as many, the one that left one the longest.
+pub(super) fn busiest(all: impl Iterator<Item = (Ipv6Addr, Instant)>) -> Option<Ipv6Addr> {
+    let mut each: HashMap<Ipv6Addr, (usize, Instant)> = HashMap::new();
+    for (device, used) in all {
+        let (count, oldest) = each.entry(device).or_insert((0, used));
+        (*count, *oldest) = (*count + 1, used.min(*oldest));
+    }
+    let most = each
+        .into_iter()
+        .max_by_key(|(_, (count, oldest))| (*count, std::cmp::Reverse(*oldest)));
+    most.map(|(device, _)| device)
 }
 
 /// The number the pings of the session `number` have over IPv4, each its
