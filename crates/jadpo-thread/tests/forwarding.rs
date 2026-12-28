@@ -45,6 +45,7 @@ fn a_machine_with_a_network_of_its_own() {
         Ok("asks") => asks(),
         Ok("nat64") => nat64(),
         Ok("gains") => gains(),
+        Ok("unread") => unread(),
         Ok("leaves nothing") => leaves_nothing(),
         Ok("hostile") => hostile(),
         Ok("addressless") => addressless(),
@@ -85,6 +86,12 @@ fn a_thread_device_reaches_a_host_with_no_ipv6() {
 #[test]
 fn a_thread_device_never_reaches_an_address_the_machine_gains() {
     a_home("gains");
+}
+
+/// While it can't read what addresses the machine has, any may be its own.
+#[test]
+fn nothing_passes_while_the_machines_addresses_cant_be_read() {
+    a_home("unread");
 }
 
 /// Stopped, it leaves the machine as it was. Killed, all but the address it
@@ -547,6 +554,34 @@ fn gains() {
     // It is said to be refused, once it is the machine's.
     assert!(heard.contains("error 1 1 from "), "{heard}");
     assert_eq!(tells(&mut router, "echoed"), "echoed 0");
+}
+
+/// The process may open nothing more, so it can't ask for the addresses
+/// once they change, until it may.
+fn unread() {
+    let (host, mut router, _) = a_home_with_one();
+    let listed = host.ip("-6 -o address show dev eth0 scope global");
+    let there = listed.split_once("inet6 ").unwrap().1;
+    let there = there.split_once('/').unwrap().0;
+    let sends = format!("sends {there} {ECHOES} hello");
+    let hello = format!("heard hello from {there} {ECHOES}");
+    assert_eq!(tells(&mut router, &sends), hello);
+    let id = router.running.id();
+    let limits = run(&format!(
+        "prlimit --pid {id} --nofile --noheadings --output SOFT"
+    ));
+    run(&format!("prlimit --pid {id} --nofile=3:"));
+    assert_eq!(tells(&mut router, &sends), hello);
+    router.ip("address add 198.51.100.7/24 dev vpn");
+    for _ in 0..3 {
+        assert_eq!(tells(&mut router, &sends), "heard nothing");
+    }
+    run(&format!("prlimit --pid {id} --nofile={}:", limits.trim()));
+    until(
+        "passes again",
+        || tells(&mut router, &sends),
+        |heard| (heard == hello).then_some(()),
+    );
 }
 
 fn nat64() {

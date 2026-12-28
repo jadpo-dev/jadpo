@@ -31,6 +31,7 @@ const TYPE: &str = "_matter._tcp.local";
 fn a_machine_with_a_network_of_its_own() {
     match std::env::var(ROLE).as_deref() {
         Ok("finds") => finds(),
+        Ok("unrouted") => unrouted(),
         Ok("two") => two(),
         Ok("shares") => shares(),
         Ok("hostile") => hostile(),
@@ -45,6 +46,13 @@ fn a_machine_with_a_network_of_its_own() {
 #[test]
 fn a_host_finds_a_thread_device_and_loses_it_when_it_leaves() {
     a_home("finds");
+}
+
+/// Another border router is said to give the range, and no router here says
+/// that it leads there: that is why none is found, until one does.
+#[test]
+fn a_range_no_router_here_leads_to_is_said_to_be_why() {
+    a_home("unrouted");
 }
 
 /// The device goes from one border router to another, and back.
@@ -426,6 +434,16 @@ fn finds() {
     router.running.kill().unwrap();
     router.running.wait().unwrap();
     ears.iter().for_each(Ear::loses);
+}
+
+fn unrouted() {
+    a_link();
+    let mut router = a_router(1);
+    tells(&mut router, "another's");
+    tells(&mut router, "at 5540 7200");
+    shows(&mut router, "0 here, 0 elsewhere, Unrouted");
+    leads(network(1).route);
+    shows(&mut router, "1 here, 0 elsewhere");
 }
 
 /// Says that a router on the link leads to `route`, which is on none.

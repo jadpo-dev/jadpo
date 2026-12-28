@@ -57,9 +57,8 @@ const PAUSE: Duration = Duration::from_millis(50);
 const ASKING: Duration = Duration::from_secs(10);
 
 /// How long another border router's range may go with no router said to lead
-/// there before the log is told: they are asked meanwhile, and say it by
-/// themselves only every few minutes.
-const UNROUTED: Duration = Duration::from_secs(60);
+/// there before that is said: they are asked meanwhile, three times.
+const UNROUTED: Duration = Duration::from_secs(30);
 
 /// The least time the thread rests, whatever is due.
 const RESTS: Duration = Duration::from_millis(1);
@@ -187,9 +186,10 @@ impl Work {
                 self.looked = Some(now);
                 self.look(now);
             }
-            // Nothing passes between a change and this.
+            // Nothing passes between a change and this. On no network there
+            // is nothing to pass, and they are read as it finds one.
             self.moved |= netlink::changed(&self.watched);
-            if self.moved
+            if std::mem::take(&mut self.moved)
                 && let Some(index) = self.on.as_ref().map(|on| on.link.index)
             {
                 self.read(index);
@@ -334,12 +334,12 @@ impl Work {
     }
 
     /// Reads the machine's addresses, those on the interface `index` as the
-    /// home's. A change from here on has them read again, and so does it
-    /// that they couldn't be.
+    /// home's. A change from here on has them read again. When they can't be
+    /// they are at the next look, and nothing passes until they are.
     fn read(&mut self, index: u32) {
         let _ = netlink::changed(&self.watched);
         self.addresses = port::addresses(index);
-        self.moved = self.addresses.is_err();
+        self.moved = false;
         self.relay.moved();
     }
 
