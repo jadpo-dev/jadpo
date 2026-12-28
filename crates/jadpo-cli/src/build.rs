@@ -117,6 +117,8 @@ pub fn build(call: &Call) -> Reply {
     // The runtime's source and the toolchain come with this Jadpo or into
     // its cache, never from where it was compiled (chunk 9.2c).
     let cache = cache(call, &root);
+    let copy = crate::runtime_source::copy_key();
+    let in_use = crate::kept_builds::in_use(&cache, &copy);
     let sources = match crate::runtime_source::written(&cache) {
         Ok(sources) => sources,
         Err(error) => {
@@ -138,7 +140,7 @@ pub fn build(call: &Call) -> Reply {
     // and locale set (docs/compiler-runtime.md §2.5, "Keeping rustc time
     // down"), so the runtime crates compile once for them all.
     let rust = root.join("build/rust");
-    let builds = cache.join("builds").join(crate::runtime_source::copy_key());
+    let builds = cache.join("builds").join(&copy);
     let cldr = match carried_locales(db, project, &builds) {
         Ok(cldr) => cldr,
         Err(problem) => return Reply::failed(*problem),
@@ -506,6 +508,8 @@ pub fn build(call: &Call) -> Reply {
         });
     }
     let elapsed = started.elapsed();
+    drop(in_use);
+    crate::kept_builds::clear(&cache, &copy, std::time::SystemTime::now());
     shown(Built {
         binaries: built,
         commit: source.commit,

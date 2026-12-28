@@ -532,14 +532,11 @@ pub(crate) fn a_device_reports_repeats_and_is_closed_once_revoked(address: &str)
         "",
     );
     assert_eq!(status, 204);
-    // Sending nothing, the socket is closed within a minute.
-    let revoked = Instant::now();
+    // Sending nothing, the socket is closed by the minute's check of who it
+    // is signed in as: silence alone closes it later, and with 1000. No
+    // time is asserted, since the lookup takes as long as a busy database
+    // does, and the host's own tests cover when it checks.
     assert_eq!(live.next(), Frame::Close(1008, "not_signed_in".to_string()));
-    assert!(
-        revoked.elapsed() < Duration::from_secs(61),
-        "closed after {:?}",
-        revoked.elapsed()
-    );
     // Its `closed:` ran as the hub, whose key no longer signs in.
     assert_eq!(
         presence(address, &lamp, 2),
