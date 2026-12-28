@@ -2122,7 +2122,8 @@ translations {
 - **Braces.** `{field}` is the only syntax in a wording. For a literal brace,
   write `{{` or `}}`.
 - **No grouping.** Nesting is only for enum values and plural forms, except in
-  [the root wording file](#the-root-wording-file).
+  [the root wording file](#the-root-wording-file) and for
+  [a journey's words](22-pages.md#words), which nest as the journey does.
 - **No message inside another.** Pass a value used again, such as a product name,
   as a placeholder. In many languages words change form, so a fragment can't be
   reused.

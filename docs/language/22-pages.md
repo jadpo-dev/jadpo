@@ -34,7 +34,7 @@ moves on.
 
 Here is a small store, where a customer orders something and collects it.
 `app.jadpo` puts the API under `/api`, which leaves the plain addresses for
-pages:
+pages, and lists the languages its pages are read in:
 
 ```jadpo check project=journey-store file=app.jadpo
 application {
@@ -43,6 +43,11 @@ application {
             prefix: /api
         }
     }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb, Locale.de_de]
 }
 ```
 
@@ -165,6 +170,46 @@ journey PlaceOrder {
 }
 ```
 
+What the page says at each stage is in
+`domains/orders/translations/en_gb.jadpo` and `de_de.jadpo`
+([Words](#words)):
+
+```jadpo check project=journey-store file=domains/orders/translations/en_gb.jadpo
+translations {
+    place_order: {
+        stages: {
+            placed: "We've got your order" {
+                say: "We'll have it ready within a few hours."
+            }
+            collected: "All done" {
+                say: "Thanks for coming in."
+            }
+            cancelled: "Cancelled" {
+                say: "You don't need to do anything."
+            }
+        }
+    }
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/translations/de_de.jadpo
+translations {
+    place_order: {
+        stages: {
+            placed: "Wir haben deine Bestellung" {
+                say: "Sie ist in wenigen Stunden fertig."
+            }
+            collected: "Alles erledigt" {
+                say: "Danke für deinen Besuch."
+            }
+            cancelled: "Storniert" {
+                say: "Du musst nichts weiter tun."
+            }
+        }
+    }
+}
+```
+
 | Line | What it does |
 |---|---|
 | `journey PlaceOrder {` | Names the journey. It is one file in its domain's `journeys/` folder. |
@@ -189,6 +234,47 @@ journey PlaceOrder {
   so give the API a prefix, as `/api` above
   ([APIs and versions](07-http.md#apis-and-versions)).
 
+## Words
+<!-- topic: journey-words -->
+
+A journey holds no words. What its page says is in its domain's language
+files ([Translations as messages](10-configuration-and-time.md#translations-as-messages)),
+under the journey's name in lower_snake_case, nested as the journey is:
+
+```jadpo fragment
+translations {
+    place_order: {
+        stages: {
+            placed: "We've got your order" {
+                say: "We'll have it ready within a few hours."
+            }
+            ...
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `place_order: {` | Words the journey `PlaceOrder`. |
+| `stages: {` | What the page says at each of its stages. |
+| `placed: "We've got your order" {` | The page's title while the order is `placed`. The block after it holds what goes under the title. |
+| `say: "We'll have it ready within a few hours."` | The text under the title. |
+
+- **Every stage has a title in every language.** That is each supported
+  locale that isn't [in progress](10-configuration-and-time.md#locales-in-progress).
+- **`say:` is optional**, and once one language has it for a stage, every
+  language does.
+- **A wording may write what the route returns.** `{field}` is a field of the
+  route's output that is text, a number, an amount of money or a percentage
+  ([Messages](10-configuration-and-time.md#messages) says how each is
+  written).
+- **They are translations like any other.** A translation made from words
+  that have since changed is found, and
+  [a translation service](10-configuration-and-time.md#exchanging-translations-with-a-service)
+  is sent each one, as `orders.place_order.stages.placed` and
+  `orders.place_order.stages.placed.say`.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -197,7 +283,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Feature | Status |
 |---|---|
 | `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
-| A journey's words, in each language | Not built yet. |
+| A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's form | Not built yet. |
 | A journey's buttons | Not built yet. |
 | Who may open a page, and who sees what | Not built yet. |

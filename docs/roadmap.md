@@ -420,13 +420,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG2 A journey's words** `opus · high`: areas 10 and 22. Each stage's
-  title and text sit in the domain's language files, nested under the
-  journey's name, checked in every supported locale as a message is, with the
-  loaded route's fields as placeholders. Exchange with a translation service
-  carries them. Done when a stage with no words, words for no stage and an
-  unknown placeholder are each refused.
-  Rows: area 22, "A journey's words, in each language".
 - [ ] **PG3 A journey's form** `opus · xhigh`: area 22. `form:` with
   `on_submit:`, `steps:`, `fields:` and `if_refused:`. Every answer the route
   needs is asked for once, nothing else is, and each refusal the person can

@@ -55,6 +55,7 @@ fn visible(all: &Subjects) -> Subjects {
             .cloned()
             .collect(),
         problems: Vec::new(),
+        unread: Vec::new(),
     }
 }
 

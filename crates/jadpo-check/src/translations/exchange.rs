@@ -21,7 +21,7 @@ use jadpo_std::jadpo_text::{GROUP, Shape as CatalogueShape};
 use jadpo_std::translation::plural_categories;
 use jadpo_std::{LOCALES, LocalePlan};
 
-use super::declared::{Kind, Mode, Subject, language_files, scopes, subjects};
+use super::declared::{Kind, Mode, Subject, language_files, scopes};
 use super::failures::failure_scopes;
 use super::language::{Body, LanguageFile, Member, language_file};
 use super::sources::{self, ROOT};

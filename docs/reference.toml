@@ -532,6 +532,7 @@ title = "Pages"
 topics = [
   "pages",
   "journeys",
+  "journey-words",
 ]
 built = [
   "pages-built",
