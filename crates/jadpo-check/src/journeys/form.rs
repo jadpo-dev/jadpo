@@ -58,12 +58,21 @@ pub struct Choices {
     pub left: Option<String>,
 }
 
+/// The two fields of a basket's row: which record, and how many of it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Rows {
+    pub id: String,
+    pub count: String,
+}
+
 /// One answer a form asks for: a field of the route's input.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FieldModel {
     pub name: String,
-    /// Whether it takes as many as the person adds, such as a basket.
+    /// Whether it takes as many as the person picks.
     pub many: bool,
+    /// When each is a row of its own, how many of it: a basket.
+    pub rows: Option<Rows>,
     pub choices: Option<Choices>,
 }
 
@@ -392,14 +401,68 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
-            let many = matches!(&field.declared, Ty::List(_) | Ty::Set(_));
+            let Some((many, rows)) = self.several(&name, &field.declared, span) else {
+                continue;
+            };
             out.push(FieldModel {
                 name,
                 many,
+                rows,
                 choices,
             });
         }
         out
+    }
+
+    /// Whether an answer of this type is several, and what its rows hold;
+    /// `None` once it is said why nobody could give it.
+    fn several(&mut self, name: &str, ty: &Ty, at: Span) -> Option<(bool, Option<Rows>)> {
+        let ty = match ty {
+            Ty::Nullable(inner) => inner.as_ref(),
+            ty => ty,
+        };
+        let (Ty::List(item) | Ty::Set(item)) = ty else {
+            return Some((false, None));
+        };
+        if matches!(item.as_ref(), Ty::Field(..)) && self.chosen(item) {
+            return Some((true, None));
+        }
+        if let Ty::Named(named) = item.as_ref() {
+            if matches!(self.lookup.def(named), Some(crate::types::Def::Enum { .. })) {
+                return Some((true, None));
+            }
+            let fields = self.lookup.fields(named).unwrap_or_default();
+            let ids: Vec<&FieldDef> = fields
+                .iter()
+                .filter(|field| matches!(field.declared, Ty::Field(..)))
+                .filter(|field| self.chosen(&field.declared))
+                .collect();
+            let whole = |field: &&FieldDef| {
+                self.lookup.representation(&field.declared) == Some(crate::types::Prim::Int)
+            };
+            let counts: Vec<&FieldDef> = fields.iter().filter(whole).collect();
+            if let ([id], [count]) = (ids.as_slice(), counts.as_slice())
+                && fields
+                    .iter()
+                    .all(|field| !required(field) || field.name == id.name || field.name == count.name)
+            {
+                return Some((
+                    true,
+                    Some(Rows {
+                        id: id.name.clone(),
+                        count: count.name.clone(),
+                    }),
+                ));
+            }
+        }
+        self.report(
+            &rule::JOURNEY_FORM_INVALID,
+            format!("Nobody could fill in `{name}`"),
+            (at, "a list a page can't ask for"),
+            "A page asks for several of an enum's values, several records, or a basket, whose rows hold a record's id and how many as an `Int`.",
+            format!("Make each of `{name}` one of those"),
+        );
+        None
     }
 
     /// Whether an answer of this type is picked from other records: an

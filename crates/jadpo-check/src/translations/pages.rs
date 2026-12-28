@@ -438,7 +438,7 @@ fn field_words(
                 format!("{what}, for the answer {of}."),
             );
         };
-        if field.many {
+        if field.rows.is_some() {
             more("none", &nothing, "What is said before anything is added");
             more("add", &item, "The button that adds one");
             more("count", &item, "What the number of one is called");
@@ -457,7 +457,7 @@ fn field_words(
             more("left.some", &item, "How many are left");
             more("left.none", &item, "What is said when none are left");
             // Only a basket asks for more than one.
-            if field.many {
+            if field.rows.is_some() {
                 more("left.short", &item, "What is said when too few are left");
             }
         }

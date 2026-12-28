@@ -147,6 +147,29 @@ pub enum Asks {
     },
     /// Another record, from those a route lists.
     Record(Box<PageChoices>),
+    /// As many of `of` as are ticked, `of` being one of an enum's values or
+    /// a record.
+    Several(Box<Asks>),
+    Basket(Box<PageBasket>),
+}
+
+/// What someone picks from a route's list, and how many of each (area 22,
+/// "Forms"; chunk PG10).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageBasket {
+    pub choices: PageChoices,
+    /// The fields of a row that hold the record's id and how many, and
+    /// whether that is sent as a JSON number.
+    pub id: String,
+    pub count: String,
+    pub number: bool,
+    pub add: TranslationEntry,
+    pub how_many: TranslationEntry,
+    pub remove: TranslationEntry,
+    /// What the price of them all is called.
+    pub total: Option<TranslationEntry>,
+    /// What is said when fewer are left than were picked.
+    pub short: Option<TranslationEntry>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -230,7 +253,13 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 24] = [
+pub const LOOK_CLASSES: [&str; 30] = [
+    "basket",
+    "count",
+    "first",
+    "line",
+    "name",
+    "total",
     "facts",
     "find",
     "links",

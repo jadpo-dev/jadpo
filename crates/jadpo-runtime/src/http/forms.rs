@@ -5,11 +5,11 @@
 //! leaves nothing behind.
 
 use jadpo_std::http::{CSRF_HEADER, Codec, CodecId};
-use jadpo_std::pages::{Asks, PageChoices, PageField, PageForm, PageStep};
+use jadpo_std::pages::{Asks, PageBasket, PageChoices, PageField, PageForm, PageStep};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
-use jadpo_value::Value;
 use jadpo_value::json::Path;
+use jadpo_value::{Money, Rounding, Value, money};
 
 use super::pages::{
     Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
@@ -63,9 +63,15 @@ impl Answers {
     pub fn of<'f>(sent: &[(String, String)], fields: impl Iterator<Item = &'f PageField>) -> Self {
         Answers(
             fields
-                .filter_map(|asked| {
-                    let (_, value) = sent.iter().find(|(name, _)| *name == asked.name)?;
-                    Some((asked.name.clone(), value.replace("\r\n", "\n")))
+                .flat_map(|asked| {
+                    if several(asked) {
+                        return picks(sent, &asked.name);
+                    }
+                    sent.iter()
+                        .find(|(name, _)| *name == asked.name)
+                        .map(|(name, value)| (name.clone(), value.replace("\r\n", "\n")))
+                        .into_iter()
+                        .collect()
                 })
                 .collect(),
         )
@@ -79,6 +85,77 @@ impl Answers {
             .find(|(held, _)| held == name)
             .map_or("", |(_, value)| value.trim())
     }
+
+    /// What was picked for `name`, which takes several, and how many of
+    /// each, in the order it was picked.
+    pub fn picked<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+        self.0.iter().filter_map(move |(held, count)| {
+            Some((held.strip_prefix(name)?.strip_prefix('.')?, count.as_str()))
+        })
+    }
+
+    /// Adds one more of what `go` names, or takes it away; whether `go` is
+    /// one that does.
+    fn change(&mut self, go: &str) -> bool {
+        if let Some(held) = go.strip_prefix(REMOVE) {
+            self.0.retain(|(name, _)| name != held);
+            return true;
+        }
+        let Some(held) = go.strip_prefix(ADD) else {
+            return false;
+        };
+        match self.0.iter_mut().find(|(name, _)| name == held) {
+            Some((_, count)) => {
+                if let Ok(many) = count.parse::<u32>() {
+                    *count = many.saturating_add(1).to_string();
+                }
+            }
+            None => self.0.push((held.to_string(), "1".to_string())),
+        }
+        true
+    }
+
+    /// Every answer, by the name it is sent under.
+    fn all<'a>(&'a self, asked: &'a PageField) -> impl Iterator<Item = &'a (String, String)> {
+        self.0.iter().filter(|(held, _)| {
+            held.strip_prefix(asked.name.as_str())
+                .is_some_and(|rest| rest.is_empty() || (several(asked) && rest.starts_with('.')))
+        })
+    }
+}
+
+/// What a press in a basket adds to or takes from, by the name its count is
+/// sent under.
+const ADD: &str = "add:";
+const REMOVE: &str = "remove:";
+
+/// The most different things one answer holds: far more than anybody picks,
+/// and few enough to draw.
+const PICKED: usize = 200;
+
+fn several(asked: &PageField) -> bool {
+    matches!(asked.asks, Asks::Several(_) | Asks::Basket(_))
+}
+
+/// What a form sent for `name`, each once. A count of none, or one that was
+/// cleared, takes it out.
+fn picks(sent: &[(String, String)], name: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (held, value) in sent {
+        let value = value.trim();
+        let id = held
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('.'));
+        if id.is_some_and(|id| !id.is_empty())
+            && !value.is_empty()
+            && value.parse::<i64>() != Ok(0)
+            && out.len() < PICKED
+            && !out.iter().any(|(known, _)| known == held)
+        {
+            out.push((held.clone(), value.to_string()));
+        }
+    }
+    out
 }
 
 /// An answer's field, and what to say is wrong with it.
@@ -94,6 +171,13 @@ pub(super) struct Choice {
     left: Option<String>,
     /// None are left.
     gone: bool,
+    /// How many are, and what each costs, to work out a basket by.
+    many: Option<i64>,
+    cost: Option<Money>,
+    /// What is said when that is too few.
+    short: Option<String>,
+    /// What its route said of it, for the words that write that.
+    item: Value,
 }
 
 /// `answers` to `fields` as the route's input sends them. One left blank is
@@ -105,6 +189,9 @@ pub(super) fn body<'f>(
 ) -> serde_json::Map<String, serde_json::Value> {
     fields
         .filter_map(|asked| {
+            if several(asked) {
+                return chosen(app, asked, answers).map(|value| (asked.name.clone(), value));
+            }
             let answer = answers.get(&asked.name);
             let value = if answer.is_empty() {
                 let nullable = matches!(
@@ -126,6 +213,36 @@ pub(super) fn body<'f>(
             Some((asked.name.clone(), value))
         })
         .collect()
+}
+
+/// What was picked for `asked`, as the route's input sends it. Ticking
+/// nothing is an answer; a basket with nothing in it is none.
+fn chosen(app: &App<'_>, asked: &PageField, answers: &Answers) -> Option<serde_json::Value> {
+    let picked = answers.picked(&asked.name);
+    let out: Vec<serde_json::Value> = match &asked.asks {
+        Asks::Basket(basket) => picked
+            .map(|(id, count)| {
+                let count = match count.parse::<i64>() {
+                    Ok(number) if basket.number => number.into(),
+                    _ => serde_json::Value::from(count),
+                };
+                let mut row = serde_json::Map::new();
+                row.insert(basket.id.clone(), id.into());
+                row.insert(basket.count.clone(), count);
+                row.into()
+            })
+            .collect(),
+        _ => picked.map(|(value, _)| value.into()).collect(),
+    };
+    let nullable = matches!(
+        app.codecs.codecs.get(asked.codec.0 as usize),
+        Some(Codec::Nullable(_))
+    );
+    match (out.is_empty(), &asked.asks) {
+        (true, _) if nullable => Some(serde_json::Value::Null),
+        (true, Asks::Basket(_)) => None,
+        _ => Some(out.into()),
+    }
 }
 
 impl Reader<'_> {
@@ -205,7 +322,12 @@ impl Reader<'_> {
             return self.own(key, &[("limit", &limit)]);
         }
         let key = match (&asked.asks, rule) {
-            (Asks::Flag | Asks::Value { .. } | Asks::Record(_), _) => "page_choice_required",
+            (Asks::Basket(_), "type" | "format" | "malformed") => "page_answer_number",
+            (Asks::Basket(_), "required" | "min_items") => "page_choice_required",
+            (Asks::Basket(_), _) => "page_answer_invalid",
+            (Asks::Flag | Asks::Value { .. } | Asks::Record(_) | Asks::Several(_), _) => {
+                "page_choice_required"
+            }
             (_, "required") => "page_answer_required",
             (Asks::Whole { .. } | Asks::Decimal, "type" | "format" | "malformed") => {
                 "page_answer_number"
@@ -300,7 +422,18 @@ impl Reader<'_> {
                 "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<input id=\"{id}\" name=\"{name}\" {kind} value=\"{value}\"{more}></div>"
             )
         };
-        let options = match &asked.asks {
+        let (asks, many) = match &asked.asks {
+            Asks::Several(of) => (of.as_ref(), true),
+            asks => (asks, false),
+        };
+        let options = match asks {
+            Asks::Several(_) => return None,
+            Asks::Basket(basket) => {
+                let inside = self.basket(&id, name, basket, answers, choices_of(listed, name))?;
+                return Some(format!(
+                    "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}{inside}</fieldset>"
+                ));
+            }
             Asks::Text => {
                 let long = self
                     .rule(asked.codec, |rules| rules.max_length)
@@ -361,7 +494,7 @@ impl Reader<'_> {
                     .collect()
             }
         };
-        if any.is_some() || options.len() > SHOWN {
+        if !many && (any.is_some() || options.len() > SHOWN) {
             let choose = match any {
                 Some(any) => any,
                 None => self.own("page_choose", &[])?,
@@ -386,8 +519,17 @@ impl Reader<'_> {
             "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices\">"
         );
         for (at, (value, words, gone)) in options.into_iter().enumerate() {
-            let picked = if value == answer { " checked" } else { "" };
             let held = if gone { " disabled" } else { "" };
+            if many {
+                let ticked = answers.picked(name).any(|(held, _)| held == value);
+                let picked = if ticked && !gone { " checked" } else { "" };
+                let value = escape_html(value);
+                out.push_str(&format!(
+                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" name=\"{name}.{value}\" value=\"1\"{picked}{held}><label for=\"{id}-{at}\">{words}</label></div>"
+                ));
+                continue;
+            }
+            let picked = if value == answer { " checked" } else { "" };
             let value = escape_html(value);
             out.push_str(&format!(
                 "<div class=\"choice\"><input type=\"radio\" id=\"{id}-{at}\" name=\"{name}\" value=\"{value}\"{picked}{held}><label for=\"{id}-{at}\">{words}</label></div>"
@@ -397,8 +539,138 @@ impl Reader<'_> {
         Some(out)
     }
 
+    /// What is picked and how many of each, what it comes to, and the rest
+    /// of what there is to add.
+    fn basket(
+        &self,
+        id: &str,
+        name: &str,
+        basket: &PageBasket,
+        answers: &Answers,
+        choices: &[Choice],
+    ) -> Option<String> {
+        let mut lines = String::new();
+        let mut rest = String::new();
+        for (at, choice) in choices.iter().enumerate() {
+            let mut words = format!("<span class=\"name\">{}</span>", escape_html(&choice.name));
+            if let Some(price) = &choice.price {
+                words.push_str(&format!(
+                    " <span class=\"price\">{}</span>",
+                    escape_html(price)
+                ));
+            }
+            let held = format!("{name}.{}", choice.id);
+            let count = answers.get(&held);
+            let left = match &choice.short {
+                Some(short) if choice.lacks(count) => Some((short, "wrong")),
+                _ => choice.left.as_ref().map(|left| (left, "left")),
+            };
+            if let Some((left, class)) = left {
+                words.push_str(&format!(
+                    " <span class=\"{class}\">{}</span>",
+                    escape_html(left)
+                ));
+            }
+            // Each button names what it is about, for whoever hears it alone.
+            let press = |go: &str, look: &str, says: &TranslationEntry| {
+                let says = said(says, &choice.item, self.locale, self.plan).ok()?;
+                let called = match says.contains(&choice.name) {
+                    true => None,
+                    false => Some(format!("{says}: {}", choice.name)),
+                };
+                Some(button(
+                    &escape_html(&format!("{go}{held}")),
+                    look,
+                    &says,
+                    called.as_deref(),
+                ))
+            };
+            if !count.is_empty() {
+                let how = said(&basket.how_many, &choice.item, self.locale, self.plan).ok()?;
+                lines.push_str(&format!(
+                    "<li class=\"line\">{words}<div class=\"count\"><label for=\"{id}-{at}\" aria-label=\"{}\">{}</label><input id=\"{id}-{at}\" name=\"{}\" type=\"text\" inputmode=\"numeric\" autocomplete=\"off\" value=\"{}\">{}</div></li>",
+                    escape_html(&format!("{how}: {}", choice.name)),
+                    escape_html(&how),
+                    escape_html(&held),
+                    escape_html(count),
+                    press(REMOVE, "link", &basket.remove)?,
+                ));
+            } else if choice.gone {
+                rest.push_str(&format!("<li class=\"line\">{words}</li>"));
+            } else {
+                rest.push_str(&format!(
+                    "<li class=\"line\">{words}{}</li>",
+                    press(ADD, "second", &basket.add)?
+                ));
+            }
+        }
+        let mut out = match lines.is_empty() {
+            true => format!(
+                "<p class=\"none\">{}</p>",
+                escape_html(&self.says(&basket.choices.none)?)
+            ),
+            false => format!("<ul class=\"basket\">{lines}</ul>"),
+        };
+        if let Some((total, words)) = self.total(name, basket, answers, choices) {
+            out.push_str(&format!(
+                "<p class=\"total\"><span>{}</span> <output>{}</output></p>",
+                escape_html(&words),
+                escape_html(&total)
+            ));
+        }
+        if !rest.is_empty() {
+            out.push_str(&format!("<ul class=\"basket\">{rest}</ul>"));
+        }
+        Some(out)
+    }
+
+    /// What everything picked costs together, and what that is called;
+    /// `None` when nothing says, or it isn't all in one currency.
+    fn total(
+        &self,
+        name: &str,
+        basket: &PageBasket,
+        answers: &Answers,
+        choices: &[Choice],
+    ) -> Option<(String, String)> {
+        let words = self.says(basket.total.as_ref()?)?;
+        let mut sum: Option<Money> = None;
+        for (id, count) in answers.picked(name) {
+            let cost = choices.iter().find(|choice| choice.id == id)?.cost?;
+            let count = Value::Int(count.parse().ok()?);
+            let line = money::multiply(cost, &count, Rounding::HalfEven).ok()?;
+            sum = Some(match sum {
+                Some(sum) => money::add(sum, line).ok()?,
+                None => line,
+            });
+        }
+        Some((self.shows(&Value::Money(sum?))?, words))
+    }
+
     /// What was answered, as someone checking it reads it.
     fn answered(&self, asked: &PageField, answers: &Answers, listed: &Listed) -> Option<String> {
+        let choices = choices_of(listed, &asked.name);
+        let called_so = |id: &str| choices.iter().find(|held| held.id == id).map(|c| c.name.clone());
+        match &asked.asks {
+            Asks::Several(of) => {
+                let picked = answers.picked(&asked.name).map(|(value, _)| match of.as_ref() {
+                    Asks::Value { words, .. } => called(words, value, self.locale, self.plan),
+                    _ => called_so(value),
+                });
+                return Some(picked.collect::<Option<Vec<_>>>()?.join("\n"));
+            }
+            Asks::Basket(basket) => {
+                let picked = answers
+                    .picked(&asked.name)
+                    .map(|(id, count)| Some(format!("{count} × {}", called_so(id)?)));
+                let mut lines = picked.collect::<Option<Vec<_>>>()?;
+                if let Some((total, words)) = self.total(&asked.name, basket, answers, choices) {
+                    lines.push(format!("{words}: {total}"));
+                }
+                return Some(lines.join("\n"));
+            }
+            _ => {}
+        }
         let answer = answers.get(&asked.name);
         if answer.is_empty() {
             return Some(String::new());
@@ -419,7 +691,9 @@ impl Reader<'_> {
                         .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
                 self.shows(&value)
             }
-            Asks::Text | Asks::Email | Asks::Url => Some(answer.to_string()),
+            Asks::Text | Asks::Email | Asks::Url | Asks::Several(_) | Asks::Basket(_) => {
+                Some(answer.to_string())
+            }
         }
     }
 }
@@ -466,8 +740,14 @@ pub(super) async fn listed<'f>(
 ) -> Result<Listed, Box<Response>> {
     let mut out = Vec::new();
     for asked in fields {
-        let Asks::Record(choices) = &asked.asks else {
-            continue;
+        let (choices, short) = match &asked.asks {
+            Asks::Record(choices) => (choices.as_ref(), None),
+            Asks::Several(of) => match of.as_ref() {
+                Asks::Record(choices) => (choices.as_ref(), None),
+                _ => continue,
+            },
+            Asks::Basket(basket) => (&basket.choices, basket.short.as_ref()),
+            _ => continue,
         };
         let Some((call, found)) = call(app, choices.route, request) else {
             return Err(Box::new(runtime_failure(ROUTE_NOT_FOUND, request_id, None)));
@@ -478,7 +758,7 @@ pub(super) async fn listed<'f>(
             return Err(Box::new(answered));
         }
         let rows =
-            rows(reader, choices, &answered.body).ok_or_else(|| Box::new(cant(request_id)))?;
+            rows(reader, choices, short, &answered.body).ok_or_else(|| Box::new(cant(request_id)))?;
         out.push((asked.name.clone(), rows));
     }
     Ok(out)
@@ -490,7 +770,22 @@ fn cant(request_id: &str) -> Response {
     runtime_failure(super::INTERNAL_FAULT, request_id, None)
 }
 
-fn rows(reader: Reader<'_>, choices: &PageChoices, answered: &[u8]) -> Option<Vec<Choice>> {
+impl Choice {
+    /// Whether fewer than `count` are left.
+    fn lacks(&self, count: &str) -> bool {
+        match (self.many, count.parse::<i64>()) {
+            (Some(left), Ok(count)) => count > left,
+            _ => false,
+        }
+    }
+}
+
+fn rows(
+    reader: Reader<'_>,
+    choices: &PageChoices,
+    short: Option<&TranslationEntry>,
+    answered: &[u8],
+) -> Option<Vec<Choice>> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let rows = json.get("items").unwrap_or(&json).as_array()?;
     rows.iter()
@@ -501,8 +796,24 @@ fn rows(reader: Reader<'_>, choices: &PageChoices, answered: &[u8]) -> Option<Ve
                     .codecs
                     .read(choices.item, row, &Path::default(), &mut Vec::new())?;
             let id = row.get(&choices.id)?;
-            let price = match &choices.price {
-                Some(price) => reader.shows(field(&item, price)?),
+            let cost = match &choices.price {
+                Some(price) => Some(field(&item, price)?),
+                None => None,
+            };
+            let price = cost.and_then(|cost| reader.shows(cost));
+            let cost = match cost {
+                Some(Value::Money(cost)) => Some(*cost),
+                _ => None,
+            };
+            let many = match &choices.left {
+                Some(left) => match field(&item, &left.field)? {
+                    Value::Int(many) => Some(*many),
+                    _ => None,
+                },
+                None => None,
+            };
+            let short = match short {
+                Some(words) => Some(said(words, &item, reader.locale, reader.plan).ok()?),
                 None => None,
             };
             let (left, gone) = match &choices.left {
@@ -522,6 +833,10 @@ fn rows(reader: Reader<'_>, choices: &PageChoices, answered: &[u8]) -> Option<Ve
                 price,
                 left,
                 gone,
+                many,
+                cost,
+                short,
+                item,
             })
         })
         .collect()
@@ -650,7 +965,9 @@ async fn stepped(
             .find(|(held, _)| held == name)
             .map(|(_, value)| value.as_str())
     };
-    let answers = Answers::of(&posted, form.steps.iter().flat_map(|step| &step.fields));
+    let mut answers = Answers::of(&posted, form.steps.iter().flat_map(|step| &step.fields));
+    // A press in a basket changes only what is in it.
+    let changed = field(GO).is_some_and(|go| answers.change(go));
     let new_key = |ctx: &mut Ctx<'_>| ctx.new_id().map(|id| crate::uuid_text(&id));
     let key = match field(KEY) {
         Some(key) => Some(key.to_string()),
@@ -684,7 +1001,9 @@ async fn stepped(
         let (Some(from), Some(go)) = (from, field(GO)) else {
             return refused(runtime_failure(INVALID_REQUEST, request_id, None));
         };
-        if go == SEND && from == At::Check && first_wrong(reader, input, form, &answers).is_none() {
+        if changed {
+            drawing.at = from;
+        } else if go == SEND && from == At::Check && first_wrong(reader, input, form, &answers).is_none() {
             let mut answered =
                 submit(app, executor, ctx, request, request_id, &drawing, &field).await;
             if answered.status < 400 {
@@ -739,12 +1058,24 @@ async fn stepped(
     if drawing.at == At::Check
         && let Some((at, name)) = form.steps.iter().enumerate().find_map(|(at, step)| {
             let gone = step.fields.iter().find(|asked| {
-                let answer = answers.get(&asked.name);
-                matches!(asked.asks, Asks::Record(_))
-                    && !answer.is_empty()
-                    && !choices_of(&choices, &asked.name)
+                let there = choices_of(&choices, &asked.name);
+                let gone = |id: &str, count: &str| {
+                    !there
                         .iter()
-                        .any(|choice| choice.id == answer && !choice.gone)
+                        .any(|choice| choice.id == id && !choice.gone && !choice.lacks(count))
+                };
+                let answer = answers.get(&asked.name);
+                match &asked.asks {
+                    Asks::Record(_) => !answer.is_empty() && gone(answer, "1"),
+                    Asks::Several(of) if matches!(**of, Asks::Record(_)) => {
+                        answers.picked(&asked.name).any(|(id, _)| gone(id, "1"))
+                    }
+                    Asks::Basket(_) => {
+                        let mut picked = answers.picked(&asked.name);
+                        picked.any(|(id, count)| gone(id, count))
+                    }
+                    _ => false,
+                }
             })?;
             Some((at, gone))
         })
@@ -913,9 +1244,10 @@ impl Drawing<'_> {
                 continue;
             }
             for asked in &step.fields {
-                let answer = self.answers.get(&asked.name);
-                if !answer.is_empty() {
-                    out.push_str(&hidden(&asked.name, answer));
+                for (name, answer) in self.answers.all(asked) {
+                    if !answer.trim().is_empty() {
+                        out.push_str(&hidden(&escape_html(name), answer.trim()));
+                    }
                 }
             }
         }
@@ -939,6 +1271,13 @@ impl Drawing<'_> {
         listed: &Listed,
         out: &mut String,
     ) -> Option<()> {
+        // Pressing return in a basket goes on, as anywhere else, and never
+        // adds what happens to come first.
+        if step.fields.iter().any(|asked| matches!(asked.asks, Asks::Basket(_))) {
+            out.push_str(&format!(
+                "<button type=\"submit\" class=\"first\" name=\"{GO}\" value=\"{NEXT}\" tabindex=\"-1\" aria-hidden=\"true\"></button>"
+            ));
+        }
         for asked in &step.fields {
             out.push_str(&reader.control("", asked, self.answers, &self.wrong, listed)?);
         }
@@ -1087,6 +1426,35 @@ mod tests {
         assert_eq!(of("address.postcode"), "address");
         assert_eq!(of("lines[0].quantity"), "lines");
         assert_eq!(of("name"), "name");
+    }
+
+    #[test]
+    fn a_basket_holds_each_once_and_none_of_nothing() {
+        let sent: Vec<(String, String)> = [
+            ("lines.a", "2"),
+            ("lines.b", "0"),
+            ("lines.c", " "),
+            ("lines.a", "9"),
+            ("lines.", "1"),
+            ("linesman.d", "1"),
+        ]
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .to_vec();
+        let mut answers = Answers(picks(&sent, "lines"));
+        let held = |answers: &Answers| -> Vec<(String, String)> {
+            answers
+                .picked("lines")
+                .map(|(id, count)| (id.to_string(), count.to_string()))
+                .collect()
+        };
+        let pair = |id: &str, count: &str| (id.to_string(), count.to_string());
+        assert_eq!(held(&answers), [pair("a", "2")]);
+        assert!(answers.change("add:lines.a"));
+        assert!(answers.change("add:lines.b"));
+        assert_eq!(held(&answers), [pair("a", "3"), pair("b", "1")]);
+        assert!(answers.change("remove:lines.a"));
+        assert_eq!(held(&answers), [pair("b", "1")]);
+        assert!(!answers.change("next"));
     }
 
     #[test]

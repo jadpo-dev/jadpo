@@ -21,7 +21,7 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft,
+    Asks, FormWords, PageBasket, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft,
     PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage,
     PageStep, PageWords, SignInByEmail, SignInPage,
 };
@@ -424,8 +424,9 @@ impl Page<'_> {
                     label: self.entry(&key)?,
                     hint: self.entry(&format!("{key}.hint")),
                     asks: match &field.choices {
-                        // A basket (chunk PG10) and a list aren't drawn yet.
-                        _ if field.many => return None,
+                        choices if field.many => {
+                            self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?
+                        }
                         Some(choices) => {
                             Asks::Record(Box::new(self.choices(&lookup, &key, &ty, choices)?))
                         }
@@ -434,6 +435,60 @@ impl Page<'_> {
                 })
             })
             .collect()
+    }
+
+    /// How an answer that is several is given, `ty` being the list's.
+    fn several(
+        &self,
+        lookup: &Lookup<'_>,
+        key: &str,
+        codec: CodecId,
+        ty: &Ty,
+        field: &jadpo_check::journeys::FieldModel,
+        choices: Option<&jadpo_check::journeys::Choices>,
+    ) -> Option<Asks> {
+        let (Ty::List(item) | Ty::Set(item)) = ty else {
+            return None;
+        };
+        let mut codec = codec;
+        let row = loop {
+            match self.table.codecs.get(codec.0 as usize)? {
+                Codec::Nullable(inner) => codec = *inner,
+                Codec::List { item, .. } | Codec::Set { item, .. } => break *item,
+                _ => return None,
+            }
+        };
+        let Some(choices) = choices else {
+            return Some(Asks::Several(Box::new(self.asks(row, item)?)));
+        };
+        let Some(rows) = &field.rows else {
+            let choices = self.choices(lookup, key, item, choices)?;
+            return Some(Asks::Several(Box::new(Asks::Record(Box::new(choices)))));
+        };
+        let Ty::Named(named) = item.as_ref() else {
+            return None;
+        };
+        let fields = lookup.fields(named)?;
+        let id = fields.iter().find(|held| held.name == rows.id)?;
+        let at = fields.iter().position(|held| held.name == rows.count)?;
+        let Codec::Object { fields: codecs, .. } = self.table.codecs.get(row.0 as usize)? else {
+            return None;
+        };
+        let Asks::Whole { number } = self.asks(*codecs.get(at)?, &fields.get(at)?.declared)? else {
+            return None;
+        };
+        let word = |name: &str| self.entry(&format!("{key}.{name}"));
+        Some(Asks::Basket(Box::new(PageBasket {
+            choices: self.choices(lookup, key, &id.declared, choices)?,
+            id: rows.id.clone(),
+            count: rows.count.clone(),
+            number,
+            add: word("add")?,
+            how_many: word("count")?,
+            remove: word("remove")?,
+            total: word("total"),
+            short: word("left.short"),
+        })))
     }
 
     /// How an answer of this type is given; `None` for one that isn't drawn
