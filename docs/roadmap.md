@@ -139,6 +139,14 @@ Developers won't touch Jadpo if it's slower.
   `SqlValue` and `Value`, and `rules_held` reading values a second time
   (`jadpo-runtime/src/data/read.rs`). Done when CPU a request on the
   large-rows workload falls with no change in results.
+- [ ] **9.4c Workers cold start: decoding the program:** `opus · high` a
+  Worker starts about 5 ms behind TypeScript on workerd, and decoding the
+  program is some 37% of a start's CPU for a plan of 26 KB. First find out
+  how much of that is V8 compiling the decoder at its first use, then take
+  what pays: a decoder driven by tables, sections decoded when they are
+  first needed, or the plan as static data, weighed against the module's
+  size. Done when cold start with no added delay falls, measured against the
+  reference.
 - [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
   every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
   node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),

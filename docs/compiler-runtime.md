@@ -9006,14 +9006,15 @@ How each comparison is run, what it measures and how it is kept fair are
 in [benchmarks/README.md](../benchmarks/README.md); timed runs are not
 in the gate. Each optimisation's pull request carries its full results,
 run variation and adverse cells. The latest result for each comparison,
-medians of three rounds, all on one Apple M1 Pro shared with PostgreSQL
-16, the load generator and other work:
+medians of three rounds on one Apple M1 Pro unless the row says
+otherwise, each machine shared with PostgreSQL, the load generator and
+other work:
 
 | Comparison | Workload | Result | Where |
 |---|---|---|---|
 | Native against Bun and Node | Golden todo read / write / signed 50-row list, 64 connections, 2,048 owners (`golden.py`) | CPU a request: native 0.11 / 0.12 / 0.35 ms, Bun 0.19 / 0.47 / 1.06, Node 0.20 / 0.39 / 2.18; p95: native 4.5 / 6.4 / 11.3 ms, Bun 13.2 / 26.5 / 65.1, Node 14.1 / 24.4 / 97.4; native 34,141 / 25,295 / 13,656 req/s, Bun 5,751 / 2,756 / 1,063, Node 5,606 / 3,051 / 707 | Local |
-| Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool | CPU a request, pool included: Jadpo 0.65 / 0.71 / 1.11 ms, TypeScript 1.25 / 1.80 / 2.69; p95: Jadpo 9.4 / 10.3 / 15.8 ms, TypeScript 27.1 / 32.9 / 42.4; Jadpo 1,981 / 1,725 / 1,294 req/s, TypeScript 949 / 683 / 444 | Local workerd |
-| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; Jadpo on workerd 70 ms, TypeScript on workerd 65 ms | Local |
+| Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool; on an Apple M6, six rounds of Jadpo and three of TypeScript | CPU a request, pool included: Jadpo 0.25 / 0.31 / 0.46 ms, TypeScript 0.49 / 0.74 / 1.25; p95: Jadpo 3.4 / 4.3 / 5.6 ms, TypeScript 10.3 / 14.0 / 20.2; Jadpo 5,363 / 4,182 / 3,296 req/s, TypeScript 2,724 / 1,926 / 1,071 | Local workerd |
+| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; on an Apple M6, Jadpo on workerd about 40 ms, TypeScript on workerd 35 ms | Local |
 | Wasm on workerd against Bun, background | 10,000 durable deliveries in 100 ticks, four lanes, warm services (`deliveries.py --mode warm`) | workerd 2,239 deliveries/s, tick p95 55 ms; Bun 4,017/s, 29 ms | Local workerd |
 | Wasm on workerd against Bun, connected subscriber | 10,000 deliveries, each one HTTP call (`connected_deliveries.py`) | workerd 1,435 deliveries/s, 63% of Bun's | Local workerd |
 | Idle tick | Completed-hour tick, empty store (`idle_ticks.py`) | 5 runtime statements; workerd p95 2.9 ms | Local workerd |
@@ -9028,6 +9029,10 @@ are not open-loop latency targets or production capacity; the host was
 not isolated. Native is ahead of Bun and Node on CPU a request, p95 and
 cold start in every golden cell, and Jadpo's Wasm build ahead of
 TypeScript on workerd on CPU a request and p95 in every cell; its cold
-start is 4.6 ms behind, and closing that is open work on [the
-roadmap](roadmap.md). Reproduce a row with its harness's commands in
+start is about 5 ms behind, and closing that is open work on [the
+roadmap](roadmap.md). The TypeScript side of the workerd rows is partial:
+5 of its 14 runs failed, three for reasons not found, and were run again.
+A start's wait on the database grows with the distance to it: with a 20 ms
+round trip added, Jadpo's start on workerd takes 100 ms. The benchmark has
+one store, so comparing several together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else building.
