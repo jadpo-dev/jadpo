@@ -738,6 +738,8 @@ mod air {
     /// OpenThread takes of what it is given is what gets there.
     #[test]
     fn hosts_and_a_device_reach_each_other_over_the_air() {
+        // Built here, where there is a network to build with.
+        drop(Air::new(6).radio(1));
         a_home("over the air");
     }
 
