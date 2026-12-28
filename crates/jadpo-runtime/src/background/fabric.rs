@@ -193,6 +193,16 @@ pub enum Radio {
     Lost { message: String },
     /// It is given up until the app restarts, for `message`.
     Stopped { message: String },
+    /// As its network's border router (area 11, "Jadpo as a border router";
+    /// chunk MT17), Jadpo announces a route to `route` on `interface`, and
+    /// gives the network there the address range `range` if it had none.
+    Announced {
+        interface: String,
+        route: String,
+        range: Option<String>,
+    },
+    /// It announces nothing there, for `message`.
+    Unannounced { message: String },
 }
 
 /// How a removal went.

@@ -24,6 +24,11 @@ impl MatterFabric {
         match *self {}
     }
 
+    /// Takes back what a border router announced, which it never is.
+    pub fn stop_routing(&self) {
+        match *self {}
+    }
+
     /// The controller the runtime's workers call.
     pub fn controller(self: &Arc<MatterFabric>) -> Rc<dyn jadpo_runtime::fabric::Controller> {
         match **self {}
@@ -47,6 +52,11 @@ pub fn fabric(
             ),
         )),
     }
+}
+
+/// A server without Matter is given no permission for a border router.
+pub fn keep_permissions() -> std::io::Result<()> {
+    Ok(())
 }
 
 /// Never a border router, which only a Matter connection makes a server.

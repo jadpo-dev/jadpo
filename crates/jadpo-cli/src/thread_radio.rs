@@ -30,10 +30,18 @@
 //!   diagnostic's words, since that is what they are. One that was in use
 //!   keeps its firmware and network, so that it is plain which radio is
 //!   meant.
+//! - *A border router* says so in its role, once it is one: what is
+//!   announced, and where, is on two lines of its own, `route` and `range`,
+//!   to compare with what another machine on the network has. One that
+//!   should be and isn't is an alert with `reason` and `next`, though the
+//!   radio and its devices are well (*assumption*: what the app was told to
+//!   do isn't done).
 //! - *Which way each device is reached* is told only while the radio is on
 //!   its network or there is none: in between nobody knows.
-//! - *Never shown:* the dataset, a key, the extended PAN id, or which
-//!   devices they are, for which there is `jadpo matter devices`.
+//! - *Never shown:* the dataset, a key, or which devices they are, for
+//!   which there is `jadpo matter devices`. Nor is the extended PAN id,
+//!   though a range given to the home's network is made from it, as every
+//!   border router makes one, and is no secret there.
 //!
 //! ```text
 //! $ jadpo thread
@@ -193,9 +201,31 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
     field("radio", text("device"));
     field("firmware", text("firmware"));
     field("network", network(&radio["network"]));
-    field("role", text("role"));
-    field("reason", text("reason"));
-    field("next", text("next"));
+    let joined = state == "joined";
+    let router = &radio["border_router"];
+    let routing = |name: &str| router[name].as_str().filter(|_| joined);
+    let routes = routing("state") == Some("announcing");
+    let role = text("role").map(|role| match routes {
+        true => format!("{role} · border router"),
+        false => role,
+    });
+    let interface = routing("interface").unwrap_or_default();
+    field("role", role);
+    if routing("state") == Some("another") {
+        field("route", Some("by another border router".to_string()));
+    } else if routes {
+        field(
+            "route",
+            routing("route").map(|to| format!("{to} · announced on {interface}")),
+        );
+        field(
+            "range",
+            routing("range").map(|to| format!("{to} · given to {interface}")),
+        );
+    }
+    let why = |name: &str| text(name).or(routing(name).map(str::to_string));
+    field("reason", why("reason"));
+    field("next", why("next"));
     field("devices", Some(devices.field()));
 
     let facts = |first: Option<String>| -> Vec<Fact> {
@@ -207,6 +237,12 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
     };
     let on = || Some(connection.to_string());
     let (outcome, words, facts, hint) = match state {
+        "joined" if routing("state") == Some("waiting") => (
+            Outcome::Alert,
+            "border router waiting".to_string(),
+            facts(text("role")),
+            None,
+        ),
         "joined" if devices.unreachable > 0 => (
             Outcome::Alert,
             "thread up".to_string(),

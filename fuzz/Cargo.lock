@@ -2277,13 +2277,17 @@ dependencies = [
 name = "jadpo-thread"
 version = "0.9.0"
 dependencies = [
+ "async-channel",
  "async-io",
  "domain",
  "futures-lite",
+ "getrandom",
  "jadpo-std",
+ "nix",
  "p256",
  "rustix",
  "serial2",
+ "sha2",
  "zeroize",
 ]
 

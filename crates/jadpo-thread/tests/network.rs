@@ -14,6 +14,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use jadpo_thread::border::Side;
 use jadpo_thread::hdlc::{Decoder, encoded};
 use jadpo_thread::{Config, Happened, Mesh, Radio, State, Status};
 use zeroize::Zeroizing;
@@ -43,11 +44,13 @@ fn a_process_with_a_radio() {
         .read_line(&mut text)
         .unwrap();
     let mesh = Mesh::default();
+    // A border router with no interface of its own, which takes Linux.
+    let border = Side::new(u32::MAX);
     let config = Config {
         device: device.into(),
         dataset: Zeroizing::new(bytes(text.trim())),
         mesh: mesh.clone(),
-        own: None,
+        border: Some(border.clone()),
     };
     let radio = Radio::start(config, |happened| {
         let line = match happened {
@@ -82,6 +85,18 @@ fn a_process_with_a_radio() {
                     let _ = writeln!(std::io::stderr(), "said status: {}", shown(&now));
                     known = Some(now);
                 }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        threads.spawn(|| {
+            let mut known = None;
+            while !stopping.load(Ordering::SeqCst) {
+                let now = border.network().map(|network| network.route);
+                if now != known {
+                    let now = now.map_or("none".to_string(), |range| range.to_string());
+                    let _ = writeln!(std::io::stderr(), "said range: {now}");
+                }
+                known = now;
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
@@ -230,6 +245,19 @@ impl Process {
         }
     }
 
+    /// What it said that starts with `words`, before now or once it does.
+    fn has_said(&mut self, words: &str) -> String {
+        let said = |line: &String| {
+            line.strip_prefix("said ")?
+                .strip_prefix(words)
+                .map(str::to_string)
+        };
+        match self.heard.iter().find_map(said) {
+            Some(rest) => rest,
+            None => self.says(words)[words.len()..].to_string(),
+        }
+    }
+
     /// Stops it as an app stops, and gives all it said.
     fn closed(mut self) -> Vec<String> {
         drop(self.running.stdin.take());
@@ -247,7 +275,9 @@ impl Drop for Process {
 }
 
 /// The chunk's own: two processes form and join one network from one
-/// dataset, and one with another dataset stays apart.
+/// dataset, and one with another dataset stays apart. Each is its network's
+/// border router, and those of one network give it one address range (chunk
+/// MT17).
 #[test]
 fn two_processes_form_and_join_one_network_from_one_dataset() {
     let air = Air::new(0);
@@ -266,6 +296,9 @@ fn two_processes_form_and_join_one_network_from_one_dataset() {
     second.says("child");
     second.says("router");
     apart.says("leader");
+    let given = first.has_said("range: fd");
+    assert_eq!(second.has_said("range: fd"), given);
+    assert_ne!(apart.has_said("range: fd"), given);
     for (process, never) in [(first, "child"), (second, "leader"), (apart, "child")] {
         let heard = process.closed();
         let said = |words: &str| heard.iter().any(|line| line.starts_with(words));

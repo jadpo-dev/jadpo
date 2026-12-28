@@ -8,5 +8,7 @@ mod line;
 mod network;
 mod refused;
 mod registry;
+#[cfg(target_os = "linux")]
+mod routing;
 #[cfg(feature = "openthread")]
 mod simulated;

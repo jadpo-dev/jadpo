@@ -3,7 +3,7 @@
 //! and a port.
 //!
 //! The `openthread` crate has no safe call for a network's services, so
-//! this file has all the `unsafe` of Jadpo's: four calls of OpenThread's C
+//! this file has the `unsafe` that takes: four calls of OpenThread's C
 //! interface, each in [`OpenThread::with_instance`], which gives the
 //! instance only while nothing else uses it. What must hold for them:
 //!
@@ -83,7 +83,7 @@ impl Advert {
 }
 
 /// A wait another machine's is unlikely to match: one to four seconds.
-fn wait() -> Duration {
+pub(crate) fn wait() -> Duration {
     let mut random = [0; 2];
     // Without randomness the longest will do.
     let part = match getrandom::fill(&mut random) {
