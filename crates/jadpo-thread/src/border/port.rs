@@ -182,7 +182,7 @@ impl Port {
 
     /// The messages that take back all that was said, to be [sent][
     /// Port::part] more than once.
-    pub(super) fn farewell(&mut self) -> Vec<Vec<u8>> {
+    pub(super) fn goodbyes(&mut self) -> Vec<Vec<u8>> {
         self.publisher.stop()
     }
 

@@ -327,7 +327,7 @@ pub fn answer(
 /// Takes back `records`, as many as there is room for, and how many those
 /// are: each by itself, so that what another says of the same name stays
 /// (section 10.1). `None` where there is nothing to take back.
-pub fn farewell(records: &[Record]) -> Option<(Vec<u8>, usize)> {
+pub fn goodbye(records: &[Record]) -> Option<(Vec<u8>, usize)> {
     let alone: Vec<(&[Record], u32)> = records.chunks(1).take(64).map(|one| (one, 0)).collect();
     let (message, count, _) = written(begun().answer(), &alone, &[], false);
     (count > 0).then_some((message, count))

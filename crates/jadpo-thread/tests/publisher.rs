@@ -961,6 +961,50 @@ fn however_fast_it_is_asked_each_record_is_said_once_a_second() {
 }
 
 /// As many devices as there is room for, and one of them that never rests.
+/// However it comes to be said again: the fuzz target found both.
+#[test]
+fn a_change_repeats_nothing_said_within_a_second() {
+    let later = Instant::now() + secs(7200);
+    let mut two = plug(later);
+    two.addresses.push(address(6));
+    let mut link = Link::settled(&[two]);
+    let is_there = |page: &Page| page.all().contains(&AT.to_string());
+
+    // One of two addresses goes, and a port changes, just after all were
+    // said.
+    link.hears(
+        neighbour(9),
+        &question(&[("1234567890ABCDEF.local", Rtype::AAAA)], &[], false),
+    );
+    let said = link.runs(ms(130)).iter().any(|(_, page)| is_there(page));
+    assert!(said, "asked for");
+    let mut one = plug(later);
+    one.port = 5541;
+    link.registers(&[one]);
+    let sent = link.runs(ms(700));
+    let place = PLACE.replace("5540", "5541");
+    assert!(sent.iter().any(|(_, page)| page.all().contains(&place)));
+    assert!(!sent.iter().any(|(_, page)| is_there(page)), "{sent:#?}");
+    assert!(link.runs(ms(500)).iter().any(|(_, page)| is_there(page)));
+
+    // Given up, and back as soon as may be.
+    link.runs(secs(10));
+    link.asks("1234567890ABCDEF.local", Rtype::AAAA);
+    let before = link.now;
+    link.hears(
+        neighbour(9),
+        &question(&[("1234567890ABCDEF.local", Rtype::AAAA)], &[], false),
+    );
+    assert!(link.runs(ms(1)).iter().any(|(_, page)| is_there(page)));
+    link.hears(neighbour(2), &claim(&elsewhere(9)));
+    let mut back = plug(later + secs(9));
+    back.port = 5541;
+    link.registers(&[back]);
+    let sent = link.runs(secs(5));
+    let (first, _) = sent.iter().find(|(_, page)| is_there(page)).unwrap();
+    assert!(link.start + *first >= before + secs(1));
+}
+
 #[test]
 fn a_crowd_is_said_in_few_packets_and_one_device_cant_flood_the_link() {
     let later = Instant::now() + secs(7200);

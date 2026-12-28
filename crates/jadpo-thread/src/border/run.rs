@@ -276,8 +276,8 @@ impl Work {
             && let Some(port) = &mut on.port
             && !port.is_on(&on.link)
         {
-            let farewell = port.farewell();
-            port.part(&farewell);
+            let devices = port.goodbyes();
+            port.part(&devices);
             on.port = None;
         }
     }
@@ -294,8 +294,8 @@ impl Work {
     fn close(&mut self) {
         if let Some(mut on) = self.on.take() {
             if let Some(port) = &mut on.port {
-                let farewell = port.farewell();
-                port.part(&farewell);
+                let devices = port.goodbyes();
+                port.part(&devices);
             }
             for address in on.addresses {
                 let _ = netlink::remove(&self.netlink, on.link.index, (address, Prefix::LENGTH));
@@ -461,9 +461,9 @@ impl Work {
     async fn leave(&mut self) {
         if let Some(on) = &mut self.on {
             let goodbye = on.announcer.stop(Instant::now());
-            let farewell = on.port.as_mut().map(Port::farewell).unwrap_or_default();
+            let devices = on.port.as_mut().map(Port::goodbyes).unwrap_or_default();
             for turn in 0..GOODBYES {
-                if goodbye.is_none() && farewell.is_empty() {
+                if goodbye.is_none() && devices.is_empty() {
                     break;
                 }
                 if turn > 0 {
@@ -473,7 +473,7 @@ impl Work {
                     let _ = on.put(nd::HOSTS, goodbye);
                 }
                 if let Some(port) = &on.port {
-                    port.part(&farewell);
+                    port.part(&devices);
                 }
             }
         }

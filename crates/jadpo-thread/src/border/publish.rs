@@ -70,14 +70,14 @@ const PROBING: Duration = Duration::from_millis(250);
 const DEFERS: Duration = Duration::from_secs(1);
 
 /// How many times something new is said.
-const ANNOUNCEMENTS: u8 = 2;
+const TIMES: u8 = 2;
 
 /// How many times something gone is.
 const GOODBYES: u8 = 2;
 const LEAVING_MAX: usize = 4 * SERVICES;
 
 /// The most messages that take back everything at the end.
-const FAREWELLS: usize = 64;
+const GOODBYES_MOST: usize = 64;
 
 /// How long an answer others may give too waits, at random (section 6), and
 /// one to an asker that says more of what it knows (section 7.2).
@@ -182,13 +182,13 @@ impl Room {
 /// A name on the link, and whether Jadpo may say anything of it.
 #[derive(Clone, Copy, Debug)]
 struct Claim {
-    stage: Stage,
+    state: State,
     /// When something last said otherwise of it.
     upset: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+enum State {
     /// It is being asked for, and was so many times.
     Probing { sent: u8, next: Instant },
     /// It is Jadpo's to say.
@@ -205,7 +205,7 @@ enum Stage {
 impl Claim {
     fn new(begins: Instant) -> Claim {
         Claim {
-            stage: Stage::Probing {
+            state: State::Probing {
                 sent: 0,
                 next: begins,
             },
@@ -214,19 +214,19 @@ impl Claim {
     }
 
     fn is_won(&self) -> bool {
-        self.stage == Stage::Won
+        self.state == State::Won
     }
 
     fn is_lost(&self) -> bool {
-        matches!(self.stage, Stage::Lost { .. })
+        matches!(self.state, State::Lost { .. })
     }
 
     fn again(&mut self, begins: Instant) {
-        self.stage = Claim::new(begins).stage;
+        self.state = Claim::new(begins).state;
     }
 
     fn lose(&mut self, now: Instant) {
-        self.stage = Stage::Lost {
+        self.state = State::Lost {
             asked: 0,
             next: now + LOOKS,
             wait: LOOKS,
@@ -234,9 +234,9 @@ impl Claim {
     }
 
     fn next(&self) -> Option<Instant> {
-        match self.stage {
-            Stage::Probing { next, .. } | Stage::Lost { next, .. } => Some(next),
-            Stage::Won => None,
+        match self.state {
+            State::Probing { next, .. } | State::Lost { next, .. } => Some(next),
+            State::Won => None,
         }
     }
 }
@@ -309,17 +309,17 @@ impl Device {
     }
 
     /// Notes how long it is registered for now, and whether that is longer.
-    fn renewed(&mut self, to_be: &Wanted) -> bool {
-        let mut renewed = false;
+    fn lasts_longer(&mut self, to_be: &Wanted) -> bool {
+        let mut lasts_longer = false;
         for service in &mut self.services {
             let mut there = to_be.services.iter();
             if let Some((.., until)) = there.find(|(name, ..)| *name == service.name) {
-                renewed |= *until > service.until;
+                lasts_longer |= *until > service.until;
                 service.until = *until;
             }
         }
         self.lasts();
-        renewed
+        lasts_longer
     }
 
     /// Asks again for the names that were lost.
@@ -354,7 +354,7 @@ struct Set {
     /// When it is said next, for whom alone if anyone, and how many times
     /// more it is said by itself.
     due: Option<Instant>,
-    asker: Option<SocketAddr>,
+    alone: Option<SocketAddr>,
     announced: u8,
     said: Option<Instant>,
 }
@@ -384,12 +384,12 @@ impl Set {
     }
 
     /// Has it said at `at`, or as soon after as it may be.
-    fn say(&mut self, at: Instant, asker: Option<SocketAddr>) {
+    fn say(&mut self, at: Instant, alone: Option<SocketAddr>) {
         let at = self.said.map_or(at, |said| at.max(said + APART));
-        self.asker = match self.due {
+        self.alone = match self.due {
             // One that knows it already doesn't speak for another.
-            Some(_) if self.asker != asker => None,
-            _ => asker,
+            Some(_) if self.alone != alone => None,
+            _ => alone,
         };
         self.due = Some(self.due.map_or(at, |due| due.min(at)));
     }
@@ -397,7 +397,7 @@ impl Set {
     /// Notes that everyone was told.
     fn told(&mut self, now: Instant) {
         self.said = Some(now);
-        self.asker = None;
+        self.alone = None;
         self.announced = self.announced.saturating_sub(1);
         self.due = (self.announced > 0).then(|| now + APART);
     }
@@ -409,7 +409,7 @@ impl Set {
         if self.announced > 0 {
             self.due = self.due.map(|due| due.max(now + APART));
         } else {
-            (self.due, self.asker) = (None, None);
+            (self.due, self.alone) = (None, None);
         }
     }
 }
@@ -452,6 +452,9 @@ pub struct Publisher {
     /// And each record.
     records: HashMap<Key, usize>,
     leaving: Vec<Leaving>,
+    /// When each record was said to everyone, for as long as it can't be
+    /// again.
+    said: HashMap<Key, Instant>,
     replies: VecDeque<Sending>,
     room: Room,
     reply_room: Room,
@@ -478,6 +481,7 @@ impl Publisher {
             index: HashMap::new(),
             records: HashMap::new(),
             leaving: Vec::new(),
+            said: HashMap::new(),
             replies: VecDeque::new(),
             room: Room::new(AT_ONCE, EVERY, now),
             reply_room: Room::new(REPLIES_AT_ONCE, EVERY, now),
@@ -584,12 +588,12 @@ impl Publisher {
             let Some(claim) = self.claim(name) else {
                 continue;
             };
-            match claim.stage {
-                Stage::Won => {
+            match claim.state {
+                State::Won => {
                     claim.lose(now);
                     lost = true;
                 }
-                Stage::Probing { .. } => {
+                State::Probing { .. } => {
                     let mut ours: Vec<(u16, Vec<u8>)> = ours
                         .iter()
                         .map(|data| (data.kind().to_int(), data.bytes()))
@@ -600,7 +604,7 @@ impl Publisher {
                         claim.again(now + DEFERS);
                     }
                 }
-                Stage::Lost { .. } => {}
+                State::Lost { .. } => {}
             }
         }
         if lost {
@@ -633,15 +637,15 @@ impl Publisher {
             let Some(claim) = self.claim(&heard.owner) else {
                 continue;
             };
-            match &mut claim.stage {
+            match &mut claim.state {
                 // What was said before it is asked for is no answer.
-                Stage::Probing { sent: 0, .. } => {}
+                State::Probing { sent: 0, .. } => {}
                 // Nor may the first be, but on its way already from whoever
                 // gives the name up; and two that say the same name may be
                 // on two links that were then joined (section 9). So it is
                 // asked for again, once.
-                stage @ (Stage::Probing { .. } | Stage::Won) if !gone && !agrees => {
-                    let wait = if *stage == Stage::Won {
+                state @ (State::Probing { .. } | State::Won) if !gone && !agrees => {
+                    let wait = if *state == State::Won {
                         Duration::ZERO
                     } else {
                         DEFERS
@@ -655,7 +659,7 @@ impl Publisher {
                     upset.push(&heard.owner);
                 }
                 // What it was lost to is there still, or going.
-                Stage::Lost { asked, next, wait } => {
+                State::Lost { asked, next, wait } => {
                     if gone {
                         (*asked, *next) = (0, now + APART);
                     } else if *asked > 0 {
@@ -818,10 +822,10 @@ impl Publisher {
     fn knows(&mut self, from: SocketAddr, known: &HashSet<usize>) {
         for at in known {
             if let Some(set) = self.sets.get_mut(*at)
-                && set.asker == Some(from)
+                && set.alone == Some(from)
                 && set.announced == 0
             {
-                (set.due, set.asker) = (None, None);
+                (set.due, set.alone) = (None, None);
             }
         }
     }
@@ -925,8 +929,8 @@ impl Publisher {
     pub fn next(&self) -> Option<Instant> {
         let claims = self.claims().filter_map(|(_, claim)| claim.next());
         // One asked for as often as it is needs no room to be won.
-        let won = self.claims().filter_map(|(_, claim)| match claim.stage {
-            Stage::Probing { sent: PROBES, next } => Some(next),
+        let won = self.claims().filter_map(|(_, claim)| match claim.state {
+            State::Probing { sent: PROBES, next } => Some(next),
             _ => None,
         });
         let sets = self.sets.iter().filter_map(|set| set.due);
@@ -957,7 +961,7 @@ impl Publisher {
             let changes = !device.is(&to_be);
             // One that says again that it is here says so after whoever has
             // its names.
-            let returns = (device.renewed(&to_be) || changes) && device.is_lost();
+            let returns = (device.lasts_longer(&to_be) || changes) && device.is_lost();
             if !changes && !returns {
                 continue;
             }
@@ -1054,10 +1058,10 @@ impl Publisher {
     fn win(&mut self, now: Instant) {
         let mut won = false;
         for (_, claim) in self.claims_mut() {
-            if let Stage::Probing { sent: PROBES, next } = claim.stage
+            if let State::Probing { sent: PROBES, next } = claim.state
                 && next <= now
             {
-                claim.stage = Stage::Won;
+                claim.state = State::Won;
                 won = true;
             }
         }
@@ -1073,7 +1077,7 @@ impl Publisher {
             of: Some(of.clone()),
             until,
             due: None,
-            asker: None,
+            alone: None,
             announced: 0,
             said: None,
         };
@@ -1152,13 +1156,19 @@ impl Publisher {
             });
             match old {
                 Some(old) if old.records == set.records => {
-                    (set.due, set.asker) = (old.due, old.asker);
+                    (set.due, set.alone) = (old.due, old.alone);
                     (set.announced, set.said) = (old.announced, old.said);
                 }
                 // The types there are aren't one device's news.
                 _ if set.of.is_none() => {}
                 _ => {
-                    (set.announced, set.due) = (ANNOUNCEMENTS, Some(now));
+                    // Some of it may have been said a moment ago, before
+                    // it changed or was given up.
+                    let said = set.records.iter();
+                    let said = said.filter_map(|record| self.said.get(&record.key()));
+                    set.said = said.max().copied();
+                    set.announced = TIMES;
+                    set.say(now, None);
                     self.leaving
                         .retain(|gone| !set.records.contains(&gone.record));
                 }
@@ -1200,8 +1210,8 @@ impl Publisher {
 
     /// Asks for the names to be asked for now, as many as fit.
     fn probes(&mut self, now: Instant) -> Option<Vec<u8>> {
-        let is_due = |claim: &Claim| match claim.stage {
-            Stage::Probing { sent, next } => sent < PROBES && next <= now,
+        let is_due = |claim: &Claim| match claim.state {
+            State::Probing { sent, next } => sent < PROBES && next <= now,
             _ => false,
         };
         // More than a packet holds.
@@ -1227,7 +1237,7 @@ impl Publisher {
         };
         for (name, _) in &due {
             if let Some(claim) = self.claim(name)
-                && let Stage::Probing { sent, next } = &mut claim.stage
+                && let State::Probing { sent, next } = &mut claim.state
             {
                 (*sent, *next) = (*sent + 1, now + PROBING);
             }
@@ -1240,7 +1250,7 @@ impl Publisher {
     fn looks(&mut self, now: Instant) -> Option<Vec<u8>> {
         let mut asking: Vec<Name> = Vec::new();
         for (name, claim) in self.claims_mut() {
-            if let Stage::Lost { asked, next, .. } = claim.stage
+            if let State::Lost { asked, next, .. } = claim.state
                 && next <= now
             {
                 if asked < ASKS {
@@ -1256,7 +1266,7 @@ impl Publisher {
         let (message, count) = mdns::question(asking.iter());
         for name in asking.iter().take(count) {
             if let Some(claim) = self.claim(name)
-                && let Stage::Lost { asked, next, .. } = &mut claim.stage
+                && let State::Lost { asked, next, .. } = &mut claim.state
             {
                 *asked += 1;
                 *next = now + if *asked < ASKS { APART } else { SILENCE };
@@ -1294,14 +1304,19 @@ impl Publisher {
             }
             return None;
         }
+        self.said.retain(|_, said| now < *said + APART);
         for at in due.iter().take(answered) {
             if let Some(set) = self.sets.get_mut(*at) {
                 set.told(now);
+                let records = set.records.iter();
+                self.said.extend(records.map(|record| (record.key(), now)));
             }
         }
         for at in beside.iter().take(added) {
             if let Some(set) = self.sets.get_mut(*at) {
                 set.said_beside(now);
+                let records = set.records.iter();
+                self.said.extend(records.map(|record| (record.key(), now)));
             }
         }
         Some(message)
@@ -1316,7 +1331,7 @@ impl Publisher {
             .take(64)
             .map(|one| one.record.clone())
             .collect();
-        let (message, mut told) = mdns::farewell(&due)?;
+        let (message, mut told) = mdns::goodbye(&due)?;
         self.leaving.retain_mut(|one| {
             if told > 0 && one.next <= now {
                 told -= 1;
@@ -1348,10 +1363,10 @@ impl Publisher {
         self.index.clear();
         self.records.clear();
         self.replies.clear();
-        self.settles = None;
+        (self.range, self.gone, self.settles) = (None, None, None);
         let mut messages = Vec::new();
-        while messages.len() < FAREWELLS
-            && let Some((message, count)) = mdns::farewell(&all)
+        while messages.len() < GOODBYES_MOST
+            && let Some((message, count)) = mdns::goodbye(&all)
         {
             all.drain(..count.min(all.len()));
             messages.push(message);

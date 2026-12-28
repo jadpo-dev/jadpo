@@ -13482,17 +13482,61 @@ The log says what is announced and where
 `range`), and why it is nothing (`matter.border_router_unannounced`).
 `jadpo thread` shows the same.
 
+#### Which devices it publishes
+
+A Thread device tells its network's registration server where it is, for a
+lease of an hour or two that it renews. That server is Jadpo, unless a hub
+on the same Thread network already is. While it is, Jadpo publishes each
+Matter device registered with it on your network by mDNS, where phones, hubs
+and other controllers look for one. A change is published as it is
+registered. A device that leaves, or whose lease ends, is taken back at once.
+
+- **Only Matter's two services** are published: a device on a fabric
+  (`_matter._tcp`), and one that can be paired, or shared with another app
+  (`_matterc._udp`), with the text and the port it registered. Nothing else
+  a device registers is.
+- **Only under the names Matter makes**, which are digits, so no Thread
+  device can pass for a printer or for the machine Jadpo runs on.
+- **Only its addresses in the Thread network's own range**, the one the
+  route goes to: none on your network, and none that works inside the Thread
+  network alone.
+
+Jadpo asks your network whether a name is free before it uses it, and leaves
+a name that anything else answers to with whatever has it. When a device
+goes over to another border router, such as a hub, Jadpo stops publishing it
+as soon as that one asks for its name. It publishes the device again when
+the device registers with Jadpo again, or once nothing else answers to the
+name.
+
+What is published lasts two minutes unless it is said again. When the app
+stops, Jadpo takes it all back first. When it crashes or is killed, the
+devices are gone from your network within two minutes. A radio that is lost
+changes nothing for a minute.
+
+It uses mDNS's port, UDP 5353, together with the machine's own mDNS, such as
+Avahi or systemd-resolved, and takes nothing from it. A program that keeps
+the port to itself leaves none: Jadpo then goes on as a border router
+without publishing, says why in `jadpo thread` and the log
+(`matter.border_router_unpublished`), and tries again every ten seconds.
+`jadpo thread` shows how many devices are published, and how many another
+machine answers for.
+
+#### What its permissions reach
+
 A service manager gives a server that isn't root its permissions in a way
 that every program it starts has them too. Jadpo stops that as it starts,
-before anything else, so none of them can change your network. A server that is root in a container has its permissions by
-being root, and so do the programs it starts there.
+before anything else, so none of them can change your network. A server that
+is root in a container has its permissions by being root, and so do the
+programs it starts there.
 
 ### Both at once
 
 Jadpo reaches each device where it finds it: through its own radio for a
 device on its own network, and over IP through a border router for the
 rest. A device it finds both ways is reached through its radio, and over
-IP when the radio can't reach it.
+IP when the radio can't reach it. Where Jadpo is itself the border router
+that leads to a device, what it publishes of the device is no second way:
+it leads back to the radio.
 
 When the radio is lost, as when it is unplugged, the devices also found
 over IP answer there from the next command on, and their reports follow
@@ -13513,10 +13557,10 @@ more than Rust ([What it compiles
 with](14-tooling.md#what-it-compiles-with)). A released `jadpo` for Linux
 or macOS has it, for `jadpo dev`.
 
-As a border router Jadpo so far announces the Thread network, and answers
-at one address of its own there. It passes nothing on yet: publishing the
-Thread devices, forwarding and NAT64 aren't built, so another machine
-doesn't reach the devices themselves through it.
+As a border router Jadpo so far announces the Thread network, publishes its
+devices, and answers at one address of its own there. It passes nothing on
+yet: forwarding and NAT64 aren't built, so another machine finds the devices
+and doesn't reach them through it.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -14295,7 +14339,7 @@ package's name, as its types are.
 | Matter device reports | Built: a Matter connection in `receiving:`, its events and its keys checked (`receiving.invalid`); one subscription for each device covering the clusters `receiving:` lists, its descriptor and its basic information, `min_interval:`, held to, `max_interval:` and the device's own choice; values the specification doesn't allow left out; each change emitted as its cluster's `Changed` event in the transaction that keeps the state, its id from the device's data version; a subscription opened again with a new session, after a wait that doubles to a minute; reachability with `Matter.ReachabilityChanged`, `Matter.DeviceChanged`, and `Matter.DeviceRemoved` for a device that left by itself; and a simulated device's reports on `jadpo dev` ([What devices report](#what-devices-report), [Subscriptions](#subscriptions)). |
 | Thread through a border router on the network | Built: `thread: { dataset: }` and `Matter.ThreadDataset` settings, pasted and checked, made with `--generate`, or read from a border router with `jadpo thread dataset fetch`, against OpenThread's own border router over a simulated radio; and a Thread device out of its box paired with them, against the test rig's virtual device ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Built: `thread: { radio: }`, on Linux and macOS: OpenThread over a radio co-processor speaking Spinel on USB, forming or joining a network by its dataset as a router, the firmware check, a radio lost and found again, and `jadpo thread`; devices registering with Jadpo, a Thread device paired out of its box onto that network, and its commands and reports through the radio; and a device found both ways reached through the radio, and over IP while that can't; all against OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own), [Both at once](#both-at-once)). |
-| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; its network interface, gone when the process is; the Thread network's address range, a route to it announced on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: publishing the Thread network's devices on mDNS, forwarding and NAT64. |
+| Jadpo as a Thread border router | Partly built: `border_router: true` and its checks, and `NetworkChange.border_router`; a build for another system than Linux refused, and the permissions listed by `jadpo build` and checked as the deployable starts, each one missing named with its fix; its network interface, gone when the process is; the Thread network's address range, a route to it announced on the home's network, and a range for that one when no router gives it one, settled with other border routers and taken back as the app stops; the Matter devices registered with Jadpo published on the home's network by mDNS, changed and taken back as they are, beside another border router and the machine's own mDNS; and `jadpo thread` and the log saying so ([Jadpo as a border router](#jadpo-as-a-border-router)). Not built yet: forwarding and NAT64. |
 | Importers other than OpenAPI | Not built yet. |
 | Choosing a provider when deploying | Not built yet. |
 | Erasure at providers | Built: the package's and the connection's `erasure:` are read and checked, a connection that can't erase what it receives needs an `ErasureNotPossible` acceptance, and a generated subscriber calls each provider after the commit ([Erasure at providers](15-personal-data.md#erasure-at-providers)). |
