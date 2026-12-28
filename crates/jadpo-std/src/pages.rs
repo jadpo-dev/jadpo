@@ -8,7 +8,8 @@ use crate::http::CodecId;
 use crate::read::ReadPlan;
 use crate::translation::TranslationEntry;
 
-/// One journey's page.
+/// One journey's page, or a general page (area 22, "General pages"), which
+/// is always at its only stage.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PagePlan {
     /// As its file declares it: `PlaceOrder`.
@@ -16,8 +17,9 @@ pub struct PagePlan {
     pub segments: Vec<PageSegment>,
     /// The route it reads, by its number in the table.
     pub load: u32,
-    /// The field of the route's answer that holds the record's stage.
-    pub stage: String,
+    /// The field of the route's answer that holds the record's stage; `None`
+    /// for a general page.
+    pub stage: Option<String>,
     pub stages: Vec<PageStage>,
     /// The kinds of people it can tell apart; none for a page whose words
     /// are the same for everyone.
@@ -31,6 +33,48 @@ pub struct PagePlan {
     pub made_for: Option<u32>,
     /// The people `only:` keeps it to, by place; none when it says nothing.
     pub only: Vec<u32>,
+    /// The fields shown at every stage, each beside its name.
+    pub facts: Vec<PageFact>,
+    /// The rows it shows, when its route returns a list.
+    pub list: Option<PageList>,
+    /// What it is searched by.
+    pub find: Option<PageFind>,
+    /// The other pages it leads to: what each link says, and its address.
+    pub links: Vec<(TranslationEntry, String)>,
+}
+
+/// One field of a page's record, shown beside its name.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageFact {
+    pub field: String,
+    pub label: TranslationEntry,
+    /// For an enum, what each of its values is called.
+    pub values: Option<TranslationEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageList {
+    pub item: CodecId,
+    /// What each row is called, and the text under that.
+    pub each: PageWords,
+    /// What is said when there are none.
+    pub none: TranslationEntry,
+    /// The page a row opens: its address, and the field of the row that
+    /// gives each placeholder.
+    pub opens: Option<(Vec<PageSegment>, Vec<(String, String)>)>,
+    /// The field of the route's input that asks for the rows after, and the
+    /// link to them.
+    pub more: Option<(String, TranslationEntry)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageFind {
+    pub fields: Vec<PageField>,
+    /// What picking nothing is called, for each of `fields` with words for
+    /// it, by name.
+    pub any: Vec<(String, TranslationEntry)>,
+    /// The button that searches.
+    pub find: TranslationEntry,
 }
 
 /// What a journey asks before there is a record (area 22, "Forms"; chunk
@@ -179,7 +223,12 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 19] = [
+pub const LOOK_CLASSES: [&str; 24] = [
+    "facts",
+    "find",
+    "links",
+    "more",
+    "rows",
     "answers",
     "buttons",
     "choice",

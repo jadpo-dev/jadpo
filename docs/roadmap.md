@@ -417,8 +417,8 @@ by a maintainer.
 
 The chunks are taken in order, each its own pull request. None merges into
 `main` before the release now being prepared is out: until then each branches
-from the one before. After PG6c a maintainer looks at one real journey, drawn, before PG7
-starts.
+from the one before. Richard asked for
+them to be built without waiting for a look at each (2026-12-28).
 
 - [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
   end, to look at one real journey. Its brand colour, its own
@@ -432,8 +432,6 @@ starts.
   checks.
   Rows: area 22, "Replacing a part of a page, and keeping a look until
   you choose the new one".
-- [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
-  more to load, or one record that has no stages. Names to confirm.
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
   is given, the routes it may call and its settings. Its script can reach the
   app only through those. Names to confirm.
@@ -441,7 +439,9 @@ starts.
   `load_one:`. Changes reach open pages through channels (area 12), and a
   press made offline is kept or refused as the page says. A lifecycle move that
   no page or board offers is found here, since until then the staff half of an
-  app has nowhere to offer its moves.
+  app has nowhere to offer its moves. A general page's `only:` and the buttons
+  in a list's rows come with them.
+  Rows: area 22, "`only:` on a general page, and buttons in a list's rows".
 - [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
   signed in, choices that depend on each other, and stock or a price that
   changes before paying. Names to confirm.

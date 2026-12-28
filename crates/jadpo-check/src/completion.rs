@@ -1580,6 +1580,7 @@ fn is_declaration(kind: SyntaxKind) -> bool {
             | PROVIDE_DECL
             | TOOLS_DECL
             | JOURNEY_DECL
+            | PAGE_DECL
             | SINGLETON_DECL
     )
 }

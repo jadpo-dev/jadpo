@@ -109,6 +109,22 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
 - **Lines up to 3 pixels wide need no name,** since `1px solid` is how a line is
   drawn, not a spacing someone chose.
 
+## General pages
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What a page without stages is called | `page`, in `pages/`: the word everyone has for it. |
+| What it is searched by, and what a row opens | `find_by:` and `each: { goes_to: }`. |
+
+- **A search is the page's query,** so the address holds it: it can be shared
+  and gone back to, and a reload repeats it. What the page didn't ask for is
+  left out of the route's query, since mail programs add to links.
+- **More rows are a link, not a number of pages.** The queries page by a
+  cursor, which knows only what comes next, and counting every row costs as much
+  as reading them.
+- **Links are checked against the app's pages,** so an address can be changed
+  safely.
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

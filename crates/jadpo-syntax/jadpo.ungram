@@ -79,6 +79,7 @@ Decl =
 | ProvideDecl
 | ToolsDecl
 | JourneyDecl
+| PageDecl
 | MetricDecl
 | SingletonDecl
 
@@ -166,6 +167,11 @@ ToolsDecl =
 // does from start to finish, as pages (area 22, "Journeys").
 JourneyDecl =
   'journey' Name MemberList
+
+// `page SeeStyles { path: /styles ... }`: one page that follows nothing, such
+// as a list or a search (area 22, "General pages").
+PageDecl =
+  'page' Name MemberList
 
 // `metric checkouts_completed = Counter { by: [plan] }`: a metric a
 // domain's `monitoring.jadpo` declares and its code records (area 16,

@@ -129,6 +129,13 @@ pub(super) struct Page<'m> {
     pub segments: &'m [Segment],
     /// What the page's route returns.
     pub output: &'m str,
+    /// What moves the record on; none for a page that follows none.
+    pub moving: Option<Moving<'m>>,
+}
+
+/// The entity whose lifecycle a page follows, and its stage field.
+#[derive(Clone, Copy)]
+pub(super) struct Moving<'m> {
     pub entity: &'m str,
     pub field: &'m str,
     pub lifecycle: &'m LifecycleModel,
@@ -216,8 +223,8 @@ impl Reader<'_> {
                     Name::new(self.db, self.lookup.canonical_name(&run.name)),
                 )
             });
-        if let Some(moves) = action {
-            self.can_run(stage, &name, press_at.clone(), &label, moves, page);
+        if let (Some(moves), Some(moving)) = (action, page.moving) {
+            self.can_run(stage, &name, press_at.clone(), &label, moves, moving);
         }
         let fields = self.asked(get("fields"), route, press_at);
         let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
@@ -256,7 +263,7 @@ impl Reader<'_> {
         at: Span,
         label: &str,
         moves: &Moves,
-        page: &Page<'_>,
+        page: Moving<'_>,
     ) {
         let registry = crate::graph::registry(self.db, self.project);
         let made: Vec<_> = page

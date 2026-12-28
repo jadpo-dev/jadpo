@@ -7,7 +7,10 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
-use jadpo_check::journeys::{ButtonModel, JourneyModel, Look, People, Person, journeys_in};
+use jadpo_check::journeys::{
+    ButtonModel, JourneyModel, Look, Opens, PageModel, People, Person, Pressers, Shows, journeys_in,
+    pages_in,
+};
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
 use jadpo_check::translations::analyse;
@@ -18,7 +21,8 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageButton, PageChoices, PageField, PageForm, PageLeft, PageNeed, PagePerson,
+    Asks, FormWords, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft, PageList,
+    PageNeed, PagePerson,
     PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
@@ -39,6 +43,27 @@ fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
         .filter_map(|symbol| {
             let file = file_at(db, project, Name::new(db, symbol.path.clone()))?;
             let read = journeys_in(db, project, file)
+                .iter()
+                .find(|read| read.name == symbol.name)?;
+            Some((symbol, &**read.model.as_ref()?))
+        })
+        .collect()
+}
+
+/// The project's general pages, the same way.
+fn general(db: &dyn Db, project: Project) -> Vec<(&Symbol, &PageModel)> {
+    let mut found: Vec<&Symbol> = symbols(db, project)
+        .declarations
+        .values()
+        .flatten()
+        .filter(|symbol| symbol.kind == ItemKind::Page && !symbol.test)
+        .collect();
+    found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
+    found
+        .into_iter()
+        .filter_map(|symbol| {
+            let file = file_at(db, project, Name::new(db, symbol.path.clone()))?;
+            let read = pages_in(db, project, file)
                 .iter()
                 .find(|read| read.name == symbol.name)?;
             Some((symbol, &**read.model.as_ref()?))
@@ -105,7 +130,6 @@ pub(crate) fn pages(
             Some(Page {
                 db,
                 project,
-                model,
                 load: u32::try_from(load).ok()?,
                 api,
                 record,
@@ -113,7 +137,12 @@ pub(crate) fn pages(
                 words: &analyse(db, project, Name::new(db, scope)).pages,
             })
         })()
-        .and_then(|page| Some((page.plan(people.remove(&symbol.name)?)?, page.form())));
+        .and_then(|page| {
+            Some((
+                page.plan(model, people.remove(&symbol.name)?)?,
+                page.form(model),
+            ))
+        });
         // A checked project's journey always reads, and its words are there.
         debug_assert!(page.is_some() || pruned, "no page for `{}`", symbol.name);
         if let Some((page, form)) = page {
@@ -121,7 +150,34 @@ pub(crate) fn pages(
             forms.extend(form);
         }
     }
+    for (symbol, model) in general(db, project) {
+        let page = (|| {
+            let scope = jadpo_check::translations::scope_of(&symbol.ownership)?;
+            let groups = jadpo_check::routes::groups(db, project);
+            let (group, _) = groups
+                .routes()
+                .find(|(_, route)| route.label() == model.load)?;
+            Page {
+                db,
+                project,
+                load: number(table, &model.load)?,
+                api: group.api.clone(),
+                record: 0,
+                table,
+                words: &analyse(db, project, Name::new(db, scope)).pages,
+            }
+            .general(model)
+        })();
+        debug_assert!(page.is_some() || pruned, "no page for `{}`", symbol.name);
+        pages.extend(page);
+    }
     (pages, forms)
+}
+
+/// The number of the route `label` names.
+fn number(table: &RouteTable, label: &str) -> Option<u32> {
+    let at = table.routes.iter().position(|route| route.label() == label)?;
+    u32::try_from(at).ok()
 }
 
 /// The page that signs people in, when one of `pages` or `forms` may ask
@@ -290,14 +346,9 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
 /// What Jadpo says around a form, when any page of `table` asks for
 /// something.
 pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
-    let asks = table.sign_in.is_some()
-        || !table.forms.is_empty()
-        || table
-            .pages
-            .iter()
-            .flat_map(|page| &page.stages)
-            .flat_map(|stage| &stage.buttons)
-            .any(|button| !button.fields.is_empty());
+    let drawn = !(table.pages.is_empty() && table.forms.is_empty());
+    let asks =
+        table.sign_in.is_some() || (drawn && jadpo_check::journeys::any_asks(db, project));
     asks.then(|| FormWords {
         app_name: jadpo_check::emails::settings(db, project)
             .display_name
@@ -315,7 +366,6 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
 struct Page<'a> {
     db: &'a dyn Db,
     project: Project,
-    model: &'a JourneyModel,
     load: u32,
     api: String,
     record: u32,
@@ -330,11 +380,7 @@ impl Page<'_> {
 
     /// The number of the route `label` names.
     fn route(&self, label: &str) -> Option<u32> {
-        self.table
-            .routes
-            .iter()
-            .position(|route| route.label() == label)
-            .and_then(|at| u32::try_from(at).ok())
+        number(self.table, label)
     }
 
     /// The answers `fields` ask for the input of route `label`, worded
@@ -472,8 +518,7 @@ impl Page<'_> {
 
     /// The journey's form; `None` when it has none, or it asks for
     /// something that isn't drawn yet.
-    fn form(&self) -> Option<PageForm> {
-        let model = self.model;
+    fn form(&self, model: &JourneyModel) -> Option<PageForm> {
         let form = model.form.as_ref()?;
         let key = format!("{}.form", jadpo_check::translations::page_key(&model.name));
         let groups = jadpo_check::routes::groups(self.db, self.project);
@@ -521,15 +566,10 @@ impl Page<'_> {
         &self,
         at: &str,
         button: &ButtonModel,
+        pressers: Option<&Pressers>,
         place: impl Fn(&Person) -> Option<u32>,
     ) -> Option<PageButton> {
         let key = format!("{at}.actions.{}", button.name);
-        let pressers = self
-            .model
-            .people
-            .pressers
-            .iter()
-            .find(|held| held.route == button.on_press)?;
         Some(PageButton {
             name: button.name.clone(),
             route: self.route(&button.on_press)?,
@@ -540,9 +580,11 @@ impl Page<'_> {
                 .filter_map(|(failure, field)| Some((self.code(failure), field.clone()?)))
                 .collect(),
             primary: button.look == Look::Primary,
-            people: match pressers.everyone {
-                true => None,
-                false => Some(pressers.people.iter().filter_map(place).collect()),
+            people: match pressers {
+                Some(pressers) if !pressers.everyone => {
+                    Some(pressers.people.iter().filter_map(place).collect())
+                }
+                _ => None,
             },
             needs: match &button.needs {
                 Some((list, field)) => Some(PageNeed {
@@ -564,8 +606,7 @@ impl Page<'_> {
         })
     }
 
-    fn plan(&self, people: Vec<PagePerson>) -> Option<PagePlan> {
-        let Page { model, .. } = self;
+    fn plan(&self, model: &JourneyModel, people: Vec<PagePerson>) -> Option<PagePlan> {
         let place = |person: &Person| {
             people
                 .iter()
@@ -600,7 +641,11 @@ impl Page<'_> {
                     buttons: stage
                         .buttons
                         .iter()
-                        .filter_map(|button| self.button(&at, button, place))
+                        .filter_map(|button| {
+                            let mut held = model.people.pressers.iter();
+                            let pressers = held.find(|held| held.route == button.on_press)?;
+                            self.button(&at, button, Some(pressers), place)
+                        })
                         .collect(),
                 })
             })
@@ -619,13 +664,125 @@ impl Page<'_> {
             name: model.name.clone(),
             segments: address(&model.segments),
             load: self.load,
-            stage: model.field.clone(),
+            stage: Some(model.field.clone()),
             stages,
             people,
             api: self.api.clone(),
             record: self.record,
             made_for,
             only,
+            facts: self.facts(&key, &model.output, &model.facts)?,
+            list: None,
+            find: None,
+            links: Vec::new(),
+        })
+    }
+
+    /// The fields `names` of `output`, worded under `key`.
+    fn facts(&self, key: &str, output: &str, names: &[String]) -> Option<Vec<PageFact>> {
+        let lookup = Lookup::new(self.db, self.project);
+        names
+            .iter()
+            .map(|name| {
+                let ty = jadpo_check::journeys::asked_type(&lookup, output, name)?;
+                Some(PageFact {
+                    field: name.clone(),
+                    label: self.entry(&format!("{key}.show.{name}"))?,
+                    values: match &ty {
+                        Ty::Named(ty) => {
+                            jadpo_check::translations::enum_words(self.db, self.project, ty)
+                                .cloned()
+                        }
+                        _ => None,
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// A page that follows no record (area 22, "General pages"): it is
+    /// always at its one stage, so its words and buttons are drawn as a
+    /// journey's are.
+    fn general(&self, model: &PageModel) -> Option<PagePlan> {
+        let key = jadpo_check::translations::page_key(&model.name);
+        let word = |name: &str| self.entry(&format!("{key}.{name}"));
+        let (facts, buttons, list) = match &model.shows {
+            Shows::Record {
+                output,
+                facts,
+                buttons,
+            } => {
+                let buttons = buttons
+                    .iter()
+                    .filter_map(|button| self.button(&key, button, None, |_| None))
+                    .collect();
+                (self.facts(&key, output, facts)?, buttons, None)
+            }
+            Shows::List { after, opens, .. } => {
+                let output = self.table.routes.get(self.load as usize)?.output?;
+                let item = match self.table.codecs.get(output.0 as usize)? {
+                    Codec::List { item, .. } | Codec::Page { item } => *item,
+                    _ => return None,
+                };
+                let list = PageList {
+                    item,
+                    each: self.words(&format!("{key}.each"))?,
+                    none: word("none")?,
+                    opens: opens
+                        .as_ref()
+                        .map(|Opens { segments, from }| (address(segments), from.clone())),
+                    more: match after {
+                        Some(after) => Some((after.clone(), word("more")?)),
+                        None => None,
+                    },
+                };
+                (Vec::new(), Vec::new(), Some(list))
+            }
+        };
+        let find = match model.find_by.is_empty() {
+            true => None,
+            false => Some(PageFind {
+                fields: self.fields(&model.load, &key, &model.find_by)?,
+                any: model
+                    .find_by
+                    .iter()
+                    .filter_map(|field| {
+                        let any = word(&format!("fields.{}.any", field.name))?;
+                        Some((field.name.clone(), any))
+                    })
+                    .collect(),
+                find: word("find")?,
+            }),
+        };
+        Some(PagePlan {
+            name: model.name.clone(),
+            segments: address(&model.segments),
+            load: self.load,
+            stage: None,
+            stages: vec![PageStage {
+                name: String::new(),
+                words: self.words(&key)?,
+                turn: Vec::new(),
+                seen_by: Vec::new(),
+                others: None,
+                buttons,
+            }],
+            people: Vec::new(),
+            api: self.api.clone(),
+            record: self.record,
+            made_for: None,
+            only: Vec::new(),
+            facts,
+            list,
+            find,
+            links: model
+                .links
+                .iter()
+                .map(|(name, segments)| {
+                    let path = jadpo_check::routes::path_text(segments);
+                    Some((word(&format!("links.{name}"))?, path))
+                })
+                .collect::<Option<_>>()?,
         })
     }
 }

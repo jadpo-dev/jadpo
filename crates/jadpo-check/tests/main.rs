@@ -4,6 +4,7 @@
 
 // The test helpers in crates/jadpo-syntax/tests/support, loaded once.
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
+mod pages;
 mod syntax_examples;
 
 mod support;

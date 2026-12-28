@@ -558,6 +558,264 @@ Each can have a `say:` of its own.
   is sent each one, as `orders.place_order.stages.placed` and
   `orders.place_order.stages.placed.say`.
 
+## General pages
+<!-- topic: general-pages -->
+
+A `page` shows something that has no stages: a list to search, or one record.
+It is in its domain's `pages/` folder. Here a recipe box has a page that lists
+its recipes and one for each of them. This is the list, in
+`domains/cooking/pages/see_recipes.jadpo`:
+
+```jadpo check project=recipe-box file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/types/course.jadpo hidden
+/// When in a meal it is eaten.
+type Course = Enum {
+    main
+    pudding
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/entities/recipe.jadpo hidden migrate=initial
+use cooking/types { Course }
+
+/// Something to cook.
+entity Recipe {
+    id: Uuid
+    name: Text
+    course: Course
+    minutes: Int
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/types/find_recipes.jadpo hidden
+use cooking/types { Course }
+
+/// What recipes are searched by.
+type FindRecipes = Input {
+    course: Course {
+        optional: true
+    }
+    page_size: PageSize {
+        default: 20
+    }
+    after: PageCursor {
+        optional: true
+    }
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/types/recipe_row.jadpo hidden
+use cooking/entities { Recipe }
+
+/// A recipe in the list.
+type RecipeRow = Output {
+    pick: [Recipe.id, Recipe.name, Recipe.minutes]
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/types/recipe_view.jadpo hidden
+use cooking/entities { Recipe }
+
+/// One recipe.
+type RecipeView = Output {
+    pick: [Recipe.name, Recipe.course, Recipe.minutes]
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/queries/find_recipes_by.jadpo hidden
+use cooking/entities { Recipe }
+use cooking/types { FindRecipes, RecipeRow }
+
+/// The recipes that fit, by name.
+query find_recipes_by(input: FindRecipes) -> Page<RecipeRow> {
+    from: Recipe
+    where_present: Recipe.course == input.course
+    order: [Recipe.name asc]
+    page: {
+        size: input.page_size
+        after: input.after
+    }
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/queries/recipe_by_id.jadpo hidden
+use cooking/entities { Recipe, RecipeNotFound }
+use cooking/types { RecipeView }
+
+/// One recipe.
+query recipe_by_id(recipe_id: Recipe.id) fails RecipeNotFound -> RecipeView {
+    from: Recipe
+    where: Recipe.id == recipe_id
+    missing: RecipeNotFound
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/routes/api_recipes.jadpo hidden
+use cooking/entities { Recipe }
+use cooking/queries { find_recipes_by, recipe_by_id }
+use cooking/types { FindRecipes, RecipeRow, RecipeView }
+
+/// Recipes.
+routes ApiRecipes {
+    prefix: /api/recipes
+
+    /// Those that fit.
+    GET / {
+        authentication: RouteAuthentication.none
+        input: FindRecipes
+        output: Page<RecipeRow>
+        run: find_recipes_by(input)
+    }
+
+    /// One.
+    GET /{recipe_id: Recipe.id} {
+        authentication: RouteAuthentication.none
+        output: RecipeView
+        run: recipe_by_id(recipe_id)
+    }
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/translations/en_gb.jadpo hidden
+translations {
+    course: {
+        main: "Main course"
+        pudding: "Pudding"
+    }
+    see_recipes: "What to cook" {
+        fields: {
+            course: "Course" {
+                any: "Any course"
+            }
+        }
+        find: "Find"
+        each: "{name}" {
+            say: "{minutes} minutes"
+        }
+        none: "Nothing fits. Try another course."
+        more: "More recipes"
+    }
+    show_recipe: "{name}" {
+        show: {
+            course: "Course"
+            minutes: "Minutes"
+        }
+        links: {
+            all: "All recipes"
+        }
+    }
+    recipe_not_found: "We don't have that recipe."
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pages/see_recipes.jadpo
+/// Every recipe, narrowed down by course.
+page SeeRecipes {
+    path: /recipes
+    load: GET /api/recipes
+    find_by: [course]
+    each: {
+        goes_to: /recipes/{recipe_id}
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `path: /recipes` | The page's address. |
+| `load: GET /api/recipes` | The route it shows, which returns a `List` or a `Page` of an `Output`. |
+| `find_by: [course]` | What people can narrow it down by, from the route's `input:`. |
+| `goes_to: /recipes/{recipe_id}` | The page each row opens. Its `{recipe_id}` comes from the row's field of that name or, when it has none, from the row's `id`. |
+
+And this is one recipe:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/show_recipe.jadpo
+/// One recipe.
+page ShowRecipe {
+    path: /recipes/{recipe_id}
+    load: GET /api/recipes/{recipe_id}
+    show: [course, minutes]
+    links: {
+        all: /recipes
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `load: GET /api/recipes/{recipe_id}` | The route it shows, which returns one `Output`. Its `{recipe_id}` comes from the page's address. |
+| `show: [course, minutes]` | The fields it shows, each beside its name. One with no value is left out. |
+| `all: /recipes` | A link to another page of the app. |
+
+Its words are nested as it is, under its name in lower_snake_case:
+
+```jadpo fragment
+see_recipes: "What to cook" {
+    fields: {
+        course: "Course" {
+            any: "Any course"
+        }
+    }
+    find: "Find"
+    each: "{name}" {
+        say: "{minutes} minutes"
+    }
+    none: "Nothing fits. Try another course."
+    more: "More recipes"
+}
+show_recipe: "{name}" {
+    show: {
+        course: "Course"
+        minutes: "Minutes"
+    }
+    links: {
+        all: "All recipes"
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| the page's own, and its `say:` | Its title, and the text under it. | `say:` is optional |
+| `fields:` | What each answer in `find_by:` is called, with an optional `hint:`. | yes, with `find_by:` |
+| `any:` | What leaving a choice open is called. | yes, for an enum or a `Bool` |
+| `find:` | The button that searches. | yes, with `find_by:` |
+| `each:`, and its `say:` | What a row is called, and the text under it. | yes, for a list; `say:` is optional |
+| `none:` | What an empty list says. | yes, for a list |
+| `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
+| `show:` | What each field shown is called. | yes, with `show:` |
+| `links:` | What each link says. | yes, with `links:` |
+
+- **A search is in the page's address,** as in `/recipes?course=pudding`, so
+  someone can share it, keep it and go back to it. A mistake is shown beside the
+  answer it is about, and anything else in the address is ignored.
+- **A list that returns a `Page`** shows one page of rows and a link to the
+  next. The route's input needs a field of type `PageCursor` for it.
+- **A page about one record can have [buttons](#buttons),** in an `actions:` of
+  its own. Their words are under `actions:` in the page's.
+- **A journey can `show:` fields too.** They are the same at every stage, and
+  their words are under `show:` beside `stages:`.
+- **A link is checked.** An address no page of the app has is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
+
 ## Drawing pages
 <!-- topic: drawing-pages -->
 
@@ -814,7 +1072,7 @@ classes, which stay the same from release to release:
 
 | Class | What it is |
 |---|---|
-| `.page-<journey>` | Every page of one journey: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
+| `.page-<name>` | Every page of one journey, or a general page: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
 | `.primary`, `.secondary`, `.quiet` | A main button, one beside it, and one that goes back |
 | `.link` | A button that looks like a link |
@@ -824,6 +1082,9 @@ classes, which stay the same from release to release:
 | `.choices`, `.choice`, `.price`, `.left`, `.none` | What there is to choose from, one of them, its price, how many are left, and that there are none |
 | `.wrong`, `.refused` | A mistake beside its answer, and a refusal above the page |
 | `.answers` | Every answer, before it is sent |
+| `.facts` | The fields a page shows, each beside its name |
+| `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.links` | A page's links to other pages |
 
 **What `jadpo check` refuses:**
 
@@ -855,6 +1116,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
+| General pages: a list to search, or one record | Built, and drawn. |
+| `only:` on a general page, and buttons in a list's rows | Not built yet. |
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
@@ -880,6 +1143,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.stage_missing`](../errors/journey.stage_missing.md)
 - [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
 - [`journey.stages_invalid`](../errors/journey.stages_invalid.md)
+- [`page.link_invalid`](../errors/page.link_invalid.md)
+- [`page.part_invalid`](../errors/page.part_invalid.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)
 - [`theme.settings_invalid`](../errors/theme.settings_invalid.md)
 - [`theme.value_raw`](../errors/theme.value_raw.md)

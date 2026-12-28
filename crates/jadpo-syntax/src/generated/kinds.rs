@@ -74,6 +74,7 @@ pub enum SyntaxKind {
     END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
+    PAGE_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
@@ -128,6 +129,7 @@ pub enum SyntaxKind {
     PROVIDE_DECL,
     TOOLS_DECL,
     JOURNEY_DECL,
+    PAGE_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -274,6 +276,7 @@ const ALL: [SyntaxKind; 195] = [
     END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
+    PAGE_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
@@ -328,6 +331,7 @@ const ALL: [SyntaxKind; 195] = [
     PROVIDE_DECL,
     TOOLS_DECL,
     JOURNEY_DECL,
+    PAGE_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -537,6 +541,7 @@ impl SyntaxKind {
             "end" => END_KW,
             "include" => INCLUDE_KW,
             "journey" => JOURNEY_KW,
+            "page" => PAGE_KW,
             "matches" => MATCHES_KW,
             "metric" => METRIC_KW,
             "nearest" => NEAREST_KW,
@@ -624,6 +629,7 @@ impl SyntaxKind {
             END_KW => "end",
             INCLUDE_KW => "include",
             JOURNEY_KW => "journey",
+            PAGE_KW => "page",
             MATCHES_KW => "matches",
             METRIC_KW => "metric",
             NEAREST_KW => "nearest",
@@ -712,6 +718,7 @@ macro_rules! T {
     [end] => { $crate::SyntaxKind::END_KW };
     [include] => { $crate::SyntaxKind::INCLUDE_KW };
     [journey] => { $crate::SyntaxKind::JOURNEY_KW };
+    [page] => { $crate::SyntaxKind::PAGE_KW };
     [matches] => { $crate::SyntaxKind::MATCHES_KW };
     [metric] => { $crate::SyntaxKind::METRIC_KW };
     [nearest] => { $crate::SyntaxKind::NEAREST_KW };

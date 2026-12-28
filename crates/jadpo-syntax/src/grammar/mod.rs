@@ -51,9 +51,9 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 
 /// The words that start a declaration only where one is written
 /// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
-/// `provide`, `tools` and `journey`.
+/// `provide`, `tools`, `journey` and `page`.
 pub const CONTEXTUAL_DECLARATIONS: &[&str] = &[
-    "test", "seed", "package", "resource", "provide", "tools", "journey",
+    "test", "seed", "package", "resource", "provide", "tools", "journey", "page",
 ];
 
 /// The reserved words that start a statement ([`block_item`]).
@@ -207,6 +207,7 @@ fn expected_declaration(p: &mut Parser<'_>) {
                 "subscriber",
                 "tools",
                 "journey",
+                "page",
             ]
             .iter(),
         );
@@ -470,6 +471,7 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
         "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
         "journey" if next == IDENT && p.nth(n + 2) == L_BRACE => JOURNEY_DECL,
+        "page" if next == IDENT && p.nth(n + 2) == L_BRACE => PAGE_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -584,15 +586,16 @@ fn decl(p: &mut Parser<'_>) {
                 m.complete(p, PACKAGE_DECL);
             }
             Some(METRIC_DECL) => metric_decl(p, m),
-            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL | JOURNEY_DECL)) => {
+            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL | JOURNEY_DECL | PAGE_DECL)) => {
                 p.bump_remap(match kind {
                     RESOURCE_DECL => RESOURCE_KW,
                     PROVIDE_DECL => PROVIDE_KW,
                     TOOLS_DECL => TOOLS_KW,
-                    _ => JOURNEY_KW,
+                    JOURNEY_DECL => JOURNEY_KW,
+                    _ => PAGE_KW,
                 });
                 name(p, "this declaration");
-                p.in_page = kind == JOURNEY_DECL;
+                p.in_page = matches!(kind, JOURNEY_DECL | PAGE_DECL);
                 body_start(p, true);
                 p.in_page = false;
                 m.complete(p, kind);

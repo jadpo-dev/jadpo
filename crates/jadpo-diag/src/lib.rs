@@ -968,6 +968,10 @@ rules! {
         "A provider package's field or failure says how it is sent in a way it can't";
     PACKAGE_WIRE_NAME_INVALID: "package.wire_name_invalid", area 11, Error, Agent,
         "A `wire_name:` is outside a provider package, or repeats or empties a spelling";
+    PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
+        "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
+    PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
+        "A page shows, searches by or does something the route it loads doesn't give or take";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,
         "A batch reaches a tenant's records but saves no value naming which tenant, so every run would find none of them";
     POLICY_BINDING_INVALID: "policy.binding_invalid", area 9, Error, Agent,

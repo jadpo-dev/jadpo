@@ -14,6 +14,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, policy};
 use super::trie::{Found, Methods, segments};
 use super::{
@@ -53,9 +54,11 @@ pub(super) async fn answer(
             Err(why) => refused = Some(why),
         }
     }
-    let Some((asked, route)) = asked(app.table, &page.segments, page.load, request) else {
+    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request) else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
+    let searched = Searched::of(page, request);
+    asked.query = searched.query(page);
     ctx.set_page(Some(Box::new(PageReader {
         page: number,
         people: Vec::new(),
@@ -67,8 +70,9 @@ pub(super) async fn answer(
         .map_or_else(Vec::new, |reader| reader.people);
     // What the buttons it draws are chosen from.
     let mut listed = Vec::new();
-    if let Some(reader) = reader.filter(|_| response.status == 200) {
+    if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
         let stage = stage(app, page, &response.body);
+        let found = page.find.iter().flat_map(|find| &find.fields);
         let fields = stage.into_iter().flat_map(|(_, stage)| {
             stage
                 .buttons
@@ -76,6 +80,7 @@ pub(super) async fn answer(
                 .filter(|button| button.shown_to(&people))
                 .flat_map(|button| &button.fields)
         });
+        let fields = found.chain(fields);
         match forms::listed(app, executor, ctx, request, request_id, fields, reader).await {
             Ok(found) => listed = found,
             Err(why) => response = *why,
@@ -87,6 +92,7 @@ pub(super) async fn answer(
     }
     let shown = Shown {
         page,
+        searched: &searched,
         listed: &listed,
         people: &people,
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
@@ -265,7 +271,12 @@ pub(super) fn form(request: &Request) -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    body.split('&')
+    pairs(body)
+}
+
+/// The names and values of an address's query, or of a form that was sent.
+pub(super) fn pairs(text: &str) -> Vec<(String, String)> {
+    text.split('&')
         .filter_map(|pair| {
             let (name, value) = pair.split_once('=')?;
             Some((percent_decode(name, true)?, percent_decode(value, true)?))
@@ -395,6 +406,8 @@ const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't f
 /// What a page is drawn with besides its route's answer.
 struct Shown<'a> {
     page: &'a PagePlan,
+    /// What its address says it is searched by.
+    searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
     people: &'a [u32],
     /// What this drawing's buttons are pressed with once.
@@ -449,6 +462,11 @@ fn drawn(
                 message("This page can't be shown.")
             }
         }
+    } else if let Some(again) = locales
+        .filter(|_| searches(shown.page, &response))
+        .and_then(|plan| search_again(Reader { app, locale, plan }, shown, &response))
+    {
+        again
     } else {
         let answered = serde_json::from_slice(&response.body).ok();
         message(&why(app, api, answered.as_ref(), locale, locales))
@@ -462,6 +480,43 @@ fn drawn(
         locale,
         Cache::Never,
     )
+}
+
+/// Whether `response` refuses what `page` was searched by, which whoever
+/// searched can put right.
+fn searches(page: &PagePlan, response: &Response) -> bool {
+    page.find.is_some() && response.status == 422
+}
+
+/// The page with nothing found yet, what was wrong beside each answer.
+fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> Option<Body> {
+    let page = shown.page;
+    let find = page.find.as_ref()?;
+    let answered = serde_json::from_slice(&response.body).ok();
+    let fields: Vec<&PageField> = find.fields.iter().collect();
+    let wrong = forms::about(reader, &fields, &[], &page.api, answered.as_ref());
+    let title = said(
+        &page.stages.first()?.words.title,
+        &Value::None,
+        reader.locale,
+        reader.plan,
+    )
+    .ok()?;
+    let above = match wrong.is_empty() {
+        true => why(
+            reader.app,
+            &page.api,
+            answered.as_ref(),
+            reader.locale,
+            Some(reader.plan),
+        ),
+        false => reader.own("page_check_answers", &[])?,
+    };
+    Some(Body {
+        above: alert(&above),
+        title: escape_html(&title),
+        inside: listing::find(reader, find, &shown.searched.answers, &wrong, shown.listed)?,
+    })
 }
 
 /// The language a request is answered in.
@@ -570,11 +625,18 @@ pub(super) fn message(text: &str) -> Body {
 /// The record a page's route answered, and the stage it is at.
 fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
     let json = serde_json::from_slice(answered).ok()?;
+    // A list has nothing of its own to say.
+    if page.list.is_some() {
+        return Some((Value::None, page.stages.first()?));
+    }
     let output = app.table.routes.get(page.load as usize)?.output?;
     let record = app
         .codecs
         .read(output, &json, &Path::default(), &mut Vec::new())?;
-    let Value::Variant(at) = field(&record, &page.stage)? else {
+    let Some(held) = &page.stage else {
+        return Some((record, page.stages.first()?));
+    };
+    let Value::Variant(at) = field(&record, held)? else {
         return None;
     };
     let stage = page.stages.iter().find(|stage| *stage.name == *at.name)?;
@@ -603,6 +665,21 @@ fn body(
     if !say.is_empty() {
         inside = format!("<p>{}</p>", escape_html(&say));
     }
+    if let Some(find) = &page.find {
+        let answers = &shown.searched.answers;
+        inside.push_str(&listing::find(reader, find, answers, &[], shown.listed)?);
+    }
+    if let Some(list) = &page.list {
+        let answered = serde_json::from_slice(answered).ok()?;
+        inside.push_str(&listing::rows(
+            reader,
+            page,
+            list,
+            shown.searched,
+            &answered,
+        )?);
+    }
+    inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
         buttons.push_str(&press(reader, shown, stage, button, &record)?);
@@ -610,6 +687,7 @@ fn body(
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
     }
+    inside.push_str(&listing::links(reader, page)?);
     Some(Body {
         above: String::new(),
         title: escape_html(&title),

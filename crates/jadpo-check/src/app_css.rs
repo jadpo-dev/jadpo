@@ -79,6 +79,7 @@ pub fn app_css(db: &dyn Db, project: Project) -> AppCss {
         .iter()
         .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
         .filter_map(|read| Some(read.model.as_ref()?.name.as_str()))
+        .chain(crate::journeys::models(db, project).map(|page| page.name.as_str()))
         .collect();
     check(text, theme(db, project), &journeys)
 }

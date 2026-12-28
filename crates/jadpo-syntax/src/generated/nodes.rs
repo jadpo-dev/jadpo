@@ -89,6 +89,7 @@ pub enum Decl {
     ProvideDecl(ProvideDecl),
     ToolsDecl(ToolsDecl),
     JourneyDecl(JourneyDecl),
+    PageDecl(PageDecl),
     MetricDecl(MetricDecl),
     SingletonDecl(SingletonDecl),
 }
@@ -113,6 +114,7 @@ impl AstNode for Decl {
             || kind == PROVIDE_DECL
             || kind == TOOLS_DECL
             || kind == JOURNEY_DECL
+            || kind == PAGE_DECL
             || kind == METRIC_DECL
             || kind == SINGLETON_DECL
     }
@@ -172,6 +174,9 @@ impl AstNode for Decl {
         if kind == JOURNEY_DECL {
             return Some(Self::JourneyDecl(JourneyDecl { syntax }));
         }
+        if kind == PAGE_DECL {
+            return Some(Self::PageDecl(PageDecl { syntax }));
+        }
         if kind == METRIC_DECL {
             return Some(Self::MetricDecl(MetricDecl { syntax }));
         }
@@ -200,6 +205,7 @@ impl AstNode for Decl {
             Self::ProvideDecl(it) => it.syntax(),
             Self::ToolsDecl(it) => it.syntax(),
             Self::JourneyDecl(it) => it.syntax(),
+            Self::PageDecl(it) => it.syntax(),
             Self::MetricDecl(it) => it.syntax(),
             Self::SingletonDecl(it) => it.syntax(),
         }
@@ -311,6 +317,12 @@ impl From<ToolsDecl> for Decl {
 impl From<JourneyDecl> for Decl {
     fn from(node: JourneyDecl) -> Decl {
         Decl::JourneyDecl(node)
+    }
+}
+
+impl From<PageDecl> for Decl {
+    fn from(node: PageDecl) -> Decl {
+        Decl::PageDecl(node)
     }
 }
 
@@ -1494,6 +1506,39 @@ impl AstNode for JourneyDecl {
 impl JourneyDecl {
     pub fn journey_kw_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, JOURNEY_KW)
+    }
+    pub fn name(&self) -> Option<Name> {
+        support::child(&self.syntax)
+    }
+    pub fn member_list(&self) -> Option<MemberList> {
+        support::child(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PageDecl {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for PageDecl {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == PAGE_DECL
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl PageDecl {
+    pub fn page_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, PAGE_KW)
     }
     pub fn name(&self) -> Option<Name> {
         support::child(&self.syntax)

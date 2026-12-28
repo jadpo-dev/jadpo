@@ -231,6 +231,7 @@ impl Part<'_> {
             Decl::MetricDecl(_)
             | Decl::ToolsDecl(_)
             | Decl::JourneyDecl(_)
+            | Decl::PageDecl(_)
             | Decl::SingletonDecl(_) => {}
         }
     }

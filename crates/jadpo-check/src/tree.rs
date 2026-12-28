@@ -34,6 +34,7 @@ pub fn decl_name(decl: &Decl) -> Option<ast::Name> {
         Decl::ProvideDecl(d) => d.name(),
         Decl::ToolsDecl(d) => d.name(),
         Decl::JourneyDecl(d) => d.name(),
+        Decl::PageDecl(d) => d.name(),
         Decl::MetricDecl(d) => d.name(),
         Decl::TestDecl(_) | Decl::PackageDecl(_) | Decl::SingletonDecl(_) => None,
     }

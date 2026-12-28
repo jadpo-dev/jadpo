@@ -108,6 +108,7 @@ mod documents;
 mod documents_pdf;
 mod domain;
 mod drawn_forms;
+mod drawn_lists;
 mod drawn_pages;
 mod drawn_people;
 mod drawn_sign_in;

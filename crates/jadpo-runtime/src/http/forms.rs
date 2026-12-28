@@ -73,7 +73,7 @@ impl Answers {
 
     /// The answer to `name`, without the space around it; empty when there
     /// is none.
-    fn get(&self, name: &str) -> &str {
+    pub fn get(&self, name: &str) -> &str {
         self.0
             .iter()
             .find(|(held, _)| held == name)
@@ -147,12 +147,12 @@ impl Reader<'_> {
         translated(entry, &args, self.locale, self.plan).ok()
     }
 
-    fn says(&self, entry: &TranslationEntry) -> Option<String> {
+    pub fn says(&self, entry: &TranslationEntry) -> Option<String> {
         said(entry, &Value::None, self.locale, self.plan).ok()
     }
 
     /// `value` as this reader is shown it.
-    fn shows(&self, value: &Value) -> Option<String> {
+    pub fn shows(&self, value: &Value) -> Option<String> {
         let tag = tag(self.locale);
         match value {
             Value::Text(text) => Some(text.to_string()),
@@ -254,6 +254,20 @@ impl Reader<'_> {
         wrong: &[Wrong],
         listed: &Listed,
     ) -> Option<String> {
+        self.picked(at, asked, answers, wrong, listed, None)
+    }
+
+    /// The same for an answer that may be left open, which `any` calls so
+    /// when it is one of a few.
+    pub fn picked(
+        &self,
+        at: &str,
+        asked: &PageField,
+        answers: &Answers,
+        wrong: &[Wrong],
+        listed: &Listed,
+        any: Option<String>,
+    ) -> Option<String> {
         let name = &asked.name;
         let id = format!("{at}{name}");
         let label = escape_html(&self.says(&asked.label)?);
@@ -347,8 +361,12 @@ impl Reader<'_> {
                     .collect()
             }
         };
-        if options.len() > SHOWN {
-            let choose = escape_html(&self.own("page_choose", &[])?);
+        if any.is_some() || options.len() > SHOWN {
+            let choose = match any {
+                Some(any) => any,
+                None => self.own("page_choose", &[])?,
+            };
+            let choose = escape_html(&choose);
             let mut out = format!(
                 "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<select id=\"{id}\" name=\"{name}\"{more}><option value=\"\">{choose}</option>"
             );
@@ -1056,22 +1074,7 @@ async fn submit<'s>(
 /// The address of the page of what the route made, from its answer.
 fn opens(form: &PageForm, answered: &[u8]) -> Option<String> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
-    let mut out = String::new();
-    for segment in &form.opens {
-        out.push('/');
-        match segment {
-            PageSegment::Fixed(text) => out.push_str(text),
-            PageSegment::Param(name) => {
-                let (_, held) = form.from.iter().find(|(param, _)| param == name)?;
-                let value = json.get(held)?;
-                let text = value
-                    .as_str()
-                    .map_or_else(|| value.to_string(), ToString::to_string);
-                out.push_str(&percent_encode(&text));
-            }
-        }
-    }
-    Some(out)
+    super::listing::address(&form.opens, &form.from, &json)
 }
 
 #[cfg(test)]

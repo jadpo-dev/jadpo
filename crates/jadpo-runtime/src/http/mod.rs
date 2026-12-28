@@ -66,6 +66,7 @@ pub mod identity;
 mod int_forms;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
+mod listing;
 mod look;
 pub mod magic_links;
 mod mcp;

@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::deployable::{apply, migrations};
+use crate::drawn_lists;
 use crate::drawn_people::{built, built_from, changed, reads_as_on_every_host};
 use crate::drawn_sign_in;
 use crate::support::fake_smtp::FakeSmtp;
@@ -36,6 +37,43 @@ fn workerd_draws_a_page_for_each_person() {
         &[("DATABASE_URL", database.worker.as_str())],
     );
     reads_as_on_every_host(
+        "http://kiosk",
+        &|method, path, headers, body| {
+            let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
+            sent.extend(headers);
+            let (status, _, bytes) = worker.exchange(method, path, &sent, body);
+            (status, String::from_utf8(bytes).expect("text"))
+        },
+        &|sql| changed(&database.native, sql),
+    );
+}
+
+/// General pages (chunk PG7): a list is searched and walked
+/// (`drawn_lists.rs`).
+#[test]
+fn workerd_draws_a_list() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = built_from("workers/lists", &drawn_lists::files(Some("wasm")));
+    if !root.join("migrations").exists() {
+        jadpo(&root, &["migrate", "new", "initial"]);
+    }
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/recipes");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    let database = Database::on_tcp();
+    apply(&database.native, &migrations(&root));
+    let worker = Workerd::start(
+        &out,
+        &wrangler,
+        &[("DATABASE_URL", database.worker.as_str())],
+    );
+    drawn_lists::a_recipe_is_found_and_cooked(
         "http://kiosk",
         &|method, path, headers, body| {
             let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];

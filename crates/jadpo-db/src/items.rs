@@ -35,6 +35,9 @@ pub enum ItemKind {
     /// `journey Name { path: ... }`: one thing a person does from start to
     /// finish, as pages (area 22, "Journeys").
     Journey,
+    /// `page Name { path: ... }`: one page that follows nothing, such as a
+    /// list or a search (area 22, "General pages").
+    Page,
     /// `metric name = Counter { }` in a domain's `monitoring.jadpo` (area
     /// 16, "Custom metrics").
     Metric,
@@ -73,6 +76,7 @@ impl ItemKind {
             ItemKind::Provide => "provider mapping",
             ItemKind::Tools => "tools declaration",
             ItemKind::Journey => "journey",
+            ItemKind::Page => "page",
             ItemKind::Metric => "metric",
             ItemKind::Singleton => "setting block",
         }
@@ -97,6 +101,7 @@ impl ItemKind {
                 | ItemKind::Routes
                 | ItemKind::Tools
                 | ItemKind::Journey
+                | ItemKind::Page
                 | ItemKind::Package
         )
     }
@@ -484,6 +489,7 @@ fn lower(decl: &Decl, index: u32) -> Option<Item> {
         Decl::ProvideDecl(decl) => item(ItemKind::Provide, name_of(decl.name())?, false, index),
         Decl::ToolsDecl(decl) => item(ItemKind::Tools, name_of(decl.name())?, false, index),
         Decl::JourneyDecl(decl) => item(ItemKind::Journey, name_of(decl.name())?, false, index),
+        Decl::PageDecl(decl) => item(ItemKind::Page, name_of(decl.name())?, false, index),
         Decl::MetricDecl(decl) => item(ItemKind::Metric, name_of(decl.name())?, false, index),
         Decl::SingletonDecl(decl) => {
             let keyword = decl.keyword()?.text().to_string();

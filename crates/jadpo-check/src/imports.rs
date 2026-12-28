@@ -381,7 +381,7 @@ fn button_look(value: &SyntaxNode) -> bool {
                 .children()
                 .find(|child| child.kind() == MEMBER_KEY)
                 .is_some_and(|key| key.text() == "button")
-            && member.ancestors().any(|node| node.kind() == JOURNEY_DECL)
+            && member.ancestors().any(|node| matches!(node.kind(), JOURNEY_DECL | PAGE_DECL))
     })
 }
 

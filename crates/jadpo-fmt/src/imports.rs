@@ -33,6 +33,7 @@ pub const FOLDERS: [&str; 18] = [
     "documents",
     "channels",
     "journeys",
+    "pages",
     "fixtures",
 ];
 

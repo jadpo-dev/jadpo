@@ -10,6 +10,7 @@
 
 mod button;
 mod form;
+mod general;
 mod people;
 
 use std::sync::Arc;
@@ -28,14 +29,17 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 6] = ["path", "load", "only", "made_for", "form", "stages"];
+pub const ITEMS: [&str; 7] = [
+    "path", "load", "only", "made_for", "form", "show", "stages",
+];
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
+pub use general::{Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
-const LATER: [&str; 3] = ["show", "supported_platforms", "platform_overrides"];
+const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
 const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
@@ -81,6 +85,8 @@ pub struct JourneyModel {
     pub output: String,
     /// What it asks before there is a record, when it asks anything.
     pub form: Option<FormModel>,
+    /// The fields it shows at every stage, each beside its name.
+    pub facts: Vec<String>,
     /// The entity it follows, and the field that holds the stage.
     pub entity: String,
     pub field: String,
@@ -151,9 +157,12 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
 /// Area 22's problems in one file.
 #[salsa::tracked(returns(ref))]
 pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
-    journeys_in(db, project, file)
-        .iter()
-        .flat_map(|read| read.problems.iter().cloned())
+    let journeys = journeys_in(db, project, file).iter();
+    let pages = pages_in(db, project, file).iter();
+    journeys
+        .flat_map(|read| &read.problems)
+        .chain(pages.flat_map(|read| &read.problems))
+        .cloned()
         .collect()
 }
 
@@ -161,12 +170,7 @@ impl JourneyModel {
     /// Every answer it asks for: the route's input that takes it, and the
     /// field.
     fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
-        let input = |label: &str| {
-            crate::routes::groups(db, project)
-                .routes()
-                .find(|(_, route)| route.label() == label)
-                .and_then(|(_, route)| route.input.as_deref())
-        };
+        let input = |label: &str| input_of(db, project, label);
         let form = self.form.iter().flat_map(|form| {
             let input = input(&form.on_submit);
             form.steps
@@ -186,6 +190,45 @@ impl JourneyModel {
     }
 }
 
+/// The input of the route `label` names.
+fn input_of<'d>(db: &'d dyn Db, project: Project, label: &str) -> Option<&'d str> {
+    crate::routes::groups(db, project)
+        .routes()
+        .find(|(_, route)| route.label() == label)
+        .and_then(|(_, route)| route.input.as_deref())
+}
+
+impl PageModel {
+    /// What can be done with its record; nothing for a list.
+    pub fn buttons(&self) -> &[ButtonModel] {
+        match &self.shows {
+            Shows::Record { buttons, .. } => buttons,
+            Shows::List { .. } => &[],
+        }
+    }
+
+    fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
+        let mut out = Vec::new();
+        if let Some(input) = &self.input {
+            out.extend(self.find_by.iter().map(|field| (input, field)));
+        }
+        for button in self.buttons() {
+            if let Some(input) = input_of(db, project, &button.on_press) {
+                out.extend(button.fields.iter().map(|field| (input, field)));
+            }
+        }
+        out
+    }
+
+    /// The fields it shows beside their names, and of what.
+    fn facts(&self) -> (&str, &[String]) {
+        match &self.shows {
+            Shows::Record { output, facts, .. } => (output, facts),
+            Shows::List { item, .. } => (item, &[]),
+        }
+    }
+}
+
 /// Where a journey's form is asked: its page's address up to the first
 /// placeholder, which names a record there isn't one of yet.
 pub fn form_address(segments: &[Segment]) -> &[Segment] {
@@ -196,12 +239,29 @@ pub fn form_address(segments: &[Segment]) -> &[Segment] {
     segments.get(..fixed).unwrap_or_default()
 }
 
-/// Whether any page asks for something.
+/// Whether any page asks for something, or answers yes or no, which Jadpo
+/// has the words for.
 pub fn any_asks(db: &dyn Db, project: Project) -> bool {
+    let lookup = Lookup::new(db, project);
+    let says_yes = |of: &str, facts: &[String]| {
+        facts.iter().any(|name| {
+            asked_type(&lookup, of, name)
+                .is_some_and(|ty| lookup.representation(&ty) == Some(crate::types::Prim::Bool))
+        })
+    };
+    if models(db, project).any(|page| {
+        let (of, facts) = page.facts();
+        !page.find_by.is_empty()
+            || page.buttons().iter().any(|button| !button.fields.is_empty())
+            || says_yes(of, facts)
+    }) {
+        return true;
+    }
     project.files(db).iter().any(|file| {
         journeys_in(db, project, *file).iter().any(|read| {
             read.model.as_ref().is_some_and(|model| {
                 model.form.is_some()
+                    || says_yes(&model.output, &model.facts)
                     || model
                         .stages
                         .iter()
@@ -219,11 +279,12 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
 pub fn signs_in(db: &dyn Db, project: Project) -> bool {
     let identity = crate::identity::identity(db, project);
     (identity.magic_link_routes().is_some() || !identity.providers.is_empty())
-        && project.files(db).iter().any(|file| {
-            journeys_in(db, project, *file)
-                .iter()
-                .any(|read| read.model.is_some())
-        })
+        && (models(db, project).next().is_some()
+            || project.files(db).iter().any(|file| {
+                journeys_in(db, project, *file)
+                    .iter()
+                    .any(|read| read.model.is_some())
+            }))
 }
 
 /// The addresses checked together: a page never shares one with a route or
@@ -251,10 +312,30 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 clash(db, project, &mut taken, (what, segments, span), &mut out);
             }
             if let Some(model) = &read.model {
-                out.extend(unworded(db, project, read, model));
+                let asked = model.asked(db, project);
+                let facts = (model.output.as_str(), model.facts.as_slice());
+                let page = (read.name.as_str(), &read.stages_span);
+                out.extend(unworded(db, project, page, asked, facts));
+            }
+        }
+        for read in pages_in(db, project, *file) {
+            if let Some((segments, span)) = &read.address {
+                let what = format!("`{}`", read.name);
+                clash(db, project, &mut taken, (what, segments, span), &mut out);
+            }
+            if let Some(model) = &read.model {
+                let asked = model.asked(db, project);
+                out.extend(unworded(
+                    db,
+                    project,
+                    (&read.name, &read.at),
+                    asked,
+                    model.facts(),
+                ));
             }
         }
     }
+    out.extend(general::link_problems(db, project));
     out
 }
 
@@ -306,18 +387,23 @@ fn clash<'r>(
     taken.push((what, segments, span));
 }
 
-/// The enums a page asks for whose values have no words, so nobody could
-/// tell what they are choosing.
+/// The enums a page asks for or shows whose values have no words, so nobody
+/// could tell one from another.
 fn unworded(
     db: &dyn Db,
     project: Project,
-    read: &JourneyRead,
-    model: &JourneyModel,
+    (page, at): (&str, &Span),
+    asked: Vec<(&str, &FieldModel)>,
+    (output, facts): (&str, &[String]),
 ) -> Vec<Diagnostic> {
     let lookup = Lookup::new(db, project);
     let mut out: Vec<Diagnostic> = Vec::new();
-    for (input, field) in model.asked(db, project) {
-        let Some(name) = asked_type(&lookup, input, &field.name) else {
+    let asked = asked
+        .into_iter()
+        .map(|(input, field)| (input, field.name.as_str(), "asks for"));
+    let shown = facts.iter().map(|name| (output, name.as_str(), "shows"));
+    for (of, field, does) in asked.chain(shown) {
+        let Some(name) = asked_type(&lookup, of, field) else {
             continue;
         };
         let Ty::Named(name) = name else { continue };
@@ -329,13 +415,13 @@ fn unworded(
         out.push(
             Diagnostic::new(
                 &rule::JOURNEY_FORM_INVALID,
-                format!("The values of `{name}` have no words to choose between"),
+                format!("The values of `{name}` have no words"),
             )
             .at(
-                read.stages_span.clone(),
-                format!("`{}` asks for `{}`", read.name, field.name),
+                at.clone(),
+                format!("`{page}` {does} `{field}`"),
             )
-            .reason("Someone choosing sees what the language files call each value, never its name in the code.")
+            .reason("People see what the language files call each value, never its name in the code.")
             .next(format!(
                 "Word each value under `{}: {{ }}` in the language files of its domain",
                 jadpo_db::to_snake(name.rsplit('.').next().unwrap_or(&name))
@@ -631,9 +717,11 @@ impl<'a> Reader<'a> {
                 let page = button::Page {
                     segments,
                     output: &output,
-                    entity: &followed.entity,
-                    field: &followed.field,
-                    lifecycle: &followed.lifecycle,
+                    moving: Some(button::Moving {
+                        entity: &followed.entity,
+                        field: &followed.field,
+                        lifecycle: &followed.lifecycle,
+                    }),
                 };
                 let mut stages: Vec<StageModel> = followed
                     .stages
@@ -650,6 +738,11 @@ impl<'a> Reader<'a> {
                         held.buttons = buttons;
                     }
                 }
+                let shown = items.iter().find(|(held, _, _)| *held == "show");
+                let facts = match shown {
+                    Some((_, member, _)) => self.facts(member, &output),
+                    None => Vec::new(),
+                };
                 let Followed {
                     entity,
                     field,
@@ -662,6 +755,7 @@ impl<'a> Reader<'a> {
                     load,
                     output,
                     form,
+                    facts,
                     entity,
                     field,
                     stages,
