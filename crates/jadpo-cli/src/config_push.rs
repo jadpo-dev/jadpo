@@ -1171,6 +1171,7 @@ pub fn serve(args: &PushArgs, env: &Environment) -> u8 {
     let mut err = std::io::stderr();
     let mut answer = |setting: &Setting, prompt: &mut dyn FnMut()| {
         crate::config::read_value(setting.secret, prompt)
+            .map(|mut typed| std::mem::take(&mut *typed))
     };
     match push_with(args, &mut answer, &mut err, &err_style) {
         Ok(screen) => {

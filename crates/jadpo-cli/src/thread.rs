@@ -320,8 +320,7 @@ pub fn serve(args: &FetchArgs, env: &Environment) -> u8 {
             paint(Token::Muted, "hidden")
         );
         let _ = err.flush();
-    })
-    .map(Zeroizing::new);
+    });
     let _ = writeln!(err);
     let typed = match typed {
         Ok(typed) => typed,

@@ -341,21 +341,24 @@ impl Lasting {
 }
 
 /// The IPv6 addresses of the machine's interfaces, with their networks'
-/// lengths, but for the interface `own`: the Thread network's own prefix is
-/// on it, which isn't another network's.
-fn networks(own: Option<u32>) -> std::io::Result<Vec<(Ipv6Addr, u8)>> {
-    Ok(of_others(if_addrs::get_if_addrs()?, own))
+/// lengths, and apart from them those of the interface `own`: the Thread
+/// network's own prefix is on it, which isn't another network's.
+type Networks = (Vec<(Ipv6Addr, u8)>, Vec<Ipv6Addr>);
+
+fn networks(own: Option<u32>) -> std::io::Result<Networks> {
+    Ok(parted(if_addrs::get_if_addrs()?, own))
 }
 
-fn of_others(all: Vec<if_addrs::Interface>, own: Option<u32>) -> Vec<(Ipv6Addr, u8)> {
-    let others = all
-        .into_iter()
-        .filter(|one| own.is_none() || one.index != own);
-    let v6 = others.filter_map(|one| match one.addr {
-        if_addrs::IfAddr::V6(v6) => Some((v6.ip, v6.prefixlen)),
-        if_addrs::IfAddr::V4(_) => None,
-    });
-    v6.collect()
+fn parted(all: Vec<if_addrs::Interface>, own: Option<u32>) -> Networks {
+    let (mut others, mut owned) = (Vec::new(), Vec::new());
+    for one in all {
+        match one.addr {
+            if_addrs::IfAddr::V6(v6) if own.is_some() && one.index == own => owned.push(v6.ip),
+            if_addrs::IfAddr::V6(v6) => others.push((v6.ip, v6.prefixlen)),
+            if_addrs::IfAddr::V4(_) => {}
+        }
+    }
+    (others, owned)
 }
 
 /// One of `ports`, at random where the system gives any randomness.
@@ -742,18 +745,20 @@ impl On<'_, '_> {
         let others: Vec<_> = others.map(|one| one.prefix).collect();
         // Read each time, since an interface may come later. While they
         // can't be, nothing announced is trusted not to be one's.
-        let prefixes = match networks(self.border.map(Side::index)) {
-            Ok(machine) => Prefixes::new(mesh_local, &others, &machine),
-            Err(_) => Prefixes::new(mesh_local, &[], &[]),
+        let (prefixes, mut owned) = match networks(self.border.map(Side::index)) {
+            Ok((machine, owned)) => (Prefixes::new(mesh_local, &others, &machine), owned),
+            Err(_) => (Prefixes::new(mesh_local, &[], &[]), Vec::new()),
         };
         let mut own = None;
         let _ = self.thread.ipv6_addrs(|address| {
-            own = own.or(address
-                .map(|(address, _)| address)
-                .filter(|address| prefixes.is_mesh_local(address) && !is_locator(address)));
+            let address = address.map(|(address, _)| address);
+            own = own
+                .or(address
+                    .filter(|address| prefixes.is_mesh_local(address) && !is_locator(address)));
+            owned.extend(address);
             Ok(())
         });
-        self.mesh.joined(prefixes);
+        self.mesh.joined(prefixes.but(owned));
         if self.lasting.stopped.is_closed() {
             return;
         }
@@ -897,7 +902,8 @@ mod tests {
             on("jadpo0", 9, "fd00:db8:1::5"),
         ];
         for (own, holds) in [(Some(9), true), (None, false)] {
-            let machine = of_others(all.to_vec(), own);
+            let (machine, owned) = parted(all.to_vec(), own);
+            assert_eq!(owned.len(), usize::from(own.is_some()));
             let announced = [(threads, 64), (homes, 64)];
             let prefixes = Prefixes::new([0xfd, 1, 0, 0, 0, 0, 0, 0], &announced, &machine);
             assert_eq!(prefixes.hold(&threads), holds, "{own:?}");

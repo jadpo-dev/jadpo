@@ -338,6 +338,12 @@ pub trait Controller {
         true
     }
 
+    /// Whether the controller, though it runs, keeps failing to hear its
+    /// devices or to find them.
+    fn failing(&self) -> bool {
+        false
+    }
+
     /// This server holds it no more: it is stopping, or lost its lock.
     /// Finishes once the controller has stopped, a pairing under way undone
     /// on its device first.
@@ -477,13 +483,18 @@ pub(crate) fn heard_now(host: &dyn Host) {
 /// for a device that is off: `{"fabric":"held","reachable":2,"devices":3}`,
 /// with `"radio":"joined"`, or the word for how it is otherwise, when it
 /// runs a Thread radio, and `"controller":"stopped"` when the controller of
-/// a fabric it holds isn't running. Anyone may read it, so of the radio and
+/// a fabric it holds isn't running, or `"failing"` when it keeps failing to
+/// hear its devices or to find them. Anyone may read it, so of the radio and
 /// its network it says that word alone.
 pub fn health(controller: &dyn Controller) -> String {
     let (reachable, devices) = controller.devices();
     let standing = controller.standing();
-    let stopped = if standing == Standing::Held && !controller.running() {
+    let trouble = if standing != Standing::Held {
+        ""
+    } else if !controller.running() {
         ",\"controller\":\"stopped\""
+    } else if controller.failing() {
+        ",\"controller\":\"failing\""
     } else {
         ""
     };
@@ -491,7 +502,7 @@ pub fn health(controller: &dyn Controller) -> String {
         .radio()
         .map_or_else(String::new, |word| format!(",\"radio\":\"{word}\""));
     format!(
-        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}{radio}{stopped}}}",
+        "{{\"fabric\":\"{}\",\"reachable\":{reachable},\"devices\":{devices}{radio}{trouble}}}",
         standing.name()
     )
 }
@@ -780,5 +791,61 @@ impl Controller for SimulatedFabric {
 
     fn simulated(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fabric this server holds or waits for, whose controller runs or
+    /// has stopped, and keeps failing.
+    struct Failing(Standing, bool);
+
+    impl Controller for Failing {
+        fn standing(&self) -> Standing {
+            self.0
+        }
+
+        fn fabric_id(&self) -> Option<String> {
+            None
+        }
+
+        fn running(&self) -> bool {
+            self.1
+        }
+
+        fn failing(&self) -> bool {
+            true
+        }
+
+        fn took(&self, _kept: Kept) {}
+
+        fn lost(&self) -> crate::LocalFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn devices(&self) -> (u64, u64) {
+            (0, 2)
+        }
+
+        fn remove(&self, _node_id: i64) -> crate::LocalFuture<'_, Removed> {
+            Box::pin(async { Removed::Removed })
+        }
+
+        fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
+            Box::pin(async { None })
+        }
+    }
+
+    #[test]
+    fn readiness_says_that_the_controller_keeps_failing() {
+        let said = |standing, running| health(&Failing(standing, running));
+        assert_eq!(
+            said(Standing::Held, true),
+            r#"{"fabric":"held","reachable":0,"devices":2,"controller":"failing"}"#
+        );
+        assert!(said(Standing::Held, false).contains(r#""controller":"stopped""#));
+        assert!(!said(Standing::Standby, true).contains("controller"));
     }
 }

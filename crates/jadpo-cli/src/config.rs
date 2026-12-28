@@ -96,7 +96,7 @@
 //!   with the nearest name or each domain's).
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal, Write};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 
@@ -109,6 +109,7 @@ use jadpo_runtime::config::{Mode, ProblemKind, StartProblem, State, Variables};
 use jadpo_term::{
     Block, ChangeMark, ColorChoice, Environment, Fact, Json, Outcome, Screen, Stream, Style, Token,
 };
+use zeroize::Zeroizing;
 
 use crate::fmt::project_not_found;
 use crate::local;
@@ -1340,21 +1341,46 @@ fn dataset_diagnostic(
 /// writes the question, which is there only once the echo is off: whoever
 /// answers it at once, as by pasting, has none of a secret shown. The
 /// terminal is put back as it was whatever happens.
-pub(crate) fn read_value(secret: bool, prompt: impl FnOnce()) -> Result<String, String> {
+pub(crate) fn read_value(secret: bool, prompt: impl FnOnce()) -> Result<Zeroizing<String>, String> {
     let stdin = std::io::stdin();
     if !stdin.is_terminal() {
         return Err("Standard input isn't a terminal.".to_string());
     }
     let saved = if secret { Some(hide_echo()?) } else { None };
     prompt();
-    let mut line = String::new();
-    let read = stdin.lock().read_line(&mut line);
+    let read = typed_line(stdin);
     if let Some(saved) = saved {
         restore_echo(&saved);
     }
-    read.map_err(|error| format!("Reading what you typed failed: {error}."))?;
-    Ok(line.trim_end_matches(['\n', '\r']).to_string())
+    read.map_err(|error| format!("Reading what you typed failed: {error}."))
 }
+
+/// The next line of the terminal `stdin` is, without its end. It is read
+/// from the terminal itself, since standard input's own buffer would keep
+/// a copy; a terminal gives one line at a time, so none after it is lost.
+#[cfg(unix)]
+fn typed_line(stdin: impl std::os::fd::AsFd) -> std::io::Result<Zeroizing<String>> {
+    let terminal = std::fs::File::from(stdin.as_fd().try_clone_to_owned()?);
+    let mut lines = jadpo_host_native::lines::Lines::new(terminal, LONGEST_TYPED);
+    let line = lines.next_line()?.unwrap_or_default();
+    let text = std::str::from_utf8(line).map_err(|_| std::io::ErrorKind::InvalidData)?;
+    Ok(Zeroizing::new(text.trim_end_matches('\r').to_string()))
+}
+
+/// The next line of the terminal `stdin` is, without its end. No secret is
+/// typed here: its echo can't be turned off.
+#[cfg(not(unix))]
+fn typed_line(stdin: std::io::Stdin) -> std::io::Result<Zeroizing<String>> {
+    let mut line = Zeroizing::new(String::new());
+    stdin.read_line(&mut line)?;
+    Ok(Zeroizing::new(
+        line.trim_end_matches(['\n', '\r']).to_string(),
+    ))
+}
+
+/// The longest line typed, more than a terminal takes.
+#[cfg(unix)]
+const LONGEST_TYPED: usize = 64 * 1024;
 
 /// Turns off the terminal's echo with `stty`, giving back the settings to
 /// restore. A secret is never typed where it shows, so if the echo can't be
@@ -1389,4 +1415,25 @@ fn restore_echo(saved: &str) {
         .arg(saved)
         .stdin(Stdio::inherit())
         .status();
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_typed_is_read_without_its_end() {
+        for (typed, read) in [
+            ("a b\n", "a b"),
+            ("a\r\n", "a"),
+            ("\n", ""),
+            ("a", "a"),
+            ("", ""),
+        ] {
+            let (mut keys, terminal) = std::os::unix::net::UnixStream::pair().unwrap();
+            keys.write_all(typed.as_bytes()).unwrap();
+            drop(keys);
+            assert_eq!(*typed_line(terminal).unwrap(), read, "{typed:?}");
+        }
+    }
 }

@@ -45,7 +45,8 @@
 //!   nothing to devices says the other machine never found the way, some to
 //!   them and none back that the device is silent, and what is refused why.
 //!   So `passed` is there while nothing has, and `refused` only once
-//!   something was. That nothing can pass is an alert too.
+//!   something was. That nothing can pass is an alert too, and so is that
+//!   it can't for every machine there.
 //! - *Which way each device is reached* is told only while the radio is on
 //!   its network or there is none: in between nobody knows.
 //! - *Never shown:* the dataset, a key, or which devices they are, for
@@ -270,7 +271,11 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
         ),
         "joined" if unreached("reason").is_some() => (
             Outcome::Alert,
-            "nothing passed on".to_string(),
+            match passing.is_some_and(|all| all["open"] == true) {
+                true => "not every machine reached",
+                false => "nothing passed on",
+            }
+            .to_string(),
             facts(text("role")),
             None,
         ),

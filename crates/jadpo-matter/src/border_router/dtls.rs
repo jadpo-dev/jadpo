@@ -391,6 +391,11 @@ impl Incoming {
         Ok(())
     }
 
+    /// Drops every piece of a message that isn't whole or taken yet.
+    fn forget(&mut self) {
+        self.waiting = Default::default();
+    }
+
     /// The next message, once all of it has come.
     pub fn whole(&mut self) -> Option<Whole> {
         let [first, ..] = &mut self.waiting;
@@ -654,7 +659,12 @@ impl<'a> Client<'a> {
             // Its own `Finished` comes sealed.
             content::HANDSHAKE if self.step != Step::Finished => {
                 self.incoming.add(record.body)?;
-                self.messages(heard)
+                self.messages(heard)?;
+                // Nothing said in the clear counts as said under the keys.
+                if self.step == Step::Finished {
+                    self.incoming.forget();
+                }
+                Ok(())
             }
             _ => Ok(()),
         }
@@ -728,6 +738,8 @@ impl<'a> Client<'a> {
             if self.step == Step::Finished {
                 self.finish()?;
                 heard.answer = true;
+                // The next comes sealed, whatever came with this one.
+                break;
             }
         }
         Ok(())

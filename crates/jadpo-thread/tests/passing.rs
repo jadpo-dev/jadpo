@@ -6,8 +6,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
 use jadpo_thread::border::gate::{
-    ANSWERED, Around, BEGUN_EACH, ERRORS, EXCHANGES_EACH, Gate, INWARD, INWARD_EACH, LEAST,
-    LOOKED_AT, MATTER, Passing, Refused,
+    ANSWERED, Around, BEGUN_EACH, ERRORS, EXCHANGES, EXCHANGES_EACH, Gate, INWARD, INWARD_EACH,
+    LEAST, LOOKED_AT, MATTER, Passing, Refused, STRAYS,
 };
 use jadpo_thread::border::nat64::{Far, Mapped, QUIET, SESSIONS, SESSIONS_EACH};
 use jadpo_thread::border::nd::Prefix;
@@ -241,6 +241,32 @@ fn the_port_a_device_registered_is_matters_too() {
     assert_eq!(nets.refused().not_matter, 2);
 }
 
+/// Whatever is registered, by whomever, a device's own services stay shut:
+/// Thread's, which ask nobody who they are, and the system's.
+#[test]
+fn registering_never_opens_a_port_of_threads_own() {
+    let mut nets = Nets::new();
+    for (port, opens) in [
+        (22, false),
+        (80, false),
+        (1023, false),
+        (5683, false),
+        (5684, false),
+        (61631, false),
+        (1024, true),
+        (5550, true),
+        (61632, true),
+    ] {
+        let mut one = plug(nets.now + secs(60));
+        (one.addresses, one.port) = (vec![device()], port);
+        nets.gate.devices(&[one]);
+        nets.rest();
+        let sent = nets.home(&datagram((host(), 50_000), (device(), port), b"coap"));
+        let is_in = matches!(sent[..], [Passing::Thread(_)]);
+        assert_eq!(is_in, opens, "{port}");
+    }
+}
+
 /// Everything else a host may send a device is refused: another port, TCP,
 /// a packet in pieces or with more headers, and messages of ICMPv6's that
 /// belong on one link, or are about nothing the device sent.
@@ -405,7 +431,53 @@ fn the_homes_ranges_are_those_the_machine_is_in() {
     ];
     many.extend((1..9).map(|last| (prefix(0xFD55, last).address(1).into(), 64, true)));
     let at = Around::of(THREAD, held(), &many);
-    assert_eq!(at.v6, [1, 2, 3].map(|last| prefix(0xFD55, last)));
+    assert_eq!(
+        at.v6,
+        [1, 2, 3, 4, 5, 6, 7, 8].map(|last| prefix(0xFD55, last))
+    );
+}
+
+/// Three ranges are passed between, and those in use are never put out by
+/// others that anybody announces, which Linux lists before them; nor by a
+/// moment in which the machine's addresses couldn't be read.
+#[test]
+fn a_new_range_never_takes_the_place_of_one_in_use() {
+    let forged = |many: u8| -> Vec<_> {
+        let new = (1..=many).rev();
+        let new = new.map(|n| (prefix(0xFD66, n).address(0x99).into(), 64, true));
+        new.chain(addresses()).collect()
+    };
+    let asks = datagram((host(), 50_000), (device(), MATTER), b"on");
+    let mut nets = Nets::new();
+    assert_eq!(nets.gate.ranges(), (&[HOME][..], false));
+    for (many, is_crowded) in [(2, false), (3, true), (9, true)] {
+        let at = Around::of(THREAD, held(), &forged(many));
+        nets.gate.is_at(Some(at.clone()), nets.now);
+        let expected = [HOME, prefix(0xFD66, 1), prefix(0xFD66, 2)];
+        assert_eq!(nets.gate.ranges(), (&expected[..], is_crowded), "{many}");
+        assert!(matches!(nets.home(&asks)[..], [Passing::Thread(_)]));
+        nets.gate.is_at(None, nets.now);
+        assert_eq!(nets.gate.ranges().0, []);
+        nets.gate.is_at(Some(at), nets.now);
+        assert_eq!(nets.gate.ranges().0, expected);
+    }
+    // Nor in whatever order the system lists them.
+    let mut other = forged(9);
+    other.reverse();
+    nets.gate
+        .is_at(Some(Around::of(THREAD, held(), &other)), nets.now);
+    assert!(nets.gate.ranges().0.contains(&HOME));
+    assert!(matches!(nets.home(&asks)[..], [Passing::Thread(_)]));
+    // One that starts among them has the one that was there first.
+    let mut late = Gate::new(mapped());
+    late.is_at(Some(Around::of(THREAD, held(), &forged(9))), nets.now);
+    assert!(late.ranges().0.contains(&HOME));
+    // One the machine has no more makes room.
+    let others = Around::of(THREAD, held(), &forged(3)[..3]);
+    nets.gate.is_at(Some(others), nets.now);
+    let expected = [1, 2, 3].map(|n| prefix(0xFD66, n));
+    assert_eq!(nets.gate.ranges(), (&expected[..], false));
+    assert_eq!(nets.home(&asks), NOTHING);
 }
 
 /// Nothing leaves in anyone else's name.
@@ -615,6 +687,99 @@ fn the_home_cannot_flood_the_thread_network() {
     let small = u32::try_from(nets.gate.passed().inward).unwrap() - all;
     let least = INWARD / u32::try_from(LEAST).unwrap();
     assert!((least..=least + 4).contains(&small), "{small}");
+}
+
+/// What anybody can make up, a ping, an error or a datagram to an address
+/// no device registered, takes an eighth of the room at most, and a device
+/// that did has the rest.
+#[test]
+fn what_may_be_to_nobody_leaves_room_for_the_devices() {
+    let to_nobody = |n: u64| datagram((HOME.address(0x1000 + n), 1), (nobody(n), MATTER), b"on");
+    let pings = |n: u64| ping(HOME.address(0x1000 + n), nobody(n), 1);
+    let errors = |n: u64| {
+        let from = HOME.address(0x1000 + n);
+        let about = datagram((nobody(n), MATTER), (from, 50_000), b"report");
+        let rest = [&[0; 4][..], &about].concat();
+        icmp(from, nobody(n), 1, 4, &rest)
+    };
+    let all: [&dyn Fn(u64) -> Vec<u8>; 3] = [&to_nobody, &pings, &errors];
+    for (kind, made) in all.into_iter().enumerate() {
+        let mut nets = Nets::new();
+        let mut one = plug(nets.now + secs(60));
+        one.addresses = vec![device()];
+        nets.gate.devices(&[one]);
+        let mut forged = 0;
+        for tick in 0..1000 {
+            nets.now += Duration::from_millis(10);
+            for n in 0..2 {
+                forged += nets.home(&made(tick * 2 + n)).len();
+            }
+            if tick % 50 == 0 {
+                let asks = datagram((host(), 50_000), (device(), MATTER), b"on");
+                let sent = nets.home(&asks);
+                assert!(matches!(sent[..], [Passing::Thread(_)]), "{kind} {tick}");
+            }
+        }
+        // Ten seconds' worth, and two at once.
+        let most = 12 * usize::try_from(STRAYS).unwrap() / LEAST;
+        assert!((most / 2..=most).contains(&forged), "{kind}: {forged}");
+    }
+    // Where devices register with another border router, there is no telling.
+    let mut nets = Nets::new();
+    let passed = (0..40).filter(|n| !nets.home(&to_nobody(*n)).is_empty());
+    assert_eq!(passed.count(), 40);
+}
+
+fn nobody(n: u64) -> Ipv6Addr {
+    THREAD.address(0x9_0000 + n)
+}
+
+/// However many addresses one device has, another begins a session with a
+/// host that has no IPv6, and is answered by one that has.
+#[test]
+fn a_device_that_takes_all_there_is_makes_room_for_another() {
+    let mut nets = Nets::new();
+    let many = |n: usize| THREAD.address(0x1000 + u64::try_from(n).unwrap());
+    let begins = |sent: &[Passing]| sent.iter().any(|one| matches!(one, Passing::Begins(..)));
+    let v4 = mapped().address(HOST_V4);
+    let near = |n: usize| 2000 + u16::try_from(n).unwrap();
+    for n in 0..SESSIONS {
+        nets.now += Duration::from_millis(500);
+        let sent = datagram((many(n / SESSIONS_EACH), near(n)), (v4, 7000), b"x");
+        assert!(begins(&nets.thread(&sent)), "{n}");
+    }
+    assert_eq!(nets.gate.passed().sessions, SESSIONS);
+    nets.rest();
+    let sent = nets.thread(&datagram((device(), 1234), (v4, 7000), b"x"));
+    // The first of the first address, which it left the longest.
+    assert_eq!(sent[0], Passing::Ends(0));
+    assert!(begins(&sent));
+    assert_eq!(nets.gate.passed().sessions, SESSIONS);
+    // It keeps it, whatever they begin then.
+    for n in 0..SESSIONS {
+        nets.now += Duration::from_millis(500);
+        let sent = datagram((many(n / SESSIONS_EACH), near(n) + 1000), (v4, 7000), b"x");
+        nets.thread(&sent);
+    }
+    nets.rest();
+    assert!(!begins(&nets.thread(&datagram(
+        (device(), 1234),
+        (v4, 7000),
+        b"x"
+    ))));
+
+    nets.thread(&datagram((device(), 1234), (host(), 7000), b"?"));
+    for n in 0..EXCHANGES {
+        nets.now += Duration::from_millis(10);
+        nets.thread(&datagram(
+            (many(n / EXCHANGES_EACH), near(n)),
+            (host(), 7000),
+            b"?",
+        ));
+    }
+    nets.rest();
+    let answer = datagram((host(), 7000), (device(), 1234), b"!");
+    assert!(matches!(nets.home(&answer)[..], [Passing::Thread(_)]));
 }
 
 /// What is refused costs its sender more than whoever is told of it, and is

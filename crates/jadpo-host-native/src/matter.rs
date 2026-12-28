@@ -363,6 +363,13 @@ impl MatterFabric {
             .is_some_and(jadpo_matter::Controller::running)
     }
 
+    /// Whether the controller keeps failing.
+    fn failing(&self) -> bool {
+        lock(&self.running)
+            .as_ref()
+            .is_some_and(jadpo_matter::Controller::failing)
+    }
+
     /// Takes the controller out, to be stopped: nothing asks it any more.
     fn take(&self) -> Option<jadpo_matter::Controller> {
         *lock(&self.handle) = None;
@@ -431,6 +438,10 @@ impl Controller for Shared {
 
     fn running(&self) -> bool {
         self.0.running()
+    }
+
+    fn failing(&self) -> bool {
+        self.0.failing()
     }
 
     /// This server answers as a standby at once. The controller stops on a
@@ -912,11 +923,14 @@ pub fn fabric(
         })
 }
 
-/// Has the programs this server starts get none of the permissions a
-/// border router is given (area 11, "Jadpo as a border router"; chunk
-/// MT17). It holds for the calling thread and those that come from it, so a
+pub use crate::radio::Permitted;
+
+/// Has the permissions a border router is given kept by one thread, which
+/// [`border_router`] has open it: nothing else of this server's has them,
+/// nor any program it starts (area 11, "Jadpo as a border router"; chunk
+/// MT20). It holds for the calling thread and those that come from it, so a
 /// server calls it before it has a second.
-pub fn keep_permissions() -> std::io::Result<()> {
+pub fn keep_permissions() -> std::io::Result<Permitted> {
     crate::radio::keep_permissions()
 }
 
@@ -925,17 +939,19 @@ pub fn keep_permissions() -> std::io::Result<()> {
 /// dropped: its name, `Ok(None)` for a server that is none. `Err` a problem
 /// for each permission or device the server lacks, with its fix (area 11,
 /// "Jadpo as a border router"; chunk MT16). `jadpo dev`, which runs as the
-/// person at the terminal, never asks for one.
+/// person at the terminal, never asks for one. The thread that is
+/// `permitted` to has nothing more to do then, and ends.
 pub fn border_router<'a>(
     plan: &jadpo_std::RuntimePlan,
     fabric: Option<&'a Arc<MatterFabric>>,
+    permitted: Permitted,
 ) -> Result<Option<&'a str>, Vec<Value>> {
     let connection = jadpo_std::connections::border_router(&plan.connections);
     let (Some(connection), Some(fabric)) = (connection, fabric) else {
         return Ok(None);
     };
     let named = fabric.settings.interface.as_deref();
-    let opened = BorderRouter::open(named, &fabric.heard.0).map_err(|missing| {
+    let opened = BorderRouter::open(named, &fabric.heard.0, permitted).map_err(|missing| {
         let problem = |(word, said): (&str, String)| {
             json!({
                 "problem": word,
@@ -1036,26 +1052,18 @@ const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 pub const WINDOW_MINUTES: std::ops::RangeInclusive<u16> =
     *jadpo_matter::WINDOW_SECS.start() / 60..=*jadpo_matter::WINDOW_SECS.end() / 60;
 
-/// The longest request line read: a code and a label are short.
-const LONGEST_REQUEST: u64 = 4096;
-
 #[cfg(unix)]
 fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
-    use std::io::{BufRead as _, BufReader, Read as _};
     use zeroize::Zeroize as _;
     let Ok(reader) = stream.try_clone() else {
         return;
     };
-    let mut line = String::new();
-    if BufReader::new(reader.take(LONGEST_REQUEST))
-        .read_line(&mut line)
-        .is_err()
-    {
-        line.zeroize();
-        return;
-    }
-    let mut request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-    line.zeroize();
+    let mut lines = crate::lines::Lines::new(reader, crate::control::LONGEST_REQUEST);
+    let mut request: Value = match lines.next_line() {
+        Ok(line) => serde_json::from_slice(line.unwrap_or_default()).unwrap_or(Value::Null),
+        Err(_) => return,
+    };
+    drop(lines);
     let say = |answer: Value| {
         let _ = say_to(&stream, &answer.to_string());
     };

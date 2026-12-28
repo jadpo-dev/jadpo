@@ -1,15 +1,17 @@
 //! What Linux's netlink is asked of an interface: of Jadpo's own, the
 //! settings that keep it closed, then that it is up; an address given to
 //! it, or to the one on the home's network, and taken back; and a route to
-//! the Thread network by it.
+//! the Thread network by it. And what the machine's own addresses are asked:
+//! whether they changed, and whether one it sends to is among them.
 
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use super::nd::Prefix;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
+use rustix::net::netlink::SocketAddrNetlink;
 use rustix::net::{
-    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, recv, send, socket_with,
+    AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, bind, recv, send, socket_with,
 };
 
 /// Thread's largest packet, IPv6's smallest (RFC 4944).
@@ -22,6 +24,10 @@ const RTM_NEWADDR: u16 = 20;
 const RTM_DELADDR: u16 = 21;
 const RTM_NEWROUTE: u16 = 24;
 const RTM_DELROUTE: u16 = 25;
+const RTM_GETROUTE: u16 = 26;
+/// The groups told of each address the machine gains, loses or has changed.
+const RTMGRP_IPV4_IFADDR: u32 = 0x10;
+const RTMGRP_IPV6_IFADDR: u32 = 0x100;
 const NLMSG_ERROR: u16 = 2;
 const NLM_F_REQUEST: u16 = 1;
 const NLM_F_ACK: u16 = 4;
@@ -30,6 +36,7 @@ const NLM_F_CREATE: u16 = 0x400;
 const NLA_F_NESTED: u16 = 1 << 15;
 const IFLA_MTU: u16 = 4;
 const IFLA_AF_SPEC: u16 = 26;
+const AF_INET: u16 = 2;
 const AF_INET6: u16 = 10;
 const IFLA_INET6_ADDR_GEN_MODE: u16 = 8;
 const IN6_ADDR_GEN_MODE_NONE: u8 = 1;
@@ -53,6 +60,50 @@ const LAST: u32 = 65_536;
 pub(super) fn socket() -> rustix::io::Result<OwnedFd> {
     let flags = SocketFlags::CLOEXEC;
     socket_with(AddressFamily::NETLINK, SocketType::RAW, flags, None)
+}
+
+/// One that hears of the machine's addresses.
+pub(super) fn watch() -> rustix::io::Result<OwnedFd> {
+    let watched = socket()?;
+    let groups = RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR;
+    bind(&watched, &SocketAddrNetlink::new(0, groups))?;
+    Ok(watched)
+}
+
+/// Whether the machine's addresses may have changed since this was last
+/// asked. The kernel says so before anything sent to a new one comes to the
+/// machine. What it says isn't read: they are all looked at again.
+pub(super) fn changed(watched: &OwnedFd) -> bool {
+    /// More are left for the next time, which finds them changed again.
+    const AT_ONCE: usize = 64;
+    let mut room = [0; 16];
+    for turn in 0..AT_ONCE {
+        match recv(watched, &mut room, RecvFlags::DONTWAIT) {
+            Ok(_) => {}
+            Err(Errno::AGAIN) => return turn > 0,
+            // Something it had no room for, or can't be told of.
+            Err(_) => return true,
+        }
+    }
+    true
+}
+
+/// Whether the kernel would have what is sent to `address` come to this
+/// machine, or to more than one: by an address of its own, or by a route
+/// that makes a whole network's so.
+pub(super) fn is_here(socket: &OwnedFd, address: IpAddr) -> rustix::io::Result<bool> {
+    let octets = match address {
+        IpAddr::V4(address) => address.octets().to_vec(),
+        IpAddr::V6(address) => address.octets().to_vec(),
+    };
+    send(
+        socket,
+        &request(RTM_GETROUTE, 0, NUMBER, &way(&octets)),
+        SendFlags::empty(),
+    )?;
+    let mut room = [0; 1024];
+    let (length, _) = recv(socket, &mut room, RecvFlags::DONTWAIT)?;
+    comes_here(room.get(..length).unwrap_or_default())
 }
 
 /// Brings the interface `name` up, with no address: its number.
@@ -108,13 +159,15 @@ pub(super) fn unroute(socket: &OwnedFd, index: u32, range: Prefix) -> rustix::io
     ask(socket, RTM_DELROUTE, 0, &to(index, range))
 }
 
+/// The number of each message: one is asked at a time, so any tells its
+/// answer from none.
+const NUMBER: u32 = 1;
+
 /// Asks the kernel something, and hears whether it did it.
 fn ask(socket: &OwnedFd, kind: u16, flags: u16, body: &[u8]) -> rustix::io::Result<()> {
-    // One is asked at a time, so any number tells its answer from none.
-    const NUMBER: u32 = 1;
     send(
         socket,
-        &request(kind, flags, NUMBER, body),
+        &request(kind, NLM_F_ACK | flags, NUMBER, body),
         SendFlags::empty(),
     )?;
     // The kernel answers before `send` returns, so nothing is waited for.
@@ -146,6 +199,19 @@ fn to(index: u32, range: Prefix) -> Vec<u8> {
     out
 }
 
+/// An `rtmsg` that asks for the way to the address of `octets`.
+fn way(octets: &[u8]) -> Vec<u8> {
+    let (family, bits) = match octets.len() {
+        4 => (AF_INET, 32),
+        _ => (AF_INET6, 128),
+    };
+    let [family, _] = family.to_le_bytes();
+    let mut out = vec![family, bits, 0, 0, 0, 0, 0, 0];
+    out.extend(0_u32.to_ne_bytes());
+    out.extend(attribute(RTA_DST, octets));
+    out
+}
+
 /// An `ifinfomsg` that turns `flags` on for the interface `index`, and what
 /// else is set of it.
 fn link(index: u32, flags: u32, settings: &[u8]) -> Vec<u8> {
@@ -167,17 +233,35 @@ fn attribute(kind: u16, value: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A message asking to be answered whether it worked.
+/// A message asking the kernel for something.
 fn request(kind: u16, flags: u16, number: u32, body: &[u8]) -> Vec<u8> {
     let length = u32::try_from(16 + body.len()).unwrap_or(16);
     let mut out = Vec::new();
     out.extend(length.to_ne_bytes());
     out.extend(kind.to_ne_bytes());
-    out.extend((NLM_F_REQUEST | NLM_F_ACK | flags).to_ne_bytes());
+    out.extend((NLM_F_REQUEST | flags).to_ne_bytes());
     out.extend(number.to_ne_bytes());
     out.extend(0_u32.to_ne_bytes());
     out.extend(body);
     out
+}
+
+/// Whether the way the kernel answered with ends at this machine.
+fn comes_here(message: &[u8]) -> rustix::io::Result<bool> {
+    /// Where an `rtmsg` says what kind of way it is, after the header.
+    const KIND: usize = 16 + 7;
+    let is_way = message.get(4..6) == Some(&RTM_NEWROUTE.to_ne_bytes()[..])
+        && message.get(8..12) == Some(&NUMBER.to_ne_bytes()[..]);
+    if is_way {
+        let kind = message.get(KIND).ok_or(Errno::BADMSG)?;
+        return Ok(*kind != RTN_UNICAST);
+    }
+    match answer(message, NUMBER) {
+        // There is no way there, so none here.
+        Err(Errno::NETUNREACH | Errno::HOSTUNREACH) => Ok(false),
+        Err(error) => Err(error),
+        Ok(()) => Err(Errno::BADMSG),
+    }
 }
 
 /// What the kernel said of message `number`.
@@ -221,6 +305,36 @@ mod tests {
         assert_eq!(route.len(), 12 + 20 + 2 * 8);
         assert_eq!(route[..8], [10, 64, 0, 0, 254, 4, 0, 1]);
         assert_eq!(route[36..40], 3_u32.to_ne_bytes());
+        // An address of either kind, whole.
+        for (octets, family) in [(&[192, 0, 2, 1][..], 2), (&[0xFD; 16], 10)] {
+            let way = way(octets);
+            assert_eq!(way.len(), 12 + 4 + octets.len());
+            assert_eq!(usize::from(way[1]), 8 * octets.len());
+            assert_eq!((way[0], &way[16..]), (family, octets));
+        }
+    }
+
+    /// Only a way to one other machine is none to this one.
+    #[test]
+    fn a_way_says_whether_it_ends_here() {
+        let way = |kind: u8| {
+            let mut body = vec![0; 12];
+            body[7] = kind;
+            request(RTM_NEWROUTE, 0, NUMBER, &body)
+        };
+        assert_eq!(comes_here(&way(RTN_UNICAST)), Ok(false));
+        // Local, broadcast, anycast and multicast.
+        for kind in 2..=5 {
+            assert_eq!(comes_here(&way(kind)), Ok(true), "{kind}");
+        }
+        let said = |error: Errno| {
+            let error = -error.raw_os_error();
+            request(NLMSG_ERROR, 0, NUMBER, &error.to_ne_bytes())
+        };
+        assert_eq!(comes_here(&said(Errno::NETUNREACH)), Ok(false));
+        assert_eq!(comes_here(&said(Errno::PERM)), Err(Errno::PERM));
+        assert_eq!(comes_here(&way(RTN_UNICAST)[..20]), Err(Errno::BADMSG));
+        assert_eq!(comes_here(&[]), Err(Errno::BADMSG));
     }
 
     #[test]

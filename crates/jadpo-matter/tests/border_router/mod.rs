@@ -345,7 +345,13 @@ fn pieces_of_a_message_are_put_together_whatever_their_order() {
 #[test]
 fn the_dataset_is_read_with_the_code() {
     let code = code();
-    for way in [Way::Well, Way::NoCookie, Way::Pieces, Way::Later] {
+    for way in [
+        Way::Well,
+        Way::NoCookie,
+        Way::Pieces,
+        Way::Early,
+        Way::Later,
+    ] {
         let (read, (sessions, tried)) = fetched(&code, &code, way);
         assert!(read.is_ok(), "{way:?}: {read:?}");
         assert_eq!((sessions, tried), (1, 1), "{way:?}");
