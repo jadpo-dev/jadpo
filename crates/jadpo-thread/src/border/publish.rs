@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 use domain::base::iana::Rtype;
 use domain::rdata::Txt;
 
+use super::announce::LOST;
 use super::mdns::{self, Data, Heard, Key, Name, Question, Record, Said};
 use super::nd::Prefix;
 use crate::srp::{ADDRESSES_MAX, Kind, Registered, TEXT_MAX};
@@ -92,7 +93,7 @@ const LOOKS_MOST: Duration = Duration::from_secs(3600);
 const ASKS: u8 = 2;
 const SILENCE: Duration = Duration::from_secs(2);
 
-/// How long after one conflict over a name Jadpo says another loses it.
+/// How long after one conflict over a name another loses it.
 const UPSET: Duration = Duration::from_secs(60);
 
 /// How often one device's changes are taken: so many at once, and then one
@@ -434,6 +435,8 @@ pub struct Publisher {
     /// The Thread network's range, while there is one, and the services
     /// registered.
     range: Option<Prefix>,
+    /// When the radio is taken for gone, while it is lost.
+    gone: Option<Instant>,
     registered: Vec<Registered>,
     devices: Vec<Device>,
     /// Where each name claimed is among them: a device, and which service of
@@ -465,6 +468,7 @@ impl Publisher {
         Publisher {
             machine: own.to_string(),
             range: None,
+            gone: None,
             registered: Vec::new(),
             devices: Vec::new(),
             names: HashMap::new(),
@@ -484,9 +488,9 @@ impl Publisher {
     }
 
     /// The services registered are `registered`, and those at an address in
-    /// `range` are published: none while there is no range.
-    pub fn devices(&mut self, range: Option<Prefix>, registered: &[Registered], now: Instant) {
-        self.range = range;
+    /// `range`, the Thread network's, are published.
+    pub fn devices(&mut self, range: Prefix, registered: &[Registered], now: Instant) {
+        (self.range, self.gone) = (Some(range), None);
         self.registered = registered
             .iter()
             .filter(|one| is_matters(one, &self.machine))
@@ -495,6 +499,19 @@ impl Publisher {
             .collect();
         let soonest = self.settled.map_or(now, |last| now.max(last + SETTLING));
         self.settles = Some(soonest);
+    }
+
+    /// The radio is on no network. What is published stays for a while, as
+    /// what is announced of the network does, since it may be back.
+    pub fn lost(&mut self, now: Instant) {
+        if self.range.is_some() {
+            self.gone.get_or_insert(now + LOST);
+        }
+    }
+
+    /// Whether nothing is said, nor to be said.
+    pub fn is_idle(&self) -> bool {
+        self.devices.is_empty() && self.leaving.is_empty() && self.settles.is_none()
     }
 
     /// How many devices are published now.
@@ -609,20 +626,29 @@ impl Publisher {
                 continue;
             }
             // It is no other word if it is the same, or of a kind that Jadpo
-            // says nothing of.
-            let agrees = own.is_some() || !self.says_a(&heard.owner, heard.kind);
+            // says nothing of; but of a name that isn't Jadpo's yet, any is.
+            let is_won = self.claim(&heard.owner).is_some_and(|claim| claim.is_won());
+            let agrees = is_won && (own.is_some() || !self.says_a(&heard.owner, heard.kind));
             let gone = heard.ttl == 0;
             let Some(claim) = self.claim(&heard.owner) else {
                 continue;
             };
             match &mut claim.stage {
-                Stage::Probing { .. } if !gone => claim.lose(now),
-                // Two may have begun at once on two links that were then
-                // joined (section 9): the name is asked for again, once.
-                Stage::Won if !gone && !agrees => {
+                // What was said before it is asked for is no answer.
+                Stage::Probing { sent: 0, .. } => {}
+                // Nor may the first be, but on its way already from whoever
+                // gives the name up; and two that say the same name may be
+                // on two links that were then joined (section 9). So it is
+                // asked for again, once.
+                stage @ (Stage::Probing { .. } | Stage::Won) if !gone && !agrees => {
+                    let wait = if *stage == Stage::Won {
+                        Duration::ZERO
+                    } else {
+                        DEFERS
+                    };
                     let before = claim.upset.replace(now);
                     if before.is_none_or(|upset| now >= upset + UPSET) {
-                        claim.again(now);
+                        claim.again(now + wait);
                     } else {
                         claim.lose(now);
                     }
@@ -864,6 +890,10 @@ impl Publisher {
     /// What is to be sent by `now`, one message each time it is asked.
     pub fn poll(&mut self, now: Instant) -> Option<Sending> {
         self.echoes.retain(|(sent, _)| now < *sent + ECHOES);
+        if self.gone.is_some_and(|gone| now >= gone) {
+            (self.range, self.gone) = (None, None);
+            self.settles = Some(now);
+        }
         if self.settles.is_some_and(|settles| now >= settles) {
             self.settle(now);
         }
@@ -903,7 +933,8 @@ impl Publisher {
         let leaving = self.leaving.iter().map(|one| one.next);
         let sent = claims.chain(sets).chain(leaving).min();
         let sent = sent.map(|sent| sent.max(self.room.next()));
-        sent.into_iter().chain(won).chain(self.settles).min()
+        let settles = self.settles.into_iter().chain(self.gone);
+        sent.into_iter().chain(won).chain(settles).min()
     }
 
     /// Brings the devices up to what is registered, as far as each may

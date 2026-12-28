@@ -39,7 +39,7 @@ fn secs(count: u64) -> Duration {
     Duration::from_secs(count)
 }
 
-fn plug(until: Instant) -> Registered {
+pub(crate) fn plug(until: Instant) -> Registered {
     Registered {
         instance: PLUG.to_string(),
         kind: Kind::Operational,
@@ -72,26 +72,26 @@ fn neighbour(last: u16) -> SocketAddr {
 
 /// A record as a test names it: its owner, what it says, and for how long.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Line {
-    owner: String,
-    says: String,
-    ttl: u32,
+pub(crate) struct Line {
+    pub(crate) owner: String,
+    pub(crate) says: String,
+    pub(crate) ttl: u32,
     flush: bool,
 }
 
 /// A message, read by nothing of Jadpo's.
 #[derive(Clone, Debug, Default)]
-struct Page {
-    id: u16,
-    answer: bool,
-    questions: Vec<String>,
-    answers: Vec<Line>,
-    authority: Vec<Line>,
-    beside: Vec<Line>,
+pub(crate) struct Page {
+    pub(crate) id: u16,
+    pub(crate) answer: bool,
+    pub(crate) questions: Vec<String>,
+    pub(crate) answers: Vec<Line>,
+    pub(crate) authority: Vec<Line>,
+    pub(crate) beside: Vec<Line>,
 }
 
 impl Page {
-    fn read(message: &[u8]) -> Page {
+    pub(crate) fn read(message: &[u8]) -> Page {
         assert!(message.len() <= MESSAGE_MAX, "{} bytes", message.len());
         let read = Message::from_slice(message).unwrap();
         let (questions, answers, authority, beside) = read.sections().unwrap();
@@ -115,7 +115,7 @@ impl Page {
     }
 
     /// What it says, however it is said.
-    fn all(&self) -> Vec<String> {
+    pub(crate) fn all(&self) -> Vec<String> {
         let all = self.answers.iter().chain(&self.beside);
         all.map(|line| format!("{} {}", line.owner, line.says))
             .collect()
@@ -192,7 +192,7 @@ impl Link {
     }
 
     fn registers(&mut self, registered: &[Registered]) {
-        self.own.devices(Some(range()), registered, self.now);
+        self.own.devices(range(), registered, self.now);
     }
 
     /// Lets `time` pass: each message sent in it, how long after the start.
@@ -259,20 +259,20 @@ impl Link {
     }
 }
 
-fn name(text: &str) -> Name {
+pub(crate) fn name(text: &str) -> Name {
     Dns::vec_from_str(text).unwrap()
 }
 
 /// A record of a neighbour's, with how long it lasts.
-type Theirs = (Record, u32);
+pub(crate) type Theirs = (Record, u32);
 
-fn theirs(owner: &str, data: Data, ttl: u32) -> Theirs {
+pub(crate) fn theirs(owner: &str, data: Data, ttl: u32) -> Theirs {
     let owner = name(owner);
     (Record { owner, data }, ttl)
 }
 
 /// A neighbour's question, saying what it knows.
-fn question(asked: &[(&str, Rtype)], known: &[Theirs], more: bool) -> Vec<u8> {
+pub(crate) fn question(asked: &[(&str, Rtype)], known: &[Theirs], more: bool) -> Vec<u8> {
     message(asked, known, &[], if more { [2, 0] } else { [0, 0] })
 }
 
@@ -289,7 +289,7 @@ fn claim(claims: &[Theirs]) -> Vec<u8> {
     message(&asked, &[], claims, [0, 0])
 }
 
-fn answer(said: &[Theirs]) -> Vec<u8> {
+pub(crate) fn answer(said: &[Theirs]) -> Vec<u8> {
     message(&[], said, &[], [0x84, 0])
 }
 
@@ -324,7 +324,7 @@ fn message(
     out
 }
 
-const INSTANCE: &str = "0A1B2C3D4E5F6071-0000000000000005._matter._tcp.local";
+pub(crate) const INSTANCE: &str = "0A1B2C3D4E5F6071-0000000000000005._matter._tcp.local";
 const PLACE: &str =
     "0A1B2C3D4E5F6071-0000000000000005._matter._tcp.local SRV 5540 1234567890ABCDEF.local";
 const TEXT: &str = "0A1B2C3D4E5F6071-0000000000000005._matter._tcp.local TXT SII=5000";
@@ -557,9 +557,23 @@ fn a_device_that_goes_is_taken_back_however_it_goes() {
     gone(&sent);
     assert!(link.asks(INSTANCE, Rtype::ANY).is_empty());
 
-    // The radio went to another network, or the app stops.
+    // The radio is on no network for a minute: a shorter while is nothing.
     let mut link = Link::settled(&[plug(later)]);
-    link.own.devices(None, &[plug(later)], link.now);
+    link.own.lost(link.now);
+    assert!(link.runs(secs(50)).is_empty());
+    link.registers(&[plug(later)]);
+    assert!(link.runs(secs(50)).is_empty());
+    link.own.lost(link.now);
+    let lost = link.now - link.start;
+    let sent = link.runs(secs(90));
+    assert_eq!(sent[0].0 - lost, secs(60));
+    gone(&sent);
+    assert!(link.own.is_idle());
+
+    // The network's addresses are others now, or the app stops.
+    let mut link = Link::settled(&[plug(later)]);
+    let other = Prefix::new([0xFD, 0x22, 0, 0, 0, 0, 0, 1]);
+    link.own.devices(other, &[plug(later)], link.now);
     gone(&link.runs(secs(30)));
     let mut link = Link::settled(&[plug(later)]);
     let messages = link.own.stop();
@@ -614,13 +628,27 @@ fn a_change_is_said_in_place_of_what_was_and_a_renewal_isnt_said() {
     assert_eq!(link.asks("1234567890ABCDEF.local", Rtype::AAAA).len(), 2);
 }
 
+/// A link where another answers each time the plug's name is asked for: twice,
+/// as the first may have been on its way before.
+fn lost() -> Link {
+    let mut link = Link::with(&[plug(Instant::now() + secs(90_000))]);
+    // What it says before it is asked is no answer.
+    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    link.runs(ms(300));
+    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    assert_eq!(link.count(), (0, 0));
+    assert_eq!(link.runs(ms(900)).len(), 2, "the host's own name");
+    assert_eq!(link.runs(ms(200)).len(), 1, "both");
+    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    assert_eq!(link.count(), (0, 1));
+    link
+}
+
 /// What another device or machine is called on the link is its own, whoever
 /// registers it, and Jadpo looks now and then whether it is still.
 #[test]
 fn a_name_something_answers_to_is_left_to_it() {
-    let mut link = Link::with(&[plug(Instant::now() + secs(90_000))]);
-    link.runs(ms(300));
-    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    let mut link = lost();
     assert!(link.runs(secs(30)).iter().all(|(_, page)| !page.answer));
     assert_eq!(link.count(), (0, 1));
     assert!(link.asks(INSTANCE, Rtype::ANY).is_empty());
@@ -645,9 +673,7 @@ fn a_name_something_answers_to_is_left_to_it() {
 
 #[test]
 fn a_name_that_is_given_up_is_taken_at_once() {
-    let mut link = Link::with(&[plug(Instant::now() + secs(90_000))]);
-    link.runs(ms(300));
-    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    let mut link = lost();
     link.runs(secs(10));
     let mut gone = elsewhere(9);
     gone.iter_mut().for_each(|(_, ttl)| *ttl = 0);
@@ -692,6 +718,21 @@ fn a_name_another_claims_goes_to_it_and_comes_back_with_the_device() {
         neighbour(2),
         &question(&[(INSTANCE, Rtype::ANY)], &[], false),
     );
+    assert_eq!(link.count(), (1, 0));
+}
+
+/// What the one that has the name answered a moment before it gave it up is
+/// heard after.
+#[test]
+fn an_answer_on_its_way_costs_a_returning_device_a_second_and_no_more() {
+    let mut link = Link::settled(&[plug(Instant::now() + secs(7200))]);
+    link.hears(neighbour(2), &claim(&elsewhere(9)));
+    link.runs(secs(10));
+    link.registers(&[plug(link.now + secs(7200))]);
+    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    assert!(!link.runs(ms(260)).is_empty());
+    link.hears(neighbour(2), &answer(&elsewhere(9)));
+    link.runs(secs(2));
     assert_eq!(link.count(), (1, 0));
 }
 
@@ -771,7 +812,7 @@ fn two_border_routers_dont_fight_over_a_device() {
     let mut both = [1, 2].map(|seed| Publisher::new(MACHINE, seed, start));
     let day = secs(86_400);
     let lasts = start + day * 2;
-    both[0].devices(Some(range()), &[plug(lasts)], now);
+    both[0].devices(range(), &[plug(lasts)], now);
     let mut packets = 0;
     let mut told = false;
     let mut handovers = 0;
@@ -782,7 +823,7 @@ fn two_border_routers_dont_fight_over_a_device() {
             told = true;
             let mut moved = plug(lasts);
             moved.port = 6000;
-            both[1].devices(Some(range()), &[moved], now);
+            both[1].devices(range(), &[moved], now);
         }
         for own in 0..2 {
             while let Some(sending) = both[own].poll(now) {

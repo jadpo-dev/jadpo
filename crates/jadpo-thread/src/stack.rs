@@ -578,6 +578,7 @@ impl On<'_, '_> {
             }
             let registered = self.lasting.registry.borrow().matter(now);
             self.mesh.register(registered);
+            self.publish();
             if let Some((answer, local, peer)) = answer
                 && let Some(why) = self.put(socket, &answer, Some(&local), &peer).await
             {
@@ -691,6 +692,24 @@ impl On<'_, '_> {
         }
         let given = self.given.borrow().is_said();
         self.lasting.serving.set(advert.is_said() || given);
+        drop(advert);
+        self.publish();
+    }
+
+    /// Has the devices registered here found on the home's network too:
+    /// those of a network whose devices register with another server are
+    /// that one's to say. Until it is known which, as after the radio was
+    /// lost, it is as it was.
+    fn publish(&self) {
+        let Some(border) = self.border else {
+            return;
+        };
+        let advert = self.advert.borrow();
+        if advert.is_said() {
+            border.devices(self.mesh.registered());
+        } else if advert.is_anothers() {
+            border.devices(Vec::new());
+        }
     }
 
     /// As the network's border router, gives it an address range if `there`
@@ -708,8 +727,14 @@ impl On<'_, '_> {
         let network = announce::Ranges::of(id.to_be_bytes());
         let mut given = self.given.borrow_mut();
         match given.keep(self.thread, network.route, there) {
-            Whose::Ours => border.ours(network),
-            Whose::Anothers => border.anothers(),
+            Whose::Ours => {
+                self.mesh.gives(Some(network.route));
+                border.ours(network);
+            }
+            Whose::Anothers(range) => {
+                self.mesh.gives(None);
+                border.anothers(range);
+            }
             Whose::Nobodys => border.lost(),
         }
     }

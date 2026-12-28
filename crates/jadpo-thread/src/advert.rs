@@ -41,6 +41,8 @@ pub(crate) struct Advert {
     said: Option<Server>,
     /// When it will be, unless another is found first.
     due: Option<Instant>,
+    /// Whether another was, when that was last looked at.
+    is_anothers: bool,
 }
 
 impl Advert {
@@ -51,7 +53,8 @@ impl Advert {
     /// may have changed.
     pub(crate) fn keep(&mut self, thread: &OpenThread<'_>, address: Ipv6Addr, port: u16) {
         let server = server(address, port);
-        if another(thread, &address) {
+        self.is_anothers = another(thread, &address);
+        if self.is_anothers {
             self.withdraw(thread);
             return;
         }
@@ -79,6 +82,11 @@ impl Advert {
 
     pub(crate) fn is_said(&self) -> bool {
         self.said.is_some()
+    }
+
+    /// Whether the network's devices register with another server.
+    pub(crate) fn is_anothers(&self) -> bool {
+        self.is_anothers
     }
 }
 
