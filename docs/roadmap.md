@@ -156,8 +156,11 @@ Developers won't touch Jadpo if it's slower.
 - [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
   startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
   callers), the per-request extension-type lookup on Workers, the native
-  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
-  measured and the ones that pay are kept.
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Also find out
+  what native spends on large rows at 64 connections: Bun and Node use less
+  CPU a request there (0.081 and 0.073 ms against 0.115), though native uses
+  less than Bun at 1 connection. Done when each is measured and the ones that
+  pay are kept.
 
 ## Jadpo and TypeScript as an app grows
 
