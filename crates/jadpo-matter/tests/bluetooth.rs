@@ -84,6 +84,17 @@ fn all(network: Network) -> [Step; 7] {
     ]
 }
 
+/// The steps of a device that needs `network`, which the connection has
+/// none of to give it.
+fn unjoined(network: Network) -> [Step; 4] {
+    [
+        Step::Finding,
+        Step::Opening,
+        Step::Attesting,
+        Step::Joining(network),
+    ]
+}
+
 /// `device` pairs as `node_id`, given the Wi-Fi network, through every
 /// step.
 fn joins(controller: &Controller, device: &Device, node_id: u64) {
@@ -146,8 +157,8 @@ fn without_wifi_a_device_that_needs_it_fails_no_network() {
     let (steps, refusal, detail) = refused(&over(&[&device], None), &device);
     assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
     assert!(detail.contains("no `wifi:`"), "{detail}");
-    // Before it is given a certificate.
-    assert_eq!(steps, all(Network::Wifi)[..3]);
+    // Joining is what failed, before it is given a certificate.
+    assert_eq!(steps, unjoined(Network::Wifi));
     // It is as it was, and pairs once there is a network for it.
     joins(&over(&[&device], wifi()), &device, 0x23);
 }
@@ -194,16 +205,17 @@ fn a_device_isnt_given_the_other_kind_of_network() {
     let (steps, refusal, detail) = refused(&over(&[&bulb], wifi()), &bulb);
     assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
     assert!(detail.contains("no `thread:`"), "{detail}");
-    // Before it is given a certificate.
-    assert_eq!(steps, all(Network::Thread)[..3]);
+    // Joining is what failed, before it is given a certificate.
+    assert_eq!(steps, unjoined(Network::Thread));
     assert_eq!(bulb.said("wifi", Duration::from_millis(200)), None);
     // It is as it was, and pairs once there is a network for it.
     let controller = networks(&[&bulb], None, dataset.clone());
     joins_thread(&controller, &bulb, 0x35, &text);
 
     let plug = boxed(&[]);
-    let (_, refusal, detail) = refused(&networks(&[&plug], None, dataset), &plug);
+    let (steps, refusal, detail) = refused(&networks(&[&plug], None, dataset), &plug);
     assert_eq!(refusal, Refusal::NoNetwork, "{detail}");
+    assert_eq!(steps, unjoined(Network::Wifi));
     assert!(detail.contains("no `wifi:`"), "{detail}");
     assert_eq!(plug.said("thread", Duration::from_millis(200)), None);
 }

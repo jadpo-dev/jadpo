@@ -112,25 +112,36 @@ impl<C: Crypto> Node<'_, C> {
 
     /// The network to give a device reached over Bluetooth, `None` for one
     /// on Ethernet; `no_network` when it needs one the connection doesn't
-    /// have. Asked once it is attested, before it is given anything.
-    pub(super) async fn needs(&self, session: u32) -> Result<Option<Joins<'_>>, Ended> {
-        let network = self
-            .network(session)
-            .await
-            .map_err(|failure| failure.ended("reading which network it joins", Refusal::Refused))?;
+    /// have. Asked once it is attested, before it is given anything. A
+    /// refusal here isn't its attestation's, which passed: joining is what
+    /// a device with no network fails, and one that doesn't say which it
+    /// needs fails before its certificate, which is next.
+    pub(super) async fn needs(
+        &self,
+        request: &PairRequest,
+        session: u32,
+        fail_safe_until: u64,
+    ) -> Result<Option<Joins<'_>>, Ended> {
+        let network = self.network(session).await.map_err(|failure| {
+            self.step(request, Step::Issuing, Some(fail_safe_until));
+            failure.ended("reading which network it joins", Refusal::Refused)
+        })?;
         let (given, kind) = match network {
             Network::Ethernet => return Ok(None),
             Network::Wifi => (self.config.wifi.as_ref().map(Joins::Wifi), "Wi-Fi"),
             Network::Thread => (self.config.thread.as_ref().map(Joins::Thread), "Thread"),
         };
-        given.map(Some).ok_or_else(|| Ended {
-            refusal: Refusal::NoNetwork,
-            detail: format!(
-                "it joins a {kind} network, and the connection has no {} to give it",
-                key(network)
-            ),
-            holds: false,
-            route: false,
+        given.map(Some).ok_or_else(|| {
+            self.step(request, Step::Joining(network), Some(fail_safe_until));
+            Ended {
+                refusal: Refusal::NoNetwork,
+                detail: format!(
+                    "it joins a {kind} network, and the connection has no {} to give it",
+                    key(network)
+                ),
+                holds: false,
+                route: false,
+            }
         })
     }
 
@@ -146,7 +157,9 @@ impl<C: Crypto> Node<'_, C> {
         let network = joins.network();
         let doing = format!("giving it the network {} names", key(network));
         let asked = |failure: Failure| failure.ended(&doing, Refusal::Refused);
-        let takes = self
+        // One that doesn't say how long joining takes is given the longest:
+        // if it has stopped answering, the next question is what fails.
+        let takes = match self
             .bounded(STEP_SECS, async {
                 Ok(self
                     .exchange(session)?
@@ -157,7 +170,11 @@ impl<C: Crypto> Node<'_, C> {
                     .clamp(*JOIN_SECS.start(), *JOIN_SECS.end()))
             })
             .await
-            .map_err(asked)?;
+        {
+            Ok(takes) => takes,
+            Err(Failure::Stopped) => return Err(Ended::stopped()),
+            Err(_) => *JOIN_SECS.end(),
+        };
         // Kept before the device has it, so no server that takes over ends
         // the pairing too soon.
         let secs = FAIL_SAFE_SECS + takes;
