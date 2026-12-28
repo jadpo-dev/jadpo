@@ -1052,26 +1052,18 @@ const PLACED_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 pub const WINDOW_MINUTES: std::ops::RangeInclusive<u16> =
     *jadpo_matter::WINDOW_SECS.start() / 60..=*jadpo_matter::WINDOW_SECS.end() / 60;
 
-/// The longest request line read: a code and a label are short.
-const LONGEST_REQUEST: u64 = 4096;
-
 #[cfg(unix)]
 fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
-    use std::io::{BufRead as _, BufReader, Read as _};
     use zeroize::Zeroize as _;
     let Ok(reader) = stream.try_clone() else {
         return;
     };
-    let mut line = String::new();
-    if BufReader::new(reader.take(LONGEST_REQUEST))
-        .read_line(&mut line)
-        .is_err()
-    {
-        line.zeroize();
-        return;
-    }
-    let mut request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
-    line.zeroize();
+    let mut lines = crate::lines::Lines::new(reader, crate::control::LONGEST_REQUEST);
+    let mut request: Value = match lines.next_line() {
+        Ok(line) => serde_json::from_slice(line.unwrap_or_default()).unwrap_or(Value::Null),
+        Err(_) => return,
+    };
+    drop(lines);
     let say = |answer: Value| {
         let _ = say_to(&stream, &answer.to_string());
     };

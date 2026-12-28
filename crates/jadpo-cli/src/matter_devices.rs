@@ -770,8 +770,8 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
                 let _ = err.flush();
             });
             let _ = writeln!(err);
-            let mut typed = match typed {
-                Ok(typed) => zeroize::Zeroizing::new(typed),
+            let code = match typed {
+                Ok(typed) => typed,
                 Err(why) => {
                     return fail(
                         &unavailable(
@@ -784,9 +784,8 @@ pub fn serve(args: &MatterArgs, env: &Environment) -> u8 {
                     );
                 }
             };
-            let code = std::mem::take(&mut *typed);
             let ran = pair_with(args, &code, env);
-            drop(zeroize::Zeroizing::new(code));
+            drop(code);
             let _ = err.write_all(ran.stderr.as_bytes());
             let _ = std::io::stdout().write_all(ran.stdout.as_bytes());
             ran.code
