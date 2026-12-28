@@ -1,4 +1,4 @@
-//! Area 22's journeys ("Journeys"; chunk PG1): each `journey` read into a
+//! Area 22's journeys ("Journeys"): each `journey` read into a
 //! [`JourneyModel`], its address, the route it reads and what happens at
 //! each stage of the record it follows, with the problems found on the
 //! way; and the project's addresses checked together ([`table_problems`]).

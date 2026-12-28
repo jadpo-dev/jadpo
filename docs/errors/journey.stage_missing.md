@@ -126,9 +126,27 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: Nothing says what people see at `cancelled`
+ --> domains/repairs/journeys/book_repair.jadpo:8:13
+  |
+8 |     stages: Repair.stage {
+  |             ^^^^^^^^^^^^ not every stage
+  reason: A record can be at any of its stages when someone opens the page, so the page covers each one.
+  next: Add `cancelled` to `stages:` (agent)
+  rule: journey.stage_missing
+  help: https://jadpo.dev/docs/errors/journey.stage_missing
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Add the stage**, with who it waits for or how it ends:
+**If the record can be at that stage**, add it, with who it waits for or how
+it ends:
 
 ```jadpo check project=e-journey-stage-missing-fixed file=app.jadpo hidden
 application {
@@ -248,6 +266,8 @@ journey BookRepair {
     }
 }
 ```
+
+Someone who opens the page after cancelling now finds the journey has ended.
 
 ## Related
 

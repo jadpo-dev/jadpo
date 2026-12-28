@@ -426,15 +426,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG1 A journey's address, route and stages** `opus · xhigh`: area 22,
-  "Journeys". `journey` parses, has a place (`journeys/`, one to a file), a
-  name and a formatted form; `GET /<path>` is a value that names a route.
-  `jadpo check` finds the route, matches the address, and holds the stages to
-  the entity's lifecycle. Nothing is drawn, and a member of a later chunk is
-  `toolchain.not_built_yet`. Done when each rule under "What the compiler
-  checks" has an error page and a test, and every existing project checks as
-  before.
-  Rows: area 22, "`journey`, its address, its route and its stages".
 - [ ] **PG2 A journey's words** `opus · high`: areas 10 and 22. Each stage's
   title and text sit in the domain's language files, nested under the
   journey's name, checked in every supported locale as a message is, with the

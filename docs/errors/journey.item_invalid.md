@@ -129,6 +129,23 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: `workshop` doesn't say how long it usually takes
+ --> domains/repairs/journeys/book_repair.jadpo:11:17
+   |
+11 |                 workshop: 3
+   |                 ^^^^^^^^^^^ not a name and a duration
+  reason: `waits_for:` names who the record waits for, and how long that usually takes, a duration above zero.
+  next: Write who and how long, such as `<who>: 7d` (agent)
+  rule: journey.item_invalid
+  help: https://jadpo.dev/docs/errors/journey.item_invalid
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
 **If it is a time**, give it a unit, such as `3d` for three days or `4h` for
@@ -252,6 +269,8 @@ journey BookRepair {
     }
 }
 ```
+
+The page now says the workshop usually takes three days.
 
 ## Related
 

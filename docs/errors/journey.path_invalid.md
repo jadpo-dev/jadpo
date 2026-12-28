@@ -129,10 +129,26 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: A page's placeholder is only its name
+ --> domains/repairs/journeys/book_repair.jadpo:5:20
+  |
+5 |     path: /repairs/{repair_id: Repair.id}
+  |                    ^^^^^^^^^^^^^^^^^^^^^^ write `{name}` alone between `/`s
+  reason: The route the page reads gives the placeholder its type, so it is written once, there.
+  next: Write the placeholder as `/{<name>}` (agent)
+  rule: journey.path_invalid
+  help: https://jadpo.dev/docs/errors/journey.path_invalid
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Write the placeholder's name alone**. `{repair_id}` is checked as the
-route's own `{repair_id: Repair.id}` says:
+**If the placeholder has a type**, leave only its name:
 
 ```jadpo check project=e-journey-path-invalid-fixed file=app.jadpo hidden
 application {
@@ -252,6 +268,9 @@ journey BookRepair {
     }
 }
 ```
+
+`{repair_id}` is still checked, as the route's own
+`{repair_id: Repair.id}` says.
 
 ## Related
 

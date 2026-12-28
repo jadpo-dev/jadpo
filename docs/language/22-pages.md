@@ -20,7 +20,7 @@ A page reads from and sends to the app's routes, and never names a query or
 an action. So a route's sign-in, checks, limits and business logic apply to
 a page as they do to every other caller.
 
-Nothing on this page is built yet, so its examples are fragments
+So far Jadpo checks a journey and doesn't draw it
 ([What is built](#what-is-built)).
 
 ## Journeys
@@ -32,10 +32,143 @@ asked for. A record with stages
 ([Lifecycle](05-data.md#lifecycle)) has one page, which changes as the record
 moves on.
 
+```jadpo check project=journey-store file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/types/order_stage.jadpo hidden
+/// Where an order is.
+type OrderStage = Enum {
+    placed
+    ready
+    collected
+    cancelled
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/entities/order.jadpo hidden migrate=initial
+use orders/types { OrderStage }
+
+/// An order for collection.
+entity Order {
+    id: Uuid
+    stage: OrderStage
+    paid: Bool
+
+    lifecycle: {
+        initial: {
+            stage: OrderStage.placed
+        }
+        transitions: {
+            pack: {
+                when: stage == OrderStage.placed
+                set: {
+                    stage: OrderStage.ready
+                }
+            }
+            hand_over: {
+                when: stage == OrderStage.ready and paid == true
+                set: {
+                    stage: OrderStage.collected
+                }
+            }
+            cancel: {
+                when: stage == OrderStage.placed
+                set: {
+                    stage: OrderStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/types/order_view.jadpo hidden
+use orders/types { OrderStage }
+
+/// An order as its customer sees it.
+type OrderView = Output {
+    stage: OrderStage
+    paid: Bool
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/queries/find_order.jadpo hidden
+use orders/entities { Order, OrderNotFound }
+use orders/types { OrderView }
+
+/// One order.
+query find_order(order_id: Order.id) fails OrderNotFound -> OrderView {
+    from: Order
+    where: Order.id == order_id
+    missing: OrderNotFound
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/failures/order_moved.jadpo hidden
+/// The order has moved on.
+type OrderMoved = Failure {
+    kind: FailureKind.conflict
+    message: "This order has moved on."
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/actions/pack_order.jadpo hidden
+use orders/entities { Order, OrderNotFound }
+use orders/failures { OrderMoved }
+
+/// Marks an order packed.
+action pack_order(order_id: Order.id) fails OrderNotFound, OrderMoved -> Unit {
+    attempt Order.pack(order_id) {
+        conflict: {
+            Order.pack: OrderMoved
+        }
+    }
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/routes/api_orders.jadpo hidden
+use orders/entities { Order }
+use orders/types { OrderView }
+use orders/actions { pack_order }
+use orders/queries { find_order }
+
+/// Orders.
+routes ApiOrders {
+    prefix: /api/orders
+
+    /// One order.
+    GET /{order_id: Order.id} {
+        authentication: RouteAuthentication.none
+        output: OrderView
+        run: find_order(order_id)
+    }
+
+    /// Marks one packed.
+    POST /{order_id: Order.id}/pack {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: pack_order(order_id)
+    }
+}
+```
+
 Here a customer follows an order at a workshop's store.
 `domains/orders/journeys/place_order.jadpo`:
 
-```jadpo fragment
+```jadpo check project=journey-store file=domains/orders/journeys/place_order.jadpo
 use orders/entities { Order }
 
 /// A customer orders materials and collects them.
@@ -95,7 +228,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 
 | Feature | Status |
 |---|---|
-| `journey`, its address, its route and its stages | Not built yet. |
+| `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's words, in each language | Not built yet. |
 | A journey's form | Not built yet. |
 | A journey's buttons | Not built yet. |

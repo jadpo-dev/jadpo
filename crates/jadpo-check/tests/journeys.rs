@@ -1,4 +1,4 @@
-//! Area 22's journeys (chunk PG1), in the checker: `journey` in a domain's
+//! Area 22's journeys, in the checker: `journey` in a domain's
 //! `journeys/` folder takes `path:`, `load:`, a `GET` route its address
 //! gives what it needs, and `stages:`, an entity's stage field with an
 //! entry for every stage saying who it waits for or how it ends.

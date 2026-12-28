@@ -860,5 +860,10 @@ priority
 cancel_token
 
 # Ordinary English, and the language's own word for where a record is in its
-# lifecycle: a journey's `stages:` and its rules (area 22, chunk PG1)
+# lifecycle: a journey's `stages:` and its rules (area 22)
 stage
+
+# Ordinary English for work that was stopped, and the language's own value for
+# it (`BatchState.cancelled`), and Rust's word for what an iterator gathered
+cancelled
+collected

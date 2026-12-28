@@ -129,9 +129,27 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: The app has no route `GET /repairs/{repair_id}`
+ --> domains/repairs/journeys/book_repair.jadpo:6:11
+  |
+6 |     load: GET /repairs/{repair_id}
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^ no such route
+  reason: A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.
+  next: Name a route as `jadpo routes` lists it, or add it to the domain's `routes/` (agent)
+  rule: journey.route_invalid
+  help: https://jadpo.dev/docs/errors/journey.route_invalid
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Write the route as `jadpo routes` lists it**, with the API's prefix:
+**If the route is there**, write it as `jadpo routes` lists it, with the
+API's prefix:
 
 ```jadpo check project=e-journey-route-invalid-fixed file=app.jadpo hidden
 application {
@@ -251,6 +269,8 @@ journey BookRepair {
     }
 }
 ```
+
+The page now shows what `GET /api/repairs/{repair_id}` returns.
 
 ## Related
 

@@ -128,10 +128,27 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: `BookRepair` is at `/api/repairs/{repair_id}`, which `GET /api/repairs/{repair_id}` answers
+ --> domains/repairs/journeys/book_repair.jadpo:5:11
+  |
+5 |     path: /api/repairs/{repair_id}
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^ a route's address
+  reason: One program may serve an app's pages and its routes, and one address can't be both.
+  next: Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with (agent)
+  rule: journey.path_taken
+  help: https://jadpo.dev/docs/errors/journey.path_taken
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Give the page an address outside the API's prefix.** Here the API is under
-`/api`, so the page can have the plain address:
+**If the API has a prefix**, give the page an address outside it. Here the
+API is under `/api`, so the page can have the plain address:
 
 ```jadpo check project=e-journey-path-taken-fixed file=app.jadpo hidden
 application {
@@ -251,6 +268,8 @@ journey BookRepair {
     }
 }
 ```
+
+The page and the route it reads now have an address each.
 
 ## Related
 

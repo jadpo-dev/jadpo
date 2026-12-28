@@ -129,9 +129,31 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: `Repair.urgent` isn't a stage
+ --> domains/repairs/journeys/book_repair.jadpo:8:13
+  |
+8 |     stages: Repair.urgent {
+  |             ^^^^^^^^^^^^^ no lifecycle moves it
+  reason: A journey follows a record through the stages its entity's `lifecycle:` moves it between, and `stages:` names the field that holds them.
+  next: Use `Repair.stage` (agent)
+  fix:
+    8 - stages: Repair.urgent {
+    8 + stages: Repair.stage {
+  rule: journey.stages_invalid
+  help: https://jadpo.dev/docs/errors/journey.stages_invalid
+
+check failed: 1 error, 7 files
+
+next: jadpo fix  fixes this error for you, then checks again
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Name the field its lifecycle changes**:
+**If the lifecycle changes another field**, name that one:
 
 ```jadpo check project=e-journey-stages-invalid-fixed file=app.jadpo hidden
 application {
@@ -251,6 +273,8 @@ journey BookRepair {
     }
 }
 ```
+
+The page now follows the repair from booked to mended or cancelled.
 
 ## Related
 

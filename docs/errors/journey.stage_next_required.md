@@ -127,10 +127,27 @@ journey BookRepair {
 }
 ```
 
+```text output
+error: The journey doesn't end at `booked`: `finish` moves it on
+ --> domains/repairs/journeys/book_repair.jadpo:10:13
+   |
+10 |             ends: Ending.goal
+   |             ^^^^ not the end
+  reason: Someone at a stage wants to know what happens next: who the record waits for and how long that takes, or that this is the end.
+  next: Use `waits_for: { <who>: <how long> }` here (agent)
+  rule: journey.stage_next_required
+  help: https://jadpo.dev/docs/errors/journey.stage_next_required
+
+check failed: 1 error, 7 files
+```
+
+`(agent)` at the end of the `next:` line means your coding agent can make
+the fix itself.
+
 ## How to fix it
 
-**Say who it waits for.** A booked repair waits for the workshop, usually
-for three days:
+**If the record moves on from there**, say who it waits for. A booked repair
+waits for the workshop, usually for three days:
 
 ```jadpo check project=e-journey-stage-next-required-fixed file=app.jadpo hidden
 application {
@@ -250,6 +267,9 @@ journey BookRepair {
     }
 }
 ```
+
+The page now says who has the next step, and the journey ends at the stages
+nothing moves on from.
 
 ## Related
 
