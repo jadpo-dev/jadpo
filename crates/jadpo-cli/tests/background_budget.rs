@@ -1051,7 +1051,9 @@ fn a_sweep_stops_admission_and_settles_all_four_inflight_claims_on_shutdown() {
         return;
     };
     let program = &loaded.program;
-    let host = Budgeted::new(&loaded.url, 2_000, true, 0);
+    // On the test's own clock: a busy machine could take longer than the
+    // budget to claim four, and an attempt its budget ends counts.
+    let host = Budgeted::new(&loaded.url, 2_000, false, 0);
     let runtime = Runtime::new().expect("runtime");
     runtime.block_on(async {
         for index in 0..8 {

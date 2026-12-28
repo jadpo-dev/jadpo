@@ -25,7 +25,8 @@
 //!   no answer is never sent again on another.
 //!
 //! A controller with no radio has none of this: rs-matter opens its
-//! sessions.
+//! sessions, or [`Node::over_ip`] where `interface:` names an interface,
+//! since rs-matter tries every address mDNS gives.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -334,7 +335,7 @@ impl<C: Crypto> Node<'_, C> {
     /// An exchange on the device's operational session, one opened the way
     /// it is to be reached where there is none to use.
     pub(super) async fn reach(&self, node_id: u64) -> Result<Exchange<'_>, Error> {
-        if !self.mesh.is_there() {
+        if !self.mesh.is_there() && self.mdns.only.is_none() {
             return Exchange::initiate(self.matter, self.crypto, self.fab_idx, node_id).await;
         }
         let transport = self.matter.transport();
@@ -346,9 +347,12 @@ impl<C: Crypto> Node<'_, C> {
             match transport.case_setups().enter(self.fab_idx, node_id) {
                 CaseSetupTurn::Wait(opening) => opening.wait().await?,
                 CaseSetupTurn::Establish(mut opening) => {
-                    let session = Box::pin(self.open_session(node_id))
-                        .await
-                        .inspect_err(|error| opening.fail(error))?;
+                    let session = if self.mesh.is_there() {
+                        Box::pin(self.open_session(node_id)).await
+                    } else {
+                        Box::pin(self.over_ip(node_id, SEARCH)).await
+                    };
+                    let session = session.inspect_err(|error| opening.fail(error))?;
                     return Exchange::initiate_for_session(transport, self.crypto, session);
                 }
             }
@@ -543,13 +547,32 @@ impl<C: Crypto> Node<'_, C> {
 
     /// A session with the device where mDNS finds it, within `search`: but
     /// for where Jadpo itself says it is, as its Thread network's border
-    /// router, which is by the radio again.
+    /// router, which is by the radio again, and for where another interface
+    /// than the one `interface:` names leads.
     async fn over_ip(&self, node_id: u64, search: StdDuration) -> Result<u32, Error> {
         let service = self.service(node_id).ok_or(ErrorCode::NoFabricId)?;
-        let search = u32::try_from(search.as_millis()).unwrap_or(u32::MAX);
-        let found = self.matter.transport().resolve(service, search).await?;
-        let addresses = found.addrs.iter().copied().map(Address::Udp);
-        let addresses: Vec<Address> = addresses.filter(|at| !self.mesh.is_own(at)).collect();
+        let ends = Instant::now() + search;
+        let (found, addresses) = loop {
+            let left = ends.saturating_duration_since(Instant::now());
+            let left = u32::try_from(left.as_millis()).unwrap_or(u32::MAX).max(1);
+            let found = self
+                .matter
+                .transport()
+                .resolve(service.clone(), left)
+                .await?;
+            let addresses = found.addrs.iter().copied().map(Address::Udp);
+            let addresses: Vec<Address> = addresses
+                .filter(|at| !self.mesh.is_own(at))
+                .filter(|at| self.mdns.only.is_none() || self.mdns.place(at) == Place::Reached)
+                .collect();
+            // Bonjour answers for one interface at a time, so an answer that
+            // is all another's may have one to try behind it: the next search
+            // prefers a different one.
+            if !addresses.is_empty() || self.mdns.only.is_none() || Instant::now() >= ends {
+                break (found, addresses);
+            }
+            Timer::after(embassy(EVERY)).await;
+        };
         self.handshake(node_id, &addresses, &found.peer_mrp_params())
             .await
     }
