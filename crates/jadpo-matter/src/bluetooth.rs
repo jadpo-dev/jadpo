@@ -285,6 +285,13 @@ impl<'a> Nearby<'a> {
         Some(found)
     }
 
+    /// Lets `device`, tried already, be found again.
+    pub(crate) fn again(&self, device: BtAddr) {
+        self.tried.borrow_mut().retain(|tried| *tried != device);
+        // A scan under way leaves it out still.
+        let _ = self.changed.0.try_send(());
+    }
+
     /// How many devices were tried.
     pub(crate) fn tried(&self) -> usize {
         self.tried.borrow().len()

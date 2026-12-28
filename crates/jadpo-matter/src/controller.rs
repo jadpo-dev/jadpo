@@ -1420,25 +1420,53 @@ impl<C: Crypto> Node<'_, C> {
         let ends = now() + StdDuration::from_secs(OPEN_SECS);
         let mut tried: Vec<u64> = Vec::new();
         let mut refused: Option<Ended> = None;
+        // Those the passcode wasn't tried on, asked again once nothing new is
+        // found.
+        let mut held: pase::Held<Tried> = pase::Held::new();
         let mut opening = false;
         let session = loop {
-            // Something may answer under a new name each time, so all the
-            // searches and tries together end too.
-            if (now() >= until.min(ends) || tried.len() + nearby.tried() >= DEVICES_TRIED)
+            // Something may answer under a new name each time, or always be
+            // busy, so all the searches and tries together end too.
+            let due = held.due();
+            let full = tried.len() + nearby.tried() >= DEVICES_TRIED;
+            if (now() >= ends || (due.is_none() && (full || now() >= until)))
                 && let Some(ended) = refused.take()
             {
                 return Err(ended);
             }
-            nearby.look();
-            let candidates = match self
-                .find(request.code.discriminator, &tried, nearby, until.min(ends))
-                .await
-            {
-                Ok(candidates) => candidates,
-                Err(ended) if ended.refusal == Refusal::NotFound => {
-                    return Err(refused.unwrap_or(ended));
+            let found = if let Some(due) = due.filter(|_| full) {
+                self.wait_until(due.min(ends)).await?;
+                None
+            } else {
+                nearby.look();
+                let until = due.unwrap_or(until).min(ends);
+                match self
+                    .find(request.code.discriminator, &tried, nearby, until)
+                    .await
+                {
+                    Ok(found) => Some(found),
+                    Err(ended) if ended.refusal == Refusal::NotFound => {
+                        if due.is_none() {
+                            return Err(refused.unwrap_or(ended));
+                        }
+                        None
+                    }
+                    Err(ended) => return Err(ended),
                 }
-                Err(ended) => return Err(ended),
+            };
+            let candidates = match found {
+                Some(found) => found,
+                None if now() >= ends => continue,
+                None => match held.take(now()) {
+                    Some(Tried::OnNetwork(id, addrs)) => Found::OnNetwork(vec![(id, addrs)]),
+                    // Connected to only as a scan finds it.
+                    Some(Tried::Nearby(device)) => {
+                        nearby.again(device);
+                        until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
+                        continue;
+                    }
+                    None => continue,
+                },
             };
             self.nearby.set(matches!(candidates, Found::Nearby(_)));
             if !opening {
@@ -1454,6 +1482,9 @@ impl<C: Crypto> Node<'_, C> {
                         Ok(session) => break session,
                         Err(Unopened::Stopped) => return Err(Ended::stopped()),
                         Err(why) => {
+                            if let Some(most) = why.asked_again() {
+                                held.again(&Tried::Nearby(device), now(), most);
+                            }
                             let mut ended = why.ended();
                             if why == Unopened::Unconnected
                                 && let Some(trouble) = nearby.trouble()
@@ -1469,11 +1500,23 @@ impl<C: Crypto> Node<'_, C> {
                 }
             };
             nearby.rest();
-            match self.open(&candidates, &request.code, ends).await {
+            let mut untried = Vec::new();
+            match self
+                .open(&candidates, &request.code, ends, &mut untried)
+                .await
+            {
                 Ok(session) => break session,
                 Err(Unopened::Stopped) => return Err(Ended::stopped()),
                 Err(why) => {
-                    tried.extend(candidates.iter().map(|(id, _)| *id));
+                    for (id, addrs) in candidates {
+                        let again = untried.iter().find(|(untried, _)| *untried == id);
+                        if let Some((_, most)) = again {
+                            held.again(&Tried::OnNetwork(id, addrs), now(), *most);
+                        }
+                        if !tried.contains(&id) {
+                            tried.push(id);
+                        }
+                    }
                     refused = Some(why.ended());
                     until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                 }
@@ -1627,19 +1670,32 @@ impl<C: Crypto> Node<'_, C> {
         }
     }
 
+    /// Resolves at `at`; an error when the server stops first.
+    async fn wait_until(&self, at: std::time::Instant) -> Result<(), Ended> {
+        let left = at.saturating_duration_since(std::time::Instant::now());
+        let left = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+        let mut stop = pin!(self.cancelled());
+        match select(&mut stop, Timer::after(Duration::from_millis(left))).await {
+            Either::First(()) => Err(Ended::stopped()),
+            Either::Second(()) => Ok(()),
+        }
+    }
+
     /// A PASE session with the first device the passcode opens. Each is
     /// tried at each of its addresses until one answers: a device that
-    /// refuses the passcode isn't asked again. No try begins after `ends`
-    /// but the first.
+    /// refuses the passcode isn't asked again, and one it wasn't tried on is
+    /// added to `untried`, with how often it may be asked again. No try
+    /// begins after `ends` but the first.
     async fn open(
         &self,
         devices: &[(u64, Vec<Address>)],
         code: &Code,
         ends: std::time::Instant,
+        untried: &mut Vec<(u64, usize)>,
     ) -> Result<u32, Unopened> {
         let mut worst = Unopened::Unanswered;
         let mut began = false;
-        for (_, addrs) in devices {
+        for (id, addrs) in devices {
             for addr in addrs {
                 if began && std::time::Instant::now() >= ends {
                     return Err(worst);
@@ -1664,7 +1720,11 @@ impl<C: Crypto> Node<'_, C> {
                     // its next address.
                     Err(Failure::Matter(error)) if error.is_peer_unresponsive() => {}
                     Err(Failure::Matter(error)) => {
-                        worst = worst.max(unopened(&error, crypto.refused()));
+                        let why = unopened(&error, &crypto);
+                        if let Some(most) = why.asked_again() {
+                            untried.push((*id, most));
+                        }
+                        worst = worst.max(why);
                         break;
                     }
                 }
@@ -1765,8 +1825,14 @@ impl<C: Crypto> Node<'_, C> {
             handle.complete().await?;
             Ok::<_, Error>(der)
         };
-        let reading =
-            |failure: Failure| failure.ended("reading its attestation", Refusal::Attestation);
+        // A device that refuses to answer has shown nothing wrong with it.
+        let reading = |failure: Failure| {
+            let refusal = match &failure {
+                Failure::Matter(error) if answered_status(error).is_some() => Refusal::Refused,
+                _ => Refusal::Attestation,
+            };
+            failure.ended("reading its attestation", refusal)
+        };
         let dac = self
             .bounded(STEP_SECS, chain(CertificateChainTypeEnum::DACCertificate))
             .await
@@ -2608,17 +2674,31 @@ enum Found {
     Nearby(BtAddr),
 }
 
-/// Why `error` ended the opening of a session, which `derivation` says was
-/// refused for what the device asked of it.
-fn unopened(error: &Error, derivation: bool) -> Unopened {
+/// A device a pairing tried: one on the network by its instance id, with
+/// its addresses, or one over Bluetooth.
+#[derive(Clone, PartialEq)]
+enum Tried {
+    OnNetwork(u64, Vec<Address>),
+    Nearby(BtAddr),
+}
+
+/// Why `error` ended the opening of a session that `crypto` was used for.
+/// rs-matter gives one error for whatever a device refuses, so how far the
+/// opening came says which it was: a device that is busy says so before it
+/// takes the pairing up, and the passcode is tried only once the device has
+/// answered with what its own makes. What isn't a refusal, such as an answer
+/// that doesn't read, has another code.
+fn unopened<C>(error: &Error, crypto: &pase::Bounded<'_, C>) -> Unopened {
     if error.is_peer_unresponsive() {
         Unopened::Unanswered
-    } else if error.code() == ErrorCode::Busy {
-        Unopened::Busy
-    } else if derivation {
+    } else if crypto.refused() {
         Unopened::Derivation
-    } else {
+    } else if error.code() == ErrorCode::Invalid && crypto.compared() {
         Unopened::WrongCode
+    } else if error.code() == ErrorCode::Invalid && !crypto.derived() {
+        Unopened::Busy
+    } else {
+        Unopened::Refused
     }
 }
 
@@ -2630,13 +2710,25 @@ enum Unopened {
     /// It was found over Bluetooth, and the connection to it failed.
     Unconnected,
     Unanswered,
+    /// It refused before it took the pairing up.
     Busy,
+    /// It failed for something that says nothing of the passcode.
+    Refused,
     /// It asked for a key derivation Matter doesn't allow.
     Derivation,
     WrongCode,
 }
 
 impl Unopened {
+    /// How many times at most a device is asked again, where it is.
+    fn asked_again(self) -> Option<usize> {
+        match self {
+            Unopened::Busy => Some(pase::PAUSES.len()),
+            Unopened::Refused => Some(pase::CUT_SHORT),
+            _ => None,
+        }
+    }
+
     fn ended(self) -> Ended {
         let (refusal, detail) = match self {
             Unopened::Stopped => return Ended::stopped(),
@@ -2651,6 +2743,10 @@ impl Unopened {
             Unopened::Busy => (
                 Refusal::Refused,
                 "the device is busy pairing with someone else".to_string(),
+            ),
+            Unopened::Refused => (
+                Refusal::Refused,
+                "the session didn't open, for a reason other than the passcode".to_string(),
             ),
             Unopened::Derivation => (
                 Refusal::Refused,

@@ -52,6 +52,11 @@
 //! seconds. `--not-loopback` has it hear nothing sent to the machine's
 //! loopback addresses, as a device that isn't on this machine wouldn't.
 //!
+//! `--busy <n>` answers the first `n` tries to pair with it that it is busy,
+//! as a device pairing with someone else does, and `--cuts-short <n>` ends
+//! the first `n` before the passcode is tried, as one that has lost its place
+//! does. It prints `{"asked":n}` at the `n`th try to pair with it.
+//!
 //! Four flags make it hostile, as anything on the network may be:
 //!
 //! - `--iterations <n>` answers a pairing with `n` rounds of key derivation,
@@ -308,6 +313,8 @@ struct Args {
     iterations: Option<u32>,
     disowns: bool,
     silent: bool,
+    busy: u32,
+    cuts_short: u32,
     bluetooth: Option<String>,
     needs_thread: bool,
     /// The program that runs its Thread radio, and the radio's device.
@@ -342,6 +349,8 @@ impl Args {
         let mut iterations = None;
         let mut disowns = false;
         let mut silent = false;
+        let mut busy = 0;
+        let mut cuts_short = 0;
         let mut bluetooth = None;
         let mut needs_thread = false;
         let mut thread = None;
@@ -394,6 +403,16 @@ impl Args {
                 }
                 "--disowns" => disowns = true,
                 "--silent" => silent = true,
+                "--busy" => {
+                    busy = value()?
+                        .parse()
+                        .map_err(|_| "--busy is a number of tries")?
+                }
+                "--cuts-short" => {
+                    cuts_short = value()?
+                        .parse()
+                        .map_err(|_| "--cuts-short is a number of tries")?
+                }
                 "--endless" => ENDLESS.store(true, Ordering::SeqCst),
                 "--bluetooth" => bluetooth = Some(value()?),
                 "--thread" => {
@@ -436,6 +455,8 @@ impl Args {
             iterations,
             disowns,
             silent,
+            busy,
+            cuts_short,
             bluetooth,
             needs_thread,
             thread,
@@ -954,15 +975,19 @@ impl<C: Crypto> Device<'_, C> {
         println!("{ready}");
         listen(self.args.kind);
 
+        let btp = Btp::new();
         let saying = Saying {
-            socket,
+            to: ChainedNetwork::new(Address::is_btp, &btp, socket),
             iterations: self.args.iterations,
             disowns: self.args.disowns,
+            busy: self.args.busy,
+            cuts_short: self.args.cuts_short,
+            asked: 0,
+            asking: None,
         };
-        let btp = Btp::new();
         let mut transport = pin!(matter.run(
             self.crypto,
-            ChainedNetwork::new(Address::is_btp, &btp, &saying),
+            saying,
             ChainedNetwork::new(Address::is_btp, &btp, &deaf),
             socket
         ));
@@ -1084,25 +1109,34 @@ impl NetworkReceive for &Deaf<'_> {
     }
 }
 
-/// The device's socket, some of what it sends in the clear changed on its
-/// way out: what a hostile device says before a session, which nothing
-/// signs.
-struct Saying<'a> {
-    socket: &'a Async<UdpSocket>,
+/// Where the device sends, some of what it sends in the clear changed on its
+/// way out: what a device may say before a session, which nothing signs.
+struct Saying<T> {
+    to: T,
     iterations: Option<u32>,
     disowns: bool,
+    busy: u32,
+    cuts_short: u32,
+    /// How many tries to pair with it there were.
+    asked: u32,
+    /// The exchange of the last of them.
+    asking: Option<Asker>,
 }
+
+/// An exchange in the clear: its id, and the node id the asker drew for it.
+type Asker = (u16, Vec<u8>);
 
 /// The secure channel's opcodes a hostile device changes.
 const PBKDF_PARAM_RESPONSE: u8 = 0x21;
+const PASE_PAKE2: u8 = 0x23;
 const CASE_SIGMA2: u8 = 0x31;
 const STATUS_REPORT: u8 = 0x40;
 
-impl Saying<'_> {
+impl<T> Saying<T> {
     /// `data`, as the device says it: `None` to say it unchanged. A
     /// message of an unsecured session has its session id, 0, at its second
     /// byte and its security flags, 0, at its fourth.
-    fn changed(&self, data: &[u8]) -> Option<Vec<u8>> {
+    fn changed(&mut self, data: &[u8]) -> Option<Vec<u8>> {
         let &[flags, low, high, 0, ..] = data else {
             return None;
         };
@@ -1118,21 +1152,37 @@ impl Saying<'_> {
         // Its counter, then the exchange's flags, opcode, id and protocol.
         let at = 8 + source + destination;
         let (exchange, opcode) = (*data.get(at)?, *data.get(at + 1)?);
+        let id = u16::from_le_bytes([*data.get(at + 2)?, *data.get(at + 3)?]);
+        let asker = (id, data.get(8 + source..at)?.to_vec());
         if data.get(at + 4..at + 6)? != [0, 0] {
             return None;
         }
         let payload = at + 6 + if exchange & 0x02 != 0 { 4 } else { 0 };
-        if opcode == PBKDF_PARAM_RESPONSE
-            && let Some(iterations) = self.iterations
-        {
-            return with_iterations(data, payload, iterations);
+        let status = |said: &[u8]| {
+            let mut report = data.get(..payload)?.to_vec();
+            *report.get_mut(at + 1)? = STATUS_REPORT;
+            report.extend(said);
+            Some(report)
+        };
+        if opcode == PBKDF_PARAM_RESPONSE && self.asking.as_ref() != Some(&asker) {
+            self.asked += 1;
+            println!("{}", serde_json::json!({ "asked": self.asked }));
+            self.asking = Some(asker);
+        }
+        if opcode == PBKDF_PARAM_RESPONSE {
+            if self.asked <= self.busy {
+                // Busy, of the secure channel: ask again in half a second.
+                return status(&[8, 0, 0, 0, 0, 0, 4, 0, 0xF4, 0x01]);
+            }
+            return with_iterations(data, payload, self.iterations?);
+        }
+        if opcode == PASE_PAKE2 && self.asked <= self.cuts_short {
+            // A failure of the secure channel: a parameter that isn't valid.
+            return status(&[1, 0, 0, 0, 0, 0, 2, 0]);
         }
         if opcode == CASE_SIGMA2 && self.disowns {
-            let mut said = data.get(..payload)?.to_vec();
-            *said.get_mut(at + 1)? = STATUS_REPORT;
             // A failure of the secure channel: no shared trust roots.
-            said.extend([1, 0, 0, 0, 0, 0, 1, 0]);
-            return Some(said);
+            return status(&[1, 0, 0, 0, 0, 0, 1, 0]);
         }
         None
     }
@@ -1156,12 +1206,11 @@ fn with_iterations(data: &[u8], payload: usize, iterations: u32) -> Option<Vec<u
     Some(said)
 }
 
-impl NetworkSend for &Saying<'_> {
+impl<T: NetworkSend> NetworkSend for Saying<T> {
     async fn send_to(&mut self, data: &[u8], to: Address) -> Result<(), Error> {
-        let mut socket = self.socket;
         match self.changed(data) {
-            Some(said) => NetworkSend::send_to(&mut socket, &said, to).await,
-            None => NetworkSend::send_to(&mut socket, data, to).await,
+            Some(said) => self.to.send_to(&said, to).await,
+            None => self.to.send_to(data, to).await,
         }
     }
 }

@@ -12519,7 +12519,7 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
 | `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
 | `revoked` | Its certificate is on the CSA's list of revoked ones |
 | `no_network` | It needs Wi-Fi or Thread credentials the connection doesn't have |
-| `refused` | The device refused a step, as its status said, or asked for one Matter doesn't allow |
+| `refused` | The device refused a step, as its status said, was still busy pairing with someone else after a minute or more, or asked for a step Matter doesn't allow |
 | `timed_out` | It stopped answering |
 | `interrupted` | The server stopped while pairing, or lost the fabric or its store, or too many pairings were waiting |
 
@@ -13704,11 +13704,19 @@ held. A reader adding a device doesn't need it.
    opens, or that doesn't answer within 30 seconds, is passed over, and
    the search goes on 12 seconds more for the one meant, on the network
    and over Bluetooth. If it finds none, the pairing fails for the last
-   one's reason.
+   one's reason. One that is busy, as a device is for up to a minute after
+   someone else's pairing with it went quiet, is asked again up to seven
+   times, 2 seconds later at first and 15 at most, while the search for
+   others goes on; one that ends the session for another reason before the
+   passcode was tried is asked twice more. All of this ends two minutes
+   after the pairing began, but for a try under way.
 2. **Opening a session.** The code's passcode opens a PASE session, the
    password-based one Matter uses only for pairing. The device says how
    many rounds of key derivation the passcode takes, which Jadpo does only
-   from 1,000 to 100,000, the range Matter allows.
+   from 1,000 to 100,000, the range Matter allows. The pairing fails
+   `wrong_code` only once the device has answered with what its own
+   passcode makes and that differs: a device that refuses before then has
+   said nothing of the code.
 3. **Arming the fail-safe.** Jadpo asks the device to undo everything the
    pairing does unless it finishes within 60 seconds.
 4. **Attestation.** Jadpo reads the device's certificate chain and its
