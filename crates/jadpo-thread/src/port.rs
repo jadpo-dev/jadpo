@@ -183,10 +183,13 @@ impl Port {
 
 impl Drop for Port {
     /// The next to open the device may, even while another holds it open;
-    /// and closing it waits for nothing a radio never took.
+    /// and closing it waits for nothing a radio never took. The lock is let
+    /// go by name, or it would last as long as any copy of the open file: a
+    /// program that is being started has one until it runs.
     fn drop(&mut self) {
         let _ = self.settings.discard_output_buffer();
         let _ = rustix::termios::ioctl_tiocnxcl(self.line.get_ref());
+        let _ = rustix::fs::flock(self.line.get_ref(), FlockOperation::Unlock);
     }
 }
 
@@ -199,4 +202,29 @@ fn raw(mut settings: serial2::Settings) -> std::io::Result<serial2::Settings> {
     settings.set_stop_bits(StopBits::One);
     settings.set_flow_control(FlowControl::None);
     Ok(settings)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+
+    use super::*;
+
+    /// A program another thread is starting has a copy of the open device
+    /// until it runs, which may be after this one is done with it.
+    #[test]
+    fn the_device_is_free_once_dropped_whoever_has_a_copy_of_it() {
+        let radio = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&radio).unwrap();
+        unlockpt(&radio).unwrap();
+        let name = ptsname(&radio, Vec::new()).unwrap();
+        let path = Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()));
+        let port = Port::open(path).unwrap();
+        let copy = port.line.get_ref().try_clone().unwrap();
+        drop(port);
+        assert!(Port::open(path).is_ok());
+        drop(copy);
+    }
 }
