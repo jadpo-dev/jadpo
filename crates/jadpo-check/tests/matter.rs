@@ -152,9 +152,13 @@ fn the_network_report_and_record_say_who_is_a_border_router() {
         (
             "true",
             "| `home` | its Thread network | always | Jadpo as its border router | none |\n",
-            "\nconnection home\n    for Matter devices\n    border_router true\n",
+            "\nconnection home\n    for Matter devices\n    host the local network\n    border_router true\n",
         ),
-        ("false", "", ""),
+        (
+            "false",
+            "",
+            "\nconnection home\n    for Matter devices\n    host the local network\n",
+        ),
     ] {
         let app = format!(
             "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                radio: config.thread_radio\n                border_router: {flag}\n            }}\n        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
@@ -173,7 +177,7 @@ fn the_network_report_and_record_say_who_is_a_border_router() {
             .clone()
             .flatten()
             .expect("a record");
-        assert_eq!(record.contains("home"), flag == "true", "{record}");
+        assert_eq!(record.contains("border_router"), flag == "true", "{record}");
         assert!(record.contains(line), "{record}");
         // And reads back, so acceptances compare it.
         let read = jadpo_db::record::read(
