@@ -420,15 +420,12 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6c a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG6b Forms, drawn** `opus · xhigh`: area 22, "Forms" and "Drawing
-  pages". A page's form, and a button's `fields:`, as HTML that works without
-  JavaScript, sent as a button is, with a refusal shown beside what to change
-  and nothing typed lost. A page that needs someone signed in sends them to
-  sign in and brings them back; if it outgrows a session, that is split off.
-  Done when the prototype's store and
-  expense claim are filled in and moved to their ends in the interpreter,
-  natively and on Workers.
-  Rows: area 22, "Drawing forms".
+- [ ] **PG6b Signing in from a page** `opus · high`: area 22, "Drawing pages".
+  A page or a form that needs someone signed in sends them to sign in and
+  brings them back to where they were, going only to this site.
+  Done when the prototype's expense claim is opened by someone signed out,
+  filled in and moved to its end in the interpreter, natively and on Workers.
+  Rows: area 22, "Asking someone to sign in, then bringing them back".
 - [ ] **PG6c How pages look** `opus · xhigh`, **needs a maintainer** at the
   end, to look at one real journey and to confirm two choices: a colour or
   size outside the design is refused, and a change to Jadpo's look reaches an
@@ -454,6 +451,7 @@ starts.
 - [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
   signed in, choices that depend on each other, and stock or a price that
   changes before paying. Names to confirm.
+  Rows: area 22, "Drawing lists and baskets".
 - [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody

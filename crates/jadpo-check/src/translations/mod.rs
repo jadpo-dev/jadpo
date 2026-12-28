@@ -342,3 +342,25 @@ pub fn accepts(kind: ParamKind) -> &'static [Prim] {
         ParamKind::Choice => &[],
     }
 }
+
+/// The words for each value of the enum called `name`, in every locale;
+/// `None` when no language file gives any.
+pub fn enum_words<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    name: &str,
+) -> Option<&'db jadpo_std::translation::TranslationEntry> {
+    let symbol = jadpo_db::symbols(db, project)
+        .declarations
+        .get(name)?
+        .first()?;
+    let scope = scope_of(&symbol.ownership)?;
+    let key = format!(
+        "{scope}.{}",
+        jadpo_db::to_snake(declared::bare_name(symbol))
+    );
+    analyse(db, project, Name::new(db, scope))
+        .entries
+        .iter()
+        .find(|entry| entry.key == key && !entry.wordings.is_empty())
+}

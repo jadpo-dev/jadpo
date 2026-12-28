@@ -5,12 +5,13 @@
 //! route wouldn't send this caller.
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
-use jadpo_std::pages::{PageButton, PageNeed, PagePlan, PageSegment, PageStage};
+use jadpo_std::pages::{PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
+use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::trie::{Found, Methods, segments};
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
@@ -36,35 +37,56 @@ pub(super) async fn answer(
     let Some(page) = app.table.pages.get(number as usize) else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
+    let locales = executor.plan().locales;
+    let locale = locale(locales, request);
+    let reader = locales.map(|plan| Reader { app, locale, plan });
     let mut refused = None;
     if sent {
-        let mut answered = pressed(app, executor, ctx, request, request_id, page).await;
-        if answered.status < 400 {
-            answered.route = label;
-            return answered;
+        match pressed(app, executor, ctx, request, request_id, page, reader).await {
+            Ok(mut answered) => {
+                answered.route = label;
+                return answered;
+            }
+            Err(why) => refused = Some(why),
         }
-        refused = Some(answered);
     }
-    let Some((asked, route)) = asked(app.table, page, page.load, request) else {
+    let Some((asked, route)) = asked(app.table, &page.segments, page.load, request) else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
     ctx.set_page(Some(Box::new(PageReader {
         page: number,
         people: Vec::new(),
     })));
-    let response =
+    let mut response =
         crate::boxed(|| limited_request(app, executor, ctx, &asked, request_id, route)).await;
     let people = ctx
         .take_page()
         .map_or_else(Vec::new, |reader| reader.people);
+    // What the buttons it draws are chosen from.
+    let mut listed = Vec::new();
+    if let Some(reader) = reader.filter(|_| response.status == 200) {
+        let stage = stage(app, page, &response.body);
+        let fields = stage.into_iter().flat_map(|(_, stage)| {
+            stage
+                .buttons
+                .iter()
+                .filter(|button| button.shown_to(&people))
+                .flat_map(|button| &button.fields)
+        });
+        match forms::listed(app, executor, ctx, request, request_id, fields, reader).await {
+            Ok(found) => listed = found,
+            Err(why) => response = *why,
+        }
+    }
     let shown = Shown {
         page,
+        listed: &listed,
         people: &people,
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
         csrf: identity::csrf_token(app.table, request),
-        refused: refused.as_ref(),
+        refused: refused.as_deref(),
     };
-    let mut response = drawn(app, executor.plan().locales, &shown, request, response);
+    let mut response = drawn(app, locales, &shown, locale, response);
     response.route = label;
     response
 }
@@ -72,8 +94,8 @@ pub(super) async fn answer(
 /// What a page's button sends: which one, `<stage>.<name>`, the key that
 /// makes pressing it twice do it once, and the session's CSRF token.
 const PRESS: &str = "_press";
-const KEY: &str = "_key";
-const CSRF: &str = "_csrf";
+pub(super) const KEY: &str = "_key";
+pub(super) const CSRF: &str = "_csrf";
 
 /// The route of the button a `POST` pressed, called as any caller calls
 /// it; a redirect back to the page once it is done, so reloading the page
@@ -85,14 +107,19 @@ async fn pressed(
     request: &Request,
     request_id: &str,
     page: &PagePlan,
-) -> Response {
+    reader: Option<Reader<'_>>,
+) -> Result<Response, Box<Refusal>> {
     if request.too_large || request.body.len() > BODY_LIMIT {
-        return runtime_failure(REQUEST_TOO_LARGE, request_id, None);
+        return Err(Refusal::of(runtime_failure(
+            REQUEST_TOO_LARGE,
+            request_id,
+            None,
+        )));
     }
     // A form needs no script to be posted from anywhere, so where it came
     // from is checked whoever is signed in.
     if !identity::sent_from_here(request, ctx.started().auth()) {
-        return runtime_failure(ELSEWHERE, request_id, None);
+        return Err(Refusal::of(runtime_failure(ELSEWHERE, request_id, None)));
     }
     let form = form(request);
     let field = |name: &str| {
@@ -100,27 +127,47 @@ async fn pressed(
             .find(|(sent, _)| sent == name)
             .map(|(_, value)| value.as_str())
     };
-    let button = field(PRESS)
+    let pressed = field(PRESS)
         .and_then(|press| press.split_once('.'))
         .and_then(|(stage, name)| {
-            page.stages
-                .iter()
-                .find(|held| held.name == stage)?
-                .buttons
-                .iter()
-                .find(|held| held.name == name)
+            let stage = page.stages.iter().find(|held| held.name == stage)?;
+            let button = stage.buttons.iter().find(|held| held.name == name)?;
+            let call = asked(app.table, &page.segments, button.route, request)?;
+            Some((stage, button, call))
         });
-    let Some((mut call, found)) = button.and_then(|b| asked(app.table, page, b.route, request))
-    else {
-        return runtime_failure(INVALID_REQUEST, request_id, None);
+    let Some((stage, button, (mut call, found))) = pressed else {
+        return Err(Refusal::of(runtime_failure(
+            INVALID_REQUEST,
+            request_id,
+            None,
+        )));
     };
-    let takes = button
-        .and_then(|button| app.table.routes.get(button.route as usize))
-        .is_some_and(|route| route.input.is_some() && route.method != HttpMethod::Delete);
-    if takes {
+    let answers = Answers::of(&form, button.fields.iter());
+    let input = app
+        .table
+        .routes
+        .get(button.route as usize)
+        .filter(|route| route.method != HttpMethod::Delete)
+        .and_then(|route| route.input.as_ref());
+    if let Some(input) = input {
+        let wrong = reader
+            .and_then(|reader| reader.problems(input.codec, &button.fields, &answers))
+            .unwrap_or_default();
+        if !wrong.is_empty() {
+            return Err(Box::new(Refusal {
+                response: Response {
+                    status: 422,
+                    ..Response::default()
+                },
+                button: Some((stage.name.clone(), button.name.clone())),
+                answers,
+                wrong,
+            }));
+        }
         call.headers
             .push(("content-type".into(), "application/json".into()));
-        call.body = b"{}".to_vec();
+        let body = forms::body(app, button.fields.iter(), &answers);
+        call.body = serde_json::Value::Object(body).to_string().into_bytes();
     }
     for (name, field) in [
         (super::idempotency::HEADER, field(KEY)),
@@ -132,7 +179,17 @@ async fn pressed(
     let answered =
         crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
     if answered.status >= 400 {
-        return answered;
+        let json = serde_json::from_slice(&answered.body).ok();
+        let fields: Vec<&PageField> = button.fields.iter().collect();
+        let wrong = reader.map_or_else(Vec::new, |reader| {
+            forms::about(reader, &fields, &button.refused, &page.api, json.as_ref())
+        });
+        return Err(Box::new(Refusal {
+            response: answered,
+            button: Some((stage.name.clone(), button.name.clone())),
+            answers,
+            wrong,
+        }));
     }
     let mut headers = vec![
         ("location".to_string(), own_path(&request.path)),
@@ -144,15 +201,36 @@ async fn pressed(
             .into_iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie")),
     );
-    Response {
+    Ok(Response {
         status: 303,
         headers,
         ..Response::default()
+    })
+}
+
+/// Why pressing a button changed nothing, and what was filled in to press
+/// it, so nobody types it twice.
+struct Refusal {
+    response: Response,
+    /// Its stage and its name.
+    button: Option<(String, String)>,
+    answers: Answers,
+    wrong: Vec<Wrong>,
+}
+
+impl Refusal {
+    fn of(response: Response) -> Box<Refusal> {
+        Box::new(Refusal {
+            response,
+            button: None,
+            answers: Answers::default(),
+            wrong: Vec::new(),
+        })
     }
 }
 
 /// What someone whose form didn't come from the page is told.
-const ELSEWHERE: (u16, &str, &str) = (
+pub(super) const ELSEWHERE: (u16, &str, &str) = (
     403,
     "not_permitted",
     "That wasn't sent from this page. Nothing was changed.",
@@ -167,7 +245,7 @@ fn own_path(path: &str) -> String {
 
 /// What a form was sent with, `application/x-www-form-urlencoded`; nothing
 /// when it was sent as anything else, or can't be read.
-fn form(request: &Request) -> Vec<(String, String)> {
+pub(super) fn form(request: &Request) -> Vec<(String, String)> {
     let typed = request.header("content-type").is_some_and(|value| {
         value
             .split(';')
@@ -193,9 +271,9 @@ const FORM: &str = "application/x-www-form-urlencoded";
 /// `request` as a caller of route `number` would send it: the route's own
 /// method and path, each placeholder as the page's address was sent it, no
 /// body and nothing that spoke of one; and what finding that route gives.
-fn asked(
+pub(super) fn asked(
     table: &RouteTable,
-    page: &PagePlan,
+    address: &[PageSegment],
     number: u32,
     request: &Request,
 ) -> Option<(Request, Found)> {
@@ -207,8 +285,7 @@ fn asked(
         match segment {
             Segment::Fixed(text) => path.push_str(text),
             Segment::Param { name, .. } => {
-                let at = page
-                    .segments
+                let at = address
                     .iter()
                     .position(|own| matches!(own, PageSegment::Param(own) if own == name))?;
                 path.push_str(sent.get(at)?);
@@ -317,7 +394,9 @@ struct Shown<'a> {
     key: Option<String>,
     csrf: Option<&'a str>,
     /// Why what was just sent was refused.
-    refused: Option<&'a Response>,
+    refused: Option<&'a Refusal>,
+    /// What its buttons' answers are chosen from.
+    listed: &'a Listed,
 }
 
 /// `response`, the page's route's answer, drawn. The headers the
@@ -326,32 +405,32 @@ fn drawn(
     app: &App<'_>,
     locales: Option<&LocalePlan>,
     shown: &Shown<'_>,
-    request: &Request,
+    locale: u32,
     mut response: Response,
 ) -> Response {
-    let page = shown.page;
-    let locale = locales.map_or(0, |plan| {
-        jadpo_value::locale::from_accept_language(request.header("accept-language"), plan)
-    });
-    let answered = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
+    let api = &shown.page.api;
     let body = if response.status == 200 {
-        let drawn = locales
-            .and_then(|plan| Some((plan, answered.as_ref()?)))
-            .and_then(|(plan, json)| body(app, shown, json, locale, plan));
+        let drawn = locales.and_then(|plan| body(app, shown, &response.body, locale, plan));
         match drawn {
             Some(mut drawn) => {
                 if let Some(refused) = shown.refused {
-                    response.status = refused.status;
-                    response.code = refused.code.clone();
+                    let sent = &refused.response;
+                    response.status = sent.status;
+                    response.code.clone_from(&sent.code);
                     response.headers.extend(
-                        refused
-                            .headers
+                        sent.headers
                             .iter()
                             .filter(|(name, _)| name.eq_ignore_ascii_case("retry-after"))
                             .cloned(),
                     );
-                    let json = serde_json::from_slice(&refused.body).ok();
-                    let why = why(app, page, json.as_ref(), locale, locales);
+                    let reader = locales.map(|plan| Reader { app, locale, plan });
+                    let beside = reader
+                        .filter(|_| !refused.wrong.is_empty())
+                        .and_then(|reader| reader.own("page_check_answers", &[]));
+                    let why = beside.unwrap_or_else(|| {
+                        let json = serde_json::from_slice(&sent.body).ok();
+                        why(app, api, json.as_ref(), locale, locales)
+                    });
                     drawn.inside = format!(
                         "<p class=\"refused\" role=\"alert\">{}</p>{}",
                         escape_html(&why),
@@ -368,16 +447,43 @@ fn drawn(
             }
         }
     } else {
-        message(&why(app, page, answered.as_ref(), locale, locales))
+        let answered = serde_json::from_slice(&response.body).ok();
+        message(&why(app, api, answered.as_ref(), locale, locales))
     };
+    // A page can show one person's record: no cache keeps it.
+    finish(response, &body, locale, Cache::Never)
+}
+
+/// The language a request is answered in.
+pub(super) fn locale(locales: Option<&LocalePlan>, request: &Request) -> u32 {
+    locales.map_or(0, |plan| {
+        jadpo_value::locale::from_accept_language(request.header("accept-language"), plan)
+    })
+}
+
+/// Whether a browser may keep what it was sent.
+#[derive(Clone, Copy)]
+pub(super) enum Cache {
+    Never,
+    /// Only the browser's own, for its Back button: a form's step.
+    Back,
+}
+
+/// `response` with `body` drawn as its page.
+pub(super) fn finish(mut response: Response, body: &Body, locale: u32, cache: Cache) -> Response {
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));
     response.headers.extend(
         [
             ("content-type", "text/html; charset=utf-8"),
-            // A page can show one person's record: no cache keeps it.
-            ("cache-control", "no-store"),
+            (
+                "cache-control",
+                match cache {
+                    Cache::Never => "no-store",
+                    Cache::Back => "private, no-cache",
+                },
+            ),
             ("vary", "accept-language"),
             ("referrer-policy", "same-origin"),
             ("x-content-type-options", "nosniff"),
@@ -385,16 +491,16 @@ fn drawn(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    response.body = document(&body, locale).into_bytes();
+    response.body = document(body, locale).into_bytes();
     response
 }
 
 /// Why a route refused, as it answered: the language files' wording, as a
 /// client app would show it, and the failure's own `message` for an app
 /// with none.
-fn why(
+pub(super) fn why(
     app: &App<'_>,
-    page: &PagePlan,
+    api: &str,
     answered: Option<&serde_json::Value>,
     locale: u32,
     locales: Option<&LocalePlan>,
@@ -402,7 +508,7 @@ fn why(
     let error = answered.and_then(|json| json.get("error"));
     let worded = locales
         .and_then(|plan| Some((plan, error?)))
-        .and_then(|(plan, error)| refusal(app, &page.api, error, locale, plan));
+        .and_then(|(plan, error)| refusal(app, api, error, locale, plan));
     let own = || Some(error?.get("message")?.as_str()?.to_string());
     worded
         .or_else(own)
@@ -424,16 +530,30 @@ const OWN: [&str; 7] = [
 ];
 
 /// A page's title and what is under it, escaped.
-struct Body {
-    title: String,
-    inside: String,
+pub(super) struct Body {
+    pub title: String,
+    pub inside: String,
 }
 
-fn message(text: &str) -> Body {
+pub(super) fn message(text: &str) -> Body {
     Body {
         title: escape_html(text),
         inside: String::new(),
     }
+}
+
+/// The record a page's route answered, and the stage it is at.
+fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
+    let json = serde_json::from_slice(answered).ok()?;
+    let output = app.table.routes.get(page.load as usize)?.output?;
+    let record = app
+        .codecs
+        .read(output, &json, &Path::default(), &mut Vec::new())?;
+    let Value::Variant(at) = field(&record, &page.stage)? else {
+        return None;
+    };
+    let stage = page.stages.iter().find(|stage| *stage.name == *at.name)?;
+    Some((record, stage))
 }
 
 /// The page at the stage its route answered; `None` when the answer isn't
@@ -441,19 +561,13 @@ fn message(text: &str) -> Body {
 fn body(
     app: &App<'_>,
     shown: &Shown<'_>,
-    json: &serde_json::Value,
+    answered: &[u8],
     locale: u32,
     plan: &LocalePlan,
 ) -> Option<Body> {
     let Shown { page, people, .. } = *shown;
-    let output = app.table.routes.get(page.load as usize)?.output?;
-    let record = app
-        .codecs
-        .read(output, json, &Path::default(), &mut Vec::new())?;
-    let Value::Variant(at) = field(&record, &page.stage)? else {
-        return None;
-    };
-    let stage: &PageStage = page.stages.iter().find(|stage| *stage.name == *at.name)?;
+    let (record, stage) = stage(app, page, answered)?;
+    let reader = Reader { app, locale, plan };
     let words = stage.words_for(people, page.made_for);
     let title = said(&words.title, &record, locale, plan).ok()?;
     let say = match &words.say {
@@ -465,7 +579,7 @@ fn body(
         inside = format!("<p>{}</p>", escape_html(&say));
     }
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        inside.push_str(&press(shown, stage, button, &record, locale, plan)?);
+        inside.push_str(&press(reader, shown, stage, button, &record)?);
     }
     Some(Body {
         title: escape_html(&title),
@@ -476,13 +590,13 @@ fn body(
 /// One button, a form of its own: it is sent to the page's own address,
 /// which an `action` left out means.
 fn press(
+    reader: Reader<'_>,
     shown: &Shown<'_>,
     stage: &PageStage,
     button: &PageButton,
     record: &Value,
-    locale: u32,
-    plan: &LocalePlan,
 ) -> Option<String> {
+    let Reader { locale, plan, .. } = reader;
     let name = &button.name;
     let label = escape_html(&said(&button.words, record, locale, plan).ok()?);
     let look = if button.primary {
@@ -498,15 +612,30 @@ fn press(
         let why = escape_html(&said(&needs.words, record, locale, plan).ok()?);
         out.push_str(&format!("<p class=\"needs\" id=\"needs-{name}\">{why}</p>"));
         held = format!(" disabled aria-describedby=\"needs-{name}\"");
+    } else {
+        // What was filled in to press this button is drawn again.
+        let nothing = (Answers::default(), Vec::new());
+        let (answers, wrong) = shown
+            .refused
+            .filter(|refused| {
+                refused
+                    .button
+                    .as_ref()
+                    .is_some_and(|(at, pressed)| *at == stage.name && pressed == name)
+            })
+            .map_or((&nothing.0, &nothing.1), |refused| {
+                (&refused.answers, &refused.wrong)
+            });
+        for asked in &button.fields {
+            let at = format!("{name}-");
+            out.push_str(&reader.control(&at, asked, answers, wrong, shown.listed)?);
+        }
     }
     // Each its own key, so trying one button never uses up another's.
     let key = shown.key.as_ref().map(|key| format!("{key}-{name}"));
     for (field, value) in [(KEY, key.as_deref()), (CSRF, shown.csrf)] {
         if let Some(value) = value {
-            out.push_str(&format!(
-                "<input type=\"hidden\" name=\"{field}\" value=\"{}\">",
-                escape_html(value)
-            ));
+            out.push_str(&forms::hidden(field, value));
         }
     }
     out.push_str(&format!(
@@ -576,7 +705,7 @@ fn refusal(
     translated(&refusal.words, &args, locale, plan).ok()
 }
 
-fn field<'v>(record: &'v Value, name: &str) -> Option<&'v Value> {
+pub(super) fn field<'v>(record: &'v Value, name: &str) -> Option<&'v Value> {
     match record {
         Value::Record(record) => record.get(name),
         _ => None,
@@ -584,7 +713,7 @@ fn field<'v>(record: &'v Value, name: &str) -> Option<&'v Value> {
 }
 
 /// `entry`'s wording, its placeholders written from `record`.
-fn said(
+pub(super) fn said(
     entry: &TranslationEntry,
     record: &Value,
     locale: u32,
@@ -598,7 +727,7 @@ fn said(
     translated(entry, &args, locale, plan)
 }
 
-fn translated(
+pub(super) fn translated(
     entry: &TranslationEntry,
     args: &[Value],
     locale: u32,
@@ -614,10 +743,21 @@ fn translated(
     }
 }
 
-fn tag(locale: u32) -> &'static str {
+pub(super) fn tag(locale: u32) -> &'static str {
     jadpo_std::LOCALES
         .get(locale as usize)
         .map_or("en", |(_, tag)| *tag)
+}
+
+/// What the language files call `value`, one of an enum's.
+pub(super) fn called(
+    words: &TranslationEntry,
+    value: &str,
+    locale: u32,
+    plan: &LocalePlan,
+) -> Option<String> {
+    let value = Value::variant("", 0, value, Vec::new());
+    translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
 fn document(body: &Body, locale: u32) -> String {

@@ -69,6 +69,9 @@ pub enum Feature {
     /// provider"): the failures of a consent and of registering a client,
     /// on once `oauth_provider:` is declared.
     OAuthProvider,
+    /// A journey's page asks for something (area 22; chunk PG6b): what its
+    /// form says around the app's own words.
+    Forms,
 }
 
 impl Feature {
@@ -92,6 +95,7 @@ impl Feature {
             Feature::OutgoingWebhooks => "Outgoing webhooks",
             Feature::BotCheck => "Bot protection",
             Feature::OAuthProvider => "Acting as an OAuth provider",
+            Feature::Forms => "Forms",
         }
     }
 
@@ -114,6 +118,7 @@ impl Feature {
             Feature::OutgoingWebhooks => "outgoing_webhooks",
             Feature::BotCheck => "bot_check",
             Feature::OAuthProvider => "oauth_provider",
+            Feature::Forms => "forms",
         }
     }
 
@@ -136,6 +141,7 @@ impl Feature {
             Feature::OutgoingWebhooks => "an entity's records register webhook addresses",
             Feature::BotCheck => "a route checks a challenge token",
             Feature::OAuthProvider => "the application acts as an OAuth provider",
+            Feature::Forms => "a page asks for something",
         }
     }
 
@@ -290,7 +296,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 71] = [
+pub static MESSAGES: [Message; 89] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -750,6 +756,132 @@ pub static MESSAGES: [Message; 71] = [
         Feature::BotCheck,
         "A request that checks for bots came without a challenge token, or with one its provider didn't pass.",
         "We couldn't check that you're not a robot. Try again.",
+    ),
+    message(
+        "page_step",
+        Feature::Forms,
+        &[("step", ParamKind::Text), ("steps", ParamKind::Text)],
+        "The place someone has reached in a form of several steps.",
+        "Step {step} of {steps}",
+    ),
+    message(
+        "page_continue",
+        Feature::Forms,
+        &[],
+        "The button that goes on to a form's next step.",
+        "Continue",
+    ),
+    message(
+        "page_back",
+        Feature::Forms,
+        &[],
+        "The button that goes back to a form's step before.",
+        "Back",
+    ),
+    message(
+        "page_change",
+        Feature::Forms,
+        &[],
+        "The button that goes back to change an answer, before what it is called.",
+        "Change",
+    ),
+    message(
+        "page_yes",
+        Feature::Forms,
+        &[],
+        "The answer yes, to a question of yes or no.",
+        "Yes",
+    ),
+    message(
+        "page_no",
+        Feature::Forms,
+        &[],
+        "The answer no, to a question of yes or no.",
+        "No",
+    ),
+    message(
+        "page_choose",
+        Feature::Forms,
+        &[],
+        "The first line of a list to choose from, before anything is chosen.",
+        "Choose one",
+    ),
+    message(
+        "page_check_answers",
+        Feature::Forms,
+        &[],
+        "The heading over a list of answers that can't be taken yet.",
+        "Check your answers",
+    ),
+    message(
+        "page_answer_required",
+        Feature::Forms,
+        &[],
+        "Nothing was given for an answer that is needed.",
+        "Enter an answer.",
+    ),
+    message(
+        "page_choice_required",
+        Feature::Forms,
+        &[],
+        "Nothing was chosen, or what was isn't there any more.",
+        "Choose one of these.",
+    ),
+    message(
+        "page_answer_number",
+        Feature::Forms,
+        &[],
+        "An answer that should be a number isn't one.",
+        "Enter a number, such as 12.",
+    ),
+    message(
+        "page_answer_date",
+        Feature::Forms,
+        &[],
+        "An answer that should be a date isn't one.",
+        "Enter a real date.",
+    ),
+    message(
+        "page_answer_email",
+        Feature::Forms,
+        &[],
+        "An answer that should be an email address isn't one.",
+        "Enter an email address, such as name@example.com.",
+    ),
+    message(
+        "page_answer_too_long",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer has more characters than it may.",
+        "Use {limit} characters or fewer.",
+    ),
+    message(
+        "page_answer_too_short",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer has fewer characters than it must.",
+        "Use {limit} characters or more.",
+    ),
+    message(
+        "page_answer_too_big",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer is a number over the most it may be.",
+        "Enter {limit} or less.",
+    ),
+    message(
+        "page_answer_too_small",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer is a number under the least it may be.",
+        "Enter {limit} or more.",
+    ),
+    message(
+        "page_answer_invalid",
+        Feature::Forms,
+        &[],
+        "An answer breaks some other rule.",
+        "Check this answer.",
     ),
 ];
 

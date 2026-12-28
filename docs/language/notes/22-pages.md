@@ -48,6 +48,22 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 - **A button pressed too late says so.** The record has moved on, so the page
   shows where it is now, and the failure's words above it. Showing only the new
   stage would leave someone thinking their press had done it.
+- **A form keeps nothing on the server.** Its answers go to the browser and
+  back with each step, since a half-filled form is someone's personal data with
+  nobody signed in to own it, and would need a store, a time to live and a way
+  to erase it. The cost is that closing the page forgets them.
+- **A form's steps are kept by the browser alone** (`private, no-cache`, not
+  `no-store`), so its Back button shows what was typed instead of asking to
+  send the form again. They hold only what that person typed.
+- **Sending again is a new try after a refusal**, and the same one when the
+  first may have been done: a 5xx, a rate limit, or one still running.
+- **Every form ends by showing its answers.** It is where someone catches their
+  own mistake, and the one place that says what is about to be sent.
+- **Mistakes are said by the page, not the browser**, whose own messages are in
+  the browser's language, not the app's, and vanish.
+
+Not asked about on their own: a form's address, the page that checks its
+answers, seven choices as the most shown at once, and Jadpo's own words.
 
 ## Related areas
 

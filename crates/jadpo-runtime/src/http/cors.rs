@@ -119,6 +119,7 @@ pub(crate) fn scope(app: &App<'_>, origins: &Origins, request: &Request) -> Scop
         | Found::Webhook(_)
         | Found::ErasureLog
         | Found::Page(_)
+        | Found::Form(_)
         | Found::Unreadable => Scope::None,
         Found::Route {
             route: Some(number),

@@ -62,6 +62,101 @@ routes ApiPeople {
 }
 ";
 
+const SEND: &str = r"use claims/entities { Claim, PersonNotFound }
+use claims/failures { OwnManager }
+use claims/types { ClaimSent, SendClaimInput }
+
+/// Someone asks for their money back.
+action send_claim(caller: Principal.user, input: SendClaimInput) fails OwnManager, PersonNotFound -> ClaimSent {
+    if (input.manager_id == caller.id) {
+        reject OwnManager
+    }
+    var claim: Claim = attempt Claim.create {
+        set: {
+            claimant_id: caller.id
+            manager_id: input.manager_id
+            urgent: input.urgent
+        }
+    }
+    return ClaimSent {
+        id: claim.id
+    }
+}
+";
+
+const SEND_ROUTE: &str = r"use claims/actions { send_claim }
+use claims/queries { list_people }
+use claims/types { ClaimSent, PersonView, SendClaimInput }
+
+/// Sending a claim.
+routes ApiNewClaims {
+    prefix: /api/new-claims
+
+    /// Who can approve one.
+    GET /managers {
+        output: List<PersonView>
+        run: list_people()
+    }
+
+    /// Sends one.
+    POST / {
+        input: SendClaimInput
+        output: ClaimSent
+        run: send_claim(current_principal.user, input)
+    }
+}
+";
+
+const FORM: &str = r"    form: {
+        on_submit: POST /api/new-claims
+        steps: {
+            who: {
+                fields: {
+                    manager_id: {
+                        from: GET /api/new-claims/managers
+                        name: PersonView.handle
+                    }
+                }
+            }
+            when: {
+                fields: [urgent]
+            }
+        }
+        if_refused: {
+            OwnManager: {
+                back_to: manager_id
+            }
+            PersonNotFound: {
+                back_to: manager_id
+            }
+        }
+    }
+
+    stages: Claim.stage {
+";
+
+const FORM_WORDS: &str = r#"        form: {
+            steps: {
+                who: "Who approves it?" {
+                    fields: {
+                        manager_id: "Manager" {
+                            none: "There is nobody to ask."
+                        }
+                    }
+                }
+                when: "How soon?" {
+                    fields: {
+                        urgent: "Is it urgent?"
+                    }
+                }
+            }
+            check: "Check your claim" {
+                send: "Send it"
+            }
+        }
+        stages: {
+"#;
+
 const CLAIM: &str = "00000000-0000-4000-8000-0000000000c1";
 
 /// The claims with people who sign up, and `changes` made: a file, what it
@@ -81,8 +176,45 @@ pub(crate) fn files(changes: &[(&str, &str, &str)]) -> Vec<(&'static str, String
             "domains/claims/failures/handle_taken.jadpo",
             "/// Someone has that name.\ntype HandleTaken = Failure {\n    kind: FailureKind.conflict\n}\n".to_string(),
         ),
+        (
+            "domains/claims/types/send_claim_input.jadpo",
+            "use claims/entities { Person }\n\n/// What someone sends to claim.\ntype SendClaimInput = Input {\n    manager_id: Person.id\n    urgent: Bool\n}\n".to_string(),
+        ),
+        (
+            "domains/claims/types/person_view.jadpo",
+            "use claims/entities { Person }\n\n/// Someone to choose.\ntype PersonView = Output {\n    id: Person.id\n    handle: Text\n}\n".to_string(),
+        ),
+        (
+            "domains/claims/types/claim_sent.jadpo",
+            "use claims/entities { Claim }\n\n/// The claim that was sent.\ntype ClaimSent = Output {\n    id: Claim.id\n}\n".to_string(),
+        ),
+        (
+            "domains/claims/queries/list_people.jadpo",
+            "use claims/entities { Person }\nuse claims/types { PersonView }\n\n/// Everyone who works here.\nquery list_people() -> List<PersonView> {\n    from: Person\n    order: [Person.handle asc]\n    limit: 50\n}\n".to_string(),
+        ),
+        ("domains/claims/actions/send_claim.jadpo", SEND.to_string()),
+        (
+            "domains/claims/routes/api_new_claims.jadpo",
+            SEND_ROUTE.to_string(),
+        ),
+        (
+            "domains/claims/failures/own_manager.jadpo",
+            "/// Nobody approves their own claim.\ntype OwnManager = Failure {\n    kind: FailureKind.rejected\n}\n".to_string(),
+        ),
     ]);
     let joining = [
+        (JOURNEY, "    stages: Claim.stage {\n", FORM),
+        (
+            JOURNEY,
+            "use claims/types { FinanceRole }",
+            "use claims/types { FinanceRole, PersonView }",
+        ),
+        (
+            "domains/claims/entities/claim.jadpo",
+            "    stage: ClaimStage\n\n    lifecycle",
+            "    urgent: Bool?\n    stage: ClaimStage\n\n    lifecycle",
+        ),
+        (ENGLISH, "        stages: {\n", FORM_WORDS),
         (
             "authentication.jadpo",
             "authentication {\n",
@@ -96,7 +228,7 @@ pub(crate) fn files(changes: &[(&str, &str, &str)]) -> Vec<(&'static str, String
         (
             ENGLISH,
             "    claim_not_found:",
-            "    handle_taken: \"Someone has that name.\"\n    claim_not_found:",
+            "    handle_taken: \"Someone has that name.\"\n    own_manager: \"Someone else has to approve it.\"\n    person_not_found: \"They have left.\"\n    claim_not_found:",
         ),
     ];
     for (path, from, to) in joining.iter().chain(changes) {
@@ -368,6 +500,83 @@ pub(crate) fn reads_as_on_every_host(origin: &str, send: Send<'_>, sql: &dyn Fn(
     let pay = sent(&drawn(&cy_token), "approved.pay");
     assert_eq!(press(&cy_token, origin, &pay).0, 303);
     assert_eq!(opened(send, Some(&ann_token)), ok("Paid"));
+
+    // Nobody fills in a form to be told at its end to sign in.
+    assert_eq!(send("GET", "/claims", &[], "").0, 401);
+    let signed = [("authorization", format!("Bearer {ann_token}"))];
+    let signed = signed
+        .each_ref()
+        .map(|(name, value)| (*name, value.as_str()));
+    sends_a_claim(origin, send, &signed, (&ann, &bo));
+    let (status, _) = send("GET", "/claims", &signed, "");
+    assert_eq!(status, 200);
+}
+
+/// Sends a claim by its form as whoever sends `signed`, `me`, does: first
+/// naming themselves, which is refused beside that answer, then `manager`.
+fn sends_a_claim(
+    origin: &str,
+    send: Send<'_>,
+    signed: &[(&str, &str)],
+    (me, manager): (&str, &str),
+) {
+    let post = |html: &str, step: &str, fields: &str| {
+        let mut body = format!("_step={step}&{fields}");
+        for name in ["_key", "_csrf", "_checked"] {
+            for value in values(html, name) {
+                body.push_str(&format!("&{name}={value}"));
+            }
+        }
+        let mut headers = vec![
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+        ];
+        headers.extend(signed);
+        send("POST", "/claims", &headers, &body)
+    };
+    let (status, html) = send("GET", "/claims", signed, "");
+    assert_eq!(
+        (status, heading(&html)),
+        (200, "Who approves it?"),
+        "{html}"
+    );
+    assert!(html.contains(">bo</label>"), "{html}");
+    let (status, html) = post(&html, "who", "_go=next");
+    assert_eq!(status, 422, "{html}");
+    assert!(html.contains("Choose one of these."), "{html}");
+    let mine = format!("manager_id={me}&_go=next");
+    let (status, html) = post(&html, "who", &mine);
+    assert_eq!((status, heading(&html)), (200, "How soon?"), "{html}");
+    let mine = format!("manager_id={me}&urgent=yes");
+    let (status, html) = post(&html, "when", &format!("{mine}&_go=next"));
+    assert_eq!(
+        (status, heading(&html)),
+        (200, "Check your claim"),
+        "{html}"
+    );
+    let (status, html) = post(&html, "_check", &format!("{mine}&_go=send"));
+    assert_eq!(
+        (status, heading(&html)),
+        (422, "Who approves it?"),
+        "{html}"
+    );
+    assert!(
+        html.contains("id=\"manager_id-wrong\">Someone else has to approve it.</p>"),
+        "{html}"
+    );
+    let theirs = format!("manager_id={manager}&urgent=yes");
+    let (status, html) = post(&html, "who", &format!("{theirs}&_go=next"));
+    assert_eq!(
+        (status, heading(&html)),
+        (200, "Check your claim"),
+        "{html}"
+    );
+    // Sent twice is sent once.
+    let first = post(&html, "_check", &format!("{theirs}&_go=send"));
+    assert_eq!(first.0, 303, "{}", first.1);
+    assert_eq!(post(&html, "_check", &format!("{theirs}&_go=send")).0, 303);
+    let (status, sent) = send("GET", "/claims", signed, "");
+    assert_eq!(status, 200, "{sent}");
 }
 
 /// The claim's page as whoever sends `headers` is shown it.
@@ -481,6 +690,11 @@ fn a_browser_s_session_presses_a_button() {
         done.headers
     );
     assert_eq!(heading(&page(send, &signed)), "Finance will pay this next");
+    let bo = bo["id"].as_str().expect("an id");
+    sends_a_claim(origin, send, &signed, (bo, &ann));
+    served.sql(&format!(
+        "DO $$ BEGIN ASSERT (SELECT count(*) FROM claim WHERE claimant_id = '{bo}' AND urgent) = 1; END $$"
+    ));
 }
 
 /// Anyone signed in opens this page, so policy for the button's route says
@@ -523,6 +737,10 @@ fn only_keeps_a_page_to_the_people_it_names() {
     let served = Served::new(
         "drawn_only",
         &[
+            // Finance sends no claims, so a page of theirs has no form.
+            (JOURNEY, FORM, "    stages: Claim.stage {\n"),
+            (JOURNEY, "FinanceRole, PersonView }", "FinanceRole }"),
+            (ENGLISH, FORM_WORDS, "        stages: {\n"),
             (
                 "domains/claims/entities/claim.jadpo",
                 "read: [claimant_id, manager_id, FinanceRole.payer]",

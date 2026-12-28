@@ -55,6 +55,7 @@ pub mod cors;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
+mod forms;
 pub mod grants;
 #[cfg(test)]
 mod guarantees;
@@ -964,6 +965,10 @@ async fn respond(
     // sent to it goes to one of its buttons' routes (area 22).
     if let Found::Page(number) = found {
         return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
+            .await;
+    }
+    if let Found::Form(number) = found {
+        return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
             .await;
     }
     limited_request(app, executor, ctx, request, request_id, found).await

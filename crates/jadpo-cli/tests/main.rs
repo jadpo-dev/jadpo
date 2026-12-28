@@ -107,6 +107,7 @@ mod disk_files;
 mod documents;
 mod documents_pdf;
 mod domain;
+mod drawn_forms;
 mod drawn_pages;
 mod drawn_people;
 mod driver_factory;

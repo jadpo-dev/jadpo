@@ -434,6 +434,100 @@ fn a_form_says_where_it_is_sent_and_what_it_asks() {
     );
 }
 
+/// The form is asked at the page's address up to what names a record.
+#[test]
+fn a_form_has_an_address_of_its_own() {
+    let mut files = FILES.to_vec();
+    let app = files[0].1.replace(
+        "        main: {\n            prefix: /api\n        }\n",
+        "        main: {}\n",
+    );
+    files[0].1 = &app;
+    let routes = files
+        .iter()
+        .position(|(path, _)| path.ends_with("api_repairs.jadpo"))
+        .expect("the routes");
+    let moved = files[routes]
+        .1
+        .replace("prefix: /api/repairs", "prefix: /repairs");
+    let page = PAGE.replace("/api/repairs", "/repairs").replace(
+        "path: /repairs/{repair_id}",
+        "path: /repairs/{repair_id}/follow",
+    );
+    files[routes].1 = &moved;
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    let found: Vec<String> = support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| problem.contains("journey."))
+        .collect();
+    assert_eq!(
+        found,
+        [format!(
+            "{JOURNEY} journey.path_taken: `FollowRepair`'s form is at `/repairs`, which `POST /repairs` answers"
+        )]
+    );
+}
+
+#[test]
+fn a_value_to_choose_has_words() {
+    let mut files = FILES.to_vec();
+    let input = files
+        .iter()
+        .position(|(path, _)| path.ends_with("book_repair_input.jadpo"))
+        .expect("the input");
+    let asked = files[input]
+        .1
+        .replace(
+            "Mechanic }\n",
+            "Mechanic }\nuse repairs/types { BicycleKind }\n",
+        )
+        .replace(
+            "    bicycle: Text\n",
+            "    bicycle: Text\n    kind: BicycleKind\n",
+        );
+    files[input].1 = &asked;
+    files.push((
+        "domains/repairs/types/bicycle_kind.jadpo",
+        "/// What sort it is.\ntype BicycleKind = Enum {\n    road\n    folding\n}\n",
+    ));
+    let page = PAGE.replace("[bicycle, note]", "[bicycle, kind, note]");
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    let label = "bicycle: \"Which bicycle is it?\"";
+    let checked = |kinds: &str| {
+        let mut files = files.clone();
+        let english = files
+            .iter()
+            .position(|(path, _)| *path == ENGLISH)
+            .expect("the English file");
+        let text = files[english]
+            .1
+            .replace(
+                label,
+                &format!("{label}\n                        kind: \"What sort?\""),
+            )
+            .replace("    mechanic_busy:", &format!("{kinds}    mechanic_busy:"));
+        files[english].1 = &text;
+        support::problems(Layout::Project, &files)
+            .into_iter()
+            .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        checked(""),
+        [format!(
+            "{JOURNEY} journey.form_invalid: The values of `BicycleKind` have no words to choose between"
+        )]
+    );
+    assert_eq!(
+        checked(
+            "    bicycle_kind: {\n        road: \"Road\"\n        folding: \"Folding\"\n    }\n"
+        ),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn every_part_of_a_form_is_worded() {
     for (from, key) in [

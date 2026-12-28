@@ -4,6 +4,7 @@
 //! answered (`jadpo_runtime::http`'s `pages`), so a page can show nothing
 //! its route doesn't return to this caller.
 
+use crate::http::CodecId;
 use crate::read::ReadPlan;
 use crate::translation::TranslationEntry;
 
@@ -30,6 +31,101 @@ pub struct PagePlan {
     pub made_for: Option<u32>,
     /// The people `only:` keeps it to, by place; none when it says nothing.
     pub only: Vec<u32>,
+}
+
+/// What a journey asks before there is a record (area 22, "Forms"; chunk
+/// PG6b), at an address of its own.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageForm {
+    /// The journey's name.
+    pub name: String,
+    /// The page's address up to its first placeholder.
+    pub path: Vec<String>,
+    /// The page it opens: its address, and the field of the route's answer
+    /// that gives each placeholder.
+    pub opens: Vec<PageSegment>,
+    pub from: Vec<(String, String)>,
+    /// The route the answers are sent to, by its number, and its API.
+    pub submit: u32,
+    pub api: String,
+    pub steps: Vec<PageStep>,
+    /// The title where the answers are checked, and the button that sends
+    /// them.
+    pub check: TranslationEntry,
+    pub send: TranslationEntry,
+    /// The code of each refusal the person can put right, and the answer to
+    /// go back to.
+    pub refused: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageStep {
+    pub name: String,
+    pub words: PageWords,
+    pub fields: Vec<PageField>,
+}
+
+/// One answer a page asks for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageField {
+    /// The field of the route's input.
+    pub name: String,
+    pub codec: CodecId,
+    pub label: TranslationEntry,
+    pub hint: Option<TranslationEntry>,
+    pub asks: Asks,
+}
+
+/// How an answer is given.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Asks {
+    Text,
+    Email,
+    Url,
+    Date,
+    /// A whole number, sent as JSON's own when `number`, as text otherwise.
+    Whole {
+        number: bool,
+    },
+    Decimal,
+    Flag,
+    /// One of an enum's values: what each is sent as, and called.
+    Value {
+        values: Vec<String>,
+        words: TranslationEntry,
+    },
+    /// Another record, from those a route lists.
+    Record(Box<PageChoices>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageChoices {
+    /// The route, by its number, and what each it lists is read with.
+    pub route: u32,
+    pub item: CodecId,
+    /// The fields of one that hold its id and its name, and those that say
+    /// what it costs and how many are left.
+    pub id: String,
+    pub name: String,
+    pub price: Option<String>,
+    pub left: Option<PageLeft>,
+    /// What is said when there is nothing to choose.
+    pub none: TranslationEntry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLeft {
+    pub field: String,
+    pub some: TranslationEntry,
+    pub none: TranslationEntry,
+}
+
+/// What Jadpo itself says around a form (`jadpo: { page_continue: }`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FormWords {
+    pub app_name: String,
+    /// By the message's name.
+    pub entries: Vec<TranslationEntry>,
 }
 
 /// What pages say of a failure (area 10, "Failures for client apps"): the
@@ -63,6 +159,10 @@ pub struct PageButton {
     /// page says until it is.
     pub needs: Option<PageNeed>,
     pub words: TranslationEntry,
+    /// What it asks before it is pressed.
+    pub fields: Vec<PageField>,
+    /// The code of each refusal that goes back to an answer, and which.
+    pub refused: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

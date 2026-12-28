@@ -278,7 +278,10 @@ fn field_words(
         if choices.left.is_some() {
             more("left.some", &item, "How many are left");
             more("left.none", &item, "What is said when none are left");
-            more("left.short", &item, "What is said when too few are left");
+            // Only a basket asks for more than one.
+            if field.many {
+                more("left.short", &item, "What is said when too few are left");
+            }
         }
     }
 }

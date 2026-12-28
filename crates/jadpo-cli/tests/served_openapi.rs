@@ -129,6 +129,28 @@ pub fn get_with(
     )
 }
 
+/// What a `POST` of `body` to `path` with `headers` answers.
+pub fn posted_with(
+    root: &Path,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> jadpo_runtime::http::Response {
+    answer(
+        root,
+        jadpo_runtime::http::Request {
+            method: "POST".to_string(),
+            path: path.to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+            ..Default::default()
+        },
+    )
+}
+
 fn answer(root: &Path, request: jadpo_runtime::http::Request) -> jadpo_runtime::http::Response {
     let loaded = jadpo_db::load(root);
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");

@@ -1395,8 +1395,10 @@ impl Plan {
             &numbering,
             &setting_number,
         );
-        routes.pages = pages::pages(db, project, &routes, page_people, pruning.is_some());
-        routes.refusals = pages::refusals(db, project, &routes.pages);
+        let (pages, forms) = pages::pages(db, project, &routes, page_people, pruning.is_some());
+        routes.refusals = pages::refusals(db, project, &pages, &forms);
+        (routes.pages, routes.forms) = (pages, forms);
+        routes.form_words = pages::form_words(db, project, &routes);
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);

@@ -12,12 +12,14 @@ use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
 use jadpo_check::translations::analyse;
 use jadpo_check::translations::failures::texts;
-use jadpo_check::types::Ty;
+use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
-use jadpo_std::http::RouteTable;
+use jadpo_std::Builtin;
+use jadpo_std::http::{Codec, CodecId, RouteTable};
 use jadpo_std::pages::{
-    PageButton, PageNeed, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageWords,
+    Asks, FormWords, PageButton, PageChoices, PageField, PageForm, PageLeft, PageNeed, PagePerson,
+    PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -89,8 +91,9 @@ pub(crate) fn pages(
     table: &RouteTable,
     mut people: BTreeMap<String, Vec<PagePerson>>,
     pruned: bool,
-) -> Vec<PagePlan> {
+) -> (Vec<PagePlan>, Vec<PageForm>) {
     let mut pages = Vec::new();
+    let mut forms = Vec::new();
     for (symbol, model) in journeys(db, project) {
         let page = (|| {
             let load = table
@@ -100,6 +103,8 @@ pub(crate) fn pages(
             let scope = jadpo_check::translations::scope_of(&symbol.ownership)?;
             let (api, record) = read_from(db, project, model)?;
             Some(Page {
+                db,
+                project,
                 model,
                 load: u32::try_from(load).ok()?,
                 api,
@@ -108,23 +113,33 @@ pub(crate) fn pages(
                 words: &analyse(db, project, Name::new(db, scope)).pages,
             })
         })()
-        .and_then(|page| page.plan(people.remove(&symbol.name)?));
+        .and_then(|page| Some((page.plan(people.remove(&symbol.name)?)?, page.form())));
         // A checked project's journey always reads, and its words are there.
         debug_assert!(page.is_some() || pruned, "no page for `{}`", symbol.name);
-        pages.extend(page);
+        if let Some((page, form)) = page {
+            pages.push(page);
+            forms.extend(form);
+        }
     }
-    pages
+    (pages, forms)
 }
 
 /// What each failure says on a page, for the APIs `pages` read from.
-pub(crate) fn refusals(db: &dyn Db, project: Project, pages: &[PagePlan]) -> Vec<PageRefusal> {
+pub(crate) fn refusals(
+    db: &dyn Db,
+    project: Project,
+    pages: &[PagePlan],
+    forms: &[PageForm],
+) -> Vec<PageRefusal> {
     if pages.is_empty() {
         return Vec::new();
     }
     let lookup = Lookup::new(db, project);
     texts(db, project)
         .into_iter()
-        .filter(|(api, _)| pages.iter().any(|page| page.api == *api))
+        .filter(|(api, _)| {
+            pages.iter().any(|page| page.api == *api) || forms.iter().any(|form| form.api == *api)
+        })
         .flat_map(|(api, texts)| texts.into_iter().map(move |text| (api.clone(), text)))
         .map(|(api, text)| {
             let fields: BTreeSet<&str> = text
@@ -186,7 +201,43 @@ fn read_from(db: &dyn Db, project: Project, model: &JourneyModel) -> Option<(Str
     Some((group.api.clone(), at))
 }
 
+fn address(segments: &[Segment]) -> Vec<PageSegment> {
+    segments
+        .iter()
+        .map(|segment| match segment {
+            Segment::Fixed(text) => PageSegment::Fixed(text.clone()),
+            Segment::Param { name, .. } => PageSegment::Param(name.clone()),
+        })
+        .collect()
+}
+
+/// What Jadpo says around a form, when any page of `table` asks for
+/// something.
+pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
+    let asks = !table.forms.is_empty()
+        || table
+            .pages
+            .iter()
+            .flat_map(|page| &page.stages)
+            .flat_map(|stage| &stage.buttons)
+            .any(|button| !button.fields.is_empty());
+    asks.then(|| FormWords {
+        app_name: jadpo_check::emails::settings(db, project)
+            .display_name
+            .clone()
+            .unwrap_or_default(),
+        entries: jadpo_check::translations::jadpo::analysis(db, project)
+            .entries
+            .iter()
+            .filter(|entry| entry.key.starts_with("jadpo.page_"))
+            .cloned()
+            .collect(),
+    })
+}
+
 struct Page<'a> {
+    db: &'a dyn Db,
+    project: Project,
     model: &'a JourneyModel,
     load: u32,
     api: String,
@@ -200,17 +251,201 @@ impl Page<'_> {
         self.words.iter().find(|entry| entry.key == key).cloned()
     }
 
+    /// The number of the route `label` names.
+    fn route(&self, label: &str) -> Option<u32> {
+        self.table
+            .routes
+            .iter()
+            .position(|route| route.label() == label)
+            .and_then(|at| u32::try_from(at).ok())
+    }
+
+    /// The answers `fields` ask for the input of route `label`, worded
+    /// under `above`; `None` when one can't be drawn yet.
+    fn fields(
+        &self,
+        label: &str,
+        above: &str,
+        fields: &[jadpo_check::journeys::FieldModel],
+    ) -> Option<Vec<PageField>> {
+        if fields.is_empty() {
+            return Some(Vec::new());
+        }
+        let groups = jadpo_check::routes::groups(self.db, self.project);
+        let (_, route) = groups.routes().find(|(_, route)| route.label() == label)?;
+        let name = route.input.as_deref()?;
+        let input = self
+            .table
+            .routes
+            .get(self.route(label)? as usize)?
+            .input
+            .as_ref()?;
+        let lookup = Lookup::new(self.db, self.project);
+        let declared = lookup.fields(name)?;
+        let Codec::Object { fields: codecs, .. } = self.table.codecs.get(input.codec.0 as usize)?
+        else {
+            return None;
+        };
+        fields
+            .iter()
+            .map(|field| {
+                let at = declared.iter().position(|held| held.name == field.name)?;
+                let codec = *codecs.get(at)?;
+                let key = format!("{above}.fields.{}", field.name);
+                let ty = jadpo_check::journeys::asked_type(&lookup, name, &field.name)?;
+                Some(PageField {
+                    name: field.name.clone(),
+                    codec,
+                    label: self.entry(&key)?,
+                    hint: self.entry(&format!("{key}.hint")),
+                    asks: match &field.choices {
+                        // A basket (chunk PG10) and a list aren't drawn yet.
+                        _ if field.many => return None,
+                        Some(choices) => {
+                            Asks::Record(Box::new(self.choices(&lookup, &key, &ty, choices)?))
+                        }
+                        None => self.asks(codec, &ty)?,
+                    },
+                })
+            })
+            .collect()
+    }
+
+    /// How an answer of this type is given; `None` for one that isn't drawn
+    /// yet.
+    fn asks(&self, codec: CodecId, ty: &Ty) -> Option<Asks> {
+        Some(match self.table.codecs.get(codec.0 as usize)? {
+            Codec::Nullable(inner) => return self.asks(*inner, ty),
+            Codec::Scalar {
+                builtin,
+                int_as_number,
+                ..
+            } => match builtin {
+                Builtin::Text | Builtin::SearchText => Asks::Text,
+                Builtin::Email => Asks::Email,
+                Builtin::Url => Asks::Url,
+                Builtin::CalendarDate => Asks::Date,
+                Builtin::Bool => Asks::Flag,
+                Builtin::Decimal => Asks::Decimal,
+                Builtin::Int => Asks::Whole {
+                    number: *int_as_number,
+                },
+                _ => return None,
+            },
+            Codec::Enum { variants, .. } => {
+                let Ty::Named(name) = ty else { return None };
+                Asks::Value {
+                    values: variants
+                        .iter()
+                        .map(|variant| variant.fields.is_none().then(|| variant.name.clone()))
+                        .collect::<Option<_>>()?,
+                    words: jadpo_check::translations::enum_words(self.db, self.project, name)?
+                        .clone(),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    fn choices(
+        &self,
+        lookup: &Lookup<'_>,
+        key: &str,
+        ty: &Ty,
+        choices: &jadpo_check::journeys::Choices,
+    ) -> Option<PageChoices> {
+        let route = self.route(&choices.from)?;
+        let output = self.table.routes.get(route as usize)?.output?;
+        let item = match self.table.codecs.get(output.0 as usize)? {
+            Codec::List { item, .. } | Codec::Page { item } => *item,
+            _ => return None,
+        };
+        let id = lookup
+            .fields(&choices.item)?
+            .iter()
+            .find(|field| field.declared == *ty)?;
+        Some(PageChoices {
+            route,
+            item,
+            id: id.name.clone(),
+            name: choices.name.clone(),
+            price: choices.price.clone(),
+            left: match &choices.left {
+                Some(field) => Some(PageLeft {
+                    field: field.clone(),
+                    some: self.entry(&format!("{key}.left.some"))?,
+                    none: self.entry(&format!("{key}.left.none"))?,
+                }),
+                None => None,
+            },
+            none: self.entry(&format!("{key}.none"))?,
+        })
+    }
+
+    /// The code clients are sent for the failure called `name`.
+    fn code(&self, name: &str) -> String {
+        jadpo_check::lookups::failure_info(
+            self.db,
+            self.project,
+            Name::new(self.db, name.to_string()),
+        )
+        .as_ref()
+        .map_or_else(|| jadpo_db::to_snake(name), |info| info.code.clone())
+    }
+
+    /// The journey's form; `None` when it has none, or it asks for
+    /// something that isn't drawn yet.
+    fn form(&self) -> Option<PageForm> {
+        let model = self.model;
+        let form = model.form.as_ref()?;
+        let key = format!("{}.form", jadpo_check::translations::page_key(&model.name));
+        let groups = jadpo_check::routes::groups(self.db, self.project);
+        let (group, _) = groups
+            .routes()
+            .find(|(_, route)| route.label() == form.on_submit)?;
+        Some(PageForm {
+            name: model.name.clone(),
+            path: jadpo_check::journeys::form_address(&model.segments)
+                .iter()
+                .filter_map(|segment| match segment {
+                    Segment::Fixed(text) => Some(text.clone()),
+                    Segment::Param { .. } => None,
+                })
+                .collect(),
+            opens: address(&model.segments),
+            from: form.opens.clone(),
+            submit: self.route(&form.on_submit)?,
+            api: group.api.clone(),
+            steps: form
+                .steps
+                .iter()
+                .map(|step| {
+                    let at = format!("{key}.steps.{}", step.name);
+                    Some(PageStep {
+                        name: step.name.clone(),
+                        words: self.words(&at)?,
+                        fields: self.fields(&form.on_submit, &at, &step.fields)?,
+                    })
+                })
+                .collect::<Option<_>>()?,
+            check: self.entry(&format!("{key}.check"))?,
+            send: self.entry(&format!("{key}.check.send"))?,
+            refused: form
+                .refused
+                .iter()
+                .map(|(failure, field)| (self.code(failure), field.clone()))
+                .collect(),
+        })
+    }
+
     /// The button `button` at the stage worded under `at`; `None` for one
-    /// that isn't drawn yet, since it asks for something first (PG6b).
+    /// that asks for something that isn't drawn yet.
     fn button(
         &self,
         at: &str,
         button: &ButtonModel,
         place: impl Fn(&Person) -> Option<u32>,
     ) -> Option<PageButton> {
-        if !button.fields.is_empty() {
-            return None;
-        }
         let key = format!("{at}.actions.{}", button.name);
         let pressers = self
             .model
@@ -218,14 +453,15 @@ impl Page<'_> {
             .pressers
             .iter()
             .find(|held| held.route == button.on_press)?;
-        let route = self
-            .table
-            .routes
-            .iter()
-            .position(|route| route.label() == button.on_press)?;
         Some(PageButton {
             name: button.name.clone(),
-            route: u32::try_from(route).ok()?,
+            route: self.route(&button.on_press)?,
+            fields: self.fields(&button.on_press, &key, &button.fields)?,
+            refused: button
+                .refused
+                .iter()
+                .filter_map(|(failure, field)| Some((self.code(failure), field.clone()?)))
+                .collect(),
             primary: button.look == Look::Primary,
             people: match pressers.everyone {
                 true => None,
@@ -304,14 +540,7 @@ impl Page<'_> {
             .collect::<Option<Vec<u32>>>()?;
         Some(PagePlan {
             name: model.name.clone(),
-            segments: model
-                .segments
-                .iter()
-                .map(|segment| match segment {
-                    Segment::Fixed(text) => PageSegment::Fixed(text.clone()),
-                    Segment::Param { name, .. } => PageSegment::Param(name.clone()),
-                })
-                .collect(),
+            segments: address(&model.segments),
             load: self.load,
             stage: model.field.clone(),
             stages,

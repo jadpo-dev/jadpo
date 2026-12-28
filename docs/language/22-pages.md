@@ -267,7 +267,8 @@ journey FollowRepair {
 
 A step with a choice in it writes `fields:` as a block, where a field with
 nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
-values are the choices. A list whose rows hold another record's id is a
+values are the choices, by the words the language files give them
+([Enums with wording](10-configuration-and-time.md#enums-with-wording)). A list whose rows hold another record's id is a
 basket: the person adds as many as they want.
 
 ### What the compiler checks in a form
@@ -282,6 +283,10 @@ basket: the person adds as many as they want.
   ([Failure kinds](04-failures.md#failure-kinds)).
 - **Sending it opens the page.** The route returns what the page's address
   needs: a field with the placeholder's name, or the only one of its type.
+- **Every value of an enum it asks for has words**, so nobody chooses between
+  names from the code.
+- **The form's address is free.** It is the page's `path:` up to its first
+  placeholder: `/repairs` for `/repairs/{repair_id}`.
 
 ## Buttons
 <!-- topic: journey-buttons -->
@@ -492,7 +497,7 @@ form: {
 | `none:` | What a choice says when there is nothing to choose, or a basket when it is empty. | yes, with `from:` |
 | `add:`, `count:`, `remove:` | A basket's buttons, and what the number of one is called. | yes, in a basket |
 | `total:` | What the price of them all is called. | yes, in a basket with `price:` |
-| `left: { some: none: short: }` | How many are left, that none are, and that too few are. | yes, with `left:` |
+| `left: { some: none: short: }` | How many are left, that none are, and in a basket, that too few are. | yes, with `left:` |
 | `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
 
 A choice's words may write what its route returns for it, as in
@@ -610,7 +615,57 @@ route makes of any caller, then opens the page again at its new stage.
 - **A button that has to wait** is drawn but can't be pressed, with the words
   of its `needs:`.
 
-A button with `fields:` isn't drawn yet.
+- **What a button asks for** is above it, and a mistake is shown beside the
+  answer it is about, with everything typed still there.
+
+### Filling in a form
+<!-- topic: filling-in-forms -->
+
+A form has an address of its own, the page's `path:` up to its first
+placeholder. `/repairs/{repair_id}` has its form at `/repairs`. It shows one
+step at a time, then every answer to look over, and works with no JavaScript.
+
+| When someone | What happens |
+|---|---|
+| goes on to the next step | Each answer is checked by the rules of its type. A mistake is shown beside its answer. |
+| goes back | Nothing has to be put right first, and nothing typed is lost. |
+| has answered every step | They see all their answers, each with a button to change it, and the button that sends them. |
+| changes one of those | They come straight back to their answers. |
+| sends it | Jadpo calls the route of `on_submit:` as that person, and opens the page of the record it made. |
+
+If the route refuses with a failure under `if_refused:`, the form goes back to
+that answer and shows the failure's words beside it. Any other refusal is shown
+above the answers, which are all kept, so it can be sent again. Sending twice
+does it once.
+
+What each answer's type is asked with:
+
+| Type | What someone sees |
+|---|---|
+| `Text` | A line, or a box of several lines when its `max_length:` is over 200 |
+| `Int`, `Decimal` | A line, with a phone's number keys |
+| `Email`, `Url` | A line, with a phone's keys for one |
+| `CalendarDate` | The browser's date picker |
+| `Bool` | Yes or no |
+| an enum | Its values to choose from |
+| another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
+
+Seven choices or fewer are all shown, and more are a list that opens. When
+`from:` returns a page of results, only its first page can be chosen from.
+
+- **Nothing is kept on the server until it is sent.** Answers go to the browser
+  and back with each step, so closing the page forgets them, and none is in the
+  page's address.
+- **A route that needs someone signed in** answers 401 as soon as its form is
+  opened, not when it is sent.
+- **Another site can't send it,** as it can't press a button.
+- **Jadpo's own words**, such as "Continue" and "Enter an answer.", are shipped
+  in `en_gb` and `en_us`. You word them for any other locale, or reword them,
+  under `jadpo: { }`
+  ([Jadpo's and packages' text](10-configuration-and-time.md#jadpos-and-packages-text)).
+
+A form that asks for anything else, a list or a basket among them, isn't drawn
+yet, nor is a button that does: the page is drawn without it.
 
 ## What is built
 <!-- topic: pages-built -->
@@ -621,11 +676,12 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | `journey`, its address, its route and its stages | Built, and drawn. |
 | A journey's words, in each language | Built, and drawn. |
-| A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
-| A journey's buttons | Built, and drawn, except those with `fields:`. |
+| A journey's form | Built, and drawn, except one with a list or a basket. |
+| A journey's buttons | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. A page doesn't ask anyone to sign in yet: it answers 401. |
-| Drawing a page's words and buttons | Built, in `jadpo dev`, native deployables and Workers. |
-| Drawing forms | Not built yet: nor is a button with `fields:`. |
+| Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
+| Asking someone to sign in, then bringing them back | Not built yet: a page or a form answers 401. |
+| Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
 | How pages look | Not built yet: pages have no styling. |
 
 ### Errors

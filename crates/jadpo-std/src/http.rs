@@ -2769,6 +2769,12 @@ pub struct RouteTable {
     /// failure's code.
     #[serde(default)]
     pub refusals: Vec<crate::pages::PageRefusal>,
+    /// Each journey's form, which a `GET` finds and a `POST` fills in.
+    #[serde(default)]
+    pub forms: Vec<crate::pages::PageForm>,
+    /// What Jadpo says around them; `None` when nothing is asked.
+    #[serde(default)]
+    pub form_words: Option<crate::pages::FormWords>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

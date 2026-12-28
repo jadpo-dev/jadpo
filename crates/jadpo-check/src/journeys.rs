@@ -157,57 +157,190 @@ pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
         .collect()
 }
 
+impl JourneyModel {
+    /// Every answer it asks for: the route's input that takes it, and the
+    /// field.
+    fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
+        let input = |label: &str| {
+            crate::routes::groups(db, project)
+                .routes()
+                .find(|(_, route)| route.label() == label)
+                .and_then(|(_, route)| route.input.as_deref())
+        };
+        let form = self.form.iter().flat_map(|form| {
+            let input = input(&form.on_submit);
+            form.steps
+                .iter()
+                .flat_map(|step| &step.fields)
+                .filter_map(move |field| Some((input?, field)))
+        });
+        let buttons = self.stages.iter().flat_map(|stage| &stage.buttons);
+        form.chain(buttons.flat_map(|button| {
+            let input = input(&button.on_press);
+            button
+                .fields
+                .iter()
+                .filter_map(move |field| Some((input?, field)))
+        }))
+        .collect()
+    }
+}
+
+/// Where a journey's form is asked: its page's address up to the first
+/// placeholder, which names a record there isn't one of yet.
+pub fn form_address(segments: &[Segment]) -> &[Segment] {
+    let fixed = segments
+        .iter()
+        .take_while(|segment| matches!(segment, Segment::Fixed(_)))
+        .count();
+    segments.get(..fixed).unwrap_or_default()
+}
+
+/// Whether any page asks for something.
+pub fn any_asks(db: &dyn Db, project: Project) -> bool {
+    project.files(db).iter().any(|file| {
+        journeys_in(db, project, *file).iter().any(|read| {
+            read.model.as_ref().is_some_and(|model| {
+                model.form.is_some()
+                    || model
+                        .stages
+                        .iter()
+                        .flat_map(|stage| &stage.buttons)
+                        .any(|button| !button.fields.is_empty())
+            })
+        })
+    })
+}
+
 /// The addresses checked together: a page never shares one with a route or
-/// with another page.
+/// with another page, nor does its form; and the choices of each enum a
+/// page asks for have words.
 #[salsa::tracked(returns(ref))]
 pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut taken: Vec<(&str, &[Segment], &Span)> = Vec::new();
+    // Each address, what is there, and where it is written.
+    let mut taken: Vec<(String, &[Segment], &Span)> = Vec::new();
     for file in project.files(db) {
         for read in journeys_in(db, project, *file) {
             let Some((segments, span)) = &read.address else {
                 continue;
             };
-            if let Some((other, _, first)) = taken
-                .iter()
-                .find(|(_, held, _)| crate::routes::overlaps(held, segments))
+            let mut here = vec![(format!("`{}`", read.name), segments.as_slice())];
+            if read
+                .model
+                .as_ref()
+                .is_some_and(|model| model.form.is_some())
             {
-                out.push(
-                    Diagnostic::new(
-                        &rule::JOURNEY_PATH_TAKEN,
-                        format!("`{}` and `{other}` have the same address", read.name),
-                    )
-                    .at(span.clone(), "the same address")
-                    .also((*first).clone(), format!("`{other}` is here"))
-                    .reason("One address opens one page, so nobody is shown a page they didn't ask for.")
-                    .next(format!("Give `{}` another `path:`", read.name)),
-                );
-                continue;
+                here.push((format!("`{}`'s form", read.name), form_address(segments)));
             }
-            taken.push((&read.name, segments, span));
-            let routes = crate::routes::groups(db, project);
-            if let Some((_, route)) = routes
-                .routes()
-                .find(|(_, route)| crate::routes::overlaps(&route.segments, segments))
-            {
-                out.push(
-                    Diagnostic::new(
-                        &rule::JOURNEY_PATH_TAKEN,
-                        format!(
-                            "`{}` is at `{}`, which `{}` answers",
-                            read.name,
-                            path_text(segments),
-                            route.label()
-                        ),
-                    )
-                    .at(span.clone(), "a route's address")
-                    .reason("One program may serve an app's pages and its routes, and one address can't be both.")
-                    .next("Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with"),
-                );
+            for (what, segments) in here {
+                clash(db, project, &mut taken, (what, segments, span), &mut out);
+            }
+            if let Some(model) = &read.model {
+                out.extend(unworded(db, project, read, model));
             }
         }
     }
     out
+}
+
+fn clash<'r>(
+    db: &dyn Db,
+    project: Project,
+    taken: &mut Vec<(String, &'r [Segment], &'r Span)>,
+    (what, segments, span): (String, &'r [Segment], &'r Span),
+    out: &mut Vec<Diagnostic>,
+) {
+    if let Some((other, _, first)) = taken
+        .iter()
+        .find(|(_, held, _)| crate::routes::overlaps(held, segments))
+    {
+        out.push(
+            Diagnostic::new(
+                &rule::JOURNEY_PATH_TAKEN,
+                format!("{what} and {other} have the same address"),
+            )
+            .at(span.clone(), "the same address")
+            .also((*first).clone(), format!("{other} is here"))
+            .reason("One address opens one page, so nobody is shown a page they didn't ask for.")
+            .next(format!(
+                "Give {} another `path:`",
+                what.trim_end_matches("'s form")
+            )),
+        );
+        return;
+    }
+    let routes = crate::routes::groups(db, project);
+    if let Some((_, route)) = routes
+        .routes()
+        .find(|(_, route)| crate::routes::overlaps(&route.segments, segments))
+    {
+        out.push(
+            Diagnostic::new(
+                &rule::JOURNEY_PATH_TAKEN,
+                format!(
+                    "{what} is at `{}`, which `{}` answers",
+                    path_text(segments),
+                    route.label()
+                ),
+            )
+            .at(span.clone(), "a route's address")
+            .reason("One program may serve an app's pages and its routes, and one address can't be both.")
+            .next("Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with"),
+        );
+    }
+    taken.push((what, segments, span));
+}
+
+/// The enums a page asks for whose values have no words, so nobody could
+/// tell what they are choosing.
+fn unworded(
+    db: &dyn Db,
+    project: Project,
+    read: &JourneyRead,
+    model: &JourneyModel,
+) -> Vec<Diagnostic> {
+    let lookup = Lookup::new(db, project);
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for (input, field) in model.asked(db, project) {
+        let Some(name) = asked_type(&lookup, input, &field.name) else {
+            continue;
+        };
+        let Ty::Named(name) = name else { continue };
+        let plain = matches!(lookup.def(&name), Some(crate::types::Def::Enum { variants })
+            if variants.iter().all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty)));
+        if !plain || crate::translations::enum_words(db, project, &name).is_some() {
+            continue;
+        }
+        out.push(
+            Diagnostic::new(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("The values of `{name}` have no words to choose between"),
+            )
+            .at(
+                read.stages_span.clone(),
+                format!("`{}` asks for `{}`", read.name, field.name),
+            )
+            .reason("Someone choosing sees what the language files call each value, never its name in the code.")
+            .next(format!(
+                "Word each value under `{}: {{ }}` in the language files of its domain",
+                jadpo_db::to_snake(name.rsplit('.').next().unwrap_or(&name))
+            )),
+        );
+    }
+    out
+}
+
+/// The type of the answer `field` of `input`, without its `?`.
+pub fn asked_type(lookup: &Lookup<'_>, input: &str, field: &str) -> Option<Ty> {
+    let field = lookup
+        .fields(input)?
+        .iter()
+        .find(|held| held.name == field)?;
+    Some(match &field.declared {
+        Ty::Nullable(inner) => (**inner).clone(),
+        other => other.clone(),
+    })
 }
 
 /// Whether `condition` holds for a record whose `field` is `stage`, as far
