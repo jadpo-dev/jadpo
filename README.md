@@ -56,7 +56,7 @@ without checking who may see it: each is a compile error like this one.
 
 ## Status
 
-Experimental. All 21 areas of the language are specified. The compiler
+Experimental. All 22 areas of the language are specified. The compiler
 runs programs in an interpreter and builds native and WebAssembly
 deployables, but not everything specified is built yet. Production
 readiness and performance against established stacks are not established.

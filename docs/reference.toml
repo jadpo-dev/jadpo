@@ -527,6 +527,16 @@ built = [
   "policy-built",
 ]
 
+[[group.page]]
+title = "Pages"
+topics = [
+  "pages",
+  "journeys",
+]
+built = [
+  "pages-built",
+]
+
 [[group]]
 id = "jobs-and-events"
 title = "Background work"

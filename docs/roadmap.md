@@ -411,13 +411,95 @@ Each capability comes with its fake and its conformance suite.
   which needs a binding cookie a cross-site `POST` carries.
   Rows: area 8, "`Driver.apple`".
 
+## Pages
+
+An app may describe its web pages, and Jadpo draws them
+([area 22](language/22-pages.md)). Pages call the app's own routes, hold no
+words, and are optional: each chunk leaves an app without them exactly as it
+was. The prototype these follow has been tried on two shops, an expense claim
+and copies of four well-known kinds of page, and each chunk carries the cases
+it needs as failing tests first. A name marked "to confirm" hasn't been agreed
+by a maintainer.
+
+The chunks are taken in order, each its own pull request. None merges into
+`main` before the release now being prepared is out: until then each branches
+from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
+starts.
+
+- [ ] **PG1 A journey's address, route and stages** `opus · xhigh`: area 22,
+  "Journeys". `journey` parses, has a place (`journeys/`, one to a file), a
+  name and a formatted form; `GET /<path>` is a value that names a route.
+  `jadpo check` finds the route, matches the address, and holds the stages to
+  the entity's lifecycle. Nothing is drawn, and a member of a later chunk is
+  `toolchain.not_built_yet`. Done when each rule under "What the compiler
+  checks" has an error page and a test, and every existing project checks as
+  before.
+  Rows: area 22, "`journey`, its address, its route and its stages".
+- [ ] **PG2 A journey's words** `opus · high`: areas 10 and 22. Each stage's
+  title and text sit in the domain's language files, nested under the
+  journey's name, checked in every supported locale as a message is, with the
+  loaded route's fields as placeholders. Exchange with a translation service
+  carries them. Done when a stage with no words, words for no stage and an
+  unknown placeholder are each refused.
+  Rows: area 22, "A journey's words, in each language".
+- [ ] **PG3 A journey's form** `opus · xhigh`: area 22. `form:` with
+  `on_submit:`, `steps:`, `fields:` and `if_refused:`. Every answer the route
+  needs is asked for once, nothing else is, and each refusal the person can
+  put right says which answer to go back to. Choices come from an enum or
+  another route. Done when the store's order form is checked whole.
+  Rows: area 22, "A journey's form".
+- [ ] **PG4 A journey's buttons** `opus · xhigh`: area 22. `actions:` with
+  `on_press:`, `button:` and `needs:`. The graph gains which transition an
+  action makes, so a button is refused at a stage it can't run from, a move
+  no page offers is found, and a refusal the page could have prevented is
+  said. Done when the mistake reviewers missed in the prototype ("Ready to
+  collect" with items unpacked) is an error.
+  Rows: area 22, "A journey's buttons".
+- [ ] **PG5 Pages that know who is looking** `opus · xhigh`: area 22, with
+  areas 8 and 9. Whether a page needs sign-in comes from its routes; `only:`
+  narrows it; a stage may read differently to the person it is waiting for,
+  and a button shows only to someone its route lets in. The route still decides. Done when
+  the expense claim is right for each of its three kinds of people, and a page
+  that would show a button to nobody is refused.
+  Rows: area 22, "Who may open a page, and who sees what".
+- [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** at the end,
+  to look at one real journey: area 22 and area 14, "Declared deployables".
+  The page and its form as finished HTML from the app's own program, in
+  `jadpo dev` and `jadpo build`, working without JavaScript, with sign-in,
+  escaped text, a content security policy and pages no shared cache keeps.
+  Jadpo's look sits apart from the HTML, in a CSS layer; an app changes its
+  settings, adds CSS or replaces a component. If it outgrows a session,
+  signing in is split off first. Done when the store's journey passes the
+  prototype's checks in the interpreter, natively and on Workers.
+  Rows: area 22, "Drawing pages".
+- [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
+  more to load, or one record that has no stages. Names to confirm.
+- [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
+  is given, the routes it may call and its settings. Its script can reach the
+  app only through those. Names to confirm.
+- [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
+  `load_one:`. Changes reach open pages through channels (area 12), and a
+  press made offline is kept or refused as the page says.
+- [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
+  signed in, choices that depend on each other, and stock or a price that
+  changes before paying. Names to confirm.
+- [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
+  one named site, and coming back paid, refused, given up or before the
+  payment is known. Pressing twice pays once. Stock held by an order nobody
+  pays for goes back. Names to confirm.
+- [ ] **PG12 Reports of what went wrong** `opus · high`: a page that goes wrong
+  saves a report that replays it, with personal data left out.
+
 ## Without a chunk yet
+
+- **Phone apps from the same pages**, with `supported_platforms:` and
+  `platform_overrides:`, and a website built apart from its backend.
 
 - **Client consumption declarations.** A frontend says which routes and fields
   it uses, so a change to the API knows which clients it breaks. The contract
   and the generated TypeScript client are built ([A TypeScript
-  client](language/07-http.md#a-typescript-client)); presentation stays in
-  ordinary frontend code.
+  client](language/07-http.md#a-typescript-client)), for an app whose pages
+  Jadpo doesn't draw.
 - **`jadpo docs` serving the bundle offline**
   ([documentation](documentation.md), "Not decided yet").
 - **Row-level security**, opt-in, once its design is written ([area 6's
