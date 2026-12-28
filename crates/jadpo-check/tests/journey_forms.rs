@@ -154,9 +154,32 @@ routes ApiRepairs {
 ",
     ),
     (
-        "domains/repairs/translations/en_gb.jadpo",
+        ENGLISH,
         r#"translations {
     follow_repair: {
+        form: {
+            steps: {
+                bicycle: "What needs mending?" {
+                    say: "Tell us about the bicycle."
+                    fields: {
+                        bicycle: "Which bicycle is it?"
+                        note: "Anything else? (optional)" {
+                            hint: "Such as where it rattles."
+                        }
+                    }
+                }
+                who: "Who should mend it?" {
+                    fields: {
+                        mechanic_id: "Mechanic" {
+                            none: "Nobody is free this week."
+                        }
+                    }
+                }
+            }
+            check: "Check your booking" {
+                send: "Book it"
+            }
+        }
         stages: {
             booked: "We're mending it"
             mended: "Ready to ride"
@@ -170,6 +193,8 @@ routes ApiRepairs {
     ),
     (JOURNEY, PAGE),
 ];
+
+const ENGLISH: &str = "domains/repairs/translations/en_gb.jadpo";
 
 const JOURNEY: &str = "domains/repairs/journeys/follow_repair.jadpo";
 
@@ -221,6 +246,12 @@ journey FollowRepair {
 
 /// The problems with each `from` in the page written `to`.
 fn with(changes: &[(&str, &str)]) -> Vec<String> {
+    let (page, words): (Vec<_>, Vec<_>) = changes.iter().partition(|(from, _)| PAGE.contains(from));
+    worded(&page, &words)
+}
+
+/// The same, with each of `words` changed in the English file too.
+fn worded(changes: &[(&str, &str)], words: &[(&str, &str)]) -> Vec<String> {
     let mut page = PAGE.to_string();
     for (from, to) in changes {
         assert_eq!(page.matches(from).count(), 1, "{from}");
@@ -229,6 +260,16 @@ fn with(changes: &[(&str, &str)]) -> Vec<String> {
     let mut files = FILES.to_vec();
     files.retain(|(path, _)| *path != JOURNEY);
     files.push((JOURNEY, &page));
+    let english = files
+        .iter()
+        .position(|(path, _)| *path == ENGLISH)
+        .expect("the English file");
+    let mut text = files[english].1.to_string();
+    for (from, to) in words {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text = text.replace(from, to);
+    }
+    files[english].1 = &text;
     support::problems(Layout::Project, &files)
         .into_iter()
         .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
@@ -255,8 +296,9 @@ fn every_answer_the_route_needs_is_asked_for() {
 
 #[test]
 fn an_optional_answer_may_be_left_out() {
+    let note = "\n                        note: \"Anything else? (optional)\" {\n                            hint: \"Such as where it rattles.\"\n                        }";
     assert_eq!(
-        with(&[("[bicycle, note]", "[bicycle]")]),
+        with(&[("[bicycle, note]", "[bicycle]"), (note, "")]),
         Vec::<String>::new()
     );
 }
@@ -389,5 +431,44 @@ fn a_form_says_where_it_is_sent_and_what_it_asks() {
         &[("        on_submit: POST /api/repairs\n", "")],
         "journey.form_invalid",
         "The form has no `on_submit:`",
+    );
+}
+
+#[test]
+fn every_part_of_a_form_is_worded() {
+    for (from, key) in [
+        (
+            "\n                        bicycle: \"Which bicycle is it?\"",
+            "steps.bicycle.fields.bicycle",
+        ),
+        (
+            "\n                            none: \"Nobody is free this week.\"",
+            "steps.who.fields.mechanic_id.none",
+        ),
+        ("\n                send: \"Book it\"", "check.send"),
+    ] {
+        assert_eq!(
+            with(&[(from, "")]),
+            [format!(
+                "{ENGLISH} translation.wording_missing: `follow_repair.form.{key}` has no wording in `{ENGLISH}`"
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_hint_may_be_left_out_and_words_for_nothing_may_not_stay() {
+    assert_eq!(
+        with(&[(
+            " {\n                            hint: \"Such as where it rattles.\"\n                        }",
+            ""
+        )]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        with(&[("hint: ", "hnit: ")]),
+        [format!(
+            "{ENGLISH} translation.member_unknown: `follow_repair.form.steps.bicycle.fields.note.hnit` words nothing"
+        )]
     );
 }

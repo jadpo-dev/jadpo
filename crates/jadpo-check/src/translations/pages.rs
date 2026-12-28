@@ -26,7 +26,7 @@ use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, 
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::journeys_in;
+use crate::journeys::{FormModel, journeys_in};
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
 
@@ -96,27 +96,8 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             continue;
         };
         let lookup = Lookup::within(db, project, &symbol.ownership);
-        let placeholders: Vec<(String, ParamKind)> = lookup
-            .fields(&model.output)
-            .iter()
-            .flat_map(|fields| fields.iter())
-            .filter_map(|field| match classify(&lookup, &field.declared) {
-                Class::Kind(
-                    kind @ (ParamKind::Text
-                    | ParamKind::Number
-                    | ParamKind::Money
-                    | ParamKind::Percent),
-                ) => Some((field.name.clone(), kind)),
-                _ => None,
-            })
-            .collect();
-        for (stage, _) in &model.stages {
-            let title = format!("{key}.{STAGES}.{stage}");
-            let text = format!("{title}.{SAY}");
-            for (key, kind, what) in [
-                (title, Kind::StageTitle, "title"),
-                (text, Kind::StageText, "text under the title"),
-            ] {
+        let mut say =
+            |key: String, kind: Kind, placeholders: &[(String, ParamKind)], what: String| {
                 out.list.push(Subject {
                     key,
                     type_name: model.output.clone(),
@@ -124,20 +105,145 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                     symbol: symbol.clone(),
                     name_span: read.stages_span.clone(),
                     params: Vec::new(),
-                    placeholders: placeholders.clone(),
+                    placeholders: placeholders.to_vec(),
                     mode: Mode::Plain,
                     formats: Vec::new(),
                     broken: false,
                     builtin: None,
-                    description: Some(format!(
-                        "The {what} of the page `{}` when its record is at `{stage}`.",
-                        symbol.name
-                    )),
+                    description: Some(what),
                 });
-            }
+            };
+        if let Some(form) = &model.form {
+            form_words(&lookup, &key, &symbol.name, form, &mut say);
+        }
+        let shown = written(&lookup, &model.output);
+        for (stage, _) in &model.stages {
+            let title = format!("{key}.{STAGES}.{stage}");
+            let when = format!(
+                "of the page `{}` when its record is at `{stage}`",
+                symbol.name
+            );
+            say(
+                title.clone(),
+                Kind::PageWords,
+                &shown,
+                format!("The title {when}."),
+            );
+            say(
+                format!("{title}.{SAY}"),
+                Kind::PageText,
+                &shown,
+                format!("The text under the title {when}."),
+            );
         }
     }
     out
+}
+
+/// The fields of an output that a wording can write.
+fn written(lookup: &Lookup<'_>, output: &str) -> Vec<(String, ParamKind)> {
+    lookup
+        .fields(output)
+        .iter()
+        .flat_map(|fields| fields.iter())
+        .filter_map(|field| match classify(lookup, &field.declared) {
+            Class::Kind(
+                kind
+                @ (ParamKind::Text | ParamKind::Number | ParamKind::Money | ParamKind::Percent),
+            ) => Some((field.name.clone(), kind)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a form says: each step's question, what each answer is called, and
+/// the button that sends it. Nothing is known yet, so only a choice's words
+/// can write anything: what its route returns for it.
+fn form_words(
+    lookup: &Lookup<'_>,
+    journey: &str,
+    page: &str,
+    form: &FormModel,
+    say: &mut impl FnMut(String, Kind, &[(String, ParamKind)], String),
+) {
+    let form_key = format!("{journey}.form");
+    for step in &form.steps {
+        let title = format!("{form_key}.steps.{}", step.name);
+        say(
+            title.clone(),
+            Kind::PageWords,
+            &[],
+            format!("What the step `{}` of the page `{page}` asks.", step.name),
+        );
+        say(
+            format!("{title}.{SAY}"),
+            Kind::PageText,
+            &[],
+            format!(
+                "The text under what the step `{}` of the page `{page}` asks.",
+                step.name
+            ),
+        );
+        for field in &step.fields {
+            let label = format!("{title}.fields.{}", field.name);
+            let of = format!("`{}` on the page `{page}`", field.name);
+            say(
+                label.clone(),
+                Kind::PageWords,
+                &[],
+                format!("What the answer {of} is called."),
+            );
+            say(
+                format!("{label}.hint"),
+                Kind::PageText,
+                &[],
+                format!("Help with the answer {of}."),
+            );
+            let Some(choices) = &field.choices else {
+                continue;
+            };
+            let item = written(lookup, &choices.item);
+            let mut more = |name: &str, item: &[(String, ParamKind)], what: &str| {
+                say(
+                    format!("{label}.{name}"),
+                    Kind::PageWords,
+                    item,
+                    format!("{what}, for the answer {of}."),
+                );
+            };
+            if field.many {
+                more("none", &[], "What is said before anything is added");
+                more("add", &item, "The button that adds one");
+                more("count", &item, "What the number of one is called");
+                more("remove", &item, "The button that takes one away");
+                if choices.price.is_some() {
+                    more("total", &[], "What the price of them all is called");
+                }
+            } else {
+                more("none", &[], "What is said when there is nothing to choose");
+            }
+            if choices.left.is_some() {
+                more("left.some", &item, "How many are left");
+                more("left.none", &item, "What is said when none are left");
+                more("left.short", &item, "What is said when too few are left");
+            }
+        }
+    }
+    let check = format!("{form_key}.check");
+    say(
+        check.clone(),
+        Kind::PageWords,
+        &[],
+        format!(
+            "The title where the answers to the page `{page}` are checked before they are sent."
+        ),
+    );
+    say(
+        format!("{check}.send"),
+        Kind::PageWords,
+        &[],
+        format!("The button that sends the answers to the page `{page}`."),
+    );
 }
 
 /// The last name of a dotted key.

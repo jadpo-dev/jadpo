@@ -34,12 +34,13 @@ pub enum Kind {
     /// An entity an erasure keeps by law: worded in its domain's language
     /// files for the email that lists what was kept (area 15, "Erasures").
     Kept,
-    /// What a journey's page is headed at one stage: always worded (area
-    /// 22, "Words").
-    StageTitle,
-    /// The text under a stage's title: worded in every locale once any
-    /// language file words it.
-    StageText,
+    /// Something a journey's page always says, such as what it is headed at
+    /// a stage or what a form calls an answer: always worded (area 22,
+    /// "Words").
+    PageWords,
+    /// Something it may say besides, such as the text under a title: worded
+    /// in every locale once any language file words it.
+    PageText,
 }
 
 impl Kind {
@@ -51,8 +52,8 @@ impl Kind {
             Kind::Email => "email",
             Kind::Failure => "failure",
             Kind::Kept => "kept record",
-            Kind::StageTitle => "stage's title",
-            Kind::StageText => "stage's text",
+            Kind::PageWords => "page's words",
+            Kind::PageText => "page's text",
         }
     }
 }
@@ -369,7 +370,7 @@ pub fn subjects<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Sub
             Kind::Enum => enum_subject(&lookup, &canonical, key, symbol, name_span),
             // Only ever made below, from an entity an erasure keeps, and in
             // [`super::pages`], from a journey.
-            Kind::Kept | Kind::StageTitle | Kind::StageText => None,
+            Kind::Kept | Kind::PageWords | Kind::PageText => None,
             Kind::Message | Kind::Email | Kind::Failure => {
                 let fields = match lookup.def(&canonical) {
                     Some(Def::Fields { fields, .. }) => fields.clone(),

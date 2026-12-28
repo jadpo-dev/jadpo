@@ -79,7 +79,7 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
     out.problems.extend(ctx.problems);
     for subject in &subjects.list {
         // Nothing draws a page yet, so nothing writes a journey's words.
-        if matches!(subject.kind, Kind::StageTitle | Kind::StageText) {
+        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
             continue;
         }
         let wordings = ctx.found.remove(&subject.key).unwrap_or_default();
@@ -295,7 +295,7 @@ impl Ctx<'_> {
         )
         .at(member.key_span.clone(), "the page never shows it")
         .reason(if listed.is_empty() {
-            "A journey's words nest as the journey does: `stages:`, then each stage's title, with its text as `say:` under it. Nothing in the journey is here.".to_string()
+            "A journey's words nest as the journey does: `form:` with its `steps:`, and `stages:` with each stage's title. Nothing in the journey is here.".to_string()
         } else {
             format!(
                 "A journey's words nest as the journey does. `{}` has {}.",
@@ -913,11 +913,11 @@ pub(super) fn required<'a>(
         .filter(|subject| !subject.broken)
         .filter(|subject| match subject.kind {
             Kind::Message => true,
-            Kind::Enum | Kind::StageText => {
+            Kind::Enum | Kind::PageText => {
                 files.iter().any(|file| file.member(&subject.key).is_some())
             }
             // A page is shown at any of its stages (area 22, "Words").
-            Kind::StageTitle => true,
+            Kind::PageWords => true,
             Kind::Failure => reachable.contains(&subject.type_name),
             // An email is sent with its subject (area 16; chunk 7.3).
             Kind::Email => true,
@@ -943,10 +943,13 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
         Kind::Email => format!(
             "An email's subject line is its member in its domain's language files, worded in every supported locale that isn't in progress, so an email sent in `Locale.{tag}` has one."
         ),
-        Kind::StageTitle => format!(
+        Kind::PageWords if subject.key.contains(".form.") => format!(
+            "A page holds no words, so what its form asks is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` fills it in too."
+        ),
+        Kind::PageWords => format!(
             "A page holds no words, so what it says at each stage is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` can open it at any stage."
         ),
-        Kind::StageText => format!(
+        Kind::PageText => format!(
             "Another language file has text here, so without it someone reading in `Locale.{tag}` would be told less."
         ),
         _ => format!(

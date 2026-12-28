@@ -61,6 +61,8 @@ pub struct Choices {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FieldModel {
     pub name: String,
+    /// Whether it takes as many as the person adds, such as a basket.
+    pub many: bool,
     pub choices: Option<Choices>,
 }
 
@@ -389,7 +391,12 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
-            out.push(FieldModel { name, choices });
+            let many = matches!(&field.declared, Ty::List(_) | Ty::Set(_));
+            out.push(FieldModel {
+                name,
+                many,
+                choices,
+            });
         }
         out
     }

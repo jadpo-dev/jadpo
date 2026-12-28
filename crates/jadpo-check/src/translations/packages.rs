@@ -222,7 +222,7 @@ fn required<'a>(
                     })
             }
             Kind::Failure => reachable.contains(&subject.type_name),
-            Kind::Email | Kind::Kept | Kind::StageTitle | Kind::StageText => false,
+            Kind::Email | Kind::Kept | Kind::PageWords | Kind::PageText => false,
         })
         .collect()
 }
