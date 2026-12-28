@@ -580,6 +580,10 @@ const BOUNDARIES: &[(&str, Option<&str>)] = &[
 /// anywhere else, a new crate's above all, fails here.
 const MAY_ENCODE: &[(&str, &str)] = &[
     (
+        "crates/jadpo-check/src/journeys.rs",
+        "reads how long a journey's stage usually waits, `store: 4h`, as a duration in milliseconds, by the contract's own reader",
+    ),
+    (
         "crates/jadpo-check/src/data/entity_rules.rs",
         "decides which built-in types a rule across an entity's fields compares in SQL as Jadpo does, and writes an enum variant as the name its column stores, never a value of the type itself (chunk Q14)",
     ),
