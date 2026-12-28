@@ -329,6 +329,8 @@ mod shared {
     const RUN: &str = "radio::shared::a_machine_with_a_network_of_its_own";
     const ROLE: &str = "JADPO_TEST_ROLE";
     const LAMP: u64 = 0x61;
+    /// How long a machine may take to end.
+    const ENDS: Duration = Duration::from_secs(10);
 
     #[test]
     #[ignore = "run by the test below, in a network of its own"]
@@ -423,7 +425,14 @@ mod shared {
     }
 
     impl Drop for Machine {
+        /// One that nobody speaks to any more ends by itself, and what it
+        /// started with it, which would run on if it were only killed.
         fn drop(&mut self) {
+            drop(self.running.stdin.take());
+            let start = Instant::now();
+            while matches!(self.running.try_wait(), Ok(None)) && start.elapsed() < ENDS {
+                std::thread::sleep(Duration::from_millis(20));
+            }
             let _ = self.running.kill();
             let _ = self.running.wait();
         }
@@ -467,6 +476,7 @@ mod shared {
         ip("link add home type bridge mcast_snooping 0");
         ip("link set home up");
         let mut server = Machine::wired("server", 1);
+        let lamp = PathBuf::from(format!("/proc/{}", server.says("runs a lamp ")));
         let code = server.says("shared by ");
         let mut phone = Machine::wired("phone", 2);
         writeln!(phone.running.stdin.as_ref().unwrap(), "{code}").unwrap();
@@ -476,6 +486,9 @@ mod shared {
         server.says("heard that it is on");
         let passed = server.says("passed ");
         assert!(!passed.split(' ').any(|count| count == "0"), "{passed}");
+        assert!(lamp.exists());
+        drop(server);
+        assert!(!lamp.exists(), "the lamp runs on");
         say("done");
     }
 
@@ -518,6 +531,7 @@ mod shared {
         };
         let _radio = Radio::start(config, |_| {}).unwrap();
         let lamp = Device::new(Some(others.path()), false);
+        say(&format!("runs a lamp {}", lamp.running.id()));
         let at = lamp.ready["bluetooth"].as_str().unwrap().parse().unwrap();
         let ours = controller(Bluetooth::Rig(vec![at]), Some(&made), Some(&mesh));
         assert_eq!(pairs(&ours, &lamp, LAMP), Network::Thread);
