@@ -1723,7 +1723,11 @@ of the user's cache folder (`$XDG_CACHE_HOME`, else `~/.cache`, where
 the package cache is; the project's `build/rust/cache/` with neither),
 `<copy>` a digest of where the running `jadpo` is, so two copies of
 Jadpo of one version never share one, and one copy keeps its target
-however often it is rebuilt. Its `locales/<digest>/` holds the
+however often it is rebuilt. A copy that is upgraded, moved or removed
+leaves its target, about 2 GB, so each build that succeeds removes those,
+and their source in `jadpo/runtime/`, that no build has used for 14 days;
+`<version>-<copy>.lock` beside each says when it last was, and is held
+while a build uses it. Its `locales/<digest>/` holds the
 CLDR data a locale set carries, named by a digest of the exported
 files, written under another name and renamed into place, so no build
 reads it half written and identical sets share it. Each build verifies the
