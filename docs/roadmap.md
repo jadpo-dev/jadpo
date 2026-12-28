@@ -132,13 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.4b Reads: what each row costs:** `opus · high` reading a large row
-  natively uses more CPU a request than Bun or Node. Profile the large-rows
-  and signed-in list workloads (`benchmarks/harness/todo.py`, `golden.py`)
-  and take what pays: text copied more than once between the wire,
-  `SqlValue` and `Value`, and `rules_held` reading values a second time
-  (`jadpo-runtime/src/data/read.rs`). Done when CPU a request on the
-  large-rows workload falls with no change in results.
 - [ ] **9.4c Workers cold start: decoding the program:** `opus · high` a
   Worker starts about 5 ms behind TypeScript on workerd, and decoding the
   program is some 37% of a start's CPU for a plan of 26 KB. First find out
