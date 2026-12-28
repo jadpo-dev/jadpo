@@ -363,6 +363,13 @@ impl MatterFabric {
             .is_some_and(jadpo_matter::Controller::running)
     }
 
+    /// Whether the controller keeps failing.
+    fn failing(&self) -> bool {
+        lock(&self.running)
+            .as_ref()
+            .is_some_and(jadpo_matter::Controller::failing)
+    }
+
     /// Takes the controller out, to be stopped: nothing asks it any more.
     fn take(&self) -> Option<jadpo_matter::Controller> {
         *lock(&self.handle) = None;
@@ -431,6 +438,10 @@ impl Controller for Shared {
 
     fn running(&self) -> bool {
         self.0.running()
+    }
+
+    fn failing(&self) -> bool {
+        self.0.failing()
     }
 
     /// This server answers as a standby at once. The controller stops on a

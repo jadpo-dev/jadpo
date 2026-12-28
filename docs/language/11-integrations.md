@@ -12220,7 +12220,9 @@ before it uses it.
   holds the fabric (`held`), waits for it (`standby`, and not ready) or
   runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
   reachable of those on the fabric, with `"controller": "stopped"` while
-  the controller isn't running. A connection with a [Thread radio of its
+  the controller isn't running, or `"failing"` while what carries its
+  messages or finds its devices keeps failing and is tried again. A
+  connection with a [Thread radio of its
   own](#through-a-radio-of-jadpos-own) adds how it is, `"radio":
   "joined"`: `opening`, `refused`, `joining`, `joined`, `lost` or
   `stopped`. It never fails for a device that is off, nor for the radio,

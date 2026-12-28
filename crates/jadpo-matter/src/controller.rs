@@ -63,7 +63,7 @@ use core::pin::pin;
 use std::mem::MaybeUninit;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration as StdDuration;
 
 use async_io::Async;
@@ -111,6 +111,7 @@ mod joining;
 mod pase;
 mod sharing;
 pub(crate) mod subscriptions;
+mod tries;
 mod ways;
 
 pub use sharing::{ShareRequest, Shared, SharingCode, WINDOW_SECS};
@@ -120,6 +121,7 @@ use answers::{Invoked, Read};
 pub use happenings::Happenings;
 use happenings::Teller;
 use subscriptions::Watching;
+use tries::{Part, Steady, Tries, kept_running};
 
 /// How long a device's fail-safe is armed for: the pairing undoes itself
 /// unless it finishes within this (area 11, "Pairing, step by step").
@@ -544,6 +546,7 @@ pub struct Controller {
     heard: Heard,
     happenings: Happenings,
     stopping: Arc<AtomicBool>,
+    failing: Arc<AtomicU8>,
     stop: async_channel::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -572,6 +575,8 @@ impl Controller {
         let (ready, started) = std::sync::mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stopping);
+        let failing = Arc::new(AtomicU8::new(0));
+        let fails = Arc::clone(&failing);
         // rs-matter's futures are large: its own tests run them on 16 MiB.
         let thread = std::thread::Builder::new()
             .name("jadpo-matter".to_string())
@@ -588,6 +593,7 @@ impl Controller {
                     happened,
                     stopped,
                     stopping: flag,
+                    failing: fails,
                 };
                 run(config, lines, &ready);
             })
@@ -605,6 +611,7 @@ impl Controller {
                 heard,
                 happenings,
                 stopping,
+                failing,
                 stop,
                 thread: Some(thread),
             }),
@@ -691,6 +698,13 @@ impl Controller {
         self.thread
             .as_ref()
             .is_some_and(|thread| !thread.is_finished())
+    }
+
+    /// Whether what carries its messages or finds its devices keeps
+    /// failing: it ended more than once in a row and hasn't run for a
+    /// minute since.
+    pub fn failing(&self) -> bool {
+        self.failing.load(Ordering::SeqCst) != 0
     }
 
     /// Stops it: a pairing under way is cancelled, its device disarmed
@@ -958,6 +972,8 @@ struct Lines {
     happened: Teller,
     stopped: async_channel::Receiver<()>,
     stopping: Arc<AtomicBool>,
+    /// The bit of each [`Part`] that keeps failing.
+    failing: Arc<AtomicU8>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1099,55 +1115,37 @@ fn run(config: Config, lines: Lines, ready: &std::sync::mpsc::Sender<Result<(), 
         doubted: ways::Doubted::default(),
     };
     futures_lite::future::block_on(async {
-        let mut transport = pin!(kept_running(&lines, "messages", || {
-            // Messages to a device out of its box go over Bluetooth, and
-            // those to one on Jadpo's own Thread network by its radio.
-            let network = || {
-                let over_ip = ChainedNetwork::new(crate::mesh::by_radio, &mesh, &socket);
-                ChainedNetwork::new(Address::is_btp, &radio, over_ip)
-            };
-            matter.run(&crypto, network(), network(), NoNetwork)
-        }));
-        let mut discovery = pin!(kept_running(&lines, "discovery", || {
-            mdns.run_beside(&mesh, matter, &crypto)
-        }));
+        let over_ip = Tries::new(&lines.happened, &lines.failing, Part::Network);
+        let mut transport = pin!(kept_running(
+            &lines.happened,
+            &lines.failing,
+            Part::Messages,
+            || {
+                // Messages to a device out of its box go over Bluetooth, and
+                // those to one on Jadpo's own Thread network by its radio.
+                let out = ChainedNetwork::new(crate::mesh::by_radio, &mesh, &socket);
+                let heard = Steady::new(&socket, &over_ip);
+                let heard = ChainedNetwork::new(crate::mesh::by_radio, &mesh, heard);
+                matter.run(
+                    &crypto,
+                    ChainedNetwork::new(Address::is_btp, &radio, out),
+                    ChainedNetwork::new(Address::is_btp, &radio, heard),
+                    NoNetwork,
+                )
+            }
+        ));
+        let mut discovery = pin!(kept_running(
+            &lines.happened,
+            &lines.failing,
+            Part::Discovery,
+            || { mdns.run_beside(&mesh, matter, &crypto) }
+        ));
         let mut registered = pin!(mesh.find(matter));
         let mut finding = pin!(select(&mut discovery, &mut registered));
         let mut work = pin!(node.work());
         // `work` alone ends, when the controller is stopped.
         let _ = select3(&mut transport, &mut finding, &mut work).await;
     });
-}
-
-/// Runs `run`, `what` names, again each time it ends, as when the network's
-/// socket fails or port 5353 can't be had: after a second, then two, and
-/// so on to a minute, from a second again once it has run for a minute.
-/// Each end is told of.
-async fn kept_running<F: Future<Output = Result<(), Error>>>(
-    lines: &Lines,
-    what: &'static str,
-    run: impl Fn() -> F,
-) -> Result<(), Error> {
-    const FIRST: StdDuration = StdDuration::from_secs(1);
-    const LONGEST: StdDuration = StdDuration::from_secs(60);
-    let mut wait = FIRST;
-    loop {
-        let began = std::time::Instant::now();
-        let ended = run().await;
-        if began.elapsed() >= LONGEST {
-            wait = FIRST;
-        }
-        let ended = ended.map_or_else(
-            |error| format!("It stopped with rs-matter's error {:?}", error.code()),
-            |()| "It stopped without an error".to_string(),
-        );
-        lines.happened.tell(Happening::Trouble {
-            what,
-            why: format!("{ended}, and starts again in {} seconds", wait.as_secs()),
-        });
-        Timer::after(embassy(wait)).await;
-        wait = (wait * 2).min(LONGEST);
-    }
 }
 
 /// The controller's UDP socket: IPv6 and IPv4 both, on a port the system
