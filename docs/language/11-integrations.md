@@ -13905,10 +13905,11 @@ each authority signed itself, each certification key was signed by the
 CSA's certification authority, and each revocation list was signed by
 its maker's key, which chains to an authority the ledger approves. A list
 that can't be read, fails a check or was to be replaced by now is named in
-the store with the reason and the key id of the issuer it is for, and a
-device it may name pairs with a warning
-([Attestation](#attestation)). A certificate revoked once stays revoked,
-whatever a later list leaves out. The release
+the store with the reason and the key id of the issuer it is for. The
+entries of a list that was only due to be replaced still count, and
+Jadpo warns of no device for it; a device that one of the others may name
+pairs with a warning ([Attestation](#attestation)). A certificate revoked
+once stays revoked, whatever a later list leaves out. The release
 is refused while the store is more than 30 days old, so a release's
 lists and its makers are never older than that.
 
@@ -13921,7 +13922,7 @@ The checks run in order, and the first that fails refuses the device:
    and product ids agreeing.
 2. **Revocation**: neither the device's certificate nor its
    intermediate on the store's lists, which fails `revoked`. A list the
-   store names as unread refuses nothing: it is for a device when its
+   store names as not read refuses nothing: it is for a device when its
    issuer's key id is the one either certificate names, or, where the
    store has no key id for it, when its vendor is the device's.
 3. **The challenge**: the device's key signed its answer followed by

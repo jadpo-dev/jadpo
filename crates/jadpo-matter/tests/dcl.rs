@@ -113,6 +113,7 @@ fn a_revocation_read_before_is_kept_while_its_list_cant_be_read() {
         made.file.unread[0].issuer_key_id.as_deref(),
         Some("63540E47F64B1C38D13884A462D16C195D8FFB3C")
     );
+    assert!(!made.file.unread[0].out_of_date);
     // Without the previous store there is nothing to keep.
     let made = make(&read(None, Some("timed out")), Half::Test, None).unwrap();
     assert_eq!(serials(&made.file), Vec::<String>::new());
@@ -150,6 +151,7 @@ fn a_list_past_its_replacement_is_kept_and_named() {
         "{}",
         made.file.unread[0].why
     );
+    assert!(made.file.unread[0].out_of_date);
 }
 
 #[test]

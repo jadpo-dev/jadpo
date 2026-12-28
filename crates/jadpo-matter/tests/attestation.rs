@@ -338,7 +338,44 @@ fn unread(vendor_id: u16, issuer_key_id: Option<&str>) -> Unread {
         url: "https://example.test/list.crl".to_string(),
         why: "its list couldn't be read".to_string(),
         issuer_key_id: issuer_key_id.map(str::to_string),
+        out_of_date: false,
     }
+}
+
+/// A list that was read, though a later one was due, warns of no device,
+/// where the same list unread does; what it revokes is still refused.
+#[test]
+fn an_out_of_date_list_warns_of_nothing_and_still_revokes() {
+    let made = Made::new(None);
+    let answer = made.answer();
+    let attested = |out_of_date: bool| {
+        let store = changed(&made, |file| {
+            file.unread = vec![Unread {
+                out_of_date,
+                ..unread(0xFFF2, None)
+            }];
+        });
+        verify(&answer.evidence(), &store, true, NOW).unwrap()
+    };
+    assert_eq!(attested(false).unread.len(), 1);
+    let found = attested(true);
+    assert_eq!(found.unread, []);
+    let device = &found.certificates.device;
+    let store = changed(&made, |file| {
+        file.unread = vec![Unread {
+            out_of_date: true,
+            ..unread(0xFFF2, Some(&device.issuer_key_id))
+        }];
+        file.revoked.push(Revoked {
+            authority_key_id: device.issuer_key_id.clone(),
+            issuer: device.issuer.clone(),
+            serials: vec![device.serial.clone()],
+        });
+    });
+    assert_eq!(
+        answer.check(&store, true),
+        Err(Refusal::Revoked(Certificate::Device))
+    );
 }
 
 /// A device whose maker's list couldn't be read passes, naming the list;

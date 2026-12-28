@@ -188,7 +188,7 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
     let mut revoked: Revocations = BTreeMap::new();
     let mut unread = Vec::new();
     for point in &read.revocation_points {
-        let why = match revocations(point, &roots, &read.revocation_points) {
+        let (why, out_of_date) = match revocations(point, &roots, &read.revocation_points) {
             Ok(list) => {
                 revoked
                     .entry((list.authority_key_id, list.authority_name))
@@ -197,10 +197,10 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
                 if list.next_update.is_none_or(|next| next >= read_at) {
                     continue;
                 }
-                "its list is out of date: a later one was due before it was read, so what was revoked since may be missing"
-                    .to_string()
+                let why = "its list is out of date: a later one was due before it was read, so what was revoked since may be missing";
+                (why.to_string(), true)
             }
-            Err(why) => why,
+            Err(why) => (why, false),
         };
         unread.push(Unread {
             vendor_id: point.vendor_id,
@@ -210,6 +210,7 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
             issuer_key_id: key_id(&point.issuer_key_id)
                 .filter(|id| id.len() == KEY_ID_LEN)
                 .map(|id| hex(&id)),
+            out_of_date,
         });
     }
     for entry in previous
