@@ -80,7 +80,7 @@ fn jadpo(cwd: &Path, args: &[&str]) -> Output {
         .run(cwd, args)
 }
 
-fn project(files: &[(&str, &str)]) -> (tempdir::Dir, PathBuf) {
+pub fn project(files: &[(&str, &str)]) -> (tempdir::Dir, PathBuf) {
     let dir = tempdir::Dir::new("served");
     let root = dir.path().join("memos");
     for (path, text) in files {
@@ -98,6 +98,38 @@ fn project(files: &[(&str, &str)]) -> (tempdir::Dir, PathBuf) {
 }
 
 fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Response {
+    answer(
+        root,
+        jadpo_runtime::http::Request {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            query: query.map(str::to_string),
+            ..Default::default()
+        },
+    )
+}
+
+/// What a `GET` of `path` with `headers` answers.
+pub fn get_with(
+    root: &Path,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> jadpo_runtime::http::Response {
+    answer(
+        root,
+        jadpo_runtime::http::Request {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            ..Default::default()
+        },
+    )
+}
+
+fn answer(root: &Path, request: jadpo_runtime::http::Request) -> jadpo_runtime::http::Response {
     let loaded = jadpo_db::load(root);
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
     let host = Harness::new(NoStore);
@@ -111,12 +143,6 @@ fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Res
                 clock: Clock::TEST,
             },
         );
-        let request = jadpo_runtime::http::Request {
-            method: "GET".to_string(),
-            path: path.to_string(),
-            query: query.map(str::to_string),
-            ..Default::default()
-        };
         jadpo_runtime::http::handle(&program.app(), &program, &mut ctx, &request, "req_1").await
     })
 }

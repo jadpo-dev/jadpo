@@ -1,0 +1,261 @@
+//! Each journey's page in the route table (area 22, "Drawing pages"; chunk
+//! PG6): its address, the route it reads by number, and its words with the
+//! route's fields they write. A page whose route a declared deployable
+//! doesn't serve isn't served there either.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use jadpo_check::graph::declaration_key;
+use jadpo_check::journeys::{JourneyModel, People, Person, journeys_in};
+use jadpo_check::lookups::{Lookup, Name, file_at};
+use jadpo_check::routes::Segment;
+use jadpo_check::translations::analyse;
+use jadpo_check::translations::failures::texts;
+use jadpo_check::types::Ty;
+use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
+use jadpo_graph::TypeRef;
+use jadpo_std::http::RouteTable;
+use jadpo_std::pages::{PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageWords};
+use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
+
+use crate::types::Types;
+
+/// The project's journeys, by path and place in the file.
+fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
+    let mut found: Vec<&Symbol> = symbols(db, project)
+        .declarations
+        .values()
+        .flatten()
+        .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .collect();
+    found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
+    found
+        .into_iter()
+        .filter_map(|symbol| {
+            let file = file_at(db, project, Name::new(db, symbol.path.clone()))?;
+            let read = journeys_in(db, project, file)
+                .iter()
+                .find(|read| read.name == symbol.name)?;
+            Some((symbol, &**read.model.as_ref()?))
+        })
+        .collect()
+}
+
+/// Everyone a page tells apart: whom it is made for, then the others; no
+/// one when its words are the same for all and `only:` keeps nobody out.
+fn told_apart(people: &People) -> Vec<&Person> {
+    if people.made_for.is_none() && people.only.is_empty() {
+        return Vec::new();
+    }
+    people.made_for.iter().chain(&people.others).collect()
+}
+
+/// How each journey's page tells its readers apart, by the journey's name,
+/// planned with the reads so their types are numbered with the rest.
+pub(crate) fn people(
+    db: &dyn Db,
+    project: Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+) -> BTreeMap<String, Vec<PagePerson>> {
+    journeys(db, project)
+        .into_iter()
+        .filter_map(|(symbol, model)| {
+            let people = told_apart(&model.people);
+            let plans =
+                crate::queries::page_people(db, project, types, json, &model.entity, &people)?;
+            Some((symbol.name.clone(), plans))
+        })
+        .collect()
+}
+
+/// Every page whose route is in `table`: every one the project has, unless
+/// `pruned` for a deployable that serves less.
+pub(crate) fn pages(
+    db: &dyn Db,
+    project: Project,
+    table: &RouteTable,
+    mut people: BTreeMap<String, Vec<PagePerson>>,
+    pruned: bool,
+) -> Vec<PagePlan> {
+    let mut pages = Vec::new();
+    for (symbol, model) in journeys(db, project) {
+        let page = (|| {
+            let load = table
+                .routes
+                .iter()
+                .position(|route| route.label() == model.load)?;
+            let scope = jadpo_check::translations::scope_of(&symbol.ownership)?;
+            let (api, record) = read_from(db, project, model)?;
+            Some(Page {
+                model,
+                load: u32::try_from(load).ok()?,
+                api,
+                record,
+                words: &analyse(db, project, Name::new(db, scope)).pages,
+            })
+        })()
+        .and_then(|page| page.plan(people.remove(&symbol.name)?));
+        // A checked project's journey always reads, and its words are there.
+        debug_assert!(page.is_some() || pruned, "no page for `{}`", symbol.name);
+        pages.extend(page);
+    }
+    pages
+}
+
+/// What each failure says on a page, for the APIs `pages` read from.
+pub(crate) fn refusals(db: &dyn Db, project: Project, pages: &[PagePlan]) -> Vec<PageRefusal> {
+    if pages.is_empty() {
+        return Vec::new();
+    }
+    let lookup = Lookup::new(db, project);
+    texts(db, project)
+        .into_iter()
+        .filter(|(api, _)| pages.iter().any(|page| page.api == *api))
+        .flat_map(|(api, texts)| texts.into_iter().map(move |text| (api.clone(), text)))
+        .map(|(api, text)| {
+            let fields: BTreeSet<&str> = text
+                .wordings
+                .iter()
+                .flat_map(|(_, template)| template.fields())
+                .collect();
+            PageRefusal {
+                api,
+                failure: text
+                    .name
+                    .and_then(|name| declaration_key(&lookup, &name))
+                    .map(|key| key.as_str().to_string()),
+                words: TranslationEntry {
+                    key: text.code.clone(),
+                    params: fields
+                        .into_iter()
+                        .map(|name| TranslationParam {
+                            name: name.to_string(),
+                            kind: ParamKind::Text,
+                        })
+                        .collect(),
+                    wordings: text
+                        .wordings
+                        .iter()
+                        .map(|(locale, template)| (*locale, Wording::Plain(template.clone())))
+                        .collect(),
+                },
+                code: text.code,
+            }
+        })
+        .collect()
+}
+
+/// The API and the place, among its route's placeholders, of the one that is the
+/// record's `id`: the first when none is, for a page that tells nobody
+/// apart.
+fn read_from(db: &dyn Db, project: Project, model: &JourneyModel) -> Option<(String, u32)> {
+    let groups = jadpo_check::routes::groups(db, project);
+    let (group, route) = groups
+        .routes()
+        .find(|(_, route)| route.label() == model.load)?;
+    let at = route
+        .segments
+        .iter()
+        .filter_map(|segment| match segment {
+            Segment::Param { ty, .. } => Some(ty),
+            Segment::Fixed(_) => None,
+        })
+        .position(|ty| {
+            matches!(ty, Ty::Field(entity, path)
+                if *entity == model.entity && matches!(path.as_slice(), [id] if id == "id"))
+        });
+    let at = match at {
+        Some(at) => u32::try_from(at).ok()?,
+        None if told_apart(&model.people).is_empty() => 0,
+        None => return None,
+    };
+    Some((group.api.clone(), at))
+}
+
+struct Page<'a> {
+    model: &'a JourneyModel,
+    load: u32,
+    api: String,
+    record: u32,
+    words: &'a [TranslationEntry],
+}
+
+impl Page<'_> {
+    /// What the languages say under `key`; `None` when they say nothing.
+    fn words(&self, key: &str) -> Option<PageWords> {
+        let entry = |key: &str| self.words.iter().find(|entry| entry.key == key).cloned();
+        Some(PageWords {
+            title: entry(key)?,
+            say: entry(&format!("{key}.say")),
+        })
+    }
+
+    fn plan(&self, people: Vec<PagePerson>) -> Option<PagePlan> {
+        let Page { model, .. } = self;
+        let place = |person: &Person| {
+            people
+                .iter()
+                .position(|known| known.written == person.written)
+                .and_then(|at| u32::try_from(at).ok())
+        };
+        let key = jadpo_check::translations::page_key(&model.name);
+        let stages = model
+            .stages
+            .iter()
+            .map(|stage| {
+                let at = format!("{key}.stages.{}", stage.name);
+                let theirs = |name: &str| self.words(&format!("{at}.seen_by.{name}"));
+                let (turn, rest, others) = model.people.seen_by(&stage.next);
+                Some(PageStage {
+                    name: stage.name.clone(),
+                    words: self.words(&at)?,
+                    turn: turn
+                        .iter()
+                        .map(|person| Some((place(person)?, theirs(&person.name)?)))
+                        .collect::<Option<_>>()?,
+                    // Words of their own are theirs to have or not: without
+                    // them they read what everyone else does.
+                    seen_by: rest
+                        .iter()
+                        .filter_map(|person| Some((place(person)?, theirs(&person.name)?)))
+                        .collect(),
+                    others: match others {
+                        true => Some(theirs("others")?),
+                        false => None,
+                    },
+                })
+            })
+            .collect::<Option<Vec<PageStage>>>()?;
+        let made_for = match &model.people.made_for {
+            Some(person) => Some(place(person)?),
+            None => None,
+        };
+        let only = model
+            .people
+            .only
+            .iter()
+            .map(place)
+            .collect::<Option<Vec<u32>>>()?;
+        Some(PagePlan {
+            name: model.name.clone(),
+            segments: model
+                .segments
+                .iter()
+                .map(|segment| match segment {
+                    Segment::Fixed(text) => PageSegment::Fixed(text.clone()),
+                    Segment::Param { name, .. } => PageSegment::Param(name.clone()),
+                })
+                .collect(),
+            load: self.load,
+            stage: model.field.clone(),
+            stages,
+            people,
+            api: self.api.clone(),
+            record: self.record,
+            made_for,
+            only,
+        })
+    }
+}

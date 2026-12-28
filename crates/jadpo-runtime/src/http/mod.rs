@@ -68,6 +68,7 @@ pub mod local_issuer;
 pub mod magic_links;
 mod mcp;
 pub mod oauth_provider;
+mod pages;
 pub(crate) mod passkeys;
 pub mod privacy;
 pub mod privacy_steps;
@@ -959,6 +960,38 @@ async fn respond(
         response.route = app.routes.erasure_log_label();
         return response;
     }
+    // A page is what its route answers this request, drawn (area 22).
+    if let Found::Page(number) = found {
+        let Some((asked, route)) = pages::asked(app.table, number, request) else {
+            return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
+        };
+        ctx.set_page(Some(Box::new(crate::ctx::PageReader {
+            page: number,
+            people: Vec::new(),
+        })));
+        let response =
+            crate::boxed(|| limited_request(app, executor, ctx, &asked, request_id, route)).await;
+        let people = ctx
+            .take_page()
+            .map_or_else(Vec::new, |reader| reader.people);
+        let locales = executor.plan().locales;
+        let mut response = pages::drawn(app, locales, (number, &people), request, response);
+        response.route = app.routes.page_label(number);
+        return response;
+    }
+    limited_request(app, executor, ctx, request, request_id, found).await
+}
+
+/// Answers `request` with the route `found`, counting it against its
+/// limits.
+async fn limited_request(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    found: Found,
+) -> Response {
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against
     // its address, here. A route with a limit of its own (`rate_limit:`,
@@ -1862,6 +1895,11 @@ async fn run_route(
         }
     };
     response.counted = response.counted || was_counted || ctx.caller().is_some();
+    // Who reads the page this is drawn as, while the caller is known.
+    if let Some(reader) = ctx.take_page() {
+        response =
+            crate::boxed(|| pages::read_by(app, ctx, request, request_id, reader, response)).await;
+    }
     ctx.set_caller(None);
     response
 }

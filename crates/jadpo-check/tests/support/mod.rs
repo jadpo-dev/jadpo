@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod claims;
+
 use jadpo_db::{Database, File, Layout, Project, Record};
 
 /// A project of `files`, in the order given. A project with entities

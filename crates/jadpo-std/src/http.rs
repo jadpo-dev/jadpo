@@ -2761,6 +2761,14 @@ pub struct RouteTable {
     /// `routes`, where no request's path finds them.
     #[serde(default)]
     pub mcp: Vec<McpPlan>,
+    /// Each journey's page (area 22; chunk PG6), which a `GET` finds beside
+    /// the routes.
+    #[serde(default)]
+    pub pages: Vec<crate::pages::PagePlan>,
+    /// What a page says of each failure its route can answer with, by the
+    /// failure's code.
+    #[serde(default)]
+    pub refusals: Vec<crate::pages::PageRefusal>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

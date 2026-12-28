@@ -39,13 +39,13 @@ pub use declared::{
     package_scopes, scope_of, scopes, subjects,
 };
 
-pub use pages::worded;
+pub use pages::{page_key, worded};
 
 /// The namespace a message is called through: `translations.<scope>.<key>`.
 pub const TRANSLATIONS: &str = "translations";
 pub use language::{Body, LanguageFile, Member, Variant, language_file};
 
-use check::analyse;
+pub use check::analyse;
 
 /// The problems in the project's translations.
 #[salsa::tracked(returns(ref))]

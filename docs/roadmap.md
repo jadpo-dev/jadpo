@@ -417,22 +417,27 @@ by a maintainer.
 
 The chunks are taken in order, each its own pull request. None merges into
 `main` before the release now being prepared is out: until then each branches
-from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
+from the one before. After PG6c a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** before the
-  styling, to decide whether a colour or size outside the design is refused
-  (Recommended: yes) and how a change to Jadpo's look reaches an app that
-  restyled it (Recommended: only when the app takes the new version), and at
-  the end, to look at one real journey: area 22 and area 14, "Declared deployables".
-  The page and its form as finished HTML from the app's own program, in
-  `jadpo dev` and `jadpo build`, working without JavaScript, with sign-in,
-  escaped text, a content security policy and pages no shared cache keeps.
-  Jadpo's look sits apart from the HTML, in a CSS layer; an app changes its
-  settings, adds CSS or replaces a component. If it outgrows a session,
-  signing in is split off first. Done when the store's journey passes the
-  prototype's checks in the interpreter, natively and on Workers.
-  Rows: area 22, "Drawing pages".
+- [ ] **PG6b Forms and buttons, drawn** `opus · xhigh`: area 22, "Forms",
+  "Buttons" and "Drawing pages". A page's form and buttons as HTML that works
+  without JavaScript: each is sent to the page's own address, which calls the
+  route with the same checks, refuses one another site sent, and shows a
+  refusal beside what to change. Pressing twice does it once. A page that
+  needs someone signed in sends them to sign in and brings them back; if it
+  outgrows a session, that is split off. Done when the prototype's store and
+  expense claim are filled in and moved to their ends in the interpreter,
+  natively and on Workers.
+  Rows: area 22, "Drawing forms and buttons".
+- [ ] **PG6c How pages look** `opus · xhigh`, **needs a maintainer** at the
+  end, to look at one real journey and to confirm two choices: a colour or
+  size outside the design is refused, and a change to Jadpo's look reaches an
+  app that restyled it only when the app takes the new version. Jadpo's look
+  sits apart from the HTML, in a CSS layer; an app changes its settings, adds
+  CSS or replaces a component. Done when the store's journey passes the
+  prototype's checks.
+  Rows: area 22, "How pages look".
 - [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
   more to load, or one record that has no stages. Names to confirm.
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it

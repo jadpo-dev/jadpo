@@ -150,6 +150,15 @@ pub struct Caller {
     pub scopes: Option<Vec<String>>,
 }
 
+/// Who reads a page, worked out while its route still holds its caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageReader {
+    /// The page, by its place in the route table's pages.
+    pub(crate) page: u32,
+    /// Each of the page's people the reader is, by place.
+    pub(crate) people: Vec<u32>,
+}
+
 /// What a generated test gives the request it sends (area 13, "Generated
 /// tests"): the caller it is answered as, in place of signing one in, since
 /// what the test checks comes after sign-in; and what its route answers
@@ -274,6 +283,9 @@ pub struct Ctx<'p> {
     /// The next action to open a boundary of its own answers a `HEAD`, so
     /// it keeps none of the events it emits ([`Ctx::set_serves_nothing`]).
     serves_nothing: bool,
+    /// The page the request being answered is drawn as (area 22; chunk
+    /// PG6), and who its reader is of the people it tells apart.
+    page: Option<Box<PageReader>>,
     /// What a held boundary left open.
     held: Option<Held>,
     /// The signed-in caller of the request being answered (area 8).
@@ -478,6 +490,7 @@ impl<'p> Ctx<'p> {
             hold: false,
             read_only: false,
             serves_nothing: false,
+            page: None,
             held: None,
             caller: None,
             client: None,
@@ -2503,6 +2516,14 @@ impl<'p> Ctx<'p> {
     /// 7, "A `GET` that runs an action"; chunk Q16).
     pub fn set_serves_nothing(&mut self, serves_nothing: bool) {
         self.serves_nothing = serves_nothing;
+    }
+
+    pub(crate) fn set_page(&mut self, page: Option<Box<PageReader>>) {
+        self.page = page;
+    }
+
+    pub(crate) fn take_page(&mut self) -> Option<Box<PageReader>> {
+        self.page.take()
     }
 
     pub(crate) fn take_serves_nothing(&mut self) -> bool {

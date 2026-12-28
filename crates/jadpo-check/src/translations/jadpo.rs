@@ -797,6 +797,7 @@ pub fn failure_texts(
                 jadpo_text::message_named(&words.code).is_some_and(|message| message.enabled(&on))
             })
             .map(|words| super::failures::FailureText {
+                name: None,
                 code: words.code.clone(),
                 formats: words.formats.clone(),
                 wordings: words.wordings.clone(),

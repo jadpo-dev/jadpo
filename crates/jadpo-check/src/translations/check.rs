@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_std::translation::{
-    ParamKind, PluralCategory, Template, TranslationEntry, Wording, plural_categories,
+    ParamKind, PluralCategory, Template, TranslationEntry, TranslationParam, Wording,
+    plural_categories,
 };
 use jadpo_std::{LOCALES, LocalePlan};
 
@@ -25,6 +26,9 @@ use crate::lookups::Name;
 pub struct Analysis {
     pub problems: Vec<Diagnostic>,
     pub entries: Vec<TranslationEntry>,
+    /// What the scope's journeys say (area 22), by the member's dotted key,
+    /// each with the fields of its route's answer that a wording writes.
+    pub pages: Vec<TranslationEntry>,
     /// The wording of each failure, in each supported locale that gave it
     /// cleanly, for the export client apps read.
     pub failures: Vec<FailureWords>,
@@ -78,10 +82,6 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
     ctx.completeness(&files);
     out.problems.extend(ctx.problems);
     for subject in &subjects.list {
-        // Nothing draws a page yet, so nothing writes a journey's words.
-        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
-            continue;
-        }
         let wordings = ctx.found.remove(&subject.key).unwrap_or_default();
         let worded = !wordings.is_empty();
         if subject.kind == Kind::Failure {
@@ -104,6 +104,10 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         if subject.broken || (subject.kind != Kind::Message && !worded) {
             continue;
         }
+        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+            out.pages.push(page_entry(subject, wordings));
+            continue;
+        }
         out.entries.push(TranslationEntry {
             key: format!("{scope_name}.{}", subject.key),
             params: subject.call_params(),
@@ -111,6 +115,30 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         });
     }
     out
+}
+
+/// A page's wording, with the fields any language's writes as its
+/// parameters.
+fn page_entry(subject: &Subject, wordings: Vec<(u32, Wording)>) -> TranslationEntry {
+    let params = subject
+        .placeholders
+        .iter()
+        .filter(|(name, _)| {
+            wordings.iter().any(|(_, wording)| match wording {
+                Wording::Plain(template) => template.fields().any(|field| field == name),
+                Wording::Variants(_) | Wording::Forms(_) => false,
+            })
+        })
+        .map(|(name, kind)| TranslationParam {
+            name: name.clone(),
+            kind: *kind,
+        })
+        .collect();
+    TranslationEntry {
+        key: subject.key.clone(),
+        params,
+        wordings,
+    }
 }
 
 pub(super) struct Ctx<'a> {

@@ -97,6 +97,7 @@ pub mod oauth;
 mod operations;
 pub mod other_names;
 pub mod outgoing;
+pub mod pages;
 pub mod path_ids;
 pub mod percentage;
 pub mod policy;

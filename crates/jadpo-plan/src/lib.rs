@@ -51,6 +51,7 @@ mod identity;
 mod later;
 mod mqtt;
 mod outgoing;
+mod pages;
 mod policy;
 mod providers;
 mod purge;
@@ -1102,6 +1103,7 @@ impl Plan {
                 .collect(),
         );
         let channel_plans = queries::channel_plans(db, project, &mut types, &json_types);
+        let page_people = pages::people(db, project, &mut types, &json_types);
         let cached = caches::cached_queries(db, project, pruning, &queries, &types, &json_types);
         let query_ids: HashMap<Key, u32> = queries
             .iter()
@@ -1393,6 +1395,8 @@ impl Plan {
             &numbering,
             &setting_number,
         );
+        routes.pages = pages::pages(db, project, &routes, page_people, pruning.is_some());
+        routes.refusals = pages::refusals(db, project, &routes.pages);
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);

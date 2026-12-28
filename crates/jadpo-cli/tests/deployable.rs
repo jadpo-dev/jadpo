@@ -1519,6 +1519,47 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A journey's page (area 22, "Who sees what"; chunk PG6) compiled: each
+/// person reads what they read on `jadpo dev` (`drawn_people.rs`).
+#[test]
+fn a_deployable_draws_a_page_for_each_person() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built("deployable/pages", "native");
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("pages").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/claims/claims"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_people::reads_as_on_every_host(
+        &|method, path, headers, body| {
+            let (status, _, text) = exchanged_with(address, method, path, headers, body);
+            (status, text)
+        },
+        &|sql| super::drawn_people::changed(&url, sql),
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Channels on a native deployable (area 12, "Channels"; chunk WS2): two
 /// servers of one compiled deployable on one database, a lamp's socket
 /// held by one and its commands switched on the other, do what `jadpo dev`

@@ -53,6 +53,8 @@ mod kiosk;
 mod limits;
 /// After the response (chunk 8.2h) and a Worker's limits (chunk 8.4a).
 mod newsroom;
+/// A journey's page, drawn for each person (chunk PG6).
+mod pages;
 /// Publishing to Cloudflare Queues (chunk J5).
 mod publishing;
 /// Cloudflare Queues' consumer (chunk 8.2k).

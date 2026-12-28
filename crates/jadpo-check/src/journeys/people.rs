@@ -13,7 +13,7 @@ use jadpo_syntax::ast::{self, AstNode, Expr};
 use super::{JourneyModel, Next, Reader, moves};
 use crate::lookups::Name;
 use crate::policy::reach::{admits, readers};
-use crate::policy::{ActionWho, Policies, caller_kind};
+use crate::policy::{ActionWho, Grant, Policies, caller_kind};
 use crate::routes::{RouteModel, Run};
 use crate::tree::{self, node_span};
 
@@ -25,6 +25,26 @@ pub struct Person {
     /// What their words are kept under: `payer`, `manager_id`.
     pub name: String,
     pub who: ActionWho,
+}
+
+impl Person {
+    /// Whether `grant` lets this kind of person in by name, whatever a
+    /// `when:` asks besides.
+    pub fn is_named_by(&self, grant: &Grant) -> bool {
+        match (grant.unconditional(), &self.who) {
+            (Grant::Caller { field, .. }, ActionWho::Field { field: own, .. }) => field == own,
+            (
+                Grant::Role {
+                    membership, role, ..
+                },
+                ActionWho::Role {
+                    membership: held,
+                    role: own,
+                },
+            ) => membership == held && role == own,
+            _ => false,
+        }
+    }
 }
 
 /// Who a journey's page is for.

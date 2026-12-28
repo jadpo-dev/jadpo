@@ -1,0 +1,128 @@
+//! What a page is drawn from (area 22, "Drawing pages"; chunk PG6): its
+//! address, the route it reads and its words, in the runtime plan's route
+//! table. The runtime asks the route as a browser would and draws what it
+//! answered (`jadpo_runtime::http`'s `pages`), so a page can show nothing
+//! its route doesn't return to this caller.
+
+use crate::read::ReadPlan;
+use crate::translation::TranslationEntry;
+
+/// One journey's page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePlan {
+    /// As its file declares it: `PlaceOrder`.
+    pub name: String,
+    pub segments: Vec<PageSegment>,
+    /// The route it reads, by its number in the table.
+    pub load: u32,
+    /// The field of the route's answer that holds the record's stage.
+    pub stage: String,
+    pub stages: Vec<PageStage>,
+    /// The kinds of people it can tell apart; none for a page whose words
+    /// are the same for everyone.
+    pub people: Vec<PagePerson>,
+    /// The API that route belongs to, whose failures' wording it says.
+    pub api: String,
+    /// The route's placeholder that names the record, by its place among
+    /// them: what each person's `read` is given.
+    pub record: u32,
+    /// Whom its own words speak to, by place in `people`.
+    pub made_for: Option<u32>,
+    /// The people `only:` keeps it to, by place; none when it says nothing.
+    pub only: Vec<u32>,
+}
+
+/// What pages say of a failure (area 10, "Failures for client apps"): the
+/// wording client apps are sent, which the page fills in itself.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageRefusal {
+    /// The API whose routes answer with it.
+    pub api: String,
+    pub code: String,
+    /// The failure's identity key, for its fields' codecs; `None` for one
+    /// of Jadpo's own.
+    pub failure: Option<String>,
+    /// Its wording in each language; its parameters are the fields any of
+    /// them writes, each made text for the reader first.
+    pub words: TranslationEntry,
+}
+
+/// One kind of person a page speaks to.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePerson {
+    /// As policy writes them: `Claim.manager_id`, `FinanceRole.payer`.
+    pub written: String,
+    /// The record by its `id`, held to the grants that name them alone: the
+    /// caller is one of them when it finds the record.
+    pub read: ReadPlan,
+}
+
+/// One part of a page's address.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageSegment {
+    Fixed(String),
+    /// A placeholder, by name: handed to the route as it was sent, which
+    /// decodes it.
+    Param(String),
+}
+
+/// What a page says when its record is at one stage.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageStage {
+    /// The enum's value: `placed`.
+    pub name: String,
+    /// The words of whoever the page is made for, or of everyone.
+    pub words: PageWords,
+    /// The words of each person this stage waits for, by place in the
+    /// page's `people`, ahead of the page's own.
+    pub turn: Vec<(u32, PageWords)>,
+    /// The words of anyone else with some of their own, after them.
+    pub seen_by: Vec<(u32, PageWords)>,
+    /// What everybody else reads, when that isn't the page's own.
+    pub others: Option<PageWords>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageWords {
+    pub title: TranslationEntry,
+    pub say: Option<TranslationEntry>,
+}
+
+impl PageStage {
+    /// The words for a reader who is each of `people`, by place, on a page
+    /// made for `made_for`: a person whose turn it is reads that, whoever
+    /// else they are.
+    pub fn words_for(&self, people: &[u32], made_for: Option<u32>) -> &PageWords {
+        let theirs = |listed: &'_ [(u32, PageWords)]| {
+            listed
+                .iter()
+                .position(|(person, _)| people.contains(person))
+        };
+        if let Some((_, words)) = theirs(&self.turn).and_then(|at| self.turn.get(at)) {
+            return words;
+        }
+        if made_for.is_none_or(|person| people.contains(&person)) {
+            return &self.words;
+        }
+        theirs(&self.seen_by)
+            .and_then(|at| self.seen_by.get(at))
+            .map(|(_, words)| words)
+            .or(self.others.as_ref())
+            .unwrap_or(&self.words)
+    }
+}
+
+impl PagePlan {
+    /// `GET /orders/{order_id}`, as a route's label is written.
+    pub fn label(&self) -> String {
+        let path: String = self
+            .segments
+            .iter()
+            .map(|segment| match segment {
+                PageSegment::Fixed(text) => format!("/{text}"),
+                PageSegment::Param(name) => format!("/{{{name}}}"),
+            })
+            .collect();
+        format!("GET {}", if path.is_empty() { "/" } else { &path })
+    }
+}

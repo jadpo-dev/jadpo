@@ -8,6 +8,10 @@ mod support;
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
 mod syntax_examples;
 
+// The expense claims several kinds of people open, the checker's sample.
+#[path = "../../jadpo-check/tests/support/claims.rs"]
+mod claims_app;
+
 // The border router of crates/jadpo-matter's tests, for `thread_fetch` and
 // for the fuzz target's seeds in `matter_fuzz`.
 #[expect(
@@ -103,6 +107,8 @@ mod disk_files;
 mod documents;
 mod documents_pdf;
 mod domain;
+mod drawn_pages;
+mod drawn_people;
 mod driver_factory;
 mod emails;
 mod encrypted_fields;

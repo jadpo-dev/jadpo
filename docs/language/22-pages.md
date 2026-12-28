@@ -20,7 +20,7 @@ A page reads from and sends to the app's routes, and never names a query or
 an action. So a route's sign-in, checks, limits and business logic apply to
 a page as they do to every other caller.
 
-So far Jadpo checks a journey and doesn't draw it
+So far Jadpo draws a page's words, with no form, buttons or styling
 ([What is built](#what-is-built)).
 
 ## Journeys
@@ -552,6 +552,47 @@ Each can have a `say:` of its own.
   is sent each one, as `orders.place_order.stages.placed` and
   `orders.place_order.stages.placed.say`.
 
+## Drawing pages
+<!-- topic: drawing-pages -->
+
+A page is served at its `path:` by whatever serves the app's routes:
+`jadpo dev`, a native deployable or a Worker. A deployable that serves the
+API holding the page's `load:` route serves the page too.
+
+When someone opens a page, Jadpo:
+
+1. runs the route in `load:` as that person, with its sign-in, checks and
+   rate limits
+2. finds the stage the record is at in what the route answered
+3. tells which of the page's people this is, by reading the record under the
+   policy grants that name each of them
+4. sends finished HTML, in the language the browser asks for among those the
+   app supports.
+
+A page never holds anything its route wouldn't send that person. It needs no
+JavaScript.
+
+If someone is several of a page's people, whoever the stage waits for comes
+first, then `made_for:`, then anyone with words of their own.
+
+**When the route refuses,** the page has the route's status and says what the
+language files say for that failure
+([Failures for client apps](10-configuration-and-time.md#failures-for-client-apps)).
+Jadpo fills in the failure's fields itself. A time with no zone of its own is
+shown in UTC, and says so. Someone `only:` leaves out gets 403
+`not_permitted`.
+
+**What every page is sent with:**
+
+| Header | What it does |
+|---|---|
+| `Cache-Control: no-store` | No cache keeps a page, which may show one person's record. |
+| `Content-Security-Policy` | No script runs, nothing loads from another site, and no other site can put the page in a frame. |
+| `X-Content-Type-Options: nosniff` | A browser reads the page only as HTML. |
+| `Referrer-Policy: same-origin` | Another site isn't told the page's address. |
+
+Text from a record is always shown as text, never read as HTML.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -559,12 +600,14 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 
 | Feature | Status |
 |---|---|
-| `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
-| A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
+| `journey`, its address, its route and its stages | Built, and drawn. |
+| A journey's words, in each language | Built, and drawn. |
 | A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
 | A journey's buttons | Built: `jadpo check` checks them, and nothing is drawn. |
-| Who may open a page, and who sees what | Built: `jadpo check` checks it, and nothing is drawn. |
-| Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
+| Who may open a page, and who sees what | Built, and drawn. A page doesn't ask anyone to sign in yet: it answers 401. |
+| Drawing a page's words | Built, in `jadpo dev`, native deployables and Workers. |
+| Drawing forms and buttons | Not built yet: a page shows its words only. |
+| How pages look | Not built yet: pages have no styling. |
 
 ### Errors
 

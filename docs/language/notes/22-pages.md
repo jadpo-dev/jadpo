@@ -29,6 +29,16 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
 | A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |
 
+## Drawing
+
+- **A page's route runs as for any caller**, and the page is made from its
+  JSON, not from the record. A field the route leaves out can't leak into a
+  page, and a page's request is counted against the route's limits.
+- **Who the reader is** is asked of the database by the grants that name each
+  person, one small read each, rather than worked out from the answer: the
+  route may not return who the manager is. If a read can't be made the page
+  answers 503, since a wrong guess would tell someone something untrue.
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

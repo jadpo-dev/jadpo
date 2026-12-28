@@ -1,0 +1,176 @@
+//! A journey's page, drawn (area 22, "Drawing pages"; chunk PG6): a `GET`
+//! of its address answers with finished HTML, made from what its route
+//! answered and the words of the reader's language. The route here runs an
+//! action that reads no store, so nothing is live.
+
+use jadpo_runtime::http::Response;
+
+use crate::served_openapi::{get_with, project};
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb, Locale.en_us]\n}\n",
+    ),
+    (
+        "domains/orders/types/order_stage.jadpo",
+        "/// Where an order is.\ntype OrderStage = Enum {\n    placed\n    collected\n}\n",
+    ),
+    (
+        "domains/orders/types/order_view.jadpo",
+        "use orders/types { OrderStage }\n\n/// Who an order is for.\ntype BuyerName = Text {\n    max_length: 80\n}\n\n/// An order as its customer sees it.\ntype OrderView = Output {\n    stage: OrderStage\n    buyer: BuyerName\n    items: Int\n}\n",
+    ),
+    (
+        "domains/orders/entities/order.jadpo",
+        "use orders/types { OrderStage }\n\n/// An order for collection.\nentity Order {\n    id: Uuid\n    stage: OrderStage\n\n    lifecycle: {\n        initial: {\n            stage: OrderStage.placed\n        }\n        transitions: {\n            hand_over: {\n                when: stage == OrderStage.placed\n                set: {\n                    stage: OrderStage.collected\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/orders/failures/order_gone.jadpo",
+        "/// There is no such order.\ntype OrderGone = Failure {\n    kind: FailureKind.not_found\n    message: \"We can't find that order.\"\n}\n",
+    ),
+    (
+        "domains/orders/failures/order_held.jadpo",
+        "/// It can't be shown until the shop has gone through it.\ntype OrderHeld = Failure {\n    kind: FailureKind.conflict\n    message: \"That order is being checked.\"\n    client: {\n        buyer: PresentationText\n        ahead: Int\n        placed_on: CalendarDate\n        ready_at: Instant\n        wait: Duration\n    }\n}\n",
+    ),
+    (
+        "domains/orders/actions/show_order.jadpo",
+        r#"use orders/entities { Order }
+use orders/failures { OrderGone, OrderHeld }
+use orders/types { OrderStage, OrderView }
+
+/// One order.
+action show_order(order_id: Order.id) fails OrderGone, OrderHeld -> OrderView {
+    if (order_id == Uuid("00000000-0000-4000-8000-000000000404")) {
+        reject OrderGone
+    }
+    if (order_id == Uuid("00000000-0000-4000-8000-000000000409")) {
+        reject OrderHeld {
+            buyer: "<i>Jo</i>"
+            ahead: 1200
+            placed_on: CalendarDate("2026-12-03")
+            ready_at: Instant("2026-12-04T09:05:00Z")
+            wait: 90m
+        }
+    }
+    return OrderView {
+        stage: OrderStage.placed
+        buyer: "<b>Tom & Jo</b>"
+        items: 1200
+    }
+}
+"#,
+    ),
+    (
+        "domains/orders/routes/api_orders.jadpo",
+        "use orders/actions { show_order }\nuse orders/entities { Order }\nuse orders/types { OrderView }\n\n/// Orders.\nroutes ApiOrders {\n    prefix: /api/orders\n\n    /// One order.\n    GET /{order_id: Order.id} {\n        authentication: RouteAuthentication.none\n        output: OrderView\n        run: show_order(order_id)\n    }\n}\n",
+    ),
+    (
+        "domains/orders/journeys/place_order.jadpo",
+        "use orders/entities { Order }\n\n/// A customer orders and collects.\njourney PlaceOrder {\n    path: /orders/{order_id}\n    load: GET /api/orders/{order_id}\n\n    stages: Order.stage {\n        placed: {\n            waits_for: {\n                store: 4h\n            }\n        }\n        collected: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/orders/translations/en_gb.jadpo",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"Thanks, {buyer}\" {\n                say: \"We're packing {items} things.\"\n            }\n            collected: \"All done\"\n        }\n    }\n    order_gone: \"We can't find that order.\"\n    order_held: \"{buyer}, {ahead} orders are ahead of yours, placed {placed_on}. Come back at {ready_at}, or wait {wait}.\"\n}\n",
+    ),
+    (
+        "domains/orders/translations/en_us.jadpo",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"Order placed, {buyer}\" {\n                say: \"Packing {items} items.\"\n            }\n            collected: \"Picked up\"\n        }\n    }\n    order_gone: \"No such order.\"\n    order_held: \"Placed {placed_on}, ready {ready_at}.\"\n}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use orders\n\npolicy {\n    actions: {\n        orders.show_order: [Access.public]\n    }\n}\n",
+    ),
+];
+
+const ORDER: &str = "/orders/00000000-0000-4000-8000-000000000001";
+
+fn header<'r>(response: &'r Response, name: &str) -> Vec<&'r str> {
+    response
+        .headers
+        .iter()
+        .filter(|(seen, _)| seen == name)
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+fn text(response: &Response) -> String {
+    String::from_utf8(response.body.clone()).expect("text")
+}
+
+#[test]
+fn a_page_is_drawn_from_what_its_route_answers() {
+    let (_dir, root) = project(FILES);
+
+    // What a record holds is text, never HTML, and a number is written the
+    // reader's way.
+    let page = get_with(&root, ORDER, &[]);
+    let html = text(&page);
+    assert_eq!(page.status, 200, "{html}");
+    assert!(
+        html.starts_with("<!doctype html>\n<html lang=\"en-GB\">"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<h1>Thanks, &lt;b&gt;Tom &amp; Jo&lt;/b&gt;</h1>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<p>We&#39;re packing 1,200 things.</p>"),
+        "{html}"
+    );
+    assert_eq!(header(&page, "content-type"), ["text/html; charset=utf-8"]);
+    assert_eq!(header(&page, "cache-control"), ["no-store"]);
+    assert_eq!(header(&page, "x-content-type-options"), ["nosniff"]);
+    let policy = header(&page, "content-security-policy");
+    assert!(
+        policy.len() == 1 && policy[0].starts_with("default-src 'none'"),
+        "{policy:?}"
+    );
+    assert_eq!(page.route.as_deref(), Some("GET /orders/{order_id}"));
+
+    // In the reader's own language.
+    let american = text(&get_with(&root, ORDER, &[("accept-language", "en-US")]));
+    assert!(american.contains("<html lang=\"en-US\">"), "{american}");
+    assert!(american.contains("<h1>Order placed, "), "{american}");
+
+    // The route's own answer is still JSON.
+    let json = get_with(&root, &format!("/api{ORDER}"), &[]);
+    assert_eq!(header(&json, "content-type"), ["application/json"]);
+
+    // What the route refuses, the page refuses, in words.
+    let gone = get_with(&root, "/orders/00000000-0000-4000-8000-000000000404", &[]);
+    assert_eq!(gone.status, 404);
+    assert!(
+        text(&gone).contains("<h1>We can&#39;t find that order.</h1>"),
+        "{}",
+        text(&gone)
+    );
+    // In the reader's language, each value written their way.
+    let american = [("accept-language", "en-US")];
+    let gone = "/orders/00000000-0000-4000-8000-000000000404";
+    assert!(
+        text(&get_with(&root, gone, &american)).contains("<h1>No such order.</h1>"),
+        "{}",
+        text(&get_with(&root, gone, &american))
+    );
+    let held = "/orders/00000000-0000-4000-8000-000000000409";
+    let british = get_with(&root, held, &[]);
+    assert_eq!(british.status, 409);
+    assert!(
+        text(&british).contains("<h1>&lt;i&gt;Jo&lt;/i&gt;, 1,200 orders are ahead of yours, placed 3 Dec 2026. Come back at 4 December 2026 at 09:05 UTC, or wait 1 hour, 30 minutes.</h1>"),
+        "{}",
+        text(&british)
+    );
+    let held = text(&get_with(&root, held, &american));
+    assert!(
+        held.contains("<h1>Placed Dec 3, 2026, ready December 4, 2026 at 9:05 AM UTC.</h1>"),
+        "{held}"
+    );
+    let unreadable = get_with(&root, "/orders/%3Cscript%3E", &[]);
+    assert!(unreadable.status >= 400);
+    assert!(
+        !text(&unreadable).contains("<script"),
+        "{}",
+        text(&unreadable)
+    );
+}

@@ -36,6 +36,11 @@ const STAGES: &str = "stages";
 /// The member that holds a stage's text, under its title.
 pub(super) const SAY: &str = "say";
 
+/// The member that nests the words of the journey called `name`.
+pub fn page_key(name: &str) -> String {
+    to_snake(name)
+}
+
 /// A scope's journeys, in path order.
 fn journeys<'a>(db: &'a dyn Db, project: Project, scope: &str) -> Vec<&'a Symbol> {
     let mut found: Vec<&Symbol> = symbols(db, project)

@@ -2410,6 +2410,64 @@ pub(crate) fn stored_json(field: &FieldModel, ty: TypeRef) -> TypeRef {
     }
 }
 
+/// How a page tells whether its reader is each of `people` (area 22, "Who
+/// sees what"; chunk PG6): `entity`'s record by its `id`, held to the
+/// grants of its `read:` that name that person and no other.
+pub(crate) fn page_people(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    types: &mut Types,
+    json: &RefCell<Vec<TypeRef>>,
+    entity: &str,
+    people: &[&jadpo_check::journeys::Person],
+) -> Option<Vec<jadpo_std::pages::PagePerson>> {
+    let model = jadpo_check::data::data_model(db, project);
+    let lookup = Lookup::new(db, project);
+    let mut planner = Planner {
+        model,
+        lookup: &lookup,
+        types,
+        access: jadpo_check::policy::access(db, project),
+        action: None,
+        json,
+        sign_in: Default::default(),
+        provider_keys: Default::default(),
+        retired: Default::default(),
+        flag_stores: Default::default(),
+        command_store: None,
+        granting_entities: Default::default(),
+        apart: Default::default(),
+    };
+    let entity = model.entity(entity)?;
+    let granted = planner.grants(entity, jadpo_check::policy::Effect::Read);
+    people
+        .iter()
+        .map(|person| {
+            let mut grants: Vec<_> = granted
+                .iter()
+                .filter(|grant| person.is_named_by(grant))
+                .cloned()
+                .collect();
+            // Someone the record's grants let in without naming, such as a
+            // role `only:` keeps the page to among everyone signed in.
+            if grants.is_empty() {
+                let named = jadpo_check::policy::ActionGrants {
+                    action: String::new(),
+                    born: String::new(),
+                    written: String::new(),
+                    who: vec![person.who.clone()],
+                    written_who: vec![person.written.clone()],
+                };
+                grants = named.on(entity, jadpo_check::policy::memberships(db, project));
+            }
+            Some(jadpo_std::pages::PagePerson {
+                written: person.written.clone(),
+                read: planner.hearing(entity, Some(&grants))?,
+            })
+        })
+        .collect()
+}
+
 /// Every channel that checks (area 12, "Channels"; chunk WS2): its wire
 /// name, its message type's number in the JSON table, and who may hear
 /// it, a read of its key's record held to the record's `read:` grants or
