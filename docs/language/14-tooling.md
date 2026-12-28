@@ -4922,6 +4922,10 @@ built for the same host and set of locales, so the runtime crates compile
 once for them all ([design notes](notes/14-tooling.md), "Where
 deployables are compiled").
 
+Each copy of Jadpo has a target of its own, about 2 GB. A build that
+succeeds removes the targets of other copies, such as one you upgraded
+from, that no build has used for 14 days.
+
 A name the app doesn't declare is `cli.build_arguments`, with the nearest.
 A deployable built for `Target.wasm` is built for Workers ([A Workers
 deployable](#a-workers-deployable)).
