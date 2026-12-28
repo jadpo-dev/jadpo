@@ -153,6 +153,8 @@ pub fn body(packet: &[u8]) -> Option<(Header, Body<'_>)> {
         }
         ICMP => {
             let ([kind, _, _, _], rest) = after.split_first_chunk::<4>()?;
+            // Of the kinds passed on, each has four bytes more at least.
+            (rest.len() >= 4).then_some(())?;
             Body::Message { kind: *kind, rest }
         }
         _ => return None,

@@ -273,11 +273,13 @@ fn a_host_reaches_nothing_else_of_a_devices() {
         icmp(host(), device(), 1, 4, &about(&never)),
         icmp(host(), device(), 1, 4, &about(&anothers)),
         icmp(host(), device(), 1, 4, &[0; 4]),
-        icmp(host(), device(), 1, 4, &[]),
     ] {
         assert_eq!(nets.home(&sent), NOTHING, "{sent:?}");
     }
-    assert_eq!(nets.refused().not_matter, 15);
+    assert_eq!(nets.refused().not_matter, 14);
+    let cut = icmp(host(), device(), 1, 4, &[]);
+    assert_eq!(nets.home(&cut), NOTHING);
+    assert_eq!(nets.refused().broken, 1);
     assert_eq!(nets.gate.passed().inward, 0);
 }
 
@@ -478,6 +480,15 @@ fn pings_pass_both_ways() {
     assert_eq!(nets.home(&answers), [Passing::Thread(hop(answers.clone()))]);
     let others = icmp(host(), device(), 129, 0, &[0, 10, 0, 1]);
     assert_eq!(nets.home(&others), NOTHING);
+
+    // One cut off before its number is broken, either way.
+    for kind in [128, 129] {
+        for cut in [&[][..], &[0, 7, 0]] {
+            assert_eq!(nets.home(&icmp(host(), device(), kind, 0, cut)), NOTHING);
+            assert_eq!(nets.thread(&icmp(device(), host(), kind, 0, cut)), NOTHING);
+        }
+    }
+    assert_eq!(nets.refused().broken, 8);
 }
 
 /// TCP and what isn't known are refused of a device too.
