@@ -243,6 +243,7 @@ pub(crate) fn table(
                                     Some(radio) => Some(setting(radio)?),
                                     None => None,
                                 },
+                                border_router: thread.border_router.is_some(),
                             }),
                             None => None,
                         },

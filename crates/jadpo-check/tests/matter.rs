@@ -102,18 +102,86 @@ fn a_matter_connections_settings_are_checked() {
     }
 }
 
-/// Jadpo as the network's border router comes with a later chunk.
+/// `border_router: true` makes Jadpo the border router of the network its
+/// own radio is on (area 11, "Jadpo as a border router"; chunk MT16): a
+/// flag, written out, that is nothing without a radio.
 #[test]
-fn the_keys_later_chunks_build_are_not_built_yet() {
-    let home = format!(
-        "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                border_router: true\n            }}\n"
-    );
-    assert_eq!(
-        problems(&home),
-        [
-            "app.jadpo toolchain.not_built_yet: A Matter connection's `border_router:` in `thread:` isn't built yet"
-        ]
-    );
+fn a_border_router_is_a_flag_beside_a_radio() {
+    let thread = |within: &str| {
+        format!(
+            "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n{within}            }}\n"
+        )
+    };
+    let radio = "                radio: config.thread_radio\n";
+    for flag in ["true", "false"] {
+        let given = thread(&format!("{radio}                border_router: {flag}\n"));
+        assert_eq!(problems(&given), Vec::<String>::new(), "{given}");
+    }
+    // `false` asks for nothing, so it needs no radio.
+    let off = thread("                border_router: false\n");
+    assert_eq!(problems(&off), Vec::<String>::new());
+
+    for (within, expected) in [
+        (
+            "                border_router: true\n".to_string(),
+            "app.jadpo connection.key_missing: `home`'s `thread:` has a border router and no radio",
+        ),
+        (
+            format!("{radio}                border_router: \"yes\"\n"),
+            "app.jadpo connection.value_invalid: `home`'s `border_router:` isn't `true` or `false`",
+        ),
+        (
+            format!("{radio}                border_router: config.home_interface\n"),
+            "app.jadpo connection.value_invalid: `home`'s `border_router:` isn't `true` or `false`",
+        ),
+        (
+            format!("{radio}                border_routers: true\n"),
+            "app.jadpo connection.key_invalid: `home`'s `thread:` takes no `border_routers:`",
+        ),
+    ] {
+        assert_eq!(problems(&thread(&within)), [expected], "{within}");
+    }
+}
+
+/// The network report lists the Thread network Jadpo is the border router
+/// of, and the network record says it on a line of its own, so adding it
+/// is a diff that `home: NetworkChange.border_router` accepts.
+#[test]
+fn the_network_report_and_record_say_who_is_a_border_router() {
+    for (flag, row, line) in [
+        (
+            "true",
+            "| `home` | its Thread network | always | Jadpo as its border router | none |\n",
+            "\nconnection home\n    for Matter devices\n    border_router true\n",
+        ),
+        ("false", "", ""),
+    ] {
+        let app = format!(
+            "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                radio: config.thread_radio\n                border_router: {flag}\n            }}\n        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n"
+        );
+        let files = [
+            ("app.jadpo", app.as_str()),
+            ("config.jadpo", CONFIG),
+            ("domains/lighting/entities/lamp.jadpo", LAMP),
+        ];
+        let db = jadpo_db::Database::default();
+        let project = support::project(&db, Layout::Project, &files);
+        let report = jadpo_check::connections::report(&db, project).markdown;
+        assert_eq!(report.contains("border router"), flag == "true", "{report}");
+        assert!(report.contains(row), "{report}");
+        let record = jadpo_check::acceptances::network::record_text(&db, project)
+            .clone()
+            .flatten()
+            .expect("a record");
+        assert_eq!(record.contains("home"), flag == "true", "{record}");
+        assert!(record.contains(line), "{record}");
+        // And reads back, so acceptances compare it.
+        let read = jadpo_db::record::read(
+            &jadpo_db::record::normalise(&record),
+            &jadpo_db::record::NETWORK,
+        );
+        assert!(read.is_ok(), "{read:?}");
+    }
 }
 
 /// `thread: { dataset: }` gives the Thread network a new device joins

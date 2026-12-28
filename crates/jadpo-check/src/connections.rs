@@ -2692,10 +2692,33 @@ pub struct Row {
 
 /// The report, once the connections read cleanly.
 pub fn report(db: &dyn Db, project: Project) -> Report {
-    let rows = hosts(db, project, true);
+    let mut rows = hosts(db, project, true);
+    rows.extend(border_routers(db, project));
+    rows.sort_by(|a, b| (&a.connection, &a.host).cmp(&(&b.connection, &b.host)));
     let databases = crate::databases::database_connections(db, project);
     let identity = crate::identity::identity(db, project);
     report_of(&rows, databases, identity)
+}
+
+/// The Thread network of each connection that makes Jadpo its border
+/// router (area 11, "Jadpo as a border router"; chunk MT16), which the
+/// runtime routes to and from, so it is no domain's. The network record
+/// says so on a line of its own.
+fn border_routers(db: &dyn Db, project: Project) -> impl Iterator<Item = Row> {
+    let found = crate::matter::matter_connections(db, project).list.iter();
+    found
+        .filter(|matter| matter.border_router().is_some())
+        .map(|matter| Row {
+            connection: matter.name.clone(),
+            host: "its Thread network".to_string(),
+            address: None,
+            setting: None,
+            image: None,
+            registered: None,
+            when: None,
+            reached_for: "Jadpo as its border router".to_string(),
+            domains: Vec::new(),
+        })
 }
 
 /// Every host the app can reach, by connection and host; with `domains`,

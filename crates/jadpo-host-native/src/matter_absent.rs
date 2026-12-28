@@ -49,6 +49,14 @@ pub fn fabric(
     }
 }
 
+/// Never a border router, which only a Matter connection makes a server.
+pub fn border_router<'a>(
+    _plan: &jadpo_std::RuntimePlan,
+    _fabric: Option<&'a Arc<MatterFabric>>,
+) -> Result<Option<&'a str>, Vec<Value>> {
+    Ok(None)
+}
+
 /// The folder `jadpo matter`'s sockets are in; a host without Matter opens
 /// none there.
 pub fn folder(_var: &dyn Fn(&str) -> Option<String>) -> PathBuf {

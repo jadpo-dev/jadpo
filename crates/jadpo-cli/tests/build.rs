@@ -222,3 +222,63 @@ fn a_cargo_that_cant_read_the_workspace_is_a_failed_build_not_a_fetch() {
     assert!(shown.contains("error: failed to parse manifest"), "{shown}");
     assert!(!shown.contains("Fetching the runtime's crates"), "{shown}");
 }
+
+/// A house whose app is its Thread network's border router and looks at the
+/// devices each night, so its one deployable holds the connection. It checks
+/// on any system, and only a build knows which one it is for (chunk MT16).
+const BORDER_ROUTER: [(&str, &str); 6] = [
+    (
+        "app.jadpo",
+        "application {\n    connections: {\n        main: {\n            driver: Driver.postgres\n        }\n        home: {\n            driver: Driver.matter\n            fabric: config.home_fabric\n            domains: [lighting]\n            thread: {\n                radio: config.thread_radio\n                dataset: config.home_thread_dataset\n                border_router: true\n            }\n        }\n    }\n    events: {\n        store: main\n    }\n}\n",
+    ),
+    (
+        "config.jadpo",
+        "config {\n    /// The keys of the devices Jadpo controls.\n    home_fabric: Matter.Fabric\n    /// The Thread network's credentials.\n    home_thread_dataset: Matter.ThreadDataset\n    /// The radio's serial device.\n    thread_radio: FilePath\n}\n",
+    ),
+    (
+        "domains/lighting/entities/lamp.jadpo",
+        "/// A lamp, and the part of a Matter device that switches it.\nentity Lamp {\n    id: Uuid\n    endpoint: Matter.Endpoint {\n        unique: true\n    }\n\n    policy: {\n        read: [Access.authenticated]\n        update: [Access.authenticated]\n    }\n}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use lighting\n\npolicy {\n    actions: {\n        lighting.look_devices: [Access.system]\n    }\n}\n",
+    ),
+    (
+        "domains/lighting/actions/look_devices.jadpo",
+        "use app { home }\n\n/// Looks at the house's devices.\naction look_devices() -> Page<Matter.Device> {\n    return home.devices.list()\n}\n",
+    ),
+    (
+        "domains/lighting/schedules/look_nightly.jadpo",
+        "use lighting/actions { look_devices }\n\n/// Looks at the devices each night.\nschedule look_nightly {\n    every: 1d\n    run: look_devices()\n}\n",
+    ),
+];
+
+#[test]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "a border router is built on Linux: jadpo-check's `deployables` has this refusal for any system"
+)]
+fn a_border_router_is_not_built_off_linux() {
+    let root = project("border-router", &BORDER_ROUTER);
+    jadpo(&root, &["migrate", "new", "start"]);
+    jadpo(&root, &["records", "update"]);
+    let check = jadpo(&root, &["check"]);
+    assert_eq!(check.code, 0, "{}{}", check.stdout, check.stderr);
+
+    let output = jadpo(&root, &["build"]);
+    assert_eq!(output.code, 1, "{}{}", output.stdout, output.stderr);
+    for expected in [
+        "`app` can't be a border router on ",
+        "border_router: true",
+        "needs Linux",
+        "rule: deployable.target_unsupported",
+        "build stopped: 1 error",
+    ] {
+        assert!(output.stdout.contains(expected), "{}", output.stdout);
+    }
+    assert!(!root.join("build/target").exists());
+    assert!(!root.join("build/rust").exists());
+    let json = jadpo(&root, &["build", "--json"]);
+    let document: serde_json::Value = serde_json::from_str(&json.stdout).expect("JSON");
+    assert_eq!(document["ok"], false, "{document}");
+}

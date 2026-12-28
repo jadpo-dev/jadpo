@@ -176,6 +176,9 @@ pub fn said(family: &Family, subject: &str, change: &str) -> String {
         "NetworkChange.host_added" => {
             format!("connection `{subject}` can now reach a host it couldn't")
         }
+        super::compare::BORDER_ROUTER => {
+            format!("connection `{subject}` now makes Jadpo its Thread network's border router")
+        }
         "PackageChange.git_source" => format!(
             "`{subject}` is installed from git, where no registry verifies who published it"
         ),

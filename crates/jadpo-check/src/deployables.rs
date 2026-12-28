@@ -1549,6 +1549,61 @@ fn too_often(db: &dyn Db, project: Project, deployable: &Deployable, at: &Span) 
     out
 }
 
+/// The Matter connection `deployable` holds that makes Jadpo its Thread
+/// network's border router (area 11, "Jadpo as a border router"; chunk
+/// MT16), and the first way it is reached.
+pub fn border_router<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    deployable: &Deployable,
+) -> Option<(&'db crate::matter::MatterConnection, &'db Via)> {
+    let listed = &deployables(db, project).list;
+    let at = listed.iter().position(|one| one.name == deployable.name)?;
+    let reached = reaches(db, project).get(at)?;
+    let all = &crate::matter::matter_connections(db, project).list;
+    all.iter()
+        .filter(|matter| matter.border_router().is_some())
+        .find_map(|matter| Some((matter, reached.connections.get(&matter.name)?)))
+}
+
+/// Why `deployable`, which makes Jadpo a border router, can't be built for
+/// a machine running `os`, as `std::env::consts::OS` names it: only Linux
+/// has the network interface and the permissions it takes. `jadpo build`
+/// asks, since a native deployable runs on the system it is built on.
+pub fn border_router_refused(
+    db: &dyn Db,
+    project: Project,
+    deployable: &Deployable,
+    os: &str,
+) -> Option<Diagnostic> {
+    if os == "linux" || deployable.builds_for() != DeployTarget::Native {
+        return None;
+    }
+    let (matter, via) = border_router(db, project, deployable)?;
+    let system = match os {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        other => other,
+    };
+    let (name, home) = (&deployable.name, &matter.name);
+    Some(
+        Diagnostic::new(
+            &rule::DEPLOYABLE_TARGET_UNSUPPORTED,
+            format!("`{name}` can't be a border router on {system}, which this build is for"),
+        )
+        .at(matter.border_router()?.clone(), "needs Linux")
+        .reason(format!(
+            "A border router routes through a network interface of its own, which takes Linux's TUN device and two of its permissions, {}, and `jadpo build` builds a native deployable for the system it runs on. `{name}` reaches `{home}` {}.",
+            crate::and_list(&jadpo_std::matter::BORDER_ROUTER_CAPABILITIES.map(|one| format!("`{one}`"))),
+            via.words()
+        ))
+        .next_for(
+            format!("Build `{name}` on Linux, or remove `border_router: true` from `{home}`"),
+            jadpo_diag::Decider::Human,
+        ),
+    )
+}
+
 /// What [`target_problems`] says of a deployable built for Workers that
 /// reaches the Matter connection `name` (area 11, "Where it runs"; chunk
 /// MT1).

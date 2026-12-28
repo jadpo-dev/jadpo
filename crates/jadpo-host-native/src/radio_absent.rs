@@ -22,12 +22,28 @@ pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
     None
 }
 
+/// No border router, which a radio's network alone has.
+#[derive(Debug)]
+pub(crate) enum BorderRouter {}
+
+impl BorderRouter {
+    pub(crate) fn open() -> Result<BorderRouter, Vec<(&'static str, String)>> {
+        let why = "this server was built without OpenThread, which runs its radio";
+        Err(vec![("radio_unbuilt", why.to_string())])
+    }
+
+    pub(crate) fn interface(&self) -> &str {
+        match *self {}
+    }
+}
+
 pub(crate) struct Radio;
 
 impl Radio {
     pub(crate) fn start(
         _setting: &RadioSetting,
         _dataset: &jadpo_matter::ThreadDataset,
+        _border: Option<&BorderRouter>,
         _mesh: &Mesh,
         _told: &async_channel::Sender<Happened>,
     ) -> Option<Radio> {

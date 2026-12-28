@@ -6,7 +6,8 @@
 //! (`interface:`), whether devices with the CSA's test certificates may
 //! join (`test_devices:`, chunk MT2) and the Wi-Fi and Thread networks a
 //! new device is given (`wifi:`, chunk MT8; `thread:`, chunk MT9, with
-//! Jadpo's own radio on it, chunk MT12). An app has at most one
+//! Jadpo's own radio on it, chunk MT12, which may make Jadpo its border
+//! router, chunk MT16). An app has at most one
 //! (`connection.matter_repeated`), its devices are kept in the events
 //! store, and it runs natively only: a deployable built for Workers that
 //! reaches it is refused, and so is a second deployable reaching it
@@ -38,9 +39,8 @@ pub const MATTER_KEYS: [&str; 11] = [
     "thread",
 ];
 
-/// The parts of `thread:` the language decides and this compiler doesn't
-/// build yet, each with what comes with it.
-const LATER: [(&str, &str); 1] = [("border_router", "Jadpo as a border router")];
+/// What `thread:` gives.
+const THREAD_KEYS: [&str; 3] = ["dataset", "radio", "border_router"];
 
 /// `wifi: { ssid: password: }`: the network a new device is given, each a
 /// setting's name.
@@ -52,14 +52,18 @@ pub struct MatterWifi {
     pub password: String,
 }
 
-/// `thread: { dataset: radio: }`: the Thread network a new device is given,
-/// by the name of the `Matter.ThreadDataset` setting that holds it, and
-/// the `FilePath` setting naming the serial device of the radio that puts
-/// Jadpo on that network itself, where it has one (chunk MT12).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// `thread: { dataset: radio: border_router: }`: the Thread network a new
+/// device is given, by the name of the `Matter.ThreadDataset` setting that
+/// holds it, and the `FilePath` setting naming the serial device of the
+/// radio that puts Jadpo on that network itself, where it has one (chunk
+/// MT12).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatterThread {
     pub dataset: String,
     pub radio: Option<String>,
+    /// Where `border_router: true` makes Jadpo that network's border
+    /// router (chunk MT16), when it does.
+    pub border_router: Option<Span>,
 }
 
 /// `interface:`, written out or read from a setting.
@@ -103,6 +107,14 @@ pub struct MatterConnection {
     pub complete: bool,
 }
 
+impl MatterConnection {
+    /// Where `border_router: true` makes Jadpo its Thread network's border
+    /// router, when it does (chunk MT16).
+    pub fn border_router(&self) -> Option<&Span> {
+        self.thread.as_ref()?.border_router.as_ref()
+    }
+}
+
 /// Every Matter connection, in the order they are declared, and the
 /// problems with them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -131,9 +143,11 @@ const AUDIT_REASON: &str = "`audit: { retention: { after: } }` says how long the
 
 const WIFI_REASON: &str = "`wifi:` is the Wi-Fi network a new device is given as it is paired over Bluetooth: `ssid:`, the network's name, a `Text` setting, and `password:`, a `secret: true` setting read from each deployment's environment. Only the connection reads them, and only a device whose certificates it has verified is given them.";
 
-const THREAD_REASON: &str = "`thread:` is the Thread network a new device is given as it is paired over Bluetooth: `dataset:`, a `Matter.ThreadDataset` setting, which holds the network's credentials as its border router gives them. It is always secret, only the connection reads it, and only a device whose certificates it has verified is given it. `radio:`, a `FilePath` setting, may name the serial device of a radio that puts Jadpo on that network itself.";
+const THREAD_REASON: &str = "`thread:` is the Thread network a new device is given as it is paired over Bluetooth: `dataset:`, a `Matter.ThreadDataset` setting, which holds the network's credentials as its border router gives them. It is always secret, only the connection reads it, and only a device whose certificates it has verified is given it. `radio:`, a `FilePath` setting, may name the serial device of a radio that puts Jadpo on that network itself, and `border_router: true` beside it makes Jadpo that network's border router.";
 
 const RADIO_REASON: &str = "`radio:` is the serial device of a USB Thread radio on OpenThread's co-processor firmware, such as `/dev/ttyACM0`, through which Jadpo is a router on the network `dataset:` names. It differs from machine to machine, so it is a `FilePath` setting, read from each deployment's environment.";
+
+const BORDER_ROUTER_REASON: &str = "`border_router: true` makes Jadpo the border router of its own Thread network, so the rest of your network reaches the network's devices through the radio `radio:` names. It changes how your network routes, so it is written out where a person reviews it, never read from a setting.";
 
 const INTERFACE_REASON: &str = "`interface:` names the network interface devices are found on, such as `eth0`, as the machine names it: 1 to 15 letters, digits, `.`, `_`, `-` and `:`, written out or read from a `Text` setting. Without it every interface but loopback and those a container engine or VPN made is used.";
 
@@ -631,6 +645,7 @@ impl Reading<'_, '_> {
         let mut dataset = None;
         // `Some(None)` for one that doesn't read.
         let mut radio = None;
+        let mut border_router = None;
         for (part, value) in tree::members(Some(block)) {
             let key = node_span(self.path, part.syntax());
             let word = name_text(&part).unwrap_or_default();
@@ -641,18 +656,9 @@ impl Reading<'_, '_> {
             } else if word == "radio" {
                 let at = self.span_of(&value);
                 radio = Some(self.radio(&value, at));
-            } else if let Some((_, with)) = LATER.iter().find(|(later, _)| *later == word) {
-                self.problems.push(
-                    Diagnostic::new(
-                        &rule::TOOLCHAIN_NOT_BUILT_YET,
-                        format!("A Matter connection's `{word}:` in `thread:` isn't built yet"),
-                    )
-                    .at(key, "decided, not built")
-                    .reason(format!(
-                        "The language decides `{word}:` (External services, \"Thread networks\"), and it comes with {with}; this compiler can't keep to it yet, so an application that gives it couldn't run as written."
-                    ))
-                    .next(format!("Leave `{word}:` out for now")),
-                );
+            } else if word == "border_router" {
+                let at = self.span_of(&value);
+                border_router = Some(self.border_router(&value, at.clone()).map(|on| (on, at)));
             } else {
                 let problem = Diagnostic::new(
                     &rule::CONNECTION_KEY_INVALID,
@@ -660,13 +666,12 @@ impl Reading<'_, '_> {
                 )
                 .at(key.clone(), "not a part of `thread:`")
                 .reason(THREAD_REASON);
-                self.problems
-                    .push(match nearest(&word, ["dataset", "radio"]) {
-                        Some(near) => problem
-                            .next(format!("Use `{near}:` instead of `{word}:`"))
-                            .edit(key, near),
-                        None => problem.next(format!("Remove `{word}:`")),
-                    });
+                self.problems.push(match nearest(&word, THREAD_KEYS) {
+                    Some(near) => problem
+                        .next(format!("Use `{near}:` instead of `{word}:`"))
+                        .edit(key, near),
+                    None => problem.next(format!("Remove `{word}:`")),
+                });
             }
         }
         if !given {
@@ -682,13 +687,45 @@ impl Reading<'_, '_> {
                 )),
             );
         }
+        let border_router = match border_router {
+            Some(Some((true, at))) => Some(at),
+            _ => None,
+        };
+        if let (Some(at), None) = (&border_router, &radio) {
+            self.problems.push(
+                Diagnostic::new(
+                    &rule::CONNECTION_KEY_MISSING,
+                    format!("`{connection}`'s `thread:` has a border router and no radio"),
+                )
+                .at(at.clone(), "no `radio:` beside it")
+                .reason(BORDER_ROUTER_REASON)
+                .next("Add `radio: config.thread_radio`, a `FilePath` setting naming the radio's serial device, or remove `border_router: true`".to_string()),
+            );
+        }
         Some(MatterThread {
             dataset: dataset?,
             radio: match radio {
                 Some(read) => Some(read?),
                 None => None,
             },
+            border_router,
         })
+    }
+
+    /// `thread:`'s `border_router:`, `true` or `false` written out.
+    fn border_router(&mut self, option: &ast::Member, span: Span) -> Option<bool> {
+        if let Some(Const::Bool(flag)) = option.value().as_ref().map(Const::from_expr) {
+            return Some(flag);
+        }
+        let connection = self.connection;
+        self.invalid(
+            format!("`{connection}`'s `border_router:` isn't `true` or `false`"),
+            span,
+            "not a flag",
+            BORDER_ROUTER_REASON,
+            "Write `border_router: true`, or remove it".to_string(),
+        );
+        None
     }
 
     /// `thread:`'s `radio:`, a `FilePath` setting by name.

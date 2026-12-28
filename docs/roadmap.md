@@ -81,7 +81,7 @@ own Thread radio is OpenThread, embedded through esp-rs/openthread over
 Spinel. Neither the C++ SDK nor ot-br-posix is used. The stages are taken
 in order: devices on the network (to MT7), Bluetooth and Thread
 datasets (MT8 to MT11), a radio of Jadpo's own, and Jadpo
-as a border router (MT16 to MT20). Each
+as a border router (MT17 to MT20). Each
 chunk turns the fragments of the topics it builds into checked examples,
 and designs each CLI screen it builds with the design skills first.
 Stage one covers the devices most homes have: lights, plug sockets with
@@ -110,18 +110,8 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT16 OpenThread's border router, built in** `opus · xhigh`:
-  area 11, "Jadpo as a border router". OpenThread's border-routing
-  features in the native crate; `border_router: true` and its checks;
-  `NetworkChange.border_router`; `CAP_NET_ADMIN`, `CAP_NET_RAW` and a TUN
-  device checked as the deployable starts and listed by `jadpo build`;
-  refused where it is written for a deployable that isn't Linux. Done
-  when a deployable lacking a permission stops naming it, one with them
-  brings up its interface, and a macOS build with `border_router: true` is
-  refused.
-  Rows: area 11, "Jadpo as a Thread border router".
 - [ ] **MT17 Router advertisements on the infrastructure link** `opus ·
-  xhigh` after MT16: area 11, "Jadpo as a border router". Announcing
+  xhigh`: area 11, "Jadpo as a border router". Announcing
   routes to the Thread network and an address range when none exists,
   neighbour discovery, and sharing one network with other border routers.
   Done when another host in a Linux network namespace takes Jadpo's route

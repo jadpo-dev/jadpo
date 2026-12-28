@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use jadpo_matter::OnRadio;
 use jadpo_runtime::fabric::{
@@ -20,7 +20,7 @@ use jadpo_runtime::fabric::{
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
 
-use crate::radio::{Mesh, Radio};
+use crate::radio::{BorderRouter, Mesh, Radio};
 
 /// What the connection says of how its controller runs: the name other
 /// apps show for this one, the interface devices are found on, whether
@@ -61,6 +61,9 @@ pub struct MatterFabric {
     handle: Mutex<Option<jadpo_matter::Handle>>,
     /// Its own Thread radio, in use while the controller runs.
     radio: Mutex<Option<Radio>>,
+    /// The interface that radio's network is routed through, where Jadpo is
+    /// its border router, up as long as the server runs (chunk MT16).
+    border: OnceLock<BorderRouter>,
     /// The network it is on, once it is, which outlasts it.
     mesh: Mesh,
     /// What happened to that radio, for the worker holding the fabric.
@@ -144,6 +147,7 @@ impl MatterFabric {
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
             radio: Mutex::new(None),
+            border: OnceLock::new(),
             mesh: Default::default(),
             heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
@@ -250,7 +254,8 @@ impl MatterFabric {
         };
         let mut radio = lock(&self.radio);
         if radio.is_none() {
-            *radio = Radio::start(setting, dataset, &self.mesh, &self.heard.0);
+            let border = self.border.get();
+            *radio = Radio::start(setting, dataset, border, &self.mesh, &self.heard.0);
         }
     }
 
@@ -893,6 +898,35 @@ pub fn fabric(
                 format!("`{variable}` isn't a fabric `jadpo matter fabric new` made: {error}."),
             )
         })
+}
+
+/// Brings up the network interface of the Thread border router `plan`'s
+/// Matter connection makes this server, kept by `fabric` until it is
+/// dropped: its name, `Ok(None)` for a server that is none. `Err` a problem
+/// for each permission or device the server lacks, with its fix (area 11,
+/// "Jadpo as a border router"; chunk MT16). `jadpo dev`, which runs as the
+/// person at the terminal, never asks for one.
+pub fn border_router<'a>(
+    plan: &jadpo_std::RuntimePlan,
+    fabric: Option<&'a Arc<MatterFabric>>,
+) -> Result<Option<&'a str>, Vec<Value>> {
+    let connection = jadpo_std::connections::border_router(&plan.connections);
+    let (Some(connection), Some(fabric)) = (connection, fabric) else {
+        return Ok(None);
+    };
+    let opened = BorderRouter::open().map_err(|missing| {
+        let problem = |(word, said): (&str, String)| {
+            json!({
+                "problem": word,
+                "connection": connection,
+                "message": format!(
+                    "`{connection}` makes Jadpo a border router (`border_router: true`), but {said}."
+                ),
+            })
+        };
+        missing.into_iter().map(problem).collect::<Vec<_>>()
+    })?;
+    Ok(Some(fabric.border.get_or_init(|| opened).interface()))
 }
 
 /// Why a server built without `radio` doesn't start `connection`, which

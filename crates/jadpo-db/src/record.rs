@@ -202,7 +202,7 @@ pub const NETWORK: Kind = Kind {
     update: "`jadpo records update`",
     command: "jadpo records update",
     headings: &["connection"],
-    facts: &["for", "service", "host"],
+    facts: &["for", "service", "host", "border_router"],
     older: &[],
 };
 

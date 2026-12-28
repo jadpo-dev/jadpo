@@ -43,6 +43,7 @@ use jadpo_diag::{Decider, Diagnostic, nearest, rule};
 use jadpo_plan::Plan;
 use jadpo_std::DeployTarget;
 use jadpo_std::connections::ConnectionDriver;
+use jadpo_std::matter::{BORDER_ROUTER_CAPABILITIES, BORDER_ROUTER_DEVICE};
 use jadpo_term::{Block, Fact, Json, Outcome, Screen};
 
 use crate::check::{Checked, checked_before, reported};
@@ -73,7 +74,7 @@ pub fn build(call: &Call) -> Reply {
     }
     let Checked {
         loaded, written, ..
-    } = checked;
+    } = &checked;
     let db = &loaded.db;
     let project = loaded.project;
     let declared = jadpo_check::deployables::deployables(db, project);
@@ -84,6 +85,32 @@ pub fn build(call: &Call) -> Reply {
         },
         None => declared.list.iter().collect(),
     };
+    // A native deployable runs on the system it is built on, and a border
+    // router on Linux alone (chunk MT16): said before anything is fetched
+    // or compiled.
+    let refused: Vec<Diagnostic> = chosen
+        .iter()
+        .filter_map(|deployable| {
+            jadpo_check::deployables::border_router_refused(
+                db,
+                project,
+                deployable,
+                std::env::consts::OS,
+            )
+        })
+        .collect();
+    if !refused.is_empty() {
+        return reported(
+            &cwd,
+            Checked {
+                diagnostics: refused,
+                ..checked
+            },
+            started.elapsed(),
+            "build stopped",
+            call.flag("--full"),
+        );
+    }
     let lock = std::fs::read(root.join(jadpo_db::LOCK)).unwrap_or_default();
     let source = stamp::commit(&root);
     let stores = stamp::stores(db, project);
@@ -347,6 +374,10 @@ pub fn build(call: &Call) -> Reply {
                         .into_iter()
                         .map(|(connection, image, _, _)| (connection, image))
                         .collect(),
+                    border_router: jadpo_std::connections::border_router(
+                        &plan.runtime().connections,
+                    )
+                    .is_some(),
                 }
             }
             Host::Workers(_) => {
@@ -451,7 +482,7 @@ pub fn build(call: &Call) -> Reply {
         };
         let openapi = match documents(
             &root,
-            &written,
+            written,
             &deployable.serves,
             &format!("{out}/openapi"),
         ) {
@@ -968,6 +999,9 @@ enum Artifact {
         tick: Option<u64>,
         compose: Option<String>,
         services: Vec<(String, String)>,
+        /// Whether it is a Thread network's border router, which needs
+        /// Linux's permissions and a TUN device (chunk MT16).
+        border_router: bool,
     },
     /// A Worker: its Wrangler file and its module, beside the module's
     /// JavaScript and Jadpo's shim, the module's size, raw and gzipped,
@@ -1027,8 +1061,13 @@ fn shown(built: Built) -> Reply {
                 tick,
                 compose,
                 services,
+                border_router,
             } => {
                 let mut fields = vec![("binary".to_string(), binary.clone())];
+                if *border_router {
+                    let needs = [&BORDER_ROUTER_CAPABILITIES[..], &[BORDER_ROUTER_DEVICE]];
+                    fields.push(("needs".to_string(), needs.concat().join(", ")));
+                }
                 if let Some(every) = tick {
                     fields.push((
                         "tick".to_string(),
@@ -1241,10 +1280,28 @@ fn shown(built: Built) -> Reply {
                     ),
                     Artifact::Worker { .. } => (Json::Null, Json::array(Vec::<Json>::new())),
                 };
+                let border_router = matches!(
+                    binary.artifact,
+                    Artifact::Native {
+                        border_router: true,
+                        ..
+                    }
+                );
+                let needs = |these: &[&'static str]| {
+                    let these = if border_router { these } else { &[] };
+                    Json::array(these.iter().copied())
+                };
                 Json::object([
                     ("deployable", binary.name.as_str().into()),
                     ("target", binary.target.into()),
                     ("binary", native),
+                    (
+                        "needs",
+                        Json::object([
+                            ("capabilities", needs(&BORDER_ROUTER_CAPABILITIES)),
+                            ("devices", needs(&[BORDER_ROUTER_DEVICE])),
+                        ]),
+                    ),
                     ("compose", compose),
                     ("services", services),
                     ("tick", tick),
@@ -1783,6 +1840,7 @@ mod tests {
                     tick: None,
                     compose: None,
                     services: Vec::new(),
+                    border_router: false,
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),
@@ -1860,6 +1918,7 @@ mod tests {
                     tick: None,
                     compose: Some("build/target/app/compose.yaml".into()),
                     services: vec![("pdfs".into(), image.into())],
+                    border_router: false,
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),
@@ -1897,6 +1956,59 @@ mod tests {
         );
     }
 
+    /// What a Thread border router's service manager gives it (area 11,
+    /// "Jadpo as a border router"; chunk MT16).
+    #[test]
+    fn a_border_routers_permissions_and_device_are_listed() {
+        for (border_router, line, needs) in [
+            (
+                true,
+                "  needs: CAP_NET_ADMIN, CAP_NET_RAW, /dev/net/tun\n",
+                r#""needs":{"capabilities":["CAP_NET_ADMIN","CAP_NET_RAW"],"devices":["/dev/net/tun"]}"#,
+            ),
+            (false, "", r#""needs":{"capabilities":[],"devices":[]}"#),
+        ] {
+            let built = Built {
+                binaries: vec![Binary {
+                    name: "app".into(),
+                    declared: false,
+                    target: "native",
+                    artifact: Artifact::Native {
+                        binary: "build/target/app/app".into(),
+                        tick: None,
+                        compose: None,
+                        services: Vec::new(),
+                        border_router,
+                    },
+                    openapi: Vec::new(),
+                    build: "b_e20fc10f5474".into(),
+                    serves: Vec::new(),
+                    runs: Vec::new(),
+                    per_instance: Vec::new(),
+                }],
+                commit: Some("8d113e6".into()),
+                modified: false,
+                settings: Vec::new(),
+                migrations: false,
+                rust: None,
+                crates: 0,
+                seconds: 1.0,
+            };
+            let Reply::Done {
+                text: crate::run::Text::Screen(screen),
+                data,
+            } = shown(built)
+            else {
+                panic!("a screen");
+            };
+            let text = screen.render(&jadpo_term::Style::new(jadpo_term::Mode::Plain));
+            assert_eq!(text.contains("needs:"), border_router, "{text}");
+            assert!(text.contains(line), "{text}");
+            let data = data.to_line();
+            assert!(data.contains(needs), "{data}");
+        }
+    }
+
     #[test]
     fn a_deployable_another_scheduler_ticks_says_how_often_to_run_its_tick() {
         assert_eq!(how_often(60_000), "each minute");
@@ -1913,6 +2025,7 @@ mod tests {
                     tick,
                     compose: None,
                     services: Vec::new(),
+                    border_router: false,
                 },
                 openapi: Vec::new(),
                 build: "b_e20fc10f5474".into(),

@@ -47,6 +47,7 @@ fn a_process_with_a_radio() {
         device: device.into(),
         dataset: Zeroizing::new(bytes(text.trim())),
         mesh: mesh.clone(),
+        own: None,
     };
     let radio = Radio::start(config, |happened| {
         let line = match happened {

@@ -2280,6 +2280,7 @@ dependencies = [
  "async-io",
  "domain",
  "futures-lite",
+ "jadpo-std",
  "p256",
  "rustix",
  "serial2",

@@ -81,6 +81,27 @@ pub fn over(mesh: &jadpo_thread::Mesh) -> Arc<dyn jadpo_matter::Mesh> {
     Arc::new(Mesh(mesh.clone()))
 }
 
+/// Jadpo's own network interface as its Thread network's border router
+/// (chunk MT16), up until it is dropped.
+#[derive(Debug)]
+pub(crate) struct BorderRouter(jadpo_thread::border::Interface);
+
+impl BorderRouter {
+    /// Brings it up: `Err` a word and a sentence for each thing the machine
+    /// or the server's permissions lack.
+    pub(crate) fn open() -> Result<BorderRouter, Vec<(&'static str, String)>> {
+        let said = |missing: &jadpo_thread::border::Missing| (missing.word(), missing.to_string());
+        jadpo_thread::border::open()
+            .map(BorderRouter)
+            .map_err(|missing| missing.iter().map(said).collect())
+    }
+
+    /// The interface's name.
+    pub(crate) fn interface(&self) -> &str {
+        self.0.name()
+    }
+}
+
 /// A radio in use, on a thread of its own, until it is stopped.
 pub(crate) struct Radio {
     running: jadpo_thread::Radio,
@@ -90,9 +111,11 @@ impl Radio {
     /// Starts using `setting`'s radio on the network `dataset` holds. A
     /// radio that can't be used stops nothing else, since devices on other
     /// networks are reached all the same: `told` is what happened to it.
+    /// `border` is the network's border router, when Jadpo is.
     pub(crate) fn start(
         setting: &RadioSetting,
         dataset: &jadpo_matter::ThreadDataset,
+        border: Option<&BorderRouter>,
         mesh: &Mesh,
         told: &async_channel::Sender<Happened>,
     ) -> Option<Radio> {
@@ -100,6 +123,7 @@ impl Radio {
             device: setting.device.clone(),
             dataset: zeroize::Zeroizing::new(dataset.tlvs().to_vec()),
             mesh: mesh.0.clone(),
+            own: border.map(|border| border.0.index()),
         };
         let variable = setting.variable.clone();
         let said = move |message: &str| said(&variable, message);

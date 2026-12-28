@@ -163,7 +163,7 @@ Rust 1.88 or later).
 | `jadpo-drivers` | Capability drivers over a host-supplied transport, a cargo feature each: PostgreSQL, the package driver (JSON over HTTP), the S3 driver over the same HTTP, SMTP, and Redis | yes |
 | `jadpo-host-native` | tokio and hyper: the HTTP listener, timers, the background work a response leaves, the disk driver `jadpo dev` keeps files with, HTTP for the package driver, the container engine's client for services run by Jadpo; the inbox with email | |
 | `jadpo-matter` | The Matter controller (area 11), native only, on rs-matter: a fabric's keys and certificates, made, issued again and read from its setting, and the root key kept apart; device attestation against the trust store each release carries, and making that store from a reading of the CSA's ledger; the controller on a thread of its own, pairing a device on the network, or out of its box over Bluetooth, step by step, commanding, watching, sharing and removing one, with a bound on everything a device sends; with its feature `border-router`, which only `jadpo` turns on, reading a Thread border router's dataset; and the test rig's virtual devices, an example built on rs-matter's device side | |
-| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them |
+| `jadpo-thread` | A Thread radio of Jadpo's own (area 11), native only, on Linux and macOS: a dongle's serial device, Spinel's framing and the questions that tell its firmware; and, with the feature `openthread`, OpenThread over it on a thread of its own, through the `openthread` crate, with the server its network's devices register with and Matter's messages to and from them; and, on Linux, the network interface Jadpo routes that network through as its border router |
 | `jadpo-host-workers` | wasm-bindgen and Jadpo's own bindings to Workers: `connect()` sockets, `fetch()`, timers, `waitUntil`, bindings (§2.6, "The Workers host"); with `testing`, a test Worker's handler (§2.6, "Route tests on workerd") | yes |
 | `jadpo-term` | The [CLI design language](cli-design-language.md): rich, plain and JSON output | |
 | `jadpo-test` | Test runner, PostgreSQL harness, field-by-field value diffs; the differential comparison with compiled code, natively and inside workerd | |
@@ -269,8 +269,8 @@ same isolation tests, and is never served with. No seccomp filter is set:
 what limits a package's code that got out of the interpreter is the
 namespaces, and the container Cloudflare runs the verifier in, which holds
 nothing else. CI's `tests`
-job installs bubblewrap and sets `JADPO_REQUIRE_SANDBOX`, so those tests can't
-silently skip, and `.github/workflows/verifier-image.yml` starts the image
+job installs bubblewrap and sets `JADPO_REQUIRE_SANDBOX`, so those tests, and
+`jadpo-thread`'s in a network of their own, can't silently skip, and `.github/workflows/verifier-image.yml` starts the image
 and uses it before anything is published (`deploy/verifier/smoke.py`).
 
 **`jadpo-registry`** is what the `jadpo` tool and the registry
@@ -7516,8 +7516,30 @@ it would check strangers' signatures with the Mbed TLS OpenThread carries.
 `advert` says in the network data that the server is here, unless another
 is there, and takes it back as the app stops. The crate has no call for that
 either, so `advert.rs` makes four of `openthread-sys`'s through
-`OpenThread::with_instance`; it is the one file of the workspace with
-`unsafe`, which the crate's own `[lints]` denies elsewhere.
+`OpenThread::with_instance`. It and `border/tun.rs`, below, are the
+workspace's only files with `unsafe`, which the crate's own `[lints]`
+denies elsewhere.
+
+`border` is the network interface Jadpo routes its Thread network through as
+the border router (`border_router: true`, `MatterThread::border_router`), on
+Linux alone; it needs no OpenThread, so the workspace's lint and tests build
+it. `border::open` reads the process's effective capabilities and opens
+`/dev/net/tun`, giving every `Missing` thing at once, each with what was
+found and its fix. `border/tun.rs` then makes the interface with the one
+`ioctl` Linux has for that (`TUNSETIFF`), and `border/netlink.rs` sets its
+MTU to 1,280, turns off the address the kernel would give it, and brings it
+up. `host-native`'s `matter::border_router` opens it as a deployable starts,
+after the fabric's settings are read, and the `MatterFabric` keeps it until
+the process ends; nothing makes it persist, so the kernel removes it as its
+descriptor closes, a killed process's too, and it is closed in the programs
+the server starts. `jadpo dev` never calls it. Nothing reads or writes the
+descriptor yet. `stack` leaves that interface's addresses out of the
+machine's own networks, by its number, or `Prefixes` would refuse the
+network's own prefix; and `jadpo-matter`'s mDNS leaves out every interface
+named `jadpo`. `jadpo build` asks
+`jadpo_check::deployables::border_router_refused` before it fetches or
+compiles anything. The network record's `border_router true` line, under the
+connection, is compared for `NetworkChange.border_router`.
 
 `Mesh` is what the rest of Jadpo holds of the network: two bounded queues of
 datagrams, what is registered now, and whether an address is reached through
