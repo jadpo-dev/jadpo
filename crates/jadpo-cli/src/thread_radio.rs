@@ -36,6 +36,10 @@
 //!   should be and isn't is an alert with `reason` and `next`, though the
 //!   radio and its devices are well (*assumption*: what the app was told to
 //!   do isn't done).
+//! - *Which of its devices the home's network finds* is `published`, by
+//!   number: what to compare when another app's hub or phone doesn't find
+//!   one. Those another machine answers for, as a hub that has them now
+//!   does, are counted beside. That none can be found is an alert too.
 //! - *Which way each device is reached* is told only while the radio is on
 //!   its network or there is none: in between nobody knows.
 //! - *Never shown:* the dataset, a key, or which devices they are, for
@@ -223,7 +227,15 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
             routing("range").map(|to| format!("{to} · given to {interface}")),
         );
     }
-    let why = |name: &str| text(name).or(routing(name).map(str::to_string));
+    let published = joined.then_some(&router["published"]);
+    let unpublished = |name: &str| published.and_then(|all| all[name].as_str());
+    if unpublished("reason").is_none() {
+        field("published", published.and_then(|all| found(all, interface)));
+    }
+    let why = |name: &str| {
+        let router = routing(name).or(unpublished(name));
+        text(name).or(router.map(str::to_string))
+    };
     field("reason", why("reason"));
     field("next", why("next"));
     field("devices", Some(devices.field()));
@@ -240,6 +252,12 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
         "joined" if routing("state") == Some("waiting") => (
             Outcome::Alert,
             "border router waiting".to_string(),
+            facts(text("role")),
+            None,
+        ),
+        "joined" if unpublished("reason").is_some() => (
+            Outcome::Alert,
+            "devices not published".to_string(),
             facts(text("role")),
             None,
         ),
@@ -277,6 +295,25 @@ fn with_radio(radio: &Value, connection: &str, devices: &Devices) -> Screen {
         Some(hint) => screen.with(hint),
         None => screen,
     }
+}
+
+/// `4 devices on eth0 · 1 by another machine`: how many of the Thread
+/// network's devices are found on the home's, if any is.
+fn found(published: &Value, interface: &str) -> Option<String> {
+    let count = |name: &str| published[name].as_u64().unwrap_or_default();
+    let (devices, elsewhere) = (count("devices"), count("elsewhere"));
+    if devices + elsewhere == 0 {
+        return None;
+    }
+    let many = usize::try_from(devices).unwrap_or(usize::MAX);
+    let mut said = plural(many, "device", "devices");
+    if !interface.is_empty() {
+        said = format!("{said} on {interface}");
+    }
+    if elsewhere > 0 {
+        said = format!("{said} · {elsewhere} by another machine");
+    }
+    Some(said)
 }
 
 /// `jadpo-4f1e · channel 15 · PAN 0x4f1e`, without the name when nothing

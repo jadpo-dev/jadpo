@@ -258,6 +258,54 @@ fn a_border_router_says_so_and_what_it_announces() {
             "border router waiting: router, 1 device"
         ]
     );
+    // Which devices the home's network finds, once there is one.
+    let publishing = |mut routing: Value, devices: u32, elsewhere: u32| {
+        routing["published"] = json!({
+            "devices": devices,
+            "elsewhere": elsewhere,
+            "reason": null,
+            "next": null,
+        });
+        routing
+    };
+    let published = |routing: Value| {
+        let lines = lines(&router("joined", routing));
+        lines
+            .into_iter()
+            .find(|line| line.starts_with("  published:"))
+    };
+    for (devices, elsewhere, expected) in [
+        (0, 0, None),
+        (1, 0, Some("  published: 1 device on eth0")),
+        (
+            4,
+            1,
+            Some("  published: 4 devices on eth0 · 1 by another machine"),
+        ),
+        (
+            0,
+            2,
+            Some("  published: 0 devices on eth0 · 2 by another machine"),
+        ),
+    ] {
+        let said = published(publishing(announcing(None), devices, elsewhere));
+        assert_eq!(said.as_deref(), expected);
+    }
+    let by_another = published(publishing(quiet("another"), 2, 0));
+    assert_eq!(by_another.as_deref(), Some("  published: 2 devices"));
+    let mut taken = publishing(announcing(None), 0, 0);
+    taken["published"]["reason"] = json!("Another program on this machine keeps it to itself.");
+    taken["published"]["next"] = json!("Find it with `ss -ulpn 'sport = 5353'`");
+    assert_eq!(
+        lines(&router("joined", taken)),
+        [
+            is,
+            route,
+            "  reason: Another program on this machine keeps it to itself.",
+            "  next: Find it with `ss -ulpn 'sport = 5353'`",
+            "devices not published: router, 1 device"
+        ]
+    );
     // What it last announced is no news once the radio is off its network.
     let lost = router("lost", announcing(None));
     assert!(

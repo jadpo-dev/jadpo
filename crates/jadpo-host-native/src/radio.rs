@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use jadpo_matter::mesh::Registered;
 use jadpo_runtime::fabric::Radio as Happened;
-use jadpo_thread::border::{self, Doing};
+use jadpo_thread::border::{self, Doing, Published, Told};
 use jadpo_thread::{State, Status};
 use serde_json::{Value, json};
 
@@ -44,6 +44,10 @@ impl jadpo_matter::Mesh for Mesh {
 
     fn carries(&self, address: &Ipv6Addr) -> bool {
         self.0.carries(address)
+    }
+
+    fn is_own(&self, address: &Ipv6Addr) -> bool {
+        self.0.is_own(address)
     }
 
     fn registered(&self) -> Vec<Registered> {
@@ -89,8 +93,8 @@ pub(crate) fn keep_permissions() -> std::io::Result<()> {
 }
 
 /// Jadpo as its Thread network's border router: a network interface of its
-/// own (chunk MT16), and the network announced on the home's (chunk MT17),
-/// until it is dropped.
+/// own (chunk MT16), and the network announced on the home's (chunk MT17)
+/// with its devices found there (chunk MT18), until it is dropped.
 #[derive(Debug)]
 pub(crate) struct BorderRouter(jadpo_thread::border::BorderRouter);
 
@@ -110,8 +114,14 @@ impl BorderRouter {
             eligible: jadpo_matter::mdns::eligible,
         };
         let told = told.clone();
-        let tell = move |doing: Doing| {
-            if let Some(happened) = happened(&doing) {
+        let tell = move |what: Told| {
+            let happened = match what {
+                Told::Doing(doing) => happened(&doing),
+                Told::Unpublished(why) => Some(Happened::Unpublished {
+                    message: format!("{}. {}.", capital(&why.found()), why.fix()),
+                }),
+            };
+            if let Some(happened) = happened {
                 let _ = told.force_send(happened);
             }
         };
@@ -135,7 +145,7 @@ impl BorderRouter {
 
     /// What `jadpo thread` is told of it.
     pub(crate) fn shown(&self) -> Value {
-        routing(&self.0.doing())
+        routing(&self.0.doing(), &self.0.published())
     }
 }
 
@@ -164,8 +174,9 @@ fn happened(doing: &Doing) -> Option<Happened> {
     })
 }
 
-/// What a border router does, for `jadpo thread`.
-fn routing(doing: &Doing) -> Value {
+/// What a border router does, for `jadpo thread`: which devices are found
+/// is numbers alone, since their names are their own words.
+fn routing(doing: &Doing, published: &Published) -> Value {
     let (state, on, route, range, why) = match doing {
         Doing::Idle => ("idle", None, None, None, None),
         Doing::Anothers => ("another", None, None, None, None),
@@ -190,6 +201,12 @@ fn routing(doing: &Doing) -> Value {
         "range": range.map(|range| range.to_string()),
         "reason": why.map(|why| sentence(&why.found())),
         "next": why.map(border::Waiting::fix),
+        "published": {
+            "devices": published.count.devices,
+            "elsewhere": published.count.elsewhere,
+            "reason": published.refused.as_ref().map(|why| sentence(&why.found())),
+            "next": published.refused.as_ref().map(border::Unpublished::fix),
+        },
     })
 }
 
@@ -328,8 +345,8 @@ fn capital(words: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jadpo_thread::border::Waiting;
     use jadpo_thread::border::announce::Ranges;
+    use jadpo_thread::border::{Count, Unpublished, Waiting};
     use jadpo_thread::{Network, Refusal, Role};
 
     fn status(state: State, name: Option<&str>) -> Status {
@@ -411,7 +428,20 @@ mod tests {
                 "range": range,
                 "reason": null,
                 "next": null,
+                "published": {
+                    "devices": 3,
+                    "elsewhere": 1,
+                    "reason": null,
+                    "next": null,
+                },
             })
+        };
+        let mut published = Published {
+            count: Count {
+                devices: 3,
+                elsewhere: 1,
+            },
+            refused: None,
         };
         let (routed, given) = ("fded:1e33:f167:1::/64", "fd01:2345:6789:cdef::/64");
         let announced = |range: Option<&str>| {
@@ -459,16 +489,25 @@ mod tests {
             ),
         ] {
             assert_eq!(happened(&doing), logged);
-            assert_eq!(routing(&doing), expected);
+            assert_eq!(routing(&doing, &published), expected);
         }
 
         let waiting = Doing::Waiting(Waiting::Several(vec!["eth0".into(), "wlan0".into()]));
         let why = "This machine is on several networks (`eth0`, `wlan0`), and has no default route to say which is the home's.";
         let fix = "Name the home's with `interface:` in the Matter connection";
         assert_eq!(happened(&waiting), quiet(&format!("{why} {fix}.")));
-        let shown = routing(&waiting);
+        let shown = routing(&waiting, &published);
         assert_eq!(shown["state"], "waiting");
         assert_eq!(shown["reason"], why);
         assert_eq!(shown["next"], fix);
+
+        published.refused = Some(Unpublished::Taken);
+        let shown = routing(&announcing(None), &published);
+        assert_eq!(shown["reason"], Value::Null, "it announces all the same");
+        assert_eq!(
+            shown["published"]["reason"],
+            "Another program on this machine keeps mDNS's port, UDP 5353, to itself, so nothing on the home's network finds the Thread network's devices."
+        );
+        assert_eq!(shown["published"]["next"], Unpublished::Taken.fix());
     }
 }
