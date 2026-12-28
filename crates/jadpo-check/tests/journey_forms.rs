@@ -317,7 +317,7 @@ fn an_answer_is_asked_for_once() {
     one(
         &[("[bicycle, note]", "[bicycle, note, bicycle]")],
         "journey.form_invalid",
-        "The form asks for `bicycle` twice",
+        "`bicycle` is asked for twice",
     );
 }
 
@@ -365,7 +365,7 @@ fn a_form_is_never_sent_to_a_get() {
             "on_submit: GET /api/repairs/mechanics",
         )],
         "journey.route_invalid",
-        "`on_submit:` sends what was filled in, and `GET` only reads",
+        "`on_submit:` calls a route that changes something, and `GET` only reads",
     );
 }
 

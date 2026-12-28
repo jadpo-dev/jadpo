@@ -5,6 +5,7 @@
 //! right names the answer to go back to; and what it returns opens the
 //! page of the record it made.
 
+use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
@@ -86,7 +87,7 @@ pub struct FormModel {
 }
 
 /// An answer already asked for, and where.
-type Asked = Vec<(String, Span)>;
+pub(super) type Asked = Vec<(String, Span)>;
 
 impl<'a> Reader<'a> {
     /// `form:`, given the page's address and the route it reads once both
@@ -303,7 +304,7 @@ impl<'a> Reader<'a> {
 
     /// A step's `fields:`, a list of names, or a block when one has
     /// choices.
-    fn fields(
+    pub(super) fn fields(
         &mut self,
         member: &ast::Member,
         input: &str,
@@ -354,7 +355,7 @@ impl<'a> Reader<'a> {
                 self.out.push(
                     Diagnostic::new(
                         &rule::JOURNEY_FORM_INVALID,
-                        format!("The form asks for `{name}` twice"),
+                        format!("`{name}` is asked for twice"),
                     )
                     .at(span, "asked again")
                     .also(first.clone(), "first asked here")
@@ -597,16 +598,7 @@ impl<'a> Reader<'a> {
             .fails
             .iter()
             .filter(|failure| !out.iter().any(|(held, _)| held == *failure))
-            .filter(|failure| {
-                failure_info(
-                    self.db,
-                    self.project,
-                    Name::new(self.db, (*failure).clone()),
-                )
-                .as_ref()
-                .and_then(|info| info.kind.as_deref())
-                .is_some_and(|kind| PUT_RIGHT.contains(&kind))
-            })
+            .filter(|failure| kind_is(self.db, self.project, failure, &PUT_RIGHT))
             .map(|failure| format!("`{failure}`"))
             .collect();
         if !missing.is_empty() {
@@ -623,7 +615,32 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// Whether a failure's kind is one of `kinds`.
+fn kind_is(db: &dyn Db, project: Project, failure: &str, kinds: &[&str]) -> bool {
+    failure_info(db, project, Name::new(db, failure.to_string()))
+        .as_ref()
+        .and_then(|info| info.kind.as_deref())
+        .is_some_and(|kind| kinds.contains(&kind))
+}
+
+/// The failures among `fails` that a button's page should prepare someone
+/// for: those a rule of the app gives, never that a record is gone.
+pub(super) fn put_right(db: &dyn Db, project: Project, fails: &[String]) -> Vec<String> {
+    fails
+        .iter()
+        .filter(|failure| {
+            kind_is(
+                db,
+                project,
+                failure,
+                &["conflict", "invalid_value", "rejected"],
+            )
+        })
+        .cloned()
+        .collect()
+}
+
 /// Whether the sender has to give a field.
-fn required(field: &FieldDef) -> bool {
+pub(super) fn required(field: &FieldDef) -> bool {
     !field.optional && field.default.is_none() && !matches!(field.declared, Ty::Nullable(_))
 }

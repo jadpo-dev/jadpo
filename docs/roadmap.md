@@ -420,13 +420,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
 starts.
 
-- [ ] **PG4 A journey's buttons** `opus · xhigh`: area 22. `actions:` with
-  `on_press:`, `button:` and `needs:`. The graph gains which transition an
-  action makes, so a button is refused at a stage it can't run from, a move
-  no page offers is found, and a refusal the page could have prevented is
-  said. Done when the mistake reviewers missed in the prototype ("Ready to
-  collect" with items unpacked) is an error.
-  Rows: area 22, "A journey's buttons".
 - [ ] **PG5 Pages that know who is looking** `opus · xhigh`: area 22, with
   areas 8 and 9. Whether a page needs sign-in comes from its routes; `only:`
   narrows it; a stage may read differently to the person it is waiting for,
@@ -454,7 +447,9 @@ starts.
   app only through those. Names to confirm.
 - [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
   `load_one:`. Changes reach open pages through channels (area 12), and a
-  press made offline is kept or refused as the page says.
+  press made offline is kept or refused as the page says. A lifecycle move that
+  no page or board offers is found here, since until then the staff half of an
+  app has nowhere to offer its moves.
 - [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
   signed in, choices that depend on each other, and stock or a price that
   changes before paying. Names to confirm.

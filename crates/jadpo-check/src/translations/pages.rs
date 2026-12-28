@@ -26,7 +26,7 @@ use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, 
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::{FormModel, journeys_in};
+use crate::journeys::{FieldModel, FormModel, journeys_in};
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
 
@@ -116,7 +116,9 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             form_words(&lookup, &key, &symbol.name, form, &mut say);
         }
         let shown = written(&lookup, &model.output);
-        for (stage, _) in &model.stages {
+        for stage in &model.stages {
+            let buttons = &stage.buttons;
+            let stage = &stage.name;
             let title = format!("{key}.{STAGES}.{stage}");
             let when = format!(
                 "of the page `{}` when its record is at `{stage}`",
@@ -134,6 +136,25 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                 &shown,
                 format!("The text under the title {when}."),
             );
+            for button in buttons {
+                let label = format!("{title}.actions.{}", button.name);
+                let of = format!("the button `{}` {when}", button.name);
+                say(
+                    label.clone(),
+                    Kind::PageWords,
+                    &shown,
+                    format!("What {of} says."),
+                );
+                if button.needs.is_some() {
+                    say(
+                        format!("{label}.needs"),
+                        Kind::PageWords,
+                        &shown,
+                        format!("Why {of} can't be pressed yet."),
+                    );
+                }
+                field_words(&lookup, &label, &symbol.name, &button.fields, &mut say);
+            }
         }
     }
     out
@@ -162,6 +183,69 @@ fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
     Shown {
         of: output.to_string(),
         fields,
+    }
+}
+
+/// What the answers asked for under `above` are called, and what goes with
+/// choosing one.
+fn field_words(
+    lookup: &Lookup<'_>,
+    above: &str,
+    page: &str,
+    fields: &[FieldModel],
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+    };
+    for field in fields {
+        let label = format!("{above}.fields.{}", field.name);
+        let of = format!("`{}` on the page `{page}`", field.name);
+        say(
+            label.clone(),
+            Kind::PageWords,
+            &nothing,
+            format!("What the answer {of} is called."),
+        );
+        say(
+            format!("{label}.hint"),
+            Kind::PageText,
+            &nothing,
+            format!("Help with the answer {of}."),
+        );
+        let Some(choices) = &field.choices else {
+            continue;
+        };
+        let item = written(lookup, &choices.item);
+        let mut more = |name: &str, item: &Shown, what: &str| {
+            say(
+                format!("{label}.{name}"),
+                Kind::PageWords,
+                item,
+                format!("{what}, for the answer {of}."),
+            );
+        };
+        if field.many {
+            more("none", &nothing, "What is said before anything is added");
+            more("add", &item, "The button that adds one");
+            more("count", &item, "What the number of one is called");
+            more("remove", &item, "The button that takes one away");
+            if choices.price.is_some() {
+                more("total", &nothing, "What the price of them all is called");
+            }
+        } else {
+            more(
+                "none",
+                &nothing,
+                "What is said when there is nothing to choose",
+            );
+        }
+        if choices.left.is_some() {
+            more("left.some", &item, "How many are left");
+            more("left.none", &item, "What is said when none are left");
+            more("left.short", &item, "What is said when too few are left");
+        }
     }
 }
 
@@ -197,54 +281,7 @@ fn form_words(
                 step.name
             ),
         );
-        for field in &step.fields {
-            let label = format!("{title}.fields.{}", field.name);
-            let of = format!("`{}` on the page `{page}`", field.name);
-            say(
-                label.clone(),
-                Kind::PageWords,
-                &nothing,
-                format!("What the answer {of} is called."),
-            );
-            say(
-                format!("{label}.hint"),
-                Kind::PageText,
-                &nothing,
-                format!("Help with the answer {of}."),
-            );
-            let Some(choices) = &field.choices else {
-                continue;
-            };
-            let item = written(lookup, &choices.item);
-            let mut more = |name: &str, item: &Shown, what: &str| {
-                say(
-                    format!("{label}.{name}"),
-                    Kind::PageWords,
-                    item,
-                    format!("{what}, for the answer {of}."),
-                );
-            };
-            if field.many {
-                more("none", &nothing, "What is said before anything is added");
-                more("add", &item, "The button that adds one");
-                more("count", &item, "What the number of one is called");
-                more("remove", &item, "The button that takes one away");
-                if choices.price.is_some() {
-                    more("total", &nothing, "What the price of them all is called");
-                }
-            } else {
-                more(
-                    "none",
-                    &nothing,
-                    "What is said when there is nothing to choose",
-                );
-            }
-            if choices.left.is_some() {
-                more("left.some", &item, "How many are left");
-                more("left.none", &item, "What is said when none are left");
-                more("left.short", &item, "What is said when too few are left");
-            }
-        }
+        field_words(lookup, &title, page, &step.fields, say);
     }
     let check = format!("{form_key}.check");
     say(

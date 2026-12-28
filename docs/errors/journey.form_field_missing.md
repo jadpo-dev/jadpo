@@ -1,6 +1,6 @@
 # `journey.form_field_missing`
 
-A form never asks for something the route it is sent to needs.
+A form or a button never asks for something its route needs.
 
 ## Why Jadpo refuses it
 

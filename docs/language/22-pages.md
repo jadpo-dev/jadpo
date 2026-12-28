@@ -283,6 +283,81 @@ basket: the person adds as many as they want.
 - **Sending it opens the page.** The route returns what the page's address
   needs: a field with the placeholder's name, or the only one of its type.
 
+## Buttons
+<!-- topic: journey-buttons -->
+
+What can be done at a stage is in its `actions:`. Each entry is a button,
+which calls one of the app's routes. Here a shop packs a parcel, then hands
+it over:
+
+```jadpo fragment
+stages: Parcel.stage {
+    packing: {
+        waits_for: {
+            shop: 1d
+        }
+        actions: {
+            ready: {
+                on_press: POST /api/parcels/{parcel_id}/ready
+                needs: ParcelView.packed
+            }
+        }
+    }
+    ready: {
+        waits_for: {
+            customer: 2d
+        }
+        actions: {
+            hand_over: {
+                on_press: POST /api/parcels/{parcel_id}/hand-over
+                button: Button.secondary
+                fields: [taken_by]
+            }
+        }
+    }
+    ...
+}
+```
+
+| Line | What it does |
+|---|---|
+| `ready: {` | Names the button. Its words are kept under this name. |
+| `on_press: POST /api/parcels/{parcel_id}/ready` | The route a press calls. Its `{parcel_id}` comes from the page's address. |
+| `needs: ParcelView.packed` | The button can't be pressed until this is true. It is a `Bool` the page's route returns. |
+| `button: Button.secondary` | Draws it beside the main button. Left out, it is `Button.primary`. |
+| `fields: [taken_by]` | What it asks before it calls the route, written as [a form's](#forms) are. |
+
+`needs:` may also name a `Bool` of a list's rows, as in
+`needs: OrderLineView.packed`. Then it has to be true for every row.
+
+When only the app can tell that a press won't work, the button says which
+failures to explain:
+
+```jadpo fragment
+if_refused: {
+    ShopClosed: {}
+}
+```
+
+The page then shows the failure's own words. With `back_to: taken_by` in the
+block, it also goes back to that answer.
+
+### What the compiler checks in a button
+
+- **It can work at its stage.** The compiler follows the route to the
+  transitions its action makes. If none of them can start from this stage,
+  the button is refused.
+- **Nobody is refused without warning.** Each failure of the route whose kind
+  is `conflict`, `invalid_value` or `rejected` is in `if_refused:`, except one
+  that `needs:` prevents.
+- **Someone else being quicker needs nothing.** A failure given only by a
+  transition's own `conflict:` means the record has moved on, and the page
+  shows its new stage.
+- **It asks for what its route needs**, and for nothing else.
+
+The compiler can't tell which failure `needs:` prevents, so it takes your word
+for one.
+
 ## Words
 <!-- topic: journey-words -->
 
@@ -346,6 +421,24 @@ A choice's words may write what its route returns for it, as in
 `add: "Add {name}"`. The rest of a form's words can't write any value,
 because nothing has been sent yet.
 
+A button's words are under its stage:
+
+```jadpo fragment
+packing: "Being packed" {
+    actions: {
+        ready: "Ready to collect" {
+            needs: "Pack everything first."
+        }
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| a button's own | What the button says. | yes |
+| `needs:` | Why it can't be pressed yet. | yes, with `needs:` |
+| `fields:` | What it asks, as in a form. | yes, with `fields:` |
+
 - **Every stage has a title in every language.** That is each supported
   locale that isn't [in progress](10-configuration-and-time.md#locales-in-progress).
 - **`say:` is optional**, and once one language has it for a stage, every
@@ -370,12 +463,15 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
 | A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
-| A journey's buttons | Not built yet. |
+| A journey's buttons | Built: `jadpo check` checks them, and nothing is drawn. |
 | Who may open a page, and who sees what | Not built yet. |
 | Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
 
 ### Errors
 
+- [`journey.button_invalid`](../errors/journey.button_invalid.md)
+- [`journey.button_refusal`](../errors/journey.button_refusal.md)
+- [`journey.button_stage`](../errors/journey.button_stage.md)
 - [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
 - [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
 - [`journey.form_invalid`](../errors/journey.form_invalid.md)

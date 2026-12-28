@@ -533,6 +533,7 @@ topics = [
   "pages",
   "journeys",
   "journey-forms",
+  "journey-buttons",
   "journey-words",
 ]
 built = [

@@ -8,6 +8,7 @@
 //! lifecycle: a stage the app gains later is an error here until the page
 //! covers it.
 
+mod button;
 mod form;
 
 use std::sync::Arc;
@@ -28,16 +29,14 @@ use crate::types::{Const, Def, Ty, TypeView};
 /// What a `journey` holds.
 pub const ITEMS: [&str; 4] = ["path", "load", "form", "stages"];
 
+pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
 
 /// What a journey will hold, each a later chunk's.
 const LATER: [&str; 4] = ["show", "only", "supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
-const STAGE_ITEMS: [&str; 2] = ["waits_for", "ends"];
-
-/// What a stage will hold.
-const STAGE_LATER: [&str; 1] = ["actions"];
+const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
 
 /// What happens at one stage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -47,8 +46,24 @@ pub enum Next {
     Ends(Ending),
 }
 
-/// Each stage a journey covers, with what happens at it.
-type StageList = Vec<(String, Next)>;
+/// One stage a journey covers.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct StageModel {
+    pub name: String,
+    pub next: Next,
+    /// What can be done there, in the order written.
+    pub buttons: Vec<ButtonModel>,
+}
+
+/// The entity a journey follows, its stage field, each stage with what
+/// happens at it, and the `actions:` of those that have some.
+struct Followed {
+    entity: String,
+    field: String,
+    stages: Vec<(String, Next)>,
+    actions: Vec<(String, ast::Member)>,
+    lifecycle: LifecycleModel,
+}
 
 /// One journey, without positions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -66,7 +81,7 @@ pub struct JourneyModel {
     pub entity: String,
     pub field: String,
     /// Each stage, in the enum's order.
-    pub stages: StageList,
+    pub stages: Vec<StageModel>,
 }
 
 /// One journey read from its file.
@@ -441,7 +456,7 @@ impl<'a> Reader<'a> {
                 &member,
                 span,
                 address.as_ref().map(|(segments, _)| segments.as_slice()),
-                followed.as_ref().map(|(_, field, _)| field.as_str()),
+                followed.as_ref().map(|followed| followed.field.as_str()),
             )
         });
         let form = items
@@ -459,7 +474,30 @@ impl<'a> Reader<'a> {
             form => form.flatten(),
         };
         let model = match (&address, route, followed) {
-            (Some((segments, _)), Some((load, output)), Some((entity, field, stages))) => {
+            (Some((segments, _)), Some((load, output)), Some(followed)) => {
+                let page = button::Page {
+                    segments,
+                    output: &output,
+                    entity: &followed.entity,
+                    field: &followed.field,
+                    lifecycle: &followed.lifecycle,
+                };
+                let mut stages: Vec<StageModel> = followed
+                    .stages
+                    .iter()
+                    .map(|(name, next)| StageModel {
+                        name: name.clone(),
+                        next: next.clone(),
+                        buttons: Vec::new(),
+                    })
+                    .collect();
+                for (stage, actions) in &followed.actions {
+                    let buttons = self.buttons(stage, actions, &page);
+                    if let Some(held) = stages.iter_mut().find(|held| held.name == *stage) {
+                        held.buttons = buttons;
+                    }
+                }
+                let Followed { entity, field, .. } = followed;
                 Some(JourneyModel {
                     name: name.to_string(),
                     segments: segments.clone(),
@@ -597,9 +635,9 @@ impl<'a> Reader<'a> {
                 )
             } else {
                 (
-                    format!("`{item}:` sends what was filled in, and `GET` only reads"),
+                    format!("`{item}:` calls a route that changes something, and `GET` only reads"),
                     "a `GET`",
-                    "Name the route that makes the record, such as a `POST`",
+                    "Name a route that changes something, such as a `POST`",
                 )
             };
             self.report(
@@ -702,7 +740,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `stages:`: the entity, its stage field and what happens at each.
-    fn stages(&mut self, member: &ast::Member, key: Span) -> Option<(String, String, StageList)> {
+    fn stages(&mut self, member: &ast::Member, key: Span) -> Option<Followed> {
         const REASON: &str = "A journey follows a record through the stages its entity's `lifecycle:` moves it between, and `stages:` names the field that holds them.";
         let value = member.value();
         let Some(Expr::RecordExpr(record)) = value else {
@@ -787,7 +825,8 @@ impl<'a> Reader<'a> {
             return None;
         };
 
-        let mut given: StageList = Vec::new();
+        let mut given: Vec<(String, Next)> = Vec::new();
+        let mut actions: Vec<(String, ast::Member)> = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (name, stage) in tree::members(record.member_list()) {
             let Some(text) = tree::name_text(&name) else {
@@ -828,6 +867,12 @@ impl<'a> Reader<'a> {
                 });
                 continue;
             }
+            actions.extend(
+                tree::members(stage.block())
+                    .into_iter()
+                    .find(|(key, _)| tree::name_text(key).as_deref() == Some("actions"))
+                    .map(|(_, member)| (text.clone(), member)),
+            );
             if let Some(next) = self.stage(&text, &stage, span, |stage| {
                 leaves(lifecycle, &field, stage, &all).map(|t| t.name.clone())
             }) {
@@ -850,7 +895,13 @@ impl<'a> Reader<'a> {
             );
         }
         given.sort_by_key(|(stage, _)| all.iter().position(|v| v == stage));
-        Some((entity, field, given))
+        Some(Followed {
+            entity,
+            field,
+            stages: given,
+            actions,
+            lifecycle: lifecycle.clone(),
+        })
     }
 
     /// One stage: who it waits for, or how the journey ends there.
@@ -874,7 +925,7 @@ impl<'a> Reader<'a> {
             return None;
         };
         let before = self.out.len();
-        let items = self.items(Some(block), "a stage", &STAGE_ITEMS, &STAGE_LATER);
+        let items = self.items(Some(block), "a stage", &STAGE_ITEMS, &[]);
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item).cloned();
         match (get("waits_for"), get("ends")) {
             (None, None) => {
