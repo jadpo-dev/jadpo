@@ -14,11 +14,11 @@ use crate::support::cli::Jadpo;
 const FILES: &[(&str, &str)] = &[
     (
         "domains/cooking/types/course.jadpo",
-        "/// When in a meal it is eaten.\ntype Course = Enum {\n    starter\n    main\n    pudding\n}\n",
+        "/// When in a meal it is eaten.\ntype Course = Enum {\n    starter\n    dinner\n    pudding\n}\n",
     ),
     (
         "domains/cooking/entities/recipe.jadpo",
-        "use cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int {\n        default: 0\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+        "use cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
     ),
     (
         "domains/cooking/types/find_recipes.jadpo",
@@ -34,7 +34,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/queries/find_recipes_by.jadpo",
-        "use cooking/entities { Recipe }\nuse cooking/types { FindRecipes, RecipeRow }\n\n/// The recipes that fit, by name.\nquery find_recipes_by(input: FindRecipes) -> Page<RecipeRow> {\n    from: Recipe\n    where_present: Recipe.course == input.course and Recipe.vegetarian == input.vegetarian and Recipe.minutes <= input.most_minutes\n    order: [Recipe.name asc]\n    page: {\n        size: input.page_size\n        after: input.after\n    }\n}\n",
+        "use cooking/entities { Recipe }\nuse cooking/types { FindRecipes, RecipeRow }\n\n/// The recipes that fit, by name.\nquery find_recipes_by(input: FindRecipes) -> Page<RecipeRow> {\n    from: Recipe\n    where_present: Recipe.course == input.course\n    where_present: Recipe.vegetarian == input.vegetarian\n    where_present: Recipe.minutes <= input.most_minutes\n    order: [Recipe.name asc]\n    page: {\n        size: input.page_size\n        after: input.after\n    }\n}\n",
     ),
     (
         "domains/cooking/queries/recipe_by_id.jadpo",
@@ -58,7 +58,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        main: \"Main course\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\"\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
 ];
 
@@ -116,18 +116,24 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
     let (status, html) = opened("/");
     assert_eq!(status, 200, "{html}");
     assert!(html.contains("<h1>What to cook</h1>"), "{html}");
-    assert!(html.contains("Nothing fits. Try allowing more time."), "{html}");
+    assert!(
+        html.contains("Nothing fits. Try allowing more time."),
+        "{html}"
+    );
 
     sql(&format!(
         "INSERT INTO recipe (id, name, course, minutes, vegetarian, source, times_cooked) VALUES
           ('{SOUP}', 'Soup & <bread>', 'starter', 30, true, NULL, 0),
           (gen_random_uuid(), 'Apple pie', 'pudding', 90, true, 'Gran', 4),
-          (gen_random_uuid(), 'Beef stew', 'main', 180, false, NULL, 1),
-          (gen_random_uuid(), 'Curry', 'main', 45, true, NULL, 0),
-          (gen_random_uuid(), 'Fish pie', 'main', 60, false, NULL, 0);"
+          (gen_random_uuid(), 'Beef stew', 'dinner', 180, false, NULL, 1),
+          (gen_random_uuid(), 'Curry', 'dinner', 45, true, NULL, 0),
+          (gen_random_uuid(), 'Fish pie', 'dinner', 60, false, NULL, 0);"
     ));
     let names = |html: &str| -> Vec<String> {
-        rows(html).iter().map(|(_, name)| (*name).to_string()).collect()
+        rows(html)
+            .iter()
+            .map(|(_, name)| (*name).to_string())
+            .collect()
     };
     let more = |html: &str| -> Option<String> {
         let (_, rest) = html.split_once("<p class=\"more\"><a href=\"")?;
@@ -146,32 +152,45 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
 
     // Narrowed down as a browser sends its form, blanks and all, and what
     // was picked is still picked, on the next page too.
-    let (status, found) = opened("/?course=main&vegetarian=&most_minutes=");
+    let (status, found) = opened("/?course=dinner&vegetarian=&most_minutes=");
     assert_eq!(status, 200, "{found}");
     assert_eq!(names(&found), ["Beef stew", "Curry"], "{found}");
     assert!(
-        found.contains("<option value=\"main\" selected>Main course</option>"),
+        found.contains("<option value=\"dinner\" selected>Dinner</option>"),
         "{found}"
     );
-    assert!(found.contains("<option value=\"\">Any course</option>"), "{found}");
+    assert!(
+        found.contains("<option value=\"\">Any course</option>"),
+        "{found}"
+    );
     let on = more(&found).expect("more");
-    assert!(on.starts_with("?course=main&after="), "{on}");
+    assert!(on.starts_with("?course=dinner&after="), "{on}");
     let (_, rest) = opened(&format!("/{on}"));
     assert_eq!(names(&rest), ["Fish pie"], "{rest}");
-    assert!(rest.contains("<option value=\"main\" selected>"), "{rest}");
+    assert!(
+        rest.contains("<option value=\"dinner\" selected>"),
+        "{rest}"
+    );
     let (_, quick) = opened("/?vegetarian=yes&most_minutes=50");
-    assert_eq!(names(&quick), ["Curry", "Soup &amp; &lt;bread&gt;"], "{quick}");
+    assert_eq!(
+        names(&quick),
+        ["Curry", "Soup &amp; &lt;bread&gt;"],
+        "{quick}"
+    );
     assert!(quick.contains("value=\"50\""), "{quick}");
     // What a mail program adds to a link is no mistake.
     assert_eq!(opened("/?utm_source=mail").0, 200);
 
     // A mistake is said beside its answer, which is kept.
-    let (status, wrong) = opened("/?course=main&most_minutes=lots");
+    let (status, wrong) = opened("/?course=dinner&most_minutes=lots");
     assert_eq!(status, 422, "{wrong}");
     assert!(wrong.contains("<h1>What to cook</h1>"), "{wrong}");
     assert!(wrong.contains("id=\"find-most_minutes-wrong\""), "{wrong}");
     assert!(wrong.contains("value=\"lots\""), "{wrong}");
-    assert!(wrong.contains("<option value=\"main\" selected>"), "{wrong}");
+    assert!(
+        wrong.contains("<option value=\"dinner\" selected>"),
+        "{wrong}"
+    );
     assert!(rows(&wrong).is_empty(), "{wrong}");
 
     // A row opens its own page, which leaves out what there is none of.
@@ -192,7 +211,10 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
         );
     }
     assert!(!html.contains("<dt>From</dt>"), "{html}");
-    assert!(html.contains("<li><a href=\"/\">All recipes</a></li>"), "{html}");
+    assert!(
+        html.contains("<li><a href=\"/\">All recipes</a></li>"),
+        "{html}"
+    );
     assert!(html.contains("<body class=\"page-show-recipe\">"), "{html}");
 
     // Its button is pressed once, however often it is sent.
@@ -215,7 +237,11 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
 
     let (status, html) = opened("/recipes/00000000-0000-4000-8000-0000000000ff");
     assert_eq!(status, 404, "{html}");
-    assert!(html.contains("We don't have that recipe.") || html.contains("We don&#39;t have that recipe."), "{html}");
+    assert!(
+        html.contains("We don't have that recipe.")
+            || html.contains("We don&#39;t have that recipe."),
+        "{html}"
+    );
 }
 
 #[test]

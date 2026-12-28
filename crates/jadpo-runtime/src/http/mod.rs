@@ -64,9 +64,9 @@ pub mod idempotency;
 pub mod identity;
 #[cfg(test)]
 mod int_forms;
+mod listing;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
-mod listing;
 mod look;
 pub mod magic_links;
 mod mcp;

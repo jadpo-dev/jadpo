@@ -4,7 +4,6 @@
 
 // The test helpers in crates/jadpo-syntax/tests/support, loaded once.
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
-mod pages;
 mod syntax_examples;
 
 mod support;
@@ -119,6 +118,7 @@ mod package_subscribers;
 mod package_translation_versions;
 mod package_translations;
 mod packages;
+mod pages;
 mod passkeys;
 mod paths;
 mod people_places;

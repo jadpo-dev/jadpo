@@ -517,7 +517,7 @@ fn a_value_to_choose_has_words() {
     assert_eq!(
         checked(""),
         [format!(
-            "{JOURNEY} journey.form_invalid: The values of `BicycleKind` have no words to choose between"
+            "{JOURNEY} journey.form_invalid: The values of `BicycleKind` have no words"
         )]
     );
     assert_eq!(

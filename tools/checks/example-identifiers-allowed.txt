@@ -871,3 +871,5 @@ collected
 corner
 # CSS's own words for a size of text, such as `font-size: larger` (area 22)
 larger
+# `page.link_invalid`, the rule for a page's links (area 22)
+page_link

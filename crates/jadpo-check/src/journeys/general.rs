@@ -183,15 +183,15 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     Some(near) => problem
                         .next(format!("Use `{near}`"))
                         .edit(span.clone(), near),
-                    None => problem.next("Write the `path:` of a page or a journey, or a journey's form"),
+                    None => problem
+                        .next("Write the `path:` of a page or a journey, or a journey's form"),
                 });
                 continue;
             };
             let (Some(item), Some(load)) = (item, load) else {
                 continue;
             };
-            let Some((_, route)) = groups.routes().find(|(_, route)| route.label() == *load)
-            else {
+            let Some((_, route)) = groups.routes().find(|(_, route)| route.label() == *load) else {
                 continue;
             };
             let lookup = Lookup::new(db, project);
@@ -225,12 +225,8 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
 
 /// Whether a page can show a field's value beside its name.
 fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
-    let ty = match ty {
-        Ty::Nullable(inner) => inner.as_ref(),
-        ty => ty,
-    };
-    if let Ty::Named(name) = ty
-        && let Some(Def::Enum { variants }) = lookup.def(name)
+    if let Ty::Named(name) = lookup.structure(ty)
+        && let Some(Def::Enum { variants }) = lookup.def(&name)
     {
         return variants
             .iter()
@@ -354,9 +350,8 @@ impl<'a> Reader<'a> {
                 Shows::List {
                     item: item.clone(),
                     after,
-                    opens: get("each").and_then(|(member, _)| {
-                        self.each(member, item, &mut read.leads)
-                    }),
+                    opens: get("each")
+                        .and_then(|(member, _)| self.each(member, item, &mut read.leads)),
                 }
             }
             (None, Some(Ty::Named(output))) => {
@@ -460,7 +455,10 @@ impl<'a> Reader<'a> {
                         format!("`{}` takes more than one answer", many.name),
                         (key, "one answer each"),
                         "A page is searched by one answer for each field, which its address holds.",
-                        format!("Give the route a field that takes one, or leave out `{}`", many.name),
+                        format!(
+                            "Give the route a field that takes one, or leave out `{}`",
+                            many.name
+                        ),
                     );
                 }
                 found
@@ -534,7 +532,12 @@ impl<'a> Reader<'a> {
         item: &str,
         leads: &mut Vec<(Opens, Option<String>, Span)>,
     ) -> Option<Opens> {
-        let items = self.items(member.block(), "a list's `each:`", &["goes_to"], &["actions"]);
+        let items = self.items(
+            member.block(),
+            "a list's `each:`",
+            &["goes_to"],
+            &["actions"],
+        );
         let (_, goes, key) = items.first()?;
         let (segments, span) = self.leads_to("goes_to", goes, key.clone())?;
         let fields = self.lookup.fields(item).unwrap_or_default();
@@ -689,7 +692,9 @@ impl<'a> Reader<'a> {
                 None if field.is_none() => {
                     problem.next(format!("Add `{written}` to `{output}`, or remove it"))
                 }
-                None => problem.next(format!("Remove `{written}`, or write it into the page's words")),
+                None => problem.next(format!(
+                    "Remove `{written}`, or write it into the page's words"
+                )),
             });
         }
         out

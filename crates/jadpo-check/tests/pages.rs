@@ -13,7 +13,7 @@ const FILES: [(&str, &str); 9] = [
     ),
     (
         "domains/cooking/types/course.jadpo",
-        "/// When in a meal it is eaten.\ntype Course = Enum {\n    main\n    pudding\n}\n",
+        "/// When in a meal it is eaten.\ntype Course = Enum {\n    dinner\n    pudding\n}\n",
     ),
     (
         "domains/cooking/entities/recipe.jadpo",
@@ -60,7 +60,7 @@ const PAGES: [(&str, &str); 3] = [
     ),
     (
         WORDS,
-        "translations {\n    course: {\n        main: \"Main course\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n        }\n        find: \"Find\"\n        each: \"{name}\"\n        none: \"Nothing fits.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            vegetarian: \"Vegetarian\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n        }\n        find: \"Find\"\n        each: \"{name}\"\n        none: \"Nothing fits.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            vegetarian: \"Vegetarian\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
 ];
 
@@ -132,12 +132,16 @@ fn a_page_leads_only_to_pages_there_are() {
 
 #[test]
 fn a_row_fills_in_the_address_it_opens() {
-    one(
+    let found = with(&[(
         "domains/cooking/types/recipe_row.jadpo",
         "[Recipe.id, Recipe.name]",
         "[Recipe.name]",
-        "page.link_invalid",
-        "A row doesn't say its `{recipe_id}`",
+    )]);
+    assert_eq!(
+        found,
+        [format!(
+            "{LIST} page.link_invalid: A row doesn't say its `{{recipe_id}}`"
+        )]
     );
 }
 
@@ -209,9 +213,15 @@ fn a_paged_list_can_be_asked_for_more() {
 
 #[test]
 fn two_pages_never_share_an_address() {
-    let found = with(&[(RECORD, "path: /recipes/{recipe_id}", "path: /api/recipes/{recipe_id}")]);
+    let found = with(&[(
+        RECORD,
+        "path: /recipes/{recipe_id}",
+        "path: /api/recipes/{recipe_id}",
+    )]);
     assert!(
-        found.iter().any(|problem| problem.contains("journey.path_taken")),
+        found
+            .iter()
+            .any(|problem| problem.contains("journey.path_taken")),
         "{found:?}"
     );
 }
@@ -222,9 +232,18 @@ fn every_word_a_page_says_is_asked_for() {
         ("        none: \"Nothing fits.\"\n", "see_recipes.none"),
         ("        more: \"More recipes\"\n", "see_recipes.more"),
         ("        find: \"Find\"\n", "see_recipes.find"),
-        ("            vegetarian: \"Vegetarian\"\n", "show_recipe.show.vegetarian"),
-        ("            all: \"All recipes\"\n", "show_recipe.links.all"),
-        (" {\n                any: \"Any course\"\n            }", "see_recipes.fields.course.any"),
+        (
+            "            vegetarian: \"Vegetarian\"\n",
+            "show_recipe.show.vegetarian",
+        ),
+        (
+            "            all: \"All recipes\"\n",
+            "show_recipe.links.all",
+        ),
+        (
+            " {\n                any: \"Any course\"\n            }",
+            "see_recipes.fields.course.any",
+        ),
     ] {
         let found = with(&[(WORDS, from, "")]);
         assert!(
@@ -240,15 +259,15 @@ fn a_shown_enum_has_words() {
         (LIST, "    find_by: [course]\n", ""),
         (
             WORDS,
-            "    course: {\n        main: \"Main course\"\n        pudding: \"Pudding\"\n    }\n",
+            "    course: {\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n",
             "",
         ),
     ]);
     assert!(
-        found
-            .iter()
-            .any(|problem| problem.contains("The values of `Course` have no words")
-                && problem.starts_with(RECORD)),
+        found.iter().any(
+            |problem| problem.contains("The values of `Course` have no words")
+                && problem.starts_with(RECORD)
+        ),
         "{found:?}"
     );
 }

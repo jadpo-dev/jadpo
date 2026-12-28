@@ -5,7 +5,7 @@
 //! leaves nothing behind.
 
 use jadpo_std::http::{CSRF_HEADER, Codec, CodecId};
-use jadpo_std::pages::{Asks, PageChoices, PageField, PageForm, PageSegment, PageStep};
+use jadpo_std::pages::{Asks, PageChoices, PageField, PageForm, PageStep};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::Value;
@@ -18,7 +18,7 @@ use super::pages::{
 use super::trie::Found;
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Request, Response,
-    by_address, identity, limited_request, percent_encode, runtime_failure,
+    by_address, identity, limited_request, runtime_failure,
 };
 use crate::{Ctx, Executor};
 
@@ -1080,6 +1080,7 @@ fn opens(form: &PageForm, answered: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jadpo_std::pages::PageSegment;
 
     #[test]
     fn a_problem_inside_an_answer_is_that_answers() {

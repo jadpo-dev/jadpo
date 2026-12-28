@@ -27,9 +27,7 @@ use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, 
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::{
-    FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in,
-};
+use crate::journeys::{FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in};
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
 
@@ -296,9 +294,12 @@ fn general_words(
             }
             say(
                 format!("{key}.fields.{}.any", field.name),
-                Kind::PageText,
+                Kind::PageWords,
                 &nothing,
-                format!("What leaving `{}` open is called on the page `{page}`.", field.name),
+                format!(
+                    "What leaving `{}` open is called on the page `{page}`.",
+                    field.name
+                ),
             );
         }
         say(

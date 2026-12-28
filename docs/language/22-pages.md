@@ -584,12 +584,12 @@ locales {
 ```jadpo check project=recipe-box file=domains/cooking/types/course.jadpo hidden
 /// When in a meal it is eaten.
 type Course = Enum {
-    main
+    dinner
     pudding
 }
 ```
 
-```jadpo check project=recipe-box file=domains/cooking/entities/recipe.jadpo hidden migrate=initial
+```jadpo check project=recipe-box file=domains/cooking/entities/recipe.jadpo hidden
 use cooking/types { Course }
 
 /// Something to cook.
@@ -640,7 +640,19 @@ type RecipeView = Output {
 }
 ```
 
-```jadpo check project=recipe-box file=domains/cooking/queries/find_recipes_by.jadpo hidden
+```jadpo check project=recipe-box file=domains/cooking/queries/recipe_by_id.jadpo hidden
+use cooking/entities { Recipe, RecipeNotFound }
+use cooking/types { RecipeView }
+
+/// One recipe.
+query recipe_by_id(recipe_id: Recipe.id) fails RecipeNotFound -> RecipeView {
+    from: Recipe
+    where: Recipe.id == recipe_id
+    missing: RecipeNotFound
+}
+```
+
+```jadpo check project=recipe-box file=domains/cooking/queries/find_recipes_by.jadpo hidden migrate=initial
 use cooking/entities { Recipe }
 use cooking/types { FindRecipes, RecipeRow }
 
@@ -656,22 +668,10 @@ query find_recipes_by(input: FindRecipes) -> Page<RecipeRow> {
 }
 ```
 
-```jadpo check project=recipe-box file=domains/cooking/queries/recipe_by_id.jadpo hidden
-use cooking/entities { Recipe, RecipeNotFound }
-use cooking/types { RecipeView }
-
-/// One recipe.
-query recipe_by_id(recipe_id: Recipe.id) fails RecipeNotFound -> RecipeView {
-    from: Recipe
-    where: Recipe.id == recipe_id
-    missing: RecipeNotFound
-}
-```
-
 ```jadpo check project=recipe-box file=domains/cooking/routes/api_recipes.jadpo hidden
 use cooking/entities { Recipe }
-use cooking/queries { find_recipes_by, recipe_by_id }
 use cooking/types { FindRecipes, RecipeRow, RecipeView }
+use cooking/queries { find_recipes_by, recipe_by_id }
 
 /// Recipes.
 routes ApiRecipes {
@@ -697,7 +697,7 @@ routes ApiRecipes {
 ```jadpo check project=recipe-box file=domains/cooking/translations/en_gb.jadpo hidden
 translations {
     course: {
-        main: "Main course"
+        dinner: "Dinner"
         pudding: "Pudding"
     }
     see_recipes: "What to cook" {

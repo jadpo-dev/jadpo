@@ -126,11 +126,10 @@ pub(super) fn rows(
     } else {
         out.push_str("<ul class=\"rows\">");
         for row in rows {
-            let item =
-                reader
-                    .app
-                    .codecs
-                    .read(list.item, row, &Path::default(), &mut Vec::new())?;
+            let item = reader
+                .app
+                .codecs
+                .read(list.item, row, &Path::default(), &mut Vec::new())?;
             let words = |entry| said(entry, &item, reader.locale, reader.plan).ok();
             let title = escape_html(&words(&list.each.title)?);
             out.push_str("<li>");

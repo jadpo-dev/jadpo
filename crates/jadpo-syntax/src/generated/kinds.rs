@@ -74,10 +74,10 @@ pub enum SyntaxKind {
     END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
-    PAGE_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
+    PAGE_KW,
     PACKAGE_KW,
     PROVIDE_KW,
     RESOURCE_KW,
@@ -207,7 +207,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 195] = [
+const ALL: [SyntaxKind; 197] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -276,10 +276,10 @@ const ALL: [SyntaxKind; 195] = [
     END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
-    PAGE_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
+    PAGE_KW,
     PACKAGE_KW,
     PROVIDE_KW,
     RESOURCE_KW,
@@ -541,10 +541,10 @@ impl SyntaxKind {
             "end" => END_KW,
             "include" => INCLUDE_KW,
             "journey" => JOURNEY_KW,
-            "page" => PAGE_KW,
             "matches" => MATCHES_KW,
             "metric" => METRIC_KW,
             "nearest" => NEAREST_KW,
+            "page" => PAGE_KW,
             "package" => PACKAGE_KW,
             "provide" => PROVIDE_KW,
             "resource" => RESOURCE_KW,
@@ -629,10 +629,10 @@ impl SyntaxKind {
             END_KW => "end",
             INCLUDE_KW => "include",
             JOURNEY_KW => "journey",
-            PAGE_KW => "page",
             MATCHES_KW => "matches",
             METRIC_KW => "metric",
             NEAREST_KW => "nearest",
+            PAGE_KW => "page",
             PACKAGE_KW => "package",
             PROVIDE_KW => "provide",
             RESOURCE_KW => "resource",
@@ -718,10 +718,10 @@ macro_rules! T {
     [end] => { $crate::SyntaxKind::END_KW };
     [include] => { $crate::SyntaxKind::INCLUDE_KW };
     [journey] => { $crate::SyntaxKind::JOURNEY_KW };
-    [page] => { $crate::SyntaxKind::PAGE_KW };
     [matches] => { $crate::SyntaxKind::MATCHES_KW };
     [metric] => { $crate::SyntaxKind::METRIC_KW };
     [nearest] => { $crate::SyntaxKind::NEAREST_KW };
+    [page] => { $crate::SyntaxKind::PAGE_KW };
     [package] => { $crate::SyntaxKind::PACKAGE_KW };
     [provide] => { $crate::SyntaxKind::PROVIDE_KW };
     [resource] => { $crate::SyntaxKind::RESOURCE_KW };

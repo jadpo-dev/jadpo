@@ -29,9 +29,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 7] = [
-    "path", "load", "only", "made_for", "form", "show", "stages",
-];
+pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show", "stages"];
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
@@ -209,7 +207,7 @@ impl PageModel {
 
     fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
         let mut out = Vec::new();
-        if let Some(input) = &self.input {
+        if let Some(input) = self.input.as_deref() {
             out.extend(self.find_by.iter().map(|field| (input, field)));
         }
         for button in self.buttons() {
@@ -252,7 +250,10 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
     if models(db, project).any(|page| {
         let (of, facts) = page.facts();
         !page.find_by.is_empty()
-            || page.buttons().iter().any(|button| !button.fields.is_empty())
+            || page
+                .buttons()
+                .iter()
+                .any(|button| !button.fields.is_empty())
             || says_yes(of, facts)
     }) {
         return true;
@@ -417,11 +418,10 @@ fn unworded(
                 &rule::JOURNEY_FORM_INVALID,
                 format!("The values of `{name}` have no words"),
             )
-            .at(
-                at.clone(),
-                format!("`{page}` {does} `{field}`"),
+            .at(at.clone(), format!("`{page}` {does} `{field}`"))
+            .reason(
+                "People see what the language files call each value, never its name in the code.",
             )
-            .reason("People see what the language files call each value, never its name in the code.")
             .next(format!(
                 "Word each value under `{}: {{ }}` in the language files of its domain",
                 jadpo_db::to_snake(name.rsplit('.').next().unwrap_or(&name))
@@ -431,16 +431,20 @@ fn unworded(
     out
 }
 
-/// The type of the answer `field` of `input`, without its `?`.
+/// The type of the answer `field` of `input`, without its `?`: the enum
+/// itself when it is one picked from a record (`Recipe.course`).
 pub fn asked_type(lookup: &Lookup<'_>, input: &str, field: &str) -> Option<Ty> {
     let field = lookup
         .fields(input)?
         .iter()
         .find(|held| held.name == field)?;
-    Some(match &field.declared {
-        Ty::Nullable(inner) => (**inner).clone(),
-        other => other.clone(),
-    })
+    let own = lookup.structure(&field.declared);
+    if let Ty::Named(name) = &own
+        && matches!(lookup.def(name), Some(Def::Enum { .. }))
+    {
+        return Some(own);
+    }
+    Some(field.declared.strip_nullable().clone())
 }
 
 /// Whether `condition` holds for a record whose `field` is `stage`, as far

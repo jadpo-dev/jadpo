@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    ButtonModel, JourneyModel, Look, Opens, PageModel, People, Person, Pressers, Shows, journeys_in,
-    pages_in,
+    ButtonModel, JourneyModel, Look, Opens, PageModel, People, Person, Pressers, Shows,
+    journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -21,9 +21,9 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft, PageList,
-    PageNeed, PagePerson,
-    PagePlan, PageRefusal, PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    Asks, FormWords, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft,
+    PageList, PageNeed, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageStep,
+    PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -176,7 +176,10 @@ pub(crate) fn pages(
 
 /// The number of the route `label` names.
 fn number(table: &RouteTable, label: &str) -> Option<u32> {
-    let at = table.routes.iter().position(|route| route.label() == label)?;
+    let at = table
+        .routes
+        .iter()
+        .position(|route| route.label() == label)?;
     u32::try_from(at).ok()
 }
 
@@ -347,8 +350,7 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
 /// something.
 pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
     let drawn = !(table.pages.is_empty() && table.forms.is_empty());
-    let asks =
-        table.sign_in.is_some() || (drawn && jadpo_check::journeys::any_asks(db, project));
+    let asks = table.sign_in.is_some() || (drawn && jadpo_check::journeys::any_asks(db, project));
     asks.then(|| FormWords {
         app_name: jadpo_check::emails::settings(db, project)
             .display_name
