@@ -8,21 +8,21 @@ checked-with: this checkout's jadpo on every gate run
 # Review and records
 <!-- topic: records-and-manifest -->
 
-Besides your running app, the compiler writes two kinds of file, and it
-keeps them apart so that every change can be reviewed and every
-production event traced back to its source.
+Besides your running app, the compiler writes two kinds of file:
 
-- A **record** is a promise to the outside world: your public API, the
-  history of your database, the packages you pinned, and decisions people
-  made. You commit records, review them as diffs, and each is changed by
-  one command.
-- A **build output** is a fact about one build. It is written again on
-  every build and never committed. The main one is the **manifest**, the
-  compiler's graph of your application. Every report is a view of it.
+- A **record** is something you've promised or decided: your public API, the history of
+  your database, the packages you pinned, the changes a person accepted. You commit
+  records and review them as diffs. A command writes each one; you never edit it by
+  hand.
+- A **build output** is a fact about one build. It is written again on every build and
+  never committed. The main one is the **manifest**, the compiler's graph of your
+  application, and every report is made from it.
 
-Reviewing a change means comparing two manifests. Explaining a
-production event means rebuilding the manifest of the build that raised
-it.
+Most of the time you don't have to do anything: `jadpo check` keeps your records up to
+date, and tells you when a change needs a person to accept it
+([Acceptances](#acceptances)).
+
+Here is every file and what writes it:
 
 | Name | Holds | Where | Committed | Written by | Read by |
 |---|---|---|---|---|---|
@@ -45,12 +45,11 @@ it.
 ## What is committed, and why
 <!-- topic: what-is-committed-and-why -->
 
-You commit a file only if it **can't be worked out again from today's
-source**, or if it is **a promise whose diff a person must read**.
-Migrations, renames and the lock hold history that today's source no
-longer has. The API record is a promise to your clients. Acceptances are
-people's decisions. Anything else would go stale, conflict in merges and
-tempt people to edit it by hand, so it is a build output instead.
+You commit a file only if it **can't be worked out again from today's source**, or if
+it is **a promise whose diff a person must read**. Migrations, renames and the lock
+hold history that today's source no longer has. The API record is a promise to your
+clients. Acceptances are people's decisions. Anything else is a build output, since a
+committed copy would go out of date and conflict in merges.
 
 ### Record files
 
@@ -76,26 +75,16 @@ generated it and which command updates it, as the API record's does:
 record api 1
 ```
 
-Every record but the migrations is written in the
-[record format](#the-record-format): the header line, then
-`record <kind> <format>`, then its entries. `jadpo.lock` keeps its name.
-Files people write, such as acceptances, are not records. A migration's
-folder keeps its own files ([Migrations](05-data.md#migrations)).
+Every record but the migrations is written in the [record format](#the-record-format).
+A migration's folder keeps its own files ([Migrations](05-data.md#migrations)). Files
+people write, such as acceptances, are not records.
 
 ### How `jadpo check` keeps records up to date
 
-You never edit a record by hand. `jadpo check` works out each record
-again and, when one is missing, out of date or under its old name,
-writes it itself, as `jadpo records update` would, and checks the
-project again. So does the next migration when the entities have moved
-on from the latest and the change needs no decision
-([Migrations](#migrations)), once the project has no other errors; until
-then the migration's error says that the next check writes it, since
-`jadpo migrate new` would stop on them too. It says each file it wrote
-before anything else, `✓ Wrote api/main.jadpo_record`, and in `--json`
-lists each in `updated` with its `path` and `change`. Nothing is left for
-a command to do, so an agent's next check passes, and the diff to commit
-holds the record beside the code that changed it:
+You never edit a record by hand. When a record is missing, out of date or under its old
+name, `jadpo check` writes it, and says so first. It does the same for the next
+migration, when the change needs no decision ([Migrations](#migrations)). So the diff
+you commit holds the record beside the code that changed it:
 
 ```text
 $ jadpo check
@@ -108,30 +97,26 @@ $ jadpo check
 → git diff  shows what it wrote, to commit with the code
 ```
 
-With `CI` set, as every CI service sets it, `jadpo check` writes nothing
-and fails while a record or migration disagrees with the source, naming
-the command that brings it up to date: CI holds a commit to the records
-it carries. A hand edit is an error naming that command everywhere, and
-is never written over, since only a person can say why it was made.
-There are three such errors:
+In `--json`, each file it wrote is in `updated`, with its `path` and `change`.
+
+**In CI, `jadpo check` writes nothing.** With `CI` set, as every CI service sets it, it
+fails while a record or migration disagrees with the source, naming the command that
+brings it up to date.
+
+**A hand edit is an error everywhere,** and is never written over, since only a person
+can say why it was made. These are the three errors about a record's state:
 
 - `record.out_of_date`: the record disagrees with the source.
 - `record.edited`: Jadpo didn't write the record that way.
 - `record.format_newer`: a newer Jadpo wrote it.
 
-The API record is `api/<api>.jadpo_record`, a view rebuilt from the
-routes, with no `version:` line. The OpenAPI document's version is the
-first 12 hex digits of the SHA-256 of the record the routes give today,
-which is the committed record whenever `jadpo check` passes. The
-identity registry, the translation sources, the suggestion records and
-`jadpo.lock` are ledgers of one-line entries
-([Checking a record](#checking-a-record) explains views and ledgers).
+**The OpenAPI document's version** is the first 12 hex digits of the SHA-256 of the API
+record the routes give today.
 
 ### `jadpo records`
 
-`jadpo records` lists every record, what writes it and whether it is up
-to date, and names the command for any record that isn't. It groups
-them by the command that writes them:
+`jadpo records` lists every record under the command that writes it, and says whether it
+is up to date:
 
 ```text
 $ jadpo records
@@ -146,24 +131,24 @@ jadpo rename, jadpo domain or jadpo fmt --layout
 → jadpo api update  brings api/main.jadpo_record up to date
 ```
 
-`jadpo records update` brings every record up to date at once. It is
-also how a project moves a record from an older name (`api/<api>.api`,
-`database/identities.json`) to its name now
+`jadpo records update` brings every record up to date at once. It also moves a record from
+an older name (`api/<api>.api`, `database/identities.json`) to its name now
 ([Checking a record](#checking-a-record)).
 
 ### Migrations
 
 Migrations are records too. `jadpo migrate new` writes each folder in
-`database/migrations/`: `snapshot.json`, `postgres.sql` and, when the
-migration needs a person's decision, `changes.jadpo`. When the entities
-and the latest snapshot disagree, `jadpo check` writes the next
-migration itself, named after the purpose the changes suggest
-(`add_pinned`, `initial` for the first), as long as the project has no
-other errors, the latest migration waits for no decision and the next
-needs none. Otherwise it fails, naming the command to run: while a
-change needs a person's decision, while the latest migration waits for one, when a record can't be read,
-and with `CI` set. Each folder is a `migration_snapshot` node in the
-manifest.
+`database/migrations/`: `snapshot.json`, `postgres.sql` and, when the migration needs a
+person's decision, `changes.jadpo`.
+
+When the entities and the latest snapshot disagree, `jadpo check` writes the next
+migration itself, named after what changed (`add_pinned`, or `initial` for the first). It
+fails instead, naming the command to run, in any of these cases:
+
+- the project has other errors; once they're fixed, the next check writes it;
+- a change needs a person's decision, or the latest migration is waiting for one;
+- a record can't be read;
+- `CI` is set.
 
 ### Folders at the root
 
@@ -177,13 +162,13 @@ like any other code ([External services](11-integrations.md)).
 
 ### Checking a record
 
-A record is one of two shapes:
+You need this section only when `jadpo check` refuses a record, or to know what a merge
+can do to one. A record is one of two shapes:
 
-- A **view**, such as the API record or a package surface, is rebuilt
-  from the source and compared with the committed file byte for byte.
-- A **ledger**, such as the identity registry, the translation sources,
-  the suggestion records or the lock, is a list of one-line entries that
-  hold history.
+- A **view**, such as the API record or a package surface, is rebuilt from the source
+  and compared with the committed file byte for byte.
+- A **ledger**, such as the identity registry, the translation sources, the suggestion
+  records or the lock, is a list of one-line entries that hold history.
 
 **A hand edit of a view is told by its shape.** A view that differs from
 what its writer gives today is `record.edited` when Jadpo couldn't have
@@ -191,12 +176,9 @@ written it: a comment, a fact outside the kind's closed list, a tab, a
 trailing space, a layout Jadpo doesn't write, or a header other than the
 one it writes.
 
-Any other difference is `record.out_of_date`, whoever made it. A record
-`jadpo check` wrote from an earlier state of a change, whose source has
-moved on since, reads exactly like one edited with care, and both are put
-right by writing the record again from the source. So outside CI
-`jadpo check` writes it, and in CI it fails naming the command. Nothing
-builds the base commit to judge a record.
+Any other difference is `record.out_of_date`, even one made with care by hand. Outside CI
+`jadpo check` puts it right by writing the record again. In CI it fails, naming the
+command.
 
 **A ledger is checked against its own rewrite.** Each line must read,
 each key must appear once, and the file must equal what Jadpo writes
@@ -208,17 +190,15 @@ from its lines: sorted, with the header in the newest format.
   package locked twice, are `record.edited` naming both lines, and are
   left for a person to settle.
 
-**Each line added since the base is one its command could write.** A
-line written by hand reads like any other, so the base commit tells them
-apart. Only lines the base doesn't hold are judged:
+**Each line added since the base must be one its command could write.** A line written by
+hand reads like any other, so `jadpo check` looks at the base commit, the one your change
+is compared with ([Comparing two builds](#comparing-two-builds)), and judges only the lines
+it doesn't hold:
 
-- **The identity registry**, against the base commit's build, as
-  `jadpo approval` builds the before side. A rename keeps what it renames
-  born as it was, so a new line's born name is something the base held by
-  that key, or something born since. A line naming a thing by a name the
-  base knew it by while it was born another (a second rename changes the
-  first one's line), giving something the base held another born name, or
-  naming nothing the base had or the project has now is `record.edited`.
+- **The identity registry.** A new line's born name must be something the base held by that
+  name, or something born since. It is `record.edited` when a line names a thing by a name
+  it was later renamed to, gives it a different born name, or names nothing the project
+  has or had.
 - **The lock.** A release never changes once it is installed, so a line
   for a registry or git release the base locked, at the same version from
   the same source, with another digest is `record.edited`: an installed
@@ -226,10 +206,9 @@ apart. Only lines the base doesn't hold are judged:
   package installed from a folder is installed again from what the folder
   holds now, so its digest may move.
 
-Each names the line to remove or the files to restore. The translation
-sources and the suggestion records hold hashes and people's reasons, which
-no build can tell from a command's, so they are judged by their shape, as
-every ledger is in `jadpo lsp`.
+Each error names the line to remove or the files to restore. The translation sources and the
+suggestion records are judged by their shape alone, since they hold hashes and people's
+reasons, which nothing can check. In an editor, every ledger is.
 
 **`jadpo records update` brings every record up to date at once.** It
 writes each view from the source, rewrites each ledger, and moves a
@@ -244,16 +223,12 @@ name"). `jadpo api update` and `jadpo records update` write the new file
 and remove the old one. Until then the old registry's lines are still
 read, so no key changes before the move.
 
-**Older formats are read and rewritten.** `ignored_suggestions` and
-`taught_suggestions` are at format 2, with the shared header. Their
-format 1, with its own header line, is still read, and
-`jadpo records update` rewrites it.
+**Older formats are read and rewritten.** `ignored_suggestions` and `taught_suggestions`
+are at format 2. Their format 1 is still read, and `jadpo records update` rewrites it.
 
-**Records don't stop a program running.** `jadpo test` and `jadpo dev`
-write no record, and `record.out_of_date` and
-`record.edited` are promises that `jadpo check` and CI hold you to, so
-`jadpo test` and `jadpo dev` run past them. `record.format_newer` stops
-them, because this Jadpo can't read what the project holds.
+**Records don't stop a program running.** `jadpo test` and `jadpo dev` write no record, and
+run past `record.out_of_date` and `record.edited`. `record.format_newer` stops them,
+because this Jadpo can't read what the project holds.
 
 **`jadpo records` shows each record's state** as a symbol and a word
 under the command that writes it: `✓ up to date`, `✗ out of date`,
@@ -261,7 +236,7 @@ under the command that writes it: `✓ up to date`, `✗ out of date`,
 `– not checked` while the source has errors. Like `jadpo check`, it fails
 while any record needs its command.
 
-What some entries hold:
+#### What some entries hold
 
 - **The API record.** An `api <name>` entry carries one
   `authentication <method>` line per method, sorted, and
@@ -291,9 +266,9 @@ What some entries hold:
 
 ### The record format
 
-Every record is written in one small line format, an outline in Jadpo's
-own words. A change touches only the lines of the fact that changed, and
-git's hunk header names the entry the change is in.
+Every record is written in one small line format, so a change touches only the lines of the
+fact that changed. You need this section to write a tool that reads records, not to use
+them.
 
 **The header.** Line 1 is `// Generated by Jadpo from <what it
 describes>; update it with <command>, never by hand.` Line 2 is `record
@@ -319,10 +294,10 @@ present or absent (`changes`, `idempotent`, `accepted`), never
 `changes: true`. A line's kind is known from its first characters, so a
 tool can read a record without a Jadpo parser.
 
-**Views and ledgers.** A view's entries are outlines. A ledger's entry
-is its heading alone, one self-contained line, so git's `union` merge
-can combine what two branches added. `jadpo check` then catches what that
-merge gets wrong ([Checking a record](#checking-a-record)).
+**Views and ledgers.** A view's entry can have members. A ledger's entry is its heading alone,
+one self-contained line, so git's `union` merge can combine what two branches added.
+`jadpo check` then catches what that merge gets wrong
+([Checking a record](#checking-a-record)).
 
 **Values are Jadpo**, written on one line as the formatter writes them in
 source: names, dotted names, strings, numbers and type expressions
@@ -357,15 +332,11 @@ place instead of moving a block.
 | `translations` | One | By locale, then member |
 | `lock` | One | The `jadpo` pin, then by package name, then major version |
 
-**Versions.** Each kind has its own format number, starting at 1. Any
-change to what a kind holds or how it is laid out raises it, additions
-included, since a view is compared byte for byte. A view in an older
-format is out of date, and its command rewrites it. A ledger holds
-history, so Jadpo reads it in every format it has ever written for that
-kind, and rewrites it in the newest. A record in a newer format than this
-Jadpo writes is `record.format_newer`: Jadpo never guesses. The lock's
-format 1 already holds the `jadpo version` pin, since no lock had shipped
-before the pin was added.
+**Versions.** Each kind has its own format number, starting at 1. Any change to what a kind
+holds or how it is laid out raises it. A view in an older format is out of date, and its
+command rewrites it. A ledger holds history, so Jadpo reads every format it has ever written
+for that kind, and rewrites it in the newest. A record in a newer format than this Jadpo
+writes is `record.format_newer`.
 
 The identity registry's lines are the kind, the born name, `->` and the
 name now. A field, variant or rule follows what it belongs to, so its
@@ -392,8 +363,8 @@ translation fr_fr.order_shipped from 3f9a1c0e2b7d wording a01c9e44f3b8
 ### Records in git and in your editor
 
 `jadpo new` writes these lines into a new project's `.gitattributes`.
-`linguist-generated=false` keeps every record's diff expanded in a pull
-request, since records are committed so that their diff is read.
+`linguist-generated=false` keeps every record's diff expanded in a pull request, so that
+people read it.
 `merge=union` is git's own merge driver for ledgers, and needs no set-up:
 
 ```text
@@ -423,14 +394,11 @@ digests and hashes. `jadpo lsp` serves records as it serves code:
 ## The manifest
 <!-- topic: the-manifest -->
 
-`jadpo check` writes one manifest for your project,
-`build/manifest.json`, whether the project has errors or not. It is the
-compiler's graph as versioned JSON: every declaration and field with its
-stable identity, source file and lines, content digest, `///`
-description, calls, reads, writes, events and failures. It also holds the
-routes, schedules, subscribers, connections and their hosts, policy
-grants, personal fields, thresholds, the control flow that path numbers
-are decoded against, and each deployable's build id.
+`jadpo check` writes one manifest for your project, `build/manifest.json`, whether the
+project has errors or not. It is the compiler's graph as JSON: every declaration and field,
+where it is, and what it calls, reads, writes, emits and fails with. It also holds the
+routes, schedules, subscribers, connections and their hosts, policy grants, personal fields,
+thresholds and each deployable's build id:
 
 ```json
 {
@@ -453,30 +421,28 @@ are decoded against, and each deployable's build id.
 }
 ```
 
-**Every report is a view of it.** The permissions, personal-data,
+Each entry in `nodes` is one declaration. `id` is its [stable identity](#stable-identity),
+`file` and `lines` say where it is, and `digest` changes when its content does. This one is an
+action, with what it `calls` and the failures it can raise.
+
+**Every report is a view of it** ([The `build/` folder](14-tooling.md#the-build-folder)). The permissions, personal-data,
 network, database and query reports, the catalogues, OpenAPI and the
 monitoring rules are all made from the manifest, so they can't disagree
 with each other.
 
-**A build id is a digest** of everything that decides a deployable's
-behaviour: the source it reaches, the compiler version, the target and
-the locked packages. The same build id means the same build. The source
-is the deployable's program as it is compiled from what it reaches: its
-Rust and its plan, with its name and its stores' migrations. So a change
-to what only another deployable reaches, or to a test, leaves its id
-alone ([design notes](notes/18-records-and-manifest.md), "What a build id
-digests"). A project with errors builds nothing, so the manifest gives
-its deployables no `build`.
+**A build id is a digest** of everything that decides a deployable's behaviour: the source it
+reaches, the compiler version, the target and the locked packages. The same build id means the
+same build. A change to what only another deployable reaches, or to a test, leaves its id
+alone ([design notes](notes/18-records-and-manifest.md), "What a build id digests"). A project
+with errors builds nothing, so the manifest gives its deployables no `build`.
 
 **The format.** The JSON is canonical: sorted, with relative paths and no
 timestamps. The `format` number changes only when a field is removed or
-changes meaning; additions keep the number. Manifests are never stored,
-so no tool ever reads an old format. `jadpo help --json` documents the
+changes meaning; additions keep the number. `jadpo help --json` documents the
 schema, with every node and edge kind and whether it is built yet.
 
-**Its size doesn't matter**, because it is never shipped. An agent asks
-`jadpo inspect <name> --json` for one node rather than reading the whole
-file, and `jadpo inspect --json` prints all of it
+**To read one part of it**, run `jadpo inspect <name> --json`, which gives one node.
+`jadpo inspect --json` prints all of it
 ([`jadpo inspect`](14-tooling.md#jadpo-inspect)).
 
 ### What a node holds
@@ -521,22 +487,21 @@ Other parts of the language add their own nodes:
   `version`: its name and the first 8 hex characters of a SHA-256 over
   its two files, `answer_question@864ad76b`.
 
-Which parts of the language have nodes so far is in
-[What is built](#what-is-built).
+- **[Personal data](15-personal-data.md#the-person)** adds a `person` node for each person
+  entity, listing the references its records belong through and the fields erasure keeps, and
+  a `retention` node for each [retention](15-personal-data.md#retention), with its period and
+  `since:` field.
+- **[Record caches](05-data.md#a-record-cache)** each add a `cache` node, under its entity,
+  with its store and `keep:`.
+- **[Thresholds](16-built-in-services.md#what-jadpo-generates-from-thresholds)** each add a
+  `threshold` node with what it watches and its limits, and so does each disk store's floor.
 
 ## Stable identity
 <!-- topic: stable-identity -->
 
-Jadpo knows a declaration or field by **the name it was born with**, so a
-rename never looks like something removed and something added. The
-identity registry holds one line for each thing that has been renamed
-since, mapping its name now to its born name, and nothing else: a line
-for every declaration would grow with every new action. Children follow
-their parent, so renaming a domain or an entity is one line.
-
-Three things write the registry: [`jadpo rename`](14-tooling.md#jadpo-rename),
-the [`jadpo domain`](14-tooling.md#jadpo-domain) commands, and promoting a
-function or type declared in a domain to `shared/`.
+Jadpo knows a declaration or field by **the name it was born with**, so a rename never looks
+like something removed and something added. The identity registry holds one line for each
+thing renamed since, from its born name to its name now:
 
 ```text
 // Generated by Jadpo from renames and moves; update it with `jadpo rename`, `jadpo domain` or `jadpo fmt --layout`, never by hand.
@@ -546,6 +511,14 @@ entity Todo -> Task
 field Todo.priority -> importance
 subscriber send_reminder -> notify_owner
 ```
+
+The first entry says that the entity now called `Task` was born as `Todo`. The second is a field
+of it, `priority`, now called `importance`. Renaming a domain or an entity is one line, and
+what is inside follows it.
+
+Three things write the registry: [`jadpo rename`](14-tooling.md#jadpo-rename),
+the [`jadpo domain`](14-tooling.md#jadpo-domain) commands, and promoting a
+function or type declared in a domain to `shared/`.
 
 - **One registry for data and code.** Stored rows name code: outbox
   events, delivery records and schedule state in the
@@ -568,7 +541,7 @@ subscriber send_reminder -> notify_owner
   builds.
 - `jadpo incident`, [path keys](16-built-in-services.md#path-ids) and the
   review all compare through this registry, so a rename reads as
-  "renamed", never as "removed and added".
+  "renamed".
 
 ### Keys
 
@@ -590,25 +563,19 @@ key. Promoting one to `shared/` does. So when a type moves to
 `shared/types/`, the edits `layout.promotion_required` asks for add its
 registry line, `type billing.Address -> Address`, which
 `jadpo fmt --layout` writes. The key stays `type billing.Address`, and the
-move reads as a move, not as a removal and an addition. That is why the
-registry's header names `jadpo fmt --layout` beside `jadpo rename` and
-`jadpo domain`.
+move reads as a move.
 
 A field's, variant's or rule's line gives only its own new name
 (`field Todo.priority -> importance`), read back through its owner's
 line. Every other line gives the whole name now.
 
-A domain renamed is one line, `domain billing -> payments`: a function,
-type or constant declared in it carries its domain in its key, and
-follows that line, so `payments.Address` is still `type billing.Address`.
-A declaration that moves to another domain, merged into it or split off
-with part of its own, has a line of its own, `type reminders.Reminder ->
-planning.Reminder`, since its domain no longer leads back to the one it
-was born in; that is so of the failure the compiler provides for an
-entity that moves, too. Everything else is unique across the project and
-keeps its key wherever its domain goes. The registry is
-`database/identities.jadpo_record`. Until a rename or a move writes a
-line, every born name is the name now.
+A domain renamed is one line, `domain billing -> payments`. What is declared in it follows that
+line, so `payments.Address` is still `type billing.Address`.
+
+A function or type that moves to another domain has a line of its own, `type reminders.Reminder
+-> planning.Reminder`, since its domain no longer leads back to the one it was born in. So does
+the failure the compiler provides for an entity that moves. Everything else is unique across the
+project and keeps its key wherever its domain goes.
 
 A test's key is the file it sits beside and its sentence, with no path:
 `test create_todo "rejects a blank title"`. Moving its domain keeps the
@@ -631,9 +598,10 @@ branch itself, the before side is the previous commit. Pass
 `--before <branch or commit>` to compare with anything else. The same
 default serves `check`, `jadpo approval` and the review web view.
 
-The compiler reads that commit from git, builds it with the same
-compiler, and caches its manifest in `build/before/<commit>/`, so this
-costs one build per base commit.
+`jadpo approval` reads that commit from git, builds it with the same compiler, and keeps its
+manifest in `build/before/<commit>/`, so this costs one build per base commit. `jadpo check`
+compares the records instead, and builds the base only to judge a new line in the identity
+registry ([Checking a record](#checking-a-record)).
 
 - **`jadpo check`** uses the diff to fail on any change that needs a
   person and hasn't been accepted
@@ -644,51 +612,39 @@ costs one build per base commit.
   [Reviewing a change](17-debugging-and-review.md#reviewing-a-change)
   gives. For production, pass the commit that the deployed build's events
   carry.
-- **Records come with it.** The API record's diff, the migrations added,
-  the lock changes and the acceptances added are part of the before and
-  after trees, so the review lists them without a second mechanism.
+- **Records are part of it.** The review lists the API record's diff, the migrations added, the
+  lock changes and the acceptances added.
 - **A base that doesn't compile.** If the base doesn't compile with this
   compiler, for example after a language upgrade, `check` compares the
   records only and says so. Upgrade the compiler in its own change.
-- **Nothing to compare with.** Outside a git repository, with no default
-  branch, before the first commit, or for a project new since its base,
-  there is no before side: nothing is compared and no acceptance is
-  judged, and `jadpo check` says why in one line, `before  none, so
-  acceptances aren't judged: …`. Outside git it says so only when the
-  project holds acceptances. A record the before side doesn't have, such
-  as `access.jadpo_record` arriving with this change, is compared with
-  nothing, and `check` names it on the same line. So that an app's first
-  outside host is still compared, an app with a `connections:` block keeps
-  `network.jadpo_record` even while it reaches no host, with its header
-  alone; and a before side with no network record whose
-  `app.jadpo` has no `connections:` block reached no outside host, so its
-  record is read as empty and the change that adds the block and a host
-  needs `NetworkChange.host_added`. In the same way a before side with no
-  `jadpo.lock` had no packages, and one with no `access.jadpo_record` no
-  `own_sources:`, so the first package from git and the first entry are
-  still compared. Only a before side with the block and
-  no record, a project from before the record, is compared with nothing.
-  A base commit the clone doesn't hold, as in a
-  depth-1 checkout, is
-  [`acceptance.base_missing`](../errors/acceptance.base_missing.md),
-  naming `git fetch`.
-  A migration that removes data is judged all the same: with no before
-  side, it needs an acceptance with a reason anywhere in the project
+
+#### When there is nothing to compare with
+
+Outside a git repository, with no default branch, before the first commit, or for a project new
+since its base, there is no before side. Nothing is compared and no acceptance is judged, and
+`jadpo check` says why in one line, `before  none, so acceptances aren't judged: …`. Outside git
+it says so only when the project holds acceptances. It still says what a first record holds that
+a person should decide ([What a first record holds](#what-a-first-record-holds)).
+
+- **A record that is new**, such as `access.jadpo_record` arriving with this change, is compared
+  with nothing, and `check` names it on the same line.
+- **Your first host and first package are still compared.** A before side with no `connections:`
+  block reached no outside host, so the change that adds the first one needs
+  `NetworkChange.host_added`. One with no `jadpo.lock` had no packages, and one with no
+  `access.jadpo_record` had no `own_sources:`, so the first package from git and the first entry
+  are compared too. The exception is a before side that has a `connections:` block but no
+  `network.jadpo_record`, which is compared with nothing.
+- **A migration that removes data is always judged.** With no before side, it needs an
+  acceptance with a reason anywhere in the project
   ([`migration.drop_not_accepted`](../errors/migration.drop_not_accepted.md)).
-  What the first record holds that a person decides is said all the same
-  ([What a first record holds](#what-a-first-record-holds)).
+- **A base commit the clone doesn't hold**, as in a depth-1 checkout, is
+  [`acceptance.base_missing`](../errors/acceptance.base_missing.md), naming `git fetch`.
 
 ### What a first record holds
 
-A first commit has nothing to compare with, so what would need a person on any
-later change passes unseen. The first of all is a new project's public create,
-update or delete, and personal data anyone may read. So `jadpo check` says what
-such a first record holds, as a notice, and
-[the approval report](17-debugging-and-review.md#reviewing-a-change) leads with
-it as a decision marked `(human)`. A notice is not an error and not a stop:
-`check` still passes, and an agent carries on, marked `(agent)`, and tells its
-user what it said when it hands over. The decision is the person's, at review,
-since an app may mean it.
+A first commit has nothing to compare with, so a change that would need a person later could pass
+unseen, such as a public create, or personal data anyone may read. So `jadpo check` says what
+such a first record holds, as a notice:
 
 ```text
 $ jadpo check
@@ -708,19 +664,24 @@ $ jadpo check
 checked: 14 files
 ```
 
-A notice says how the app stands, never that something changed: a
-connection "reaches" a host, where a later change's decision says it "can
-now reach" one, since a first commit has nothing before it to change.
+A notice is not an error. `check` still passes, and an agent carries on and tells its user what
+the notice said when it hands over. The decision is the person's, at review, since an app may
+mean it. [The approval report](17-debugging-and-review.md#reviewing-a-change) leads with it as a
+decision marked `(human)`.
 
-It is said while there is no before side (no commit yet, the first commit
-itself, a project new since its base) and, for what a record holds, while the
-before side has no such record, as when `access.jadpo_record` arrives with this
-change. Outside git nothing is being reviewed, so nothing is said, as with
-`before none`. It is said only once `check` otherwise passes, since an agent's
-errors come first, and `--json` gives each in `notice_list`: its `subject`, its
-`kind`, what it `said`, `decides: agent` (carry on and tell the user; the
-approval report's copy says `human`), and its `file` and `line`. Once a
-commit holds it, it goes: from then on it is compared.
+A notice says how the app stands, never that something changed: a connection "reaches" a host,
+where a later change's decision says it "can now reach" one.
+
+#### When a notice is given
+
+A notice is given while there is no before side, or while the before side has no such record, as
+when `access.jadpo_record` arrives with this change. Outside git nothing is being reviewed, so
+nothing is said. It appears only once `check` otherwise passes, and goes once a commit holds what
+it is about. From then on that is compared as usual.
+
+`--json` gives each in `notice_list`: its `subject`, its `kind`, what it `said`,
+`decides: agent` (carry on and tell the user; the approval report's copy says `human`), and its
+`file` and `line`.
 
 | Said | Kind | Goes once |
 |---|---|---|
@@ -728,8 +689,7 @@ commit holds it, it goes: from then on it is compared.
 | [Personal data](15-personal-data.md#marking-personal-fields) anyone may read, with no sign-in: a field marked `personal:`, or of a standard type that is personal data such as an `Email`, on an entity whose `read:` lists `Access.public`, unless its own `policy:` keeps it from them | `public_read` | A commit holds it |
 | A connection that receives personal data and can't erase it ([Erasure at providers](15-personal-data.md#erasure-at-providers)) | `ErasureNotPossible.data_stays` | An acceptance lists it with a reason: the next change is refused until one does, since this kind says how things stand |
 | A security rule declined | `PolicyChange.<rule>_declined` | A commit holds it |
-| A sign-in setting past its limit | `PolicyChange.password_sent_to_provider_declined` | `accounts.check_password` | A new `decline type.password_sent_to_provider:`, on the action it sits above ([Sending a password to a provider](19-standard-library.md#sending-a-password-to-a-provider)) |
-| `PolicyChange.sign_in_loosened` | A commit holds it |
+| A sign-in setting past its limit | `PolicyChange.sign_in_loosened` | A commit holds it |
 | An entity shared by every tenant | `PolicyChange.shared_entity_added` | A commit holds it |
 | An own source in `packages:` | `PolicyChange.own_source_added` | A commit holds it |
 | A Matter connection that lets in test devices | `PolicyChange.matter_test_devices` | A commit holds it |
@@ -738,53 +698,34 @@ commit holds it, it goes: from then on it is compared.
 | A third party's package from git | `PackageChange.git_source` | A commit holds it |
 | A connection reaching a host someone else runs: not the app's own database or cache, which every app has | `NetworkChange.host_added` | A commit holds it |
 
-A public write has no acceptance to write, since a new entity's grants need
-none. So its notice is for the first record holding one, however old the
-record: the change that adds the first entity anyone may write to says so, and
-a later one is the diff's to show. A public read of personal data goes the same
-way:
+A public write has no acceptance to write, since a new entity's grants need none. So its notice
+is for the first record holding one: the change that adds the first entity anyone may write to
+says so, and a later one shows in the diff. A public read of personal data works the same way:
 
 ```text
 ◆ anyone can read `shop.Customer.email`, personal data, with no sign-in  as it stands
     access.jadpo_record:7
 ```
 
-It is the grant that is said, whether or not a route reads it yet, since
-[a public read](09-policy.md#anyone-signed-in-or-anyone) needs both and a route
-added later is nothing new to anyone reading the record. Each field is named,
-and which are personal data is what the
-[report](15-personal-data.md#where-personal-data-goes) counts today. A widening
-that lets anyone in is judged as
-ever, as a decision rather than a notice. A reason already in the project for
-one of the kinds in the table says it was decided, so it isn't said again.
+The notice is about the grant, whether or not a route reads the field yet
+([Anyone signed in, or anyone](09-policy.md#anyone-signed-in-or-anyone)). Each field is named, and
+the [report](15-personal-data.md#where-personal-data-goes) says which count as personal data. A
+later change that lets anyone in needs a decision, not a notice. If the project already has an
+acceptance with a reason for one of the kinds in the table, it isn't said again.
 
-The other kinds have no such gap. Removing or changing something (`ApiChange`,
-`ThresholdChange`, an upgrade's `PackageChange`, `PolicyChange.route_public`,
-`.confirmation_removed`, `.restriction_removed`, `.tenancy_loosened` and
-`.listing_removed`) has nothing to remove or change in a first commit, and
-`DataChange` is judged even so. The first grants, roles, listed actions and
-domains (`PolicyChange.widened`, `.role_requirements_changed`,
-`.listing_added`, `DomainChange.created`) are what a project is made of, so
-listing them would list the whole project; a public write, and a public read of
-personal data, are the ones among them that are said.
+Other changes give no notice. Most remove or change something, which a first commit can't do. The
+first grants, roles, listed actions and domains are what a project is made of, so listing them
+would list the whole project.
 
-`jadpo check` reads the before side's records and acceptances from git,
-and the names of its domains, and compares them with the records today's
-source writes; it doesn't build the base. `jadpo approval` does, once per
-base commit and per compiler: it reads every file of the commit from git
-into memory, checks it with this compiler, and keeps its manifest, and the
-declines the report compares, in `build/before/<commit>/`. A base that
-doesn't compile is built as far as it reads, and the report says how many
-errors it has.
+If the base doesn't compile, `jadpo approval` builds it as far as it reads, and the report says how
+many errors it has.
 
 ## Acceptances
 <!-- topic: acceptances -->
 
-Some changes can break someone else, such as removing a field clients
-read. `jadpo check` fails on them until a person accepts them. An
-acceptance is one file per **decision**, listing every change it allows,
-with the reason in a `///` line. This one allows removing the `priority`
-field from what API `main` sends as a `TodoView`:
+Some changes can break someone else, such as removing a field clients read, or let someone do what
+they couldn't before. `jadpo check` fails on them until a person accepts them, in a file that lists
+the changes and says why:
 
 ```jadpo check project=acceptance-first file=app.jadpo hidden
 application {}
@@ -801,25 +742,41 @@ acceptance {
 }
 ```
 
-`acceptance`, `changes:` and `ApiChange` are built in. The rest of the entry
-comes from the compiler: each entry is `subject: Kind.change`, with the
-subject and the change copied from its message. A subject is a dotted name,
-or, for a route, its API, method and path in quotes, since a route has no
-name. You don't need to type one, since `jadpo acceptance new` drafts the
-file (below).
+- The `///` line is the reason: the person's own words, with who said them and where.
+- `main.TodoView.priority` is the subject, what changed: the `priority` field that API `main` sends
+  in a `TodoView`. For a route, the subject is its API, method and path in quotes.
+- `ApiChange.output_field_removed` is the change being allowed.
+
+You don't type the entries: `jadpo acceptance new <purpose>` drafts the file, listing every change
+not yet accepted. Write one file for each decision; it can list several changes.
+
+### Asking a person
+
+Accepting is the person's decision, so an agent asks first, saying what the change allows and for
+whom. It drafts the acceptance only once they agree to that change, in their answer or in a request
+that asked for it in so many words. Then it writes their own words as the reason, never one of its
+own.
+
+- **A general go-ahead isn't enough.** "Do whatever it needs" agrees to nothing that widens access
+  or breaks a client.
+- **A request to widen access still needs its limits.** "Let agents delete customers" doesn't say
+  which records, or under what conditions. So the agent asks, and `jadpo check` prints the
+  question: `Who may do it, and to which records?`.
+
+### The rules
 
 - **It counts only in the change that adds it.** Acceptances already on
   the before side are history, and editing one is an error
-  ([`acceptance.edited`](../errors/acceptance.edited.md)). `check` fails
-  when a change needs a person and no added acceptance lists it
-  ([`acceptance.missing`](../errors/acceptance.missing.md)), when a
-  listed entry matches nothing
-  ([`acceptance.unmatched`](../errors/acceptance.unmatched.md)), or when
-  the reason is missing
-  ([`acceptance.no_reason`](../errors/acceptance.no_reason.md)). A file
-  that isn't one acceptance with its `changes:` is
-  [`acceptance.invalid`](../errors/acceptance.invalid.md). A quoted key
-  anywhere else is a syntax error.
+  ([`acceptance.edited`](../errors/acceptance.edited.md)).
+- **`check` fails** when:
+  - a change needs a person and no added acceptance lists it
+    ([`acceptance.missing`](../errors/acceptance.missing.md));
+  - a listed entry matches nothing
+    ([`acceptance.unmatched`](../errors/acceptance.unmatched.md));
+  - the reason is missing
+    ([`acceptance.no_reason`](../errors/acceptance.no_reason.md));
+  - a file isn't one acceptance with its `changes:`
+    ([`acceptance.invalid`](../errors/acceptance.invalid.md)).
 - **A copy goes on being allowed.** An entry
   `"desk.Macro.body -> desk.Reply.body": PolicyChange.field_copied`
   approves storing that field in that field from any action, for as long
@@ -833,28 +790,14 @@ file (below).
   isn't there approves nothing and matches nothing. Without it, the copy is
   `policy.output_field_unproved`, whose `next:` gives the entry, since
   `jadpo acceptance new` drafts only once the source checks.
-- **Drafting is a command; the reason is the person's words.**
-  `jadpo acceptance new <purpose>` writes a file listing every change not
-  yet accepted, with no reason. Accepting is the person's decision, so an
-  agent first asks them, saying what the change allows and for whom, and
-  drafts the acceptance only once they agree to that change: in their
-  answer, or in a request that asks in so many words for what the change
-  allows. A request that widens who may do what in so many words, such
-  as "let agents delete customers", rarely says how far, so the agent
-  still asks for the widening's limits (who, which records, under what
-  conditions) first, and the question `jadpo check` prints for such a
-  change asks for them: `Who may do it, and to which records?`. A general
-  go-ahead, such as "do whatever it needs", agrees to nothing that widens
-  access or breaks a client. The agent then writes
-  their own words as the reason, saying who gave them and where, as in
-  the example above, and never a reason of its own. Without a reason,
-  `check` fails. The errors' next steps say so.
 - **The git host is the gate.** `acceptances/`, `api/`,
   `access.jadpo_record` and `network.jadpo_record` are owned in
   CODEOWNERS, so the owner's approval of the pull request is what lets a
   decision in, and the host records who gave it
   ([Review and sign-off](14-tooling.md#review-and-sign-off)). `jadpo new`
   writes a `CODEOWNERS` listing them, for the project to name its owners.
+
+### What needs a person
 
 | Needs a person | Kind | Where it is described |
 |---|---|---|
@@ -886,6 +829,8 @@ may call, a new optional input field, a new output field, tightened
 policy, listing a query, a new entity that belongs to a tenant. The diff
 still shows them.
 
+### Every change and its subject
+
 Each change the compiler reports, and the subject it names:
 
 | Change | Subject | When |
@@ -909,6 +854,7 @@ Each change the compiler reports, and the subject it names:
 | `PolicyChange.listing_removed` | `catalogue.staff_books` | An action's or a query's line under `actions:` is gone |
 | `PolicyChange.field_copied` | `"desk.Macro.body -> desk.Reply.body"`, a guard's `"desk.Customer.blocked -> desk.CustomerBlocked"`, or a total's `"news.Cheer.story_id -> news.Story.cheers"` | An acceptance approves storing the first field in the second, which people may read who may not read the first, letting every caller learn whether a guard on the field raises the failure ([What else shows a field](09-policy.md#what-else-shows-a-field)), or a total showing the records its reference counts, or a field it tests or sums ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)); a new `copy` line in the access record |
 | `PolicyChange.call_ungranted_declined` | `lending.borrow` | A new `decline policy.call_ungranted:`, on the declaration it sits above |
+| `PolicyChange.password_sent_to_provider_declined` | `accounts.check_password` | A new `decline type.password_sent_to_provider:`, on the action it sits above ([Sending a password to a provider](19-standard-library.md#sending-a-password-to-a-provider)) |
 | `PolicyChange.sign_in_loosened` | `magic_link.expires_after` | A setting past its limit and looser than before |
 | `PolicyChange.bot_check_loosened` | `bot_check.pass_when_unreachable` | `bot_check:` now lets requests through while its provider can't be reached, which `access.jadpo_record`'s `bot_check <connection>` entry says |
 | `PolicyChange.matter_test_devices` | `home` | A Matter connection now says `test_devices: true`, letting in devices whose certificates are the CSA's test authorities', which `access.jadpo_record`'s `matter <connection>` entry says ([Test devices](11-integrations.md#test-devices)) |
@@ -938,14 +884,16 @@ Each change the compiler reports, and the subject it names:
 | `ThresholdChange.removed` | `planning.todo_list.p95`, or `planning.todo_list` | A limit is gone from a threshold; or the threshold is gone, or watches something else |
 | `ThresholdChange.lowered` | `uploads.free_space_floor` | A disk store's `free_space_floor:` is lower than it was |
 
-Two records give these checks a before side, and put what changed in
-front of the reviewer: `access.jadpo_record`, who can do what, from the
-permissions report, and `network.jadpo_record`, every outside host the
-app can reach, from the network report. `jadpo check` keeps them at the
-root beside `api/`, as it keeps the API record, and `jadpo records update`
-writes them. A project with nothing for one to hold has no such file,
-except that an app with a `connections:` block keeps
-`network.jadpo_record`, its header alone while it reaches no host.
+### The access and network records
+
+Two records show a reviewer who can do what, and what the app can reach. `jadpo check` keeps both at
+the root beside `api/`:
+
+- `access.jadpo_record`, who can do what, from the permissions report;
+- `network.jadpo_record`, every outside host the app can reach, from the network report.
+
+A project with nothing for one to hold has no such file, except that an app with a `connections:`
+block keeps `network.jadpo_record`, its header alone while it reaches no host.
 
 ```text
 // Generated by Jadpo from who can do what; update it with `jadpo records update`, never by hand.
@@ -1009,12 +957,9 @@ public is read from the API record, whose route entry says
 ## Package upgrades
 <!-- topic: package-upgrades -->
 
-An upgrade is a change to `jadpo.lock` and `packages/`, reviewed like any
-other change, its `surface.jadpo_record` diff included. The review
-compares the provider operations and library declarations your app uses,
-matched by package, resource and operation with the version ignored. So a
-call moved from one version's connection to the next is compared, not
-listed as removed and added.
+An upgrade is a change to `jadpo.lock` and `packages/`, reviewed like any other change. The review
+compares only what your app uses of the package. Moving a call from one version's connection to the
+next is compared too, not listed as removed and added.
 
 - **Needs a person:** a used operation removed; a used field removed or
   retyped; a new failure on a used operation; a host or credential scheme
@@ -1028,16 +973,17 @@ listed as removed and added.
   unless its repository is under one of `packages:`'s `own_sources:`
   ([Installing safely](11-integrations.md#installing-safely)).
 
-**What counts as used** is read on the before side, since the agent has
-usually fixed the compile error by the time `jadpo check` is judged: the
-app's code, outside tests and comments, writing a name through the package
-(`Postcodes.uk.parse`) or through a connection to it
-(`couriers.bookings.get`), and the types and failures those reach through
-their inputs, outputs and fields. A connection the code never writes, or
-that `application { }` names elsewhere (`email: { connection: mail }`),
-serves the app through a capability, so all its operations count as used.
-A provider's hosts and credential scheme count once a connection reaches
-the package. A package removed altogether isn't an upgrade.
+**What counts as used** is read on the before side, since an agent has usually fixed the compile error
+by the time `jadpo check` runs. It is:
+
+- each name the app's code, outside tests and comments, writes through the package
+  (`Postcodes.uk.parse`) or through a connection to it (`couriers.bookings.get`), and the types and
+  failures those reach;
+- every operation of a connection the code never writes, or that `application { }` names elsewhere
+  (`email: { connection: mail }`), since it serves the app through a capability;
+- a provider's hosts and credential scheme, once a connection reaches the package.
+
+A package removed altogether isn't an upgrade.
 
 Each change has its entry in [Acceptances](#acceptances), its subject
 without the version. A new required input field, a new enum variant, a
@@ -1045,39 +991,20 @@ failure no longer listed and a changed failure message need nobody: the
 compiler stops what they would break, or nothing relied on them.
 
 `jadpo package update <name>` prints this part of the review, and the
-[approval report](17-debugging-and-review.md#reviewing-a-change) says each
-in plain words. `jadpo package update <name> --plan` is the upgrade plan
-[External services](11-integrations.md) refers to: the same review before
-anything is installed, beside what each change record entry reaches in the
-app and the compile errors and migration that would follow
-([How packages are installed and
-linked](11-integrations.md#how-packages-are-installed-and-linked)).
-With `--to <version>` it plans that release, an older one included: going
-back reads `from 2.1.0 back to 2.0.0`, and its change record is worked out
-from the two surfaces, since the registry's run forwards.
+[approval report](17-debugging-and-review.md#reviewing-a-change) says each change in plain words.
+
+To see it before anything is installed, run `jadpo package update <name> --plan`. The plan also says
+what each change reaches in the app, and the compile errors and migration that would follow
+([External services](11-integrations.md),
+[How packages are installed and
+linked](11-integrations.md#how-packages-are-installed-and-linked)). With `--to <version>` it plans that
+release. An older one reads `from 2.1.0 back to 2.0.0`, with its changes worked out from the two
+surfaces.
 
 ### Which packages have a newer release: `jadpo package outdated`
 
-`jadpo package outdated` lists every package the app installs, one line
-each, so you can choose which to move first:
-
-- the release installed;
-- the release `jadpo package update` would take: the newest of the same
-  major version at least three days old, or one marked urgent;
-- the newest release of a later major version, which `jadpo package add
-  <name> --to <version>` installs beside it, since a new major is a new
-  package;
-- each advisory against the release installed. Whether the app reaches it
-  is `jadpo package audit`'s to say, since working that out checks the app.
-
-It asks the registry for registry packages and reads the `v<version>` tags
-of a git package's repository by name, and says `not checked` for a folder
-or a linked checkout. It reads only what they say: it changes nothing,
-compiles nothing, runs no package code and downloads no package. `jadpo
-package update <name> --plan` is the plan for one package, and with `--to
-<version>` for a chosen release, an older one included. It passes whatever
-it finds, since an update waiting is no fault, and a registry or repository
-it can't reach is said on that package's line. It takes `--json`.
+`jadpo package outdated` lists every package the app installs and its newer releases, so you can choose
+which to move first:
 
 ```text
   package                installed  update                new major  source
@@ -1094,31 +1021,36 @@ Advisories
 → jadpo package audit  says whether the app reaches each advisory
 ```
 
-`update` is the release `jadpo package update` takes, `urgent` beside one
-it takes before its three days are up, and the newest still waiting them
-beside it as `waiting`; `--json` gives the day it is taken from. A source
-it can't reach reads `can't be reached` under `update`.
+- **`installed`** is the release you have.
+- **`update`** is the release `jadpo package update` would take: the newest of the same major version
+  that is at least three days old, or one marked `urgent`. A newer one still waiting its three days is
+  beside it as `waiting`, and `--json` gives the day it is taken from.
+- **`new major`** is the newest release of a later major version. `jadpo package add <name> --to
+  <version>` installs it beside the old one, since a new major is a new package.
+- **Advisories** are those against the release installed. `jadpo package audit` says whether the app
+  reaches each.
+
+It asks the registry for registry packages, and reads the `v<version>` tags of a git package's
+repository. A folder or a linked checkout is `not checked`, and a source it can't reach reads
+`can't be reached`. It changes nothing, downloads no package and runs no package code. It passes
+whatever it finds, and takes `--json`.
 
 ## Production builds
 <!-- topic: production-builds -->
 
-A deployable carries a small **build stamp**, not its manifest. The stamp
-holds the build id, the commit, whether the tree was modified, the
-compiler version, the deployable and the target. Every log event carries
-it. Each fault site carries its `.jadpo` file and line as a constant, so
-events already show `.jadpo` frames
+A deployable carries a small **build stamp**: the build id, the commit, whether the tree was modified,
+the compiler version, the deployable and the target
+([A native deployable](14-tooling.md#a-native-deployable),
+[A Workers deployable](14-tooling.md#a-workers-deployable)). Every log event carries it, and names its
+`.jadpo` file and line
 ([Errors point at the `.jadpo` line](17-debugging-and-review.md#errors-point-at-the-jadpo-line)).
 
-- **The manifest is rebuilt, not shipped.** Builds are deterministic
-  ([Tools](14-tooling.md)), so `jadpo incident` builds the event's
-  commit, checks that the build id matches, and caches the result in
-  `build/incident/<commit>.json`. Nothing is archived. A build another
-  release made is rebuilt with that release, which `jadpo incident`
-  fetches and checks as the launcher fetches a pinned release
-  ([Fetching a release](14-tooling.md#fetching-a-release)), so an old
-  build can always be rebuilt. When that release can't be fetched, the
-  build is rebuilt with this one to follow its line, and the command says
-  its id can't be checked, and why.
+- **The manifest isn't shipped.** Building the same source gives the same build
+  ([Tools](14-tooling.md)), so `jadpo incident` builds the event's commit again, checks that the build
+  id matches, and keeps the result in `build/incident/<commit>.json`. A build another release made is
+  rebuilt with that release, fetched as a pinned one is
+  ([Fetching a release](14-tooling.md#fetching-a-release)). When that release can't be fetched, it is
+  rebuilt with this one, and the command says that its id can't be checked, and why.
 - **A monitoring product is given it.** `jadpo manifest send`, run as you
   deploy, gives the product your telemetry goes to the part of each
   build's manifest that decodes it, through [the manifest
@@ -1127,10 +1059,7 @@ events already show `.jadpo` frames
   ([Who may read the telemetry](16-built-in-services.md#who-may-read-the-telemetry)).
   Nothing else is uploaded.
 - **No endpoint.** The deployed app reveals nothing about its structure.
-  This also works for a worker with no HTTP surface.
-- **Native and Wasm alike.** Nothing depends on debug information or
-  unwinding: Rust Workers abort on panic with no stack, so the path comes
-  from the runtime's own spans. On Workers the stamp is logged beside
+- **Native and Wasm alike.** On Workers the stamp is logged beside
   `CF_VERSION_METADATA`, so the platform's version and the Jadpo build can
   be joined.
 - **Deploy only commits that stay in history**, on the default branch or
@@ -1186,14 +1115,14 @@ $ jadpo acceptance new remove_todo_priority
             their agreement, stop and ask them. (human)
 ```
 
-Before drafting, the agent stopped and asked its user whether clients
-may lose `priority`. The user answered in chat, "Drop priority: no client
-shows it", so the agent wrote that as the reason, with who said it and
-where, and `jadpo check` passed; without a reason it fails
-([`acceptance.no_reason`](../errors/acceptance.no_reason.md)). The agent
-commits and opens the pull request. The code owner reads the diff of
-`api/main.jadpo_record` and the acceptance and approves. CI passes and
-the change merges. On the default branch the acceptance is now history.
+What happened, in order:
+
+1. `jadpo check` refused the change, and the agent asked its user whether clients may lose `priority`.
+2. The user answered in chat, "Drop priority: no client shows it". The agent drafted the acceptance and
+   wrote that as the reason, with who said it and where. Without a reason, `jadpo check` fails
+   ([`acceptance.no_reason`](../errors/acceptance.no_reason.md)).
+3. The agent opened a pull request. The code owner read the diff of `api/main.jadpo_record` and the
+   acceptance, and approved.
 
 ### A provider package upgrade
 
@@ -1260,9 +1189,8 @@ $ jadpo incident
 → jadpo test new --from-event <file>  captures it, saved to a file, as a test
 ```
 
-"Now" comes from the registry and the current manifest: the declaration
-`price_line` was born as is `line_price` now. "Path" is the event's path
-number read against the rebuilt build's manifest. If another release of
+`now` follows the rename through the registry: what was `price_line` is `line_price` now. `path` is the
+way the request went. If another release of
 Jadpo made the build, that release is fetched and rebuilds it
 (`rebuilt with jadpo 0.5.2 and it matches`). If it can't be fetched, the
 frames and names are still exact, because they are in the event, and the
@@ -1273,22 +1201,8 @@ output says that the id can't be checked, and why.
 
 | Feature | Status |
 |---|---|
-| Manifest | Built: `jadpo check` writes `build/manifest.json` at `format` 2, with nodes for [project layout and modules](01-project-layout-and-modules.md), [values and types](02-values-and-types.md), [logic](03-logic.md) and [failures](04-failures.md) and their `calls`, `uses` and `raises` edges, policy's grants, field restrictions, tenancies and listed actions with `grants` and `scopes` edges, prompts, and the connections, packages, operations, hosts, lock lines, principals, sign-in, generated routes, settings, locale set, rate limits, schedules and subscribers of [Sign-in and identity](08-identity.md), [Configuration](10-configuration-and-time.md), [External services](11-integrations.md) and [Background work](12-jobs-and-events.md), and the build stamp, a `person` node for each [person entity](15-personal-data.md#the-person), listing the references its records belong through and the fields erasure keeps of their record, a `retention` node for each [retention](15-personal-data.md#retention), under its field or entity, with its period and `since:` field, and a `cache` node for each [record cache](05-data.md#a-record-cache), under its entity, with its store and `keep:` and a `uses` edge to its connection. The graph's diff classifies their changes as [Package upgrades](#package-upgrades) and the [acceptances](#acceptances) table say (`PackageChange`, `PolicyChange`). Each threshold is a `threshold` node with what it watches and its limits, and each disk store's floor one too ([What Jadpo generates from thresholds](16-built-in-services.md#what-jadpo-generates-from-thresholds)). Personal fields join as their part of the language is built. |
-| Views of it | Built: the library and failure catalogues, one OpenAPI document per API in `build/openapi/`, the monitoring rules in `build/monitoring/`, and the permissions, network, provider, personal-data, schema and query reports in `build/report/` ([The `build/` folder](14-tooling.md#the-build-folder)). |
-| Migrations | Built: `jadpo migrate new` writes each folder, and `jadpo check` fails while the entities and the latest snapshot disagree. Each folder is a `migration_snapshot` node in the manifest. |
-| Stable identity | Built: a key is the kind and the born name, a function or type declared in a domain carries its domain, and a test's key is the file it sits beside and its sentence. `jadpo check` reads the registry, and `jadpo rename`, the `jadpo domain` commands and promotion with `jadpo fmt --layout` write it ([Tools](14-tooling.md#jadpo-rename)); a domain's line carries the keys named after it. |
-| API record | Built: `jadpo api update` writes `api/<api>.jadpo_record` for each API with routes; `jadpo check` writes one that disagrees with the routes itself, and with `CI` set fails with `record.out_of_date`, naming what changed; a breaking change needs an [acceptance](#acceptances). |
-| `.jadpo_record` files | Built: `jadpo check` writing each view that is missing, out of date or under its old name, and the next migration that needs no decision, outside CI; every record in the record format, the API record without `version:`, the registry as `database/identities.jadpo_record`, the header check, `record.out_of_date`, `record.edited` and `record.format_newer`, a view Jadpo could have written judged out of date rather than edited, `jadpo records` and `jadpo records update`, the `.gitattributes` lines `jadpo new` writes, the record grammar in the VS Code extension, `jadpo lsp` serving a record's errors, outline, folding and file links, and each ledger line added since the base checked to be one its command could write: a registry line against the base commit's build, a lock line against the release the base locked ([Checking a record](#checking-a-record)). |
-| Event records | Built: one view per domain with events, `domains/<domain>/events/events.jadpo_record`, written by `jadpo records update` and checked as the API record is; what [The event record](12-jobs-and-events.md#the-event-record) records, and its breaking changes need an [acceptance](#acceptances). |
-| Access and network records | Built: `access.jadpo_record` and `network.jadpo_record` at the root, written by `jadpo records update` and checked as the API record is ([Acceptances](#acceptances)). |
-| Acceptances | Built: `jadpo acceptance new <purpose>`, the before side read from git (`--before` on `jadpo check`), matching, the `///` reason and history, for `ApiChange` (the API and event records), `PolicyChange` (widenings, routes made public, security declines, sign-in settings past their limit), `PolicyChange.field_copied` (a field copy approved), `DomainChange.created` and `.renamed`, `NetworkChange.host_added` and `.border_router`, `PackageChange.git_source`, an upgrade's `PackageChange`s ([Package upgrades](#package-upgrades)), `ThresholdChange` (each domain's `monitoring.jadpo` and `app.jadpo`'s disk floors read from git) and `DataChange` (read from the migrations a change adds, [Removing data](05-data.md#removing-data)). And `ErasureNotPossible`, which says how things stand rather than what changed, read from [where personal data goes](15-personal-data.md#where-personal-data-goes). The before side's records are read in today's names, so a domain renamed, split or merged keeps its events, grants and thresholds. A service's image new or changed is `PackageChange.service_image`, read from `network.jadpo_record`'s `service` lines. |
-| Lock and package surfaces | Built. The lock is a ledger read and checked like the others, and `jadpo check` holds each installed package to its line and digest ([External services](11-integrations.md) gives the digest), and its `jadpo version` pin to the line `app.jadpo` names. `jadpo toolchain pin` and `unpin` write the pin, and the package commands and `jadpo records update` keep it. `jadpo package add`, `update`, `remove`, `link` and `unlink` write it, each line through the ledger's writer, sorted; `git` lines record the repository as written, the tag and the tag's commit, `path` lines a folder relative to the root, and a `link` line replaces the package's line while the replaced one waits in `.jadpo/links` (git-ignored, in the lock's own format) for `unlink`. Two versions of one package are locked side by side, each on its own line, and `update` names the version while two are held. A package surface is `record surface 1`, a view written by `jadpo package check` in a package's own repository, verified at install against its package's code, and read by `jadpo package show`; installed, a surface is held by its package's digest rather than regenerated, so `jadpo records` doesn't list it, and an own integration's is written to `build/providers/` ([External services](11-integrations.md)). `jadpo package update` prints the surface's changes, each entry the app uses marked `used by the app`, and this page's review under `Needs a person`, the same list `jadpo check` asks an acceptance for; a package installed from git needs `PackageChange.git_source`. |
-| Build stamp | Built for native and Workers deployables: `jadpo build` writes the build id (`b_` and twelve hex digits of a SHA-256 over the deployable's program digest, the compiler, the target and `jadpo.lock`), the commit, whether the tree was modified, the compiler, the deployable and the target into the binary or module as a constant, and every event it logs carries them ([A native deployable](14-tooling.md#a-native-deployable), [A Workers deployable](14-tooling.md#a-workers-deployable)). `jadpo check` writes the manifest's `source` (`commit`, left out when git doesn't track the project, and `modified`) and `deployables`, each deployable's target, build id and the disk stores that keep it on one server (`one_server`), which digests a declared deployable's declaration too, so two deployables of one app never share one ([Declared deployables](14-tooling.md#declared-deployables)); a project with errors has none. |
-| Approval | Built: `jadpo approval` builds the before side, keeps its manifest and writes [the report](17-debugging-and-review.md#reviewing-a-change) to `build/review/`. |
-| `jadpo inspect` | Built: the manifest from the graph `jadpo check` builds, or one node and its fields ([Tools](14-tooling.md#jadpo-inspect)). |
-| Package upgrade plans | Built: `jadpo package update <name> --plan`, with `--to <version>` for a chosen release, an older one included ([Package upgrades](#package-upgrades)). |
-| `jadpo package outdated` | Built: every installed package's newer releases and advisories, listed from the registry and git tags alone ([Which packages have a newer release](#which-packages-have-a-newer-release-jadpo-package-outdated)). |
-| `jadpo incident` | Built: the event's commit rebuilt from git, with the release of Jadpo its stamp names, fetched as a pinned release is when it isn't this one, its build id checked and the result kept in `build/incident/<commit>.json`, the line followed to where it is now by its key, and the event's path drawn against the build ([Production incidents](17-debugging-and-review.md#production-incidents-after-the-code-has-changed)). |
+| Everything else on this page | Built. |
+| Manifest | Built: `jadpo check` writes `build/manifest.json` at `format` 2, with nodes for [project layout and modules](01-project-layout-and-modules.md), [values and types](02-values-and-types.md), [logic](03-logic.md), [failures](04-failures.md), and the parts of the language in [What a node holds](#what-a-node-holds). Personal fields don't have nodes yet. |
 
 ## Errors
 
