@@ -1,7 +1,8 @@
 //! The border router at work on the home's network (chunk MT17), on a
 //! thread of its own: a raw socket for the messages routers and hosts send
 //! each other, given to an [`Announcer`] and sent as it says, and the
-//! addresses this machine has by them.
+//! addresses this machine has by them; and beside it mDNS's [`Port`], while
+//! there are devices to be found there (chunk MT18).
 //!
 //! What a neighbour can send is bounded before it is read as anything: one
 //! message at a time into one buffer, [`BURST`] of them and then a pause,
@@ -27,7 +28,9 @@ use rustix::net::{
 use super::announce::{Announcer, Sending, Standing};
 use super::links::{Link, Links, Nowhere, up, ways};
 use super::nd::{self, Prefix};
-use super::{Doing, Interface, Known, Side, Waiting, netlink};
+use super::port::Port;
+use super::{Doing, Interface, Known, Now, Published, Side, Told, Unpublished, Waiting, netlink};
+use crate::srp::Registered;
 
 /// How often the machine's networks are looked at.
 const LOOKING: Duration = Duration::from_secs(2);
@@ -40,8 +43,14 @@ const AWAY: Duration = Duration::from_secs(10);
 const TELLING: Duration = Duration::from_secs(10);
 
 /// The most messages read at once, and the pause after so many.
-const BURST: usize = 32;
+pub(super) const BURST: usize = 32;
 const PAUSE: Duration = Duration::from_millis(50);
+
+/// How long after mDNS's port couldn't be had it is asked for again.
+const ASKING: Duration = Duration::from_secs(10);
+
+/// The least time the thread rests, whatever is due.
+const RESTS: Duration = Duration::from_millis(1);
 
 /// How often what was announced is taken back as Jadpo stops, since a
 /// wireless network may lose one, and how far apart.
@@ -54,7 +63,7 @@ pub(super) struct Work {
     netlink: OwnedFd,
     links: Links,
     side: Side,
-    doing: Arc<Mutex<Doing>>,
+    now: Arc<Mutex<Now>>,
     /// The second half of the address its own interface has.
     host: u64,
     /// The address it has now, and why it hasn't the one it should.
@@ -68,6 +77,10 @@ pub(super) struct Work {
     nowhere: Option<(Instant, Waiting)>,
     /// What the log was last told, and when.
     told: Option<(Instant, Doing)>,
+    /// Since when mDNS's port can't be had, and why.
+    refused: Option<(Instant, Unpublished)>,
+    /// Why, as the log was last told.
+    told_refused: Option<Unpublished>,
 }
 
 /// The network it announces on.
@@ -77,10 +90,11 @@ struct On {
     announcer: Announcer,
     /// This machine's addresses in the ranges announced.
     addresses: Vec<Ipv6Addr>,
+    port: Option<Port>,
 }
 
 /// Runs it until `stopped` closes, then takes back what it announced.
-pub(super) fn run(mut work: Work, stopped: &async_channel::Receiver<()>, say: &impl Fn(Doing)) {
+pub(super) fn run(mut work: Work, stopped: &async_channel::Receiver<()>, say: &impl Fn(Told)) {
     async_io::block_on(async {
         let stop = async {
             let _ = stopped.recv().await;
@@ -95,14 +109,14 @@ impl Work {
         interface: Interface,
         links: Links,
         side: Side,
-        doing: Arc<Mutex<Doing>>,
+        now: Arc<Mutex<Now>>,
     ) -> std::io::Result<Work> {
         Ok(Work {
             interface,
             netlink: netlink::socket()?,
             links,
             side,
-            doing,
+            now,
             // Another border router of the network has an address in the
             // same range, and its devices have theirs.
             host: random()?,
@@ -112,24 +126,34 @@ impl Work {
             looked: None,
             nowhere: None,
             told: None,
+            refused: None,
+            told_refused: None,
         })
     }
 
-    async fn run(&mut self, say: &impl Fn(Doing)) {
+    async fn run(&mut self, say: &impl Fn(Told)) {
         loop {
             let now = Instant::now();
             let known = self.side.known();
             self.hold(known);
-            if let Known::Ours(_) = known
-                && self.looked.is_none_or(|looked| now >= looked + LOOKING)
-            {
+            let devices = self.side.registered();
+            let on_a_network = match known {
+                Known::Ours(_) => true,
+                Known::Anothers(_) => !devices.is_empty(),
+                Known::Lost => false,
+            };
+            if on_a_network && self.looked.is_none_or(|looked| now >= looked + LOOKING) {
                 self.looked = Some(now);
                 self.look(now);
             }
             self.announce(known, now);
+            self.publish(known, &devices, now);
             self.tell(known, now, say);
+            let port = self.on.as_ref().and_then(|on| on.port.as_ref());
             let next = self.on.as_ref().and_then(|on| on.announcer.next());
+            let next = next.into_iter().chain(port.and_then(Port::next)).min();
             let wakes = next.map_or(now + LOOKING, |next| next.min(now + LOOKING));
+            let wakes = wakes.max(now + RESTS);
             let changed = &self.side.0.changed.1;
             let socket = self.on.as_ref().map(|on| &on.socket);
             let heard = {
@@ -147,7 +171,15 @@ impl Work {
                         _ => future::pending().await,
                     }
                 });
-                future::or(changed, future::or(readable, timed)).await
+                let asked = pin!(async {
+                    match port {
+                        Some(port) => port.readable().await,
+                        None => future::pending().await,
+                    }
+                    true
+                });
+                let heard = future::or(readable, asked);
+                future::or(changed, future::or(heard, timed)).await
             };
             if heard && self.hear() {
                 Timer::after(PAUSE).await;
@@ -161,7 +193,7 @@ impl Work {
     fn hold(&mut self, known: Known) {
         let wanted = match known {
             Known::Ours(network) => Some(network.route.address(self.host)),
-            Known::Anothers | Known::Lost => None,
+            Known::Anothers(_) | Known::Lost => None,
         };
         if wanted == self.held {
             return;
@@ -203,6 +235,7 @@ impl Work {
                 let on = self.on.as_ref().map(|on| &on.link);
                 if on == Some(&link) {
                     self.found();
+                    self.keep_port();
                     return;
                 }
                 // One that is away may be back in a moment.
@@ -210,10 +243,15 @@ impl Work {
                 let since = self.nowhere.as_ref().map(|(since, _)| *since);
                 if away && since.is_none_or(|since| now < since + AWAY) {
                     self.nowhere.get_or_insert((now, Waiting::Down));
+                    self.lose_port();
                     return;
                 }
                 match On::new(link) {
-                    Ok(on) => {
+                    Ok(mut on) => {
+                        // By another address, it is the same network.
+                        on.port = self.on.as_mut().and_then(|last| {
+                            last.port.take_if(|_| last.link.index == on.link.index)
+                        });
                         self.close();
                         self.on = Some(on);
                         self.found();
@@ -223,6 +261,7 @@ impl Work {
                 }
             }
         };
+        self.lose_port();
         let since = self.nowhere.take().map_or(now, |(since, _)| since);
         self.nowhere = Some((since, nowhere));
         if now >= since + AWAY {
@@ -230,9 +269,34 @@ impl Work {
         }
     }
 
+    /// Asks for mDNS's port afresh where the machine has another version of
+    /// IP on the network now, or has one no more.
+    fn keep_port(&mut self) {
+        if let Some(on) = &mut self.on
+            && let Some(port) = &mut on.port
+            && !port.is_on(&on.link)
+        {
+            let devices = port.goodbyes();
+            port.part(&devices);
+            on.port = None;
+        }
+    }
+
+    /// The network is away: once it is back, names are asked for again
+    /// there, since they may be others' by then (RFC 6762, section 8).
+    fn lose_port(&mut self) {
+        if let Some(on) = &mut self.on {
+            on.port = None;
+        }
+    }
+
     /// Leaves the network it was on, with the addresses it had there.
     fn close(&mut self) {
-        if let Some(on) = self.on.take() {
+        if let Some(mut on) = self.on.take() {
+            if let Some(port) = &mut on.port {
+                let devices = port.goodbyes();
+                port.part(&devices);
+            }
             for address in on.addresses {
                 let _ = netlink::remove(&self.netlink, on.link.index, (address, Prefix::LENGTH));
             }
@@ -260,7 +324,7 @@ impl Work {
         };
         match known {
             Known::Ours(network) => on.announcer.network(Some(network), now),
-            Known::Anothers => on.announcer.network(None, now),
+            Known::Anothers(_) => on.announcer.network(None, now),
             Known::Lost => on.announcer.lost(now),
         }
         while let Some(sending) = on.announcer.poll(now) {
@@ -275,15 +339,57 @@ impl Work {
         }
     }
 
+    /// Has the network's `devices` found, and sends what that takes: mDNS's
+    /// port is Jadpo's too while there are any.
+    fn publish(&mut self, known: Known, devices: &Arc<Vec<Registered>>, now: Instant) {
+        let Some(on) = &mut self.on else {
+            return;
+        };
+        if on.port.is_none() {
+            let waits = |(since, _): &(Instant, Unpublished)| now < *since + ASKING;
+            if known == Known::Lost || devices.is_empty() {
+                self.refused = None;
+                return;
+            }
+            if self.refused.as_ref().is_some_and(waits) {
+                return;
+            }
+            match Port::open(&on.link, now) {
+                Ok(port) => on.port = Some(port),
+                Err(why) => {
+                    self.refused = Some((now, why));
+                    return;
+                }
+            }
+        }
+        if let Some(port) = &mut on.port {
+            port.tell(known, devices, now);
+            match port.send(now) {
+                Err(why) => {
+                    on.port = None;
+                    self.refused = Some((now, why));
+                }
+                Ok(()) => {
+                    self.refused = None;
+                    if port.is_idle() {
+                        on.port = None;
+                    }
+                }
+            }
+        }
+    }
+
     /// Reads what neighbours said: whether there may be more than is read
     /// at once.
     fn hear(&mut self) -> bool {
         let Some(on) = &mut self.on else {
             return false;
         };
+        let now = Instant::now();
+        let more = on.port.as_mut().is_some_and(|port| port.hear(now));
         for _ in 0..BURST {
-            if !on.read(Instant::now()) {
-                return false;
+            if !on.read(now) {
+                return more;
             }
         }
         true
@@ -291,7 +397,7 @@ impl Work {
 
     /// Says what it does now, to whoever asks, and to the log when that
     /// changed.
-    fn tell(&mut self, known: Known, now: Instant, say: &impl Fn(Doing)) {
+    fn tell(&mut self, known: Known, now: Instant, say: &impl Fn(Told)) {
         let ours = matches!(known, Known::Ours(_));
         let waits = self
             .nowhere
@@ -303,7 +409,7 @@ impl Work {
         };
         let doing = match (waits.filter(|_| ours), &self.on) {
             (Some(why), _) => Doing::Waiting(why),
-            _ if known == Known::Anothers => Doing::Anothers,
+            _ if matches!(known, Known::Anothers(_)) => Doing::Anothers,
             (None, None) if ours => Doing::Looking { interface: None },
             (None, None) => Doing::Idle,
             (None, Some(on)) => {
@@ -324,7 +430,20 @@ impl Work {
                 }
             }
         };
-        *self.doing.lock().unwrap_or_else(PoisonError::into_inner) = doing.clone();
+        let port = self.on.as_ref().and_then(|on| on.port.as_ref());
+        let refused = self.refused.as_ref().map(|(_, why)| why.clone());
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Now {
+            doing: doing.clone(),
+            published: Published {
+                count: port.map(Port::count).unwrap_or_default(),
+                refused: refused.clone(),
+            },
+        };
+        // Once for each reason, which is asked about again only so often.
+        if let Some(why) = refused.filter(|why| self.told_refused.as_ref() != Some(why)) {
+            say(Told::Unpublished(why.clone()));
+            self.told_refused = Some(why);
+        }
         let (last, before) = match &self.told {
             Some((last, before)) => (Some(*last), before),
             None => (None, &Doing::Idle),
@@ -333,25 +452,33 @@ impl Work {
             && !matches!(doing, Doing::Looking { .. })
             && last.is_none_or(|last| now >= last + TELLING)
         {
-            say(doing.clone());
+            say(Told::Doing(doing.clone()));
             self.told = Some((now, doing));
         }
     }
 
     /// Takes back what it announced.
     async fn leave(&mut self) {
-        if let Some(on) = &mut self.on
-            && let Some(goodbye) = on.announcer.stop(Instant::now())
-        {
+        if let Some(on) = &mut self.on {
+            let goodbye = on.announcer.stop(Instant::now());
+            let devices = on.port.as_mut().map(Port::goodbyes).unwrap_or_default();
             for turn in 0..GOODBYES {
+                if goodbye.is_none() && devices.is_empty() {
+                    break;
+                }
                 if turn > 0 {
                     Timer::after(BETWEEN_GOODBYES).await;
                 }
-                let _ = on.put(nd::HOSTS, &goodbye);
+                if let Some(goodbye) = &goodbye {
+                    let _ = on.put(nd::HOSTS, goodbye);
+                }
+                if let Some(port) = &on.port {
+                    port.part(&devices);
+                }
             }
         }
         self.close();
-        *self.doing.lock().unwrap_or_else(PoisonError::into_inner) = Doing::Idle;
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = Now::default();
     }
 }
 
@@ -379,6 +506,7 @@ impl On {
             socket: Async::new(socket).map_err(|_| rustix::io::Errno::IO)?,
             link,
             addresses: Vec::new(),
+            port: None,
         })
     }
 
@@ -430,11 +558,11 @@ impl On {
     }
 }
 
-fn errno(error: nix::errno::Errno) -> rustix::io::Errno {
+pub(super) fn errno(error: nix::errno::Errno) -> rustix::io::Errno {
     rustix::io::Errno::from_raw_os_error(error as i32)
 }
 
-fn random() -> std::io::Result<u64> {
+pub(super) fn random() -> std::io::Result<u64> {
     let mut random = [0; 8];
     getrandom::fill(&mut random).map_err(|_| std::io::Error::other("no random numbers"))?;
     Ok(u64::from_ne_bytes(random))

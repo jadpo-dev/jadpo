@@ -8,7 +8,7 @@
 //! radio.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,6 +43,9 @@ struct Air {
     on: AtomicBool,
     /// Whether what its devices send is lost.
     deaf: AtomicBool,
+    /// Whether what mDNS finds of its devices is only what Jadpo itself
+    /// says there, as the network's border router.
+    says: AtomicBool,
     registered: Mutex<Vec<Registered>>,
     /// Where on this machine each address on it is; one of no device's
     /// answers nothing.
@@ -59,6 +62,7 @@ impl Air {
             socket: UdpSocket::bind(("127.0.0.1", 0)).expect("a socket"),
             on: AtomicBool::new(true),
             deaf: AtomicBool::new(false),
+            says: AtomicBool::new(false),
             registered: Mutex::default(),
             at: Mutex::default(),
             heard,
@@ -140,6 +144,10 @@ impl Mesh for Air {
 
     fn carries(&self, address: &Ipv6Addr) -> bool {
         address.segments()[0] == 0xfd00
+    }
+
+    fn is_own(&self, _: IpAddr) -> bool {
+        self.says.load(Ordering::SeqCst)
     }
 
     fn registered(&self) -> Vec<Registered> {
@@ -375,6 +383,46 @@ fn a_device_the_radio_reaches_no_more_is_reached_over_ip() {
         assert!(asked.elapsed() < Duration::from_secs(1), "it has a session");
     }
     assert_eq!(placed(&controller), [(LAMP, false)], "it is registered");
+}
+
+/// A border router says over mDNS where the devices on its Thread network are
+/// (chunk MT18), and Jadpo hears itself: that is by the radio again, so it is
+/// no second way, and nothing waits on it.
+#[test]
+fn what_jadpo_itself_says_of_a_device_is_no_other_way_to_it() {
+    let fabric = fabric();
+    let [(lamp, name)] = plugs(&fabric, [LAMP]);
+    let air = Air::new();
+    air.says.store(true, Ordering::SeqCst);
+    air.register(&name, &[Some(&lamp)]);
+    let controller = controller_with(fabric, &air);
+    assert_eq!(switch(&controller, LAMP, 1), Answered::Done);
+    assert!(air.carried() > 0);
+    assert_eq!(placed(&controller), [(LAMP, true)]);
+
+    // The radio reaches it no more, and neither does anything else.
+    let at = std::mem::take(&mut *air.at.lock().unwrap());
+    assert_eq!(switch(&controller, LAMP, 0), Answered::Lost);
+    let gone = switch(&controller, LAMP, 0);
+    assert!(!matches!(gone, Answered::Done), "{gone:?}");
+    // It does again: by the radio, which nothing took it from.
+    *air.at.lock().unwrap() = at;
+    assert!(is_on(&controller, LAMP));
+    assert_eq!(placed(&controller), [(LAMP, true)]);
+
+    // Off its network, it leaves no way until another border router says
+    // where the device is.
+    air.turn(false);
+    let gone = switch(&controller, LAMP, 0);
+    assert!(!matches!(gone, Answered::Done), "{gone:?}");
+    air.says.store(false, Ordering::SeqCst);
+    let carried = air.carried();
+    let start = Instant::now();
+    while switch(&controller, LAMP, 0) != Answered::Done {
+        assert!(start.elapsed() < PATIENCE, "it is never reached over IP");
+    }
+    assert!(!is_on(&controller, LAMP));
+    assert_eq!(air.carried(), carried);
 }
 
 /// What registers under a device's name is only where to look. Another

@@ -10,6 +10,7 @@ mod border_router_server;
 pub mod check;
 pub mod matter;
 pub mod parse;
+pub mod publisher;
 pub mod radio;
 pub mod registry;
 pub mod request;

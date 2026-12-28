@@ -541,12 +541,15 @@ impl<C: Crypto> Node<'_, C> {
         self.handshake(node_id, &addresses, &pace).await
     }
 
-    /// A session with the device where mDNS finds it, within `search`.
+    /// A session with the device where mDNS finds it, within `search`: but
+    /// for where Jadpo itself says it is, as its Thread network's border
+    /// router, which is by the radio again.
     async fn over_ip(&self, node_id: u64, search: StdDuration) -> Result<u32, Error> {
         let service = self.service(node_id).ok_or(ErrorCode::NoFabricId)?;
         let search = u32::try_from(search.as_millis()).unwrap_or(u32::MAX);
         let found = self.matter.transport().resolve(service, search).await?;
-        let addresses: Vec<Address> = found.addrs.iter().copied().map(Address::Udp).collect();
+        let addresses = found.addrs.iter().copied().map(Address::Udp);
+        let addresses: Vec<Address> = addresses.filter(|at| !self.mesh.is_own(at)).collect();
         self.handshake(node_id, &addresses, &found.peer_mrp_params())
             .await
     }

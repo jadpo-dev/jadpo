@@ -203,6 +203,9 @@ pub enum Radio {
     },
     /// It announces nothing there, for `message`.
     Unannounced { message: String },
+    /// Nothing there finds the Thread network's devices, for `message`
+    /// (chunk MT18).
+    Unpublished { message: String },
 }
 
 /// How a removal went.

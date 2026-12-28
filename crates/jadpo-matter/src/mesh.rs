@@ -41,6 +41,11 @@ pub trait Mesh: Send + Sync {
     /// Whether `address` is reached through the radio.
     fn carries(&self, address: &Ipv6Addr) -> bool;
 
+    /// Whether `address` is one Jadpo itself has found on the machine's own
+    /// networks, as this one's border router (chunk MT18): what is sent
+    /// there over IP leads back to this radio.
+    fn is_own(&self, address: IpAddr) -> bool;
+
     /// The devices registered on the network now.
     fn registered(&self) -> Vec<Registered>;
 }
@@ -135,6 +140,15 @@ impl Carrier {
                 marked(*v6.ip(), v6.port())
             }
             _ => address,
+        }
+    }
+
+    /// Whether `address` leads back to the radio: where a device found over
+    /// IP is by Jadpo's own word alone, that is no other way to it.
+    pub(crate) fn is_own(&self, address: &Address) -> bool {
+        match (&self.mesh, address.udp()) {
+            (Some(mesh), Some(at)) => mesh.is_own(at.ip()),
+            _ => false,
         }
     }
 
@@ -317,6 +331,10 @@ mod tests {
             self.0.addresses.contains(address)
         }
 
+        fn is_own(&self, address: IpAddr) -> bool {
+            self.0.addresses.first().map(|own| IpAddr::V6(*own)) == Some(address)
+        }
+
         fn registered(&self) -> Vec<Registered> {
             vec![self.0.clone()]
         }
@@ -367,6 +385,12 @@ mod tests {
         for other in ["[fe80::1%4]:5540", "[fd00::1]:5540", "192.0.2.1:5540"] {
             assert!(!by_radio(&carrier.mark(at(other))), "{other}");
         }
+        // Whatever the radio does, one Jadpo says itself leads back to it.
+        assert!(carrier.is_own(&at("[::1]:5540")));
+        for other in ["[::2]:5540", "192.0.2.1:5540"] {
+            assert!(!carrier.is_own(&at(other)), "{other}");
+        }
+        assert!(!Carrier::new(None).is_own(&at("[::1]:5540")));
     }
 
     #[test]

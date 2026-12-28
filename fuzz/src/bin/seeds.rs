@@ -6,12 +6,12 @@
 //! `request` serves; for `matter`, each cluster's attributes, what a device
 //! says it is, its answers, and a Thread dataset; for `radio`, each
 //! firmware's answers; for `registry`, a Thread device's registrations; for
-//! `router`, a home's other routers and hosts. Run it after `cargo fuzz
+//! `router` and `publisher`, a home's other routers and hosts. Run it after `cargo fuzz
 //! build`, from its build (docs/security.md, "Fuzzing").
 
 use std::path::{Path, PathBuf};
 
-use jadpo_fuzz::{check, matter, radio, registry, request, root, router};
+use jadpo_fuzz::{check, matter, publisher, radio, registry, request, root, router};
 
 // This build is instrumented for coverage, whose callbacks libFuzzer
 // defines, and libFuzzer needs a target: one that does nothing. Its own
@@ -79,8 +79,10 @@ fn main() {
     write(&out.join("registry"), &updates);
     let neighbours = router::seeds();
     write(&out.join("router"), &neighbours);
+    let links = publisher::seeds();
+    write(&out.join("publisher"), &links);
     println!(
-        "wrote {} parse, {} check, {} request, {} matter, {} radio, {} registry and {} router seeds under {}",
+        "wrote {} parse, {} check, {} request, {} matter, {} radio, {} registry, {} router and {} publisher seeds under {}",
         sources.len(),
         projects.len(),
         requests.len(),
@@ -88,6 +90,7 @@ fn main() {
         lines.len(),
         updates.len(),
         neighbours.len(),
+        links.len(),
         out.display()
     );
 }

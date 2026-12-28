@@ -1587,7 +1587,7 @@ impl<C: Crypto> Node<'_, C> {
                     for addr in addrs {
                         let addr = self.mesh.mark(addr);
                         let reached = crate::mesh::by_radio(&addr);
-                        if !reached && !self.mdns.accepts(&addr) {
+                        if !reached && (self.mesh.is_own(&addr) || !self.mdns.accepts(&addr)) {
                             continue;
                         }
                         if reached || crate::route::routable(&addr) {
@@ -2415,10 +2415,9 @@ impl<C: Crypto> Node<'_, C> {
             )
             .await
             .ok()?;
-        if addrs.is_empty() {
-            return None;
-        }
-        Some(addrs.iter().any(crate::route::routable))
+        let mut others = addrs.iter().filter(|at| !self.mesh.is_own(at)).peekable();
+        others.peek()?;
+        Some(others.any(crate::route::routable))
     }
 
     // --- commands, reads and writes ------------------------------------

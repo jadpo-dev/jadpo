@@ -26,10 +26,10 @@ use crate::border::{ROLE, again, in_a_network_of_its_own};
 const RUN: &str = "routing::a_machine_with_a_network_of_its_own";
 
 /// Which Thread network a border router has, by the byte its ID is made of.
-const NETWORK: &str = "JADPO_TEST_NETWORK";
+pub(crate) const NETWORK: &str = "JADPO_TEST_NETWORK";
 
 /// Longer than any step takes, a quarter of a minute, on a busy machine.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Where a border router's machine answers whoever reaches it.
 const PORT: u16 = 7000;
@@ -50,7 +50,7 @@ fn a_machine_with_a_network_of_its_own() {
 }
 
 /// Straight to the file: the test harness holds what is printed.
-fn say(said: &str) {
+pub(crate) fn say(said: &str) {
     let _ = writeln!(std::io::stderr(), "said {said}");
 }
 
@@ -86,12 +86,12 @@ fn a_home(role: &str) {
     }
 }
 
-fn network(number: u8) -> Ranges {
+pub(crate) fn network(number: u8) -> Ranges {
     Ranges::of([number; 8])
 }
 
 /// Runs a command to its end.
-fn run(command: &str) -> String {
+pub(crate) fn run(command: &str) -> String {
     let mut words = command.split(' ');
     let output = Command::new(words.next().unwrap()).args(words).output();
     let output = output.unwrap_or_else(|error| panic!("{command}: {error}"));
@@ -106,7 +106,11 @@ fn run(command: &str) -> String {
 
 /// Waits for `found` to find something, and says what was last there if it
 /// never does.
-fn until<T>(what: &str, mut look: impl FnMut() -> String, found: impl Fn(&str) -> Option<T>) -> T {
+pub(crate) fn until<T>(
+    what: &str,
+    mut look: impl FnMut() -> String,
+    found: impl Fn(&str) -> Option<T>,
+) -> T {
     let start = Instant::now();
     loop {
         let there = look();
@@ -119,17 +123,22 @@ fn until<T>(what: &str, mut look: impl FnMut() -> String, found: impl Fn(&str) -
 }
 
 /// A machine on the home's network.
-struct Machine {
+pub(crate) struct Machine {
     /// Its number, which its end of the wire is named by.
     number: u8,
-    running: Child,
+    pub(crate) running: Child,
     said: Receiver<String>,
     heard: Vec<String>,
 }
 
 impl Machine {
     fn new(role: &str, number: u8) -> Machine {
-        let mut command = again(RUN, &["unshare", "--net"], role);
+        Machine::of(RUN, role, number)
+    }
+
+    /// One that plays `role` in the test `by`.
+    pub(crate) fn of(by: &str, role: &str, number: u8) -> Machine {
+        let mut command = again(by, &["unshare", "--net"], role);
         let mut running = command.env(NETWORK, number.to_string()).spawn().unwrap();
         let (tell, said) = channel();
         let lines = BufReader::new(running.stderr.take().unwrap()).lines();
@@ -154,7 +163,7 @@ impl Machine {
     }
 
     /// Waits until it says something that starts with `words`: the rest.
-    fn says(&mut self, words: &str) -> String {
+    pub(crate) fn says(&mut self, words: &str) -> String {
         let start = Instant::now();
         loop {
             let left = PATIENCE.saturating_sub(start.elapsed());
@@ -169,12 +178,12 @@ impl Machine {
         }
     }
 
-    fn told(&mut self, line: &str) {
+    pub(crate) fn told(&mut self, line: &str) {
         writeln!(self.running.stdin.as_ref().unwrap(), "{line}").unwrap();
     }
 
     /// What `ip` says there.
-    fn ip(&self, arguments: &str) -> String {
+    pub(crate) fn ip(&self, arguments: &str) -> String {
         let id = self.running.id();
         run(&format!("nsenter --net=/proc/{id}/ns/net ip {arguments}"))
     }
@@ -201,7 +210,7 @@ impl Machine {
     }
 
     /// Where it is on the home's network.
-    fn address(&self) -> Ipv6Addr {
+    pub(crate) fn address(&self) -> Ipv6Addr {
         let listed = self.ip("-6 -o address show dev eth0 scope link");
         let address = listed.split_once("inet6 ").unwrap().1;
         address.split_once('/').unwrap().0.parse().unwrap()
@@ -226,7 +235,7 @@ const ROUTES: &str = "-6 -o route show";
 const ADDRESSES: &str = "-6 -o address show dev eth0 scope global";
 
 /// The bridge the machines are wired to.
-fn bridge() {
+pub(crate) fn bridge() {
     // Nothing on it is asked whether it is another's, which takes a second.
     std::fs::write("/proc/sys/net/ipv6/conf/default/accept_dad", "0").unwrap();
     // Nor is this one a machine of its own that takes what it hears.
@@ -237,7 +246,7 @@ fn bridge() {
 }
 
 /// Waits for the wire to the home's network, and has it up.
-fn wired() {
+pub(crate) fn wired() {
     say("ready");
     until(
         "wired",
