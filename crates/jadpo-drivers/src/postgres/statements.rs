@@ -18,16 +18,17 @@
 //!
 //! PostgreSQL may settle on one plan for all of a named statement's
 //! parameters. Jadpo's statements hold conditions that apply only when a
-//! parameter is given, so one plan can be far worse than a plan for the
-//! values. A proven connection therefore has `plan_cache_mode` set to plan
+//! parameter is given: one plan for those absent, chosen after five runs,
+//! reads a whole table where a plan for the values uses an index. A proven connection therefore has `plan_cache_mode` set to plan
 //! for the values each time, before it names anything.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// The most statements a connection remembers, prepared or used once. The
-/// server holds some 10 to 40 kB for each prepared one, for each of up to
-/// [`MAX_OPEN`](super::driver::MAX_OPEN) connections a worker thread opens.
+/// server holds 8 to 16 kB for each small read prepared, so about 1 MB for
+/// a connection, of which a worker thread opens up to
+/// [`MAX_OPEN`](super::driver::MAX_OPEN).
 pub(super) const MOST: usize = 64;
 
 /// Asks the server which process serves this session and how many seconds
