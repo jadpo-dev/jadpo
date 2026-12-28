@@ -18,6 +18,23 @@ application {
         }
     }
 }
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=e-journey-stages-invalid file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
+        }
+    }
+}
 ```
 
 ```jadpo check project=e-journey-stages-invalid file=domains/repairs/types/repair_stage.jadpo hidden
@@ -160,6 +177,23 @@ application {
     apis: {
         main: {
             prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=e-journey-stages-invalid-fixed file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
         }
     }
 }

@@ -239,7 +239,7 @@ pub fn catalogue(db: &dyn Db, project: Project) -> Option<Catalogue> {
     let mut all: BTreeSet<String> = scopes(db, project).into_iter().collect();
     all.extend(failure_scopes(db, project));
     for scope in &all {
-        let subjects = subjects(db, project, Name::new(db, scope.clone()));
+        let subjects = super::worded(db, project, Name::new(db, scope.clone()));
         let files: Vec<&LanguageFile> = language_files(db, project, scope)
             .into_iter()
             .filter_map(|file| language_file(db, project, file).as_ref())
@@ -545,33 +545,46 @@ pub fn write_members(existing: Option<(&LanguageFile, &str)>, changes: &[Write])
     let rendered = |wanted: Option<&str>| -> Vec<String> {
         changes
             .iter()
-            .filter(|(group, _, _)| group.as_deref() == wanted)
+            .filter(|(group, name, _)| {
+                group.as_deref() == wanted && !(group.is_none() && name.contains('.'))
+            })
             .map(|(_, name, wording)| render_member(name, wording))
             .collect()
     };
     let block =
         |group: &str, members: &[String]| format!("{group}: {{\n{}\n}}", members.join("\n"));
+    // A journey's words go where they nest (area 22, "Words").
+    let words: Vec<(&str, &str)> = changes
+        .iter()
+        .filter_map(|(group, name, wording)| match wording {
+            Wording::Text(text) if group.is_none() && name.contains('.') => {
+                Some((name.as_str(), text.as_str()))
+            }
+            _ => None,
+        })
+        .collect();
+    let (nested, new_words) = super::pages::write(existing.map(|(file, _)| file), &words);
     let Some((file, text)) = existing else {
         // Members of the scope's own first, then each group.
         let mut body = rendered(None);
+        body.extend(new_words);
         for group in order.iter().flatten() {
             body.push(block(group, &rendered(Some(group))));
         }
         return format!("translations {{\n{}\n}}\n", body.join("\n"));
     };
     // (start, end, replacement) edits, applied from the back.
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    let mut at_close: Vec<String> = Vec::new();
+    let mut edits: Vec<(usize, usize, String)> = nested;
+    let mut at_close: Vec<String> = new_words.into_iter().collect();
     for group in &order {
         let present = match group {
             Some(name) => file.group(name).map(|group| (&group.members, group.close)),
             None => Some((&file.members, file.close)),
         };
         let mut added: Vec<String> = Vec::new();
-        for (_, name, wording) in changes
-            .iter()
-            .filter(|(seen, _, _)| seen.as_deref() == *group)
-        {
+        for (_, name, wording) in changes.iter().filter(|(seen, name, _)| {
+            seen.as_deref() == *group && !(seen.is_none() && name.contains('.'))
+        }) {
             match present
                 .and_then(|(members, _)| members.iter().find(|member| &member.name == name))
             {

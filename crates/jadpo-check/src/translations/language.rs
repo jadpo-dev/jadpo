@@ -10,6 +10,9 @@ use jadpo_std::locale_ordinal;
 use jadpo_std::translation::{FieldUse, Template, TemplateError, parse_template};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
+use super::declared::scope_of;
+use super::pages::{Block, journey_keys};
+use crate::lookups::Name;
 use crate::tree::{self, node_span};
 
 /// A string in a language file, read.
@@ -89,7 +92,11 @@ pub struct LanguageFile {
     pub locale: Option<u32>,
     /// The `translations` keyword.
     pub keyword: Span,
+    /// What it words. A journey's words are each a member, named as they
+    /// nest: `place_order.stages.placed`.
     pub members: Vec<Member>,
+    /// The blocks that nest a journey's words.
+    pub blocks: Vec<Block>,
     /// For the root file: the owners' groups, where a folder's file has
     /// members.
     pub groups: Vec<Group>,
@@ -171,11 +178,16 @@ pub fn language_file(db: &dyn Db, project: Project, file: File) -> Option<Langua
             )
         },
     );
+    let journeys = match scope_of(&place.ownership) {
+        Some(scope) if !root => Some(journey_keys(db, project, Name::new(db, scope))),
+        _ => None,
+    };
     let mut out = LanguageFile {
         locale: locale_ordinal(&tag),
         tag,
         keyword,
         members: Vec::new(),
+        blocks: Vec::new(),
         groups: Vec::new(),
         close: decl.member_list().and_then(|list| closing_brace(&list)),
         root,
@@ -188,6 +200,13 @@ pub fn language_file(db: &dyn Db, project: Project, file: File) -> Option<Langua
     for item in list.member_items() {
         match item {
             MemberItem::Member(member) if out.root => read_group(&mut out, &member),
+            MemberItem::Member(member)
+                if journeys.is_some_and(|keys| {
+                    single_name(&member).is_some_and(|name| keys.contains(&name))
+                }) =>
+            {
+                read_words(&mut out, &member, "");
+            }
             MemberItem::Member(member) => read_member(&mut out, &member),
             MemberItem::BareMember(bare) => {
                 let span = node_span(&out.path, bare.syntax());
@@ -230,6 +249,15 @@ fn core_span(path: &str, node: &jadpo_syntax::SyntaxNode) -> Span {
         ),
         _ => node_span(path, node),
     }
+}
+
+/// The offset of a block's opening brace.
+fn opening_brace(list: &ast::MemberList) -> Option<u32> {
+    list.syntax()
+        .children_with_tokens()
+        .filter_map(|element| element.into_token())
+        .find(|token| token.kind() == jadpo_syntax::SyntaxKind::L_BRACE)
+        .map(|token| u32::from(token.text_range().start()))
 }
 
 /// The offset of a block's closing brace.
@@ -288,6 +316,7 @@ fn read_group(out: &mut LanguageFile, member: &ast::Member) {
         locale: out.locale,
         keyword: out.keyword.clone(),
         members: Vec::new(),
+        blocks: Vec::new(),
         groups: Vec::new(),
         close: None,
         root: false,
@@ -318,6 +347,92 @@ fn read_group(out: &mut LanguageFile, member: &ast::Member) {
         members: scratch.members,
         close: closing_brace(&block),
     });
+}
+
+/// A member's name, when it is one name.
+fn single_name(member: &ast::Member) -> Option<String> {
+    let key = member.member_key()?;
+    let mut names = key.names();
+    let first = names.next()?;
+    names.next().is_none().then(|| tree::name_text(&first))?
+}
+
+/// A journey's words, as they nest (area 22, "Words"): `name: "wording"`,
+/// `name: { ... }`, or both, a title and what goes under it. Each wording
+/// becomes a member named by the path to it.
+fn read_words(out: &mut LanguageFile, member: &ast::Member, above: &str) {
+    const REASON: &str = "A journey's words nest as the journey does: a name, then its wording, the block of what is inside it, or both, `placed: \"...\" { say: \"...\" }`.";
+    let path = out.path.clone();
+    let key_span = member.member_key().map_or_else(
+        || node_span(&path, member.syntax()),
+        |key| node_span(&path, key.syntax()),
+    );
+    let Some(name) = single_name(member) else {
+        out.problems.push(shape(
+            &key_span,
+            "a dotted name",
+            REASON,
+            "Write the name alone, inside the block it belongs to",
+        ));
+        return;
+    };
+    let name = if above.is_empty() {
+        name
+    } else {
+        format!("{above}.{name}")
+    };
+    // A title with a block after it reads as an object literal would.
+    let (value, block) = match member.value() {
+        Some(Expr::RecordExpr(both)) => (both.expr(), both.member_list()),
+        value => (value, member.block()),
+    };
+    if let Some(value) = &value {
+        match written(&path, value) {
+            Some(text) => out.members.push(Member {
+                name: name.clone(),
+                key_span: key_span.clone(),
+                // The wording alone, so writing it again keeps its block.
+                span: text.span.clone(),
+                body: Body::Text(text),
+            }),
+            None => out.problems.push(shape(
+                &node_span(&path, value.syntax()),
+                "not a string",
+                REASON,
+                "Write the wording as a string",
+            )),
+        }
+    }
+    let Some(block) = block else {
+        if value.is_none() {
+            out.problems.push(shape(
+                &key_span,
+                "no wording",
+                REASON,
+                "Write the wording after the colon",
+            ));
+        }
+        return;
+    };
+    if let (Some(open), Some(close)) = (opening_brace(&block), closing_brace(&block)) {
+        out.blocks.push(Block {
+            name: name.clone(),
+            open,
+            close,
+        });
+    }
+    for item in block.member_items() {
+        match item {
+            MemberItem::Member(inner) => read_words(out, &inner, &name),
+            MemberItem::Elision(_) => {}
+            other => out.problems.push(shape(
+                &node_span(&path, other.syntax()),
+                "no wording",
+                REASON,
+                "Write the wording after a colon, or remove it",
+            )),
+        }
+    }
 }
 
 fn read_member(out: &mut LanguageFile, member: &ast::Member) {

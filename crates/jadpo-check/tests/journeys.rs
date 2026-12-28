@@ -9,10 +9,14 @@ use crate::support;
 
 const APP: (&str, &str) = (
     "app.jadpo",
-    "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n",
+    "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
 );
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
+    (
+        "domains/orders/translations/en_gb.jadpo",
+        "translations {\n    place_order: {\n        stages: {\n            placed: \"We've got your order\"\n            ready: \"Ready to collect\"\n            collected: \"All done\"\n            cancelled: \"Cancelled\"\n        }\n    }\n}\n",
+    ),
     (
         "domains/orders/types/order_stage.jadpo",
         "/// Where an order is.\ntype OrderStage = Enum {\n    placed\n    ready\n    collected\n    cancelled\n}\n",
@@ -224,6 +228,11 @@ fn two_pages_never_share_an_address() {
         JOURNEY,
         &[("domains/orders/journeys/track_order.jadpo", &second)],
     );
+    // The second page has no words, which isn't what this test is about.
+    let found: Vec<&String> = found
+        .iter()
+        .filter(|problem| !problem.contains("translation."))
+        .collect();
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("journey.path_taken"), "{found:?}");
 }

@@ -60,6 +60,8 @@ pub struct JourneyModel {
     pub segments: Vec<Segment>,
     /// The route it reads, as `jadpo routes` prints it.
     pub load: String,
+    /// What the route returns, which is all the page can show.
+    pub output: String,
     /// The entity it follows, and the field that holds the stage.
     pub entity: String,
     pub field: String,
@@ -75,6 +77,8 @@ pub struct JourneyRead {
     pub model: Option<Arc<JourneyModel>>,
     /// Its page's address and where it is written, when it reads.
     pub address: Option<(Vec<Segment>, Span)>,
+    /// Where its stages are, or its name when it has none.
+    pub stages_span: Span,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -105,11 +109,18 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             path: file.path(db),
             out: Vec::new(),
         };
+        let stages_span = tree::members(decl.member_list())
+            .into_iter()
+            .find(|(key, _)| tree::name_text(key).as_deref() == Some("stages"))
+            .map(|(key, _)| node_span(file.path(db), key.syntax()))
+            .or_else(|| Some(node_span(file.path(db), decl.name()?.syntax())))
+            .unwrap_or_else(|| node_span(file.path(db), decl.syntax()));
         let (address, model) = reader.journey(&decl, &item.name);
         out.push(JourneyRead {
             name: item.name.clone(),
             model: model.filter(|_| reader.out.is_empty()).map(Arc::new),
             address,
+            stages_span,
             problems: reader.out,
         });
     }
@@ -417,11 +428,12 @@ impl Reader<'_> {
             )
         });
         let model = match (&address, route, followed) {
-            (Some((segments, _)), Some(load), Some((entity, field, stages))) => {
+            (Some((segments, _)), Some((load, output)), Some((entity, field, stages))) => {
                 Some(JourneyModel {
                     name: name.to_string(),
                     segments: segments.clone(),
                     load,
+                    output,
                     entity,
                     field,
                     stages,
@@ -515,7 +527,7 @@ impl Reader<'_> {
         key: Span,
         address: Option<&[Segment]>,
         stage: Option<&str>,
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         const REASON: &str = "A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.";
         let value = member.value();
         let span = value.as_ref().map_or(key, |value| self.span(value));
@@ -602,10 +614,11 @@ impl Reader<'_> {
                 return None;
             }
         }
-        let fields = match &route.output {
-            Some(Ty::Named(output)) => self.lookup.fields(output),
+        let output = match &route.output {
+            Some(Ty::Named(output)) => Some(output),
             _ => None,
         };
+        let fields = output.and_then(|output| self.lookup.fields(output));
         if let Some(stage) = stage
             && !fields.is_some_and(|fields| fields.iter().any(|field| field.name == stage))
         {
@@ -618,7 +631,7 @@ impl Reader<'_> {
             );
             return None;
         }
-        Some(label)
+        Some((label, output?.clone()))
     }
 
     /// `stages:`: the entity, its stage field and what happens at each.

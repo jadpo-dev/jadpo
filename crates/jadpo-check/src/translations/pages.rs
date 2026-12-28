@@ -1,0 +1,266 @@
+//! The words of a journey (area 22, "Words"): a page holds none, so each
+//! stage's title and text are in its domain's language files, nested under
+//! the journey's name as the journey nests them:
+//!
+//! ```text
+//! place_order: {
+//!     stages: {
+//!         placed: "We've got your order" {
+//!             say: "We'll start packing soon."
+//!         }
+//!     }
+//! }
+//! ```
+//!
+//! Each wording is one [`Subject`] with a dotted key,
+//! `place_order.stages.placed` and `place_order.stages.placed.say`, so what
+//! every translation has is theirs too: each supported locale words them,
+//! a stale one is found, and a translation service is sent them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
+use jadpo_std::translation::ParamKind;
+
+use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, subjects};
+use super::exchange::string_literal;
+use super::language::{LanguageFile, Member};
+use crate::case::to_snake;
+use crate::journeys::journeys_in;
+use crate::lookups::{Lookup, Name, file_at};
+use crate::types::TypeView;
+
+/// The block that holds what a journey says at each stage.
+const STAGES: &str = "stages";
+
+/// The member that holds a stage's text, under its title.
+pub(super) const SAY: &str = "say";
+
+/// A scope's journeys, in path order.
+fn journeys<'a>(db: &'a dyn Db, project: Project, scope: &str) -> Vec<&'a Symbol> {
+    let mut found: Vec<&Symbol> = symbols(db, project)
+        .declarations
+        .values()
+        .flatten()
+        .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .filter(|symbol| scope_of(&symbol.ownership).as_deref() == Some(scope))
+        .collect();
+    found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
+    found
+}
+
+/// The scopes with a journey, whose words need language files.
+pub(super) fn scopes(db: &dyn Db, project: Project) -> BTreeSet<String> {
+    symbols(db, project)
+        .declarations
+        .values()
+        .flatten()
+        .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .filter_map(|symbol| scope_of(&symbol.ownership))
+        .collect()
+}
+
+/// The members of a scope's language files that nest a journey's words.
+#[salsa::tracked(returns(ref))]
+pub(super) fn journey_keys<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    scope: Name<'db>,
+) -> BTreeSet<String> {
+    journeys(db, project, scope.text(db))
+        .into_iter()
+        .map(|symbol| to_snake(&symbol.name))
+        .collect()
+}
+
+/// Everything a scope's language files word: its [`subjects`], and its
+/// journeys' words. Code calls only the first, and reading a journey reads
+/// the routes, so what one call asks never depends on these.
+#[salsa::tracked(returns(ref))]
+pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subjects {
+    let mut out = subjects(db, project, scope).clone();
+    for symbol in journeys(db, project, scope.text(db)) {
+        let key = to_snake(&symbol.name);
+        // A name another subject of the scope took is the naming rules' to
+        // report; the first is kept.
+        if out.get(&key).is_some() {
+            continue;
+        }
+        let read = file_at(db, project, Name::new(db, symbol.path.clone())).and_then(|file| {
+            journeys_in(db, project, file)
+                .iter()
+                .find(|read| read.name == symbol.name)
+        });
+        let Some((read, model)) = read.and_then(|read| Some((read, read.model.as_ref()?))) else {
+            out.unread.push(key);
+            continue;
+        };
+        let lookup = Lookup::within(db, project, &symbol.ownership);
+        let placeholders: Vec<(String, ParamKind)> = lookup
+            .fields(&model.output)
+            .iter()
+            .flat_map(|fields| fields.iter())
+            .filter_map(|field| match classify(&lookup, &field.declared) {
+                Class::Kind(
+                    kind @ (ParamKind::Text
+                    | ParamKind::Number
+                    | ParamKind::Money
+                    | ParamKind::Percent),
+                ) => Some((field.name.clone(), kind)),
+                _ => None,
+            })
+            .collect();
+        for (stage, _) in &model.stages {
+            let title = format!("{key}.{STAGES}.{stage}");
+            let text = format!("{title}.{SAY}");
+            for (key, kind, what) in [
+                (title, Kind::StageTitle, "title"),
+                (text, Kind::StageText, "text under the title"),
+            ] {
+                out.list.push(Subject {
+                    key,
+                    type_name: model.output.clone(),
+                    kind,
+                    symbol: symbol.clone(),
+                    name_span: read.stages_span.clone(),
+                    params: Vec::new(),
+                    placeholders: placeholders.clone(),
+                    mode: Mode::Plain,
+                    formats: Vec::new(),
+                    broken: false,
+                    builtin: None,
+                    description: Some(format!(
+                        "The {what} of the page `{}` when its record is at `{stage}`.",
+                        symbol.name
+                    )),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The last name of a dotted key.
+pub(super) fn last(key: &str) -> &str {
+    key.rsplit_once('.').map_or(key, |(_, last)| last)
+}
+
+/// The name of the block a dotted key is in, `place_order.stages`.
+pub(super) fn parent(key: &str) -> &str {
+    key.rsplit_once('.').map_or("", |(parent, _)| parent)
+}
+
+/// A block of a language file that nests a journey's words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    /// The dotted name of what it is in.
+    pub name: String,
+    /// Its braces: where a title goes before it, and a member at its end.
+    pub open: u32,
+    pub close: u32,
+}
+
+/// Words to add below one place, as they nest.
+#[derive(Debug, Default)]
+struct Nest {
+    text: Option<String>,
+    inner: Vec<(String, Nest)>,
+}
+
+impl Nest {
+    fn put(&mut self, path: &[&str], text: &str) {
+        let Some((first, rest)) = path.split_first() else {
+            self.text = Some(text.to_string());
+            return;
+        };
+        let at = match self.inner.iter().position(|(name, _)| name == first) {
+            Some(at) => at,
+            None => {
+                self.inner.push(((*first).to_string(), Nest::default()));
+                self.inner.len() - 1
+            }
+        };
+        self.inner[at].1.put(rest, text);
+    }
+
+    /// The members, each `name: "text" { ... }`.
+    fn members(&self) -> String {
+        let mut out = String::new();
+        for (name, nest) in &self.inner {
+            out.push_str(name);
+            out.push(':');
+            if let Some(text) = &nest.text {
+                out.push(' ');
+                out.push_str(&string_literal(text));
+            }
+            if !nest.inner.is_empty() {
+                out.push_str(&format!(" {{\n{}}}", nest.members()));
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// The edits that write a journey's words into a language file, each
+/// `(start, end, replacement)`, and the members to add at its end.
+pub(super) fn write(
+    file: Option<&LanguageFile>,
+    changes: &[(&str, &str)],
+) -> (Vec<(usize, usize, String)>, Option<String>) {
+    let member = |name: &str| -> Option<&Member> { file?.member(name) };
+    let block = |name: &str| file?.blocks.iter().find(|block| block.name == name);
+    let mut edits = Vec::new();
+    let mut new = Nest::default();
+    // Members to add at the end of a block, by where it closes, and blocks
+    // to give a title that has none, by where it ends.
+    let mut at_close: BTreeMap<u32, Nest> = BTreeMap::new();
+    let mut after: BTreeMap<u32, Nest> = BTreeMap::new();
+    for (key, text) in changes {
+        if let Some(found) = member(key) {
+            edits.push((
+                found.span.start as usize,
+                found.span.end as usize,
+                string_literal(text),
+            ));
+            continue;
+        }
+        // A block with no title yet.
+        if let Some(found) = block(key) {
+            let open = found.open as usize;
+            edits.push((open, open, format!("{} ", string_literal(text))));
+            continue;
+        }
+        let path: Vec<&str> = key.split('.').collect();
+        let place = (1..path.len()).rev().find_map(|depth| {
+            let above = path[..depth].join(".");
+            if let Some(found) = block(&above) {
+                Some((depth, found.close, true))
+            } else {
+                member(&above).map(|found| (depth, found.span.end, false))
+            }
+        });
+        match place {
+            Some((depth, close, true)) => {
+                at_close.entry(close).or_default().put(&path[depth..], text);
+            }
+            Some((depth, end, false)) => {
+                after.entry(end).or_default().put(&path[depth..], text);
+            }
+            None => new.put(&path, text),
+        }
+    }
+    for (close, nest) in at_close {
+        edits.push((close as usize, close as usize, nest.members()));
+    }
+    for (end, nest) in after {
+        edits.push((
+            end as usize,
+            end as usize,
+            format!(" {{\n{}}}", nest.members()),
+        ));
+    }
+    let new = new.members();
+    let new = new.trim_end();
+    (edits, (!new.is_empty()).then(|| new.to_string()))
+}
