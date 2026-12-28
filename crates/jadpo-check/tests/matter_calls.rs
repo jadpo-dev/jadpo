@@ -533,7 +533,11 @@ fn an_action_given_an_endpoint_needs_its_own_line_wherever_it_is_called_from() {
 /// was refused.
 #[test]
 fn an_entry_that_depends_on_a_record_lets_nobody_command_an_endpoint_of_no_record() {
-    let lamp_owner = "use lighting/entities { Lamp }\n\nuse lighting\n\npolicy {\n    actions: {\n        lighting.go: [Lamp.owner_id]\n    }\n}\n";
+    let line = |entries: &str| {
+        format!(
+            "use lighting/entities {{ Lamp }}\n\nuse lighting\n\npolicy {{\n    actions: {{\n        lighting.go: [{entries}]\n    }}\n}}\n"
+        )
+    };
     let person = "/// Someone.\nentity Person {\n    id: Uuid\n    handle: Text {\n        max_length: 40\n        unique: true\n    }\n\n    policy: {\n        read: [Access.authenticated]\n    }\n}\n";
     let app = format!(
         "use lighting/entities {{ Person }}\n\napplication {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{HOME}        }}\n    }}\n    events: {{\n        store: main\n    }}\n}}\n\nprincipal {{\n    user: {{\n        subject: Person.handle\n    }}\n}}\n"
@@ -546,8 +550,9 @@ fn an_entry_that_depends_on_a_record_lets_nobody_command_an_endpoint_of_no_recor
     let changes =
         "    Lamp.update(lamp) {\n        set: {\n            on: true\n        }\n    }\n";
     let route = "use lighting/actions { go }\nuse lighting/entities { Lamp }\n\n/// The lamps.\nroutes Lamps {\n    prefix: /lamps\n\n    /// Does it.\n    POST /{lamp_id: Lamp.id}/go {\n        status: SuccessStatus.no_content\n        run: go(lamp_id)\n    }\n}\n";
-    let found = |body: &str| {
+    let found = |entries: &str, body: &str| {
         let go = action("go", body);
+        let policy = line(entries);
         support::problems(
             Layout::Project,
             &[
@@ -557,7 +562,7 @@ fn an_entry_that_depends_on_a_record_lets_nobody_command_an_endpoint_of_no_recor
                     "authentication {\n    browser_session: {\n        cookie: \"home_session\"\n    }\n}\n",
                 ),
                 ("config.jadpo", CONFIG),
-                ("policy.jadpo", lamp_owner),
+                ("policy.jadpo", policy.as_str()),
                 ("domains/lighting/entities/person.jadpo", person),
                 ("domains/lighting/entities/lamp.jadpo", lamp.as_str()),
                 ("domains/lighting/failures/lamp_offline.jadpo", OFFLINE),
@@ -569,15 +574,19 @@ fn an_entry_that_depends_on_a_record_lets_nobody_command_an_endpoint_of_no_recor
         .filter(|problem| problem.contains(" policy.") || problem.contains(" type."))
         .collect::<Vec<_>>()
     };
+    let traced = format!("{}{changes}", on("lamp.endpoint"));
+    let untraced = format!("{}{changes}", on_some("list.first(lamp.parts)"));
+    assert_eq!(found("Lamp.owner_id", &traced), Vec::<String>::new());
     assert_eq!(
-        found(&format!("{}{changes}", on("lamp.endpoint"))),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        found(&format!("{}{changes}", on_some("list.first(lamp.parts)"))),
+        found("Lamp.owner_id", &untraced),
         [
             "domains/lighting/routes/lamps.jadpo policy.effect_ungranted: `POST /lamps/{lamp_id}/go` runs `go`, which nobody may call"
         ]
+    );
+    // An entry beside it that needs no record still lets in whom it names.
+    assert_eq!(
+        found("Lamp.owner_id, Access.authenticated", &untraced),
+        Vec::<String>::new()
     );
 }
 
