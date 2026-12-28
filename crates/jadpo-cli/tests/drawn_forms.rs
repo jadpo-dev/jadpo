@@ -518,7 +518,8 @@ fn a_form_is_filled_in_one_step_at_a_time() {
     has(
         &first,
         &[
-            "<p class=\"step\">Step 1 of 3</p><p>Tell us about the bicycle.</p>",
+            "<main><p class=\"step\">Step 1 of 3</p><h1>",
+            "</h1><p>Tell us about the bicycle.</p>",
             "<label for=\"bicycle\">What do you call it?</label>",
             "<legend>What sort is it?</legend>",
             "name=\"kind\" value=\"folding\"><label for=\"kind-1\">Folding</label>",

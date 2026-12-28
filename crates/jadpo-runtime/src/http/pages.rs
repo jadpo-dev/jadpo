@@ -4,6 +4,8 @@
 //! answered is drawn as finished HTML. The page never sees anything its
 //! route wouldn't send this caller.
 
+use std::sync::LazyLock;
+
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage};
 use jadpo_std::translation::TranslationEntry;
@@ -431,11 +433,7 @@ fn drawn(
                         let json = serde_json::from_slice(&sent.body).ok();
                         why(app, api, json.as_ref(), locale, locales)
                     });
-                    drawn.inside = format!(
-                        "<p class=\"refused\" role=\"alert\">{}</p>{}",
-                        escape_html(&why),
-                        drawn.inside
-                    );
+                    drawn.above = alert(&why);
                 }
                 drawn
             }
@@ -487,7 +485,7 @@ pub(super) fn finish(mut response: Response, body: &Body, locale: u32, cache: Ca
             ("vary", "accept-language"),
             ("referrer-policy", "same-origin"),
             ("x-content-type-options", "nosniff"),
-            ("content-security-policy", POLICY),
+            ("content-security-policy", &POLICY),
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
@@ -515,8 +513,19 @@ pub(super) fn why(
         .unwrap_or_else(|| "This page can't be shown.".to_string())
 }
 
-/// Nothing runs and nothing loads from elsewhere: a page is its HTML.
-const POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+/// How every page looks. It is sent inside the page, since a file of its own
+/// would cost a first visit another trip to the server, and it is all in one
+/// CSS layer, so any rule outside it wins.
+const LOOK: &str = include_str!("look.css");
+
+/// Nothing runs and nothing loads from elsewhere: a page is its HTML and its
+/// look, which is named by its hash so that no other style is let in.
+static POLICY: LazyLock<String> = LazyLock::new(|| {
+    let look = jadpo_value::encoding::to_base64(&jadpo_value::hash::sha256(LOOK.as_bytes()));
+    format!(
+        "default-src 'none'; style-src 'sha256-{look}'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    )
+});
 
 /// The headers a page sets itself, in place of its route's.
 const OWN: [&str; 7] = [
@@ -529,14 +538,24 @@ const OWN: [&str; 7] = [
     "content-security-policy",
 ];
 
-/// A page's title and what is under it, escaped.
+/// A page's title and what is above and under it, escaped.
 pub(super) struct Body {
+    pub above: String,
     pub title: String,
     pub inside: String,
 }
 
+/// Why what was just sent was refused, over everything else on the page.
+pub(super) fn alert(why: &str) -> String {
+    format!(
+        "<p class=\"refused\" role=\"alert\">{}</p>",
+        escape_html(why)
+    )
+}
+
 pub(super) fn message(text: &str) -> Body {
     Body {
+        above: String::new(),
         title: escape_html(text),
         inside: String::new(),
     }
@@ -578,10 +597,15 @@ fn body(
     if !say.is_empty() {
         inside = format!("<p>{}</p>", escape_html(&say));
     }
+    let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        inside.push_str(&press(reader, shown, stage, button, &record)?);
+        buttons.push_str(&press(reader, shown, stage, button, &record)?);
+    }
+    if !buttons.is_empty() {
+        inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
     }
     Some(Body {
+        above: String::new(),
         title: escape_html(&title),
         inside,
     })
@@ -606,11 +630,12 @@ fn press(
     };
     let mut out = format!("<form method=\"post\" class=\"{look}\">");
     let mut held = String::new();
+    let mut waits = String::new();
     if let Some(needs) = &button.needs
         && !met(needs, record)?
     {
         let why = escape_html(&said(&needs.words, record, locale, plan).ok()?);
-        out.push_str(&format!("<p class=\"needs\" id=\"needs-{name}\">{why}</p>"));
+        waits = format!("<p class=\"needs\" id=\"needs-{name}\">{why}</p>");
         held = format!(" disabled aria-describedby=\"needs-{name}\"");
     } else {
         // What was filled in to press this button is drawn again.
@@ -639,7 +664,7 @@ fn press(
         }
     }
     out.push_str(&format!(
-        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}.{name}\"{held}>{label}</button></form>",
+        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}.{name}\"{held}>{label}</button>{waits}</form>",
         stage.name
     ));
     Some(out)
@@ -766,9 +791,13 @@ fn document(body: &Body, locale: u32) -> String {
         Value::Variant(direction) if direction.ordinal == 1 => " dir=\"rtl\"",
         _ => "",
     };
-    let Body { title, inside } = body;
+    let Body {
+        above,
+        title,
+        inside,
+    } = body;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title></head><body><main><h1>{title}</h1>{inside}</main></body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>{LOOK}</style></head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
     )
 }
 

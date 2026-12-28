@@ -592,7 +592,7 @@ shown in UTC, and says so. Someone `only:` leaves out gets 403
 | Header | What it does |
 |---|---|
 | `Cache-Control: no-store` | No cache keeps a page, which may show one person's record. |
-| `Content-Security-Policy` | No script runs, nothing loads from another site, and no other site can put the page in a frame. |
+| `Content-Security-Policy` | No script runs, no style but Jadpo's is used, nothing loads from another site, and no other site can put the page in a frame. |
 | `X-Content-Type-Options: nosniff` | A browser reads the page only as HTML. |
 | `Referrer-Policy: same-origin` | Another site isn't told the page's address. |
 
@@ -667,6 +667,22 @@ Seven choices or fewer are all shown, and more are a list that opens. When
 A form that asks for anything else, a list or a basket among them, isn't drawn
 yet, nor is a button that does: the page is drawn without it.
 
+## How pages look
+<!-- topic: how-pages-look -->
+
+Every page comes styled, with nothing to set up: one column that fits a phone
+or a desktop, a green main button, and light or dark as the reader's device
+asks.
+
+- **It is sent inside the page,** about 2 KB compressed, so a first visit
+  waits for no second file. The page's policy lets in that style and no other.
+- **Colour is never the only sign.** A mistake has an icon and words, and is
+  beside the answer it is about.
+- **Text can be made larger** in the browser, and everything grows with it.
+- **Someone who asks their device for less motion** sees none.
+
+You can't change it yet.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -682,7 +698,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Not built yet: a page or a form answers 401. |
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
-| How pages look | Not built yet: pages have no styling. |
+| Jadpo's own look | Built. |
+| Changing how an app's pages look | Not built yet. |
 
 ### Errors
 

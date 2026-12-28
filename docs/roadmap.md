@@ -426,18 +426,17 @@ starts.
   Done when the prototype's expense claim is opened by someone signed out,
   filled in and moved to its end in the interpreter, natively and on Workers.
   Rows: area 22, "Asking someone to sign in, then bringing them back".
-- [ ] **PG6c How pages look** `opus · xhigh`, **needs a maintainer** at the
-  end, to look at one real journey and to confirm two choices: a colour or
-  size outside the design is refused, and a change to Jadpo's look reaches an
-  app that restyled it only when the app takes the new version. The look is a
-  component library made with the design skills in `.agents/skills/`: every part
-  in each of its states, on phone and desktop, light and dark, shown to a
-  maintainer as one page before it is built in. A maintainer first picks one of
-  two or three directions, drawn from current practice and checked for the
-  usual signs of generated design. It sits apart from the HTML, in a CSS layer;
-  an app changes its settings, adds CSS or replaces a component. Done
-  when the store's journey passes the prototype's checks.
-  Rows: area 22, "How pages look".
+- [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
+  end, to look at one real journey. An app gives its brand colour, and Jadpo
+  works out the shades that stay readable, light and dark; it may add colours
+  and sizes to its design, add CSS, or replace a component. A colour or size
+  outside the design is refused, and a change to Jadpo's look reaches an app
+  that changed its own only when the app takes the new version. The look so far
+  covers what pages draw; the rest of the agreed component set, such as a
+  record's stages and what it has cost, comes with the pages that need it.
+  Names to confirm. Done when the store's journey passes the prototype's
+  checks.
+  Rows: area 22, "Changing how an app's pages look".
 - [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
   more to load, or one record that has no stages. Names to confirm.
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it

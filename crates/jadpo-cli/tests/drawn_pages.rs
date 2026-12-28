@@ -131,6 +131,21 @@ fn a_page_is_drawn_from_what_its_route_answers() {
         policy.len() == 1 && policy[0].starts_with("default-src 'none'"),
         "{policy:?}"
     );
+    // Its look comes with it, and is the only style let in: the policy
+    // names it by the hash a browser makes of what is between the tags.
+    let look = html
+        .split_once("<style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(look, _)| look)
+        .expect("a look");
+    assert!(look.starts_with("@layer jadpo {"), "{look}");
+    let hash = jadpo_value::hash::sha256(look.as_bytes());
+    let named = format!(
+        "style-src 'sha256-{}';",
+        jadpo_value::encoding::to_base64(&hash)
+    );
+    assert!(policy[0].contains(&named), "{policy:?}");
+    assert!(!html.contains(" style="), "{html}");
     assert_eq!(page.route.as_deref(), Some("GET /orders/{order_id}"));
 
     // A button that can't be pressed yet says why.

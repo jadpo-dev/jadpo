@@ -12,8 +12,8 @@ use jadpo_value::Value;
 use jadpo_value::json::Path;
 
 use super::pages::{
-    Body, CSRF, Cache, ELSEWHERE, KEY, called, field, finish, form as sent_form, message, said,
-    tag, translated, why,
+    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
+    said, tag, translated, why,
 };
 use super::trie::Found;
 use super::{
@@ -36,6 +36,9 @@ const NEXT: &str = "next";
 const BACK: &str = "back";
 const SEND: &str = "send";
 const CHANGE: &str = "change.";
+
+/// What a form's own buttons are held in, side by side.
+const BUTTONS: &str = "<div class=\"buttons\">";
 
 /// More choices than this are a list that opens, rather than all shown.
 const SHOWN: usize = 7;
@@ -361,7 +364,9 @@ impl Reader<'_> {
             out.push_str("</select></div>");
             return Some(out);
         }
-        let mut out = format!("<fieldset class=\"field\"{more}><legend>{label}</legend>{about}");
+        let mut out = format!(
+            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices\">"
+        );
         for (at, (value, words, gone)) in options.into_iter().enumerate() {
             let picked = if value == answer { " checked" } else { "" };
             let held = if gone { " disabled" } else { "" };
@@ -370,7 +375,7 @@ impl Reader<'_> {
                 "<div class=\"choice\"><input type=\"radio\" id=\"{id}-{at}\" name=\"{name}\" value=\"{value}\"{picked}{held}><label for=\"{id}-{at}\">{words}</label></div>"
             ));
         }
-        out.push_str("</fieldset>");
+        out.push_str("</div></fieldset>");
         Some(out)
     }
 
@@ -844,25 +849,19 @@ impl Drawing<'_> {
 
     fn draw(&self, reader: Reader<'_>, listed: &Listed) -> Option<Body> {
         let form = self.form;
-        let mut out = String::new();
-        let alert = match &self.alert {
-            Some(alert) => Some(alert.clone()),
-            None if !self.wrong.is_empty() => Some(reader.own("page_check_answers", &[])?),
-            None => None,
+        let mut above = match &self.alert {
+            Some(why) => alert(why),
+            None if !self.wrong.is_empty() => alert(&reader.own("page_check_answers", &[])?),
+            None => String::new(),
         };
-        if let Some(alert) = alert {
-            out = format!(
-                "<p class=\"refused\" role=\"alert\">{}</p>",
-                escape_html(&alert)
-            );
-        }
+        let mut out = String::new();
         let (title, name) = match self.at {
             At::Step(at) => {
                 let step = form.steps.get(at)?;
                 if form.steps.len() > 1 {
                     let (at, of) = ((at + 1).to_string(), form.steps.len().to_string());
                     let step = reader.own("page_step", &[("step", &at), ("steps", &of)])?;
-                    out.push_str(&format!("<p class=\"step\">{}</p>", escape_html(&step)));
+                    above.push_str(&format!("<p class=\"step\">{}</p>", escape_html(&step)));
                 }
                 if let Some(say) = &step.words.say {
                     out.push_str(&format!("<p>{}</p>", escape_html(&reader.says(say)?)));
@@ -898,6 +897,7 @@ impl Drawing<'_> {
         }
         out.push_str("</form>");
         Some(Body {
+            above,
             title: escape_html(&title),
             inside: out,
         })
@@ -915,6 +915,7 @@ impl Drawing<'_> {
             out.push_str(&reader.control("", asked, self.answers, &self.wrong, listed)?);
         }
         // Pressing return presses the first button, so going on is first.
+        out.push_str(BUTTONS);
         out.push_str(&button(
             NEXT,
             "primary",
@@ -922,13 +923,9 @@ impl Drawing<'_> {
             None,
         ));
         if at > 0 {
-            out.push_str(&button(
-                BACK,
-                "secondary",
-                &reader.own("page_back", &[])?,
-                None,
-            ));
+            out.push_str(&button(BACK, "quiet", &reader.own("page_back", &[])?, None));
         }
+        out.push_str("</div>");
         Some(())
     }
 
@@ -944,25 +941,22 @@ impl Drawing<'_> {
                 escape_html(&answer).replace('\n', "<br>"),
                 button(
                     &format!("{CHANGE}{}", asked.name),
-                    "quiet",
+                    "link",
                     &change,
                     Some(&format!("{change}: {label}")),
                 )
             ));
         }
         out.push_str("</dl>");
+        out.push_str(BUTTONS);
         out.push_str(&button(
             SEND,
             "primary",
             &reader.says(&self.form.send)?,
             None,
         ));
-        out.push_str(&button(
-            BACK,
-            "secondary",
-            &reader.own("page_back", &[])?,
-            None,
-        ));
+        out.push_str(&button(BACK, "quiet", &reader.own("page_back", &[])?, None));
+        out.push_str("</div>");
         Some(())
     }
 }

@@ -65,6 +65,24 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 Not asked about on their own: a form's address, the page that checks its
 answers, seven choices as the most shown at once, and Jadpo's own words.
 
+## Looks
+
+| Question | Decision |
+|---|---|
+| The default look (Richard, 2026-12-28, after seeing several drawn) | Neutral: near-black text on white, one brand colour, green until an app gives its own. The brand colour is for the main button, links and what is chosen. |
+| A button that deletes or cancels | Outlined in red, never filled, so it can't be taken for the main button of an app whose brand is red. |
+| A colour or size outside an app's design (Richard, 2026-12-28) | Refused. An app can add its own to its design. |
+| A change to Jadpo's look (Richard, 2026-12-28) | It reaches an app that changed its look only when that app takes the new version. |
+
+- **The look is inside the page**, since a file of its own costs a first visit
+  another trip to the server, and the whole of it is smaller than most icons.
+  Its hash is in the page's policy, so a style that got into a page some other
+  way isn't used.
+- **It is one CSS layer**, `jadpo`, so an app's own rule will win over it
+  whatever each one's selector.
+- **What is chosen and what has the keyboard** are outlined in the text's
+  colour, not the brand's, which may be too pale or too like an error to see.
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.
