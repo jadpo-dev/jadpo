@@ -116,6 +116,68 @@ fn other_firmware_is_refused_naming_it() {
     }
 }
 
+/// Zigbee sticks don't all answer the reset at once, or with its answer:
+/// one is slow to start again, one has given its host up over what it
+/// was asked before, and one says only that this didn't read.
+#[test]
+fn a_zigbee_stick_is_known_however_it_answers() {
+    const RST: [u8; 4] = [0xC0, 0x38, 0xBC, 0x7E];
+    // Heard from a stick with Silicon Labs' EmberZNet 7.4.5.
+    const RSTACK: [u8; 7] = [0x1A, 0xC1, 0x02, 0x02, 0x9B, 0x7B, 0x7E];
+    const ERROR: [u8; 6] = [0xC2, 0x02, 0x51, 0xA8, 0xBD, 0x7E];
+    const NAK: [u8; 4] = [0xA6, 0x34, 0xDC, 0x7E];
+    let reset = |bytes: &[u8]| bytes.windows(RST.len()).any(|some| some == RST);
+
+    // Slower than any one question is waited for. The first reset is at a
+    // speed that isn't its own, so it never reads that one.
+    let mut resets = 0;
+    let slow = Radio::answering(move |bytes| {
+        resets += u32::from(reset(bytes));
+        if !reset(bytes) || resets != 2 {
+            return Vec::new();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2_500));
+        RSTACK.to_vec()
+    });
+    let given_up = Radio::answering(|_| ERROR.to_vec());
+    let unread = Radio::answering(|_| NAK.to_vec());
+    // Halfway through an escape, and told to send nothing: it hears the
+    // reset only once both are undone.
+    let (mut escaped, mut held, mut frame) = (true, true, Vec::new());
+    let left = Radio::answering(move |bytes| {
+        for &byte in bytes {
+            match byte {
+                0x11 => held = false,
+                _ if escaped => {
+                    frame.push(byte ^ 0x20);
+                    escaped = false;
+                }
+                0x1A => frame.clear(),
+                _ => frame.push(byte),
+            }
+        }
+        if !held && frame == RST {
+            frame.clear();
+            return RSTACK.to_vec();
+        }
+        (escaped, held) = (true, true);
+        frame.clear();
+        Vec::new()
+    });
+    for (stick, how) in [
+        (slow, "slow"),
+        (given_up, "ERROR"),
+        (unread, "NAK"),
+        (left, "left halfway"),
+    ] {
+        assert_eq!(
+            asked(&stick.path),
+            Err(Refusal::Zigbee("Silicon Labs'")),
+            "{how}"
+        );
+    }
+}
+
 #[test]
 fn a_device_that_says_nothing_or_nonsense_is_refused() {
     let silent = Radio::answering(|_| Vec::new());

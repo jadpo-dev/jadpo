@@ -13259,9 +13259,11 @@ entity Lamp {
 ```
 
 - **`radio:`** reads a `FilePath` setting naming the dongle's serial
-  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux
-  and `/dev/cu.usbmodem...` on a Mac, rather than `/dev/ttyACM0`, which
-  can change when it is plugged in again. The app's user needs to read and
+  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux,
+  rather than `/dev/ttyACM0`, which can change when it is plugged in again.
+  On a Mac it is `/dev/cu.usbmodem...` for a dongle with USB of its own,
+  and `/dev/cu.usbserial-...` for one behind a serial chip, such as a
+  CP210x. The app's user needs to read and
   write it, through the `dialout` group on most Linux systems. A radio
   needs the network it is on, so `radio:` without `dataset:` is
   `connection.key_missing`.
