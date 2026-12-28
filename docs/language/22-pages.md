@@ -291,31 +291,34 @@ which calls one of the app's routes. Here a shop packs a parcel, then hands
 it over:
 
 ```jadpo fragment
-stages: Parcel.stage {
-    packing: {
-        waits_for: {
-            shop: 1d
-        }
-        actions: {
-            ready: {
-                on_press: POST /api/parcels/{parcel_id}/ready
-                needs: ParcelView.packed
-            }
-        }
-    }
-    ready: {
-        waits_for: {
-            customer: 2d
-        }
-        actions: {
-            hand_over: {
-                on_press: POST /api/parcels/{parcel_id}/hand-over
-                button: Button.secondary
-                fields: [taken_by]
-            }
-        }
-    }
+journey FollowParcel {
     ...
+    stages: Parcel.stage {
+        packing: {
+            waits_for: {
+                shop: 1d
+            }
+            actions: {
+                ready: {
+                    on_press: POST /api/parcels/{parcel_id}/ready
+                    needs: ParcelView.packed
+                }
+            }
+        }
+        ready: {
+            waits_for: {
+                customer: 2d
+            }
+            actions: {
+                hand_over: {
+                    on_press: POST /api/parcels/{parcel_id}/hand-over
+                    button: Button.secondary
+                    fields: [taken_by]
+                }
+            }
+        }
+        ...
+    }
 }
 ```
 
