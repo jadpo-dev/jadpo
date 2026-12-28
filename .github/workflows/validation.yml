@@ -62,7 +62,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       # The dependency checks the gate runs (docs/security.md, "Supply
@@ -113,7 +117,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
@@ -136,7 +144,8 @@ jobs:
     # job runs, `lint`, `docs` and `release` are what it can break.
     if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Time enough with no cache, as on `main`.
+    timeout-minutes: 90
     # Each group on a runner of its own. A failure leaves the other running,
     # so one run shows both.
     strategy:
@@ -202,7 +211,11 @@ jobs:
           # two would pass the repository's 10 GB, and evict each other.
           shared-key: tests
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'tests' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
@@ -262,7 +275,8 @@ jobs:
     # `compiled` is the differential run and a deployable; `deployables` the
     # golden todo's native cases and a released `jadpo` building outside the
     # checkout.
-    timeout-minutes: 60
+    # Time enough with no cache, as on `main`.
+    timeout-minutes: 90
     # Each group on a runner of its own. A failure leaves the other running,
     # so one run shows both.
     strategy:
@@ -320,7 +334,11 @@ jobs:
           # two would pass the repository's 10 GB, and evict each other.
           shared-key: compiled
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.group == 'compiled' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
@@ -404,7 +422,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: Wait for PostgreSQL
@@ -463,7 +485,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only main saves: the repository's 10 GB of caches otherwise fill
-          # with each pull request's own, which evicts main's.
+          # with each pull request's own, which evicts main's. It builds
+          # from nothing, since a cache restored, added to and saved again
+          # only grows: in a day the largest went from 2 GB to 6.
+          prefix-key: v1-rust
+          lookup-only: ${{ github.ref == 'refs/heads/main' }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
       - name: The next release rehearsed
