@@ -56,7 +56,7 @@ use std::ops::ControlFlow;
 use jadpo_std::migration::{Part, SearchPiece};
 use jadpo_std::{Isolation, SqlType, Step, Work};
 
-use crate::{Database, SqlValue, StoreError, Transaction};
+use crate::{Database, Row, SqlValue, StoreError, Transaction};
 
 /// The table that records what a store has applied. It is the runtime's
 /// own bookkeeping, created here before the first migration runs, so it is
@@ -322,12 +322,35 @@ pub async fn standing(
 /// recorded as one an older build can start after ([`mark_older_builds`]);
 /// with any other it is [`MigrateError::Unknown`] (area 5, "Going back to
 /// the build before").
+///
+/// One statement answers the start almost every build makes, on a database
+/// holding exactly its migrations: a round trip rather than the three a
+/// transaction takes, each of them the way to the database and back for a
+/// Worker. Whatever else it finds, or is refused (a database never migrated
+/// has no such table), is looked at again in a transaction, so what is
+/// reported is read from one snapshot; only a database it can't reach isn't
+/// asked twice, which would wait for it twice.
 pub async fn starting(
     database: &dyn Database,
     migrations: &[Migration],
 ) -> Result<(Standing, Vec<String>), MigrateError> {
     if database.speaks_sqlite() {
         return Ok((standing(database, migrations).await?, Vec::new()));
+    }
+    // A build with no migrations finds no table where nothing else made one.
+    if !migrations.is_empty() {
+        match database.query_once(RECORDED, &[]).await {
+            Ok(rows) => {
+                if let Ok(found) = named(rows)
+                    && let Ok(standing) = compare(&found, migrations)
+                    && standing.pending.is_empty()
+                {
+                    return Ok((standing, Vec::new()));
+                }
+            }
+            Err(StoreError::Unavailable) => return Err(StoreError::Unavailable.into()),
+            Err(_) => {}
+        }
     }
     let mut transaction = database.begin().await?;
     let read = async {
@@ -1806,12 +1829,14 @@ async fn recorded(
             .batch("LOCK TABLE jadpo_migrations IN EXCLUSIVE MODE")
             .await?;
     }
-    let rows = transaction
-        .query(
-            "SELECT name, digest FROM jadpo_migrations ORDER BY name",
-            &[],
-        )
-        .await?;
+    named(transaction.query(RECORDED, &[]).await?)
+}
+
+/// Every migration a database records, by name.
+const RECORDED: &str = "SELECT name, digest FROM jadpo_migrations ORDER BY name";
+
+/// The names and digests [`RECORDED`] gave.
+fn named(rows: Vec<Row>) -> Result<Vec<(String, String)>, MigrateError> {
     let mut found = Vec::new();
     for row in rows {
         match (row.first(), row.get(1)) {

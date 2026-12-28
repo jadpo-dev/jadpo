@@ -2990,7 +2990,12 @@ apply` calls `mark_older_builds` with the migrations a build made before
 them can start after (`jadpo_check::data::older`, over
 `jadpo_graph::older`, which takes away what it knows to be safe and
 refuses unless the snapshot before is left exactly), and a deployable's
-`starting` reads them (`older_builds` in `jadpo_migrations`). A
+`starting` reads them (`older_builds` in `jadpo_migrations`). `starting`
+asks for the names and digests in one statement first, which answers for
+a store holding exactly the build's migrations, as almost every start
+finds; anything else it finds or is refused is looked at again in one
+transaction, except a store it can't reach, which it would wait for
+twice. A
 snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
@@ -6257,7 +6262,11 @@ the values given back for a native server's workers), `compare_store`
 through `NotBuilt`, which `jadpo_drivers::factory::Unbuilt` implements,
 since the runtime can't name the drivers' crate), `compare_stores`
 (`Stores`: the problems, and the stores out of reach, which a tick,
-`Then::NextTick`, makes `store_unreachable` problems), `waiting`
+`Then::NextTick`, makes `store_unreachable` problems; the stores
+compared together, `COMPARED_AT_ONCE` at a time, and what was found
+listed in the build's order: six, as many as an invocation may be opening
+connections for, since a seventh would spend its connection's timeout
+waiting for a place and be called out of reach when it isn't), `waiting`
 (`runtime.waiting`'s words by what follows), `unbuilt` (the list
 `runtime.started` and `runtime.ticked` give) and `Logged`, the observer
 both hosts serve through: `operation.failed`, and each tick's result as
@@ -8357,7 +8366,23 @@ never called, so the workspace builds, lints and tests as one.
   a connection's start, which keeps it alive while a streamed answer's
   host lives, so a client going away doesn't end the model's call. A
   connection left waiting keeps some 20 KB of the module's memory for the
-  isolate's life.
+  isolate's life. **No connection outlives its invocation**, PostgreSQL's
+  or Redis's: an isolate serves many, but Workers ties what does I/O to
+  the request that opened it. `connect()` is
+  [refused in global scope](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/),
+  and a socket one request opened throws "Cannot perform I/O on behalf of
+  a different request" when another uses it (workerd's
+  `io/io-context.c++`; held by
+  `a_socket_one_request_opened_is_refused_to_the_next`). What PostgreSQL
+  keeps between requests is Hyperdrive's: it answers a new client's
+  start-up near the Worker and lends it a connection already open to the
+  database, and Cloudflare says to
+  [make a client in each handler](https://developers.cloudflare.com/hyperdrive/concepts/connection-lifecycle/).
+  Redis has nothing of the kind, so an invocation that counts or caches
+  there opens a connection to the server itself. *Rejected:* a pool in
+  the isolate, which the platform refuses; and a Durable Object holding
+  the connections, which sends every statement through one more place,
+  one thread for all that share it, to do what Hyperdrive already does.
 - **`WorkersFetch`** sends through `fetch()` with `redirect: "manual"`,
   so a `3xx` is an answer, races the whole exchange (or a streamed
   answer's head, then each piece) against a timer, and when the timer

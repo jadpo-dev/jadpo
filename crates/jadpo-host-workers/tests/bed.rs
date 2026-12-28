@@ -256,14 +256,36 @@ const probe :Workerd.Worker = (
 }
 
 /// The module workerd runs first: the probe's module instantiated once per
-/// isolate, and its `fetch` the Worker's.
+/// isolate, and its `fetch` the Worker's; but for `/kept-socket`, which
+/// writes to one socket the isolate keeps, in JavaScript alone, so what it
+/// answers is workerd's doing and none of the host's.
 const SHIM: &str = r#"import module from "./probe_bg.wasm";
 import { initSync, fetch as handle } from "./probe.js";
+import { connect } from "cloudflare:sockets";
 
 initSync({ module });
 
+let kept;
+
+async function keptSocket(port) {
+  const opened = kept === undefined;
+  try {
+    kept ??= connect({ hostname: "127.0.0.1", port });
+    const writer = kept.writable.getWriter();
+    await writer.write(new TextEncoder().encode("ping"));
+    writer.releaseLock();
+    return new Response(opened ? "opened" : "used again");
+  } catch (error) {
+    return new Response(`refused: ${error.message}`);
+  }
+}
+
 export default {
   fetch(request, env, ctx) {
+    const url = new URL(request.url);
+    if (url.pathname === "/kept-socket") {
+      return keptSocket(Number(url.searchParams.get("port")));
+    }
     return handle(request, env, ctx);
   },
 };
