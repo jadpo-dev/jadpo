@@ -12082,8 +12082,9 @@ Its settings are checked as other connections' are
 (`connection.key_missing`, `connection.key_invalid` and
 `connection.value_invalid`). [The network report](#the-network-report)
 lists the connection as reaching `the local network`, for the domains
-that call it, so a new Matter connection needs `NetworkChange.host_added`,
-as a new connection does.
+that call it, and `network.jadpo_record` keeps it as `host the local
+network`, so a new Matter connection needs `NetworkChange.host_added`, as a
+new connection does.
 
 ### Making a fabric
 
