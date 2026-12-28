@@ -8,36 +8,42 @@ checked-with: this checkout's jadpo on every gate run
 # Project layout and modules
 <!-- topic: project-layout-and-modules -->
 
-How a Jadpo project is laid out on disk, how one file sees declarations from
-another, and the naming rules every name follows.
+Where each file of a Jadpo project goes, how one file uses what another
+declares, and the rules for names.
 
 ## Project layout
 <!-- topic: project-layout -->
 
 A project is the folder that holds `app.jadpo`. Its layout is fixed, so you
-never decide where a file goes: its path follows from two facts, the
-business area it belongs to and what it declares.
+never decide where a file goes. The path follows from two facts: the
+business area the file belongs to, and what it declares.
 
-The project's root holds a fixed set of files and folders. All application
-code lives in business areas, called domains, in folders under `domains/`,
-one level deep. Every domain holds the same fixed folders, each named after
-the kind of declaration it holds: `entities/`, `actions/`, `queries/` and so
-on.
+For example, `domains/planning/actions/complete_todo.jadpo` holds the action
+`complete_todo`, which belongs to the business area `planning`.
 
-Each file holds one primary declaration, named after the file and written
-last in it, below everything it needs. Nothing else goes in the file unless
-the primary declaration uses it. [The layout in detail](#the-layout-in-detail) gives
+- **`domains/`** holds all the application's code. Each folder in it is a
+  business area, called a domain. Domains are one level deep.
+- **`planning/`** is one domain. Every domain holds the same fixed folders.
+- **`actions/`** is one of those folders. Each is named after the kind of
+  declaration it holds: `entities/`, `actions/`, `queries/` and so on.
+- **`complete_todo.jadpo`** is named after the one main declaration in it,
+  its primary declaration. That comes last in the file, below everything it
+  needs. Nothing else goes in the file unless the primary declaration uses
+  it.
+
+The project's root, beside `app.jadpo`, holds a fixed set of files and
+folders too. [The layout in detail](#the-layout-in-detail) gives
 the whole layout, and [Files and names](#files-and-names) the rules for
 each file.
 
 A single file, or a folder with no `app.jadpo` above it, is checked as
-loose files: one implicit domain, with the layout rules off.
+loose files. They count as one domain, and the layout rules are off.
 
 ## Source files
 <!-- topic: source-files -->
 
-File order and declaration order never matter. A declaration can refer to
-one defined later in the file, or in another file.
+The order of files and declarations never changes what a program means. A
+declaration can refer to one defined later in the file, or in another file.
 
 Names are unique across the whole project, so a second `Count` in another
 file is the error
@@ -48,9 +54,9 @@ to be unique only within its domain (see [Files and names](#files-and-names)).
 ## Domains instead of modules
 <!-- topic: domains-instead-of-modules -->
 
-Jadpo has no modules. A domain owns everything in it, and it is the
-boundary of what other code can see: a declaration is private to its
-domain unless it is marked `public`.
+Jadpo has no modules. A domain does that job: it owns everything in it, and
+decides what other code can see. A declaration is private to its domain
+unless it is marked `public`.
 
 A call into another domain names that domain, as in
 `inventory.reserve_stock(...)`. Each file says where its other names come
@@ -73,24 +79,24 @@ Every name has one spelling, decided by what kind of thing it names.
 Identifiers are ASCII letters, digits and underscores, and can't start with
 a digit. The compiler checks the case and suggests the right spelling.
 
-A name must convert to its file name and back unchanged, so a name can't
-have two capitals in a row: write `VatRate`, not `VATRate`.
+A name can't have two capitals in a row: write `VatRate`, not `VATRate`.
+That's because a name must convert to its file name and back unchanged.
 
 ### Reserved words
 
-The words that control flow or open a declaration are reserved. None of
-them can name a declaration, parameter or variable, and using one as a name
-is `syntax.expected_name`. They are `action`, `and`,
+The words that control flow or open a declaration are reserved. You can't
+use one to name a declaration, a parameter or a variable: that is the error
+`syntax.expected_name`. They are `action`, `and`,
 `assert`, `attempt`, `constant`, `decline`, `else`, `emit`, `entity`,
 `fails`, `false`, `fixture`, `for`, `function`, `if`, `in`, `library`,
 `match`, `mut`, `none`, `not`, `or`, `package`, `propagate`, `provide`,
 `public`, `query`, `reject`, `resource`, `return`, `routes`, `schedule`,
 `seed`, `subscriber`, `test`, `true`, `type`, `use` and `var`.
 
-Inside a type's or entity's body one may name a field or an enum variant,
-where `package: Text` and `Kind.library` can't be misread. Such a name is
-always read through what holds it, `parcel.package`, and alone it is still
-the word ([Names from reserved words](02-values-and-types.md#names-from-reserved-words)).
+A field or an enum variant may have one as its name, since `package: Text`
+and `Kind.library` can't be misread. You always read such a name through
+what holds it, as in `parcel.package`. On its own it is still the reserved
+word ([Names from reserved words](02-values-and-types.md#names-from-reserved-words)).
 
 A domain is named by its folder, so a folder named with a reserved word,
 `domains/library/`, is `syntax.expected_name` once, at the folder. Where
@@ -126,7 +132,8 @@ a field. The standard-library and generated namespaces (`list`, `clock`,
 ## Comments
 <!-- topic: comments -->
 
-A line comment starts with `//`. It carries no meaning, and tools keep it.
+A line comment starts with `//`. It doesn't change what the code does, and
+tools such as the formatter keep it.
 
 A `///` comment documents the declaration that follows it. Editors, the
 generated documentation and the library catalogue show it.
@@ -138,11 +145,10 @@ a `/** */` comment.
 ## Keeping code as it is, with a reason
 <!-- topic: declining-a-judgement-call -->
 
-Most rules report plain mistakes, and only a fix answers them. A few rules
-are judgement calls, where the code can be right as written: two helpers
-that match today but differ on purpose, or two constants that share a value
-by coincidence. These rules are *declinable*. You either fix the finding,
-or decline it on the declaration itself, with a reason.
+Most rules report plain mistakes, and the only answer is to fix them. For a
+few rules, the code can be right as written: two helpers may match today but
+be separate on purpose. These rules are *declinable*. You either fix what
+the rule found, or decline it on the declaration, with a reason.
 
 Here a library function already caps an amount, and `cap_total` does the
 same. The `decline` line says why the second one is deliberate, so
@@ -173,35 +179,46 @@ function cap_total(total: Stock) -> Stock {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `type Stock = Int {` | A whole number, 0 or more. |
+| `library rounding {` | A named group of helper functions, called as `rounding.capped(...)`. |
+| `function capped(amount: Stock) -> Stock {` | The helper that exists already. It gives back the amount, or 1,000 when the amount is more. |
+| `/// The basket total, capped for the till.` | A documentation comment. It comes before the `decline` line. |
+| `decline library.similar_exists: "Caps the basket for the till, which changes on its own; rounding.capped caps one line"` | Names the rule being declined, then gives the reason. It covers only the declaration below it. |
+| `function cap_total(total: Stock) -> Stock {` | The second helper, which does the same as the first. Without the line above, this is where the error would be. |
+
 ### Writing a decline
 
-A decline is a line of the form `decline <rule>: "<reason>"`, directly
-above the declaration or member it covers, after its `///` comments. So
-the order is `///` comments, then `decline` lines, then the declaration.
+A decline is a line of the form `decline <rule>: "<reason>"`. Write it
+directly above the declaration or member it covers. The order is `///`
+comments, then `decline` lines, then the declaration.
 
 The rule is written `area.name` with no spaces, and either part may be a
 reserved word. A decline with no declaration under it is
 `syntax.expected_declaration`, and one inside a body is
 `syntax.expected_statement`.
 
-A decline covers its one rule on its one declaration: the innermost
-declaration or member around the finding's location. So a decline on a
-type covers a finding on the type, not one on its field. A field of a
-value built in a body can't carry a decline, so a finding there is on
-the function or action around it.
+A decline covers one rule on one declaration: the innermost declaration or
+member around the place the error points at. So a decline on a type covers a
+finding on the type, not one on its field. A field of a value built in a
+body can't carry a decline, so for a finding there, decline it on the
+function or action around it.
 
-The reason is required. A missing or blank one is `decline.no_reason`, and
-the finding stays declined meanwhile, so you see one error, not two.
+The reason is required. A missing or blank one is `decline.no_reason`. The
+finding stays declined meanwhile, so you see one error, not two.
 
-An agent or a person may decline. A rule the compiler's catalogue marks
-as a security rule, such as `policy.call_ungranted` or
-`type.password_sent_to_provider`, also needs an
-[acceptance](18-records-and-manifest.md#acceptances) to decline, since
-an agent can write a reason itself: a new decline of one is
-`PolicyChange.<rule name>_declined` on the declaration it sits above
-(`lending.borrow: PolicyChange.call_ungranted_declined`), and
-`access.jadpo_record` keeps every such decline. `jadpo help --json` gives
-each rule's `security`. Every declinable error's `next:` line ends with
+An agent or a person may decline. Some rules are marked as security rules in
+the compiler's catalogue, such as `policy.call_ungranted` and
+`type.password_sent_to_provider`. Declining one of those also needs an
+[acceptance](18-records-and-manifest.md#acceptances), a person's recorded
+yes, since an agent can write a reason itself. The acceptance names
+`PolicyChange.<rule name>_declined` on the declaration the decline sits
+above, as in `lending.borrow: PolicyChange.call_ungranted_declined`, and
+`access.jadpo_record` keeps every such decline. `jadpo help --json` says
+which rules are security rules, as each rule's `security`.
+
+Every declinable error's `next:` line ends with
 ", or write `decline <rule>: "<why>"` above it if this is deliberate",
 and a security rule's with ", which a person then accepts".
 `step.late_failure`, which points at a line in an action's body, says "above
@@ -226,12 +243,16 @@ the action" in place of "above it".
 | `type.variant_retired` | [Standard library](19-standard-library.md) | Code writes a retired code |
 | [`query.nearest_exact`](../errors/query.nearest_exact.md) | [AI](21-ai.md) | Nearest-neighbour order on a vector too long for an index reads every record |
 
-Each of these can be right as written. Two helpers can differ on purpose,
-two constants can share a value by coincidence (a VAT rate and a fee), a
-listed action can call a helper only some of its callers are meant to
-pass, a shape can match a standard type by chance, a name can be a unit
-by chance, and code that reads old records names a withdrawn code on
-purpose.
+Each of these can be right as written. For example:
+
+- two helpers can be separate on purpose;
+- two constants, such as a VAT rate and a fee, can share a value by
+  coincidence;
+- a listed action can call a helper that only some of its callers are meant
+  to pass;
+- a type can match a standard type's shape, or be named like a unit, by
+  chance;
+- code that reads old records can name a withdrawn code on purpose.
 
 Plain mistakes are never declinable. That includes retries of a call to an
 outside service that outlast a route's deadline
@@ -248,9 +269,9 @@ their reason. A second decline of the same rule on one declaration is
 unused too, and so is a decline of a rule Jadpo has retired
 (`rate_limits.counted_in_memory`).
 
-`decline.unused` is judged only once every other finding is answered: no
-syntax errors, and every other error is itself declinable or about a
-decline. That's because another error can stop a rule from firing.
+Another error can stop a rule from firing. So `decline.unused` is reported
+only once there are no syntax errors, and every error left is itself
+declinable or about a decline.
 
 ### A declined finding is still an error
 
@@ -281,41 +302,42 @@ $ jadpo declines clear --rule library.similar_exists
 → jadpo check  shows each finding again, to fix or decline
 ```
 
-When a reason doesn't fit beside its row, `list` puts every reason on the
-lines under its row, wrapped.
+In the listing, each decline is a row: the rule, then the file and line. Its
+reason is on the lines below when it doesn't fit beside the row.
 
-Use `clear` after a new standard type lands, after a compiler upgrade makes
-a rule smarter, and for a periodic sweep. It stops on syntax errors, as
-every command that writes source does; `list` lists whatever the state of
-the code.
+Use `clear` after a new standard type is added, after a compiler upgrade
+improves a rule, and as a check from time to time. It stops on syntax
+errors, as every command that writes source does. `list` works whatever
+state the code is in.
 
 In the editor, "Decline with a reason" on a declinable finding writes the
 line with an empty reason for you to fill in, and "Remove decline" on a
 decline line removes it. Both run the same code as the commands.
 
-`jadpo approval` lists every decline a change adds or edits, so declining
-by reflex shows in review ([Review and records](18-records-and-manifest.md)).
+`jadpo approval` lists every decline a change adds or edits, so a reviewer
+sees each one ([Review and records](18-records-and-manifest.md)).
 
 ### Rules triggered by time passing
 
-A rule triggered by time passing, such as a
+Some rules start to fail because time passes, such as the one for a
 [feature flag](16-built-in-services.md#feature-flags) whose date has
-expired, is judged at today's date by `check`, so CI fails a new change. It
-is judged at the commit's date by `jadpo build`, so rebuilding a merged
-revision for a hotfix is never blocked by a date passing. It isn't
-declinable: extending the date is the reviewed choice. When
-`SOURCE_DATE_EPOCH` is set, as for a reproducible build, both judge at
-its date; a build outside git, or before the first commit, judges at
-today.
+expired. Which date they use depends on the command:
+
+- **`jadpo check`** uses today's date, so CI fails a new change.
+- **`jadpo build`** uses the commit's date, so a date passing never blocks
+  you from rebuilding a merged revision for a hotfix. A build outside git,
+  or before the first commit, uses today's.
+- **When `SOURCE_DATE_EPOCH` is set,** as for a reproducible build, both use
+  its date.
+
+These rules aren't declinable. Extend the date instead, which is reviewed
+like any change.
 
 ## The layout in detail
 <!-- topic: layout-in-detail (was decided-layout) -->
 
-Every project has the same shape at every size. The root holds a fixed set
-of files and folders. All application code lives in domains under
-`domains/`, one level deep, and every domain contains the same fixed
-folders, with no subfolders. A file's path follows from two facts: its
-domain and what kind of declaration it is.
+Every project has the same shape, whatever its size. A folder inside a
+domain has no subfolders.
 
 A small app:
 
@@ -358,8 +380,12 @@ database/
 build/                     generated output, never committed
 ```
 
-The same rules for a large application, with most of the folders a project
-can have:
+To find the action that completes a todo, read down the tree: `domains/`,
+the domain `planning/`, the folder for its kind, `actions/`, then the file
+named after it.
+
+A large application follows the same rules. This one has most of the folders
+a project can have:
 
 ```text
 app.jadpo  config.jadpo  authentication.jadpo  policy.jadpo  flags.jadpo  jadpo.lock
@@ -425,23 +451,8 @@ build/
   ([Where packages live](11-integrations.md#where-packages-live)). A package
   is laid out as `shared/` is, under the same rules.
 - `app.jadpo` names the Jadpo release line the project is written for, as
-  `jadpo: "X.Y"` in `application { }`. It is the major and minor numbers as
-  text, the same form a package's index uses for its own
-  ([The package format](11-integrations.md#the-package-format)). It is a
-  line, not a minimum: while Jadpo is at 0.x, a minor release may break
-  apps, so the line is what must match, and a release that only fixes
-  something stays on its line. The installed `jadpo` runs the newest
-  release of that line it keeps or can fetch, and `jadpo.lock` may pin the
-  exact release for reproducible builds
-  ([Which jadpo runs](14-tooling.md#which-jadpo-runs)). A `jadpo` that
-  can't hand the project to that release refuses it with an error alone,
-  naming the release to install: `toolchain.version_newer` when it is on
-  an earlier line, rather than misread what a later version added, and
-  `toolchain.version_older` when it is on a later line, rather than compile
-  the project silently. Anything but a major and minor number is
-  `toolchain.version_invalid`. If the line is left out, nothing is checked.
-  `jadpo new` writes the line of the `jadpo` that ran it
-  ([The `jadpo` command](14-tooling.md#the-jadpo-command)).
+  `jadpo: "X.Y"` in `application { }` ([The Jadpo version](#the-jadpo-version),
+  below).
 - The root `translations/` holds only the app's wording for text it didn't
   write, one `<locale>.jadpo` file each, grouped by owner: `jadpo: { }` for
   Jadpo's own text, a library package's name for its text. An
@@ -450,13 +461,37 @@ build/
   ([Translations as messages](10-configuration-and-time.md#translations-as-messages)).
 - A `.jadpo` file anywhere else is an error. Folders with no `.jadpo` files
   (`docs/`, `.github/`) are ignored.
-- There is no `env.jadpo`. `config.jadpo` declares every setting. Values
-  come from the platform's environment in production and from one
-  git-ignored `.env.local` file locally, with secrets entered through
-  `jadpo config set`.
+- There is no `env.jadpo`. `config.jadpo` declares every setting. In
+  production the values come from the platform's environment. On your
+  machine they come from one git-ignored `.env.local` file, and you enter
+  secrets with `jadpo config set`.
 - A single file handed to the compiler on its own, such as a test case or
-  a snippet in these docs, is checked as one implicit domain with the
-  layout rules off.
+  a snippet in these docs, is checked as one domain with the layout rules
+  off.
+
+### The Jadpo version
+
+`jadpo: "X.Y"` is the major and minor numbers as text, the same form a
+package's index uses for its own
+([The package format](11-integrations.md#the-package-format)). `jadpo new`
+writes the line of the `jadpo` that ran it
+([The `jadpo` command](14-tooling.md#the-jadpo-command)). If you leave the
+line out, nothing is checked.
+
+It is a line to match, not a minimum. While Jadpo is at 0.x, a minor release
+may break apps. A release that only fixes something stays on its line.
+
+The installed `jadpo` runs the newest release of that line it keeps or can
+fetch. `jadpo.lock` may pin the exact release for reproducible builds
+([Which jadpo runs](14-tooling.md#which-jadpo-runs)). When it can't hand the
+project to that release, it stops with one error, which names the release to
+install:
+
+| Error | When |
+|---|---|
+| `toolchain.version_newer` | The project is on a later line than this `jadpo`, which could misread what the later version added |
+| `toolchain.version_older` | The project is on an earlier line than this `jadpo` |
+| `toolchain.version_invalid` | The value isn't a major and minor number |
 
 ## What `application { }` holds
 <!-- topic: application-sections -->
@@ -467,7 +502,7 @@ the page that covers each:
 
 | Section | What it sets | Where it's described |
 |---|---|---|
-| `jadpo:` | The Jadpo release line the project is written for | [The root](#the-root) |
+| `jadpo:` | The Jadpo release line the project is written for | [The Jadpo version](#the-jadpo-version) |
 | `display_name:` | The app's name, as people see it | [The application and revocation](08-identity.md#the-application-and-revocation) |
 | `revocation_delay:` | How long a disabled caller or a revoked session may keep working | [The application and revocation](08-identity.md#the-application-and-revocation) |
 | `connections:` | Every database, driver and package the app connects to | [Connecting in `app.jadpo`](11-integrations.md#connecting-in-appjadpo) |
@@ -491,47 +526,42 @@ the page that covers each:
 | `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
 | `bot_check:` | The connection bot checks are made through, and whether a request passes while its provider is down | [Bot protection](16-built-in-services.md#bot-protection) |
 
-One more isn't built yet:
-`scanning:` ([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning)). It is
-`toolchain.not_built_yet` where it is written, since accepting it would
-read as a protection or a service the app doesn't have. `documents:`
-([Documents](16-built-in-services.md#documents)) names the document
-layout and the connection that makes PDFs.
+`documents:` ([Documents](16-built-in-services.md#documents)) names the
+document layout and the connection that makes PDFs.
 
-Any other section is `semantic.application_section_unknown`, so a
-misspelt setting meant to protect the app is never dropped without a word.
-When it is a near miss of a section, such as `revocation_dela:`, the
-error's edit respells it.
+`scanning:` isn't built yet
+([Image variants and scanning](16-built-in-services.md#image-variants-and-scanning)).
+Writing it is `toolchain.not_built_yet`, because accepting it would suggest
+a protection the app doesn't have.
+
+Any other section is `semantic.application_section_unknown`, so a misspelt
+setting is never ignored silently. When it is close to a real section, such
+as `revocation_dela:`, the error's edit corrects the spelling.
 
 ## Domains
 <!-- topic: domains -->
 
-Every project has at least one domain, and all code outside the root files
-lives in one. The folder's name is the domain's name. Nothing in the code
-declares it, so the two can't disagree. Domains are one level deep and
-never nest.
+Every project has at least one domain. The folder's name is the domain's
+name: nothing in the code declares it, so the two can't disagree. A domain
+never holds another domain.
 
 Name a domain after a business area (`ordering`, `planning`), not a plural
 entity (`orders`, `todos`). Domain names appear in calls, so they must not
 read like variables. Generic names (`misc`, `common`, `utils`, `helpers`,
 `core`) are refused for domains and libraries alike.
 
-Who renames a refused domain depends on whether anything can depend on it
-yet. In a project with no commits, the error's next step is `(agent)`: the
-name was chosen minutes ago and no one has built on it. Once the project has
-a commit, it is `(human)`: a domain is a boundary other code is shaped
-around.
+Who renames a refused domain depends on whether the project has a commit. In
+one with no commits, the error's next step is `(agent)`, since nothing has
+been built on the name yet. After that it is `(human)`, since other code
+depends on where a domain begins and ends.
 
-Split a domain only along a seam the compiler shows has no references
-across it ("these 12 entities never reference these 9"). A large domain
-whose parts depend on each other stays large: size alone is not a reason
-to split. [`jadpo domain rename`, `split` and
-`merge`](14-tooling.md#jadpo-domain) do the moves and update every call;
-a split refuses a seam with a reference across it, naming each.
+Split a domain only where the compiler shows that neither side refers to the
+other ("these 12 entities never reference these 9"). A large domain whose
+parts depend on each other stays large: size alone is not a reason to split. [`jadpo domain rename`, `split` and
+`merge`](14-tooling.md#jadpo-domain) do the moves and update every call. A
+split with references between the two sides is refused, and each is named.
 
-A domain contains only these folders, each named after its declaration
-keyword, and only when they have files. There are no subfolders; that is
-to be revisited if a folder in a real application passes about 60 files.
+A domain contains only these folders, and only the ones that have files:
 
 | Folder | Holds | Notes |
 |---|---|---|
@@ -553,13 +583,13 @@ to be revisited if a folder in a real application passes about 60 files.
 | `documents/` | Document types and their templates, one document per name (`invoice_document.jadpo`, `invoice_document.html`), rendered to HTML or PDF by the `documents` capability | [Documents](16-built-in-services.md#documents) |
 | `fixtures/` | Test data shared by several test files in the domain | |
 
-A domain created is a boundary other code is shaped around, so it needs
-a person's [acceptance](18-records-and-manifest.md#acceptances),
+A new domain needs a person's
+[acceptance](18-records-and-manifest.md#acceptances),
 `billing: DomainChange.created`, in the change that adds its folder.
 
-A domain renamed with `jadpo domain rename` keeps its identity, so it
-needs `billing: DomainChange.renamed`; one renamed by hand, by moving its
-folder, shows as one created.
+A domain renamed with `jadpo domain rename` keeps its identity, so it needs
+`billing: DomainChange.renamed`. One renamed by hand, by moving its folder,
+counts as a new domain.
 
 ## Files and names
 <!-- topic: files-and-names -->
@@ -570,37 +600,42 @@ Each file holds one primary declaration, named after it:
 `ServiceCredential` lives in `service_credential.jadpo`. Route groups and
 libraries are named declarations, so the same rule covers them.
 
-Supporting types and helpers that only that file uses live in it too. A
-failure never does: every failure has a file of its own in `failures/`,
-however few files raise it, and one declared anywhere else is
-`layout.wrong_folder` ([Failures](04-failures.md)). A declaration any other
-file uses, apart from the file's own tests, has a file of its own named
-after it. So every name a `use` line brings in is in `<folder>/<name>.jadpo`
-(see [Imports](#imports)).
+What else goes in the file depends on who uses it:
 
-Everything in a file besides its primary declaration is used by the
-primary declaration, directly or through one another. A declaration that
-only the file's tests use, or that nothing uses, is dead code, reported as
-`layout.unused_declaration`, as an unused shared declaration is. So a file
-never collects helpers for something else. A declaration another file uses
-is reported by `layout.promotion_required`, which moves it, not as unused.
+- **Only this file uses it:** a supporting type or helper stays here, beside
+  the primary declaration.
+- **Another file uses it too:** it has a file of its own, named after it.
+  Until you move it, it is `layout.promotion_required`. The file's own tests
+  don't count as another file. So every name a `use` line brings in is in
+  `<folder>/<name>.jadpo` (see [Imports](#imports)).
+- **It is a failure:** it always has a file of its own in `failures/`,
+  however few files raise it. One declared anywhere else is
+  `layout.wrong_folder` ([Failures](04-failures.md)).
+- **Nothing uses it, or only the file's tests do:** it is
+  `layout.unused_declaration`, as an unused shared declaration is. The
+  primary declaration must use everything else in the file, directly or
+  through one another.
 
 The primary declaration is the one of the folder's kind named after the
 file, or the first of that kind when the file is misnamed. In
 `database/seeds/` it is the seed. Test files, root files and loose files
-have no primary declaration, and a library's functions keep their own
-rule: a function nothing calls is unused.
+have no primary declaration. A library's functions have a rule of their
+own: a function nothing calls is unused.
 
-While the primary declaration, or one it uses, writes a name that names
-nothing, perhaps a misspelling of the one it meant, nothing beside it is
-called unused, as with imports.
+While the primary declaration, or one it uses, refers to a name that
+doesn't exist, nothing beside it is reported as unused, since the name may
+be a misspelling.
 
 ### Order within a file
 
-Definitions come before their use. After any opening comment and the `use`
-lines, every declaration in a file comes before the first one that uses
-it. So the primary declaration comes last, and you read it with the
-constants and types it needs already in view.
+Definitions come before their use. A file opens with any comment and its
+`use` lines. After those, every declaration comes before the first one that
+uses it. So the primary declaration comes last, and you have already read
+the constants and types it needs.
+
+`jadpo fmt` writes this order for you, and `jadpo fmt --check` fails on a
+file out of it. A file with no primary declaration (a test file, a root
+file, a loose file) keeps its written order.
 
 When two declarations could go in either order:
 
@@ -615,19 +650,12 @@ When two declarations could go in either order:
 - A declaration still waits for what it uses, whatever its kind, so a
   constant of type `Stock` comes after `Stock`.
 
-`jadpo fmt` writes this order, and `jadpo fmt --check` fails on a file out
-of it. A file with no primary declaration (a test file, a root file, a
-loose file) keeps its written order.
-
 ### Names are unique
 
-A name must convert to its file name and back unchanged, so a name can't
-have two capitals in a row: `VatRate`, not `VATRate`.
-
-Names are unique across the whole project and across kinds, with one
-exception. A private `function` or `type` needs a name unique only within
-its domain, whether it has a file of its own or sits beside the
-declaration that uses it. A private `constant` follows the same rule
+By default, a name is unique across the whole project, whatever kind of
+thing it names. The exception is a private `function`, `type` or `constant`:
+its name must be unique only within its domain, whether it has a file of its
+own or sits beside the declaration that uses it
 ([Constants](03-logic.md#constants)). A failure or an email
 (`type X = Failure` or `EmailMessage`) doesn't get the exception.
 
@@ -642,12 +670,11 @@ Everything else stays unique across the project:
   or a type reached through their fields, is an OpenAPI schema name;
 - library names, which also qualify their functions (`rounding.half_even`).
 
-A name unique across the project is unique against the per-domain ones
-too. A private `Address` in `billing` clashes with a public or shared
-`Address`, while two private `Address` types in `billing` and `shipping`
-don't. Two names folding to one file name (`naming.folded_collision`)
-follow the same scope. So a search for a name finds one file, or one file
-per domain for a private function or type.
+So two private `Address` types, in `billing` and `shipping`, are fine. A
+private `Address` in `billing` clashes with a public or shared `Address`.
+Searching for a name finds one file, or one file per domain for a private
+function or type. The same scopes apply to two names that convert to one
+file name, which is `naming.folded_collision`.
 
 Domain, library and standard-library names are unique among themselves,
 and local variables can't reuse them. Standard-library names are fixed per
@@ -662,8 +689,8 @@ A domain is not a namespace: `Customer` means the same thing whichever
 folder it appears in.
 
 There is one exception to file names being unique. A type declared in the
-same file as an action, query or function may fold to that callable's
-name, as an input does: `type CreateTodo = Input` beside
+same file as an action, query or function may convert to that callable's
+file name, as an input does: `type CreateTodo = Input` beside
 `action create_todo` in `actions/create_todo.jadpo`. Only one file carries
 the name. If the type is promoted to its own file, the rule applies again,
 and `naming.folded_collision` names the type to rename and its new name:
@@ -672,17 +699,17 @@ or with `View` for an output, unless that name is taken.
 
 ### When two names clash
 
-A clash is `semantic.duplicate_declaration`. It says whether the two are a
-copy (use the existing one, or move it to `shared/`) or two things with
-one name (rename one). It never invents a name, and it lists the names in
-use that contain the same word. [`jadpo rename`](14-tooling.md#jadpo-rename)
+A clash is `semantic.duplicate_declaration`. The error says which of two
+cases it is. If one is a copy, use the existing one, or move it to
+`shared/`. If they are two things with one name, rename one. The error never
+invents a name, and it lists the names in use that contain the same word. [`jadpo rename`](14-tooling.md#jadpo-rename)
 refuses a new name already in use before editing anything, listing them
 the same way.
 
-An agent working in parallel with others merges `main` before pushing,
-runs `jadpo check` (it builds nothing, so it is quick), fixes any clash,
-then pushes. Generated CI runs `jadpo check` first, so a clash fails in
-seconds ([Tools for agents](14-tooling.md#tools-for-agents)).
+When several agents work at once, each merges `main` before pushing, runs
+`jadpo check`, which is quick because it builds nothing, and fixes any
+clash. Generated CI runs `jadpo check` first, so a clash fails in seconds
+([Tools for agents](14-tooling.md#tools-for-agents)).
 
 ### Tests and other files
 
@@ -693,11 +720,11 @@ route, schedule) is known from what it calls, so it isn't a folder;
 
 Files that aren't Jadpo (provider contracts, email templates, search
 mappings) sit beside the file that uses them, and that file must refer to
-them. In `domains/` and `shared/` a file no declaration refers to is
-`layout.asset_unreferenced`: today an email's templates and a prompt's
-text are referred to by the declaration they are named after, the shared
-email layout by every email, and a prompt's recordings by the prompt whose
-folder they are in. A template or a prompt's text beside no declaration of
+them. In `domains/` and `shared/`, a file no declaration refers to is
+`layout.asset_unreferenced`. An email's templates and a prompt's text are
+referred to by the declaration they are named after, the shared email layout
+by every email, and a prompt's recordings by the prompt whose folder they
+are in. A template or a prompt's text beside no declaration of
 its name is reported by its own rule, `email.template_missing` or
 `prompt.section_missing`, whose fix declares the type. A package's files
 are its own ([The package format](11-integrations.md#the-package-format)).
@@ -706,14 +733,17 @@ are its own ([The package format](11-integrations.md#the-package-format)).
 <!-- topic: sharing-and-promotion -->
 
 A type or helper used by one file lives in that file. When a second file
-needs it, it moves to a file of its own, a step called promotion. A failure
-starts in its domain's `failures/`, so it moves only to leave its domain:
+needs it, it moves to a file of its own. That move is called promotion, and
+where it goes depends on who the second user is:
 
 - When a second file in the same domain uses it, it moves to the domain's
   `types/` or `libraries/`.
 - When a second domain uses it, it moves to `shared/`. Only pure types,
   failures, libraries and messages go there; a message moves to
   `shared/translations/`.
+
+A failure starts in its domain's `failures/`, so it moves only when a second
+domain uses it.
 
 Moving to the right folder isn't enough: the file must be named after the
 declaration. `DiscountCode` in `types/basket.jadpo`, used by another file,
@@ -722,11 +752,10 @@ must move to `types/discount_code.jadpo`.
 Tests never count as users. A route counts only when nothing else uses the
 type, and a failure counts where it is raised.
 
-A constant ([Constants](03-logic.md#constants)) is placed as a helper
-function is. Used by one file, it sits at the top of that file, never as a
-primary declaration. Used by a second, it moves into a library and is read
-through it, as in `pricing.vat_rate`, so a library holds functions and
-constants.
+A constant ([Constants](03-logic.md#constants)) follows the rule for a
+helper function. Used by one file, it sits at the top of that file, never as
+a primary declaration. When a second file uses it, it moves into a library,
+and you read it through the library, as in `pricing.vat_rate`.
 
 ### What `shared/` holds besides
 
@@ -744,13 +773,13 @@ constants.
 ### How a promotion happens
 
 Promotion is required. The compiler reports it as
-`layout.promotion_required` with a one-step fix, applied through the
-editor or `jadpo fmt --layout`, never silently on save.
+`layout.promotion_required`, with a fix you apply in the editor or with
+`jadpo fmt --layout`. It never happens silently when you save.
 
-Demotion is never forced. A promoted declaration stays where it is until
-nothing uses it, when it becomes a dead-code error. So code doesn't move
-back and forth, `git blame` keeps working and moves don't cause merge
-conflicts.
+Nothing has to move back. If a promoted declaration goes down to one user,
+it stays where it is, and when nothing uses it, it is the unused error. So
+code doesn't move back and forth, `git blame` keeps working and moves don't
+cause merge conflicts.
 
 Promotion is a move, not a rewrite. The library keeps its name, so calls
 such as `rounding.half_even(x)` and the function's text stay identical,
@@ -793,20 +822,20 @@ deliberate refactor.
 
 ### Finding the helper that already exists
 
-Two constants of the same type holding the same value are the declinable
-`constant.similar_exists`, so parallel agents each inventing `vat_rate`
-find each other's ([Constants](03-logic.md#constants)).
+Two domains may each hold a private helper with the same name, so where a
+file goes can't prevent two copies. The compiler looks for them instead:
 
-Duplicate helpers are caught as they are written. When a new helper looks
-like an existing one, `jadpo check` says so and names it ("a similar
-library exists: `rounding.half_even` in
-`shared/libraries/rounding.jadpo`"). The compiler also generates a
-catalogue of every library function, with its signature, documentation
-comment and callers, for an agent to read before writing a helper. Agents look things up in the compiler's project
-map, the language server, rather than browsing folders.
+- **Helpers.** When a new helper looks like an existing one, `jadpo check`
+  says so and names it ("a similar library exists: `rounding.half_even` in
+  `shared/libraries/rounding.jadpo`").
+- **Constants.** Two constants of the same type holding the same value are
+  the declinable `constant.similar_exists`, so two agents that each write a
+  `vat_rate` find each other's ([Constants](03-logic.md#constants)).
 
-Placement alone can't prevent two copies: two domains may each hold a
-private helper with the same name.
+The compiler also generates a catalogue of every library function, with its
+signature, documentation comment and callers, for an agent to read before
+writing a helper. Agents look things up through the language server rather
+than by browsing folders.
 
 A function's description is written once, as a `///` comment above it. The
 catalogue, the list of callers and the domains that use it are computed
@@ -823,9 +852,9 @@ which reports the domains a change affects and runs their tests.
 ## Ownership and calls replace modules
 <!-- topic: ownership-and-calls-replace-modules -->
 
-A domain owns everything in it, and it is the boundary of what other code
-can see. Declarations are private to their domain unless they are marked
-`public`.
+Declarations are private to their domain unless they are marked `public`.
+From another domain, you call a public action through its domain's name:
+`inventory.reserve_stock(...)`.
 
 ### What can be public
 
@@ -852,12 +881,11 @@ domain. A package's public surface follows the same rule
 
 ### Changing another domain's data
 
-A public action is a domain's way for others to change its data. Checkout
-in `ordering` can call `inventory.reserve_stock(...)`, and both changes
-commit or roll back together, in one database transaction. Another domain
-never touches the entities directly. If a domain ever moves to a database
-of its own, the compiler refuses the shared transaction rather than lose
-the all-or-nothing guarantee.
+Another domain never changes a domain's entities directly. It calls a public
+action. Checkout in `ordering` can call `inventory.reserve_stock(...)`, and
+both changes commit or roll back together, in one database transaction. If a
+domain moves to a database of its own, that is no longer possible, so the
+compiler refuses the shared transaction.
 
 Events are for reactions that don't need to be all-or-nothing, such as
 sending a confirmation email. They run after the commit, so a failed email
@@ -888,14 +916,12 @@ on `use` lines: see [Imports](#imports).
 ## Imports
 <!-- topic: imports -->
 
-With imports, the place every name comes from can be read from the file
-itself. Without them, a name in one file could be declared in that file,
-in its domain's `types/`, `failures/` or `entities/`, in `shared/`, or in
-another domain, and you or an agent would have to search for it.
+A `use` line at the top of a file says where a name comes from: a folder,
+then the names it brings in. So you, or an agent, never have to search the
+project for a declaration.
 
-A `use` line names a folder, then the names it brings in. Here a checkout
-action uses a failure that has a file of its own in the same domain, which
-is one business area of your app.
+Here a checkout action uses a failure that has a file of its own in the same
+domain, `sales`.
 
 `domains/sales/failures/basket_empty.jadpo`:
 
@@ -926,10 +952,15 @@ action check_out(items: BasketSize) fails BasketEmpty -> BasketSize {
 }
 ```
 
-`use sales/failures { BasketEmpty }` says `BasketEmpty` is in
-`domains/sales/failures/basket_empty.jadpo`. `BasketSize` is declared in
-this file, so it needs no `use` line. `Int`, `Failure` and `FailureKind`
-are built in, so they don't either.
+| Line | What it does |
+|---|---|
+| `use sales/failures { BasketEmpty }` | Brings in `BasketEmpty`, which is in `domains/sales/failures/basket_empty.jadpo`. The path leaves out `domains/`. |
+| `type BasketSize = Int {` | A whole number, 0 or more. It is declared in this file, so it needs no `use` line. |
+| `action check_out(items: BasketSize) fails BasketEmpty -> BasketSize {` | The primary declaration, which the file is named after. It uses both names. |
+| `reject BasketEmpty` | Ends the action with the imported failure. |
+
+`Int`, `Failure` and `FailureKind` are built in, so they need no `use` line
+either.
 
 Names on a `use` line are written exactly as the code uses them, so finding
 a name on the page finds its import. A longer list, from
@@ -944,8 +975,16 @@ use sales/actions { price_lines }
 use menu
 ```
 
-The braces hold a list separated by commas, the only one in the language:
-every other block holds one `name: value` item per line.
+| Line | What it does |
+|---|---|
+| `use shared/types { Percent, Sterling }` | Two types from `shared/types/`, separated by a comma. |
+| `use shared/libraries { pricing }` | A library, called by its own name, as in `pricing.vat_rate`. |
+| `use sales/actions { price_lines }` | Another action of this domain, called by its bare name. |
+| `use menu` | A whole domain, with no braces. Its public actions and queries are called through its name, as `menu.stock_item(...)`. |
+
+The braces here are the only place in the language where a block holds a list
+separated by commas. Every other block holds one `name: value` item per
+line.
 
 ### What is imported
 
@@ -992,13 +1031,11 @@ its name. Fields and named arguments keep every word: `note.text` and
 
 ### The formatter keeps imports
 
-`jadpo fmt`, or the editor, adds a missing import and removes an unused
-one, one line per folder, sorted. Every name a file can import is unique
-where it can be imported: a private function or type within its own
-domain, anything importable across domains across the project. So the
-import for a name is never in doubt, and a forgotten one is fixed for you
-rather than being a compile failure. `jadpo check` still reports an import
-that names nothing, and one the file doesn't use.
+You rarely write `use` lines by hand. `jadpo fmt`, or the editor, adds a
+missing import and removes an unused one, with one sorted line per folder.
+It can do that because [names are unique](#names-are-unique), so there is
+only ever one place a name can come from. `jadpo check` still reports an
+import that names nothing, and one the file doesn't use.
 
 Go to definition works from any use of a name, in a body, a signature or a
 `use` line, and opens its declaration in its `.jadpo` file.
@@ -1093,8 +1130,8 @@ imports it would change.
 ## What it looks like in code
 <!-- topic: what-it-looks-like-in-code -->
 
-Sketches of how the pieces sit in their files. Each piece's own page gives
-its full syntax.
+Short sketches of what the files hold. `{ ... }` stands for code left out.
+Each piece's own page gives its full syntax.
 
 A library with its documentation comment, in
 `shared/libraries/rounding.jadpo`:
@@ -1106,6 +1143,9 @@ library rounding {
 }
 ```
 
+`library rounding` names the library, and the file. The `///` line above it
+is what the catalogue shows.
+
 A call to it from another domain, in
 `domains/ordering/actions/checkout.jadpo`
 ([Constants](03-logic.md#constants) covers libraries' constants too):
@@ -1114,11 +1154,16 @@ A call to it from another domain, in
 var total: Price = rounding.half_even(subtotal)
 ```
 
+The call names the library, then the function.
+
 A public action, in `domains/inventory/actions/reserve_for_cart.jadpo`:
 
 ```jadpo fragment
 public action reserve_for_cart(cart_id: Cart.id) fails OutOfStock -> Reservation { ... }
 ```
+
+`public` lets other domains call it. The rest says it takes a cart's `id`,
+can fail with `OutOfStock`, and gives a `Reservation`.
 
 Another domain calls it inside its own transaction, in
 `domains/ordering/actions/checkout.jadpo`
@@ -1131,6 +1176,12 @@ action checkout(cart_id: Cart.id) fails OutOfStock, CartEmpty -> Order {
     return order
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var reservation: Reservation = attempt inventory.reserve_for_cart(cart_id)` | Calls the public action through its domain, `inventory`. If it fails, `attempt` ends `checkout` with the same failure. |
+| `var order: Order = attempt place_order(cart_id, reservation)` | Calls an action of its own domain, by its bare name. If this fails, the reservation is undone too. |
+| `return order` | Gives the order back. Everything written is saved together. |
 
 A named route group with a checked prefix, in
 `domains/planning/routes/todos.jadpo` ([HTTP](07-http.md)):
@@ -1145,6 +1196,9 @@ routes Todos {
 }
 ```
 
+`prefix: /todos` starts every path in the group, so `GET /{todo_id}` answers
+`GET /todos/{todo_id}`.
+
 A schedule, in `domains/planning/schedules/overdue_reminders.jadpo`
 ([Background work](12-jobs-and-events.md)):
 
@@ -1155,6 +1209,8 @@ schedule overdue_reminders {
 }
 ```
 
+Every 15 minutes, it runs the action `send_due_reminders`.
+
 A subscriber in another domain, in
 `domains/notifications/subscribers/send_order_confirmation.jadpo`:
 
@@ -1164,6 +1220,9 @@ subscriber send_order_confirmation {
     run: send_order_confirmation_email(event)
 }
 ```
+
+`on:` names the event it waits for, and `run:` the action it calls with that
+event.
 
 A connection to a provider package, pinned to the provider's API version,
 in `app.jadpo` ([External services](11-integrations.md)):
@@ -1177,6 +1236,10 @@ connections: {
     }
 }
 ```
+
+`package:` names the installed package and version, `credential:` the
+setting that holds the key, and `domains:` the domains that may use the
+connection.
 
 ## Folders other pages describe
 <!-- topic: folders-other-pages-describe (was decided-in-later-areas) -->
@@ -1269,11 +1332,11 @@ rules off; the layout examples are small projects.
 
 ### Habits from other languages
 
-People and agents write constructs from other languages out of habit. Each
-has an error of its own that names the habit and the Jadpo form, with an
-edit. Parsing carries on as if the Jadpo form had been written, so a line
-gives one error. When the Jadpo form only renames or drops words, the rest
-of the project is checked too. The catalogue is `jadpo_syntax::habits`;
+People and agents sometimes write another language's syntax out of habit.
+Each habit has an error of its own, which names it and the Jadpo form, with
+an edit. The compiler carries on as if you had written the Jadpo form, so a
+line gives one error. When the Jadpo form only renames or drops words, the
+rest of the project is checked too. The catalogue is `jadpo_syntax::habits`;
 [Habits from other languages](03-logic.md#habits-from-other-languages) on
 the Logic page explains how a line shows one error at a time.
 

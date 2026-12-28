@@ -8,31 +8,24 @@ checked-with: this checkout's jadpo on every gate run
 # Reads and writes
 <!-- topic: reads-and-writes -->
 
-How a program reads and changes stored records: named queries, filters,
-order and pages, totals, related records, the operations every entity
-gets, what a refused write reports, and how an action stays
-all-or-nothing while other requests change the same records. Where
-records are stored, and how caches copy them, is on [Entities, stores and migrations](05-data.md);
-who may read or change them is on [Policy](09-policy.md).
+How a program reads and changes stored records. You read them with a named
+query, and change them in an action, through operations every entity gets.
 
-The examples follow the golden todo app's `planning` domain: `User`,
-`Project` and `Todo`. Each example marked `check` compiles with this
-checkout's `jadpo`, and its tests run against PostgreSQL. What isn't built
-yet is listed in [What is built](#what-is-built).
+Where records are stored, and how caches copy them, is on
+[Entities, stores and migrations](05-data.md). Who may read or change them
+is on [Policy](09-policy.md).
+
+Many of the examples come from a todo app, with a `User`, a `Project` and a
+`Todo` in its `planning` domain. [What is built](#what-is-built) lists what
+is built.
 
 ## Named queries
 <!-- topic: named-queries -->
 
-Every read of stored records is a named query. An entity is a kind of
-stored record, like a table with types ([Entities](05-data.md#entities-and-the-id)).
-A query is one read of an entity: which records, in what order, and how
-many. Each query lives in a file of its own in its domain's `queries/`
-folder ([Files and names](01-project-layout-and-modules.md#files-and-names)).
-You call it by name, as you call an action, the function that changes
-records ([Functions and actions](03-logic.md#functions-and-actions)).
-
-Here is the smallest one: an entity, and a query that reads its ten newest
-records.
+To read stored records, you write a query and give it a name. Here is a
+small one: an entity, which is a kind of stored record, like a table with
+types ([Entities](05-data.md#entities-and-the-id)), and a query that reads
+its ten newest records.
 
 `domains/planning/entities/todo.jadpo`:
 
@@ -67,16 +60,24 @@ query newest_todos() -> List<Todo> {
 }
 ```
 
-`from:` names the entity, `order:` the order the records come back in and
-`limit:` the most it returns. The `use` line brings `Todo` in from the other
-file. `List`, `Instant`, `Text` and `Uuid` are built in, so they need none.
+| Line | What it does |
+|---|---|
+| `use planning/entities { Todo }` | Brings `Todo` in from the other file. `List` is built in, so it needs no `use` line. |
+| `query newest_todos() -> List<Todo> {` | Names the query. It takes nothing, and gives a list of `Todo` records. |
+| `from: Todo` | Reads records of the entity `Todo`. |
+| `order: [Todo.created_at desc]` | Puts the newest first. `desc` means from the latest to the earliest. |
+| `limit: 10` | Returns 10 at most. |
 
-The next query adds a condition and pages. It gives an owner's todos a page
-at a time, newest first, from a fuller `Todo` with an owner, a status and a
-due date. Its `filter` parameter is a `ListTodos`, an `Input` type a route
-fills from the request: an optional `status`, an optional `due_before`, a
-`page_size` that defaults to 25 and an optional `after`, the cursor the
-previous page returned:
+Each query lives in a file of its own in its domain's `queries/` folder
+([Files and names](01-project-layout-and-modules.md#files-and-names)). You
+call it by name, `newest_todos()`, as you call an action, the function that
+changes records ([Functions and actions](03-logic.md#functions-and-actions)).
+
+The next query gives an owner's todos a page at a time. Here `Todo` also has
+an owner, a status and a due date. The `filter` parameter holds what the
+request asked for. It is a `ListTodos`, an `Input` type with an optional
+`status`, an optional `due_before`, a `page_size` that defaults to 25, and
+an optional `after`:
 
 ```jadpo check project=named file=planning.jadpo hidden
 type UserName = Text {
@@ -167,17 +168,22 @@ query todos_for_owner(owner_id: User.id, filter: ListTodos) -> Page<TodoView> {
 }
 ```
 
-`where:` names the records it keeps, and `page:` says how many come back at
-once and where the page starts. `where_present:` applies its condition only when the value on the right
-is there: when the request leaves out `status`, every status comes back.
-The [Filters](#filters) and [Order and pages](#order-and-pages) topics
-cover each section in full.
+| Line | What it does |
+|---|---|
+| `query todos_for_owner(owner_id: User.id, filter: ListTodos) -> Page<TodoView> {` | Takes the owner's `id` and the request's filter, and gives one page of `TodoView`. |
+| `where: Todo.owner_id == owner_id` | Keeps only this owner's todos. |
+| `where_present: Todo.status == filter.status` | Keeps only one status, when the request gave one. When it left out `status`, every status comes back. |
+| `size: filter.page_size` | How many todos come back at once. |
+| `after: filter.after` | Where the page starts: the cursor the previous page returned, or nothing for the first page. |
+
+[Filters](#filters) and [Order and pages](#order-and-pages) cover each
+section in full.
 
 ### How many records come back
 
-The result type says how many records come back, so there is no separate
-word for it. A query for exactly one record also needs `missing:`, which
-names the failure it gives when no record matches
+The result type says how many records come back. A query for exactly one
+record also needs `missing:`, which names the failure it gives when no
+record matches
 ([`missing:`](04-failures.md#a-read-that-finds-nothing-missing)):
 
 | Result type | Returns | Needs |
@@ -192,10 +198,10 @@ Some apps are shared by several tenants, such as companies, whose records
 are kept apart ([Tenancy](09-policy.md#tenancy)). There a `unique:` rule
 holds within each tenant: two companies can each have a project called
 Launch ([A unique rule holds within its tenant](09-policy.md#a-unique-rule-holds-within-its-tenant)).
-So a unique field alone doesn't pick one record. A query for one record
-compares the record's tenancy reference in its `where:` as well as the
-unique field, unless it compares a reference to another record of the
-same tenant, which already picks the tenant.
+So a unique field alone doesn't pick one record. The query's `where:` must
+also compare the field that says which tenant the record belongs to. It can
+leave that out when it compares a reference to another record of the same
+tenant, which already picks the tenant.
 
 ### What a result holds
 
@@ -207,12 +213,10 @@ The compiler reads only the fields that type needs.
 
 That type can't have a rule across its fields, such as "`ends_at` is
 after `starts_at`" ([Rules across fields](02-values-and-types.md#rules-across-fields)).
-This holds even when each field's own limits would make the rule always
-true. The same goes for every other type that holds a query's records,
-including a `Nearest<T>`'s item ([Nearest first](#nearest-first)), a map layer's properties,
-an aggregate's rows and the related records a query brings with it. A
-result type with such a rule is the error
-[`query.result_rule`](../errors/query.result_rule.md).
+One that does is the error
+[`query.result_rule`](../errors/query.result_rule.md). Instead, read into a
+type with the same fields and no rule. Then build the type with the rule
+from it in code, inside an `attempt`.
 
 The reason is that Jadpo checks a rule whenever a value is made, and a
 broken rule is a failure your code handles with `attempt`
@@ -220,16 +224,22 @@ broken rule is a failure your code handles with `attempt`
 read has no `attempt` around it, and the database can't check the rule as
 it reads. So a stored record that broke the rule could only be a
 [defect](04-failures.md#defects), a bug rather than a failure the caller
-handles. Instead, read into a type with the same fields and no rule, then
-build the type with the rule from it in code, inside an `attempt`.
+handles.
 
-Records the entity's [lifecycle](05-data.md#lifecycle) hides, such as
-soft-deleted todos, are left out of every query, unless the query says
-`include_hidden: true`
-([Records a lifecycle hides](#records-a-lifecycle-hides)). So is the
-record kept of a person who has been erased, unless the query says
-`include_erased: true`
-([The person's own record](15-personal-data.md#the-persons-own-record)).
+This holds even when each field's own limits would make the rule always
+true. It also holds for every other type that holds a query's records: a
+`Nearest<T>`'s item ([Nearest first](#nearest-first)), a map layer's
+properties, an aggregate's rows and the related records a query brings with
+it.
+
+Every query leaves out two kinds of record unless it asks for them:
+
+- **Records the entity's [lifecycle](05-data.md#lifecycle) hides,** such as
+  todos in the bin. `include_hidden: true` reads them too
+  ([Records a lifecycle hides](#records-a-lifecycle-hides)).
+- **The record kept of a person who has been erased.** `include_erased:
+  true` reads it too
+  ([The person's own record](15-personal-data.md#the-persons-own-record)).
 
 A query writes nothing and calls no actions
 ([Functions and actions](03-logic.md#functions-and-actions)). Call it by
@@ -239,10 +249,10 @@ is `public`.
 
 ### The statement it sends
 
-`jadpo sql todos_for_owner` prints the SQL statement the query sends. It
-is one `SELECT` with the query's conditions, an `ORDER BY`, and a `LIMIT`
-one more than the page's size, so the runtime knows whether a next page
-exists. It selects only the columns the result type needs, plus the
+`jadpo sql todos_for_owner` prints the SQL statement the query sends. It is
+one `SELECT` with the query's conditions and an `ORDER BY`. Its `LIMIT` is
+one more than the page's size, so Jadpo knows whether there is a next page.
+It selects only the columns the result type needs, plus the
 `order:` fields a page cursor needs and any field a
 [policy](09-policy.md) condition checks outside the database.
 
@@ -257,14 +267,7 @@ from a test, it runs in a short transaction of its own.
 <!-- topic: filters -->
 
 Each `where:` line is one condition, and a record must meet all of them.
-A condition can use comparisons, `and`, `or`, `not`, `== none` for an
-empty field, and `in` with a list. Fields are named with their entity, as
-`Todo.status`, so `where: Todo.id == todo_id` can't be misread as
-comparing a value with itself.
-
-`where_present:` applies its condition only when the value on the right
-is present. That is how a request's optional filters are written: below,
-`filter.due_before` narrows the list only when the request gave it.
+This query keeps an owner's todos that aren't overdue and aren't finished:
 
 ```jadpo check project=filters file=planning.jadpo hidden
 type UserName = Text {
@@ -352,10 +355,27 @@ query due_todos(owner_id: User.id, filter: ListTodos) -> List<TodoView> {
 }
 ```
 
-A condition must be one the database can use an index for: a field,
-named first, compared with a value. So a condition can't compare two
-fields, can't compare with a value worked out in the query, and can't
-apply a function to a field, except for the operations below.
+| Line | What it does |
+|---|---|
+| `where: Todo.owner_id == owner_id` | The todo belongs to this owner. |
+| `where: Todo.due_at == none or Todo.due_at > clock.now` | It has no due date, or the date is still to come. `== none` tests for an empty field. |
+| `where: Todo.status in [TodoStatus.open, TodoStatus.waiting]` | Its status is one of the two in the list. |
+| `where_present: Todo.due_at <= filter.due_before` | It is due by a given time. This applies only when the request gave `due_before`. |
+
+A condition can use comparisons, `and`, `or`, `not`, `== none`, and `in`
+with a list. You name a field with its entity, as `Todo.status`, so
+`where: Todo.id == todo_id` can't be misread as comparing a value with
+itself.
+
+`where_present:` applies its condition only when the value on the right is
+present. Use it for a request's optional filters.
+
+### What a condition can compare
+
+A condition must be one the database can use an index for: a field, named
+first, compared with a value. So a condition can't compare two fields,
+compare with a value worked out in the query, or apply a function to a
+field, except for the operations below.
 
 The values a condition compares with are parameters and their fields,
 literals, enum values, lists of those, and `clock.now`. A
@@ -385,56 +405,57 @@ A field may be passed to four kinds of operation:
   field would ([Operations in conditions](#operations-in-conditions),
   below).
 
-A field that is `none` meets no comparison except `!=`, and `not` keeps
-that meaning, so SQL's `NULL` never shows through. A `where:` line can't
-compare with a value that may be absent: that is what `where_present:` is
-for.
+A field that is `none` meets no comparison except `!=`. `not` keeps that
+meaning, so conditions don't behave like SQL's `NULL`. A `where:` line can't
+compare with a value that may be absent: use `where_present:` for that.
 
 The compiler creates the indexes the conditions and order need
 ([Indexes](05-data.md#indexes)).
 
 ### Values kept in several columns or as JSON
 
-A field whose standard type is stored in named columns
-([Standard types in columns](05-data.md#standard-types-in-columns)), or
-which is kept whole as its JSON
-([Structured values](05-data.md#structured-values)), is compared as code
-compares it:
+Some values take more than one column. An amount of money is stored as an
+amount and a currency ([Standard types in columns](05-data.md#standard-types-in-columns)),
+and a list is kept whole as JSON
+([Structured values](05-data.md#structured-values)). A condition compares
+such a field as code does:
 
-- **In named columns, part for part.** Two values are equal when every
-  column is, a part that is `none` equal only to `none`, so an amount of
-  money in another currency is never equal. A type the contract orders
-  part by part, whose columns are all numbers, dates and times, is ordered
-  by them in turn: a `YearMonth` by its year, then its month. A
-  `ZonedTime`, a range or a `CalendarPeriod` has no order, and a
-  `SemanticVersion`'s columns don't sort by precedence, so `<` on one is
+- **In named columns, part by part.** Two values are equal when every column
+  is equal, so an amount of money in another currency is never equal. A
+  part that is `none` equals only `none`. A type whose order goes part by
+  part, and whose columns are all numbers, dates and times, is ordered the
+  same way: a `YearMonth` by its year, then its month. A `ZonedTime`, a
+  range or a `CalendarPeriod` has no order, and a `SemanticVersion`'s
+  columns don't sort in version order, so `<` on one is
   `query.condition_unsupported`.
 - **Money in one currency.** An amount of money is ordered by its minor
-  units, only where the field's type fixes its currency, and so the
-  value's, of that type: the proof code needs without an `attempt`, since
-  a query can't map `currency_mismatch` for a record. Anything else is
+  units, such as pence. That needs the field's type to fix the currency, and
+  the value to be of that type, since a query can't handle
+  `currency_mismatch` for a record. Anything else is
   `query.condition_unsupported`. `money.minor` and `money.currency` of the
-  field stand where it does, as other operations do (below).
+  field can stand where the field does, as other operations can (below).
 - **As JSON, by the JSON.** A structured value or a standard collection is
   compared with `==`, `!=` and `in`, and never ordered. The value is a
-  parameter, a field of one, or an enum value, which the codec writes when
-  the query runs exactly as a write keeps it, one spelling for each value.
-  So the database's comparison of the JSON keeps what code's `==` keeps.
-  A decimal without `scale:` keeps its places in its JSON (`1.5` and
-  `1.50` are `==`), so a type holding one anywhere isn't compared, and a
-  list written out isn't a value the codec writes; each is
-  `query.condition_unsupported`. `list.count` tests a list's length.
+  parameter, a field of one, or an enum value. Jadpo writes it as JSON
+  exactly as a write stores it, one spelling for each value, so the database
+  finds the same records code's `==` would. Two things can't be compared
+  this way, and each is `query.condition_unsupported`: a list written out in
+  the query, and a type holding a decimal without `scale:`, whose JSON keeps
+  its places (`1.5` and `1.50` are `==` in code). `list.count` tests a
+  list's length.
 - **What has no exact `=`.** PostGIS compares geometries by their
   bounding boxes, so a type holding one (`Circle`) isn't compared. `in` a
   list given as a parameter sends each column as an array, which holds no
   `NULL`, so it takes a type whose parts are always there; a list written
   out takes any.
 
-Such a field is compared with a parameter or a field of one, laid out
-when the query runs as a write keeps it
-([SQL literals](19-standard-library.md#sql-literals)), or with `none`,
-which is every column `NULL` and meets no comparison but `!=`, as for any
-field. Text isn't a `YearMonth` in a condition, as it isn't in code.
+Such a field is compared with a parameter, a field of one, or `none`. The
+parameter is sent as a write stores it
+([SQL literals](19-standard-library.md#sql-literals)). `none` is every
+column `NULL`, and meets no comparison but `!=`, as for any field. Text
+isn't a `YearMonth` in a condition, as it isn't in code.
+
+A bakery's orders have all three kinds of field:
 
 ```jadpo check project=held-conditions file=app.jadpo hidden
 application {}
@@ -466,6 +487,8 @@ entity Order {
     tags: List<Tag>  // one `jsonb` column
 }
 ```
+
+The first query compares and sorts by money:
 
 ```jadpo check project=held-conditions file=domains/bakery/types/order_card.jadpo hidden
 use bakery/entities { Order }
@@ -505,6 +528,9 @@ query dearer_than(price: CakePrice) -> List<OrderCard> {
 }
 ```
 
+`Order.total > price` works because `CakePrice` fixes one currency, and both
+sides are a `CakePrice`. The next two compare a month and a list:
+
 ```jadpo check project=held-conditions file=domains/bakery/queries/baked_from.jadpo
 use bakery/entities { Order }
 use bakery/types { OrderCard }
@@ -530,6 +556,12 @@ query tagged_exactly(tags: List<Tag>) -> List<OrderCard> {
     limit: 50
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `where: Order.bake_month >= opening_month` | Compares the year, then the month. |
+| `where: Order.tags == tags` | Keeps an order with the same tags in the same order. |
+| `order: [Order.bake_month asc]` | Sorts by the year, then the month, soonest first. |
 
 This test runs on PostgreSQL. A year's last month comes before the next
 year's first, a list keeps its order, and £42.49 is not more than
@@ -570,9 +602,9 @@ test "a query compares money, months and lists as code does" {
 }
 ```
 
-The statements and the indexes derived for them, which hold the columns
-a value kept in several is compared or sorted by, and none of one kept as
-JSON ([Indexes](05-data.md#indexes)):
+These are the statements, and the indexes the compiler creates for them. A
+value kept in several columns is indexed by the ones it is compared or
+sorted by. One kept as JSON has no index ([Indexes](05-data.md#indexes)):
 
 ```sql
 -- dearer_than
@@ -600,23 +632,15 @@ CREATE INDEX "order_bake_month_year_bake_month_month_id_idx" ON "order" ("bake_m
 CREATE INDEX "order_total_amount_id_idx" ON "order" ("total_amount", "id");
 ```
 
-A live test (`jadpo-cli`'s `kept_conditions`) runs such queries on
-PostgreSQL, `none`, `not`, `where_present:`, pages and lists given as
-parameters among them, and checks each gives the code's answer.
-
 ### Operations in conditions
 
-A standard operation may stand where a field does when it has an exact
-SQL form ([SQL forms](19-standard-library.md#sql-forms)). The field is its
-first argument, and every other argument is written out: a literal, a
-constant, or an enum value such as `Rounding.half_even`. The database
-works the operation out with that form, which gives exactly what the
-operation gives in code. So the query keeps the same records `list.filter`
-would keep with the same operation.
+A condition can test a standard operation on a field, such as the length of
+a title. This works when the operation has an exact SQL form
+([SQL forms](19-standard-library.md#sql-forms)), one that gives exactly what
+the operation gives in code. So the query keeps the same records
+`list.filter` would keep with the same operation.
 
-The operation's result is compared with a value as a field is: by `==`,
-`!=`, `in` and, for numbers, times, dates and durations, the orderings. An
-operation that gives a `Bool` is the condition on its own.
+Here a library keeps books, and asks two questions of them:
 
 ```jadpo check project=operation-conditions file=app.jadpo hidden
 application {}
@@ -703,7 +727,19 @@ query published_in(year_published: PublicationYear) -> List<BookCard> {
 }
 ```
 
-This test runs on PostgreSQL and shows the database agreeing with code: a
+| Line | What it does |
+|---|---|
+| `where: text.length(Book.title) <= 24` | Keeps a title of 24 characters or fewer. |
+| `where: temporal.year(Book.published_on) == year_published` | Keeps a book whose publication day falls in the year asked for. |
+
+The field is the operation's first argument. Every other argument is written
+out: a literal, a constant, or an enum value such as `Rounding.half_even`.
+
+You compare the operation's result as you compare a field: with `==`, `!=`,
+`in` and, for numbers, times, dates and durations, `<` and the other
+orderings. An operation that gives a `Bool` is the condition on its own.
+
+This test runs on PostgreSQL and shows the database agreeing with code. A
 title is counted in code points, as `text.length` counts it, however many
 bytes it takes, and a year ends where `temporal.year` says it does:
 
@@ -734,13 +770,13 @@ The rules for an operation in a condition:
 
 - **Every other argument is written out:** a literal, a constant, an enum
   value, a rounding mode, `decimal.round`'s `scale:` or
-  `text.pad_start`'s `fill:`. The compiler holds each to the limits code
-  holds it to (a zero divisor, a negative count, empty text to find), and
-  writes it into the statement's text. That way the index and the
-  statement hold the same expression, and PostgreSQL matches them. A value
-  given when the query runs would change what the index holds, so a
-  parameter as another argument is `query.condition_unsupported`, except
-  for `text.contains_ignoring_case`, whose index holds the field alone
+  `text.pad_start`'s `fill:`. The compiler checks each as it would in code
+  (a zero divisor, a negative count, empty text to find). It then writes it
+  into the statement, so the index and the statement hold the same
+  expression and PostgreSQL can match them. A parameter as another argument
+  is `query.condition_unsupported`, since its value would change what the
+  index holds. The exception is `text.contains_ignoring_case`, whose index
+  holds the field alone
   ([Searching inside text](#searching-inside-text)).
 - **Only an exact form, and one an index can hold.** An operation without
   a SQL form is `query.condition_unsupported`: `text.lower`, for example,
@@ -809,17 +845,12 @@ CREATE INDEX "book_published_on_year_idx" ON "book" (((CASE WHEN extract(year FR
 CREATE INDEX "book_title_length_idx" ON "book" ((char_length("title")::bigint));
 ```
 
-A live test (`jadpo-cli`'s `operation_conditions`) runs such queries on
-PostgreSQL, edge cases among them, and checks each gives the code's answer
-through its index.
-
 ## Searching inside text
 <!-- topic: searching-inside-text -->
 
-To find the records whose text holds what someone typed, ignoring case,
-call `text.contains_ignoring_case` on the field with the text the query
-is given. It is the one operation whose second argument may be a value
-given when the query runs, so a search box's text goes straight in:
+To find the records whose text contains what someone typed, ignoring case,
+call `text.contains_ignoring_case` on the field. Here each user has notes of
+their own, and a search box to find them by title:
 
 ```jadpo check project=text-search file=app.jadpo hidden
 use notes/entities { User }
@@ -912,6 +943,14 @@ query my_notes(asked: FindNotes) -> List<NoteView> {
     limit: 50
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `query my_notes(asked: FindNotes) -> List<NoteView> {` | Takes the search, whose text `q` is optional. |
+| `where_present: text.contains_ignoring_case(Note.title, asked.q)` | Keeps a note whose title contains the text. It applies only when there is some, so an empty search lists every note. |
+
+The text comes from the request and goes straight in. This is the one
+operation whose second argument may be a value given when the query runs.
 
 ```jadpo check project=text-search file=domains/notes/routes/notes.jadpo hidden
 use notes/types { FindNotes, NoteView }
@@ -1024,8 +1063,8 @@ test "a search ignores case, reads its text literally and finds only the caller'
 }
 ```
 
-- **What it keeps.** The records `text.contains_ignoring_case` keeps in
-  code: the field holds the text somewhere, each code point compared by
+- **What it finds.** The same records `text.contains_ignoring_case` finds in
+  code: those where the field holds the text somewhere. Case is ignored by
   Unicode's simple case folding
   ([Case and sorting in a locale](19-standard-library.md#case-and-sorting-in-a-locale)),
   so `milk` finds `Buy MILK` and `éclair` finds `ÉCLAIRS`. The text is
@@ -1040,15 +1079,15 @@ test "a search ignores case, reads its text literally and finds only the caller'
   there, as `asked.q` is above. Not under `not` or `or`, and not compared
   with `== true` (`query.condition_unsupported`): the index finds every
   record the search may keep, never those it doesn't.
-- **How the database finds them.** The statement searches the field's
-  text with its ASCII letters lowered, `lower("title" COLLATE "C") LIKE
-  $2 ESCAPE E'\\'`, through a trigram index, and Jadpo's own code
-  decides each record it finds, as it does for a `geo.` test. `$2` is the
-  text made a pattern when the query runs: `%`, `_` and `\` escaped,
-  ASCII letters lowered, and every other code point matched by `_`, as
-  are `k` and `s`, which `K` (the Kelvin sign) and `ſ` fold to. So the
-  pattern finds every record the code keeps, whatever the database's
-  collation, and perhaps a few more, which the code leaves out.
+- **How the database finds them.** A trigram index finds the records that
+  may match, and Jadpo's own code then decides each one, as it does for a
+  `geo.` test. The statement searches the field's text with its ASCII
+  letters lowered, `lower("title" COLLATE "C") LIKE $2 ESCAPE E'\\'`. `$2`
+  is the text made into a pattern: `%`, `_` and `\` are escaped, ASCII
+  letters are lowered, and `_` matches every other code point, and `k` and
+  `s`, which `K` (the Kelvin sign) and `ſ` fold to. So the pattern finds
+  every record the code keeps, whatever the database's collation, and
+  perhaps a few more, which the code leaves out.
 - **The index.** The compiler derives one GIN index of trigrams,
   PostgreSQL's `pg_trgm`, on each field searched this way, however many
   queries search it: `<table>_<column>_trgm_idx`, partial with `visible:`
@@ -1082,11 +1121,10 @@ CREATE INDEX "note_title_trgm_idx" ON "note" USING gin ((lower("title" COLLATE "
 ## Filtering by a related record
 <!-- topic: filtering-by-a-related-record -->
 
-A condition can ask whether a related record exists:
-`exists(<Entity>.<reference>, <condition>)`. The reference links the two
-entities, and the condition tests the related record's own fields. Here
-a help desk tags enquiries through a link entity, `EnquiryTag`, and lists a
-page of the enquiries carrying a tag:
+A condition can ask whether a related record exists. Here a help desk puts
+tags on enquiries. Each tag on an enquiry is a record of its own, an
+`EnquiryTag`, which links the two. The query lists the enquiries with a
+given tag:
 
 ```jadpo check project=related-filter file=app.jadpo hidden
 use desk/entities { Deskhand }
@@ -1210,6 +1248,15 @@ query enquiries_tagged(
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `from: Enquiry` | Reads enquiries. |
+| `where: exists(EnquiryTag.enquiry_id, EnquiryTag.tag_id == tag_id)` | Keeps an enquiry when some `EnquiryTag` points at it through `enquiry_id` and has this `tag_id`. |
+| `size: 2` | Two to a page, so the test below needs only a few records. |
+
+The form is `exists(<Entity>.<reference>, <condition>)`. The reference links
+the two entities, and the condition tests the related record's own fields.
+
 ```jadpo check project=related-filter file=domains/desk/queries/enquiries_tagged.test.jadpo
 use desk/entities { Deskhand, Enquiry, EnquiryTag, Tag }
 use desk/types { EnquiryRow }
@@ -1263,12 +1310,12 @@ test "a page of the enquiries a deskhand tagged, in title order" {
 }
 ```
 
-- **The reference.** Either way round: another entity's reference to
-  the one the query reads asks for a record that refers here, as
-  `EnquiryTag.enquiry_id` does; one of the query's own entity's references
-  asks for the record it points at, so a list of todos in a project
-  called `name` is `exists(Todo.project_id, Project.name == name)`. Only a
-  reference links two records, so `exists(Enquiry.title, ...)` is
+- **The reference.** It can go either way. `EnquiryTag.enquiry_id` is another
+  entity's reference to the one the query reads, so it asks for a record
+  that points here. One of the query's own entity's references asks for the
+  record it points at: todos in a project called `name` are
+  `exists(Todo.project_id, Project.name == name)`. Only a reference links
+  two records, so `exists(Enquiry.title, ...)` is
   `query.condition_unsupported`, naming the references there are.
 - **The condition.** Any condition a query's `where:` takes, on the
   related entity's fields: comparisons, `in`, `== none`, `and`, `or` and
@@ -1327,10 +1374,11 @@ CREATE INDEX "enquiry_tag_enquiry_id_tag_id_idx" ON "enquiry_tag" ("enquiry_id",
 <!-- topic: records-a-lifecycle-hides -->
 
 A query leaves out the records its entity's
-[lifecycle](05-data.md#lifecycle) hides, such as enquiries in the bin.
-`include_hidden: true` says it reads them too, beside the visible ones.
-A bin view is that with a condition on the field the lifecycle sets, and
-a guard that must count binned records says it inside `exists(...)`:
+[lifecycle](05-data.md#lifecycle) hides, such as enquiries in the bin. Add
+`include_hidden: true` to read them too, beside the visible ones.
+
+This `Enquiry` has a bin. Its `visible:` line hides a record once
+`binned_at` is set:
 
 ```jadpo check project=binned-records file=app.jadpo hidden
 use desk/entities { Deskhand }
@@ -1433,6 +1481,9 @@ entity Enquiry {
 }
 ```
 
+The first query lists the bin. The second gives a customer only when they
+have no enquiries at all, which an action can ask before it deletes them:
+
 ```jadpo check project=binned-records file=domains/desk/types/enquiry_row.jadpo hidden
 use desk/entities { Enquiry }
 
@@ -1477,6 +1528,12 @@ query without_enquiries(customer_id: Customer.id) -> CustomerRow? {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `where: Enquiry.binned_at != none` | Keeps only the enquiries in the bin, since the next line lets in both kinds. |
+| `include_hidden: true` | Reads the records the lifecycle hides, as well as the visible ones. |
+| `where: not exists(Enquiry.customer_id, include_hidden: true)` | Keeps the customer only when no enquiry points at them, and counts the ones in the bin. |
+
 - **Only what the lifecycle hides.** `include_hidden: true` leaves out
   the entity's `visible:` and nothing else. Its read policy still holds
   in full, so above, a deskhand's bin holds only their own enquiries, and a
@@ -1517,9 +1574,10 @@ A guess at another spelling, `include_deleted:` or `include_binned:`, is
 ## Order and pages
 <!-- topic: order-and-pages -->
 
-`order:` lists fields, each with `asc` or `desc`. When the order could tie,
-the compiler adds `id` as the last field, so records with equal values
-never swap places between pages.
+`order:` lists fields, each with `asc`, smallest or earliest first, or
+`desc`, the other way round: `order: [Todo.created_at desc]`. When two
+records could tie, the compiler adds `id` as the last field, so records with
+equal values never swap places between pages.
 
 Every list has a bound: `limit:` is a number, a value whose type has a
 `max:`, or `every`, for every record that matches, up to 10,000
@@ -1527,12 +1585,10 @@ Every list has a bound: `limit:` is a number, a value whose type has a
 
 ### Pages
 
-A page is found by keyset pagination: each page starts after the last
-record of the page before, by its `order:` values, rather than by
-counting past an offset. `Page<T>` is a standard type holding
-`items: List<T>` and `next: PageCursor?`. `next` is an opaque cursor,
-which the client sends back as `after:` to get the next page. A request's
-input for a page looks like this:
+A query that returns a `Page<T>` gives one page of records in `items`, and a
+cursor in `next`. The client sends that cursor back as `after:` to get the
+next page. On the last page, `next` is `none`. A request's input for a page
+looks like this:
 
 ```jadpo check project=page-input file=types.jadpo hidden
 type TodoStatus = Enum {
@@ -1558,12 +1614,19 @@ type ListTodos = Input {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `status: TodoStatus {` | A filter the client may leave out, as `optional: true` says. |
+| `page_size: PageSize {` | How many records a page holds: 25 unless the client says. |
+| `after: PageCursor {` | The cursor from the page before. The client leaves it out for the first page. |
+
 `Page<T>`, `PageCursor` and `PageSize` (an `Int` from 1 to 100) are built
 in. A page size must have an upper limit, so an app that needs a different
 maximum declares its own `Int` type with a `max:`.
 
-There is no offset, because a large offset is slow, and it skips or
-repeats records when rows are added.
+Each page starts after the last record of the page before, by its `order:`
+values. This is called keyset pagination. There is no offset, because a
+large offset is slow, and it skips or repeats records when rows are added.
 
 A cursor records which query made it, so a cursor from another query is
 refused as invalid input: the runtime's 422 `invalid_input`. A page may be
@@ -1574,12 +1637,10 @@ due first and undated todos last, then by `id`.
 
 ### A field from a related record on a page's items
 
-A page's items are the query's result type, so a field is added to them
-as to any result: a field of the entity by its name, or a related record
-through `include:`. A related record is always a nested field, never a
-flat one: a todo's project name is `project: ProjectLabel?`, filled by
-`include: { project: Todo.project_id }`, not `project_name:`. This page
-of todos shows each one's project:
+To show something from a related record, such as a todo's project, add the
+record to the page's item type and fill it with `include:`. It is always a
+nested field, `project: ProjectLabel?`, never a flat one such as
+`project_name:`. This page of todos shows each one's project:
 
 ```jadpo check project=page-items file=planning.jadpo hidden
 type ProjectName = Text {
@@ -1645,9 +1706,11 @@ query todo_page(owner_id: User.id, after: PageCursor?) -> Page<TodoRow> {
 }
 ```
 
-The include's name is the field's: `project:` under `include:` fills
-`TodoRow.project`. An optional reference gives an optional record. The
-include costs one more database query for the whole page, not one per
+`project: ProjectLabel?` in the result type is filled by
+`project: Todo.project_id` under `include:`, which follows the todo's
+reference to its project.
+
+An optional reference gives an optional record. The include costs one more database query for the whole page, not one per
 item ([Children and parents](#children-and-parents)). Every query that
 returns the item type needs the same include, and an action that builds
 the type gives the field too, so when only the page should show the
@@ -1657,28 +1720,24 @@ gets a type without it ([Fields shown by role](09-policy.md#fields-shown-by-role
 
 ### What can be sorted
 
-Text sorts by code point, as Jadpo compares it, whatever the database's
-collation. An enum whose variants carry nothing sorts in its declared
-order, `open` before `done` for `Status { open done }`, as a group of one
-does (`array_position` of the codes it is stored as), on a page too. A
-`Bool`, an enum with data or a structured field can't be sorted by,
-since the database and Jadpo would disagree on their order. A standard
-type kept in named columns sorts by them in turn where the contract
-orders it so (a `YearMonth`, a `LocalTime`), and an amount of money by
-its minor units where its type fixes its currency; any other is
-`query.order_field` ([Values kept in several columns or as JSON](#values-kept-in-several-columns-or-as-json)).
-An optional field's `none` sorts after every value, in `asc` and in
-`desc` alike, in a list as on a page, so "sorted by due date" always ends
-with the undated ones. A page can't be ordered by an optional value kept
-in several columns, since its cursor holds one value per column.
-A page's cursor holds each column it sorts by.
+| Field | How it sorts |
+|---|---|
+| Numbers, quantities, percentages, times, dates and durations | By value |
+| Text | By code point, as Jadpo compares it, whatever the database's collation |
+| An enum whose variants carry nothing | In its declared order: `open` before `done` for `Status { open done }` |
+| A standard type kept in named columns, such as a `YearMonth` or a `LocalTime` | By its columns in turn, where the type is ordered that way ([Values kept in several columns or as JSON](#values-kept-in-several-columns-or-as-json)) |
+| An amount of money | By its minor units, where its type fixes its currency |
+| An identity: `id`, a `Uuid` field, a reference such as `Todo.owner_id`, a type built on `Uuid` | By its bytes, as the database does |
+| Any other, such as a `Bool`, an enum with data or a structured field | It can't be sorted by: `query.order_field` |
 
-An identity sorts too: `id`, a `Uuid` field, a reference such as
-`Todo.owner_id` and a type built on `Uuid`, in ascending or descending
-order, in a list as on a page. Jadpo orders them as the database does,
-by the identity's bytes (its lowercase text, written as it is stored), so
-sorting by one groups records by it. `<`, `<=`, `>` and `>=` on an
-identity stay refused in `where:`: an identity has an order, not a size
+An optional field's `none` sorts after every value, in `asc` and in `desc`
+alike, so "sorted by due date" always ends with the undated ones. A page's
+cursor holds one value for each column it sorts by, so a page can't be
+ordered by an optional value kept in several columns.
+
+Sorting by an identity is a way to group records. `<`, `<=`, `>` and `>=` on
+an identity are refused in `where:`, since an identity has an order, not a
+size
 ([`query.condition_unsupported`](../errors/query.condition_unsupported.md)).
 This query lists scans grouped by device, and this one pages through them,
 the highest device first:
@@ -1781,11 +1840,10 @@ point, which bounds what is sorted. Records are sorted by the distance
 ## Every record that matches
 <!-- topic: every-record-that-matches -->
 
-`limit: every` reads every record that matches, up to 10,000. Use it when
-a request means all of them: "export all my todos", "clear all my
-completed todos". If more than 10,000 match, the query gives back none of
-them and the action stops, so a list is never cut short without anyone
-knowing.
+`limit: every` reads every record that matches, up to 10,000. Use it when a
+request means all of them: "export all my todos", "clear all my completed
+todos". If more than 10,000 match, the query gives back none of them and the
+action stops, so you never get a list that was cut short without knowing.
 
 ```jadpo check project=every-record file=app.jadpo hidden
 application {}
@@ -1847,10 +1905,9 @@ query done_todos(owner_id: User.id) -> List<Todo> {
 }
 ```
 
-A change to every record that matches is that query and a loop of writes
-in one action. `clear_done` deletes all of the owner's done todos and
-says how many it deleted. The query runs before anything is written, and
-the action is all-or-nothing, so when too many match, nothing is deleted:
+To change every record that matches, run that query in an action and write
+in a loop. `clear_done` deletes all of the owner's done todos and says how
+many it deleted:
 
 `domains/planning/actions/clear_done.jadpo`:
 
@@ -1870,6 +1927,16 @@ action clear_done(owner_id: User.id) -> ClearedCount {
     return ClearedCount(list.count(done))
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var done: List<Todo> = done_todos(owner_id)` | Runs the query above, and keeps the owner's done todos in `done`. |
+| `for todo in done {` | Repeats the next line for each one. |
+| `Todo.delete(todo)` | Deletes it. |
+| `return ClearedCount(list.count(done))` | Gives back how many there were. |
+
+The query runs before anything is written, and the action is all-or-nothing.
+So when too many match, nothing is deleted.
 
 ```jadpo check project=every-record file=domains/planning/actions/add_user.jadpo hidden
 use planning/entities { User }
@@ -1937,13 +2004,12 @@ LIMIT 10001
 When more than 10,000 match, the action ends as a
 [defect](04-failures.md#defects) does: the client gets 500
 `internal_fault`, nothing the action wrote is kept, and the log names the
-query's call with the classification `too_many_records`. It is a fault
-rather than a failure in `fails`, so a call of the query takes no
-`attempt`.
+query's call with the classification `too_many_records`. It isn't a failure
+in `fails`, so a call of the query takes no `attempt`.
 
-The maximum is the same in every app and every deployment, so an action
-behaves the same in tests as in production; it isn't a setting. Where a
-set can grow past it, read the records a page at a time
+The maximum isn't a setting. It is the same in every app and every
+deployment, so an action behaves the same in tests as in production. Where
+there may be more records than that, read the records a page at a time
 ([Pages](#pages)), or walk them in a [batch](12-jobs-and-events.md#batches),
 which a large export is.
 
@@ -1957,9 +2023,11 @@ by `nearest` each take a number
 
 A query can count and add up the records it finds instead of returning
 them. `aggregate:` names each total the database works out, and `group:`
-splits the records into groups, giving one row per group. This API
-service reports its calls by month, counts them by how they were replied
-to, and totals an account's calls:
+splits the records into groups, giving one row per group.
+
+Here a service keeps a record of each call made to its API. Three queries
+report on them: by month, by how they were answered, and all together. First
+the entity, and a type for the rows of each report:
 
 ```jadpo check project=aggregates file=app.jadpo hidden
 application {}
@@ -2048,6 +2116,8 @@ type CallSummary = Output {
     mean_tokens: Decimal?
 }
 ```
+
+Then the three queries:
 
 ```jadpo check project=aggregates file=domains/metering/queries/monthly_calls.jadpo
 use metering/entities { ApiCall }
@@ -2172,12 +2242,24 @@ test "a summary of no calls counts nothing" {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `where: ApiCall.made_on >= from_day` | Counts only the calls made on or after this day. |
+| `call_year: temporal.year(ApiCall.made_on)` | Groups the calls by the year they were made. With the line below it, that is one group for each month. |
+| `calls_made: count()` | How many calls are in the group. |
+| `tokens_billed: sum(ApiCall.tokens_spent)` | All their tokens added up. |
+| `largest_call: max(ApiCall.tokens_spent)` | The most tokens any one of them used. |
+| `mean_tokens: average(ApiCall.tokens_spent, scale: 2, rounding: Rounding.half_even)` | The average, to 2 decimal places. An exact half rounds to the even digit. |
+| `order: [call_year desc, call_month desc]` | Puts the latest month first. A grouped query sorts by its groups and totals, not by the entity's fields. |
+| `reply: ApiCall.reply` | In `reply_tallies`, groups the calls by how they were answered. |
+
 `monthly_calls` gives one row for each month that has calls.
 `reply_tallies` gives one for each reply that some call got, so `refused`
-appears only once a call is refused.
+appears only once a call is refused. `totals_since` has no `group:`, so it
+gives one result for all the calls.
 
-Both blocks are shaped like `include:`: each entry is named after the
-result field it fills. Each row is a value of an `Output` (or `Object`)
+Each entry in `group:` and `aggregate:` is named after the result field it
+fills. Each row is a value of an `Output` (or `Object`)
 type. Every field of that type is a group or an aggregate of the same
 name, and every group and aggregate is a field of it. Nothing else of the
 entity is read, since the records in a group have no one value of any
@@ -2191,8 +2273,7 @@ The outer statement selects, orders and limits them, so an average names
 its sum and its count once. A `Money` sum's currency is the one its type
 fixes, sent as a parameter.
 
-A query otherwise computes nothing, and aggregates are the exception. A
-time bucket and an average are written with their standard operations'
+A time bucket and an average are written with their standard operations'
 [SQL forms](19-standard-library.md#sql-forms), and the rest are
 PostgreSQL's `count`, `sum`, `min` and `max`. So an aggregate query is
 one statement, however many records it counts. With a `geo.` condition
@@ -2233,9 +2314,9 @@ Each aggregate gives exactly what code working from the records gives:
   which works the quotient out exactly as the runtime does, where
   PostgreSQL's own `avg` and `/` round to places they choose.
 
-A whole number, a duration and money's minor units are summed exactly and
-cast back to `bigint`, so a sum past 64 bits stops the read. A decimal
-past 38 digits fails as it is read. Both are defects in code.
+Whole numbers, durations and money's minor units are summed exactly. A sum
+past 64 bits stops the read, and so does a decimal past 38 digits. Both are
+defects, as they are in code.
 
 `sum`, `min`, `max` and `average` skip a field's `none` values, as a list
 of the values that are there would be summed. `count()` counts records,
@@ -2245,13 +2326,15 @@ to zero, and its `min`, `max` and `average` are `none`.
 
 ### A count on the wire
 
-A count is an `Int`, and an `Int` reaches a client as a JSON number
-([Numbers in JSON](02-values-and-types.md#numbers-in-json)), as does a
-sum of whole numbers and a group by `temporal.year` or `temporal.month`.
-A `min` or `max` is sent as its field's type is, and a `Decimal` sum and
-an average are strings, as every `Decimal` is. A route test reads its
-output from the body as sent, so `json.write` of it is what the client
-got:
+How a total is written in a response's JSON follows from its type
+([Numbers in JSON](02-values-and-types.md#numbers-in-json)):
+
+- **A number:** a count, a sum of whole numbers, and a group by
+  `temporal.year` or `temporal.month`. Each is an `Int`.
+- **A string:** a `Decimal` sum and an average, as every `Decimal` is.
+- **As its field is sent:** a `min` or a `max`.
+
+This route sends a count of open todos:
 
 ```jadpo check project=open-count file=app.jadpo hidden
 application {}
@@ -2338,6 +2421,9 @@ routes Todos {
 }
 ```
 
+A route test reads its output from the body as sent, so `json.write` of it
+is what the client got:
+
 ```jadpo check project=open-count file=domains/planning/routes/todos.test.jadpo
 use planning/entities { Todo }
 use planning/actions { NewTodo, add_todo }
@@ -2366,9 +2452,9 @@ test "the open count reaches a client as a number" {
 ### The groups
 
 A group is a field, or a time bucket: `temporal.year`, `temporal.month` or
-`temporal.day` of a field built on `CalendarDate`, each an `Int` through
-its [SQL form](19-standard-library.md#sql-forms). The field itself is the
-day, and a year and a month together are a month.
+`temporal.day` of a field built on `CalendarDate`, each an `Int`
+([SQL forms](19-standard-library.md#sql-forms)). To group by month, use the
+year and the month together. To group by day, use the field itself.
 
 A group field is built on `Bool`, `Int`, `Text`, `Uuid` (a reference among
 them), `CalendarDate` or a plain enum, types whose stored values are equal
@@ -2383,18 +2469,16 @@ These can't be groups:
   bucket either: its day needs a zone, and PostgreSQL's time zone database
   can differ from the one built into every Jadpo build
   ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)).
-  So no SQL form of `temporal.in_zone` gives exactly what code gives.
-  So a report keeps the day as a `CalendarDate` field. A span of a fixed
-  length needs no zone, so an instant is grouped by the minute or the hour
-  with `temporal.bucket` ([A time bucket of an
+  So keep the day as a `CalendarDate` field and group by that. A span of a
+  fixed length needs no zone, so you can group an instant by the minute or
+  the hour with `temporal.bucket` ([A time bucket of an
   instant](#a-time-bucket-of-an-instant)).
 
 ### A time bucket of an instant
 
 `temporal.bucket(F, every:)` groups an `Instant` field by spans of a fixed
-length: the start of the span each record's time falls in, an `Instant`.
-Use it for readings and other records kept by the moment, counted or
-averaged by the minute or the hour. Here a sensor's readings, kept in a
+length, such as an hour. Use it to count or average readings by the minute
+or the hour. Here a sensor's readings, kept in a
 [time-series entity](05-data.md#time-series-entities-on-timescaledb), are
 reported by the hour:
 
@@ -2472,6 +2556,11 @@ query hourly_temperatures(
     limit: 48
 }
 ```
+
+`hour: temporal.bucket(Measurement.sampled_at, every: 1h)` puts each reading
+in the hour it was taken, and gives the start of that hour. So a reading at
+08:05 and one at 08:40 are both in the group 08:00. `limit: 48` gives the 48
+latest hours that have readings.
 
 - **`every:`** is a duration written out that divides a day exactly: `1s`
   up to `1d`, such as `5m`, `15m`, `1h` or `6h`. Each span starts at a
@@ -2582,7 +2671,7 @@ may be `none` does.
 
 **Without `group:`,** the query returns `T`, one row over every record it
 finds, and takes no `order:`, `limit:` or `missing:`, since there is
-always the row. When nothing matches, `count()` is 0, a sum is zero (in
+always one row. When nothing matches, `count()` is 0, a sum is zero (in
 the type's currency for `Money`, at its scale for a `Decimal`), and `min`,
 `max` and `average` are `none`.
 
@@ -2603,9 +2692,9 @@ every caller may read, as an output's fields must be
 ## A report of counts
 <!-- topic: a-report-of-counts -->
 
-A report that counts several things is a query for each count and an
-action that puts them together. Each query has `aggregate:` and no
-`group:`, so it gives one row, whose count is 0 when nothing matches
+To report several counts, write a query for each one and an action that puts
+them together. Each query has `aggregate:` and no `group:`, so it gives one
+row, whose count is 0 when nothing matches
 ([Counts, sums and groups](#counts-sums-and-groups)).
 
 Here a help desk reports, for the past 7 days, how many enquiries were
@@ -2735,6 +2824,12 @@ action weekly_report() -> WeekOfEnquiries {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var since: EnquiryTime = EnquiryTime(clock.now - 7d)` | The moment 7 days before now. |
+| `var opened: EnquiryCount = opened_since(since)` | Runs the first query. `opened.enquiries` is its count. |
+| `return WeekOfEnquiries {` | Builds the report from the three counts. |
+
 ```jadpo check project=enquiry-report file=domains/desk/actions/open_enquiry.jadpo hidden
 use desk/entities { Enquiry }
 use desk/types { EnquiryStatus }
@@ -2797,12 +2892,16 @@ of their own.
 ## A query giving a map layer
 <!-- topic: a-query-giving-a-map-layer -->
 
-A query can return its records as a map layer: a
-`FeatureCollection<G, P>` ([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats)), where `G`
-is the geometry type and `P` the type of each feature's properties. A
-`GET` route can then send the layer a mapping library fetches, as plain
-RFC 7946 GeoJSON ([Output and status](07-http.md#output-and-status)).
-Here are a bakery map's layer, and the bakeries within reach of a door:
+A query can return its records as a layer for a map, in GeoJSON (RFC 7946),
+the format mapping libraries fetch. Its result type is a
+`FeatureCollection<G, P>`
+([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats)).
+`G` is the kind of shape each record is on the map, such as a `Point`, and
+`P` is the type of the details sent with it. A `GET` route can then send the
+layer ([Output and status](07-http.md#output-and-status)).
+
+Here are a layer of every bakery, and one of the bakeries within reach of a
+door:
 
 ```jadpo check project=layers file=app.jadpo hidden
 application {}
@@ -2983,21 +3082,26 @@ object BakeryPin
     name: Text { max_length: 80 }
 ```
 
+| Line | What it does |
+|---|---|
+| `query bakery_map() -> FeatureCollection<Point, BakeryPin> {` | Each bakery is a point on the map, sent with a `BakeryPin`: its `id` and name. |
+| `geometry: Bakery.spot` | The stored field that says where the point is. |
+| `where: geo.within(Bakery.spot, doorstep, distance: max_trip)` | In the second query, keeps the bakeries no further than `max_trip` from the door. |
+| `order: [geo.distance(Bakery.spot, doorstep) asc]` | Puts the nearest first. |
+| `output: FeatureCollection<Point, BakeryPin>` | The route sends the layer as it is. |
+
 `GET /bakeries` answers `{"type":"FeatureCollection","features":[...]}`,
 each feature `{"type":"Feature","geometry":{"type":"Point","coordinates":[-0.0637,51.4979]},"properties":{"id":"...","name":"Bermondsey"}}`.
 `jadpo sql bakery_map` prints its one statement, a `SELECT` of the
 properties' columns and the geometry's.
 
-The result type names the properties type, as `List<Nearest<T>>` names its
-records. `geometry:` names the stored field that is each feature's
-geometry, a `G` every record has. It has to be named because an entity may
-hold several geometry fields, and the result type can't say which. `P`
-must be an `Object` type, as a feature's properties always are
+`geometry:` names the stored field that is each feature's geometry, a `G`
+every record has. You name it because an entity may hold several geometry
+fields. `P` must be an `Object` type, as a feature's properties always are
 ([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats)). Its fields are filled from the
 record's fields of the same names, as any result type's are.
 
-The query picks fields and computes nothing, so it is a bounded list like
-any other: `order:` and `limit:`, with `geo.` conditions and an order by
+Otherwise it is a list with a limit, like any other: `order:` and `limit:`, with `geo.` conditions and an order by
 `geo.distance` if it needs them ([Finding records by place](20-geospatial.md#finding-records-by-place)).
 
 - **`geometry:`** names a field of the entity read, of exactly the layer's
@@ -3211,12 +3315,24 @@ type ProjectBoardView = Output {
 }
 ```
 
-Naming one of this entity's own references (`Project.owner_id`) includes
-the record it points to, its parent. Naming another entity's reference to
-this one (`Todo.project_id`) includes the records that point here, its
-children. Children are a list, which needs `order:` and `limit:` in a
-block, or at most one record when that reference is unique. A parent never
-declares its children ([Children](05-data.md#children)).
+| Line | What it does |
+|---|---|
+| `missing: BoardNotFound` | What the query fails with when no project has this `id`. |
+| `owner: Project.owner_id` | Follows the project's own reference, and puts the user it points to in the field `owner`. |
+| `via: Todo.project_id` | For the field `todos`, finds the todos that point at this project. |
+| `where: Todo.status == TodoStatus.open` | Keeps only the open ones. |
+| `limit: 50` | Gives 50 of them at most. |
+| `todos: List<TodoView>` | The field of the result that the `todos:` block fills. |
+
+An include can go two ways:
+
+- **To a parent.** Name one of this entity's own references, such as
+  `Project.owner_id`, to include the record it points to.
+- **To children.** Name another entity's reference to this one, such as
+  `Todo.project_id`, to include the records that point here. Children are a
+  list, which needs `order:` and `limit:` in a block. When that reference is
+  unique, there is at most one record. A parent never declares its children
+  ([Children](05-data.md#children)).
 
 Each include costs one more database query, however many records the
 result holds, never one per record. A parent or a unique child is read by
@@ -3226,47 +3342,14 @@ subquery that orders and limits each record's list on its own.
 Includes nest up to two levels and stay inside the domain. They reach
 another [store](05-data.md#stores) only to fetch records by `id`. A parent
 is included even when its lifecycle hides it, because the reference still
-holds.
+points at it.
 
 ## The operations every entity gets
 <!-- topic: the-operations-every-entity-gets -->
 
-Every entity gets these operations, called through the entity's name, as
-`Todo.get(todo_id)`. Only actions in the entity's own domain may call the
-ones that write. Other domains call that domain's public actions instead.
-
-| Operation | Does |
-|---|---|
-| `Todo.get(todo_id)` | reads one visible record, or fails `TodoNotFound` |
-| `Todo.create { set: { ... } }` | adds a record |
-| `Todo.update(todo) { set: { ... } }` | changes fields of a record loaded earlier in the action |
-| `Todo.update(todo) { patch: input }` | changes only the fields a request supplied |
-| `Todo.update(todo_id) { set: { ... } }` | changes the record with that `id` in one step (counters, below) |
-| `Todo.delete(todo)` | removes the record, or runs the lifecycle's `delete` transition |
-| `User.disable(user)` | runs a lifecycle transition, named after it |
-| `PriceSheet.sheet_upload()` | for a `File` field, gives an `UploadSlot` a client sends a file to ([Uploading](16-built-in-services.md#uploading)) |
-
-An `update`, `delete` or transition takes either the record the action
-loaded earlier or its `id`. By `id`, it fails with the entity's not-found
-failure when no record has that `id`.
-
-An update gives its fields in `set:`, or the request's changes with
-`patch:`, never both. `when_supplied:` goes with `patch:` (both are below).
-
-A create and an update give back the record as stored; a delete gives
-nothing. Each fills the fields the store owns: a new version 7 UUID as the
-`id` on create (`Ctx::new_id`, from the invocation's seed), unless the
-create gives one its entity takes
-([A create that gives its `id`](#a-create-that-gives-its-id)), and the
-operation's time in each generated field, `on_create` once and `on_change`
-on every update.
-
-Every write joins the action's transaction. In the compiler's graph of the
-program, a `writes` edge runs from the action or function to the entity.
-
-In this action, `attempt User.get(owner_id)` gives the user, or passes on
-`UserNotFound`. `Project.create` sets every field but `id` and the
-generated ones:
+Every entity comes with operations to read and change its records. You call
+them through the entity's name. In this action, `User.get` reads a user and
+`Project.create` adds a project:
 
 ```jadpo check project=operations file=planning.jadpo hidden
 type ProjectName = Text {
@@ -3303,20 +3386,52 @@ action start_project(owner_id: User.id, name: Project.name) fails UserNotFound -
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var owner: User = attempt User.get(owner_id)` | Reads the user with this `id`. If there is none, `attempt` ends the action with `UserNotFound`. |
+| `return Project.create {` | Adds a project, and gives it back as stored. |
+| `set: {` | Gives every field but `id` and the generated ones, which the store fills in. |
+| `owner_id: owner.id` | Uses the loaded user's `id`, so the owner is surely there. |
+
+Only actions in the entity's own domain may call the operations that write.
+Other domains call that domain's public actions instead. These are all of
+them:
+
+| Operation | Does |
+|---|---|
+| `Todo.get(todo_id)` | reads one visible record, or fails `TodoNotFound` |
+| `Todo.create { set: { ... } }` | adds a record |
+| `Todo.update(todo) { set: { ... } }` | changes fields of a record loaded earlier in the action |
+| `Todo.update(todo) { patch: input }` | changes only the fields a request supplied |
+| `Todo.update(todo_id) { set: { ... } }` | changes the record with that `id` in one step (counters, below) |
+| `Todo.delete(todo)` | removes the record, or runs the lifecycle's `delete` transition |
+| `User.disable(user)` | runs a lifecycle transition, named after it |
+| `PriceSheet.sheet_upload()` | for a `File` field, gives an `UploadSlot` a client sends a file to ([Uploading](16-built-in-services.md#uploading)) |
+
+An `update`, `delete` or transition takes either the record the action
+loaded earlier or its `id`. By `id`, it fails with the entity's not-found
+failure when no record has that `id`.
+
+An update gives its fields in `set:`, or the request's changes with
+`patch:`, never both. `when_supplied:` goes with `patch:` (both are below).
+
+A create and an update give back the record as stored. A delete gives
+nothing. Jadpo fills some fields itself:
+
+- **`id`,** on a create: a new version 7 UUID, unless the create gives one
+  its entity takes
+  ([A create that gives its `id`](#a-create-that-gives-its-id)).
+- **Generated fields:** the operation's time, once for `on_create` and on
+  every update for `on_change`.
+
+Every write joins the action's transaction.
+
 ### Transitions
 
-A transition ([Lifecycle](05-data.md#lifecycle)) is an update of the
-fields its `set:` gives. Like an update, it runs on the record loaded
-earlier or by `id`, and gives back the record as stored; a `delete`
-transition gives nothing. Its block takes only `conflict:`, since what it
-changes is fixed in the lifecycle.
-
-Like every update and delete, a transition reaches only a record that
-`visible:` lets through, so a hidden record is the entity's not-found
-failure. A `when:` that asks more than `visible:` can refuse a record that
-is there. Map that refusal in `conflict:`, as you would a rule, keyed by
-the transition. Here `UserDisabled` is what the action fails with when
-`disable`'s `when:` doesn't hold:
+A transition is a named change an entity's
+[lifecycle](05-data.md#lifecycle) declares, such as `disable` for a user.
+You call it by that name. Here `disable` works only on a user who is active,
+and the action fails with `UserDisabled` for one who isn't:
 
 ```jadpo check project=transition file=planning.jadpo hidden
 type UserName = Text {
@@ -3366,6 +3481,21 @@ action disable_user(user_id: User.id) fails UserNotFound, UserDisabled -> User {
 }
 ```
 
+`User.disable: UserDisabled` says what to fail with when the transition's
+`when:` doesn't hold.
+
+- **What it changes** is the fields the transition's `set:` gives. It runs on
+  the record loaded earlier or by `id`, and gives back the record as stored.
+  A `delete` transition gives nothing.
+- **Its block takes only `conflict:`,** since what it changes is fixed in the
+  lifecycle.
+- **A hidden record isn't found.** Like every update and delete, a
+  transition reaches only a record that `visible:` lets through, so a hidden
+  one is the entity's not-found failure.
+- **A record that is there can be refused,** when `when:` asks more than
+  `visible:` does. You map that in `conflict:`, keyed by the transition, as
+  above.
+
 The statement is `UPDATE "user" SET "stage" = $1, "disabled_at" = $2
 WHERE "id" = $3 AND "stage" = $4`, with the stages bound as their column
 holds them, `'disabled'` and `'active'`
@@ -3376,18 +3506,9 @@ and visible, which tells `UserDisabled` from `UserNotFound`.
 
 ### The not-found failure
 
-Nothing else is an entity operation: `Todo.fetch(todo_id)` is
-`semantic.unknown_callee`. `Todo.title(value)` still builds a value of the
-field's type ([Creating values](02-values-and-types.md#creating-values)).
-
-`TodoNotFound` is the domain's failure of that name in `failures/`. When
-the domain declares none, the compiler provides one: kind `not_found`,
-public, with no fields, placed at the entity in the graph. When a declared
-one has a field typed `<Entity>.id`, a read or write that fails fills it
-with the `id` it looked for. A write that can't fail needs no `attempt`
-([Attempt](03-logic.md#attempt)).
-
-This domain declares no `TodoNotFound`, so the compiler provides it:
+`Todo.get` fails with `TodoNotFound` when no record has the `id`. You don't
+have to declare that failure. This domain doesn't, so the compiler provides
+it:
 
 ```jadpo check project=reschedule file=planning.jadpo hidden
 type TodoTitle = Text {
@@ -3424,15 +3545,27 @@ action reschedule_todo(todo_id: Todo.id, due_at: DueAt) fails TodoNotFound, DueD
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var todo: Todo = attempt Todo.get(todo_id)` | Reads the todo, or ends the action with `TodoNotFound`. |
+| `reject DueDateInPast` | Ends the action with that failure when the new date has passed. |
+| `return Todo.update(todo) {` | Changes the todo it loaded. This needs no `attempt`, since nothing here can make it fail. |
+| `reminder_sent_at: none` | Empties the field, so a reminder is sent for the new date. |
+
+The failure it provides has the kind `not_found`, is public and has no
+fields. To choose those yourself, declare a `TodoNotFound` in the domain's
+`failures/`. If yours has a field typed `Todo.id`, a read or write that
+fails fills it with the `id` it looked for. A write that can't fail needs no
+`attempt` ([Attempt](03-logic.md#attempt)).
+
+There are no other entity operations: `Todo.fetch(todo_id)` is
+`semantic.unknown_callee`. `Todo.title(value)` still builds a value of the
+field's type ([Creating values](02-values-and-types.md#creating-values)).
+
 ### Patches from a request
 
-A patch takes an `Input` whose fields are optional and match the
-entity's. A field the request left out keeps its value, and one sent as
-`none` is cleared ([Values that may be missing](02-values-and-types.md#values-that-may-be-missing)).
-`when_supplied:` sets further fields when a given field was supplied: here
-a new `due_at` also clears `reminder_sent_at`. A patch with no fields
-changes nothing and succeeds, as a JSON Merge Patch does, so there is no
-`empty:` failure.
+A patch changes only the fields a request sent. It takes an `Input` whose
+fields are optional and match the entity's:
 
 ```jadpo check project=patch file=planning.jadpo hidden
 type TodoTitle = Text {
@@ -3465,6 +3598,18 @@ action edit_todo(todo: Todo, amendment: TodoChanges) -> Todo {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `pick: [Todo.title, Todo.due_at]` | The two fields a request may change. |
+| `optional: all` | Lets it leave out either one. |
+| `patch: amendment` | Changes the fields the request sent, and leaves the rest as they are. |
+| `when_supplied: {` | Sets other fields when a given field was sent. Here a new `due_at` also clears `reminder_sent_at`. |
+
+A field the request left out keeps its value, and one sent as `none` is
+cleared ([Values that may be missing](02-values-and-types.md#values-that-may-be-missing)).
+A patch with no fields changes nothing and succeeds, as a JSON Merge Patch
+does.
+
 The statement's text is fixed: each field of the input is written
 `CASE WHEN <supplied> THEN <value> ELSE <column> END`, and an `on_change`
 field changes only when a field was supplied.
@@ -3481,32 +3626,21 @@ into an optional field, such as a page's `next` cursor, is ordinary code.
 ## When a write is refused
 <!-- topic: when-a-write-is-refused -->
 
-A write can be refused for two reasons, and a lifecycle transition for a
-third, when its `when:` doesn't hold
-([Transitions](#transitions), above):
+A write can be refused for three reasons, and a lifecycle transition for a
+fourth, when its `when:` doesn't hold ([Transitions](#transitions), above):
 
 - **The record isn't there.** That reports the entity's not-found
   failure, `TodoNotFound`. It includes a reference that names a missing
   record: a bad `project_id` is `ProjectNotFound`.
 - **A database rule refuses it:** a unique rule, or a `restricted`
   reference blocking a delete.
-- **A rule across the entity's fields refuses it:** the record it would
-  store breaks one, such as a booking ending before it starts
+- **A rule across the entity's fields refuses it,** such as one that says a
+  booking ends after it starts
   ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
 
-Map each rule a write can break in its `conflict:` block, keyed by the
-rule: `Project.name_per_owner` (a named unique rule), `User.email` (a
-unique field), `Booking.ends_after_start` (a rule across the entity's
-fields), `Todo.project_id` (a reference that blocks deleting a
-project) or `Note.id` (the identity, when a create gives it). The compiler knows which rules every write can break, so a
-missing mapping is a compile error, and there is no catch-all. The
-database's own error is kept as the failure's internal cause
-([Failures](04-failures.md)).
-
-Here creating a project can break the unique rule on its owner and name,
-and closing one is blocked while todos still point at it. `owner.id` comes
-from a loaded record, so the owner is surely there and the create can't
-fail with `UserNotFound`:
+For the last two, the write's `conflict:` block says which failure each rule
+gives. Here an owner can't have two projects with one name, and a project
+can't be closed while todos still point at it:
 
 ```jadpo check project=refused file=planning.jadpo hidden
 type ProjectName = Text {
@@ -3569,6 +3703,27 @@ action close_project(project: Project) fails ProjectHasTodos -> Unit {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return attempt Project.create {` | Creates the project, or ends the action with the failure `conflict:` names. |
+| `owner_id: owner.id` | Comes from a loaded record, so the owner is surely there. The create can't fail with `UserNotFound`. |
+| `Project.name_per_owner: ProjectNameTaken` | When the unique rule `name_per_owner` refuses the create, the failure is `ProjectNameTaken`. |
+| `Todo.project_id: ProjectHasTodos` | When a todo still points at the project, the delete fails with `ProjectHasTodos`. |
+
+Each line is keyed by the rule:
+
+| Key | The rule |
+|---|---|
+| `Project.name_per_owner` | A named unique rule |
+| `User.email` | A unique field |
+| `Booking.ends_after_start` | A rule across the entity's fields |
+| `Todo.project_id` | A reference that blocks deleting a project |
+| `Note.id` | The identity, when a create gives it |
+
+The compiler knows which rules every write can break, so leaving one out is
+a compile error, and there is no catch-all. The database's own error is kept
+as the failure's internal cause ([Failures](04-failures.md)).
+
 What a write can break follows from what it writes:
 
 - a create: every unique rule of its entity, its identity when it gives
@@ -3594,12 +3749,10 @@ Jadpo names every constraint itself ([Entities, stores and migrations](05-data.m
 
 ### A create that gives its `id`
 
-A phone that makes a note while offline gives the note an id there, and
-sends it with the create when it is back online
-([Ids the client makes](05-data.md#ids-the-client-makes)). The create
-gives `id` in `set:` like any other field. Another record may already
-hold that id, so the create maps the refusal in `conflict:`, keyed by the
-identity, `Note.id`:
+A phone may make a note while it is offline. It gives the note an id there,
+and sends that id with the create when it is back online
+([Ids the client makes](05-data.md#ids-the-client-makes)). The create gives
+`id` in `set:` like any other field:
 
 ```jadpo check project=supplied-id file=app.jadpo hidden
 application {}
@@ -3671,6 +3824,13 @@ action save_note(note: NewNote) fails NoteIdTaken -> Note {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `supplied: true` | In the entity, lets a create give the `id`. |
+| `pick: [Note.id, Note.body]` | The phone sends both. |
+| `id: note.id` | Stores the note under the id the phone made. |
+| `Note.id: NoteIdTaken` | What to fail with when another record already has that id. |
 
 ```jadpo check project=supplied-id file=domains/notes/actions/edit_note.jadpo hidden
 use notes/entities { Note, NoteNotFound }
@@ -3836,24 +3996,24 @@ test "a note sent again with its key is saved once" {
 
 ### A failed action inside another
 
-An action whose failure its caller handles with `match` runs inside a
-savepoint, a point in the transaction it can be rolled back to. When it
-fails, everything it wrote is undone, a refused write among them, and the
-caller carries on in a transaction the failure didn't end. An action is
-all-or-nothing whoever calls it.
+An action is all-or-nothing whoever calls it. When one action calls another
+and that one fails, what happens depends on how the caller handles it:
 
-An action that passes its failure on with `attempt` needs no savepoint:
-the failure ends its caller too, up to a `match` that undoes both, or up
-to the outermost action, which rolls back. [An import that skips duplicates](#an-import-that-skips-duplicates)
-uses this to carry on past each create a unique rule refuses.
+- **With `match`,** everything the failed action wrote is undone, and the
+  caller carries on. The database does this with a savepoint, a point in the
+  transaction it can go back to.
+- **With `attempt`,** the failure ends the caller too. That goes on up to a
+  `match`, which undoes both, or to the outermost action, which rolls back.
+
+[An import that skips duplicates](#an-import-that-skips-duplicates) uses
+`match` to carry on past each create a unique rule refuses.
 
 ### A change made from an old copy
 
-Someone opens a todo to edit it, and before they save, someone else
-changes it. Without a check, the first save writes over the second and
-nobody is told. An entity whose records people change from a copy they
-read earlier keeps a version, and a change says which version it was
-made from:
+Someone opens a todo to edit it, and before they save, someone else changes
+it. Without a check, their save writes over that change and nobody is told.
+To prevent this, give the entity a version, and have each change say which
+version it was made from:
 
 ```jadpo check project=old-copy file=app.jadpo hidden
 application {}
@@ -3935,6 +4095,14 @@ action view_todo(todo_id: Todo.id) fails TodoNotFound -> Todo {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `version: RecordVersion` | In the entity, a number Jadpo raises by one on every change. |
+| `version: Todo.version` | In the request, the version the person was looking at when they made the change. |
+| `expected_version: input.version` | Goes ahead only if the stored todo is still at that version. |
+| `Todo.version: TodoChanged` | What to fail with when it isn't. The client can read the todo again. |
+| `times_viewed: TimesViewed(Todo.times_viewed + 1)` | A counter, in an update with no `expected_version:`, so it works whatever the version. |
 
 ```jadpo check project=old-copy file=domains/planning/actions/add_todo.jadpo hidden
 use planning/entities { Todo }
@@ -4400,14 +4568,9 @@ test "two times_saved from one read_copy of a draft in Redis end in one DraftCha
 ## An import that skips duplicates
 <!-- topic: an-import-that-skips-duplicates -->
 
-An import that skips a record already there recovers from the create's
-`conflict:` failure instead of passing it on. A `match` handles a call's
-failures, and a write isn't a call, so the create goes in an action of its
-own, which passes its failure on with `attempt`, and the import matches on
-each call to it ([A failed action inside another](#a-failed-action-inside-another)).
-Each call runs in a savepoint, so a refused create is undone alone and the
-import carries on. A `match` around the create itself is
-`failure.attempt_required`, whose next step says the same.
+An import often has to skip a record that is already there and carry on with
+the rest. Put the create in an action of its own, and have the import call
+it with `match`.
 
 Here contacts come over from an old system, and two contacts never share
 an email:
@@ -4494,8 +4657,7 @@ action add_contact(row: ContactRow) fails EmailTaken -> Contact {
 }
 ```
 
-The import counts what each call gave. A row whose email an earlier row of
-the same import added is skipped too, since that contact is there by then:
+The import calls it for each row, and counts what each call gave:
 
 ```jadpo check project=skipping-duplicates file=domains/contacts/actions/import_contacts.jadpo
 use contacts/types { ContactImport, ImportCounts }
@@ -4523,6 +4685,24 @@ action import_contacts(input: ContactImport) -> ImportCounts {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var mut imported: Int = 0` | A count that starts at 0. `mut` lets the loop change it. |
+| `for row in input.contacts {` | Repeats what follows for each contact in the import. |
+| `match add_contact(row) {` | Calls the action, and chooses a branch by what it gave. |
+| `success -> {` | The contact was added, so `imported` goes up by one. |
+| `EmailTaken -> {` | The email was there already, so `skipped` goes up and the loop carries on. |
+
+Each call can fail on its own: a refused create is undone, and the import
+carries on
+([A failed action inside another](#a-failed-action-inside-another)). A row
+whose email an earlier row of the same import added is skipped too, since
+that contact is there by then.
+
+The create needs its own action because `match` handles a call's failures,
+and a write isn't a call. A `match` around the create itself is
+`failure.attempt_required`, whose next step says the same.
 
 ```jadpo check project=skipping-duplicates file=domains/contacts/actions/import_contacts.test.jadpo
 use contacts/entities { Contact }
@@ -4574,10 +4754,10 @@ Every action is all-or-nothing
 and those of the public actions it calls, commit together or not at all.
 You write nothing for this.
 
-A write to a record loaded earlier in the action checks that nobody
-changed the record in between. If someone did, the runtime throws the
-attempt away and runs the whole action again, with fresh reads and a
-fresh `clock.now`:
+Two requests may change one record at the same time. When an action writes to
+a record it loaded earlier, Jadpo checks that nobody changed the record in
+between. If someone did, Jadpo undoes what this attempt did and runs the
+whole action again, with fresh reads and a fresh `clock.now`:
 
 ```text
 request A: loads todo 7                 request B: loads todo 7
@@ -4600,21 +4780,22 @@ recognise a repeat. So a rerun repeats the call harmlessly
   exists, a rerun replays the recorded calls and keeps the record's
   `clock.now` ([Several outside calls](#several-outside-calls), below).
 
-After three attempts within a second, the retry budget, the request fails
-`unavailable` and the client may try again: a concurrent change found
-three attempts in, or a second after the first attempt began, isn't run
-again. A test's host has no clock, so there only the three holds.
+An action runs three times at most, and not again once a second has passed
+since the first attempt began. After that the request fails with
+`unavailable`, and the client may try again. In a test, only the limit of
+three applies.
 
-To catch a client that edits a stale copy across two requests, use HTTP's
-`If-Match` ([HTTP](07-http.md)).
+This check covers one request. To catch someone saving from an old copy they
+read in an earlier request, use `expected_version:`
+([A change made from an old copy](#a-change-made-from-an-old-copy)).
 
 ### Isolation levels
 
-On PostgreSQL, an action that loads a record runs at the repeatable read
-isolation level, where the whole transaction sees one snapshot of the
-database. The runtime already retries its "could not serialize" error. An
-action that loads no record runs at read committed instead, where each
-statement sees what was committed before it began
+An isolation level says how much of other requests' changes a transaction
+sees. On PostgreSQL, an action that loads a record runs at repeatable read,
+where the whole transaction sees one snapshot of the database. An action
+that loads no record runs at read committed, where each statement sees what
+was committed before it began
 ([Counters and other one-step updates](#counters-and-other-one-step-updates),
 below).
 
@@ -4647,10 +4828,9 @@ unchanged since it was loaded, by comparing PostgreSQL's row version,
 `xmin`. A change is a concurrent change like any other: the whole action
 runs again, and the call repeats harmlessly under its idempotency key.
 
-So a slow provider holds no database connection, and the time it takes
-never widens the window in which another request's change forces a rerun.
-The guarantee is the one repeatable read gives: every record the action
-writes is checked against the copy it loaded.
+So a slow provider holds no database connection. The guarantee is still the
+one repeatable read gives: every record the action writes is checked against
+the copy it loaded.
 
 This is done where every outside call goes through Jadpo's runtime
 ([How every outside call is made safe](16-built-in-services.md#how-every-outside-call-is-made-safe)):
@@ -4702,9 +4882,9 @@ This is done where every outside call goes through Jadpo's runtime
 ### Passwords hold no snapshot
 
 `crypto.hash_password` and `crypto.verify_password` take tens of
-milliseconds, and longer when many people sign in at once. So what an
-action has only read closes before either one runs, as it does before an
-outside call, and no database connection is held meanwhile:
+milliseconds, and longer when many people sign in at once. So they hold no
+database connection when the action has only read so far. Its snapshot closes
+before either one runs, as it does before an outside call:
 
 - A write to a record loaded before the password checks its row version.
   A record changed or deleted meanwhile reruns the action, which checks
@@ -4745,11 +4925,11 @@ For reads and writes this changes three things and keeps the rest:
   Database reads are never recorded, so this check is what keeps a rerun
   honest.
 
-The writes still commit together after every call has answered. So a
-write that is refused for good, by a unique rule or a restricted
-reference, after a step took effect is warned of at compile time, naming
-the fixes: check with a read before the first call, record what happened
-and finish in a subscriber, or undo it as another step
+The writes still commit together after every call has answered. So a write
+could be refused for good, by a unique rule or a restricted reference, after
+a call has already taken effect. The compiler reports that, and names the
+fixes: check with a read before the first call, record what happened and
+finish in a subscriber, or undo it as another step
 ([Background work](12-jobs-and-events.md)).
 
 ### A write before a call
@@ -4758,8 +4938,7 @@ A write placed before a later outside call is
 [`data.write_before_call`](../errors/data.write_before_call.md). It is
 reported at the write and names the last call the write comes before, so
 checked code never reaches the runtime's `call_in_transaction` refusal,
-which stays as the guard. Each part of the rule takes the most cautious
-reading:
+which stays as a second check. This is what counts:
 
 - **What writes.** An entity's write; a session or key operation that
   changes one; starting a run (`batches.each` and the file helpers keep
@@ -4854,11 +5033,15 @@ action recheck_prices(
 }
 ```
 
+`attempt sheets.put(...)` is the outside call, which stores the file. The
+update comes after it, so it is allowed.
+
 ## Counters and other one-step updates
 <!-- topic: counters-and-other-one-step-updates -->
 
-When a new value depends only on the stored one, the database works it out
-in one step and nothing needs checking. A view counter is the usual case:
+When a new value depends only on the stored one, the database can work it
+out in one step, without the action loading the record first. A view counter
+is the usual case:
 
 ```jadpo check project=counter file=video.jadpo hidden
 type ViewCount = Int {
@@ -4883,29 +5066,35 @@ action view_video(video_id: Video.id) fails VideoNotFound -> Video {
 }
 ```
 
-On the right of `set:`, `Video.view_count` means the value stored at the
-moment of the write, while `video.view_count` would be the copy loaded
-earlier. Such an update takes the record's `id` instead of a loaded
-record. Its values may use only parameters, constants
-([Constants](03-logic.md#constants)), `clock.now` and the record's stored
-fields, so no increment is ever lost.
+| Line | What it does |
+|---|---|
+| `return attempt Video.update(video_id) {` | Takes the record's `id` instead of a loaded record. It fails with `VideoNotFound` when there is none. |
+| `view_count: ViewCount(Video.view_count + 1)` | Adds 1 to the count stored at the moment of the write, so no view is ever lost. |
+| `last_viewed_at: clock.now` | Sets the time of the last view. |
+
+`Video.view_count`, with a capital, is the stored value. `video.view_count`
+would be the copy loaded earlier. The values may use only parameters,
+constants ([Constants](03-logic.md#constants)), `clock.now` and the record's
+stored fields.
 
 The statement is `UPDATE "video" SET "view_count" = ("view_count" + $1), ...`,
 and no row is `VideoNotFound`. A count or a sum of other records that
 only their writes change needs no counter at all: the runtime keeps it
 ([Totals the runtime keeps](05-data.md#totals-the-runtime-keeps)).
 
-The database works a stored field out only with `+` and `-`, which give
-the same result in SQL as in Jadpo (`+` joining text is written `||`).
-They must sit inside a construction the declared ranges prove:
-`ViewCount(...)` here, since a count of at least 0 plus 1 is at least 0.
-A construction the ranges don't prove maps each rule it can break
-instead, and the statement checks them
-([A one-step update that refuses](#a-one-step-update-that-refuses)).
-Both sides are of one kind, a whole number added to a decimal aside: an
-`Instant` moved by a `Duration`, which SQL keeps in columns of two types,
-is `data.update_by_id_value`. Anything else needs the record loaded
-first.
+Only `+` and `-` work on a stored field, since they give the same result in
+SQL as in Jadpo (`+` joining text is written `||`). Anything else needs the
+record loaded first. The result must also fit its type:
+
+- **When it always fits,** nothing more is needed. `ViewCount(...)` here is
+  at least 0, since a count of at least 0 plus 1 is.
+- **When it might not,** say which failure each rule gives, and the statement
+  checks them
+  ([A one-step update that refuses](#a-one-step-update-that-refuses)).
+
+Both sides must be of one kind, though a whole number may be added to a
+decimal. An `Instant` moved by a `Duration`, which SQL keeps in columns of
+two types, is `data.update_by_id_value`.
 
 - **Money** adds and subtracts its minor units, where both amounts'
   types fix one currency, which the stored amount keeps
@@ -4928,9 +5117,9 @@ no `scale` is refused (`data.stored_decimal_scale`).
 
 ### A one-step update that refuses
 
-Taking stock can leave less than none, so the declared ranges can't prove
-`Stock(Product.stock - ordered)`. The construction maps the rule it can
-break to a failure instead, in a block after it, as any construction does
+Taking stock could leave less than none, which `Stock` doesn't allow. So the
+update says which failure to give when that rule is broken, in a block after
+the value
 ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)):
 
 ```jadpo check project=refusing file=app.jadpo hidden
@@ -4988,8 +5177,13 @@ action take_stock(
 }
 ```
 
-The database checks the rule in the statement that works the value out,
-and no row updated means the product isn't there or the rule refused it:
+| Line | What it does |
+|---|---|
+| `stock: Stock(Product.stock - ordered) {` | Takes the order from the stock stored now. |
+| `min: OutOfStock` | When the result would be below `Stock`'s minimum, changes nothing and fails with `OutOfStock`. |
+
+The database checks the rule in the statement that works the value out. If
+no row is updated, the product isn't there or the rule refused it:
 
 ```sql
 UPDATE "product"
@@ -5009,8 +5203,7 @@ Two buyers taking the last one at once never rerun each other: the second
 waits for the first's lock, finds none left and fails with `OutOfStock`.
 A row that changed between the two statements so that every rule holds,
 restocked meanwhile, runs the action again, as any concurrent change
-does. Both are checked live against PostgreSQL in
-`crates/jadpo-cli/tests/writes.rs`.
+does.
 
 These tests run on PostgreSQL:
 
@@ -5063,8 +5256,8 @@ test "a product that isn't there is not found, not out of stock" {
 
 ### Which isolation level an action runs at
 
-Which isolation level an action runs at follows from what it does. You
-write nothing for it: the compiler decides it from the graph.
+You don't choose an action's isolation level. The compiler works it out from
+what the action does.
 
 An action that loads no record, neither itself nor through any action it
 calls, runs at PostgreSQL's read committed level. Of two requests counting
@@ -5119,8 +5312,7 @@ write there too.
 So `view_video` above runs at read committed. Two requests counting one
 video at once both commit at their first attempt, the second waiting for
 the first's lock and adding to its count. A counter in an action that
-read the video first still reruns the second. Both are checked live
-against PostgreSQL in `crates/jadpo-cli/tests/writes.rs`.
+read the video first still reruns the second.
 
 What runs outside an action, such as a read a test makes itself,
 migrations and purge, runs at repeatable read.
@@ -5198,6 +5390,9 @@ query todos_by_ids(todo_ids: List<Todo.id>) -> List<TodoView> {
     limit: 100
 }
 ```
+
+`where: Todo.id in todo_ids` keeps each todo whose `id` is in the list, so
+one read gets them all.
 
 Writes inside a loop are allowed: the list is bounded, and every write
 joins the action's transaction. A change to every record that matches is
@@ -5291,6 +5486,9 @@ action order_product(product_id: Product.id) fails ProductNotFound -> Order {
 }
 ```
 
+`Product.get` reads from `catalogue`, and `Order.create` writes to `main`.
+That is allowed, because the action writes to only one store.
+
 An action's transaction is in the store it writes, itself or through the
 actions it calls. An action that writes no store has its transaction
 where its events are kept, or else in the first store it reads.
@@ -5355,6 +5553,8 @@ route GET /todos {
 }
 ```
 
+This route runs a query directly, so it is a display read.
+
 A request skips an entry read before the revision it carries, by its
 `Jadpo-Revision` header or its cookie ([Write revisions](07-http.md#write-revisions)),
 and keeps what it reads from the store for the requests after it.
@@ -5365,8 +5565,8 @@ and keeps what it reads from the store for the requests after it.
 An entity in a Redis store
 ([Entities in Redis](05-data.md#entities-in-redis)) is read and written
 through the same queries and operations as any entity. Redis keeps no
-indexes of its own, though, so only what Jadpo can keep a key or a set for
-is allowed:
+indexes of its own, though. So you can find records only by the values Jadpo
+keeps a key or a set for:
 
 | Read or write | Allowed on a Redis entity |
 |---|---|
@@ -5472,6 +5672,10 @@ query baskets_in(state: BasketState) -> BasketTally {
 }
 ```
 
+Both queries compare one field, `state`, with `==`, which works because the
+entity lists it in `indexes:`. A page of a Redis entity needs no `order:`:
+its records come in the order they were made.
+
 ```jadpo check project=redis-baskets file=domains/shop/actions/check_out.jadpo hidden
 use shop/entities { Basket, BasketNotFound }
 use shop/types { BasketState }
@@ -5553,6 +5757,9 @@ list by ids keeps it to one query:
 ```jadpo fragment
 var owners: List<OwnerView> = identity.users_by_ids(owner_ids)
 ```
+
+`identity` is the other domain, and `users_by_ids` is its public query. It
+takes the whole list of ids, so this is one read.
 
 ## What is built
 <!-- topic: reads-and-writes-built -->

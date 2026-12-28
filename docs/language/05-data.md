@@ -9,26 +9,23 @@ checked-with: this checkout's jadpo on every gate run
 <!-- topic: data -->
 
 How you declare the records your app keeps, where they are stored, and how
-their shape changes over time. Reading and changing records is
-[Reads and writes](06-reads-and-writes.md); who may read or change one is
-[Policy](09-policy.md).
+their shape changes over time. If you are new to this, start with
+[Entities and the `id`](#entities-and-the-id).
 
-Examples use the golden todo app's `planning` domain, plus a shop where Redis
-is needed.
+Reading and changing records is on [Reads and writes](06-reads-and-writes.md).
+Who may read or change one is on [Policy](09-policy.md).
 
 ## Stores
 <!-- topic: stores -->
 
 A store is somewhere your app keeps records: a PostgreSQL database, a D1
-database on Cloudflare, or a Redis server. Every entity lives in exactly one store, `main` unless its
-file says `store: <name>`. With no database declared, `main` is a
-PostgreSQL database and you don't declare it yourself. Anything your app
-never saves is a `type`, not an entity.
+database on Cloudflare, or a Redis server.
 
-You declare other stores as connections in `app.jadpo`, in its
-`connections:` block (see [External services](11-integrations.md) for
-connections in general). Each store's driver is written in the source, so
-every environment, from your machine to production, runs the same engine.
+Most apps need only one, and you don't declare it: every entity lives in
+`main`, a PostgreSQL database, unless you say otherwise.
+
+To use others, declare each as a connection in `app.jadpo`
+([External services](11-integrations.md) covers connections in general).
 Here a shop keeps its orders in a database apart from its catalogue:
 
 ```jadpo check project=stores file=app.jadpo
@@ -67,6 +64,13 @@ entity Order {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `catalogue: {` | Declares a store, and names it. |
+| `driver: Driver.postgres` | Says it is a PostgreSQL database. It is written in the source, so every environment, from your machine to production, runs the same engine. |
+| `store: catalogue` | In an entity, says which store its records live in. An entity lives in exactly one. |
+| `store: orders` | Puts orders in the other database. |
+
 An action writes to at most one store, and may read others outside its
 transaction ([One store per action](06-reads-and-writes.md#one-store-per-action)).
 Work that writes two stores goes through an event and a subscriber
@@ -74,10 +78,11 @@ Work that writes two stores goes through an event and a subscriber
 An entity in Redis must say when its records expire
 ([Entities in Redis](#entities-in-redis)).
 
-**No database unless something needs one.** An app that uses no database
-has none: no URL to configure, no migrations, nothing for `jadpo dev` to
-start. `main` on PostgreSQL is implied only once something needs a
-database. These need one:
+### When an app needs a database
+
+An app that uses no database has none: no URL to configure, no migrations,
+nothing for `jadpo dev` to start. `main` on PostgreSQL is there only once
+something needs a database. These need one:
 
 - any entity stored in a database;
 - sign-in and sessions ([Sign-in and identity](08-identity.md));
@@ -87,12 +92,17 @@ database. These need one:
 - webhook de-duplication ([External services](11-integrations.md));
 - flags and audit ([Built-in services](16-built-in-services.md)).
 
-Where something needs a database and none can hold it, `jadpo check`
-reports an error naming the feature that needs one and the connection to
-add. That happens when the app declares databases but none called `main`,
-or names a Redis store for something only a database can keep.
+Sometimes something needs a database and no store can hold it: the app
+declares databases but none called `main`, or names a Redis store for
+something only a database can keep. Then `jadpo check` reports an error
+naming the feature that needs one and the connection to add.
 
-**The database's address.** A database connection's address is a setting
+Not built yet: the "only once something needs one" part, which comes with
+the first feature that can run without a database.
+
+### The database's address
+
+A database connection's address is a setting
 of the type its driver needs: `url: config.database_url`, with
 `database_url: PostgresUrl` in `config.jadpo`
 ([Database and other connection URLs](10-configuration-and-time.md#database-and-other-connection-urls)).
@@ -102,19 +112,16 @@ connection's other settings are described under
 [External services](11-integrations.md). A D1 store has no address
 ([Actions on D1](#actions-on-d1)).
 
-Not built yet: the "only once something needs one" part, which comes with
-the first feature that can run without a database.
-
 ### PostgreSQL over TLS
 
-A database connection always uses TLS. Jadpo checks the server's
+A database connection uses TLS by default. Jadpo checks the server's
 certificate against Mozilla's root certificates, which are compiled into
 Jadpo, and checks that it is for the host name in the address. The one
 exception is this machine: a Unix socket, `localhost`, `127.0.0.1` or
 `::1` is reached without TLS.
 
-The connection, in `app.jadpo` where a review sees it, decides anything
-else. Its address never does. There are two options.
+To change that, use one of two settings on the connection in `app.jadpo`,
+where a review sees it. The address can't change it.
 
 **Your own certificate authority: `authority:`.** Use it when your
 database's certificate is signed by a private authority rather than a
@@ -153,6 +160,13 @@ config {
     legacy_url: PostgresUrl
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `url: config.database_url` | Reads the address from a setting. |
+| `authority: config.database_authority` | Trusts only this certificate authority for `main`. |
+| `tls: false` | Reaches `legacy` without TLS. |
+| `database_authority: Certificate` | The setting that holds the authority's certificate. |
 
 An address that sets TLS itself, with `sslmode`, `sslrootcert` or another
 of libpq's `ssl…` settings, is refused as the app starts, by `jadpo config
@@ -322,9 +336,8 @@ check failed: 1 error, 2 files
 ### PostgreSQL through Hyperdrive
 
 On Cloudflare Workers, your app reaches PostgreSQL through Cloudflare's
-Hyperdrive, and you add nothing to `app.jadpo` for it. A Worker opens a
-new connection for each request; Hyperdrive keeps connections to the
-database open between requests, which a Worker can't.
+Hyperdrive, which keeps connections to the database open between requests.
+A Worker can't do that itself. You add nothing to `app.jadpo` for it.
 
 The connection's `url:` setting names the binding. On Workers, that
 setting's variable (`DATABASE_URL`, or the setting's `binding:`) is a
@@ -368,8 +381,8 @@ Not built yet: checking a configuration's caching on a real deploy.
 ## Actions on D1
 <!-- topic: actions-on-d1 -->
 
-D1 is Cloudflare's SQLite database. A connection with `driver: Driver.d1`
-keeps a store's records in one, and takes no other key:
+D1 is Cloudflare's SQLite database. To keep a store's records in one, give
+its connection `driver: Driver.d1`, and no other key:
 
 ```jadpo check project=d1-store file=app.jadpo
 // app.jadpo in an app that keeps its records in D1
@@ -389,34 +402,44 @@ file](14-tooling.md#the-wrangler-file)). Only a Worker can reach D1, so a
 native deployable that keeps records in a D1 store is refused when it is
 checked (`deployable.target_unsupported`).
 
-**On your machine.** `jadpo dev`, `jadpo test` and `jadpo migrate` run a D1
-store on workerd's own local D1, the SQLite engine D1 runs, on the workerd
-Jadpo already runs Workers tests on, so there is nothing else to install.
-`jadpo dev` and `jadpo migrate` keep each store's database under
+### D1 on your machine
+
+`jadpo dev`, `jadpo test` and `jadpo migrate` run a D1 store on a local D1.
+It comes with workerd, Cloudflare's own runtime, which Jadpo already uses
+for Workers tests, so there is nothing else to install. `jadpo dev` and `jadpo migrate` keep each store's database under
 `.jadpo/d1/`, named after its connection. Each test gets a fresh database
 of its own, removed when the run ends.
 
-**The same statements, in SQLite.** A D1 store runs the statements a
+### The same statements, in SQLite
+
+A D1 store runs the statements a
 PostgreSQL store runs, translated to SQLite in one place, so a query reads
 and writes the same on both, and [`jadpo sql`](14-tooling.md#jadpo-sql)
-shows what D1 is sent. SQLite keeps fewer types, so a `Bool` is kept as 0
-or 1, a `Uuid` as its lower-case text, an `Instant` as ISO text to the
-millisecond, a list as JSON text, `Bytes` as a blob, and a `Decimal` or a
-structured value as text. A refusal is named as on PostgreSQL, by the
-unique rule, check or reference it broke.
+shows what D1 is sent. A refusal is named as on PostgreSQL, by the unique
+rule, check or reference it broke. SQLite keeps fewer types:
 
-**Its migrations.** `jadpo migrate new` writes a D1 store's statements in
+| Field type | How D1 keeps it |
+|---|---|
+| `Bool` | 0 or 1 |
+| `Uuid` | Its lower-case text |
+| `Instant` | ISO text to the millisecond |
+| A list | JSON text |
+| `Bytes` | A blob |
+| A `Decimal` or a structured value | Text |
+
+### D1's migrations
+
+`jadpo migrate new` writes a D1 store's statements in
 SQLite to `sqlite.sql`, beside `snapshot.json`. A project whose stores
 are all on D1 has no `postgres.sql`. A migration creates a table whole,
 with its keys, references and checks, creates or drops an index, and adds
 a column that may be empty or has a default as PostgreSQL would.
 
-- **A table made again.** SQLite changes anything else in a table it
-  holds, such as a column that becomes required, a changed type or a
-  check, only by making the table again, so the migration does: it
-  creates the table under another name, copies every row with its row
-  version, drops the old one, renames the new and makes its indexes
-  again. A table whose references reach one made again is made again
+- **A table made again.** SQLite can't change anything else in a table it
+  holds, such as a column that becomes required, a changed type or a check.
+  So the migration makes the table again: it creates it under another name,
+  copies every row with its row version, drops the old one, renames the new
+  and makes its indexes again. A table whose references reach one made again is made again
   with it, so dropping the old one deletes none of its rows, and
   references are checked once the migration's statements have all run.
 - **A backfill, in Jadpo.** A backfill is worked out in Jadpo, as on
@@ -453,11 +476,13 @@ a column that may be empty or has a default as PostgreSQL would.
   that don't read are rewritten with it and the rest left as they are
   ([Migrating structured values](#migrating-structured-values)).
 
-**How an action runs on D1.** D1 has no interactive transaction: it
-refuses `BEGIN TRANSACTION`. The one way to commit several statements
-together is a batch, which runs them in order as one SQL transaction and
-rolls the whole batch back when any of them fails. So an action on D1
-runs its reads first and then sends all its writes at once:
+### How an action runs on D1
+
+D1 can't keep a transaction open while an action works: it refuses
+`BEGIN TRANSACTION`. The one way to commit several statements together is a
+batch, which runs them in order and undoes them all when any of them fails.
+So an action on D1 runs its reads first and then sends all its writes at
+once:
 
 - **Reads first.** The action's reads run before any of its writes, each
   a statement of its own, and every record it loads is read with its row
@@ -493,7 +518,9 @@ A batch counts as one query against D1's limit per invocation, but each
 statement in it keeps D1's own limits: 100 bound parameters and 100 KB of
 SQL. The whole batch has 30 seconds.
 
-**How each write is checked.** The driver reads what each write would
+### How each write is checked
+
+The driver reads what each write would
 do before it joins the batch: the rows it would change, with their
 versions, what its `RETURNING` would give, and whether it would break a
 unique rule, a reference or a restricted delete. A row an earlier
@@ -507,23 +534,29 @@ change. A write to a row the action loaded is held to the version it
 was loaded at. A write that would change no row joins the batch as its
 guard alone.
 
-**What it refuses.** [`data.batch_write_order`](../errors/data.batch_write_order.md)
+### What D1 refuses
+
+[`data.batch_write_order`](../errors/data.batch_write_order.md)
 is the action whose writes can't all wait. A statement SQLite has no
 form of yet, such as ordering by an enum's declared order, is
 [`data.sqlite_unsupported`](../errors/data.sqlite_unsupported.md) at the query or
 write that needs it, once the project has no other error.
 
-**Fixtures.** A fixture only sets up a test's database, so on D1 its
+### Fixtures, and running on Cloudflare
+
+A fixture only sets up a test's database, so on D1 its
 writes are sent as they come, each committed on its own, and it may
 create records that refer to one another.
 
-**On Cloudflare.** `jadpo migrate apply --remote` applies a D1 store's
+`jadpo migrate apply --remote` applies a D1 store's
 migrations to its database on Cloudflare
 ([`jadpo migrate`](14-tooling.md#jadpo-migrate)), and the operator's
 commands take `--remote` to read and change it there
 ([Commands for background work](14-tooling.md#commands-for-background-work)).
 
-**Events and schedules.** A D1 store delivers its events and runs its
+### Events, schedules and the rest of the runtime
+
+A D1 store delivers its events and runs its
 schedules as a PostgreSQL store does
 ([Delivery](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat),
 [Schedules](12-jobs-and-events.md#schedules)): an action's events and
@@ -534,8 +567,7 @@ one of those steps in a single statement that writes inside a `WITH`,
 which SQLite can't run, D1 takes it in two or three, each as conditional
 as the one.
 
-**The rest of the runtime.** Everything else the runtime keeps in a
-store runs on D1 too: a batch's run, a feature flag's change, AI
+Everything else the runtime keeps in a store runs on D1 too: a batch's run, a feature flag's change, AI
 budgets, passkeys, a grant's revocation and privacy requests,
 [acting as an OAuth provider](08-identity.md#acting-as-an-oauth-provider)
 with its clients, requests, refresh tokens and a service's tokens, and
@@ -559,10 +591,9 @@ D1 doesn't have, so on D1 it holds `d1`.
 ## Entities and the `id`
 <!-- topic: entities-and-the-id -->
 
-An entity is a kind of stored record with a lasting identity, like a table
-with types. Each one is declared in its own file under its domain's
-`entities/` folder. A domain is one business area of your app, here
-`planning`.
+An entity is a kind of stored record, like a table with types. Each one is
+declared in its own file under its domain's `entities/` folder. A domain is
+one business area of your app, here `planning`.
 
 `domains/planning/entities/project.jadpo`:
 
@@ -582,28 +613,31 @@ entity Project {
 }
 ```
 
-`Text` and `Uuid` are built in. `Project` and `ProjectName` are yours, and a
-type only this file uses lives in this file.
+| Line | What it does |
+|---|---|
+| `type ProjectName = Text {` | A type of your own: text of up to 80 characters. Only this file uses it, so it lives here. |
+| `/// A group of todos with a shared goal.` | A comment that documents the entity. |
+| `entity Project {` | Names the kind of record. Its table is called `project`. |
+| `id: Uuid` | What identifies each record. Every entity has this field, and Jadpo fills it in. |
+| `name: ProjectName` | A field every project must have. |
 
-Every entity's identity is one field, `id`, based on `Uuid`. Jadpo
-generates it as a version 7 UUID when the record is created, or as the
-version its named type pins. Callers don't supply it, unless the entity
-says they may ([Ids the client makes](#ids-the-client-makes)). Other code
-refers to the field as `Project.id`.
+Jadpo makes the `id` as a version 7 UUID when the record is created, or as
+the version its type names. Callers don't supply it, unless the entity says
+they may ([Ids the client makes](#ids-the-client-makes)). Other code refers
+to the field as `Project.id`.
 
-There is no compound identity. A link between two entities is an entity
-of its own, with its own `id` and a unique rule over the two references.
+An identity is always this one field. A link between two entities is an
+entity of its own, with its own `id` and a unique rule over the two
+references.
 
 An entity value is a snapshot that never changes: reading one of its
 fields never touches the database.
 
 ### Ids the client makes
 
-An app whose clients create records while offline, such as a phone with
-no signal, needs each new record's id before the record reaches the
-server. A note written on a train is shown, changed and linked to straight
-away, and sent when the phone is back online. An entity whose `id` says
-`supplied: true` takes that id from its create:
+A phone with no signal may need to create a record, show it and link to it
+before it can reach the server. So the phone has to make the record's id
+itself. To allow that, add `supplied: true` to the entity's `id`:
 
 `domains/notes/entities/note.jadpo`:
 
@@ -682,17 +716,20 @@ entity Todo {
 }
 ```
 
-`generated:` makes a field that Jadpo sets from the operation's clock:
-`Generated.on_create` sets it once, when the record is created, and
-`Generated.on_change` sets it on create and on every change. A generated
-field is a required `Instant`. Code never assigns it, and it is never in
-an `Input`. Letting callers set one instead, such as an import keeping
-its original dates, is the app owner's decision: removing `generated:`
-is a widening a person accepts
+| Line | What it does |
+|---|---|
+| `due_at: Instant?` | A time that may be empty, as the `?` says. |
+| `created_at: Instant {` | A time, with a block of settings. |
+| `generated: Generated.on_create` | Jadpo sets it once, when the record is created. |
+| `generated: Generated.on_change` | Jadpo sets it on create and on every change. |
+
+A generated field is a required `Instant`. Code never assigns it, and it is
+never in an `Input`. To let callers set one instead, such as an import that
+keeps its original dates, remove `generated:`. That lets callers do more
+than before, so a person must accept it
 ([Who may set a field](09-policy.md#who-may-set-a-field)).
 
-A field that may be empty is written `T?`, like `due_at` above. Only an
-`Input` has `optional:` and `default:`. A starting value that Jadpo sets,
+Only an `Input` has `optional:` and `default:`. A starting value that Jadpo sets,
 rather than the caller, is the lifecycle's `initial:`
 ([Lifecycle](#lifecycle)).
 
@@ -700,22 +737,21 @@ rather than the caller, is the lifecycle's `initial:`
 which only the application can read
 ([Encrypted fields](15-personal-data.md#encrypted-fields)).
 
-A field typed `RecordVersion` is the record's version, which Jadpo keeps:
-1 when the record is created and one more after every change it makes,
-so a change made from an old copy can be refused
+A field typed `RecordVersion` counts the changes to a record: 1 when it is
+created, and one more after every change. With it, you can refuse a change
+made from an old copy
 ([A change made from an old copy](06-reads-and-writes.md#a-change-made-from-an-old-copy)).
-Like a generated field, code never sets it, and it is never in a create's
-`set:`; an `Input` field typed `Todo.version` takes the version a client
-read. It is a `bigint`; an entity keeps at
-most one, never optional
-([`data.record_version_invalid`](../errors/data.record_version_invalid.md)),
-and added to an entity with records, each starts at 1.
+Jadpo keeps it, so code never sets it. An `Input` field typed `Todo.version`
+takes the version a client read. An entity has at most one, never optional
+([`data.record_version_invalid`](../errors/data.record_version_invalid.md)).
+When you add one to an entity with records, each starts at 1. It is stored
+as a `bigint`.
 
 ### Rules across an entity's fields
 
-A rule can hold across an entity's stored fields, as one holds across an
-object's ([Rules across fields](02-values-and-types.md#rules-across-fields)):
-a booking never ends before it starts, whichever action writes it.
+A rule can compare an entity's fields, as one can an object's
+([Rules across fields](02-values-and-types.md#rules-across-fields)). Here a
+booking must end after it starts, whichever action writes it:
 
 ```jadpo check project=entity-rules file=app.jadpo hidden
 application {}
@@ -753,9 +789,11 @@ entity Booking {
 }
 ```
 
-Creating a booking maps the rule, since nothing it is given proves it,
-and so does moving its end by `id`, which leaves `starts` as it is
-stored:
+`rule ends_after_start: ends > starts` names the rule, then gives the
+condition every booking must meet.
+
+An action that could break the rule says which failure to give. Creating a
+booking could, and so could moving its end:
 
 ```jadpo check project=entity-rules file=domains/stays/actions/book.jadpo
 use stays/entities { Booking }
@@ -797,6 +835,11 @@ action move_end(
 }
 ```
 
+`Booking.ends_after_start: BookingBackwards`, in each action, says that when
+the booking would break the rule, the action fails with `BookingBackwards`.
+`move_end` gives only the new end, so the database checks it against the
+start it has stored.
+
 These tests run on PostgreSQL:
 
 ```jadpo check project=entity-rules file=domains/stays/actions/book.test.jadpo
@@ -825,8 +868,8 @@ test "a booking moved to end before it starts is refused" {
 }
 ```
 
-The first migration holds the rule in the database, and the update
-checks it in its statement, against the stored start:
+The first migration adds the rule to the database, and the update checks it
+in its statement:
 
 ```sql
 ALTER TABLE "booking" ADD CONSTRAINT "booking_ends_after_start_rule" CHECK ("ends" > "starts");
@@ -843,14 +886,14 @@ WHERE "id" = $2
   object's rule may use, and nothing else: no other record, not even
   through a reference, no caller and no clock. Its name is its own among
   the entity's fields, rules and unique rules (`type.rule_name_taken`).
-- **Every write keeps it.** A create keeps every rule, and an update, a
-  patch, a counter and a transition every rule over the fields they
-  write. Where what the write gives proves the rule, as a
-  construction is proved (the values given, their declared ranges and
-  the conditions around the write), there is nothing more to write.
-  Otherwise the write maps the rule in its `conflict:` block, keyed
-  `Booking.ends_after_start`, to a failure of kind `conflict`, with no
-  catch-all, as it maps a unique rule
+- **Every write keeps it.** A create keeps every rule. An update, a patch,
+  a counter and a transition keep every rule over the fields they write.
+  Sometimes the compiler can tell that a write can't break the rule, from
+  the values given, their declared ranges and the conditions around the
+  write. Then there is nothing more to write. Otherwise the write names a
+  failure of kind `conflict` for the rule in its `conflict:` block, keyed
+  `Booking.ends_after_start`, with no catch-all, as it does for a unique
+  rule
   ([When a write is refused](06-reads-and-writes.md#when-a-write-is-refused)).
   A data builder makes its record through the entity's create, so it is
   given every field a rule reads (`type.missing_field`), and a record it
@@ -898,11 +941,10 @@ WHERE "id" = $2
 
 ### Totals the runtime keeps
 
-A count or a sum of related records can be kept on the record they belong
-to, such as how many readers cheered a story, so a list shows it and is
-ordered by it without counting each time. The field says what it totals
-with `total:`, and Jadpo keeps it right on every write to the records it
-counts, in the same transaction:
+A record can keep a count or a sum of the records related to it, such as how
+many readers cheered a story. Then a list can show the number, and sort by
+it, without counting each time. You say what to total with `total:`, and
+Jadpo keeps the number right:
 
 ```jadpo check project=totals file=app.jadpo hidden
 use news/entities { Fan }
@@ -1021,10 +1063,12 @@ entity Cheer {
 }
 ```
 
-Each cheer is its reader's alone, and every reader of a story sees how
-many it has, so the count shows what the cheers' policy keeps from them.
-That is the editor's decision, made once in an acceptance (who may read
-a total is below):
+`total: count(Cheer.story_id)` counts the cheers whose `story_id` names this
+story.
+
+Only the fan may see a cheer, but anyone may see the count. So the count
+shows something the cheers' policy hides, and a person has to accept that,
+once, in an acceptance (who may read a total is below):
 
 ```jadpo check project=totals file=acceptances/20261130T0900_public_cheer_count.jadpo
 /// Sam Okafor (editor), in chat on 2026-11-30: "Show everyone how many cheers a story has; who cheered stays private."
@@ -1286,10 +1330,10 @@ action make_pledge(
 }
 ```
 
-  A write the declared ranges and its own values prove can't pass the
-  bound needs no arm: a delete only takes a part off, since a total with
-  a bound adds parts of one sign, and withdrawing a pledge leaves it out
-  of what its condition counts:
+  A write that can't take the total past its bound needs no line in
+  `conflict:`. A delete only takes a part off, since a total with a bound
+  adds parts of one sign. Withdrawing a pledge leaves it out of what the
+  condition counts:
 
 ```jadpo check project=totals-limit file=domains/appeals/actions/withdraw_pledge.jadpo
 use appeals/entities { Pledge, PledgeNotFound }
@@ -1407,14 +1451,17 @@ entity Project {
 }
 ```
 
-Here one user may own only one project of a given name. A rule's fields
-must exist, be different fields, and be required, so every engine agrees
-on what a duplicate is. A write that breaks the rule refers to it by its
-name when it maps the conflict to a failure
+`unique: true` lets only one user have each email address. `name_per_owner`
+is the name of the second rule, and `[owner_id, name]` lists its fields: no
+two projects may have both the same owner and the same name.
+
+A rule's fields must exist, be different fields, and be required, so every engine agrees
+on what a duplicate is. A write that could break the rule uses its name to
+say which failure to give, as `Project.name_per_owner`
 ([Conflicts](06-reads-and-writes.md#conflicts)).
 
-On a tenant's records, a rule holds within each tenant: its key holds the
-tenancy reference too
+On a tenant's records, a rule holds within each tenant, so two companies can
+each have a project of one name
 ([A unique rule holds within its tenant](09-policy.md#a-unique-rule-holds-within-its-tenant)).
 
 ### A value with an empty part
@@ -1522,25 +1569,21 @@ test "an address with no name is held once" {
 }
 ```
 
-A key made before Jadpo counted empty parts as equal is made again by
-the next migration. Like any unique rule added to a table that holds
-records, it first looks for records that hold the same value, and while
-it finds any, `jadpo migrate apply` refuses it with
-`migration.apply_failed`, naming the first set's records by `id`, never
-their values. Records that hold `none` share no value, so any number of
-them never stop a rule over a field that may be `none`. The search runs before the migration changes
-anything, unless it reads a column the migration adds, and the step that
-finds them rolls back. Change or delete all but one record of each set,
-then apply it again.
+**Adding a unique rule to a table that holds records.** The migration first
+looks for records that hold the same value. While it finds any, `jadpo
+migrate apply` refuses it with `migration.apply_failed`, naming the first
+set's records by `id`, never their values. Change or delete all but one
+record of each set, then apply it again. Records that hold `none` share no
+value, so they never stop a rule. The search runs before the migration
+changes anything, unless it reads a column the migration adds, and the step
+that finds them rolls back. A key made before Jadpo counted empty parts as
+equal is made again the same way, by the next migration.
 
 ### A unique rule over a structured value
 
 A rule may cover a field kept whole as its JSON
-([Structured values](#structured-values)). Its key holds the digest of
-that JSON, `md5("label"::text)`, never the value: a B-tree's entry holds
-about 2.7 kB, and a stored value may be 1 MiB. The codec writes one JSON
-for each value, so two values have one digest exactly when they are `==`.
-Here a shelf holds one parcel of each label:
+([Structured values](#structured-values)). Here a shelf holds one parcel of
+each label:
 
 ```jadpo check project=unique-structured file=app.jadpo hidden
 application {}
@@ -1663,6 +1706,11 @@ test "a shelf holds one parcel of each label" {
 }
 ```
 
+The rule's key holds a digest of the JSON, `md5("label"::text)`, never the
+value, since an index entry holds about 2.7 kB and a stored value may be
+1 MiB. Jadpo writes one JSON for each value, so two values have one digest
+exactly when they are `==`.
+
 Such a key is a unique index rather than a constraint
 (`CREATE UNIQUE INDEX "parcel_label_per_shelf_key" ON "parcel" ("shelf", (md5("label"::text)))`),
 and a write's conflict names it as it names any rule. A field's own
@@ -1677,12 +1725,9 @@ one way.
 ## References and `on_delete`
 <!-- topic: references-and-on-delete -->
 
-Any field typed `X.id` is a reference to a record of `X`. The database
-gets a foreign key and an index for it. Its block must say what happens
-when the record it refers to is deleted; there is no default. The one
-exception is a reference to a person in another store, which says what erasure
-does instead and isn't a foreign key ([Records in another
-store](15-personal-data.md#records-in-another-store)).
+A reference is a field that points at another record. You write it as a field
+typed `X.id`, and its block must say what happens when the record it points
+at is deleted. There is no default:
 
 ```jadpo check project=references
 entity User {
@@ -1704,8 +1749,10 @@ entity Todo {
 }
 ```
 
-Here a user who still has todos can't be deleted, and a todo whose project
-is deleted stays, outside any project.
+The database gets a foreign key and an index for each reference. The one
+exception is a reference to a person in another store. It says what erasure
+does instead, and isn't a foreign key ([Records in another
+store](15-personal-data.md#records-in-another-store)).
 
 | `on_delete:` | When the referenced record is deleted | Allowed on |
 |---|---|---|
@@ -1719,9 +1766,9 @@ be created first.
 ## Children
 <!-- topic: children -->
 
-A parent doesn't declare its children. The relationship is stated once,
-on the child's reference. A query that wants a project's todos names that
-field, here in an `include:`:
+A project has many todos, but `Project` doesn't say so. You state a
+relationship once, on the child: `Todo.project_id`. A query that wants a
+project's todos names that field, here in an `include:`:
 
 ```jadpo fragment
 include: {
@@ -1729,9 +1776,10 @@ include: {
 }
 ```
 
-It gets a list, since `project_id` isn't unique, or at most one record
-when the field is unique. How a query includes records is
-[Includes](06-reads-and-writes.md#includes).
+It gets a list, since `project_id` isn't unique. When the field is unique, it
+gets at most one record. [Children and
+parents](06-reads-and-writes.md#children-and-parents) covers how a query
+includes records.
 
 A many-to-many link, such as a project's members, is an entity with two
 references and a unique rule over both.
@@ -1739,10 +1787,10 @@ references and a unique rule over both.
 ## Lifecycle
 <!-- topic: lifecycle -->
 
-A lifecycle describes the stages a record goes through and when it drops
-out of normal view. The common case is soft delete: deleting a todo hides
-it everywhere at once but keeps it for 30 days, so it can be investigated
-or restored, and then removes it for good.
+A lifecycle describes the stages a record goes through, and when it is
+hidden. The common case is soft delete. Deleting a todo hides it everywhere
+at once, but keeps it for 30 days so that it can be restored, and then
+removes it for good:
 
 ```jadpo check project=lifecycle
 type TodoTitle = Text {
@@ -1776,12 +1824,12 @@ A lifecycle has three parts:
 
 - **`visible:`** says which records normal reads can see. Every read, list
   and count leaves out records that aren't visible, and reading one by
-  `id` reports `not_found`. Nothing else has to remember to filter them.
-- **`transitions:`** are named, allowed stage changes, and the only way to
+  `id` reports `not_found`. You never have to filter them out yourself.
+- **`transitions:`** are the changes of stage it allows, and the only way to
   change the fields a lifecycle owns. Each has a name, an optional `when:`
   that must be true for it to run, and a fixed `set:` saying what it
-  changes. The generated operation `Todo.delete(todo_id)` runs the
-  `delete` transition. One marked `reaches: hidden` changes hidden
+  changes. The operation `Todo.delete(todo_id)` runs the `delete`
+  transition. One marked `reaches: hidden` changes hidden
   records instead, as a restore does
   ([Restoring a hidden record](#restoring-a-hidden-record)).
 - **`purge:`** deletes hidden records for good once they have been hidden
@@ -1790,9 +1838,8 @@ A lifecycle has three parts:
 
 `visible:` and `when:` are conditions on the record's own fields. They may
 use comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), `and`, `or`, `none`
-checks and `clock.now`, so scheduled publishing works. A starting value
-that Jadpo sets goes in `initial:`; here every new story starts as a
-draft:
+checks and `clock.now`. So you can publish something at a set time. Here a
+story shows from its `published_at`, and every new one starts as a draft:
 
 ```jadpo check project=lifecycle-publishing
 type HeadlineText = Text {
@@ -1828,9 +1875,18 @@ entity Story {
 }
 ```
 
-The conditions can't mention other records or who is asking. That is
-[Policy](09-policy.md), and keeping lifecycle conditions this simple lets
-them become database indexes.
+| Line | What it does |
+|---|---|
+| `visible: published_at != none and published_at <= clock.now` | Shows a story once it has a publishing time and that time has come. |
+| `initial: {` | Gives the values a new record starts with. |
+| `stage: ReviewStage.draft` | Starts every story as a draft. |
+| `submit: {` | Names a transition. You run it as `Story.submit(story_id)`. |
+| `when: stage == ReviewStage.draft` | Lets it run only on a draft. |
+| `stage: ReviewStage.in_review` | Moves the story to review. |
+
+The conditions can't mention other records or who is asking.
+[Policy](09-policy.md) does that. Keeping lifecycle conditions this simple
+lets them become database indexes.
 
 The details:
 
@@ -1891,8 +1947,8 @@ The details:
 
 ### Restoring a hidden record
 
-A record a lifecycle hides comes back through a transition marked
-`reaches: hidden`. It sets the fields that make `visible:` hold again:
+To bring back a record a lifecycle hides, give it a transition marked
+`reaches: hidden`, which sets the fields that make the record visible again:
 
 ```jadpo check project=lifecycle-restore
 type NoteTitle = Text {
@@ -1940,6 +1996,13 @@ action restore_note(note_id: Note.id) fails NoteNotFound -> Note {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `restore: {` | Names the transition, which you run as `Note.restore(note_id)`. |
+| `reaches: hidden` | Finds the note only while it is hidden. |
+| `deleted_at: none` | Empties the field, so `visible:` is true again. |
+| `return attempt Note.restore(note_id)` | Brings the note back and gives it, or fails with `NoteNotFound`. |
+
 - **Only hidden records.** `Note.restore(note_id)` finds the note only
   while `visible:` doesn't hold. A note that is visible, or that purge has
   removed, is `NoteNotFound`, so restoring a note that isn't deleted
@@ -1970,9 +2033,9 @@ action restore_note(note_id: Note.id) fails NoteNotFound -> Note {
 ## Indexes
 <!-- topic: indexes -->
 
-You don't write the indexes your queries need. Jadpo sees every query, so
-it creates every index they need, including indexes over several columns
-and partial ones for `visible:`. A page of a user's visible todos, newest
+You don't write the indexes your queries need. Jadpo sees every query and
+creates them, including indexes over several columns and ones that hold only
+visible records. A page of a user's visible todos, newest
 first, gets `(owner_id, created_at desc, id desc)` where `deleted_at` is
 empty. Every index change appears in its migration, and in the build's
 schema report beside the query that needed it.
@@ -2090,11 +2153,9 @@ every existing one reads.
 ## Caches
 <!-- topic: caches -->
 
-Nothing is cached unless you add it. A cache keeps a copy of data in a
-Redis store, so busy pages read it quickly. A query's `cache:` keeps its
-results for the routes that run it. It names its `store:`, a Redis store
-declared in `app.jadpo`, and `keep:`, the oldest an entry can be. Here the
-shop's list of products on the shelf is cached for ten minutes:
+Nothing is cached unless you add it. A cache keeps a copy of data in a Redis
+store, so busy pages read it quickly. To cache what a query gives, add
+`cache:` to it. Here a shop's list of products is cached for ten minutes:
 
 ```jadpo check project=caches file=app.jadpo
 application {
@@ -2170,6 +2231,13 @@ query on_the_shelf() -> List<ProductCard> {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `driver: Driver.redis` | In `app.jadpo`, declares a Redis store, here named `cache`. |
+| `redis_url: RedisUrl` | In `config.jadpo`, the setting that holds its address. |
+| `store: cache` | Says which store keeps the query's results. |
+| `keep: 10m` | The oldest a kept result can be, here ten minutes. A change to a product clears it sooner. |
+
 You can cache single records too, on an entity, looked up by `id`
 ([A record cache](#a-record-cache)):
 
@@ -2192,8 +2260,8 @@ entity Product {
   affect. A change to a `Product` clears every cached result of a query
   that reads products and could hold it
   ([What a change clears](#what-a-change-clears)): some extra database
-  reads, but never a stale list. A query reads the entities its statements name: its own, its
-  includes', and those its policy reads. Deleting a record changes the
+  reads, but never a stale list. A query reads its own entity, those it
+  includes, and those its policy reads. Deleting a record changes the
   records that refer to it too, so it clears what reads them.
 - **Only pages read caches.** Reads inside actions, policy checks and
   sign-in always read the database, so a decision is never made from a
@@ -2299,9 +2367,10 @@ test "a new count shows at once, though the list is cached" {
 
 ### What a change clears
 
-A change clears the cached entries it could have changed, and leaves the
-rest. Most entries are kept apart by a value their query tests, so a
-change reaches few of them:
+A change clears the cached results it could have changed, and leaves the
+rest. For example, a query that lists one category's products keeps a result
+for each category, and a change to a product clears only its own category's.
+What a result is kept apart by decides how much a change clears:
 
 - **By a field tested against an argument.** A query with a `where:` line
   `Product.category_id == category_id`, a field of its own entity compared
@@ -2910,11 +2979,11 @@ apart by ([The `build/` folder](14-tooling.md#the-build-folder)).
 
 ### A record cache
 
-An entity's `caches: { records: }` keeps each of its records whole, by
-`id`: one copy for every caller. A route whose query reads one record by
-`id` is served from it, and policy is applied to the copy each time it is
-read, so a record is shown only to the callers its `read:` lets in. Here
-each note is kept for an hour, and only its owner may read it:
+To cache single records, add `caches: { records: }` to their entity. Jadpo
+then keeps one copy of each record, by `id`, for every caller. It checks
+policy each time a copy is read, so a record is still shown only to the
+callers its `read:` lets in. Here each note is kept for an hour, and only its
+owner may read it:
 
 ```jadpo check project=record-caches file=app.jadpo hidden
 use notes/entities { User }
@@ -3137,9 +3206,8 @@ test "a cached note is shown only to its owner, and a new title at once" {
 <!-- topic: entities-in-redis -->
 
 An entity may live in a Redis store, for data that is short-lived and
-harmless to lose. It must expire: `expires_after:` gives how long a record
-lives, counted from its last write, at least `1s`. Here a sign-up in
-progress lives in Redis for two hours after it last changed:
+harmless to lose. Its records must expire. Here a sign-up in progress lives
+in Redis for two hours after it last changed:
 
 ```jadpo check project=redis-drafts file=app.jadpo
 application {
@@ -3192,6 +3260,13 @@ entity SignUpDraft {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `store: drafts` | Keeps the records in the Redis store declared in `app.jadpo`. |
+| `expires_after: 2h` | How long a record lives, counted from its last write. The least is `1s`. |
+| `unique: true` | Lets you look one up by its email address. |
+| `by_step: [step]` | Lets you list and count records by their step. |
 
 Expired records are hidden from every read and update, as records
 `visible:` hides are
@@ -3280,6 +3355,10 @@ action try_code(draft_id: SignUpDraft.id) fails SignUpDraftNotFound -> SignUpDra
 }
 ```
 
+They are written as for any entity. `SignUpDraft.email: SignUpUnderWay` is
+the failure when that address already has a sign-up under way, and
+`SignUpDraft.attempts + 1` adds one to the stored count.
+
 ```jadpo check project=redis-drafts file=domains/accounts/queries/draft_for_email.jadpo hidden
 use accounts/entities { SignUpDraft }
 
@@ -3317,17 +3396,17 @@ test "each code tried is counted, until the sign-up expires" {
 ## Time-series entities on TimescaleDB
 <!-- topic: time-series-entities -->
 
-Some records arrive by the thousand and are read by time: a sensor's
-readings, a meter's counts, each device's reports. They are added and
-rarely changed, read a span of time at a time, and dropped once they are
-old. A `time_series:` section keeps such an entity in a TimescaleDB
-hypertable: one table to your code, kept by the database as a partition
-for each stretch of time. A read of the last day reads the newest
-partitions only, and old readings go a partition at a time rather than
-row by row.
+Some records arrive by the thousand and are read by time, such as a sensor's
+readings. They rarely change, and old ones are dropped. For those, add a
+`time_series:` section to the entity.
 
-TimescaleDB is an extension of PostgreSQL. Here each sensor's readings
-are kept in partitions of a day:
+The database then keeps the records in partitions, one for each stretch of
+time. It is still one table to your code. A read of the last day looks at
+only the newest partitions, and old readings are dropped a partition at a
+time rather than row by row. This uses TimescaleDB, an extension of
+PostgreSQL, which calls such a table a hypertable.
+
+Here each sensor's readings are kept in partitions of a day:
 
 ```jadpo check project=readings file=app.jadpo hidden
 application {}
@@ -3371,9 +3450,10 @@ entity Measurement {
 }
 ```
 
-`Sensor` is your app's own. Everything else your code does with
-`Measurement` is what it does with any entity: create, read, query, update
-and delete.
+`time: sampled_at` names the field the readings are kept by, and
+`partition: 1d` puts a day of them in each partition. Otherwise
+`Measurement` is like any entity: you create, read, query, update and delete
+it the same way.
 
 ### The settings
 
@@ -3597,8 +3677,8 @@ read often ([Caches](#caches)).
 ## Storage types
 <!-- topic: storage-types -->
 
-You never name a column type. Each column is the store engine's own type
-for the field's type:
+You never name a column type. Jadpo picks the database's own type for each
+field's type. These are PostgreSQL's:
 
 | Field type | PostgreSQL |
 |---|---|
@@ -3627,11 +3707,10 @@ with, so renaming one keeps what is stored
 
 ### Standard types in columns
 
-A standard type whose data entry lists named columns is stored in those,
-as `Money` is, rather than as `jsonb`
+A standard type made of several parts is stored in a column for each part, as
+`Money` is, rather than as `jsonb`
 ([How a standard value is sent, stored and shown](19-standard-library.md#how-a-standard-value-is-sent-stored-and-shown)).
-Every standard object and choice type is stored in named columns laid out
-from its parts, `<field>_<part>`:
+Each column is named `<field>_<part>`:
 
 - a part that may be `none` is a column that may be `NULL`;
 - an amount of money takes two columns, and another standard object its
@@ -3659,10 +3738,9 @@ extension ([Storing geometries](20-geospatial.md#storing-geometries) under Geosp
 
 ### Changing what a field allows
 
-Each migration's snapshot records what every field allows beyond its
-column type: an enum's variants, and the field's bounds, lengths and
-patterns. So changing them is drift that `jadpo check` reports like any
-other.
+When you change an enum's variants, or a field's bounds, lengths or pattern,
+the database needs a migration, and `jadpo check` says so. What it takes
+depends on the change:
 
 - **A change that allows more**, such as a variant added or a longer
   `max_length`, is a migration with nothing to run.
@@ -3671,7 +3749,8 @@ other.
   gives the records already stored, whose value the field no longer
   allows, one it does. The migration's SQL replaces exactly those.
 
-Here `large` leaves `BoxSize`, and parcels stored as large become medium:
+Here `large` is taken out of `BoxSize`, and parcels stored as large become
+medium:
 
 ```jadpo check project=narrowing file=app.jadpo hidden
 application {}
@@ -3781,15 +3860,9 @@ the next migration, with nothing to decide.
 
 ### A field's rules in the database
 
-Each field kept in a column holds what PostgreSQL can test of its rules
-in one `CHECK` constraint, `<table>_<column>_rules`: an enum's variants, a
-number's `min:` and `max:`, and a text's or bytes' `min_length:` and
-`max_length:`, a text counting characters as Jadpo does. A pattern, a
-format and a built-in type's own check (`Email`) are the application's
-alone, since PostgreSQL's regular expressions aren't Jadpo's, and so is
-every rule of a field kept as JSON or encrypted. `none` breaks no check.
-So a value written around Jadpo is refused as it is written, not only
-when it is read.
+The database checks some of a field's rules too, so it refuses a bad value
+even when something other than Jadpo writes it. Here a tool's name has a
+maximum length, and its `stars` go from 1 to 5:
 
 ```jadpo check project=rules-in-the-database file=app.jadpo hidden
 application {}
@@ -3822,10 +3895,17 @@ ALTER TABLE "tool" ADD CONSTRAINT "tool_name_rules" CHECK (char_length("name") <
 ALTER TABLE "tool" ADD CONSTRAINT "tool_stars_rules" CHECK ("stars" >= 1 AND "stars" <= 5);
 ```
 
+Each field's rules go in one `CHECK` constraint, `<table>_<column>_rules`. It
+holds what PostgreSQL can test: an enum's variants, a number's `min:` and
+`max:`, and the `min_length:` and `max_length:` of text or bytes, counting
+characters as Jadpo does. Only the application checks the rest: a pattern, a
+format and a built-in type's own check (`Email`), since PostgreSQL's regular
+expressions aren't Jadpo's, and every rule of a field kept as JSON or
+encrypted. `none` breaks no check.
+
 On a table that has rows, a check is added `NOT VALID`, which holds every
-row written from then on without reading one, then proved against the
-rows already there in a step of its own, which locks out neither reads
-nor writes. While stored values break it, `jadpo migrate apply` is
+row written from then on without reading one. A step of its own then proves
+it against the rows already there, and locks out neither reads nor writes. While stored values break it, `jadpo migrate apply` is
 refused, naming how many and never a value. The check stays, holding
 every new write, and the next run carries on from the proof once those
 records are given values the field allows.
@@ -3896,11 +3976,8 @@ named columns and as its JSON in a `jsonb` column
 ## Structured values
 <!-- topic: structured-values -->
 
-A field whose type is one of your app's enums with data, objects, lists,
-sets or maps is kept in one `jsonb` column. It holds exactly what
-`json.write` writes for its type, its contract JSON, as the standard
-collections do. It is read back as a request's body is, with every rule
-of its type and of the field: one codec, the route's.
+A field can hold more than one simple value: an object, a list, a set, a map
+or an enum with data. Each is kept whole, as JSON, in one `jsonb` column:
 
 ```jadpo check project=structured-fields
 type Tag = Text {
@@ -3937,8 +4014,11 @@ entity Parcel {
 }
 ```
 
-`second_label` is `NULL` in the database when it is `none`. A parcel going
-by courier keeps `{"tag": "courier", "company": "Swift", "weight":
+The column holds exactly what `json.write` writes for the type. It is read
+back as a request's body is, with every rule of its type and of the field.
+`second_label` is `NULL` in the database when it is `none`.
+
+A parcel going by courier keeps `{"tag": "courier", "company": "Swift", "weight":
 {"value": "0.92", "unit": "kg"}}` in `delivery`, and one to be picked up
 keeps `"pickup"`. Its `weights` are `{"box": {"value": "0.12", "unit":
 "kg"}, "loaf": {"value": "0.8", "unit": "kg"}}`, the keys in their
@@ -4167,10 +4247,10 @@ and leaves the rest as they are.
 ## Migrations
 <!-- topic: migrations -->
 
-Entities describe the schema you want. A migration records each step from
-one version of the database to the next. `jadpo migrate new add_priority`
-compares the entities with the previous migration's snapshot and writes
-the next folder:
+When you change an entity, the database has to change too. A migration is
+one step from one version of the database to the next, and Jadpo writes it
+for you. `jadpo migrate new add_priority` compares the entities with the
+previous migration's snapshot and writes the next folder:
 
 ```text
 database/migrations/20261020T1400_add_priority/
@@ -4232,6 +4312,13 @@ migration {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `/// Adds a priority to every todo and retires the legacy flag.` | Says what the migration is for. |
+| `Todo.priority: {` | The field this decision is about. |
+| `backfill: Priority.normal` | The value every todo already stored gets. |
+| `Todo.legacy_flag: FieldChange.retired` | Says code no longer uses the field. Its column stays, with its data. |
+
 - **Forgetting is caught at once.** `jadpo check` fails while the entities
   and the latest snapshot disagree, naming what changed and the command to
   run, so the editor, the build and CI all stop. Loose files, with no
@@ -4285,11 +4372,11 @@ gets the runtime's [system tables](#system-tables), prefixed `jadpo_`.
 
 ### Going back to the build before
 
-A new version that turns out wrong is taken back by starting the build
-before it. The database keeps the new version's migrations, since none is
-ever undone, so whether the older build starts depends on what they did.
-`jadpo migrate apply` works that out for each migration and records it in
-the store. The older build starts when every later migration only adds:
+When a new version turns out wrong, you can go back by starting the build
+before it. A migration is never undone, so the database keeps the new
+version's. Whether the older build starts depends on what they did, which
+`jadpo migrate apply` works out for each one and records in the store. The
+older build starts when every later migration only adds:
 
 - an entity whose fields hold nothing the runtime acts on, and whose
   references are `OnDelete.cascade` or `OnDelete.cleared`;
@@ -4327,10 +4414,10 @@ seed` still refuse a project that lacks a migration its database applied.
 
 ### Changing a column's type
 
-A column whose type changes other than by widening (a wider whole
-number, more digits) is never altered in place, since servers still on
-the old build read and write it. The migration follows the rename
-pattern instead:
+Making a column wider, such as a whole number with a larger range or a
+decimal with more digits, changes it in place. Any other change of type
+can't, since servers still on the old build read and write the column. The
+migration adds a second column instead:
 
 1. it adds a new column of the new type, named after the field with
    `__2` (then `__3`), a name no field can take;
@@ -4394,13 +4481,11 @@ migration has run.
 
 ### What a rename keeps
 
-Stored values hold born names, as tables and columns do. A variant of an
-enum a column stores is kept, and recorded in the snapshot, by the name it
-was born with, and so is each type, field and variant inside a value
-stored as JSON, which is otherwise exactly its contract JSON. The codec
-writes and reads those names on both executors, so renaming a variant or
-a field with [`jadpo rename`](14-tooling.md#jadpo-rename) keeps every
-stored value and leaves nothing to migrate:
+The database keeps the first name each thing had. That goes for tables,
+columns, an enum's variants, and each type, field and variant inside a value
+stored as JSON. So renaming a variant or a field with
+[`jadpo rename`](14-tooling.md#jadpo-rename) keeps every stored value and
+leaves nothing to migrate:
 
 ```text
 variant planning.Status.open -> active
@@ -4414,12 +4499,11 @@ such a rule names, inside a value stored as JSON, is a change to migrate.
 
 ### Removing data
 
-Nothing a migration removes goes without a person, and nothing goes at
-the first step. When a field or an entity leaves the source, it is
-retired: code stops using it, and its column or table stays with its
-data, for servers still running the old build. Dropping it for good is a
-later migration of its own, which `jadpo migrate new` writes only when
-you name what goes:
+Removing data takes two steps, and a person must accept it. When you
+take a field or an entity out of the source, it is retired: code stops using
+it, and its column or table stays with its data, for servers still running
+the old build. Dropping it for good is a later migration of its own, which
+`jadpo migrate new` writes only when you name what goes:
 
 ```jadpo check project=removing file=app.jadpo hidden
 application {}
@@ -4530,10 +4614,10 @@ column and its type.
 ## Computed backfills
 <!-- topic: computed-backfills -->
 
-A backfill can be an expression over each row's own stored fields, so a
-migration can reshape data rather than only fill it with one value. Here
-each todo's priority is worked out from its legacy flag, by a function in
-a library:
+A backfill gives a value to the rows already stored. It can work that value
+out from each row's own fields, rather than give every row the same one. Here
+each todo's priority comes from its legacy flag, through a function in a
+library:
 
 ```jadpo check project=computed-backfill file=app.jadpo hidden
 application {}
@@ -4596,8 +4680,9 @@ migration {
 
 ### What a backfill may read
 
-`Todo.legacy_flag` means each row's stored value, as on the right of an
-update's `set:` ([Reads and writes](06-reads-and-writes.md)). The
+`backfill: priorities.from_flag(LegacyFlag(Todo.legacy_flag))` calls the
+function for each row. `Todo.legacy_flag` means that row's stored value, as
+on the right of an update's `set:` ([Reads and writes](06-reads-and-writes.md)). The
 expression may use:
 
 - the entity's fields as they stand before this migration, including one
@@ -4861,10 +4946,10 @@ Jadpo" for one worked out in Jadpo.
 ## System tables
 <!-- topic: system-tables -->
 
-The runtime needs tables of its own, for example to hold events until
-they are delivered. Jadpo generates them, names them with the prefix
-`jadpo_`, and keeps them in the migration snapshots like any entity, so
-drift in them fails `jadpo check` too.
+Jadpo needs tables of its own in your database, for example to hold events
+until they are delivered. You don't write them. Their names start `jadpo_`,
+and they go in your migrations like any entity's, so `jadpo check` also fails
+when one is out of date.
 
 ### Tables in every store that holds an entity
 
@@ -5035,11 +5120,14 @@ seed {
 }
 ```
 
+Each line calls an action. The first makes a user and keeps it as `alice`,
+and the other two add todos for that user.
+
 A seed is named by its file: `seed { }` in `local_demo.jadpo` is
 `local_demo`. It is checked like a test, and its calls run as a test's do
-([Calls with no caller](13-testing.md#calls-with-no-caller)): one that
-passes a caller runs as them, under policy, and one that passes none runs
-without it, which is how a seed makes the first user who holds a role.
+([Calls with no caller](13-testing.md#calls-with-no-caller)). A call that
+passes a caller runs as them, under policy. One that passes none runs without
+policy, which is how a seed makes the first user who holds a role.
 
 `jadpo seed <name>` runs one
 ([`jadpo seed`](14-tooling.md#jadpo-seed)). It refuses a production
@@ -5050,9 +5138,7 @@ the ones [PostgreSQL over TLS](#postgresql-over-tls) also treats as this
 machine. Nothing is run against any store until every store passes
 (`seed.production_refused`).
 
-A seed runs as a request does, at one time read from the clock and with
-the machine's randomness, so each run makes new identities. Each action it
-calls commits on its own, so a seed that stops at a failure or a fault
+Each run makes new identities. Each action a seed calls commits on its own, so a seed that stops at a failure or a fault
 keeps what its earlier calls committed (`seed.failed`). Mail lands in the
 dev inbox and provider calls are faked, as under `jadpo dev`, and what its
 actions emit is delivered before the command ends.
@@ -5100,7 +5186,7 @@ Each feature not built yet is `toolchain.not_built_yet` where it is used.
 | Ids the client makes (`supplied: true`) | Built: a create's `id`, held to version 7 and to a day ahead of the clock, a taken one refused in any tenant, on PostgreSQL and D1 ([Ids the client makes](#ids-the-client-makes)). |
 | Migrations, computed backfills and the test database | Built. |
 | PostgreSQL over TLS and through Hyperdrive | Partly built: both connect. Not built yet: checking a Hyperdrive configuration's caching on a real deploy. |
-| D1, and actions on it as reads first and one checked batch of writes | Built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again, a backfill worked out in Jadpo, and a type that allows less or may no longer read every value stored, each value checked in Jadpo and those it refuses replaced ([Actions on D1](#actions-on-d1), "Its migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, several keyed in one action, a feature flag's change, AI budgets, passkeys, privacy requests, a deleted record's sign-in state, acting as an OAuth provider, and the operator's commands, on the local D1 or with `--remote` on Cloudflare ([Actions on D1](#actions-on-d1), "Events and schedules", "The rest of the runtime"). |
+| D1, and actions on it as reads first and one checked batch of writes | Built: a D1 store's actions as reads first and one checked batch of writes, on Cloudflare and on workerd's local D1, with `jadpo check` refusing what can't run that way, and its migrations in SQLite, applied on this machine or on Cloudflare, a table made again, a backfill worked out in Jadpo, and a type that allows less or may no longer read every value stored, each value checked in Jadpo and those it refuses replaced ([Actions on D1](#actions-on-d1), "D1's migrations"). Delivering events and running schedules on D1, the tick's sweep and a connection's circuit breaker among them, and the rest of the runtime: a batch's run, several keyed in one action, a feature flag's change, AI budgets, passkeys, privacy requests, a deleted record's sign-in state, acting as an OAuth provider, and the operator's commands, on the local D1 or with `--remote` on Cloudflare ([Actions on D1](#actions-on-d1), "Events, schedules and the rest of the runtime"). |
 | Lifecycles | Built. |
 | Structured values stored as JSON, and their migrations | Built: each is stored whole, read back, migrated, compared in a query, held by a unique rule or an index by its digest, and copied by an update by `id`. |
 | The check of every stored value on read | Built. |
