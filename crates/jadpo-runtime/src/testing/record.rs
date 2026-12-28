@@ -800,6 +800,20 @@ impl Transaction for RecordedTransaction {
         })
     }
 
+    fn query_each<'a>(
+        &'a mut self,
+        reads: &'a [crate::Reading<'a>],
+    ) -> LocalFuture<'a, crate::Readings> {
+        Box::pin(async move {
+            let rows = self.inner.query_each(reads).await;
+            for (reading, rows) in reads.iter().zip(&rows) {
+                self.record
+                    .statement(reading.sql, &reading.params, read(rows));
+            }
+            rows
+        })
+    }
+
     fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
         self.inner.version_read(table, id)
     }

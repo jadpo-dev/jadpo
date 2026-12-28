@@ -55,14 +55,18 @@ pub fn fabric(
 }
 
 /// A server without Matter is given no permission for a border router.
-pub fn keep_permissions() -> std::io::Result<()> {
-    Ok(())
+#[derive(Debug)]
+pub struct Permitted;
+
+pub fn keep_permissions() -> std::io::Result<Permitted> {
+    Ok(Permitted)
 }
 
 /// Never a border router, which only a Matter connection makes a server.
 pub fn border_router<'a>(
     _plan: &jadpo_std::RuntimePlan,
     _fabric: Option<&'a Arc<MatterFabric>>,
+    _permitted: Permitted,
 ) -> Result<Option<&'a str>, Vec<Value>> {
     Ok(None)
 }

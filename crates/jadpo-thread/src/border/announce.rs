@@ -19,12 +19,17 @@
 //!   this machine is one, it says nothing at all: hosts know a router by
 //!   its address, so they would take the last one's word for both.
 //!
+//! While another border router gives the Thread network its range, there is
+//! nothing to announce, and [`Announcer::leads_to`] says whether a router
+//! here leads to that range: the Thread network's word alone, which any of
+//! its devices can give, isn't enough to have hosts write there.
+//!
 //! All of it lasts [`LIFETIME`] and is said again in a tenth of that, so
 //! what a killed server leaves is gone in half an hour. What is heard is
 //! anyone's word: a bounded part is kept, and Jadpo speaks at most once in
 //! [`SPACING`] whatever is asked of it.
 
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest as _, Sha256};
@@ -39,7 +44,7 @@ pub const LIFETIME: u32 = 1800;
 pub const SPACING: Duration = Duration::from_secs(3);
 
 /// The most routers remembered: those with a range that works, or a way to
-/// the internet.
+/// somewhere else.
 pub const ROUTERS: usize = 16;
 
 /// How long after one advertisement the next is, at random between these.
@@ -140,6 +145,8 @@ pub struct Announcer {
     /// This machine's address on the link.
     own: Ipv6Addr,
     network: Option<Ranges>,
+    /// The Thread network's range, where another border router gives it.
+    other: Option<Prefix>,
     /// When a lost network is given up.
     lost: Option<Instant>,
     asking: Option<Asking>,
@@ -184,6 +191,40 @@ struct Router {
     other: bool,
     border_router: bool,
     ranges: Vec<Held>,
+    /// What is on the link by its word, and what it leads to, each until
+    /// when.
+    near: Vec<(Prefix, Instant)>,
+    routes: Vec<(Prefix, Instant)>,
+}
+
+impl Router {
+    fn leads_to(&self, range: Prefix) -> bool {
+        self.routes.iter().any(|(to, _)| *to == range)
+    }
+
+    /// Whether nothing it said lasts still.
+    fn is_over(&self) -> bool {
+        self.default_until.is_none()
+            && self.ranges.is_empty()
+            && self.near.is_empty()
+            && self.routes.is_empty()
+    }
+}
+
+/// Takes what a router says `now` of ranges into what it said before, no
+/// more than are kept of one message.
+fn noted(known: &mut Vec<(Prefix, Instant)>, said: &[(Prefix, u32)], now: Instant) {
+    for (range, seconds) in said {
+        known.retain(|(one, until)| one != range && *until > now);
+        if *seconds > 0 && known.len() < nd::RANGES {
+            known.push((*range, lasting(*seconds, now)));
+        }
+    }
+}
+
+/// Until when something heard `now` is believed.
+fn lasting(seconds: u32, now: Instant) -> Instant {
+    now + Duration::from_secs(u64::from(seconds.min(LONGEST)))
 }
 
 /// A range that works, until `until` unless it is said again.
@@ -201,6 +242,7 @@ impl Announcer {
         Announcer {
             own,
             network: None,
+            other: None,
             lost: None,
             asking: None,
             settled: false,
@@ -239,6 +281,36 @@ impl Announcer {
         }
     }
 
+    /// Another border router gives the Thread network the range `other`, or
+    /// none does: the routers here are asked which of them leads there.
+    pub fn anothers(&mut self, other: Option<Prefix>, now: Instant) {
+        if other == self.other {
+            return;
+        }
+        self.other = other;
+        let is_known = |to| self.routers.iter().any(|one| one.leads_to(to));
+        if self.asking.is_none() && other.is_some_and(|to| !is_known(to)) {
+            self.ask(now);
+        }
+    }
+
+    /// Whether hosts here reach devices in `range`, which another border
+    /// router gives the Thread network by the network's own word: a router
+    /// has said it leads there, and it is a site's own range, and no
+    /// router's nor any of this machine's `addresses` has it on the link.
+    /// Otherwise what a device says could have hosts write to an address of
+    /// the internet's, or of a neighbour's.
+    pub fn leads_to(&self, range: Prefix, addresses: &[(IpAddr, u8, bool)], now: Instant) -> bool {
+        let lasts = |all: &[(Prefix, Instant)]| {
+            all.iter().any(|(one, until)| *one == range && *until > now)
+        };
+        let is_near = |(address, ..): &(IpAddr, u8, bool)| matches!(address, IpAddr::V6(address) if Prefix::of(*address) == range);
+        range.is_a_sites()
+            && self.routers.iter().any(|one| lasts(&one.routes))
+            && !self.routers.iter().any(|one| lasts(&one.near))
+            && !addresses.iter().any(is_near)
+    }
+
     /// The radio is lost, and its network with it unless it is back soon.
     pub fn lost(&mut self, now: Instant) {
         if self.network.is_some() {
@@ -270,7 +342,7 @@ impl Announcer {
     }
 
     fn advertised(&mut self, from: Ipv6Addr, said: &Advertisement, now: Instant) {
-        let until = |seconds: u32| now + Duration::from_secs(u64::from(seconds.min(LONGEST)));
+        let until = |seconds: u32| lasting(seconds, now);
         let default_until = (said.default_for > 0).then(|| until(said.default_for.into()));
         if from == self.own {
             if self.elsewhere.is_some() && default_until.is_none() {
@@ -279,9 +351,12 @@ impl Announcer {
             self.elsewhere = default_until.map(|until| until.min(now + AGAIN));
         }
         let known = self.routers.iter().position(|one| one.address == from);
-        let mut ranges = known
-            .map(|at| self.routers.swap_remove(at).ranges)
+        let (mut ranges, mut near, mut routes) = known
+            .map(|at| self.routers.swap_remove(at))
+            .map(|one| (one.ranges, one.near, one.routes))
             .unwrap_or_default();
+        noted(&mut near, &said.near, now);
+        noted(&mut routes, &said.routes, now);
         for range in &said.ranges {
             let until = until(range.preferred);
             let room = ranges.len() < nd::RANGES;
@@ -302,10 +377,7 @@ impl Announcer {
         if said.ranges.iter().any(ended) {
             self.hurry(now);
         }
-        if ranges.is_empty() && default_until.is_none() {
-            return;
-        }
-        self.routers.push(Router {
+        let router = Router {
             address: from,
             heard: now,
             default_until,
@@ -313,7 +385,13 @@ impl Announcer {
             other: said.other,
             border_router: said.border_router,
             ranges,
-        });
+            near,
+            routes,
+        };
+        if router.is_over() {
+            return;
+        }
+        self.routers.push(router);
         if self.routers.len() > ROUTERS {
             // One with no range is worth least, then the longest silent.
             let worth = |one: &Router| (!one.ranges.is_empty(), one.heard);
@@ -376,7 +454,9 @@ impl Announcer {
             None => due,
         };
         let due = self.due.filter(|_| self.elsewhere.is_none()).map(spaced);
-        let asking = self.asking.as_ref().map(|asking| asking.next);
+        let asks = self.network.is_some() || self.other.is_some();
+        let asking = self.asking.as_ref().filter(|_| asks);
+        let asking = asking.map(|asking| asking.next);
         due.into_iter().chain(asking).min()
     }
 
@@ -422,10 +502,11 @@ impl Announcer {
         }
         for router in &mut self.routers {
             router.ranges.retain(|held| held.until > now);
+            router.near.retain(|(_, until)| *until > now);
+            router.routes.retain(|(_, until)| *until > now);
             router.default_until = router.default_until.filter(|until| *until > now);
         }
-        self.routers
-            .retain(|one| !one.ranges.is_empty() || one.default_until.is_some());
+        self.routers.retain(|one| !one.is_over());
         // Until the next one would find it gone.
         self.ending.retain(|(_, until)| *until > now + BETWEEN.1);
     }
@@ -440,10 +521,15 @@ impl Announcer {
     }
 
     /// Asks again if it is time to, and once all have had time to answer,
-    /// forgets each router with a range that didn't.
+    /// forgets each router that didn't, of those whose word is used.
     fn asks(&mut self, now: Instant) -> Option<Sending> {
-        self.network?;
-        let silent = |one: &Router| !one.ranges.is_empty() && now >= one.heard + SILENT;
+        if self.network.is_none() && self.other.is_none() {
+            return None;
+        }
+        let other = self.other;
+        let is_used =
+            |one: &Router| !one.ranges.is_empty() || other.is_some_and(|other| one.leads_to(other));
+        let silent = |one: &Router| is_used(one) && now >= one.heard + SILENT;
         if self.asking.is_none() && self.routers.iter().any(silent) {
             self.ask(now);
         }
@@ -465,8 +551,8 @@ impl Announcer {
         let since = asking.since;
         self.asking = None;
         self.routers
-            .retain(|one| one.heard >= since || one.ranges.is_empty());
-        if !self.settled {
+            .retain(|one| one.heard >= since || !is_used(one));
+        if self.network.is_some() && !self.settled {
             self.settled = true;
             self.hurry(now);
         }
@@ -962,6 +1048,67 @@ mod tests {
         }
         let home = link.on[0].routers.iter().find(|one| one.address == HOME);
         assert_eq!(home.unwrap().ranges.len(), nd::RANGES);
+    }
+
+    /// Whatever the Thread network says its range is, hosts are told of its
+    /// devices only where a router here leads there: never at an address of
+    /// the internet's, or on the home's own network.
+    #[test]
+    fn another_border_routers_range_is_one_a_router_here_leads_to() {
+        let theirs = Prefix::of("fd77::".parse().unwrap());
+        let mut link = Link::new(&[]);
+        link.on.push(Announcer::new(JADPO, 1));
+        link.on[0].anothers(Some(theirs), link.now);
+        let leads = |link: &Link, to: Prefix, machine: &[&str]| {
+            let machine = machine.iter();
+            let machine: Vec<_> = machine.map(|at| (at.parse().unwrap(), 64, true)).collect();
+            link.on[0].leads_to(to, &machine, link.now)
+        };
+        // The routers are asked, and until one leads there none does.
+        let asked = link.pass(seconds(20));
+        assert_eq!(asked.len(), usize::from(ASKS));
+        assert!(asked.iter().all(|(.., sending)| sending.to == nd::ROUTERS));
+        assert!(!leads(&link, theirs, &[]));
+        let to = |all: &[(&str, u32)]| -> Vec<(Prefix, u32)> {
+            let of = |(at, secs): &(&str, u32)| (Prefix::of(at.parse().unwrap()), *secs);
+            all.iter().map(of).collect()
+        };
+        let says = |ranges: &[Range], routes: &[(&str, u32)]| {
+            nd::advertisement(false, false, ranges, &to(routes))
+        };
+        link.say(
+            SECOND,
+            &says(&[], &[("fd77:0:0:1::", 1800), ("2001:db8::", 1800)]),
+        );
+        assert!(!leads(&link, theirs, &[]));
+        link.say(SECOND, &says(&[], &[("fd77::", 1800)]));
+        assert!(leads(&link, theirs, &["2001:db8::1", "fd22::1"]));
+        // One of the internet's could be anybody's.
+        let internet = Prefix::of("2001:db8::".parse().unwrap());
+        assert!(!leads(&link, internet, &[]));
+        // The machine is there, or another router has it on the link, if
+        // only for hosts it gives their addresses.
+        assert!(!leads(&link, theirs, &["fd77::5"]));
+        let mut near = says(&[range("fd77::", 0)], &[]);
+        near[19] = 0x80;
+        link.say(HOME, &near);
+        assert!(!leads(&link, theirs, &[]));
+        link.pass(seconds(1801));
+        assert!(!leads(&link, theirs, &[]), "it is over");
+        // It leads there again, and then stops saying so, or says it doesn't.
+        link.say(SECOND, &says(&[], &[("fd77::", 7200)]));
+        assert!(leads(&link, theirs, &[]));
+        link.pass(SILENT - seconds(1));
+        assert!(leads(&link, theirs, &[]));
+        assert_eq!(link.pass(seconds(20)).len(), usize::from(ASKS));
+        assert!(!leads(&link, theirs, &[]), "it is gone");
+        link.say(SECOND, &says(&[], &[("fd77::", 1800)]));
+        link.say(SECOND, &says(&[], &[("fd77::", 0)]));
+        assert!(!leads(&link, theirs, &[]), "it was taken back");
+        // Nothing is asked once no other gives one.
+        link.on[0].anothers(None, link.now);
+        assert_eq!(link.pass(seconds(3600)), []);
+        assert_eq!(link.on[0].next(), None);
     }
 
     /// Where this machine is the home's router, by another program, hosts

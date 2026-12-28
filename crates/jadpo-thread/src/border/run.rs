@@ -56,6 +56,10 @@ const PAUSE: Duration = Duration::from_millis(50);
 /// How long after mDNS's port couldn't be had it is asked for again.
 const ASKING: Duration = Duration::from_secs(10);
 
+/// How long another border router's range may go with no router said to lead
+/// there before that is said: they are asked meanwhile, three times.
+const UNROUTED: Duration = Duration::from_secs(30);
+
 /// The least time the thread rests, whatever is due.
 const RESTS: Duration = Duration::from_millis(1);
 
@@ -68,6 +72,8 @@ const BETWEEN_GOODBYES: Duration = Duration::from_millis(100);
 pub(super) struct Work {
     interface: Interface,
     netlink: OwnedFd,
+    /// Hears of each change of the machine's addresses.
+    watched: OwnedFd,
     links: Links,
     side: Side,
     now: Arc<Mutex<Now>>,
@@ -79,8 +85,11 @@ pub(super) struct Work {
     on: Option<On>,
     relay: Relay,
     /// The machine's addresses, each with its network's length and whether
-    /// it is on the network it announces on.
-    addresses: Vec<(IpAddr, u8, bool)>,
+    /// it is on the network it announces on, or why they can't be read:
+    /// then nothing passes, since any address may be one of them.
+    addresses: rustix::io::Result<Vec<(IpAddr, u8, bool)>>,
+    /// Whether they may have changed since.
+    moved: bool,
     /// Why nothing can be passed on.
     unpassed: Option<String>,
     /// Since when no host with IPv6 is reached, and why.
@@ -96,8 +105,13 @@ pub(super) struct Work {
     told: Option<(Instant, Doing)>,
     /// Since when mDNS's port can't be had, and why.
     refused: Option<(Instant, Unpublished)>,
+    /// Since when another border router's range has had no router here that
+    /// leads there.
+    unrouted: Option<Instant>,
     /// Why, as the log was last told.
     told_refused: Option<Unpublished>,
+    /// No devices, for those there are to be taken back.
+    nobody: Arc<Vec<Registered>>,
 }
 
 /// The network it announces on.
@@ -131,6 +145,7 @@ impl Work {
         Ok(Work {
             interface,
             netlink: netlink::socket()?,
+            watched: netlink::watch()?,
             links,
             side,
             now,
@@ -141,7 +156,8 @@ impl Work {
             unheld: None,
             on: None,
             relay: Relay::new(Mapped::of(random()?)),
-            addresses: Vec::new(),
+            addresses: Ok(Vec::new()),
+            moved: false,
             unpassed: None,
             unreached: None,
             told_unreached: None,
@@ -149,7 +165,9 @@ impl Work {
             nowhere: None,
             told: None,
             refused: None,
+            unrouted: None,
             told_refused: None,
+            nobody: Arc::default(),
         })
     }
 
@@ -167,6 +185,14 @@ impl Work {
             if on_a_network && self.looked.is_none_or(|looked| now >= looked + LOOKING) {
                 self.looked = Some(now);
                 self.look(now);
+            }
+            // Nothing passes between a change and this. On no network there
+            // is nothing to pass, and they are read as it finds one.
+            self.moved |= netlink::changed(&self.watched);
+            if std::mem::take(&mut self.moved)
+                && let Some(index) = self.on.as_ref().map(|on| on.link.index)
+            {
+                self.read(index);
             }
             let more = self.pass(known, &devices, now);
             self.announce(known, now);
@@ -268,12 +294,9 @@ impl Work {
             Ok(Err(Nowhere::Named(name))) => Waiting::Named(name),
             Ok(Err(Nowhere::Several(names))) => Waiting::Several(names),
             Ok(Ok(link)) => {
-                // What can't be read is as it was.
-                if let Ok(addresses) = port::addresses(link.index) {
-                    self.addresses = addresses;
-                }
                 let on = self.on.as_ref().map(|on| &on.link);
                 if on == Some(&link) {
+                    self.read(link.index);
                     self.found();
                     self.keep_port();
                     return;
@@ -288,6 +311,7 @@ impl Work {
                 }
                 match On::new(link) {
                     Ok(mut on) => {
+                        self.read(on.link.index);
                         // By another address, it is the same network.
                         on.port = self.on.as_mut().and_then(|last| {
                             last.port.take_if(|_| last.link.index == on.link.index)
@@ -307,6 +331,16 @@ impl Work {
         if now >= since + AWAY {
             self.close();
         }
+    }
+
+    /// Reads the machine's addresses, those on the interface `index` as the
+    /// home's. A change from here on has them read again. When they can't be
+    /// they are at the next look, and nothing passes until they are.
+    fn read(&mut self, index: u32) {
+        let _ = netlink::changed(&self.watched);
+        self.addresses = port::addresses(index);
+        self.moved = false;
+        self.relay.moved();
     }
 
     /// Asks for mDNS's port afresh where the machine has another version of
@@ -361,31 +395,45 @@ impl Work {
     /// its range by Jadpo and the home's is there, and nothing otherwise:
     /// whether there may be more.
     fn pass(&mut self, known: Known, devices: &Arc<Vec<Registered>>, now: Instant) -> bool {
-        let wanted = match (known, &self.on, self.held) {
-            (Known::Ours(network), Some(on), Some(held)) => {
-                let around = Around::of(network.route, held, &self.addresses);
-                Some((&on.link, around))
-            }
+        let there = match (known, &self.on, self.held) {
+            (Known::Ours(network), Some(on), Some(held)) => Some((network.route, on, held)),
             _ => None,
         };
-        let addressless = wanted.as_ref().filter(|(_, around)| around.v6.is_empty());
-        self.unreached = addressless.map(|(link, _)| {
-            let since = self.unreached.as_ref().map_or(now, |(since, _)| *since);
-            (since, Unreached::Addressless(link.name.clone()))
-        });
-        let mut beyond = Beyond::default();
-        if let Some((_, around)) = &wanted {
-            beyond.ranges.clone_from(&around.v6);
-            beyond.nat64 = (!around.v4.is_empty()).then(|| self.relay.mapped());
-        }
+        let unread = self.addresses.as_ref().err().filter(|_| there.is_some());
+        let unread = unread.map(|error| format!("its addresses couldn't be read ({error})"));
+        let wanted = there.zip(self.addresses.as_ref().ok());
+        let wanted =
+            wanted.map(|((range, on, held), all)| (&on.link, Around::of(range, held, all)));
+        let name = wanted.as_ref().map(|(link, _)| link.name.clone());
+        let has_v4 = wanted
+            .as_ref()
+            .is_some_and(|(_, around)| !around.v4.is_empty());
         let kept = self.relay.keep(wanted, now);
-        self.unpassed = kept.err().map(|error| error.to_string());
-        if !self.relay.is_passing() {
-            beyond = Beyond::default();
-        }
-        self.side.reaches(beyond);
+        self.unpassed = kept.err().map(|error| error.to_string()).or(unread);
+        let (ranges, is_crowded) = self.relay.ranges();
+        let why = match name {
+            Some(name) if ranges.is_empty() => Some(Unreached::Addressless(name)),
+            Some(name) if is_crowded => Some(Unreached::Crowded(name)),
+            _ => None,
+        };
+        let since = |why: &Unreached| {
+            let last = self.unreached.as_ref().filter(|(_, last)| last == why);
+            last.map_or(now, |(since, _)| *since)
+        };
+        self.unreached = why.map(|why| (since(&why), why));
+        self.side.reaches(match self.relay.is_passing() {
+            true => Beyond {
+                ranges: ranges.to_vec(),
+                nat64: has_v4.then(|| self.relay.mapped()),
+            },
+            false => Beyond::default(),
+        });
         self.relay.devices(devices);
-        self.relay.pass(&self.side, now)
+        let (watched, moved) = (&self.watched, &mut self.moved);
+        self.relay.pass(&self.side, now, || {
+            *moved |= netlink::changed(watched);
+            *moved
+        })
     }
 
     /// Tells the announcer of the Thread network, and sends what it says: no
@@ -400,6 +448,11 @@ impl Work {
             Known::Anothers(_) => on.announcer.network(None, now),
             Known::Lost => on.announcer.lost(now),
         }
+        match known {
+            Known::Ours(_) => on.announcer.anothers(None, now),
+            Known::Anothers(range) => on.announcer.anothers(Some(range), now),
+            Known::Lost => {}
+        }
         while let Some(sending) = on.announcer.poll(now) {
             if let Err(error) = on.send(&self.netlink, &sending) {
                 // The network it is on went, or is taken up afresh as it is
@@ -413,10 +466,28 @@ impl Work {
     }
 
     /// Has the network's `devices` found, and sends what that takes: mDNS's
-    /// port is Jadpo's too while there are any.
+    /// port is Jadpo's too while there are any. Those in another border
+    /// router's range are only where a router here leads there, since that
+    /// range is what any device of the Thread network's says it is.
     fn publish(&mut self, known: Known, devices: &Arc<Vec<Registered>>, now: Instant) {
         let Some(on) = &mut self.on else {
+            self.unrouted = None;
             return;
+        };
+        let leads = |range| {
+            let addresses = self.addresses.as_ref();
+            addresses.is_ok_and(|all| on.announcer.leads_to(range, all, now))
+        };
+        let devices = match known {
+            Known::Anothers(range) if !leads(range) => {
+                let since = self.unrouted.unwrap_or(now);
+                self.unrouted = (!devices.is_empty()).then_some(since);
+                &self.nobody
+            }
+            _ => {
+                self.unrouted = None;
+                devices
+            }
         };
         if on.port.is_none() {
             let waits = |(since, _): &(Instant, Unpublished)| now < *since + ASKING;
@@ -436,7 +507,7 @@ impl Work {
             }
         }
         if let Some(port) = &mut on.port {
-            port.tell(known, devices, now);
+            port.tell(known, self.held, devices, now);
             match port.send(now) {
                 Err(why) => {
                     on.port = None;
@@ -506,6 +577,8 @@ impl Work {
         };
         let port = self.on.as_ref().and_then(|on| on.port.as_ref());
         let refused = self.refused.as_ref().map(|(_, why)| why.clone());
+        let unrouted = self.unrouted.filter(|since| now >= *since + UNROUTED);
+        let refused = refused.or(unrouted.map(|_| Unpublished::Unrouted));
         // An address comes a moment after the range it is in.
         let unreached = self.unreached.as_ref();
         let unreached = unreached.filter(|(since, _)| now >= *since + AWAY);

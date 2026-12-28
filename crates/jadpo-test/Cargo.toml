@@ -36,6 +36,8 @@ jadpo-term.workspace = true
 # Compiled code's typed entries held to the codec walk (chunk 8.1p).
 jadpo-value.workspace = true
 serde_json.workspace = true
+# The streams of `wire`, a transport that notes what a store sends.
+tokio.workspace = true
 
 [dev-dependencies]
 # PostgreSQL over TLS against servers given a certificate the test makes

@@ -14,6 +14,7 @@
 //! What a radio nearby sends is a stranger's until the passcode has opened
 //! a session: one device is tried at a time, each scan, connection and
 //! message has a time limit and a size, and nothing it sends is shown.
+//! Trouble on its connection ends that connection alone ([`Radio`]).
 //! Matter's transport over Bluetooth, BTP, is rs-matter's ([`Btp`]).
 
 use std::cell::{Cell, RefCell};
@@ -130,11 +131,19 @@ fn looks(bluetooth: &Bluetooth, joins: bool) -> bool {
 
 /// The controller's end of Matter's transport over Bluetooth, which lives
 /// as long as it does: messages to and from the one device being paired.
+///
+/// It shares the way in with the network and the Thread radio, so trouble
+/// on a connection ends that connection alone, and the next begins afresh.
 pub(crate) struct Radio {
     bluetooth: Bluetooth,
     btp: Btp,
     /// The device a connection is open to.
     open: Cell<Option<BtAddr>>,
+    /// Told that the connection is in trouble, which ends it.
+    broken: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    /// The trouble a test gives the connection.
+    #[cfg(test)]
+    trouble: Cell<Option<ErrorCode>>,
 }
 
 impl Radio {
@@ -143,7 +152,42 @@ impl Radio {
             bluetooth,
             btp: Btp::new(),
             open: Cell::new(None),
+            broken: async_channel::bounded(1),
+            #[cfg(test)]
+            trouble: Cell::new(None),
         }
+    }
+
+    /// Begins a connection to `device`, which lasts until what this gives
+    /// is dropped, and leaves nothing to the next.
+    fn begin(&self, device: BtAddr) -> Conversation<'_> {
+        self.end();
+        while self.broken.1.try_recv().is_ok() {}
+        self.btp.set_initiator(true);
+        self.open.set(Some(device));
+        Conversation(self)
+    }
+
+    fn end(&self) {
+        self.open.set(None);
+        self.btp.reset();
+    }
+
+    async fn hear(&self, buffer: &mut [u8]) -> Result<(usize, BtAddr), Error> {
+        #[cfg(test)]
+        if let Some(trouble) = self.trouble.take() {
+            return Err(trouble.into());
+        }
+        self.btp.recv(buffer).await
+    }
+}
+
+/// A connection to a device, over once this is dropped.
+struct Conversation<'a>(&'a Radio);
+
+impl Drop for Conversation<'_> {
+    fn drop(&mut self) {
+        self.0.end();
     }
 }
 
@@ -170,8 +214,13 @@ impl NetworkReceive for &Radio {
     }
 
     async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
-        let (length, from) = self.btp.recv(buffer).await?;
-        Ok((length, Address::Btp(from)))
+        loop {
+            if let Ok((length, from)) = self.hear(buffer).await {
+                return Ok((length, Address::Btp(from)));
+            }
+            self.end();
+            let _ = self.broken.0.try_send(());
+        }
     }
 }
 
@@ -313,7 +362,6 @@ impl<'a> Nearby<'a> {
                 let mut changed = core::pin::pin!(self.changed.1.recv());
                 let _ = select(&mut work, &mut changed).await;
             }
-            self.radio.open.set(None);
             if let (Some(machine), true) = (&machine, doing != Doing::Resting) {
                 let talked = match doing {
                     Doing::Talking(device) => Some(device),
@@ -335,7 +383,6 @@ impl<'a> Nearby<'a> {
                     Some(machine) => self.talking(machine, device).await,
                     None => "Bluetooth stopped".to_string(),
                 };
-                self.radio.open.set(None);
                 self.trouble.replace(Some(ended));
                 let _ = self.lost.0.try_send(());
             }
@@ -376,12 +423,13 @@ impl<'a> Nearby<'a> {
 
     /// Carries `device`'s messages, and says why it ended.
     async fn talking(&self, machine: &Machine, device: BtAddr) -> String {
-        self.radio.btp.reset();
-        self.radio.btp.set_initiator(true);
-        self.radio.open.set(Some(device));
-        match machine.talk(device, &self.radio.btp).await {
-            Ok(()) => "the device stopped answering over Bluetooth".to_string(),
-            Err(why) => why,
+        let _conversation = self.radio.begin(device);
+        let mut broken = core::pin::pin!(self.radio.broken.1.recv());
+        let mut talk = core::pin::pin!(machine.talk(device, &self.radio.btp));
+        match select(&mut broken, &mut talk).await {
+            Either::First(_) => "the Bluetooth connection to the device failed".to_string(),
+            Either::Second(Ok(())) => "the device stopped answering over Bluetooth".to_string(),
+            Either::Second(Err(why)) => why,
         }
     }
 }
@@ -580,6 +628,7 @@ mod tests {
     use std::rc::Rc;
 
     use futures_lite::future::{block_on, or};
+    use rs_matter::transport::network::ChainedNetwork;
 
     use super::*;
 
@@ -738,6 +787,43 @@ mod tests {
             assert!(sent.is_err());
             assert!(began.elapsed() < Duration::from_secs(1));
         });
+    }
+
+    /// Trouble on one Bluetooth connection ends that connection, and what
+    /// comes another way is heard all the same.
+    #[test]
+    fn trouble_over_bluetooth_leaves_the_other_ways_be() {
+        /// A network with a message for the controller.
+        struct Other;
+
+        impl NetworkReceive for Other {
+            async fn wait_available(&mut self) -> Result<(), Error> {
+                Ok(())
+            }
+
+            async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
+                buffer[..5].copy_from_slice(b"hello");
+                Ok((5, Address::new()))
+            }
+        }
+
+        let radio = Radio::new(Bluetooth::default());
+        let conversation = radio.begin(DEVICE);
+        radio.trouble.set(Some(ErrorCode::StdIoError));
+        let mut ways = ChainedNetwork::new(Address::is_btp, &radio, Other);
+        let mut heard = [0u8; 8];
+        let (length, _) = block_on(ways.recv_from(&mut heard)).unwrap();
+        assert_eq!(&heard[..length], b"hello");
+        assert_eq!(radio.trouble.take(), None);
+        assert_eq!(radio.open.get(), None);
+        assert!(radio.broken.1.try_recv().is_ok());
+        drop(conversation);
+
+        let next = radio.begin(CONTROLLER);
+        assert_eq!(radio.open.get(), Some(CONTROLLER));
+        assert!(radio.broken.1.try_recv().is_err());
+        drop(next);
+        assert_eq!(radio.open.get(), None);
     }
 
     #[test]

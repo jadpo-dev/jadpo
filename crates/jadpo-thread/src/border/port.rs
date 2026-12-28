@@ -46,7 +46,7 @@ pub(super) struct Port {
     addresses: Vec<(IpAddr, u8, bool)>,
     publisher: Publisher,
     /// What the publisher was last told of.
-    told: Option<(Known, Arc<Vec<Registered>>)>,
+    told: Option<(Known, Option<Ipv6Addr>, Arc<Vec<Registered>>)>,
     room: Vec<u8>,
 }
 
@@ -84,8 +84,15 @@ impl Port {
         self.index == link.index && self.v4.is_some() == has_v4
     }
 
-    /// Tells the publisher what it is to say.
-    pub(super) fn tell(&mut self, known: Known, devices: &Arc<Vec<Registered>>, now: Instant) {
+    /// Tells the publisher what it is to say: the network's `devices`, but
+    /// at the address `own`, which is Jadpo's.
+    pub(super) fn tell(
+        &mut self,
+        known: Known,
+        own: Option<Ipv6Addr>,
+        devices: &Arc<Vec<Registered>>,
+        now: Instant,
+    ) {
         let range = match known {
             Known::Ours(network) => network.route,
             Known::Anothers(range) => range,
@@ -96,9 +103,11 @@ impl Port {
             }
         };
         let told = self.told.as_ref();
-        if told.is_none_or(|(on, had)| *on != known || !Arc::ptr_eq(had, devices)) {
-            self.publisher.devices(range, devices, now);
-            self.told = Some((known, Arc::clone(devices)));
+        let is_told = told
+            .is_some_and(|(on, at, had)| (*on, *at) == (known, own) && Arc::ptr_eq(had, devices));
+        if !is_told {
+            self.publisher.devices((range, own), devices, now);
+            self.told = Some((known, own, Arc::clone(devices)));
         }
     }
 

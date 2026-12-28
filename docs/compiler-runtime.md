@@ -2606,10 +2606,12 @@ thread), so one driver serves both targets. Its `postgres` feature gives
 `Postgres`, a `Database` over tokio-postgres: a few idle connections kept
 between transactions, each transaction at the isolation level it is
 asked for, set in the transaction's own `BEGIN` and never for the
-session, every statement
-unnamed (`query_typed`, each parameter's type taken from its value), and
-its own binary codecs for the runtime's types. One function classifies
-errors by SQLSTATE: unique, foreign-key and exclusion violations are a
+session, each parameter's type taken from its value, and
+its own binary codecs for the runtime's types. Reads that need nothing of
+each other go together (`Transaction::query_each`, which runs them one
+after another unless a store overrides it): one round trip on PostgreSQL,
+the first refused giving the reason, not the `25P02` of those after it.
+One function classifies errors by SQLSTATE: unique, foreign-key and exclusion violations are a
 conflict with the server's constraint name; serialisation failures and
 deadlocks a concurrent change; connection exceptions (class 08), shutdowns
 (57P01–57P03), too many connections, a closed connection and any I/O
@@ -2624,6 +2626,34 @@ Its connections use TLS as their connection says
 `jadpo-host-native` gives `Runtime` (one current-thread tokio runtime
 with a `LocalSet`), `NativeTransport` over tokio's TCP and Unix sockets,
 and `postgres(url)`.
+
+**Prepared statements.** A statement is unnamed (`query_typed`) until a
+connection, past its first transaction, uses it a second time; it is then prepared beside that use, in
+the same round trip, and named from the third (`postgres::statements`). A
+connection keeps the 64 it used last, closing on the server the one it
+used longest ago. A name needs a server session of the connection's own,
+which a pooler that lends sessions a transaction at a time doesn't give,
+and natively nobody tells the driver of one. So a new connection asks,
+beside its first statement, which process serves it (`pg_backend_pid`)
+and when that started, and names statements only when the process is the
+one its `BackendKeyData` gave and started no earlier than the connection.
+A pooler makes that key up, since the process behind it changes:
+PgBouncer's, PgCat's and Odyssey's are random, and Supavisor's counts up
+from 1, which could meet a real process's number but not its age as well.
+Hyperdrive is never asked. Nor are named: a statement with a parameter
+whose type only the database can number (`vector`, `geography`), which
+tokio-postgres would look up by name; anything in a transaction that ran a
+batch, as a migration does; and the batch. PostgreSQL may settle on one
+plan for every value of a named statement, which a `where_present:`
+condition or skewed data makes far worse than a plan for the values, so a
+proven connection sets `plan_cache_mode = force_custom_plan` for its
+session before it names anything. A prepared statement whose columns' types
+have changed is refused for as long as it is prepared (`0A000`): every
+connection of the pool forgets what it prepared, and the transaction
+begins again unnamed when that was its first statement, or is a concurrent
+change, which reruns the action. One that isn't there (`26000`) means the
+session wasn't the connection's after all: the pool names none again.
+Held by `crates/jadpo-test/tests/statements.rs`, which reads what is sent.
 
 **TLS through the transport.** A host secures a driver's
 connection and the driver keeps its protocol: `Transport::upgrade` turns
@@ -2724,7 +2754,9 @@ another authority and another name refused.
 
 **Reads.** The runtime runs a read plan (one statement,
 then one per include, each with the keys of the records it is included in
-as one array parameter, so never a statement per record), decodes each
+as one array parameter, so never a statement per record; the includes of
+one level together, then those of the next, and the records then made one
+include after another, each with all below it), decodes each
 column into a value and each row into a record, and for a page fetches one
 more row than its size and writes the next cursor: the query's tag and the
 last record's order values, as URL-safe base64, which a query refuses
@@ -6270,12 +6302,12 @@ naming the server and whom it was checked against (`failed_check`), as
 an upgrade refused natively is, never unavailable. Hyperdrive's caching
 must be off (`--caching-disabled`), since it doesn't invalidate reads on
 a write and Jadpo's reads are current; nothing a Worker sees tells it, so
-it is stated where the binding is written. The driver keeps no
-session state: statements unnamed (`query_typed`), each transaction's
-level in its own `BEGIN`, held by a live test that finds a reused
-connection at the server's level with no prepared statement after a
-repeatable read transaction. A column of an extension's type (pgvector's
-`vector`, PostGIS's `geography`) would make tokio-postgres describe the type
+it is stated where the binding is written. Through a pooler the driver
+keeps no session state: statements unnamed (`query_typed`), each
+transaction's level in its own `BEGIN`, held by live tests that find a
+reused connection at the server's level after a repeatable read
+transaction, and nothing named or set through a pooler. A column of an
+extension's type (pgvector's `vector`, PostGIS's `geography`) would make tokio-postgres describe the type
 through a named statement, a `Parse` and later a `Bind`, and it has no way to
 be told a type or to skip that; through Hyperdrive to Neon, `vector` answered
 `internal_fault` in 8 of 12 runs of 2026-11-04, and against a stand-in pooler
@@ -7538,7 +7570,9 @@ finds once each time it begins to wait.
 `openthread` crate's UDP socket: a device's DNS Update read with `domain`,
 its SIG(0) signature checked with `p256`, and what it said kept in a
 `Registry` until its lease ends, as strictly as OpenThread's own server
-reads one. That server isn't used: the crate has no safe calls for it, and
+reads one. An address it gives is left out while another key's lease holds
+it, once four other names have it, or where it is Jadpo's own; with none left
+the update is refused. That server isn't used: the crate has no safe calls for it, and
 it would check strangers' signatures with the Mbed TLS OpenThread carries.
 `advert` says in the network data that the server is here, unless another
 is there, and takes it back as the app stops. The crate has no call for that
@@ -7559,11 +7593,15 @@ up. `host-native`'s `matter::border_router` opens it as a deployable starts,
 after the fabric's settings are read, and the `MatterFabric` keeps it until
 the process ends; nothing makes it persist, so the kernel removes it as its
 descriptor closes, a killed process's too, and it is closed in the programs
-the server starts. Those programs don't get the server's permissions either:
-`border::keep_permissions` clears the ambient capabilities, which Linux keeps
-for each thread and hands to the threads it starts, so `deployable::start`
-calls it first, while the server has one thread. `jadpo dev` never opens an
-interface. Nothing reads or writes the descriptor: what
+the server starts. Linux keeps a process's capabilities for each thread, which
+hands its own to the threads and programs it starts. So `deployable::start`
+calls `border::keep_permissions` first, while the server has one thread. It
+starts one thread that keeps them (`border/permitted.rs`), then gives up
+`CAP_NET_ADMIN` and `CAP_NET_RAW` in the calling one, from every set and, with
+`CAP_SETPCAP`, the bounding one, and starts async-io's thread, which is the
+whole process's and would be the border router's otherwise. The interface and
+the border router's own thread are then started from the one that kept them,
+which ends. `jadpo dev` never opens an interface. Nothing reads or writes the descriptor: what
 passes doesn't go by it. `stack` leaves that
 interface's addresses out of the machine's own networks, by its number, or
 `Prefixes` would refuse the network's own prefix; and `jadpo-matter`'s mDNS
@@ -7581,7 +7619,7 @@ every two seconds looks at the machine's interfaces.
 - `nd` reads router solicitations and advertisements (RFC 4861) and writes
   Jadpo's, with RFC 4191's routes. `read` takes one only with a hop limit of
   255, from a link-local address, at most 2,048 bytes, and keeps eight
-  ranges of it. `advertisement` has no argument for a router lifetime, so
+  ranges of it, eight that are on the link and eight `/64`s it leads to. `advertisement` has no argument for a router lifetime, so
   Jadpo's is always 0.
 - `announce` decides: an `Announcer` is one link's, with no socket and no
   clock of its own, so its tests run hours in no time and the fuzz target
@@ -7590,7 +7628,9 @@ every two seconds looks at the machine's interfaces.
   when none it heard works; says what changed three times, 16 seconds
   apart, and all of it every 154 to 206 seconds; and speaks at most once in
   three seconds. It keeps 16 routers. `Ranges::of` derives both ranges from
-  the extended PAN ID.
+  the extended PAN ID. `leads_to` says whether a range another border router
+  gives the Thread network is one a router here leads to, without which `run`
+  gives `publish` no devices.
 - `links` chooses the interface, from `getifaddrs` and the kernel's lists of
   routes.
 - The socket is a raw ICMPv6 one, bound to the machine's link-local address
@@ -7602,7 +7642,12 @@ every two seconds looks at the machine's interfaces.
   the range Jadpo gives, with that range's own lifetimes: Linux doesn't
   hear its own advertisements, so without it the machine couldn't answer.
   The kernel answers neighbour discovery for both. A route to the Thread
-  range by Jadpo's own interface has the kernel drop what `relay` takes.
+  range by Jadpo's own interface has the kernel drop what `relay` takes. A
+  second socket hears of each address the machine gains or loses. `run` reads
+  them all again then, before `relay` takes another packet, and passes nothing
+  while they can't be read. `relay` also asks the kernel for its route to each
+  new host, 256 of them remembered until an address changes, and sends
+  nothing to one that is local.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms
@@ -7613,7 +7658,8 @@ every two seconds looks at the machine's interfaces.
   the machine alone goes to whatever else has the port.
 - `gate` decides what passes between the two networks: a `Gate` takes a
   packet of either side's and says what to send, with no socket and no
-  clock, which the fuzz target `forwarder` runs. `packet` reads and writes
+  clock, which the fuzz target `forwarder` runs. It keeps the home's ranges
+  it already passes between, three at most, as long as the machine has them. `packet` reads and writes
   IPv6, UDP and ICMPv6 whole and by their lengths, and refuses any other
   header; `nat64` keeps the sessions with hosts that have no IPv6. `relay`
   has the gate's sockets, open only while the Thread network has its range

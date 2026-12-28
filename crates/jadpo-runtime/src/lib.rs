@@ -227,8 +227,8 @@ pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, 
 pub use host::{
     Aside, Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
     PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT,
-    Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators, Transaction, boxed,
-    public_address,
+    Reading, Readings, Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators,
+    Transaction, boxed, public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

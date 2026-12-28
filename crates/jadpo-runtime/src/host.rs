@@ -87,8 +87,27 @@ pub const RELEASE_SAVEPOINT: &str = "RELEASE SAVEPOINT \"jadpo_call\"";
 pub const ROLLBACK_TO_SAVEPOINT: &str =
     "ROLLBACK TO SAVEPOINT \"jadpo_call\"; RELEASE SAVEPOINT \"jadpo_call\"";
 
-/// A store's open transaction. Statements are unnamed, so nothing outlives
-/// the transaction on the server (§2.6: Hyperdrive pools by transaction).
+/// One of several reads that need nothing of each other
+/// ([`Transaction::query_each`]).
+#[derive(Clone, Debug)]
+pub struct Reading<'a> {
+    pub sql: &'a str,
+    pub params: Vec<SqlValue>,
+    /// The table whose rows it loads and which of its columns, from 0, is
+    /// their `id`, for [`Transaction::query_loading`]; `None` for
+    /// [`Transaction::query`].
+    pub loads: Option<(&'a str, u32)>,
+    /// What [`Transaction::variants`] is told of it, on a watched store.
+    pub variants: Vec<u32>,
+}
+
+/// What [`Transaction::query_each`] gives: each read's rows in order, as
+/// far as the first one refused, whose error is the last.
+pub type Readings = Vec<Result<Vec<Row>, StoreError>>;
+
+/// A store's open transaction. Nothing a statement leaves on the server
+/// outlives it where a pooler lends connections by transaction, as
+/// Hyperdrive does (§2.6).
 pub trait Transaction {
     /// Runs one statement with `params` bound to `$1`, `$2`…, giving its
     /// rows.
@@ -137,6 +156,34 @@ pub trait Transaction {
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
         self.query(sql, params)
+    }
+
+    /// Runs reads that need nothing of each other, stopping at the first
+    /// one refused: an include's and its siblings'. A store that can sends
+    /// them in one round trip; this runs one after another, as any store
+    /// may. A wrapper that doesn't forward it loses only that.
+    fn query_each<'a>(&'a mut self, reads: &'a [Reading<'a>]) -> LocalFuture<'a, Readings> {
+        Box::pin(async move {
+            let mut read = Vec::with_capacity(reads.len());
+            for reading in reads {
+                if !reading.variants.is_empty() {
+                    self.variants(&reading.variants);
+                }
+                let rows = match reading.loads {
+                    Some((table, id)) => {
+                        self.query_loading(reading.sql, &reading.params, table, id)
+                            .await
+                    }
+                    None => self.query(reading.sql, &reading.params).await,
+                };
+                let refused = rows.is_err();
+                read.push(rows);
+                if refused {
+                    break;
+                }
+            }
+            read
+        })
     }
 
     /// The version the row of `table` whose `id` this is was first loaded

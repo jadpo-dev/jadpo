@@ -3,16 +3,19 @@
 //! 11, "Jadpo as a border router"): mDNS messages, over any stretch of time
 //! in which devices come, change and go, after which Jadpo has said nothing
 //! it may not, no more often than it may, and nothing of a device whose
-//! lease is over.
+//! lease is over. And what a device of the Thread network's may say its
+//! range is, another border router's, which it is only where a router on the
+//! home's network leads there.
 
 use std::collections::HashMap;
-use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::time::{Duration, Instant};
 
+use jadpo_thread::border::announce::Announcer;
 use jadpo_thread::border::mdns::{self, Heard, Key, MESSAGE_MAX, PORT, Said};
-use jadpo_thread::border::nd::Prefix;
+use jadpo_thread::border::nd::{self, Prefix};
 use jadpo_thread::border::publish::{
-    AT_ONCE, EVERY, LEGACY_TTL, Place, Publisher, REPLIES_AT_ONCE, TTL, To,
+    AT_ONCE, EVERY, LEGACY_TTL, Place, Publisher, REPLIES_AT_ONCE, SETTLING, TTL, To,
 };
 use jadpo_thread::srp::{Kind, Registered};
 
@@ -20,8 +23,38 @@ const MACHINE: &str = "0011223344556677";
 
 /// The Thread network's own.
 fn range() -> Prefix {
-    Prefix::new([0xFD, 0, 0, 0, 0, 0, 0, 1])
+    RANGES[0]
 }
+
+/// What its range may be said to be: Jadpo's, two that another border router
+/// may have, the home's own, one of a network the machine is on besides, and
+/// one of the internet's. A device registers an address in each.
+const RANGES: [Prefix; 6] = [
+    Prefix::new([0xFD, 0, 0, 0, 0, 0, 0, 1]),
+    Prefix::new([0xFD, 0x44, 0, 0, 0, 0, 0, 4]),
+    Prefix::new([0xFC, 0x55, 0, 0, 0, 0, 0, 5]),
+    Prefix::new([0xFD, 0x22, 0, 0, 0, 0, 0, 2]),
+    Prefix::new([0xFD, 0x33, 0, 0, 0, 0, 0, 3]),
+    Prefix::new([0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 6]),
+];
+
+/// Jadpo's own on the Thread network, which a device may say is its.
+fn own() -> Ipv6Addr {
+    range().address(0xAA)
+}
+
+/// The machine's addresses, one of them on the home's network.
+fn addresses() -> [(IpAddr, u8, bool); 3] {
+    let at = |range: usize| RANGES[range].address(0x99).into();
+    [
+        (at(3), 64, true),
+        (at(4), 64, false),
+        (own().into(), 128, false),
+    ]
+}
+
+/// The routers there are to say where they lead.
+const ROUTERS: u8 = 3;
 
 /// The most steps one input is read as.
 const STEPS: usize = 128;
@@ -47,7 +80,13 @@ pub fn run(data: &[u8]) {
         start,
         now: start,
         publisher: Publisher::new(MACHINE, 1, start),
+        announcer: Announcer::new(Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1), 1),
+        range: range(),
+        leads: HashMap::new(),
         registered: Vec::new(),
+        told: None,
+        may: None,
+        might: None,
         last: Vec::new(),
         said: HashMap::new(),
         sent: 0,
@@ -100,7 +139,19 @@ struct Link {
     start: Instant,
     now: Instant,
     publisher: Publisher,
+    /// What hears the routers.
+    announcer: Announcer,
+    /// The Thread network's, as it is said to be.
+    range: Prefix,
+    /// Until when each router leads to each range, or has it on the link.
+    leads: HashMap<(u8, Prefix, Leads), Instant>,
     registered: Vec<Registered>,
+    /// What the publisher was last told: the range, and whether of any.
+    told: Option<(Prefix, bool)>,
+    /// The range devices may be said to be in, and the one they might until
+    /// a moment ago, since what changes is taken together.
+    may: Option<Prefix>,
+    might: Option<(Prefix, Instant)>,
     /// The last message Jadpo sent.
     last: Vec<u8>,
     /// When each record was last said to everyone, and to last.
@@ -111,13 +162,113 @@ struct Link {
     asked: u32,
 }
 
+/// What a router says of a range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Leads {
+    There,
+    OnLink,
+}
+
 impl Link {
+    /// Whether the devices may be found now, going by what was said and not
+    /// by what Jadpo makes of it.
+    fn may(&self, range: Prefix) -> bool {
+        let says = |what: Leads| {
+            let mut all = self.leads.iter();
+            all.any(|((_, to, how), until)| (*to, *how) == (range, what) && *until > self.now)
+        };
+        let is_private = range.address(0).octets()[0] & 0xFE == 0xFC;
+        let is_machines = [RANGES[3], RANGES[4]].contains(&range);
+        let is_led_to = is_private && !is_machines && says(Leads::There) && !says(Leads::OnLink);
+        range == RANGES[0] || is_led_to
+    }
+
+    /// Tells the publisher of the devices, as the border router does: of
+    /// none, where no router leads to the range they are in.
+    fn tells(&mut self, is_changed: bool) {
+        let may = Some(self.range).filter(|range| self.may(*range));
+        if may != self.may {
+            if let Some(before) = std::mem::replace(&mut self.may, may) {
+                self.might = Some((before, self.now + SETTLING));
+            }
+        }
+        let is_ours = self.range == RANGES[0];
+        let other = Some(self.range).filter(|_| !is_ours);
+        self.announcer.anothers(other, self.now);
+        while self.announcer.poll(self.now).is_some() {
+            self.answers();
+        }
+        let leads = |range| self.announcer.leads_to(range, &addresses(), self.now);
+        let is_there = is_ours || leads(self.range);
+        if is_changed || self.told != Some((self.range, is_there)) {
+            self.told = Some((self.range, is_there));
+            let all: &[Registered] = if is_there { &self.registered } else { &[] };
+            let own = is_ours.then(own);
+            self.publisher.devices((self.range, own), all, self.now);
+        }
+    }
+
+    /// A router says what it leads to and what is on the link: a range, how,
+    /// and for how many seconds, by number, in threes.
+    fn router(&mut self, held: &[u8]) {
+        let Some((&number, says)) = held.split_first() else {
+            return;
+        };
+        let mut said: Vec<(Prefix, Leads, u32)> = Vec::new();
+        for &[to, how, lasts] in says.as_chunks::<3>().0 {
+            let to = RANGES[usize::from(to) % RANGES.len()];
+            let what = [Leads::There, Leads::OnLink][usize::from(how) % 2];
+            // It says each once.
+            if said.iter().all(|(one, how, _)| (*one, *how) != (to, what)) {
+                said.push((to, what, u32::from(lasts) * 8));
+            }
+        }
+        self.says(number % ROUTERS, &said);
+    }
+
+    fn says(&mut self, number: u8, said: &[(Prefix, Leads, u32)]) {
+        let (mut near, mut routes) = (Vec::new(), Vec::new());
+        for &(prefix, what, valid) in said {
+            match what {
+                Leads::There => routes.push((prefix, valid)),
+                Leads::OnLink => near.push(nd::Range {
+                    prefix,
+                    preferred: valid,
+                    valid,
+                }),
+            }
+            let until = self.now + Duration::from_secs(valid.into());
+            self.leads.insert((number, prefix, what), until);
+        }
+        let from = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 0x100 + u16::from(number));
+        let message = nd::advertisement(false, false, &near, &routes);
+        self.announcer.heard(from, 255, &message, self.now);
+    }
+
+    /// Asked, each router says what it still has to say: one that doesn't
+    /// is forgotten.
+    fn answers(&mut self) {
+        for number in 0..ROUTERS {
+            let its = self.leads.iter().filter(|((by, ..), _)| *by == number);
+            let its = its.filter(|(_, until)| **until > self.now);
+            let its: Vec<_> = its
+                .map(|((_, to, what), until)| {
+                    let left = (*until - self.now).as_secs() + 1;
+                    (*to, *what, u32::try_from(left).expect("an hour at most"))
+                })
+                .collect();
+            if !its.is_empty() {
+                self.says(number, &its);
+            }
+        }
+    }
+
     fn takes(&mut self, step: u8, held: &[u8]) {
         let from = |port: u16| -> SocketAddr {
             let own = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 9);
             SocketAddrV6::new(own, port, 0, 2).into()
         };
-        let (from, place) = match step % 8 {
+        let (from, place) = match step % 10 {
             0 | 1 => (from(PORT), Place::Link),
             2 => (from(PORT), Place::Here),
             3 => (from(40_000), Place::Link),
@@ -142,10 +293,19 @@ impl Link {
                     let until = self.now + Duration::from_secs(secs.into());
                     self.registered.push(device(number, how, until));
                 }
-                self.publisher.devices(range(), &self.registered, self.now);
+                self.tells(true);
                 return;
             }
-            _ => return self.publisher.lost(self.now),
+            7 => return self.publisher.lost(self.now),
+            8 => {
+                self.router(held);
+                return self.tells(false);
+            }
+            _ => {
+                let number = usize::from(held.first().copied().unwrap_or_default());
+                self.range = RANGES[number % RANGES.len()];
+                return self.tells(false);
+            }
         };
         self.asked += u32::from(place == Place::Link && from.port() != PORT);
         self.publisher.heard(from, place, held, self.now);
@@ -155,11 +315,13 @@ impl Link {
     fn passes(&mut self, time: Duration) {
         let end = self.now + time;
         loop {
+            self.tells(false);
             while let Some(sending) = self.publisher.poll(self.now) {
                 self.checked(sending.to, &sending.message);
                 self.last = sending.message;
             }
-            match self.publisher.next() {
+            let next = [self.publisher.next(), self.announcer.next()];
+            match next.into_iter().flatten().min() {
                 Some(next) if next < end => {
                     assert!(next > self.now, "it never gets on");
                     self.now = next;
@@ -209,6 +371,16 @@ impl Link {
         for record in &records {
             assert!(is_known(record), "{record:?}");
             assert!(record.ttl <= most);
+            if record.kind.to_int() == AAAA && record.ttl > 0 {
+                let at = Prefix::of(address(record).expect("an address"));
+                let might = self
+                    .might
+                    .is_some_and(|(one, until)| one == at && self.now <= until);
+                assert!(
+                    self.may == Some(at) || might,
+                    "one in {at} is said to be there"
+                );
+            }
             if to == To::Everyone && answer && record.kind.to_int() != NSEC {
                 let last = match record.ttl {
                     0 => self.said.remove(&record.key()),
@@ -243,14 +415,18 @@ fn is_name(name: &str) -> bool {
         || (0..DEVICES - 1).any(of)
 }
 
-/// Whether a record is one Jadpo may say: of one of those names, and an
-/// address on the Thread network's own range.
+fn address(record: &Heard) -> Option<Ipv6Addr> {
+    let octets: [u8; 16] = record.data.as_slice().try_into().ok()?;
+    Some(octets.into())
+}
+
+/// Whether a record is one Jadpo may ever say: of one of those names, and an
+/// address of a device's in a range that may be the Thread network's.
 fn is_known(record: &Heard) -> bool {
     let of = match record.kind.to_int() {
         PTR | TXT | SRV | NSEC => true,
         AAAA => {
-            let octets: Option<[u8; 16]> = record.data.as_slice().try_into().ok();
-            octets.is_some_and(|octets| Prefix::of(octets.into()) == range())
+            address(record).is_some_and(|at| RANGES[..3].contains(&Prefix::of(at)) && at != own())
         }
         _ => false,
     };
@@ -277,7 +453,12 @@ fn device(number: u8, how: u8, until: Instant) -> Registered {
     };
     let mut addresses = vec![Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, number.into())];
     for one in 0..how % 3 {
-        addresses.push(range().address(u64::from(number) << 8 | u64::from(one)));
+        let at = u64::from(number) << 8 | u64::from(one);
+        addresses.extend(RANGES.map(|range| range.address(at)));
+    }
+    // It says that it is where Jadpo is.
+    if how % 7 == 6 {
+        addresses.push(own());
     }
     Registered {
         instance,
@@ -406,7 +587,35 @@ pub fn seeds() -> Vec<Vec<u8>> {
         ],
         // The radio is lost for a while, or for good.
         vec![comes.clone(), step(160, 7, &[]), comes.clone()],
-        vec![comes, step(160, 7, &[]), step(200, 2, &says)],
+        vec![comes.clone(), step(160, 7, &[]), step(200, 2, &says)],
+        // One says it is where Jadpo is.
+        vec![step(0, 6, &[0, 6, 200, 3, 20, 200]), step(160, 0, &asks)],
+        // The range is another border router's: none that a router here leads
+        // to, one, one no longer, and one that is on the link besides.
+        vec![
+            comes.clone(),
+            step(160, 9, &[1]),
+            step(160, 8, &[0, 1, 0, 200]),
+            step(160, 0, &asks),
+            step(120, 8, &[0, 1, 0, 0]),
+            step(120, 8, &[1, 1, 0, 2, 2, 0, 200]),
+            step(200, 9, &[2]),
+            step(160, 8, &[2, 2, 1, 200]),
+            step(160, 9, &[0]),
+        ],
+        // Whatever it is said to be, routers lead there.
+        vec![
+            comes,
+            step(
+                0,
+                8,
+                &[0, 1, 0, 255, 2, 0, 255, 3, 0, 255, 4, 0, 255, 5, 0, 255],
+            ),
+            step(160, 9, &[3]),
+            step(160, 9, &[4]),
+            step(160, 9, &[5]),
+            step(160, 9, &[2]),
+        ],
     ];
     let mut out: Vec<Vec<u8>> = seeds.iter().map(|steps| steps.concat()).collect();
     // Whether a run ends with a stop or with the leases is in its length.

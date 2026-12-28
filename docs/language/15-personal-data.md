@@ -8,26 +8,19 @@ checked-with: this checkout's jadpo on every gate run
 # Personal data
 <!-- topic: personal-data -->
 
-Your app says which data is about a person, and Jadpo does the rest: it
-exports that data when the person asks for a copy, erases it when they ask
-to be forgotten, deletes it when its time is up, and reports where it
-lives. The aim is that requests under GDPR, UK GDPR and CCPA/CPRA work out
-of the box. Built so far: `person: true`, the check that erasure can find
-every field marked `personal:`, and [retention](#retention), which deletes
-data when its time is up. [Erasure](#erasure) reaches a person's records
-in every store, the bytes of their files included and their own record
-kept field by field where it must be, and asks each provider that can
-erase to erase them too; a log keeps them erased after a restore.
-[Export](#export) gives everything held about a person, their files as
-signed links, and [data requests](#data-requests) let a person ask for
-either. `personal:` is also read for
-[the AI page's](21-ai.md#personal-data-sent-to-a-model) check of what
-reaches a model, and [the report](#the-personal-data-report) lists what each
-person entity holds, who may read it, how long it is kept, what erasure does
-to it and where it goes. A
-retention, an erasure or an export this compiler can't carry out in full
-is `toolchain.not_built_yet` where you write it, so none can be mistaken
-for working ([What is built](#what-is-built)).
+Your app says which data is about a person, and Jadpo does the rest. The aim is
+that requests under GDPR, UK GDPR and CCPA/CPRA work out of the box:
+
+- [Export](#export) gives a person a copy of everything held about them.
+- [Erasure](#erasure) deletes it when they ask to be forgotten.
+- [Retention](#retention) deletes it when its time is up.
+- [Data requests](#data-requests) let a person ask for a copy or an erasure
+  themselves.
+- [The report](#the-personal-data-report) lists what you hold, who may read it,
+  how long it is kept and where it goes.
+
+A retention, an erasure or an export that Jadpo can't carry out in full is
+`toolchain.not_built_yet` where you write it ([What is built](#what-is-built)).
 
 The law asks a few things of an app:
 
@@ -40,13 +33,12 @@ The law asks a few things of an app:
 - Build this in from the start (Article 25), keep a record of what you
   hold and why (Article 30), and protect it (Article 32).
 
-CCPA/CPRA gives Californians the same rights to know and to delete. Each of
-these needs the app to know which data is personal and whose it is. That
-is the one fact Jadpo asks you to write down.
+CCPA/CPRA gives Californians the same rights to know and to delete. For all of
+these, Jadpo needs you to write down which data is personal and whose it is:
 
 | Capability | What you write | What the compiler does | Built yet |
 |---|---|---|---|
-| Marking | `personal:` on a field; nothing on an `Email`, a `PhoneNumber`, a name or a `PostalAddress`, which are personal data already | Hashes it in logs, lists it in the report | Yes: read for the AI check and the report's connections, checked that erasure can find it, and hashed in logs and histories ([Marked fields in logs](#marked-fields-in-logs)) |
+| Marking | `personal:` on a field; nothing on an `Email`, a `PhoneNumber`, a name or a `PostalAddress`, which are personal data already | Hashes it in logs, lists it in the report | Yes, for [what reaches an AI model](21-ai.md#personal-data-sent-to-a-model) too, and hashed in logs and histories ([Marked fields in logs](#marked-fields-in-logs)) |
 | The person | `person: true` on an entity | Finds every record that belongs to them | Yes |
 | Erasure | `erase:` on references it can't work out, and where its log is kept | Generates `User.erase(id)` across every store and cache | Partly: in every store and cache and at each provider, with `PersonErased` and the erasure log |
 | Export | nothing | Generates `User.export(id)` | Yes, with the routes under [Data requests](#data-requests) that send one |
@@ -56,11 +48,8 @@ is the one fact Jadpo asks you to write down.
 ## Marking personal fields
 <!-- topic: marking-personal-fields -->
 
-A field that identifies or describes a person says so in its block, with
-`personal:` and one category from a fixed list. The category decides how
-carefully the compiler treats the value. Here a user's display name
-identifies them, and their email address is contact data without saying so
-([Contact details and names need no mark](#contact-details-and-names-need-no-mark)).
+Mark a field that identifies or describes a person with `personal:` and a
+category:
 
 `domains/accounts/entities/user.jadpo`:
 
@@ -87,16 +76,15 @@ entity User {
 }
 ```
 
-The `decline` line stands in for the code that reads the name: this example
-shows the entity alone, and a marked field nothing reads is an error
-([What the compiler checks](#what-the-compiler-checks)).
+| Line | What it does |
+|---|---|
+| `email: Email {` | Needs no mark. An `Email` is always personal data ([Contact details and names need no mark](#contact-details-and-names-need-no-mark)). |
+| `decline data.personal_unread: "Read by the profile screen, which this example leaves out"` | Stands in for the code that reads the name, which isn't shown here. A marked field that nothing reads is an error ([What the compiler checks](#what-the-compiler-checks)). |
+| `personal: PersonalData.identifying` | Says the display name identifies a person. |
+| `person: true` | Says each `User` record is a person, so erasure can find the marked field ([The person](#the-person)). |
 
-`Email` and `PersonalData` are built in. `DisplayName` and `User` are defined
-here. `person: true` says each `User` record is a person, so erasure can find
-the marked field ([The person](#the-person)).
-
-Every marked field needs a category: there is no bare `personal: true`, and
-you can't add categories of your own. These are the fourteen:
+Every marked field needs a category. These are the fourteen, and you can't add
+your own:
 
 | `PersonalData.` | For | Sensitive |
 |---|---|---|
@@ -118,13 +106,13 @@ you can't add categories of your own. These are the fourteen:
 "Sensitive" covers GDPR's special categories (Articles 9 and 10) and the
 extra ones CCPA/CPRA lists: government IDs and precise location.
 
-`personal:` goes on a field of an entity, an event or an email, or of an
-object, input or output a package declares, wherever Jadpo keeps or sends the
-value. A provider package marks
-what its API takes and gives, so an app sees what it is sending and
-receiving without reading the provider's documentation. Here the package
-says a customer's phone number is contact data, whatever the app fills it
-with:
+Put `personal:` on a field of an entity, an event or an email. Your app's own
+objects, inputs and outputs take no mark (`type.unknown_setting`), since Jadpo
+follows a value back to the field it came from.
+
+A package marks its own objects, inputs and outputs, so an app sees what it is
+sending and receiving. Here a package says a customer's phone number is contact
+data, whatever the app fills it with:
 
 ```jadpo fragment
 // packages/stripe/v2024_06_20/types/customer_request.jadpo
@@ -136,10 +124,7 @@ public type CustomerRequest = Input {
 }
 ```
 
-The category is checked the same way everywhere (`type.setting_value`). An
-app's own object, input or output carries no mark
-(`type.unknown_setting`): it holds what a marked field gave it, and
-Jadpo follows the value back to that field.
+Anything but one of the categories is `type.setting_value`.
 
 ### Contact details and names need no mark
 
@@ -169,7 +154,8 @@ type or of one built on it, and so is a value of one wherever it goes:
 - [The first record](18-records-and-manifest.md#what-a-first-record-holds) that
   lets anyone read one, with no sign-in, says so to a person.
 
-Here an order is kept when its buyer is erased, and what it was sent to goes:
+Here an order is kept when its buyer is erased, but the name, address and phone
+number it was sent to are cleared:
 
 ```jadpo check project=contact-details-cleared
 entity User {
@@ -230,37 +216,35 @@ The other standard types that are personal data, such as a `PostalCode` or a
 `Username`, are hashed, listed and checked the same way, and erasure clears
 them only when marked.
 
-A business's own address, phone number or manager's name is one of these too,
-and there is no mark that says one isn't personal data. Nothing here stops one
-being kept: an entity erasing a person never reaches may hold it, as a shop may
-hold its own phone number
-([What the compiler checks](#what-the-compiler-checks)). It is listed as any
-other is, a person reads the notice and goes on, and a connection it reaches
-takes a one-line acceptance. On a record erasure keeps it is cleared like a
-person's, so a shop's number belongs on the shop, not copied onto each order. A
-category written on one, `personal: PersonalData.contact` or any other, is read
-as on any field.
+A business's own address, phone number or manager's name counts as personal data
+too, and no mark says otherwise. You can still keep one, on an entity that erasing
+a person never reaches, such as a shop
+([What the compiler checks](#what-the-compiler-checks)). It is listed in the
+report, and a connection it reaches takes a one-line acceptance. Keep a shop's
+number on the shop, and don't copy it onto each order. On a record erasure keeps,
+it would be cleared like a person's.
+
+You may also write a category on a field of one of these types, and it is read as
+on any field.
 
 ### Marked fields in logs
 
-A marked field is written to logs as a keyed hash, whatever its type, and so
-is an `Email` or another standard type that is personal data with no mark. So a
-marked `date_of_birth: CalendarDate` is hashed, though
-[logs](04-failures.md#logging) otherwise show dates and numbers as
-values, and so is a marked field in a failure's context. The marking, not
-the type, decides.
+Logs never show a marked field's value. They show a keyed hash of it, whatever its
+type, and the same goes for a standard type that is personal data with no mark. So
+a marked `date_of_birth: CalendarDate` is hashed, though
+[logs](04-failures.md#logging) otherwise show dates and numbers as values. A
+marked field in a failure's context is hashed too.
 
 The hash covers the UTF-8 bytes of the value's canonical text, as
 `text.from` gives it: `2026-10-25` for a date, `GBP 10.50` for an amount.
 A type with no single text form, such as a `PostalAddress`, is hashed from
-its JSON as `json.write` writes it. So one value hashes the same in every
-log and on both executors, because every boundary goes through
-[the standard types' contract](19-standard-library.md#what-every-standard-type-can-do).
+its JSON as `json.write` writes it. So one value hashes the same in every log
+([What every standard type can do](19-standard-library.md#what-every-standard-type-can-do)).
 
-The key is the deployment's `JADPO_LOG_HASH_KEY`. With it unset, a process
-makes a key of its own: nothing is lost but matching a hash across
-processes, or a Worker's across isolates, and `runtime.started` says so with
-`log_hash_key: "per_process"`. `jadpo test` keys it itself.
+Set the key as `JADPO_LOG_HASH_KEY`. Without it, each process makes its own, so
+you can't match a hash across processes, or across a Worker's isolates.
+`runtime.started` then says `log_hash_key: "per_process"`. `jadpo test` makes its
+own key.
 
 A hash reads `hmac-sha256:` and sixty-four hex digits. A failure's log
 event gives a field of no single text form from its plain JSON, field by
@@ -268,12 +252,10 @@ field. A `Password`, a key or a secret goes in no log, hashed or not, even
 if a failure's field holds one.
 
 A recording of a failing request, which a deployment can log for `jadpo
-replay`, keeps personal data the same way: each marked field, each field
-of a standard type that is personal data and each placeholder of such a
-type, wherever the request's input, records and provider answers hold it,
-as its keyed hash, and a secret as its type alone. The replay gives each
-hash a generated value of its type, the same one wherever the hash
-recurs
+replay`, holds personal data as keyed hashes too, wherever the request's input,
+records and provider answers hold it. It holds a secret as its type alone. The
+replay gives each hash a generated value of its type, the same one wherever the
+hash recurs
 ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
 
 ### Sensitive fields
@@ -293,10 +275,10 @@ only the fields whose value points at, or describes, a person.
 
 ### What a package sends
 
-A provider package says, for every field it sends to its provider, whether
-the field can hold personal data, so an app sees where its people's data
-goes before it calls the package. Each field of a type an operation sends,
-however deep, carries one of three labels:
+If you write a provider package, say for every field it sends whether the field
+can hold personal data. Then an app sees where its people's data goes before it
+calls the package. Each field of a type an operation sends, however deep, has one
+of three labels:
 
 - **A category**, `personal: PersonalData.contact`: the field holds
   personal data, or may, as free text such as a message's body holds
@@ -357,10 +339,9 @@ public type ChargeRequest = Input {
 ## The person
 <!-- topic: person-entities (was the-person) -->
 
-An entity that represents a person says `person: true`. The law calls this
-person the *data subject*: the one the data is about. Most apps have one
-such entity, `User`. You can have several, so a clinic might also have
-`Patient`, and a shop a guest `Customer`.
+Mark the entity that represents a person with `person: true`. The law calls this
+person the *data subject*. Most apps have one such entity, `User`, but you can have
+several. A clinic might also have `Patient`, and a shop a guest `Customer`.
 
 ```jadpo fragment
 entity User {
@@ -370,20 +351,19 @@ entity User {
 ```
 
 You don't list which records belong to the person. A record **belongs
-to** a person when it refers to them directly: a todo through its
-`owner_id`. The compiler reads every reference to find them, and the
+to** a person when it refers to them directly, as a todo does through its
+`owner_id`. The compiler finds them all, and the
 [report](#the-personal-data-report) shows them for you to review.
 
-A record that refers to two people, such as a message from one user to
-another, belongs to both. A record that refers only to another record
-belongs to no one: a reply someone writes on another user's todo refers
-to its author and to the todo, not to the todo's owner, so it belongs to
-its author alone.
+- A record that refers to two people, such as a message from one user to another,
+  belongs to both.
+- A record that refers only to another record belongs to no one.
+- A reply on another user's todo refers to its author and to the todo. So it
+  belongs to its author alone, not to the todo's owner.
 
-Erasure still reaches further than a person's own records, through what
-it deletes ([Erasure](#erasure)). Here a user is a person, a todo belongs
-to its owner, and an attachment goes with its todo. The attachment's
-caption is personal data, and erasing the user deletes it:
+Erasure also reaches the records that refer to what it deletes
+([Erasure](#erasure)). Here a todo belongs to its owner, and an attachment goes
+with its todo. So erasing the user deletes the attachment, and its caption:
 
 ```jadpo check project=person-records
 type Caption = Text {
@@ -427,12 +407,11 @@ line out. A field may still be called `person`.
 ## Looking up one person by email
 <!-- topic: looking-up-one-person-by-email -->
 
-People find each other by email: a workspace's owner adds a colleague
-by the address of their account. A person's address is theirs, and a
-query may filter on a field only when everyone who may run it may read
-the field ([What else shows a field](09-policy.md#what-else-shows-a-field)).
-So an action finds one person by an exact address with a lookup, behind
-its own permission check:
+Sometimes one person has to find another by email, such as a workspace's owner
+adding a colleague. A query can't do it, because a query may filter on a field
+only when everyone who may run it may read the field
+([What else shows a field](09-policy.md#what-else-shows-a-field)). Use a lookup,
+in an action with its own permission check:
 
 ```jadpo check project=lookup-by-email
 principal {
@@ -488,19 +467,22 @@ action has_account(email: Member.email) -> AddressStanding {
 }
 ```
 
-`<Entity>.lookup(<field>: address)` gives the one record whose field is
-exactly `address`, as the field keeps it, or `none`.
+| Line | What it does |
+|---|---|
+| `has_account: [Access.authenticated]` | Says who may call the action. This is the lookup's permission check. |
+| `unique: true` | A lookup needs a field that no two records share. |
+| `match Member.lookup(email: email) {` | Finds the one record whose `email` is exactly this address, or `none`. |
+
 
 - The field is `unique: true`, built on `Email`, on an entity every
   tenant shares ([`data.lookup_not_unique`](../errors/data.lookup_not_unique.md),
   [`data.lookup_not_email`](../errors/data.lookup_not_email.md)). There
   is no partial match, no list and no ordering by it, so a lookup can't
   walk the table.
-- Only an action calls it ([`type.lookup_context`](../errors/type.lookup_context.md)),
-  and the action is listed under root `policy { actions: }` with a line
-  other than `Access.public`: that line is the lookup's permission check,
-  in place of the entity's `read:`, checked as the action starts
-  ([`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)).
+- Only an action calls it ([`type.lookup_context`](../errors/type.lookup_context.md)).
+  The action needs a line under root `policy { actions: }`, other than
+  `Access.public`. That line is checked as the action starts, in place of the
+  entity's `read:` ([`policy.lookup_unchecked`](../errors/policy.lookup_unchecked.md)).
 - The found record's `id` always comes back. Its other fields reach a
   caller only where the entity's `read:`, and the field's own, let in
   everyone the line lets in, proved as any output is
@@ -509,12 +491,11 @@ exactly `address`, as the field keeps it, or `none`.
 - A record its lifecycle hides isn't found, and a narrowed token never
   looks anyone up.
 
-A line naming a role held in a record, such as `WorkspaceRole.owner`, is
-checked as the action starts in the record whose `id` the action is
-given as its one parameter of that type. So an owner adds a colleague to
-their workspace by email, and anyone else, an owner of another workspace
-too, is refused with `not_permitted` before the lookup runs, whatever
-the address:
+The line can name a role held in a record, such as `WorkspaceRole.owner`. It is
+then checked in the record whose `id` the action takes as its one parameter of
+that type. Here an owner adds a colleague to their workspace by email. Anyone else,
+an owner of another workspace too, is refused with `not_permitted` before the
+lookup runs:
 
 ```jadpo fragment
 // policy.jadpo: desk.add_member_by_email: [WorkspaceRole.owner]
@@ -541,10 +522,10 @@ action add_member_by_email(workspace_id: Workspace.id, input: NewMemberByEmail) 
 ## Erasure
 <!-- topic: erasure -->
 
-Erasing a person is a generated operation, `User.erase(user_id)`. You call
-it from an action you write, for example behind a "delete my account"
-route or in a support tool. It erases the person's record and decides what
-happens to every record that belongs to them.
+To erase a person, call `User.erase(user_id)` from an action, for example behind a
+"delete my account" route or in a support tool ([Erasing
+someone](#erasing-someone)). Jadpo generates it. It erases the person's record,
+and deals with every record that belongs to them.
 
 What happens to each of those records follows from the `on_delete:`
 setting of the [reference](05-data.md#references-and-on_delete) that
@@ -555,10 +536,9 @@ links it to the person, so most references need nothing more:
   (`Erasure.anonymised`).
 - `OnDelete.restricted` must say what erasure does, with `erase:`.
 
-A restricted reference must say, because "a user with todos can't be
-deleted" is the right rule for a mistaken click, but not for a person's
-legal request to be forgotten. Most apps write one or two `erase:` lines,
-and the compiler refuses an erasure it can't complete.
+"A user with todos can't be deleted" is a good rule for a mistaken click, but not
+for a person's legal request to be forgotten. So a restricted reference must say
+what to do. The compiler refuses an erasure it can't complete.
 
 | `erase:` on a reference to a person | What happens to the record | Needs |
 |---|---|---|
@@ -566,23 +546,22 @@ and the compiler refuses an erasure it can't complete.
 | `Erasure.anonymised` | Kept; the reference is cleared, and every marked field once no other person the record belongs to remains | the reference and marked fields nullable |
 | `Erasure.retained` | Kept as it is until its own retention ends; only the reference is cleared | the reference nullable, and `retention:` on the entity |
 
-A marked field is one with a `personal:` setting, which says it holds
-personal data, or one typed `Email`, `EmailWithName`, `PhoneNumber`,
-`PersonName`, `GivenName`, `FamilyName` or `PostalAddress`, which holds it
-without saying so
-([Contact details and names need no mark](#contact-details-and-names-need-no-mark)). A
-record that belongs to someone else too keeps its marked fields until
-the last of its people is erased
-([Records that belong to several people](#records-that-belong-to-several-people)). A
-nullable field is one whose type ends in `?`, so it can hold no value
-([Values that may be missing](02-values-and-types.md#values-that-may-be-missing)).
+- **A marked field** is one with `personal:`, or one typed `Email`,
+  `EmailWithName`, `PhoneNumber`, `PersonName`, `GivenName`, `FamilyName` or
+  `PostalAddress`
+  ([Contact details and names need no mark](#contact-details-and-names-need-no-mark)).
+- **A nullable field** is one whose type ends in `?`, so it can hold no value
+  ([Values that may be missing](02-values-and-types.md#values-that-may-be-missing)).
+- **A record that belongs to someone else too** keeps its marked fields until the
+  last of its people is erased
+  ([Records that belong to several people](#records-that-belong-to-several-people)).
 
-Erasure follows the references from every record it deletes, however
-deep, so a reference to one of the person's todos decides what erasure
-does to its record in the same way. A record erasure keeps stays with
-whatever refers to it, as it does when an ordinary delete clears a
-reference. Everything in the person's store goes in one statement, so an
-erasure is never left half done there, and each other store follows
+Erasure treats the records that refer to what it deletes in the same way, however
+deep. So a reference to one of the person's todos also says what happens to its
+record. A record erasure keeps stays with whatever refers to it.
+
+Everything in the person's store goes in one statement, so an erasure is never
+left half done there. Each other store follows
 ([Records in another store](#records-in-another-store)).
 
 ### Deleting the person's records: `Erasure.deleted`
@@ -726,13 +705,18 @@ entity Invoice {
 }
 ```
 
-The invoice is then deleted when its own [retention](#retention) ends,
-here `config.invoice_retention` after it was issued (six years in the UK).
+| Line | What it does |
+|---|---|
+| `customer_id: User.id? {` | Links the invoice to its customer. The `?` lets erasure clear it. |
+| `on_delete: OnDelete.restricted` | Stops ordinary code deleting a user who has invoices. |
+| `erase: Erasure.retained` | Keeps the invoice when the user is erased, and clears only `customer_id`. |
+| `personal: PersonalData.identifying` | Marks the billing name as personal data. It stays on the invoice. |
+| `after: config.invoice_retention` | Says how long to keep the invoice (six years in the UK). |
+| `since: issued_at` | Counts that time from when it was issued. |
 
-A record you keep this way holds its own copy of the details it needs,
-as the invoice holds the billing name. It never points at a stub left in
-place of the person. It also needs a `retention:` of its own, which says
-when it is deleted.
+A record you keep this way needs a [`retention:`](#retention) of its own, which
+says when it is deleted. It also needs its own copy of any details of the person,
+as the invoice has the billing name, since the person's record is gone.
 
 ### Erasing someone
 
@@ -752,11 +736,9 @@ action close_account(me: Principal.user) fails UserNotFound -> Unit {
 }
 ```
 
-`User.erase` takes no block, since what it does to each record is
-written on the references, and nothing can refuse it but policy. A
-person who isn't there, or whom the caller may not delete, is the
-person's not-found failure, `UserNotFound`. A person a lifecycle hides,
-such as one who deleted their account earlier, is erased too.
+Only policy can refuse `User.erase`. A person who isn't there, or whom the caller
+may not delete, is the person's not-found failure, `UserNotFound`. A person a
+lifecycle hides, such as one who deleted their account earlier, is erased too.
 
 This test signs a user up, gives them a todo and an invoice, and closes
 their account:
@@ -834,22 +816,15 @@ test "closing an account deletes the todos and keeps the invoices" {
 
 ### Records that belong to several people
 
-A record can belong to more than one person: a postcard from one user
-to another belongs to both. Erasing one person never clears another
-person's data. Erasing either user clears only their own reference, and
-the postcard keeps its marked fields while the other remains; they are
-cleared when the last of them is erased.
+Erasing one person never clears another person's data. A postcard from one user to
+another belongs to both. Erasing either one clears only their own reference. The
+postcard keeps its marked fields until the other is erased too.
 
-The people a record belongs to are those it refers to directly. A reply
-someone writes on another user's todo belongs to its author alone, so
-erasing the todo's owner clears only the reply's `todo_id`, and erasing
-its author clears its marked fields too. A record kept that refers to no
-person at all has no one left, so it loses its marked fields when
-erasure deletes what it refers to.
-
-Another person's own record is never anonymised: a user whose
-`invited_by_id` refers to the person erased keeps their own fields, and
-only the reference is cleared.
+- **A record that refers to no person** loses its marked fields when erasure
+  deletes what it refers to, since it has no one left.
+- **Another person's own record** is never anonymised. A user whose
+  `invited_by_id` refers to the person erased keeps their own fields, and only the
+  reference is cleared.
 
 ```jadpo check project=erasure file=domains/accounts/types/card_text.jadpo hidden
 /// What a postcard says.
@@ -932,7 +907,8 @@ test "a postcard keeps its signature until both its users are erased" {
 }
 ```
 
-A reply shows the difference:
+A reply on someone else's todo belongs to its author alone. So erasing the todo's
+owner clears only `todo_id`, and erasing the author clears the signature too:
 
 ```jadpo check project=erasure file=domains/accounts/entities/reply.jadpo migrate=replies
 // domains/accounts/entities/reply.jadpo
@@ -1004,13 +980,11 @@ test "a reply's signature goes with its author, not the todo's owner" {
 
 ### The person's own record
 
-The person's own record is erased field by field, because it can't always
-go: an insurer, for example, must keep policy records for at least five
-years.
-
-- Where nothing must be kept, the record is deleted.
-- Otherwise a field that says `erase: Erasure.retained` stays, and so does
-  every field not marked `personal:`. Every other marked field is cleared.
+Normally erasure deletes the person's own record. But you may have to keep part of
+it: an insurer, for example, must keep policy records for at least five years. Mark
+each field you must keep with `erase: Erasure.retained`. Then the record stays,
+with those fields and every field not marked `personal:`. Every other marked field
+is cleared.
 
 Here erasing a customer clears their name and keeps their policy number
 until their retention ends:
@@ -1111,10 +1085,10 @@ entity Customer {
 }
 ```
 
-- A field that stays is marked `personal:`, since an unmarked field stays
-  anyway ([`data.erase_own_field`](../errors/data.erase_own_field.md)).
-- No reference of theirs deletes them with another entity's records, since
-  what the law keeps doesn't depend on who else is erased
+- Write `erase:` only on a field marked `personal:`, since an unmarked field
+  stays anyway ([`data.erase_own_field`](../errors/data.erase_own_field.md)).
+- Nothing else may delete the person: none of their references can delete them
+  with another entity's records
   ([`data.erase_own_field`](../errors/data.erase_own_field.md)). Their
   references to records erasure deletes are cleared.
 - The entity needs a `retention:`, or what stays would stay for ever
@@ -1135,18 +1109,16 @@ entity Customer {
 
 A record kept this way is hidden, as a [lifecycle](05-data.md#lifecycle)
 hides one. No query, `get` or include finds it, and no update, delete or
-transition reaches it, so the person receives nothing. Their sessions, API
-tokens, service keys, passkeys and sign-in links go with the erasure, and
-they can't sign in again, however they try: every way in looks them up, and
-finds no one. Erasing them again finds them and changes nothing.
+transition reaches it. The person can't sign in again: their sessions, API tokens,
+service keys, passkeys and sign-in links are deleted, and every way in finds no
+one. Erasing them again changes nothing.
 
 ### Reading what is kept: `include_erased:`
 
-A query that serves the reason the record was kept says so, with
-`include_erased: true`. It finds erased people as well as everyone else.
-It may read nothing but their `id` and the fields that say `erase:
-Erasure.retained`, in its result, its conditions and its order, and it
-brings no other records with it
+To read what you kept, for an audit say, write `include_erased: true` on a query.
+It finds erased people as well as everyone else. It may read only their `id` and
+the fields that say `erase: Erasure.retained`, in its result, its conditions and
+its order, and it brings no other records with it
 ([`query.include_erased_reads`](../errors/query.include_erased_reads.md)).
 The personal-data report lists every such query.
 
@@ -1235,26 +1207,24 @@ test "closing an account hides the customer and keeps the policy number" {
 
 ### Legal holds and restricted use
 
-A legal hold, which stops a person's data being erased while a case is
-open, is application data that you write. An action checks a hold flag and
-refuses with its own failure before it calls `User.erase`. Restricting use
-of someone's data while a complaint is open (Article 18) works the same
-way.
+A legal hold stops a person's data being erased while a case is open. Build it
+yourself: keep a hold flag, and have your action check it and refuse with its own
+failure before it calls `User.erase`. Restricting use of someone's data while a
+complaint is open (Article 18) works the same way.
 
 ## After the person's own commit
 <!-- topic: erasure-after-the-commit -->
 
-Erasing a person is one transaction in their store. Everything else an erasure
-reaches follows it, and what it doesn't rewrite is kept erased.
+Erasing a person is one transaction in their store. This topic is about what
+happens next: other stores, backups and logs.
 
 ### Records in another store
 
-An action can write to only one store, so records your app keeps in another
-store are erased straight after the person's own commit, by an event
+Your app may keep records about a person in another store, such as an archive. They
+are erased straight after the person's own commit, by a
 [subscriber](12-jobs-and-events.md#subscribers) that Jadpo generates, named
-`erasure in archive` here. Such a record refers to the person with a
-reference that says `erase:` and has no `on_delete:`, and `erase:` means what
-it means on any reference:
+`erasure in archive` here. In such a record, write `erase:` on the reference to the
+person and leave out `on_delete:`:
 
 ```jadpo check project=other-stores file=app.jadpo
 // app.jadpo
@@ -1423,13 +1393,11 @@ test "closing an account reaches the archive" {
 
 ### Who was erased: `PersonErased`
 
-An erasure emits a `PersonErased` event for each person it erases, in its
-transaction: `entity`, the person entity's name, `id`, their `id`, and
-`erased_at`, when they were erased, and nothing personal. It travels through
-the outbox like any event
-([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)).
-Subscribe to it to reach anything Jadpo can't, such as a CRM your app calls
-through its own integration:
+Subscribe to `PersonErased` to reach anything Jadpo can't, such as a CRM your app
+calls through its own integration. An erasure emits one for each person it erases,
+in its transaction. It has `entity`, the person entity's name, `id`, their `id`,
+and `erased_at`, and nothing personal. It is delivered like any event
+([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)):
 
 ```jadpo check project=other-stores file=domains/club/entities/farewell.jadpo
 // domains/club/entities/farewell.jadpo
@@ -1487,9 +1455,7 @@ A subscriber to it in an app with no person is
   not read a field erasure or retention clears
   (`data.rule_erased_field`), so the records erasure keeps never break
   one ([Rules across an entity's fields](05-data.md#rules-across-an-entitys-fields)).
-- **Records with a lifecycle** are removed outright, not soft-deleted.
-  Your own code can't do that, but erasure, like purge, is an operation
-  the compiler generates, so it can
+- **Records with a lifecycle** are removed outright, not soft-deleted
   ([Lifecycle](05-data.md#lifecycle)).
 - **Files** attached to erased records are deleted with them
   ([Files](16-built-in-services.md#files)).
@@ -1518,41 +1484,42 @@ A subscriber to it in an app with no person is
 
 ### What erasure doesn't rewrite
 
-- **Backups** aren't rewritten. Each erasure leaves an entry in an erasure
-  log, holding the person entity's name, the person's `id` and the time
-  and nothing else, written after it commits. Your app names where the log
-  is kept, in `privacy: { erasure_log: { store: } }`: a store that holds no
-  person's records, or a store of files, so restoring a person's database
-  can't take the log back with it
-  ([`data.erasure_log_store`](../errors/data.erasure_log_store.md)). An app
-  that erases someone must name one
-  ([`data.erasure_log_required`](../errors/data.erasure_log_required.md)). A
-  database named this way needs no entity of its own. A Worker has no disk,
-  so it keeps the log in a database or in a `Driver.s3` store of files.
-  The runtime replays the log every time it starts, erasing again
-  anyone logged who is still there, in each store, so a restored backup is
-  erased before the app serves anything. It asks each store about a thousand
-  people at a time, and finding nothing changes nothing, however often. A
-  log it can't read, or a store it can't work in, keeps the app from serving
-  until it can, and a replay that finds someone says so with
-  `runtime.erasures_replayed`. An entry stays as long as the log does, since
-  a backup older than any entry could still be restored.
-  Backups themselves expire on the hosting
-  platform's schedule, which the report states. This is what the UK
-  regulator, the ICO, calls putting data "beyond use".
-- **There are no per-person encryption keys**, so erasure never works by
-  deleting a person's key ("crypto-shredding").
-- **Logs** aren't rewritten either. They hold identifiers and hashes,
-  never marked values, and expire on their own retention.
+**Backups** still hold an erased person, so a restore could bring them back. To
+stop that, each erasure leaves an entry in an erasure log. Every time the app
+starts, it reads the log and erases again anyone in it who is still there, in each
+store, before it serves anything. This is what the UK regulator, the ICO, calls
+putting data "beyond use".
+
+- **Where the log is kept.** Name it in `privacy: { erasure_log: { store: } }`,
+  as in [Records in another store](#records-in-another-store). An app that erases
+  someone must ([`data.erasure_log_required`](../errors/data.erasure_log_required.md)).
+  Use a store that holds no person's records, or a store of files, so restoring a
+  person's database can't take the log back with it
+  ([`data.erasure_log_store`](../errors/data.erasure_log_store.md)). A database
+  named this way needs no entity of its own. A Worker has no disk, so it uses a
+  database or a `Driver.s3` store of files.
+- **What an entry holds.** The person entity's name, the person's `id` and the
+  time, and nothing else. It is written after the erasure commits, and stays as
+  long as the log does, since a backup older than any entry could still be
+  restored.
+- **When the app starts.** It asks each store about a thousand people at a time.
+  When it finds someone, it says so with `runtime.erasures_replayed`. If it can't
+  read the log or work in a store, the app doesn't serve until it can.
+- **Backups themselves** expire on the hosting platform's schedule, which the
+  report states.
+
+**Logs** aren't rewritten either. They hold identifiers and hashes, never marked
+values, and expire on their own retention.
+
+There are no per-person encryption keys, so erasure never works by deleting a
+person's key ("crypto-shredding").
 
 ### What a backup service reads
 
-A backup service outside your app, one that keeps copies of your
-databases, needs the erasure log too: it says who the service's older
-copies still hold, and the service's own copy of it outlasts losing the
-store the log is kept in. The service reads the log with a credential of
-its own, which reads that log and nothing else: no record, no other
-setting and no other route. Name it in `erasure_log: { reader: }`:
+A backup service outside your app, one that keeps copies of your databases, needs
+the erasure log too. The log says who its older copies still hold, and its own
+copy of the log survives if you lose yours. Give the service a key of its own,
+which reads the log and nothing else, in `erasure_log: { reader: }`:
 
 ```jadpo check project=backup-reader file=app.jadpo
 application {
@@ -1599,10 +1566,9 @@ entity Member {
 `reader:` reads a `SigningKey` setting: secret, at least 32 characters,
 and rotated as any signing key is, through `ERASURE_LOG_READER_PREVIOUS`
 ([Signing keys](10-configuration-and-time.md#signing-keys)). Give it to
-the backup service and nothing else. It signs no one in and is no
-principal, so policy can't grant it anything, and nothing else in your app
-may read the same setting, since a key that also signed sessions would let
-the service sign in as anyone
+the backup service and nothing else. It signs no one in, and policy can't grant it
+anything. Nothing else in your app may read the same setting, since a key that
+also signed sessions would let the service sign in as anyone
 ([`data.erasure_log_reader_invalid`](../errors/data.erasure_log_reader_invalid.md)).
 
 The service asks for the log a page at a time, sending the key as
@@ -1626,19 +1592,19 @@ The service asks for the log a page at a time, sending the key as
 }
 ```
 
-Each entry holds what the replay reads and nothing more: the person
-entity's name as it was born, so a rename keeps its entries, the person's
-`id` and when they were erased. A page holds at most 100 entries, in the
-log's own order, by entity and then `id`, and the last page's `next` is
-`null`. Entries are only ever added, so reading the log from its start
-again finds every entry it held before, and any new one. The path is
-`/privacy/erasure-log` unless `privacy: { path: }` moves the privacy
-routes, and with no `reader:` it isn't served at all. Like the health
-checks, it is outside every API, its OpenAPI document and its record, and
-a route of your own at that path is
-[`route.path_overlap`](../errors/route.path_overlap.md). It answers `GET`,
-and `HEAD` and `OPTIONS` as every path does; a failure is in the usual
-envelope:
+- **An entry** has the person entity's name, the person's `id` and when they were
+  erased. If you rename the entity, its entries keep the first name.
+- **A page** has at most 100 entries, by entity and then `id`. The last page's
+  `next` is `null`. Entries are only ever added, so reading from the start again
+  finds every old entry and any new one.
+- **The path** is `/privacy/erasure-log` unless `privacy: { path: }` moves the
+  privacy routes. With no `reader:` it isn't served at all. Like the health
+  checks, it is outside every API, its OpenAPI document and its record. A route of
+  your own at that path is
+  [`route.path_overlap`](../errors/route.path_overlap.md).
+
+It answers `GET`, and `HEAD` and `OPTIONS` as every path does. A failure is in the
+usual envelope:
 
 - `401 authentication_required`: no key, or one that isn't the reader's;
 - `422 invalid_input`: an `after` that is no page's `next`;
@@ -1648,31 +1614,29 @@ envelope:
 
 ### What a restore needs
 
-A restore needs keys a backup must never hold: the field encryption key,
-which opens what the backup holds sealed
-([Encrypted fields](#encrypted-fields)), and the settings of the store the
-log is kept in, so the replay can read it. Keep them in your secret store,
-such as the platform's secret manager or Wrangler's secrets, never beside
-the backups, and give the backup service only its reader's key. A stolen
-backup then holds sealed bytes that nothing it came with opens, and the app
-a restore starts reads the log from its own store and erases everyone in
-it again.
+A restore needs two things a backup must never hold:
 
-A restore is given its keys as any start is. A backup's sealed values were
-sealed with the key that was current when it was taken: give that key as
-`FIELD_ENCRYPTION_KEY` if it still is, and otherwise as
-`FIELD_ENCRYPTION_KEY_PREVIOUS` beside the current one, so the re-seal
-moves its rows on ([Rotating the key](#rotating-the-key)). A restore that
-lacks a key doesn't serve:
+- the field encryption key, which opens the backup's sealed values
+  ([Encrypted fields](#encrypted-fields));
+- the settings of the store the erasure log is kept in.
 
-- **A sealed value no key it was given opens.** Before it serves, the app
-  looks at the first and last thousand values of each sealed field by
-  `id`, among which are a restored backup's own, and if one was sealed with
-  a key it wasn't given it stops, naming the field and
-  `FIELD_ENCRYPTION_KEY_PREVIOUS`, never a key: `runtime.startup_failed`
-  with the problem `field_key_missing` natively and on a Worker, at each
-  isolate's first request, and an error on `jadpo dev`. `jadpo config
-  rotation` counts every row.
+Keep them in your secret store, such as the platform's secret manager or
+Wrangler's secrets, never beside the backups. Give the backup service only its
+reader's key. Then no one can open the sealed values in a stolen backup.
+
+A backup's values were sealed with the key that was current when it was taken. If
+that is still the current key, give it as `FIELD_ENCRYPTION_KEY`. Otherwise give
+it as `FIELD_ENCRYPTION_KEY_PREVIOUS` beside the current one, and the app moves
+the rows to the new key ([Rotating the key](#rotating-the-key)).
+
+The app doesn't serve when it lacks either:
+
+- **The key for a sealed value.** Before it serves, the app looks at the first and
+  last thousand values of each sealed field by `id`. If one was sealed with a key
+  it wasn't given, it stops, naming the field and `FIELD_ENCRYPTION_KEY_PREVIOUS`,
+  never a key. Natively that is `runtime.startup_failed` with the problem
+  `field_key_missing`. On a Worker it is the same, at each isolate's first request,
+  and on `jadpo dev` it is an error. `jadpo config rotation` counts every row.
 - **A log it can't read.** The replay can't finish, so the app doesn't
   serve until it can (see above).
 
@@ -1680,10 +1644,9 @@ lacks a key doesn't serve:
 <!-- topic: erasure-at-providers -->
 
 When your app sends a person's data to another company, such as a payment
-provider, erasing the person also asks that provider to erase them. Two
-declarations make that work. The provider's package declares, in its
-`provider.jadpo`, which call erases a person and what it takes. Your app's
-connection names the field that holds the person's key at that provider:
+provider, erasing the person also asks that company to erase them. The provider's
+package says which call does that. You name the field that holds the person's key
+at the provider, with `erasure:` on the connection:
 
 ```jadpo fragment
 // packages/stripe/v2024_06_20/provider.jadpo
@@ -1706,18 +1669,14 @@ stripe: {
 }
 ```
 
-The [`PersonErased`](#who-was-erased-personerased) event holds nothing
-personal besides the keys below. The `erasure:` is a declaration on the
-package, not part of
-any [capability](11-integrations.md#capabilities), so Stripe and Postmark
-are erased the same way.
+This works the same for every provider package, whatever
+[capability](11-integrations.md#capabilities) it fills.
 
 - **Your app first, then the providers.** When `User.erase` runs, Jadpo
   copies each connection's key, here `stripe_customer_id`, into the
-  erasure event. It then erases the person in one transaction, as above.
-  After that commits, a generated subscriber calls each provider's erasure
-  operation, retried until the provider confirms. So a provider never
-  holds the only record of someone your app still has.
+  [`PersonErased`](#who-was-erased-personerased) event. It then erases the person
+  in one transaction. After that commits, it calls each provider's erasure
+  operation, and retries until the provider confirms.
 - **The completion email waits for every provider.** The
   erasure-completed email, one of the
   [built-in emails](16-built-in-services.md#built-in-emails), goes only
@@ -1787,11 +1746,9 @@ are erased the same way.
 ## Export
 <!-- topic: personal-data-export (was export) -->
 
-`User.export(user_id)` returns everything held about the person: their
-record, every record that belongs to them and the records erasure deletes
-with those, as JSON, one list per entity, with the same field names as the
-API. You write nothing for it
-beyond calling it:
+Call `User.export(user_id)` for everything held about a person: their record,
+every record that belongs to them, and the records erasure deletes with those.
+Jadpo generates it, so you only write the action that calls it:
 
 ```jadpo fragment
 // domains/accounts/actions/export_my_data.jadpo
@@ -1803,10 +1760,8 @@ action export_my_data(user_id: User.id) -> PersonalDataExport {
 ```
 
 The export covers both the right of access and the right to take your
-data elsewhere ("portability", Article 20). Credentials, such as token
-hashes, are left out. It also says how long each kind of data is kept and
-which companies receive it, taken from the report, because Article 15
-asks for that too.
+data elsewhere ("portability", Article 20). It also says how long each kind of
+data is kept and which companies receive it, because Article 15 asks for that too.
 
 A `PersonalDataExport` holds two things. `json` is the whole export as one
 JSON document, and `records` is how many records it holds:
@@ -1852,13 +1807,13 @@ JSON document, and `records` is how many records it holds:
   an object's field or an `ExportSummary`, which holds the file it wrote,
   so no export ever leaves out a file of theirs.
 
-A route doesn't send a `PersonalDataExport` as it is: it isn't an `Output`.
-An action reads its `json` into an `Output` of its own, or the generated
-routes under [Data requests](#data-requests) deliver it. Every test that
-erases a person is checked afterwards: once its deliveries are done, the
-person's `export` holds nothing, or the test ends as a fault. A person
-entity no test erases gets a test that does, with a record of each kind
-of theirs, written by `jadpo test`
+A route can't send a `PersonalDataExport` as it is, since it isn't an `Output`.
+Read its `json` into an `Output` of your own, or let the generated routes under
+[Data requests](#data-requests) deliver it.
+
+`jadpo test` checks that erasure is complete. After any test that erases a person,
+their export must hold nothing, or the test ends as a fault. For a person entity no
+test erases, it writes such a test itself, with a record of each kind of theirs
 ([Tests generated for each route](13-testing.md#tests-generated-for-each-route)).
 
 ### Who may erase and export
@@ -1874,13 +1829,11 @@ a record they may not read.
 ## Retention
 <!-- topic: retention -->
 
-Personal data needs an end date: GDPR's storage limitation means you keep
-it only as long as you need it. Nothing expires unless you say so: a value
-or record without a `retention:` is kept until your code deletes it or the
-person is erased. A `retention:` block gives the end date, in the same
-`after:` and `since:` shape as a lifecycle's `purge:`
-([Lifecycle](05-data.md#lifecycle)): how long to keep it, `after:`,
-counted from one of the record's `Instant` fields, `since:`.
+GDPR says you may keep personal data only as long as you need it. By default Jadpo
+keeps a value or record until your code deletes it or the person is erased. To
+delete it when its time is up, add a `retention:` block. `after:` says how long to
+keep it, and `since:` names the `Instant` field to count from, as in a lifecycle's
+`purge:` ([Lifecycle](05-data.md#lifecycle)).
 
 ### On a field
 
@@ -1931,11 +1884,10 @@ it would show a deleted record again or undo what a transition set
 
 ### On an event's or an email's field
 
-An event or an email Jadpo keeps holds its fields until every delivery of
-it is done, and longer while one waits for an operator. A `retention:` on
-one of its fields says how long the value may stay there, in the same
-shape, `since:` naming one of the event's or email's own `Instant` fields.
-Here the address a visitor arrived from is kept for 30 days:
+Jadpo keeps an event or an email until every delivery of it is done, and longer
+while one waits for an operator. A `retention:` on one of its fields says how long
+the value may stay there. `since:` names one of its own `Instant` fields. Here the
+address a visitor arrived from is kept for 30 days:
 
 ```jadpo check project=retention-event-field
 config {
@@ -2024,15 +1976,14 @@ entity InvoiceLine {
 ```
 
 A record is deleted whether a lifecycle hides it or not, and so is every
-record that cascades from it, records with a lifecycle among them, since
-retention, like purge, is an operation the compiler generates. References
+record that cascades from it. References
 that are `OnDelete.cleared` are set to `none`, as for any delete
 ([References and `on_delete`](05-data.md#references-and-on_delete)).
 
-A record an `OnDelete.restricted` reference holds, directly or through
-what deleting it cascades to, can't be deleted, so its retention is an
-error ([`data.retention_held`](../errors/data.retention_held.md)): say
-what deleting it does to the record that holds it.
+A record can't be deleted while an `OnDelete.restricted` reference points at it, or
+at something it cascades to. So retention on such an entity is an error
+([`data.retention_held`](../errors/data.retention_held.md)). Change the
+reference's `on_delete:` to say what deleting the record does.
 
 An entity that someone signs in as, the `user:` or `service:` of
 [`principal { }`](08-identity.md), goes with its sign-in state when its
@@ -2165,10 +2116,9 @@ has had it and a day has passed since it was emitted
 ([Events](12-jobs-and-events.md#declaring-an-event)). A backup keeps what
 it held until it expires on the hosting platform's schedule.
 
-No test runs retention, as none runs purge: the purge schedule has no
-name a test can write, and moving a test's clock on runs no schedule
-([Schedule tests](13-testing.md#schedule-tests)). It is the compiler's
-own operation, proven by the compiler's live tests on both executors.
+Your tests can't run retention, since the purge schedule has no name a test can
+write, and moving a test's clock on runs no schedule
+([Schedule tests](13-testing.md#schedule-tests)). Jadpo's own tests cover it.
 
 A person entity, or an entity holding marked fields, with no retention
 and no purge is listed in the report as "kept until erased".
@@ -2176,19 +2126,17 @@ and no purge is listed in the report as "kept until erased".
 ## What the compiler checks
 <!-- topic: personal-data-checks (was what-the-compiler-checks) -->
 
-- **Marked fields nothing reads.** A personal field that no query, output
+- **Marked fields nothing reads.** A field with `personal:` that no query, output
   or action reads is an error
   ([`data.personal_unread`](../errors/data.personal_unread.md)), because you
-  are holding data you don't use (data minimisation, Article 5). You can
+  are holding data you don't use (data minimisation, Article 5). If you keep it for
+  a legal reason,
   [decline](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)
-  it, with a reason, because a field kept for a legal reason may be read
-  only by export. A test or a fixture reading a field doesn't count, and
-  nor does an export, which reads every field. A field counts as read when
-  a query reads it, code reads it off a record, a whole record is given
-  back or put in an object, an event or a failure, it is sent through a
-  connection, or `search:`, `unique:`, a provider's erasure key or the
-  field that identifies a caller needs it. Only `personal:` marks a field
-  here.
+  the error with that reason. A field counts as read when a query reads it, code
+  reads it off a record, a whole record is given back or put in an object, an event
+  or a failure, or it is sent through a connection. It also counts when `search:`,
+  `unique:`, a provider's erasure key or the field that identifies a caller needs
+  it. A test, a fixture or an export reading it doesn't count.
 - **Erasure is complete.** Every reference into a person's records has an
   erasure outcome: a `restricted` one into records erasure deletes says
   what it does
@@ -2218,16 +2166,10 @@ and no purge is listed in the report as "kept until erased".
   erasing a person never reaches is
   [`data.personal_unreachable`](../errors/data.personal_unreachable.md).
   Erasure reaches a person, the records that refer to them, and the
-  records that refer to what it deletes, never past a record it keeps. So
-  a marked field that erasure can't find needs you to refer to the person,
-  or to mark the entity `person: true`. A field is marked here only by
-  its `personal:`: a
-  standard type that is personal data whatever holds it, such as a
-  `PhoneNumber`, an `Email` or a `PersonName`, is hashed in logs and its reads
-  recorded, but a shop's own phone number, address or manager's name doesn't
-  make the shop a person. With
-  the completeness check above, every stored copy of what is marked can be
-  reached.
+  records that refer to what it deletes, never past a record it keeps. To fix
+  it, refer to the person, or mark the entity `person: true`. This is only for a
+  field with `personal:`. A shop can have a `PhoneNumber`, an `Email` or a
+  `PersonName` without being a person.
 - **What leaves can be erased.** A connection that receives personal data
   and can't erase it needs a person's acceptance
   ([Erasure at providers](#erasure-at-providers),
@@ -2267,11 +2209,10 @@ entity holding the purpose and when it was given and withdrawn.
 ## Data requests
 <!-- topic: data-requests -->
 
-`privacy:` in `app.jadpo` turns on generated routes for a person's
-requests to export or erase their data, once it says more than
-`erasure_log:`. Jadpo generates the endpoints only, never the pages: your
-frontend builds the page, and a recipe can show you one. There are three
-ways a request starts.
+People can ask your app for a copy of their data, or for it to be erased. Write
+`privacy:` in `app.jadpo`, with more than `erasure_log:`, and Jadpo generates the
+routes for these requests. Your frontend builds the pages. A request can start in
+three ways.
 
 ### Self-service by email
 
@@ -2297,9 +2238,10 @@ the links confirms and cancels nothing.
 
 ### Signed in
 
-`POST /privacy/export` and `POST /privacy/erasure` need a recent sign-in
+A signed-in person posts `POST /privacy/export` or `POST /privacy/erasure`. These
+need a recent sign-in
 ([`RouteAuthentication.fresh`](08-identity.md#check-the-caller-again-routeauthenticationfresh))
-and act only on the caller's own record: there is no person id to pass.
+and act only on the caller's own record.
 Each answers `202` with `request_id`, `kind` and `deadline`. Export delivers
 a download link when it is ready. A person who asks for a second erasure
 while one is waiting gets the same request back, so one cancel link cancels
@@ -2307,28 +2249,28 @@ the one there is.
 
 ### Made by staff
 
-Requests received by email or phone are made through generated actions,
-after staff have checked who the person is. You grant them in
-`policy.jadpo`, as `privacy.create_request: [StaffRole.support]`, a role
-held across the whole application, since anyone it lets in may start an
-erasure of anyone's data. An action of yours calls
+When someone asks by email or phone, staff check who they are and make the request
+for them. Write an action that calls
 `privacy.create_request(user_id, kind, identity_check)`, which gives a
-`PrivacyRequestAccepted`. Each request records who created it and how the
-person's identity was checked. The export still goes to the person's own email, never to the
-staff member.
+`PrivacyRequestAccepted`. Say who may use it in `policy.jadpo`, as
+`privacy.create_request: [StaffRole.support]`. The role must be held across the
+whole application, since anyone it lets in may start an erasure of anyone's data.
+
+Each request records who created it and how the person's identity was checked. The
+export still goes to the person's own email, never to the staff member.
 
 A schedule or subscriber never makes a request. The only erasure that
 happens on a schedule is retention's.
 
 ### Exports
 
-An export is delivered as a single-use download link that expires after 7
-days, never as an attachment. The file is encrypted at rest and deleted
-when the link expires, and every download is in the access records. You
-set where the files are kept in `privacy: { exports: { store: keep: } }`.
-`store:` names a store of files, and every application that takes requests
-names one. `keep:` says how long a link and its file last, 7 days unless it
-says, from `1d` to `30d`.
+An export is delivered as a download link that works once and lasts 7 days, never
+as an attachment. The file is encrypted, and deleted when the link expires. Every
+download is in the access records.
+
+Set where the files are kept in `privacy: { exports: { store: keep: } }`. `store:`
+names a store of files, and every application that takes requests must name one.
+`keep:` changes how long a link and its file last, from `1d` to `30d`.
 
 The link opens your frontend's page, set as `exports: { link: }`,
 `/privacy/download` unless it says, with a token. That page posts
@@ -2346,15 +2288,15 @@ which gives a `PersonalDataExport`, used up the same way.
 
 ### Erasures
 
-An erasure waits out a cooling-off period your app sets, 14 days by
-default, in `privacy: { erasures: { cooling_off: } }`, from `1d` to `21d`,
-and the confirmation email has a cancel link. When the period ends the
-person is erased as [`erase`](#erasing-someone) erases them, each provider
-is asked, and the request waits for every one of them. The completion
-email says what was kept and why, since the person must be told, and goes
-once every provider has confirmed. So an entity marked `Erasure.retained`
-needs a wording in its domain's language files, which the email lists, by
-the entity's name in `lower_snake_case`:
+By default an erasure waits 14 days, so the person can change their mind. The
+confirmation email has a cancel link. Set the wait in
+`privacy: { erasures: { cooling_off: } }`, from `1d` to `21d`. When it ends, the
+person is erased as [`erase`](#erasing-someone) erases them, and each provider is
+asked.
+
+Once every provider has confirmed, the person gets an email that says what was
+kept and why. So an entity marked `Erasure.retained` needs a wording in its
+domain's language files, under the entity's name in `lower_snake_case`:
 
 ```jadpo fragment
 // domains/accounts/translations/en_gb.jadpo
@@ -2445,22 +2387,21 @@ erasure_confirmed: { } erasure_completed: { } } }`. Each entry takes
 ## Access records
 <!-- topic: access-records -->
 
-Every export and erasure is recorded: who asked, for which person's `id`,
-and when, never the values. So is every read of a sensitive field. These
-are log events kept for a long time, so your organisation can show a
-regulator what it did.
+Jadpo logs every export, every erasure and every read of a sensitive field, so
+your organisation can show a regulator what it did. Each event says who asked, for
+which person's `id`, and when, never the values. Reads of ordinary personal data
+aren't recorded one by one.
 
-Reads of ordinary personal data aren't recorded one by one.
-
-An export is `privacy.exported`, written when it starts, and an erasure
-`privacy.erased`, for each person it erased, once it has committed, so an
-erasure that rolls back leaves none. A data request's steps are
-`privacy.request_asked` (an address asked), `privacy.request_received` (a
-request was made) and `privacy.request_cancelled`, each holding the request's
-`privacy_request_id`, `person_id`, `kind` and `source` where it has them. A read of a sensitive field is
-`privacy.read`, one event for each record it reads, naming the sensitive
-fields it reads. A search of a sensitive field counts as reading it, for
-each record it finds, whether or not the record's output holds it.
+- **`privacy.exported`** is written when an export starts.
+- **`privacy.erased`** is written for each person erased, once the erasure has
+  committed.
+- **`privacy.read`** is written for each record whose sensitive fields are read,
+  and names those fields. A search of a sensitive field counts as reading it, for
+  each record it finds.
+- **A data request** has `privacy.request_asked` (an address asked),
+  `privacy.request_received` (a request was made) and `privacy.request_cancelled`.
+  Each holds the request's `privacy_request_id`, `person_id`, `kind` and `source`
+  where it has them.
 
 Each holds `at`, `by` (`user`, `service`, `application` or `no_caller`),
 `user_id`, `service_id`, `request_id`, `entity`, and `kept: "long"`, which
@@ -2472,12 +2413,10 @@ declares. A record with no reference to a person says `person_id: null`.
 ## Where data is stored
 <!-- topic: where-data-is-stored -->
 
-Each store is one database in one place. Data that must stay in the EU
-lives in a deployment whose stores are in the EU. An app serving several
-regions runs one deployment per region ([Stores](05-data.md#stores)).
-
-There is no region setting in source. Instead, the report lists each
-store with the configuration setting that says where it is.
+Each store is one database in one place. For data that must stay in the EU, run a
+deployment whose stores are in the EU. An app serving several regions runs one
+deployment per region ([Stores](05-data.md#stores)). The report lists each store
+with the configuration setting that says where it is.
 
 ## The personal-data report
 <!-- topic: the-personal-data-report -->
@@ -2515,12 +2454,10 @@ a person before it ships.
 
 ### Where personal data goes
 
-The report lists each connection personal data leaves through, the hosts
-that connection reaches and, for each one, every marked field and every
-standard type that is personal data sent through it, by what sends it.
-`jadpo check` writes the report only for a project with no errors. Where a body doesn't
-check, nothing can say what it sends, so a check that fails takes the last
-report away rather than leave one that says less than the code does.
+The report lists each connection personal data leaves through and the hosts it
+reaches. For each one, it lists the personal data sent through it and what sends
+it. `jadpo check` writes the report only for a project with no errors, and a check
+that fails deletes the last one.
 
 A connection is listed for each of the ways a value leaves the app:
 
@@ -2577,10 +2514,9 @@ subscribers read off marked fields, and the hosts it goes to
 ## Encrypted fields
 <!-- topic: encrypted-fields -->
 
-An entity field can be stored encrypted. It is sealed with your app's one
-`field_encryption_key:` when it is written and opened when it is loaded,
-so your code reads it as it reads any field, and a copy of the database
-holds only sealed bytes. A clinic keeps each consultation's notes that way:
+To keep a field encrypted in the database, write `encrypted: true` on it. Your
+code reads and writes it like any other field, but a copy of the database holds
+only sealed bytes. Here a clinic keeps each consultation's notes that way:
 
 ```jadpo check project=encrypted-notes file=app.jadpo
 application {
@@ -2600,6 +2536,9 @@ config {
     field_encryption_key: EncryptionKey
 }
 ```
+
+`field_encryption_key:` in `app.jadpo` names the one key that seals every such
+field. It reads the setting declared in `config.jadpo` ([The key](#the-key)).
 
 ```jadpo check project=encrypted-notes file=domains/clinic/types/clinical_note.jadpo hidden
 /// What a clinician wrote.
@@ -2649,11 +2588,10 @@ test "a consultation's notes read back as they were written" {
 }
 ```
 
-A field of any stored type may be `encrypted: true`, whatever columns it
-would have had: it is kept as its type's JSON, sealed, in one `bytea`, so
-it holds as much as a structured field does. Each value is bound to its
-column and its record's `id`, so moved to another row it opens for no one,
-and one value sealed twice gives different bytes.
+A field of any stored type may be `encrypted: true`. It is kept as its type's JSON,
+sealed, in one `bytea`, so it holds as much as a structured field does. Each value
+is bound to its column and its record's `id`, so a value moved to another row
+can't be opened. One value sealed twice gives different bytes.
 
 A key type, a `TotpSecret` and a `SecretText` are always kept sealed, in a
 field of their own, whether or not the field says so, and `encrypted:
@@ -2669,9 +2607,8 @@ Every field sent to an AI model is listed in the report above
 
 ### What a sealed field can't do
 
-Only your app can read a sealed column, and its bytes change every time it
-is written, so nothing that has the database read it can work.
-`data.encrypted_field_used` refuses a sealed field in:
+The database can't read a sealed field, so `data.encrypted_field_used` refuses one
+in:
 
 - a unique rule or an index;
 - a query's filter, ordering or group;

@@ -38,6 +38,10 @@ use crate::supervisor::{Refusal, Status};
 /// The variable naming the folder the control sockets are in.
 pub const FOLDER_VARIABLE: &str = "JADPO_SERVICES_SOCKETS";
 
+/// The longest request, its line's end included: what is asked for, and a
+/// code, a name or a time.
+pub(crate) const LONGEST_REQUEST: usize = 4096;
+
 /// The longest path a Unix socket may have on every system Jadpo runs on.
 const LONGEST_PATH: usize = 100;
 
@@ -314,7 +318,6 @@ pub fn ask(
     request: &Value,
     each: &mut dyn FnMut(Value) -> bool,
 ) -> std::io::Result<()> {
-    use zeroize::Zeroize as _;
     let folder = path.parent().unwrap_or_else(|| Path::new("."));
     if let Err(why) = theirs_alone(folder)? {
         return Err(std::io::Error::new(
@@ -323,16 +326,18 @@ pub fn ask(
         ));
     }
     let mut stream = std::os::unix::net::UnixStream::connect(path)?;
-    let mut line = request.to_string();
-    line.push('\n');
-    // The line may carry a pairing code.
-    let sent = stream.write_all(line.as_bytes());
-    line.zeroize();
-    sent?;
+    // The request may carry a pairing code, and so may an answer.
+    let mut line = zeroize::Zeroizing::new([0u8; LONGEST_REQUEST]);
+    let mut room = &mut line[..];
+    serde_json::to_writer(&mut room, request)?;
+    room.write_all(b"\n")?;
+    let left = room.len();
+    stream.write_all(line.get(..LONGEST_REQUEST - left).unwrap_or_default())?;
+    drop(line);
     stream.flush()?;
-    for line in BufReader::new(stream).lines() {
-        let line = line?;
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
+    let mut lines = crate::lines::Lines::new(stream, usize::MAX);
+    while let Some(line) = lines.next_line()? {
+        let Ok(value) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
         if value.is_null() {

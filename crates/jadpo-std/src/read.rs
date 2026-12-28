@@ -9,8 +9,8 @@
 //! Every statement's text is fixed when the project is compiled: a
 //! condition that applies only when its value is present (`where_present:`)
 //! and a page's cursor are written as `($n IS NULL OR ...)`, so the same
-//! query always sends the same text, and PostgreSQL plans an unnamed
-//! statement with its parameters' values, where that test folds away.
+//! query always sends the same text, and PostgreSQL plans each run of it with
+//! its parameters' values, where that test folds away.
 
 use crate::Constant;
 use crate::types::FailureId;

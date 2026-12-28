@@ -26,6 +26,7 @@
 //! a device may have no clock. So one that holds the network's key and
 //! heard an update may send it again, and put back what it said.
 
+use std::collections::HashMap;
 use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};
 
@@ -53,6 +54,10 @@ pub const SERVICES_MAX: usize = 32;
 
 /// The most addresses one host has.
 pub const ADDRESSES_MAX: usize = 8;
+
+/// The most hosts at one address: a device is one, and has a new name while
+/// the one it had before lasts.
+pub const NAMES_MAX: usize = 4;
 
 /// The longest text record kept.
 pub const TEXT_MAX: usize = 512;
@@ -328,6 +333,21 @@ impl Registry {
             return Ok(granted);
         }
 
+        // An address is its first key's until that one's lease ends, as a
+        // name is: nobody else says what is there.
+        let is_free = |address: &Ipv6Addr| {
+            let others = self.hosts.iter().filter(|host| host.name != update.host);
+            let there: Vec<_> = others
+                .filter(|host| host.addresses.contains(address))
+                .collect();
+            there.len() < NAMES_MAX && there.iter().all(|host| host.key == update.key)
+        };
+        let mut addresses = update.addresses;
+        addresses.retain(is_free);
+        if addresses.is_empty() {
+            return Err(Rcode::REFUSED);
+        }
+
         // Only what is registered counts: a device takes a new name each time
         // it can be paired, and one it only holds still makes room for the
         // next.
@@ -374,7 +394,7 @@ impl Registry {
                 self.hosts.last_mut().ok_or(Rcode::SERVFAIL)?
             }
         };
-        host.addresses = update.addresses;
+        host.addresses = addresses;
         host.until = until;
         host.held_until = held_until;
         for (instance, at) in update.services {
@@ -821,9 +841,17 @@ pub fn fuzzed(mut data: &[u8], on_network: impl Fn(&Ipv6Addr) -> bool) {
             assert!(one.text.len() <= TEXT_MAX);
             assert!(one.subtypes.len() <= SUBTYPES_MAX && one.until > now);
         }
+        let mut there: HashMap<Ipv6Addr, Vec<[u8; 64]>> = HashMap::new();
         for host in &taken.hosts {
             assert!(host.services.len() <= SERVICES_MAX);
             assert!(host.until <= host.held_until);
+            for address in &host.addresses {
+                there.entry(*address).or_default().push(host.key);
+            }
+        }
+        for keys in there.values() {
+            assert!(keys.len() <= NAMES_MAX, "too many names at one address");
+            assert!(keys.iter().all(|key| Some(key) == keys.first()), "two keys");
         }
         assert!(taken.hosts.len() <= HOSTS_MAX);
         now += Duration::from_secs(20);

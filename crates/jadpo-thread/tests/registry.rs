@@ -5,7 +5,9 @@
 use std::net::Ipv6Addr;
 use std::time::{Duration, Instant};
 
-use jadpo_thread::srp::{HOSTS_MAX, Kind, Registry, SERVICES_MAX, SUBTYPES_MAX, TEXT_MAX};
+use jadpo_thread::srp::{
+    HOSTS_MAX, Kind, NAMES_MAX, Registry, SERVICES_MAX, SUBTYPES_MAX, TEXT_MAX,
+};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 
@@ -369,6 +371,69 @@ fn a_name_is_its_first_keys_until_its_key_lease_ends() {
     assert_eq!(registry.matter(free)[0].addresses, [address(9)]);
 }
 
+/// A device's address is its own while it is registered there: another key
+/// says nothing of it, however it names itself, and so opens nothing to the
+/// home at it. One that was reset, and has a new key, waits for its own old
+/// lease at most, not for as long as its name is held.
+#[test]
+fn an_address_is_its_first_keys_until_its_lease_ends() {
+    let (mut registry, now) = (Registry::default(), Instant::now());
+    let (first, second) = (key(), key());
+    let update = plug(&first).leased(3600, 86400).signed(&first);
+    assert_eq!(code(registry.update(&update, now, on_network)), OK);
+    let instance = "0A1B2C3D4E5F6071-0000000000000666._matter._tcp";
+    let of = |own: &SigningKey| {
+        Update::of("other", own, address(1)).service("other", instance, TYPE, 7000)
+    };
+    let theirs = of(&second).signed(&second);
+    let there = |registry: &Registry, at: Instant| -> Vec<(u16, Vec<Ipv6Addr>)> {
+        let found = registry.matter(at).into_iter();
+        found.map(|one| (one.port, one.addresses)).collect()
+    };
+    let soon = now + Duration::from_secs(3599);
+    for at in [now, soon] {
+        let answer = registry.update(&theirs, at, on_network);
+        assert_eq!(code(answer), REFUSED);
+        assert_eq!(there(&registry, at), [(5540, vec![address(1)])]);
+    }
+    // At an address of its own beside it, it is there alone.
+    let both = of(&second).with(record("other", AAAA, IN, &address(2).octets()));
+    let answer = registry.update(&both.signed(&second), now, on_network);
+    assert_eq!(code(answer), OK);
+    let expected = [(5540, vec![address(1)]), (7000, vec![address(2)])];
+    assert_eq!(there(&registry, now), expected);
+    // The lease ends, though the first's name is held for a day.
+    let later = now + Duration::from_secs(3601);
+    assert_eq!(code(registry.update(&theirs, later, on_network)), OK);
+    assert_eq!(there(&registry, later), [(7000, vec![address(1)])]);
+    let update = plug(&first).signed(&first);
+    assert_eq!(code(registry.update(&update, later, on_network)), REFUSED);
+    // And it is anybody's as soon as it is taken back.
+    let gone = of(&second).leased(0, 86400).signed(&second);
+    assert_eq!(code(registry.update(&gone, later, on_network)), OK);
+    assert_eq!(code(registry.update(&update, later, on_network)), OK);
+}
+
+/// One device at one address doesn't take the room there is for all.
+#[test]
+fn an_address_has_few_names() {
+    let (mut registry, now, own) = (Registry::default(), Instant::now(), key());
+    let mut named = |name: &str, by: &SigningKey, at: Ipv6Addr| {
+        let update = Update::of(name, by, at).leased(97_200, 97_200);
+        code(registry.update(&update.signed(by), now, on_network))
+    };
+    for number in 0..HOSTS_MAX {
+        let expected = if number < NAMES_MAX { OK } else { REFUSED };
+        let name = format!("host{number}");
+        assert_eq!(named(&name, &own, address(1)), expected, "{number}");
+        assert_ne!(named(&name, &key(), address(1)), OK, "{number}");
+    }
+    // Those it has are heard still, and so is anybody else.
+    assert_eq!(named("host0", &own, address(1)), OK);
+    let other = key();
+    assert_eq!(named("plug", &other, address(2)), OK);
+}
+
 #[test]
 fn nothing_unsigned_or_signed_by_another_is_kept() {
     let (mut registry, now) = (Registry::default(), Instant::now());
@@ -533,7 +598,8 @@ fn what_is_kept_and_for_how_long_is_bounded() {
     // Hosts, each with a key of its own.
     for number in 1..=HOSTS_MAX {
         let own = key();
-        let update = Update::of(&format!("host{number}"), &own, address(1)).leased(60, 60);
+        let at = address(u16::try_from(number).unwrap() + 1);
+        let update = Update::of(&format!("host{number}"), &own, at).leased(60, 60);
         let expected = if number < HOSTS_MAX { OK } else { SERVFAIL };
         let answer = registry.update(&update.signed(&own), now, on_network);
         assert_eq!(code(answer), expected, "{number}");
@@ -544,7 +610,7 @@ fn what_is_kept_and_for_how_long_is_bounded() {
         OK
     );
     let later = now + Duration::from_secs(61);
-    let update = Update::of("late", &own, address(1));
+    let update = Update::of("late", &own, address(2));
     assert_eq!(
         code(registry.update(&update.signed(&own), later, on_network)),
         OK
@@ -612,7 +678,7 @@ fn hosts_with_nothing_registered_make_room_the_oldest_first() {
     assert_eq!(code(registry.update(&update, now, on_network)), OK);
     for number in 1..HOSTS_MAX {
         let own = key();
-        let update = Update::of(&host(number), &own, address(1));
+        let update = Update::of(&host(number), &own, address(3));
         for update in [update.signed(&own), update.leased(0, 86400).signed(&own)] {
             let answer = registry.update(&update, after(number), on_network);
             assert_eq!(code(answer), OK, "{number}");
