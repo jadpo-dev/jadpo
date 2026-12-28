@@ -33,11 +33,20 @@ work are out of scope.
 
 ## What to expect
 
-Jadpo is experimental. A fix lands on `main` and goes out in the next
-release, so only the newest release has every fix: older ones aren't
-patched. Expect an acknowledgement within a week, then a fix, or an explanation of
+Expect an acknowledgement within a week, then a fix, or an explanation of
 why it isn't one. We agree with you when the report and its fix are
 published, within 90 days of the report at the latest, and credit you
 unless you would rather not be named.
+
+A serious vulnerability is one we rate high or critical. Once we have
+confirmed one:
+
+- a release that fixes it is out within seven days;
+- it is announced as a
+  [security advisory on GitHub](https://github.com/jadpo-dev/jadpo/security/advisories)
+  and in the release's notes. To hear of each one, watch the repository on
+  GitHub: **Watch**, **Custom**, **Security alerts**.
+
+Fixes go into the newest release only: older ones aren't patched.
 
 How Jadpo is defended, and against whom, is in [docs/security.md](docs/security.md).
