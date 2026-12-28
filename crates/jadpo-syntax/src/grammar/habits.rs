@@ -73,7 +73,7 @@ fn source(p: &Parser<'_>, start: u32, end: u32) -> String {
 /// The spaces that start the line `at` is on.
 fn indent_at(p: &Parser<'_>, at: u32) -> String {
     let text = p.text();
-    let at = (at as usize).min(text.len());
+    let at = text.floor_char_boundary(at as usize);
     let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
     text[line..]
         .chars()
@@ -81,10 +81,11 @@ fn indent_at(p: &Parser<'_>, at: u32) -> String {
         .collect()
 }
 
-/// Where the line `at` is on starts, and where the next one does.
+/// Where the line `at` is on starts, and where the next one does. `at` may
+/// be inside a character, as one byte before an end can be.
 fn line_bounds(p: &Parser<'_>, at: u32) -> (u32, u32) {
     let text = p.text();
-    let at = (at as usize).min(text.len());
+    let at = text.floor_char_boundary(at as usize);
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i + 1);
     (start as u32, end as u32)
