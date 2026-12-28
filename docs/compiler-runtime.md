@@ -8567,7 +8567,10 @@ say how old they are. On a server that outlives the run, the first store a
 process uses starts a sweep in the background (`jadpo_test::leftovers`),
 one process at a time: it drops emptied copies made, and templates last
 used, over a day ago, and anything else of a run's after a week, unless
-somebody is connected to it. A template's last use is in its database
+somebody is connected to it. Beyond 256 emptied copies, and 256
+templates, those unused longest go however new they are, for up to five
+seconds a sweep, but for a template used in the last two hours, which a
+process may still be copying. A template's last use is in its database
 comment, since its name is a digest. A name with no time in it, as an
 older Jadpo gave, is left alone, but for a template, whose day starts
 when a sweep first sees it. A test whose database couldn't be
