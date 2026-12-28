@@ -50,7 +50,7 @@ impl Decider {
 pub struct Rule {
     /// `area.name`, lower case, for example `cli.unknown_command`.
     pub id: &'static str,
-    /// The language area (1–21) whose page documents the rule.
+    /// The language area (1–22) whose page documents the rule.
     pub area: u8,
     /// Whether a `decline` line may answer it instead of a fix.
     pub declinable: bool,
@@ -70,7 +70,7 @@ pub const ERROR_PAGES: &str = "https://jadpo.dev/docs/errors/";
 /// Each language area's name, as `docs/language/README.md` lists them:
 /// what a reader sees where the compiler points at an area, since a number
 /// is nothing a reader can follow.
-pub const AREAS: [&str; 21] = [
+pub const AREAS: [&str; 22] = [
     "Project layout and modules",
     "Values and types",
     "Logic",
@@ -92,9 +92,10 @@ pub const AREAS: [&str; 21] = [
     "Standard library",
     "Geospatial",
     "AI",
+    "Pages",
 ];
 
-/// The name of area `area` (1–21), or `""` for a number outside them.
+/// The name of area `area` (1–22), or `""` for a number outside them.
 pub fn area_name(area: u32) -> &'static str {
     (area as usize)
         .checked_sub(1)
@@ -815,6 +816,20 @@ rules! {
         "The package you are installing has code that offers something different from its committed `surface.jadpo_record`";
     INSTALL_YANKED: "install.yanked", area 14, Error, Human,
         "The release you asked for has been yanked, so it can't be newly installed";
+    JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
+        "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
+    JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,
+        "A journey's `path:` isn't a path, or one of its placeholders is typed, named twice or shares its segment";
+    JOURNEY_PATH_TAKEN: "journey.path_taken", area 22, Error, Agent,
+        "A journey's page has the address of a route or of another journey";
+    JOURNEY_ROUTE_INVALID: "journey.route_invalid", area 22, Error, Agent,
+        "A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage";
+    JOURNEY_STAGE_MISSING: "journey.stage_missing", area 22, Error, Agent,
+        "A journey leaves out a stage its record can be at";
+    JOURNEY_STAGE_NEXT_REQUIRED: "journey.stage_next_required", area 22, Error, Agent,
+        "A journey's stage doesn't say who it waits for or how it ends, says both, or ends where the record can still move on";
+    JOURNEY_STAGES_INVALID: "journey.stages_invalid", area 22, Error, Agent,
+        "A journey's `stages:` doesn't name an entity's stage field, or lists a stage twice or one the field doesn't have";
     LATER_AFTER_INVALID: "later.after_invalid", area 12, Error, Agent,
         "A later run's `after:` is written as a duration of zero or less";
     LATER_CONTEXT: "later.context", area 12, Error, Agent,

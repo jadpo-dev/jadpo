@@ -73,6 +73,7 @@ pub enum SyntaxKind {
     EMITTED_KW,
     END_KW,
     INCLUDE_KW,
+    JOURNEY_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
@@ -126,6 +127,7 @@ pub enum SyntaxKind {
     RESOURCE_DECL,
     PROVIDE_DECL,
     TOOLS_DECL,
+    JOURNEY_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -172,6 +174,7 @@ pub enum SyntaxKind {
     PROPAGATE_EXPR,
     LAMBDA_EXPR,
     ROUTE_PATH_EXPR,
+    ROUTE_REF_EXPR,
     GENERIC_EXPR,
     NULLABLE_EXPR,
     ELISION_EXPR,
@@ -270,6 +273,7 @@ const ALL: [SyntaxKind; 192] = [
     EMITTED_KW,
     END_KW,
     INCLUDE_KW,
+    JOURNEY_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
@@ -323,6 +327,7 @@ const ALL: [SyntaxKind; 192] = [
     RESOURCE_DECL,
     PROVIDE_DECL,
     TOOLS_DECL,
+    JOURNEY_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -369,6 +374,7 @@ const ALL: [SyntaxKind; 192] = [
     PROPAGATE_EXPR,
     LAMBDA_EXPR,
     ROUTE_PATH_EXPR,
+    ROUTE_REF_EXPR,
     GENERIC_EXPR,
     NULLABLE_EXPR,
     ELISION_EXPR,
@@ -530,6 +536,7 @@ impl SyntaxKind {
             "emitted" => EMITTED_KW,
             "end" => END_KW,
             "include" => INCLUDE_KW,
+            "journey" => JOURNEY_KW,
             "matches" => MATCHES_KW,
             "metric" => METRIC_KW,
             "nearest" => NEAREST_KW,
@@ -616,6 +623,7 @@ impl SyntaxKind {
             EMITTED_KW => "emitted",
             END_KW => "end",
             INCLUDE_KW => "include",
+            JOURNEY_KW => "journey",
             MATCHES_KW => "matches",
             METRIC_KW => "metric",
             NEAREST_KW => "nearest",
@@ -703,6 +711,7 @@ macro_rules! T {
     [emitted] => { $crate::SyntaxKind::EMITTED_KW };
     [end] => { $crate::SyntaxKind::END_KW };
     [include] => { $crate::SyntaxKind::INCLUDE_KW };
+    [journey] => { $crate::SyntaxKind::JOURNEY_KW };
     [matches] => { $crate::SyntaxKind::MATCHES_KW };
     [metric] => { $crate::SyntaxKind::METRIC_KW };
     [nearest] => { $crate::SyntaxKind::NEAREST_KW };

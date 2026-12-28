@@ -88,6 +88,7 @@ pub enum Decl {
     ResourceDecl(ResourceDecl),
     ProvideDecl(ProvideDecl),
     ToolsDecl(ToolsDecl),
+    JourneyDecl(JourneyDecl),
     MetricDecl(MetricDecl),
     SingletonDecl(SingletonDecl),
 }
@@ -111,6 +112,7 @@ impl AstNode for Decl {
             || kind == RESOURCE_DECL
             || kind == PROVIDE_DECL
             || kind == TOOLS_DECL
+            || kind == JOURNEY_DECL
             || kind == METRIC_DECL
             || kind == SINGLETON_DECL
     }
@@ -167,6 +169,9 @@ impl AstNode for Decl {
         if kind == TOOLS_DECL {
             return Some(Self::ToolsDecl(ToolsDecl { syntax }));
         }
+        if kind == JOURNEY_DECL {
+            return Some(Self::JourneyDecl(JourneyDecl { syntax }));
+        }
         if kind == METRIC_DECL {
             return Some(Self::MetricDecl(MetricDecl { syntax }));
         }
@@ -194,6 +199,7 @@ impl AstNode for Decl {
             Self::ResourceDecl(it) => it.syntax(),
             Self::ProvideDecl(it) => it.syntax(),
             Self::ToolsDecl(it) => it.syntax(),
+            Self::JourneyDecl(it) => it.syntax(),
             Self::MetricDecl(it) => it.syntax(),
             Self::SingletonDecl(it) => it.syntax(),
         }
@@ -299,6 +305,12 @@ impl From<ProvideDecl> for Decl {
 impl From<ToolsDecl> for Decl {
     fn from(node: ToolsDecl) -> Decl {
         Decl::ToolsDecl(node)
+    }
+}
+
+impl From<JourneyDecl> for Decl {
+    fn from(node: JourneyDecl) -> Decl {
+        Decl::JourneyDecl(node)
     }
 }
 
@@ -1459,6 +1471,39 @@ impl ToolsDecl {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct JourneyDecl {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for JourneyDecl {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == JOURNEY_DECL
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl JourneyDecl {
+    pub fn journey_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, JOURNEY_KW)
+    }
+    pub fn name(&self) -> Option<Name> {
+        support::child(&self.syntax)
+    }
+    pub fn member_list(&self) -> Option<MemberList> {
+        support::child(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MetricDecl {
     pub(crate) syntax: SyntaxNode,
 }
@@ -1865,6 +1910,7 @@ pub enum Expr {
     PropagateExpr(PropagateExpr),
     LambdaExpr(LambdaExpr),
     RoutePathExpr(RoutePathExpr),
+    RouteRefExpr(RouteRefExpr),
     GenericExpr(GenericExpr),
     NullableExpr(NullableExpr),
     ElisionExpr(ElisionExpr),
@@ -1890,6 +1936,7 @@ impl AstNode for Expr {
             || kind == PROPAGATE_EXPR
             || kind == LAMBDA_EXPR
             || kind == ROUTE_PATH_EXPR
+            || kind == ROUTE_REF_EXPR
             || kind == GENERIC_EXPR
             || kind == NULLABLE_EXPR
             || kind == ELISION_EXPR
@@ -1948,6 +1995,9 @@ impl AstNode for Expr {
         if kind == ROUTE_PATH_EXPR {
             return Some(Self::RoutePathExpr(RoutePathExpr { syntax }));
         }
+        if kind == ROUTE_REF_EXPR {
+            return Some(Self::RouteRefExpr(RouteRefExpr { syntax }));
+        }
         if kind == GENERIC_EXPR {
             return Some(Self::GenericExpr(GenericExpr { syntax }));
         }
@@ -1981,6 +2031,7 @@ impl AstNode for Expr {
             Self::PropagateExpr(it) => it.syntax(),
             Self::LambdaExpr(it) => it.syntax(),
             Self::RoutePathExpr(it) => it.syntax(),
+            Self::RouteRefExpr(it) => it.syntax(),
             Self::GenericExpr(it) => it.syntax(),
             Self::NullableExpr(it) => it.syntax(),
             Self::ElisionExpr(it) => it.syntax(),
@@ -2088,6 +2139,12 @@ impl From<LambdaExpr> for Expr {
 impl From<RoutePathExpr> for Expr {
     fn from(node: RoutePathExpr) -> Expr {
         Expr::RoutePathExpr(node)
+    }
+}
+
+impl From<RouteRefExpr> for Expr {
+    fn from(node: RouteRefExpr) -> Expr {
+        Expr::RouteRefExpr(node)
     }
 }
 
@@ -3413,6 +3470,36 @@ impl AstNode for RoutePathExpr {
 }
 
 impl RoutePathExpr {
+    pub fn route_path(&self) -> Option<RoutePath> {
+        support::child(&self.syntax)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RouteRefExpr {
+    pub(crate) syntax: SyntaxNode,
+}
+
+impl AstNode for RouteRefExpr {
+    fn can_cast(kind: SyntaxKind) -> bool {
+        kind == ROUTE_REF_EXPR
+    }
+    fn cast(syntax: SyntaxNode) -> Option<Self> {
+        if Self::can_cast(syntax.kind()) {
+            Some(Self { syntax })
+        } else {
+            None
+        }
+    }
+    fn syntax(&self) -> &SyntaxNode {
+        &self.syntax
+    }
+}
+
+impl RouteRefExpr {
+    pub fn method(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, IDENT)
+    }
     pub fn route_path(&self) -> Option<RoutePath> {
         support::child(&self.syntax)
     }

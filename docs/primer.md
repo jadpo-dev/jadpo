@@ -14,7 +14,7 @@ sign-in, who may see and change what, settings, outside calls,
 background work and tests. You write each rule once, where the language
 puts it, and the compiler applies it everywhere.
 
-Jadpo has no front end: a web page or a phone app calls it over HTTP.
+Jadpo draws no web pages yet: a website or a phone app calls it over HTTP.
 It is at version 0.x, so a new minor release can still break your app.
 
 Some TypeScript habits don't carry over, and the compiler shows the Jadpo

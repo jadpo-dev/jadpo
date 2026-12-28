@@ -135,7 +135,7 @@ pub use constant::{Constant, Hidden};
 pub use enums::{
     Access, AuditBy, AuditChange, AuthenticationMethod, AuthenticationStrength, BatchState,
     ClientAddressSource, CodeForm, ComponentStyle, Confirmation, CsvFormat, DeployTarget, Driver,
-    Dst, ERASED_AT, EntityChange, Erasure, FieldAccess, FieldChange, FlagKey, Generated,
+    Dst, ERASED_AT, Ending, EntityChange, Erasure, FieldAccess, FieldChange, FlagKey, Generated,
     HttpMethod, Idempotency, IndexKind, InvalidDay, LOCALE, MembershipScope, MoneyDisplay,
     MoneyPrecision, MoneySign, Month, MqttVersion, NormalForm, OnDelete, PrivacyRequestKind,
     PrivacyRequestSource, ProviderEnvironment, RateLimitKey, Rounding, RouteAuthentication,

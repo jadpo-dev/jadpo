@@ -166,6 +166,16 @@ fn an_attempts_mappings_are_one_per_line() {
 }
 
 #[test]
+fn a_journeys_route_is_its_method_one_space_and_its_path() {
+    assert_eq!(
+        fmt(
+            "journey PlaceOrder {\n  path: /orders/{order_id}\n  load: GET   /api/orders/{order_id}\n}\n"
+        ),
+        "journey PlaceOrder {\n    path: /orders/{order_id}\n    load: GET /api/orders/{order_id}\n}\n"
+    );
+}
+
+#[test]
 fn routes_keep_their_paths_whole() {
     assert_eq!(
         fmt(

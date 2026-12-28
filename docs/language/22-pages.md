@@ -101,3 +101,13 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A journey's buttons | Not built yet. |
 | Who may open a page, and who sees what | Not built yet. |
 | Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
+
+### Errors
+
+- [`journey.item_invalid`](../errors/journey.item_invalid.md)
+- [`journey.path_invalid`](../errors/journey.path_invalid.md)
+- [`journey.path_taken`](../errors/journey.path_taken.md)
+- [`journey.route_invalid`](../errors/journey.route_invalid.md)
+- [`journey.stage_missing`](../errors/journey.stage_missing.md)
+- [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
+- [`journey.stages_invalid`](../errors/journey.stages_invalid.md)

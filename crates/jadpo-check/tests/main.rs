@@ -80,6 +80,7 @@ mod in_memory;
 mod incremental;
 mod isolation;
 mod jadpo_version;
+mod journeys;
 mod json_columns;
 mod kafka;
 mod kept_conditions;

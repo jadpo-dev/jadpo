@@ -107,6 +107,9 @@ pub(crate) struct Parser<'a> {
     /// Where the current member's value starts, so the `?` of a type
     /// written there isn't read as a ternary.
     pub(crate) member_value_start: Option<u32>,
+    /// Whether a page's declaration is being read, where a member's value
+    /// may name a route, `GET /orders/{order_id}` (area 22).
+    pub(crate) in_page: bool,
     depth: u32,
     too_deep: bool,
     error_starts: std::collections::HashSet<u32>,
@@ -141,6 +144,7 @@ impl<'a> Parser<'a> {
             in_body: false,
             stmt_value_start: None,
             member_value_start: None,
+            in_page: false,
             depth: 0,
             too_deep: false,
             error_starts: std::collections::HashSet::new(),

@@ -226,8 +226,12 @@ impl Part<'_> {
             Decl::ProvideDecl(d) => self.mapping(d),
             // A metric isn't a node of the graph yet (chunk O1): the
             // plan carries it by name. Nor is a tools declaration (chunk
-            // V9): its tools are its actions', which the plan reads.
-            Decl::MetricDecl(_) | Decl::ToolsDecl(_) | Decl::SingletonDecl(_) => {}
+            // V9): its tools are its actions', which the plan reads; nor a
+            // journey until pages are drawn (chunk PG6).
+            Decl::MetricDecl(_)
+            | Decl::ToolsDecl(_)
+            | Decl::JourneyDecl(_)
+            | Decl::SingletonDecl(_) => {}
         }
     }
 

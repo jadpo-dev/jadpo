@@ -1,0 +1,257 @@
+# `journey.path_taken`
+
+A journey's page has the address of a route or of another journey.
+
+## Why Jadpo refuses it
+
+One program may serve an app's pages and its routes. An address that means
+both would show some people a page and others raw data.
+
+## What it looks like
+
+```jadpo check project=e-journey-path-taken file=app.jadpo hidden
+application {
+    apis: {
+        shop: {
+            prefix: /api
+        }
+    }
+}
+```
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/types/repair_stage.jadpo hidden
+/// Where a repair is.
+type RepairStage = Enum {
+    booked
+    mended
+    cancelled
+}
+```
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/entities/repair.jadpo hidden migrate=initial
+use repairs/types { RepairStage }
+
+/// A bicycle left to be mended.
+entity Repair {
+    id: Uuid
+    stage: RepairStage
+    urgent: Bool
+
+    lifecycle: {
+        initial: {
+            stage: RepairStage.booked
+        }
+        transitions: {
+            finish: {
+                when: stage == RepairStage.booked
+                set: {
+                    stage: RepairStage.mended
+                }
+            }
+            cancel: {
+                when: stage == RepairStage.booked
+                set: {
+                    stage: RepairStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/types/repair_view.jadpo hidden
+use repairs/types { RepairStage }
+
+/// A repair as its owner sees it.
+type RepairView = Output {
+    stage: RepairStage
+}
+```
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/queries/find_repair.jadpo hidden
+use repairs/entities { Repair, RepairNotFound }
+use repairs/types { RepairView }
+
+/// One repair.
+query find_repair(repair_id: Repair.id) fails RepairNotFound -> RepairView {
+    from: Repair
+    where: Repair.id == repair_id
+    select: RepairView
+}
+```
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/routes/repairs.jadpo hidden
+use repairs/entities { Repair }
+use repairs/queries { find_repair }
+use repairs/types { RepairView }
+
+/// Repairs.
+routes Repairs {
+    prefix: /repairs
+
+    /// One repair.
+    GET /{repair_id: Repair.id} {
+        output: RepairView
+        authentication: RouteAuthentication.none
+        run: find_repair(repair_id)
+    }
+}
+```
+
+`domains/repairs/journeys/book_repair.jadpo`:
+
+```jadpo check project=e-journey-path-taken file=domains/repairs/journeys/book_repair.jadpo expect=journey.path_taken
+use repairs/entities { Repair }
+
+/// Someone books a repair and collects their bicycle.
+journey BookRepair {
+    path: /api/repairs/{repair_id}
+    load: GET /api/repairs/{repair_id}
+
+    stages: Repair.stage {
+        booked: {
+            waits_for: {
+                workshop: 3d
+            }
+        }
+        mended: {
+            ends: Ending.goal
+        }
+        cancelled: {
+            ends: Ending.stopped
+        }
+    }
+}
+```
+
+## How to fix it
+
+**Give the page an address outside the API's prefix.** Here the API is under
+`/api`, so the page can have the plain address:
+
+```jadpo check project=e-journey-path-taken-fixed file=app.jadpo hidden
+application {
+    apis: {
+        shop: {
+            prefix: /api
+        }
+    }
+}
+```
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/types/repair_stage.jadpo hidden
+/// Where a repair is.
+type RepairStage = Enum {
+    booked
+    mended
+    cancelled
+}
+```
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/entities/repair.jadpo hidden migrate=initial
+use repairs/types { RepairStage }
+
+/// A bicycle left to be mended.
+entity Repair {
+    id: Uuid
+    stage: RepairStage
+    urgent: Bool
+
+    lifecycle: {
+        initial: {
+            stage: RepairStage.booked
+        }
+        transitions: {
+            finish: {
+                when: stage == RepairStage.booked
+                set: {
+                    stage: RepairStage.mended
+                }
+            }
+            cancel: {
+                when: stage == RepairStage.booked
+                set: {
+                    stage: RepairStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/types/repair_view.jadpo hidden
+use repairs/types { RepairStage }
+
+/// A repair as its owner sees it.
+type RepairView = Output {
+    stage: RepairStage
+}
+```
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/queries/find_repair.jadpo hidden
+use repairs/entities { Repair, RepairNotFound }
+use repairs/types { RepairView }
+
+/// One repair.
+query find_repair(repair_id: Repair.id) fails RepairNotFound -> RepairView {
+    from: Repair
+    where: Repair.id == repair_id
+    select: RepairView
+}
+```
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/routes/repairs.jadpo hidden
+use repairs/entities { Repair }
+use repairs/queries { find_repair }
+use repairs/types { RepairView }
+
+/// Repairs.
+routes Repairs {
+    prefix: /repairs
+
+    /// One repair.
+    GET /{repair_id: Repair.id} {
+        output: RepairView
+        authentication: RouteAuthentication.none
+        run: find_repair(repair_id)
+    }
+}
+```
+
+`domains/repairs/journeys/book_repair.jadpo`:
+
+```jadpo check project=e-journey-path-taken-fixed file=domains/repairs/journeys/book_repair.jadpo
+use repairs/entities { Repair }
+
+/// Someone books a repair and collects their bicycle.
+journey BookRepair {
+    path: /repairs/{repair_id}
+    load: GET /api/repairs/{repair_id}
+
+    stages: Repair.stage {
+        booked: {
+            waits_for: {
+                workshop: 3d
+            }
+        }
+        mended: {
+            ends: Ending.goal
+        }
+        cancelled: {
+            ends: Ending.stopped
+        }
+    }
+}
+```
+
+## Related
+
+- [Journeys](../language/22-pages.md#journeys)
