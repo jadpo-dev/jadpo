@@ -404,7 +404,7 @@ fn read(html: &str) -> String {
 
 /// Everything a browser would send of `html`'s form but its buttons: what
 /// is hidden, typed and chosen.
-fn filled(html: &str) -> Vec<(String, String)> {
+pub(crate) fn filled(html: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for tag in html.split("<input ").skip(1) {
         let tag = tag.split_once('>').map_or(tag, |(tag, _)| tag);
@@ -413,7 +413,8 @@ fn filled(html: &str) -> Vec<(String, String)> {
                 .and_then(|(_, rest)| rest.split_once('"'))
                 .map(|(value, _)| read(value))
         };
-        if tag.contains("type=\"radio\"") && !tag.contains(" checked") {
+        let picks = ["type=\"radio\"", "type=\"checkbox\""];
+        if picks.iter().any(|kind| tag.contains(kind)) && !tag.contains(" checked") {
             continue;
         }
         if let (Some(name), Some(held)) =
@@ -439,13 +440,23 @@ fn filled(html: &str) -> Vec<(String, String)> {
 
 /// Posts `html`'s form with each of `answers` filled in, by the button `go`.
 fn sent(root: &Path, html: &str, answers: &[(&str, &str)], go: &str) -> Response {
+    sent_to(root, "/repairs", html, answers, go)
+}
+
+pub(crate) fn sent_to(
+    root: &Path,
+    path: &str,
+    html: &str,
+    answers: &[(&str, &str)],
+    go: &str,
+) -> Response {
     let mut fields = filled(html);
     for (name, value) in answers {
         fields.retain(|(held, _)| held != name);
         fields.push(((*name).to_string(), (*value).to_string()));
     }
     fields.push(("_go".to_string(), go.to_string()));
-    posted(root, "/repairs", &fields)
+    posted(root, path, &fields)
 }
 
 fn posted(root: &Path, path: &str, fields: &[(String, String)]) -> Response {
@@ -476,13 +487,13 @@ fn heading(html: &str) -> &str {
 }
 
 /// `response`'s page, which has this status and heading.
-fn at(response: &Response, status: u16, title: &str) -> String {
+pub(crate) fn at(response: &Response, status: u16, title: &str) -> String {
     let html = text(response);
     assert_eq!((response.status, heading(&html)), (status, title), "{html}");
     html
 }
 
-fn has(html: &str, wanted: &[&str]) {
+pub(crate) fn has(html: &str, wanted: &[&str]) {
     for wanted in wanted {
         assert!(html.contains(wanted), "{wanted}\n{html}");
     }

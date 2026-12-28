@@ -268,8 +268,30 @@ journey FollowRepair {
 A step with a choice in it writes `fields:` as a block, where a field with
 nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
 values are the choices, by the words the language files give them
-([Enums with wording](10-configuration-and-time.md#enums-with-wording)). A list whose rows hold another record's id is a
-basket: the person adds as many as they want.
+([Enums with wording](10-configuration-and-time.md#enums-with-wording)).
+
+An answer can be several things:
+
+| The field's type | What the page shows |
+|---|---|
+| `List` or `Set` of an enum | A box to tick for each value. |
+| `List` or `Set` of a record's id | A box to tick for each choice `from:` lists. |
+| `List` of a type with a record's id and one `Int` | A basket: what `from:` lists, each with a button that adds it, how many of each, and with `price:`, what they come to. |
+
+A basket's rows look like this:
+
+```jadpo fragment
+type LineInput = Input {
+    product_id: Product.id
+    count: Int {
+        min: 1
+        max: 12
+    }
+}
+```
+
+At least one thing has to be added, unless the field is optional. With `left:`,
+nobody goes on with more than there are.
 
 ### What the compiler checks in a form
 
@@ -1081,6 +1103,8 @@ classes, which stay the same from release to release:
 | `.field`, `.label`, `.hint` | One question, its label and its hint |
 | `.choices`, `.choice`, `.price`, `.left`, `.none` | What there is to choose from, one of them, its price, how many are left, and that there are none |
 | `.wrong`, `.refused` | A mistake beside its answer, and a refusal above the page |
+| `.basket`, `.line`, `.name`, `.count`, `.total` | What is in a basket or can be added to it, one of them, its name, how many, and what they come to |
+| `.first` | A button nobody sees, so that pressing return goes on |
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
@@ -1111,14 +1135,14 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 |---|---|
 | `journey`, its address, its route and its stages | Built, and drawn. |
 | A journey's words, in each language | Built, and drawn. |
-| A journey's form | Built, and drawn, except one with a list or a basket. |
+| A journey's form, with choices and baskets | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page, and buttons in a list's rows | Not built yet. |
-| Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
+| A basket kept between visits, and choices that depend on an earlier answer | Not built yet. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |

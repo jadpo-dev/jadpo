@@ -1,0 +1,335 @@
+//! A form that asks for several things (area 22, "Forms"; chunk PG10): a
+//! basket, whose rows say how many, and answers that are ticked, filled in
+//! as a browser with no script does. The routes here read no store.
+
+use std::path::Path;
+
+use crate::drawn_forms::{at, has, sent_to};
+use crate::served_openapi::{get_with, project};
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+    ),
+    (
+        "domains/bakery/types/stage.jadpo",
+        "/// Where an order is.\ntype Stage = Enum {\n    placed\n    collected\n}\n",
+    ),
+    (
+        "domains/bakery/types/extra.jadpo",
+        "/// What goes with it.\ntype Extra = Enum {\n    sliced\n    gift_wrapped\n}\n",
+    ),
+    (
+        "domains/bakery/entities/bread.jadpo",
+        "/// Something baked.\nentity Bread {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/bakery/entities/bake_order.jadpo",
+        "use bakery/types { Stage }\n\n/// An order for bread.\nentity BakeOrder {\n    id: Uuid\n    stage: Stage\n\n    lifecycle: {\n        initial: {\n            stage: Stage.placed\n        }\n        transitions: {\n            collect: {\n                when: stage == Stage.placed\n                set: {\n                    stage: Stage.collected\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/bakery/failures/sold_out.jadpo",
+        "/// Someone else had the last one.\ntype SoldOut = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/bakery/types/order_input.jadpo",
+        r"use bakery/entities { Bread }
+use bakery/types { Extra }
+
+/// One bread, and how many.
+type LineInput = Input {
+    bread_id: Bread.id
+    count: Int {
+        min: 1
+        max: 12
+    }
+}
+
+/// What someone orders.
+type OrderInput = Input {
+    lines: List<LineInput>
+    extras: Set<Extra>
+}
+",
+    ),
+    (
+        "domains/bakery/types/bread_view.jadpo",
+        "use bakery/entities { Bread }\n\n/// A bread to choose.\ntype BreadView = Output {\n    id: Bread.id\n    name: Text\n    price: Money\n    left: Int\n}\n",
+    ),
+    (
+        "domains/bakery/types/order_view.jadpo",
+        "use bakery/entities { BakeOrder }\nuse bakery/types { Stage }\n\n/// An order.\ntype OrderView = Output {\n    id: BakeOrder.id\n    stage: Stage\n    loaves: Int\n}\n",
+    ),
+    (
+        "domains/bakery/actions/list_breads.jadpo",
+        r#"use bakery/entities { Bread }
+use bakery/types { BreadView }
+
+/// Every bread.
+action list_breads() -> List<BreadView> {
+    return [
+        BreadView {
+            id: Bread.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+            name: "Rye <dark>"
+            price: money.from_minor(325, Currency.gbp)
+            left: 3
+        },
+        BreadView {
+            id: Bread.id(Uuid("00000000-0000-4000-8000-0000000000a2"))
+            name: "Bun"
+            price: money.from_minor(90, Currency.gbp)
+            left: 40
+        },
+        BreadView {
+            id: Bread.id(Uuid("00000000-0000-4000-8000-0000000000a3"))
+            name: "Bagel"
+            price: money.from_minor(110, Currency.gbp)
+            left: 0
+        }
+    ]
+}
+"#,
+    ),
+    (
+        "domains/bakery/actions/place_order.jadpo",
+        r#"use bakery/entities { BakeOrder }
+use bakery/failures { SoldOut }
+use bakery/types { OrderInput, OrderView, Stage }
+
+/// Orders bread.
+action place_order(input: OrderInput) fails SoldOut -> OrderView {
+    var loaves: Int = list.sum(input.lines, line -> line.count)
+    if (loaves > 10) {
+        reject SoldOut
+    }
+    return OrderView {
+        id: BakeOrder.id(Uuid("00000000-0000-4000-8000-0000000000b1"))
+        stage: Stage.placed
+        loaves: loaves
+    }
+}
+"#,
+    ),
+    (
+        "domains/bakery/actions/show_order.jadpo",
+        "use bakery/entities { BakeOrder }\nuse bakery/types { OrderView, Stage }\n\n/// One order.\naction show_order(order_id: BakeOrder.id) -> OrderView {\n    return OrderView {\n        id: order_id\n        stage: Stage.placed\n        loaves: 1\n    }\n}\n",
+    ),
+    (
+        "domains/bakery/routes/api_orders.jadpo",
+        r"use bakery/actions { list_breads, place_order, show_order }
+use bakery/entities { BakeOrder }
+use bakery/types { BreadView, OrderInput, OrderView }
+
+/// Orders for bread.
+routes ApiOrders {
+    prefix: /api/orders
+
+    /// What there is.
+    GET /breads {
+        authentication: RouteAuthentication.none
+        output: List<BreadView>
+        run: list_breads()
+    }
+
+    /// Orders some.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: OrderInput
+        output: OrderView
+        run: place_order(input)
+    }
+
+    /// One order.
+    GET /{order_id: BakeOrder.id} {
+        authentication: RouteAuthentication.none
+        output: OrderView
+        run: show_order(order_id)
+    }
+}
+",
+    ),
+    (
+        "domains/bakery/journeys/order_bread.jadpo",
+        r"use bakery/entities { BakeOrder }
+use bakery/types { BreadView }
+
+/// Someone orders bread and collects it.
+journey OrderBread {
+    path: /orders/{order_id}
+    load: GET /api/orders/{order_id}
+
+    form: {
+        on_submit: POST /api/orders
+        steps: {
+            bread: {
+                fields: {
+                    lines: {
+                        from: GET /api/orders/breads
+                        name: BreadView.name
+                        price: BreadView.price
+                        left: BreadView.left
+                    }
+                }
+            }
+            extras: {
+                fields: [extras]
+            }
+        }
+        if_refused: {
+            SoldOut: {
+                back_to: lines
+            }
+        }
+    }
+
+    stages: BakeOrder.stage {
+        placed: {
+            waits_for: {
+                bakery: 1d
+            }
+        }
+        collected: {
+            ends: Ending.goal
+        }
+    }
+}
+",
+    ),
+    (
+        "domains/bakery/translations/en_gb.jadpo",
+        r#"translations {
+    order_bread: {
+        form: {
+            steps: {
+                bread: "What would you like?" {
+                    fields: {
+                        lines: "Your bread" {
+                            none: "Nothing in your basket yet."
+                            add: "Add {name}"
+                            count: "How many"
+                            remove: "Remove"
+                            total: "Total"
+                            left: {
+                                some: "{left} left"
+                                none: "Sold out"
+                                short: "Only {left} left"
+                            }
+                        }
+                    }
+                }
+                extras: "Anything else?" {
+                    fields: {
+                        extras: "Extras"
+                    }
+                }
+            }
+            check: "Check your order" {
+                send: "Order"
+            }
+        }
+        stages: {
+            placed: "We're baking it"
+            collected: "Enjoy your bread"
+        }
+    }
+    extra: {
+        sliced: "Sliced"
+        gift_wrapped: "Gift wrapped"
+    }
+    sold_out: "Someone else had the last one."
+}
+"#,
+    ),
+    (
+        "policy.jadpo",
+        "use bakery\n\npolicy {\n    actions: {\n        bakery.list_breads: [Access.public]\n        bakery.place_order: [Access.public]\n        bakery.show_order: [Access.public]\n    }\n}\n",
+    ),
+];
+
+const RYE: &str = "lines.00000000-0000-4000-8000-0000000000a1";
+const BUN: &str = "lines.00000000-0000-4000-8000-0000000000a2";
+const BAGEL: &str = "lines.00000000-0000-4000-8000-0000000000a3";
+
+#[test]
+fn a_basket_is_filled_checked_and_sent() {
+    let root = project("drawn_baskets", FILES);
+    let send = |html: &str, answers: &[(&str, &str)], go: &str| {
+        sent_to(&root, "/orders", html, answers, go)
+    };
+    let title = "What would you like?";
+    let empty = at(&opened(&root), 200, title);
+    has(
+        &empty,
+        &[
+            "<p class=\"none\">Nothing in your basket yet.</p>",
+            &format!("value=\"add:{RYE}\""),
+            ">Add Rye &lt;dark&gt;</button>",
+            "<span class=\"price\">£3.25</span>",
+            "Sold out",
+        ],
+    );
+    assert!(!empty.contains(&format!("add:{BAGEL}")), "{empty}");
+    assert!(!empty.contains("class=\"total\""), "{empty}");
+    // Return goes on; it never adds what is first.
+    let first = empty.split("<button ").nth(1).expect("a button");
+    assert!(first.contains("value=\"next\""), "{first}");
+
+    // Nothing in it isn't an order.
+    let html = at(&send(&empty, &[], "next"), 422, title);
+    has(&html, &["Choose one of these."]);
+
+    let html = at(&send(&empty, &[], &format!("add:{RYE}")), 200, title);
+    has(&html, &[&format!("name=\"{RYE}\""), "value=\"1\"", "£3.25</output>"]);
+    let html = at(&send(&html, &[], &format!("add:{BUN}")), 200, title);
+    has(&html, &["£4.15</output>"]);
+    // A count is typed, and what is beside it follows at the next press.
+    let html = at(&send(&html, &[(BUN, "2")], &format!("add:{RYE}")), 200, title);
+    has(&html, &["£8.30</output>"]);
+    let html = at(&send(&html, &[], &format!("remove:{BUN}")), 200, title);
+    has(&html, &["£6.50</output>", &format!("add:{BUN}")]);
+    // None of it takes it out.
+    let gone = at(&send(&html, &[(RYE, "0")], "next"), 422, title);
+    has(&gone, &["Nothing in your basket yet."]);
+
+    // What isn't a number, and more than the route takes.
+    let wrong = at(&send(&html, &[(RYE, "two")], "next"), 422, title);
+    has(&wrong, &["value=\"two\"", "id=\"lines-wrong\""]);
+    at(&send(&html, &[(RYE, "13")], "next"), 422, title);
+
+    // The extras are ticked, or none are.
+    let extras = at(&send(&html, &[], "next"), 200, "Anything else?");
+    has(&extras, &["type=\"checkbox\"", "name=\"extras.sliced\""]);
+    let check = at(&send(&extras, &[], "next"), 200, "Check your order");
+    has(&check, &["2 × Rye &lt;dark&gt;<br>Total: £6.50"]);
+    let ticked = [("extras.sliced", "1"), ("extras.gift_wrapped", "1")];
+    let check = at(&send(&extras, &ticked, "next"), 200, "Check your order");
+    has(&check, &["Sliced<br>Gift wrapped"]);
+    let back = at(&send(&check, &[], "change.extras"), 200, "Anything else?");
+    assert_eq!(back.matches(" checked").count(), 2, "{back}");
+
+    // More than are left goes back to the basket, which says how many are.
+    let much = at(&send(&html, &[(RYE, "4")], "next"), 200, "Anything else?");
+    let html = at(&send(&much, &[], "next"), 422, title);
+    has(&html, &["Only 3 left", "value=\"4\""]);
+
+    let sent = send(&check, &[], "send");
+    assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
+    let to = sent
+        .headers
+        .iter()
+        .find(|(name, _)| name == "location")
+        .map(|(_, to)| to.as_str());
+    assert_eq!(to, Some("/orders/00000000-0000-4000-8000-0000000000b1"));
+
+    // The route has the last word, beside the basket, which is kept.
+    let mut many = at(&opened(&root), 200, title);
+    many = at(&send(&many, &[(BUN, "12")], "next"), 200, "Anything else?");
+    many = at(&send(&many, &[], "next"), 200, "Check your order");
+    let html = at(&send(&many, &[], "send"), 409, title);
+    has(&html, &["Someone else had the last one.", "value=\"12\""]);
+}
+
+fn opened(root: &Path) -> jadpo_runtime::http::Response {
+    get_with(root, "/orders", &[("host", "spokes.test")])
+}
