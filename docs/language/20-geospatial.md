@@ -9,15 +9,23 @@ rules: []
 # Geospatial
 <!-- topic: geospatial -->
 
-Geospatial values say where things are, and what is near or inside what:
-a bakery's position, the patches it delivers to, the shops within five
-kilometres of a customer, the pins inside the map a person is looking at.
+Geospatial values say where things are, and what is near or inside what.
+You can use them to:
 
-The types are standard types, listed under
-[Geospatial types](19-standard-library.md#geospatial-types): `Point`,
-with a named `latitude` and `longitude`, five other geometries such as
-`Polygon`, and `Geometry`, which holds any one of the six. All of them
-are in WGS84, the coordinate system GPS uses, and are sent as GeoJSON.
+- find the shops within five kilometres of a customer, nearest first;
+- tell whether a customer's door is inside a bakery's delivery patch;
+- show the pins inside the map a person is looking at;
+- read and write the formats that map libraries and other systems use.
+
+For the first of these, a bakery's position is a field of type `Point`, and
+one line of a query, `where: geo.within(Bakery.spot, doorstep, distance:
+max_trip)`, finds the bakeries near a door. The whole example is in
+[Finding records by place](#finding-records-by-place).
+
+The types are built in: `Point`, with a named `latitude` and `longitude`,
+five other geometries such as `Polygon`, and `Geometry`, which holds any one
+of the six ([Geospatial types](19-standard-library.md#geospatial-types)). All
+of them use WGS84, the coordinate system GPS uses, and are sent as GeoJSON.
 This page covers what you do with them:
 
 | Part | What | Builds on |
@@ -27,17 +35,13 @@ This page covers what you do with them:
 | [Finding records by place](#finding-records-by-place) | `geo.within`, `geo.contains`, `geo.intersects` as `where:` conditions; `order:` by `geo.distance` inside a radius | [Reads and writes](06-reads-and-writes.md) |
 | [GeoJSON and other formats](#geojson-and-other-formats) | GeoJSON `Feature` and `FeatureCollection`; WKT where other systems use it | The standard library's GeoJSON |
 
-PostGIS is the PostgreSQL extension for geographic data. Where this page
-says a PostGIS behaviour was verified, it was checked against PostGIS
-3.4.2 on PostgreSQL 16. Some compiler messages cite a decision by number,
-as in `question 10`; the Decisions table in the
-[design notes](notes/20-geospatial.md#decisions) lists them.
+PostGIS is the PostgreSQL extension for geographic data. You need it only when
+an entity stores a geometry.
 
 ## What every geospatial operation follows
 <!-- topic: what-every-geospatial-operation-follows -->
 
-Every `geo.` operation works the same way in the respects below, so you
-can rely on them without checking each operation.
+These rules hold for every `geo.` operation.
 
 ### Latitude and longitude by name
 
@@ -49,27 +53,26 @@ the WKT operations under [GeoJSON and other formats](#geojson-and-other-formats)
 ### Edges are great circles
 
 An edge between two points is a great circle: the shortest path between
-them on the globe, as PostGIS's `geography` draws it. It isn't a straight
-line on a flat map of longitude and latitude, which is how RFC 7946, the
-GeoJSON standard, describes an edge (its §3.1.1). Code and queries both
-use great circles, so a query and `geo.contains` mean the same shape.
+them on the globe. It isn't a straight line on a flat map of longitude and
+latitude, which is how RFC 7946, the GeoJSON standard, describes an edge (its
+§3.1.1). Code and queries both use great circles, so a query and
+`geo.contains` mean the same shape.
 
 At city scale the difference is small: an east-west edge 5 km long at
-51.5° N bows 0.6 m north at its middle, and one 50 km long bows 61 m
-(verified). Over long edges it matters: in a box 20° wide with corners at
-50° N and 60° N, a point at 60.1° N is inside and one at 50.1° N is
-outside, because both edges bow towards the pole (verified). If a zone is
-drawn on a web map with long straight edges, add points along them.
+51.5° N bows 0.6 m north at its middle, and one 50 km long bows 61 m.
 City-sized delivery patches are unaffected.
+
+Over long edges it matters. In a box 20° wide with corners at 50° N and
+60° N, a point at 60.1° N is inside and one at 50.1° N is outside, because
+both edges bow towards the pole. If a zone is drawn on a web map with long
+straight edges, add points along them.
 
 ### Measures are on the ellipsoid
 
 Distance, length, bearing and area are measured on the WGS84 ellipsoid,
-the slightly flattened shape of the Earth that GPS uses. Jadpo uses
-Karney's geodesic algorithms, which GeographicLib implements and which
-PostGIS's `geography` uses by default for `ST_Distance`, `ST_DWithin`,
-`ST_Length` and `ST_Area`, so code and database measure alike. Every
-operation ignores altitude.
+the slightly flattened shape of the Earth that GPS uses. Code and database
+measure alike: both use Karney's geodesic algorithms, as PostGIS's `geography`
+does by default. Every operation ignores altitude.
 
 ### Inside includes the edge
 
@@ -78,25 +81,21 @@ operation that asks whether one thing is inside another.
 
 ### The same answer everywhere
 
-Every operation is pure, and is worked out by Jadpo's own whole-number
-code, fixed point in 256 bits. So the interpreter, native builds and
-wasm32 builds give the same digits.
-[Precision and determinism](#precision-and-determinism) says where floats
-still appear.
+Every operation changes nothing, and gives the same digits in the
+interpreter, in native builds and in wasm32 builds
+([Precision and determinism](#precision-and-determinism)).
 
 ### What each operation takes
 
-An operation that takes a geometry takes any of the six geometries or a
-`Geometry`, as `list.` operations take any list. The operation kind
-`Shapes` lists the types such a parameter takes. The four measures are
-narrower:
+Most operations take any of the six geometries, or a `Geometry`. (The
+compiler calls the kinds such a parameter takes `Shapes`.) The four measures
+are narrower:
 
 - `distance` and `bearing` take `Point`s only;
 - `length` takes a `LineString` or a `MultiLineString`;
 - `area` takes a `Polygon` or a `MultiPolygon`.
 
-Anything else, a `Geometry` included, is `type.mismatch`, and the message
-names this page. To measure a `Geometry`, `match` it first, so your code
+Anything else, a `Geometry` included, is `type.mismatch`. To measure a `Geometry`, `match` it first, so your code
 decides what, say, a point's area is.
 
 ## Geometry operations
@@ -123,7 +122,11 @@ test "London to Paris is measured on the ellipsoid" {
 }
 ```
 
-`Point` and `geo.` are built in, so the example declares nothing.
+Each `Point` names its latitude and longitude, and sets `altitude` to `none`
+because the example has no heights: a literal sets every field
+([Objects](02-values-and-types.md#objects)). `geo.distance` gives a `Length`, and the
+last line compares it with one written in metres, to the micrometre. `Point` and
+`geo.` are built in, so the example declares nothing.
 
 Every operation:
 
@@ -142,9 +145,9 @@ Every operation:
 
 Each SQL form is PostGIS's own function for the operation, which
 [aggregate queries](06-reads-and-writes.md#the-aggregates) can use. A
-`where:` condition doesn't compile to its form: it searches a little
-wider and leaves the answer to Jadpo's code, as [Finding records by place](#finding-records-by-place)
-explains. `bounding_box` and `centroid` have no use in a query.
+`where:` condition works differently: it searches a little wider and leaves
+the answer to Jadpo's code ([Finding records by place](#finding-records-by-place)).
+`bounding_box` and `centroid` have no use in a query.
 
 Here a bakery measures its van's trips, its round and its patches:
 
@@ -184,9 +187,15 @@ function patch_area(patch: Polygon) -> PatchArea {
 }
 ```
 
-A `Point` literal sets every field, its `altitude` as `none` when it has
-none ([Objects](02-values-and-types.md#objects)). The tests check the
-figures above:
+| Line | What it does |
+|---|---|
+| `attempt geo.bearing(bakery, customer)` | Works out which way the van sets off. This can fail, so it is attempted. |
+| `same_point: SameSpot` | Two equal points have no direction between them, so your app says what that means. |
+| `trip_length: geo.distance(bakery, customer)` | The distance, which can't fail. |
+| `RoundLength(geo.length(van_round))` | Adds up the legs of a line of stops. |
+| `PatchArea(geo.area(patch))` | The ground a patch covers, without its holes. |
+
+The tests check the figures:
 
 ```jadpo check project=geo-measures file=main.test.jadpo
 test "London to Paris is measured on the ellipsoid" {
@@ -233,13 +242,11 @@ test "a round is its legs summed" {
 
 ### Distance and length
 
-`geo.distance` agrees with GeographicLib to well under a micrometre
-before it rounds: it is within 75 femtometres of every distance in
-GeographicLib's published test set
-([Precision and determinism](#precision-and-determinism)). PostGIS's
-doubles are good to 15 nanometres. London (51.5072° N, 0.1276° W) to
-Paris (48.8566° N, 2.3522° E) is 343,896.891267 m. On a sphere it would
-be 343,530.338 m, 367 m short (both verified with PostGIS).
+`geo.distance` is rounded once, to the micrometre. London (51.5072° N,
+0.1276° W) to Paris (48.8566° N, 2.3522° E) is 343,896.891267 m. On a
+sphere it would be 343,530.338 m, 367 m short.
+[Precision and determinism](#precision-and-determinism) says how it is
+checked.
 
 `geo.length` adds up each edge's distance as `geo.distance` rounds it, so
 a line of two points is exactly their distance. A `MultiLineString`'s
@@ -248,67 +255,53 @@ digits, and a sum that does is a defect, as it is for `+`.
 
 ### Bearing
 
-`geo.bearing` gives a direction to 9 decimal places, as an `Angle` keeps
-radians to 9. Two equal points have no direction, so a call maps the
-failure `same_point`, as a local time that doesn't exist is mapped
+`geo.bearing` gives a direction in degrees, to 9 decimal places. Two equal
+points have no direction, so a call maps the failure `same_point`, as a local
+time that doesn't exist is mapped
 ([Zones and local times](10-configuration-and-time.md#zones-and-local-times)).
+It is always attempted, since only the running program knows whether two points are equal.
 
-Two points are the same point when they have the same latitude and the
-same longitude, -180 being 180, or are the same pole at any longitude.
-Two points a picometre apart do have a direction. Whether two points are
-equal is known only when the program runs, so `same_point` is settled
-only by `attempt`, as decoding is. `same_point` exists only in code:
-`ST_Azimuth` gives `NULL` for two equal points (verified), and a query
-never needs a bearing.
-
-A bearing that rounds to 360 is 0. At a pole the bearing is
-GeographicLib's, measured from the meridian of the longitude the pole is
-given with.
+- **Equal points** have the same latitude and the same longitude, -180 being
+  180, or are the same pole at any longitude. Two points a picometre apart do
+  have a direction.
+- **Rounding.** A bearing that rounds to 360 is 0.
+- **At a pole** the bearing is measured from the meridian of the longitude the
+  pole is given with.
+- **In SQL** `ST_Azimuth` gives `NULL` for two equal points. A query never
+  needs a bearing.
 
 ### Area
 
-`geo.area` uses Karney's method for polygons, each edge a geodesic.
-PostGIS's `ST_Area` gives 12,308,778,361.47 m² for the 1° square at the
-equator (verified); Jadpo gives 12,308,778,361.469453 m², and each
-geodesic's area matches GeographicLib's test set to the square
-millimetre.
+`geo.area` measures a polygon with each edge a geodesic. The 1° square at the
+equator is 12,308,778,361.469453 m².
 
-It rounds once. Each ring's area, the smaller of the two sides the ring
-bounds, is worked out without rounding. The holes are taken away and a
-`MultiPolygon`'s polygons added, and then the total is rounded half to
-even to the square millimetre. A hole always lies inside its outer ring
-(the `rings_valid` rule under
-[Polygons are valid when built](#polygons-are-valid-when-built)), so holes
-never outweigh it.
+It rounds once, half to even to the square millimetre, after taking away the
+holes and adding up a `MultiPolygon`'s polygons. Each ring's area is the
+smaller of the two sides the ring bounds. A hole always lies inside its outer
+ring ([Polygons are valid when built](#polygons-are-valid-when-built)), so
+holes never outweigh it.
 
 ### Centroid
 
 `geo.centroid` gives a point to put a shape's label at. It isn't a
-measure. It is worked out on a sphere, as PostGIS's
-`ST_Centroid(x, false)` is: each point becomes a unit vector, the vectors
+measure. It may lie outside a concave polygon, and it moves with the corner a
+polygon's ring starts at: an L-shaped polygon's centroid is 3.214° N, 3.236° E
+from one starting corner and 4.151° N, 4.159° E from another.
+
+It is worked out on a sphere and gives the answer PostGIS's
+`ST_Centroid(x, false)` gives. Each point becomes a unit vector, the vectors
 are weighted and added up, and the sum is turned back into latitude and
-longitude.
+longitude. The weights are:
 
-It gives PostGIS's answer, quirks included:
-
-- each point of a `MultiPoint` weighs one;
-- each edge of a line gives both of its ends the edge's angle as their
-  weight;
-- a polygon is cut into triangles, from the first corner of its first
-  outer ring to every edge of every ring. Each triangle's centre, its
-  corners added up, is weighted by the triangle's area, always counted
-  positive.
-
-So a hole adds weight rather than taking it away. A concave polygon's
-centroid moves with the corner its ring starts at, as PostGIS's does, and
-may lie outside the polygon. Verified: an L-shaped polygon's centroid is
-3.214° N, 3.236° E from one starting corner and 4.151° N, 4.159° E from
-another.
+- one for each point of a `MultiPoint`;
+- for each edge of a line, the edge's angle, given to both of its ends;
+- for a polygon, the areas of triangles drawn from the first corner of its
+  first outer ring to every edge of every ring. An area always counts as
+  positive, so a hole adds weight rather than taking it away.
 
 A point's centroid is the point itself, without its altitude. When the
-weights cancel, as for two opposite points, the call is a defect, as
-PostGIS gives no number there either. The result is rounded to the
-nearest double, as every coordinate is.
+weights cancel, as for two opposite points, the call is a defect. The result
+is rounded to the nearest double, as every coordinate is.
 
 ### `contains`, `within` and `intersects`
 
@@ -340,12 +333,11 @@ the box filter works on `Point` fields only ([Finding records by place](#finding
 
 ### A circle as the container
 
-With a `Circle`, `geo.contains` is `geo.within(distance:)` of the
-circle's centre, the radius being the distance. `within(distance:)` measures between points only, so a
-circle holds points only. `geo.contains(circle, shape)` and
-`geo.within(shape, circle)` with anything but a `Point` are
-`type.mismatch`, and so is `geo.within(a, b, distance:)` unless both are
-points. The message cites the decision on point-only distance.
+With a `Circle`, `geo.contains` asks whether a point is within the radius of
+the circle's centre. Distances are measured between points only, so a circle
+holds points only. `geo.contains(circle, shape)` and `geo.within(shape,
+circle)` with anything but a `Point` are `type.mismatch`, and so is
+`geo.within(a, b, distance:)` unless both are points.
 
 ### `within` a distance
 
@@ -374,18 +366,17 @@ so a line's edge between them is just its two ends.
 
 ### Operations Jadpo doesn't have
 
-`buffer` isn't an operation ([What geospatial leaves out, and what to use instead](#what-geospatial-leaves-out-and-what-to-use-instead)).
-Neither is the distance between a point and a line or polygon. It comes
-when an application needs it.
+`buffer` isn't an operation, and neither is the distance between a point and a
+line or polygon
+([What geospatial leaves out, and what to use instead](#what-geospatial-leaves-out-and-what-to-use-instead)).
 
 ## Predicates and shapes
 <!-- topic: predicates-and-shapes -->
 
-The predicates `geo.contains`, `geo.within` and `geo.intersects` answer
-yes-or-no questions about where things are, and `geo.centroid` and
-`geo.bounding_box` give a shape a place for its label and a view that
-shows it. Here the bakery uses them on its delivery patches, its pins on
-a map and its shops:
+`geo.contains`, `geo.within` and `geo.intersects` answer yes-or-no questions
+about where things are. `geo.centroid` and `geo.bounding_box` give a shape a
+place for its label and a view that shows it. Here the bakery uses all five on
+its delivery patches, its pins on a map and its shops:
 
 ```jadpo check project=geo-shapes
 type Delivers = Bool {}
@@ -427,10 +418,18 @@ function view_of(patch: Polygon) -> BoundingBox {
 }
 ```
 
-A customer on a patch's edge is inside it. The patch's northern edge is a
-great circle, so it bows north past 51.54° N between its corners. A box's
-sides are parallels and meridians, so the box that shows the whole patch
-reaches a little further north than its corners:
+| Line | What it does |
+|---|---|
+| `list.any(patches, patch -> geo.contains(patch, customer))` | True when at least one patch holds the customer. |
+| `geo.intersects(van_round, patch)` | True when the van's line and the patch share at least one point. |
+| `geo.within(shop_pin, view)` | True when the pin is inside the box the map shows. |
+| `min: 0metre` | Proves a walking distance is never negative, which `distance:` needs. |
+| `geo.within(from, to, distance: walking_distance)` | True when the two shops are at most that far apart. |
+
+In the tests, a customer on a patch's edge is inside it. The patch's northern
+edge is a great circle, so it bows north past 51.54° N between its corners.
+The box that shows the whole patch therefore reaches a little further north
+than its corners:
 
 ```jadpo check project=geo-shapes file=main.test.jadpo
 test "a customer on a patch's edge is delivered to" {
@@ -537,22 +536,16 @@ valid when, on the sphere:
   its first. A point repeated in a row, or a ring that turns straight
   back along an edge, touches itself;
 - each hole lies inside the outer ring, and no two rings cross, overlap
-  or share even one point. The OGC standard lets a hole touch the outer
-  ring at one point; Jadpo doesn't, which also keeps a polygon's inside
-  in one piece without a check of its own;
+  or share even one point. (The OGC standard lets a hole touch the outer
+  ring at one point; Jadpo doesn't);
 - every edge is shorter than half the globe (180° of arc), so the great
   circle it follows is the only one;
-- the polygon covers less than half the globe. PostGIS's `geography`
-  reads a ring wound either way as the same, smaller area (verified), so
-  a ring meant to enclose the larger side couldn't be stored as meant.
+- the polygon covers less than half the globe.
 
-A ring's inside is its smaller side, as PostGIS reads it, whichever way
-the ring is wound. Jadpo picks the smaller side from the ring's area on
-the sphere, added up by Van Oosterom and Strackee's formula in its whole
-numbers. The choice is exact unless the two sides are within about
-10⁻³⁵ of each other. A ring that lies exactly on one great circle, so
-both sides are equal, breaks the rule. A `MultiPolygon` has no rule of
-its own: each of its polygons is valid, and they may overlap.
+A ring's inside is its smaller side, whichever way the ring is wound. A ring
+that lies exactly on one great circle has two equal sides, so it breaks the
+rule. A `MultiPolygon` has no rule of its own: each of its polygons is valid,
+and they may overlap.
 
 A polygon read from GeoJSON or WKT that isn't valid is refused, `format`
 at the ring's place, as the standard library's other checks on reading
@@ -561,53 +554,32 @@ A polygon built in code that isn't valid breaks a named rule,
 `rings_valid`, which you map like any rule across fields
 ([Rules across fields](02-values-and-types.md#rules-across-fields)).
 
-Checking takes time in proportion to about n log n of the points, since
-it sweeps over the edges: 0.6 ms for 100 points, 6.8 ms for 1,000 and
-68 ms for a country's outline of 10,000 (measured natively on an Apple
-M1 Pro).
+Checking sweeps over the edges, so its time grows only a little faster than
+the number of points: 0.6 ms for 100 points and 68 ms for a country's outline
+of 10,000 ([What it costs](#what-it-costs)).
 
 ### Altitudes are all or nothing
 
-Every position in one geometry has an altitude, or none does. WKT can't
-write a mix, and PostGIS refuses one ("can not mix dimensionality in a
-geometry", verified), so a geometry that mixed them couldn't be stored or
-exchanged. A `Point` has one position, so it always agrees. A
-multi-geometry's parts must agree with each other.
+Every position in one geometry has an altitude, or none does, since neither
+WKT nor PostGIS can hold a mix. A multi-geometry's parts must agree with each
+other.
 
-A mixed geometry read from GeoJSON or WKT is refused, `format` at the
-first position of the other size. One built in code breaks a named rule,
-`altitudes_agree`, which you map as you map `rings_valid`.
-
-- **Reading.** GeoJSON is checked once the whole geometry is read, every
-  position in the order written, and refused `format` at the first of the
-  other size (`coordinates.1.0.2`). A multi-geometry's parts are checked
-  against each other. WKT's reader refuses a mix at that position too, as
+- **Reading.** A mixed geometry read from GeoJSON is refused, `format` at the
+  first position of the other size (`coordinates.1.0.2`). In WKT it is
   `malformed`, its one condition for text that isn't a geometry.
-- **What a literal decides.** `altitudes_agree` reads each `Point`
-  written out in a geometry literal, however deep: a line's points, a
-  polygon's rings, a multi-polygon's polygons. An altitude written `none`
-  is none. One written out, or of a type that can't be `none` (a
-  distance), is one. Anything else, such as a point or a list held in a
-  variable, is known only when the program runs. If some positions are
-  known to have an altitude and others known to have none, the literal is
-  `type.invalid_literal` at the part holding the first of the other size,
-  whatever else is unknown. Otherwise the literal is attempted, as it is
-  for `rings_valid`. So a line from points held in variables is
-  attempted, even when each variable holds a literal: the checker doesn't
-  follow a variable's value, here or for `rings_valid`.
-- **A polygon's rules in order.** `rings_valid` is checked first, then
-  `altitudes_agree`, so a literal or a value that breaks both names
-  `rings_valid`. GeoJSON and WKT likewise check a ring before the
-  positions' sizes.
-- **Nothing later meets a mix.** Storage stores every geometry without
-  checking it again, and `geo.to_wkt` never meets a geometry it can't
-  write. A mixed geometry that somehow got past every check is the
-  runtime's "value of a kind the checker would have refused". The
-  PostgreSQL driver refuses to encode a shape that mixes them, since
-  EWKB's type flag covers the whole geometry. Each geometry's examples
-  under [Geospatial types](19-standard-library.md#geospatial-types) hold
-  every point at a height or none, and its refused examples include a
-  mix.
+- **In code.** One built in code breaks a named rule, `altitudes_agree`, which
+  you map as you map `rings_valid`.
+- **What a literal decides.** The compiler reads each `Point` written out in a
+  geometry literal, however deep. If some positions are known to have an
+  altitude and others known to have none, the literal is
+  `type.invalid_literal` at the part holding the first of the other size.
+- **When it must be attempted.** A point or a list held in a variable is known
+  only when the program runs, even when the variable holds a literal. A
+  geometry built from one is attempted, unless the literal is already refused
+  for its written-out points. The same goes for `rings_valid`.
+- **Which rule is named.** `rings_valid` is checked first, then
+  `altitudes_agree`, so a value that breaks both names `rings_valid`.
+- **Storage** never checks again: a mix can't get that far.
 
 A polygon built from values known only when the program runs is
 attempted, and you map both rules:
@@ -628,6 +600,9 @@ function patch_from(clicked: List<Point>, first: Point) fails NotAPatch -> Polyg
     }
 }
 ```
+
+`list.append(clicked, first)` closes the ring by ending it where it began. The
+two lines at the end say what your app does when either rule is broken.
 
 ```jadpo check project=geo-shapes file=patches.test.jadpo
 test "a patch whose edges cross isn't one" {
@@ -735,16 +710,15 @@ check failed: 1 error, 1 file
 ## Storing geometries
 <!-- topic: geospatial-storage (was storage) -->
 
-A geometry field of an entity is stored in one PostgreSQL column of
-PostGIS's `geography` type. `geography` holds longitude and latitude on
-WGS84 and measures in metres, so nothing converts between the column and
-`geo.distance`. The other geospatial types follow the usual rule: native
-types where PostgreSQL has them, and a named column for each part of a
-value with several ([Storage types](05-data.md#storage-types)).
+To store a geometry, give an entity a field of its type. Jadpo keeps it in one
+PostgreSQL column of PostGIS's `geography` type, which holds longitude and
+latitude on WGS84 and measures in metres. So nothing converts between the
+column and `geo.distance`.
 
-A `BoundingBox` and a `Circle` aren't `geography`. A box's edges are
-parallels and meridians, which a `geography` polygon would turn into
-great circles, and a circle has no `geography` form at all.
+A `BoundingBox` and a `Circle` are kept in named columns instead, one for each
+part. A box's edges are parallels and meridians, which a `geography` polygon
+would turn into great circles, and a circle has no `geography` form at all.
+The other types follow the usual rule ([Storage types](05-data.md#storage-types)):
 
 | Field type | PostgreSQL |
 |---|---|
@@ -840,6 +814,11 @@ test "a bakery's spot reads back as it was given" {
 }
 ```
 
+`spot: Point` and `outline: Polygon` are ordinary fields. The `by_spot` index
+is there only because another program, the map service, looks bakeries up too:
+your own queries' indexes are derived for you. The test saves a spot and gets
+the same one back, altitude included.
+
 The initial migration's SQL for `Bakery` creates PostGIS first, in the
 same transaction as the table:
 
@@ -858,55 +837,39 @@ CREATE INDEX "bakery_by_spot_idx" ON "bakery" USING gist ("spot");
 ### PostGIS, only when something needs it
 
 The first migration that adds a geometry column or a geometry index
-starts with `CREATE EXTENSION IF NOT EXISTS postgis;`, in the migration's
-transaction like the rest. An application with no geometry column or
-index never creates the extension and never needs PostGIS on its server,
-as an application with no entity needs no database
-([Entities, stores and migrations](05-data.md)). [A store with no PostGIS](#a-store-with-no-postgis)
-says what happens when the server can't create it.
+creates the extension, in the migration's transaction like the rest. An
+application with neither never needs PostGIS on its server, as one with no
+entity needs no database ([Entities, stores and migrations](05-data.md)).
+[A store with no PostGIS](#a-store-with-no-postgis) says what happens when the
+server can't create it.
 
 ### One `geography` column, with a check
 
 The column is `geography` with no type of its own, and a check
 constraint says which geometry it holds. A typed column such as
-`geography(Point, 4326)` would refuse some points: a `Point`'s altitude
-may be `none` or present, value by value, and `geography(Point, 4326)`
-and even `geography(Geometry, 4326)` refuse a point with an altitude
-("Geometry has Z dimension but column does not", verified). An untyped
-column takes both. The check refuses a line in a point's column, and a
-point in another coordinate system, such as ETRS89's `SRID=4258` (both
-verified).
+`geography(Point, 4326)` would refuse a point with an altitude, and a
+`Point`'s altitude may be `none` or present, value by value. The check refuses
+a line in a point's column, and a point in another coordinate system, such as
+ETRS89's `SRID=4258`.
 
-An altitude is stored as the third coordinate. `GeometryType` gives
-`POINT` for a point with an altitude (verified, PostGIS 3.4.2), so the
-same check holds for both.
-
-The check is added after the table, as
-`ALTER TABLE ... ADD CONSTRAINT "<table>_<column>_check"`, as Jadpo adds
-every check constraint. A `Geometry`'s check lists the six types with
-`IN`, and a circle's centre has a point's check. A box's sides aren't
-checked in the database, like every compound type's rules, and a
-circle's radius column is commented as a `Length` in metres.
+- **An altitude** is stored as the third coordinate.
+- **The check** is added after the table, as Jadpo adds every check
+  constraint, and named `"<table>_<column>_check"`. A `Geometry`'s check lists
+  the six types with `IN`, and a circle's centre has a point's check.
+- **A box's sides** aren't checked in the database, like every compound type's
+  rules. A circle's radius column is commented as a `Length` in metres.
 
 ### Stored exactly
 
-PostGIS keeps each coordinate as a double. A coordinate held as the
-shortest decimal of a double comes back unchanged; one with more digits
-than a double holds doesn't (`51.50720000001234567` came back
-`51.50720000001235`, verified). Jadpo holds every coordinate as the
-shortest decimal of a double
-([Precision and determinism](#precision-and-determinism)), as it holds a
-`Vector`'s items as single-precision floats, so every coordinate comes
-back unchanged. An altitude has 6 decimal places, so it comes back
-unchanged up to a million kilometres (15 significant digits).
+Every coordinate comes back unchanged. PostGIS keeps each as a double, and
+Jadpo holds each as the shortest decimal of a double
+([Precision and determinism](#precision-and-determinism)). An altitude has 6
+decimal places, so it comes back unchanged up to a million kilometres.
 
 ### Stored as given, read back as stored
 
-A ring keeps the order its points were given, clockwise or not, as
-PostGIS keeps it (verified). Only GeoJSON winds rings by the right-hand
-rule. Each coordinate read back is the shortest decimal of its double,
-held to its range, and an altitude is that decimal rounded half to even
-to the micrometre.
+A ring keeps the order its points were given, clockwise or not. Only GeoJSON
+winds rings by the right-hand rule.
 
 Another program may have written the row, so a polygon read back is
 checked as a polygon read from GeoJSON is: closed rings of four points or
@@ -915,22 +878,18 @@ kind than the field's, is a fault that names the rule, never the value.
 
 ### How a geometry travels to the database
 
-A geometry is sent as a shape of positions, each coordinate the double
-its decimal is, so the doubles keep their exact bits. The PostgreSQL
-driver sends it in PostGIS's extended WKB (EWKB), a binary form, with
-SRID 4326 and a third coordinate where the positions have altitudes. It
-sends no type number, so the server takes the column's own type, as
-pgvector's values are sent. It reads back the EWKB of `geography_send`.
-When the compiler writes a geometry into a statement, it writes EWKT,
-each coordinate the shortest decimal of its double. WKB is used only
-inside the driver ([GeoJSON and other formats](#geojson-and-other-formats)).
+You need this only to read what goes over the wire. The PostgreSQL driver
+sends and reads geometries in PostGIS's binary form, extended WKB (EWKB), with
+SRID 4326 and a third coordinate where the positions have altitudes. A geometry
+the compiler writes into a statement is EWKT, each coordinate the shortest
+decimal of its double. WKB is used only inside the driver
+([GeoJSON and other formats](#geojson-and-other-formats)).
 
 ### Indexes
 
 You don't declare the indexes your queries need: the compiler derives
-them ([Indexes](05-data.md#indexes)), and a special kind of index takes a
-`kind:` option. For geometry fields it derives GiST indexes, the kind
-PostGIS searches shapes with:
+them ([Indexes](05-data.md#indexes)). For geometry fields it derives GiST
+indexes, the kind PostGIS searches shapes with:
 
 | Needed by | Index |
 |---|---|
@@ -938,27 +897,26 @@ PostGIS searches shapes with:
 | `geo.within(field, box)` with a `BoundingBox` | `USING gist (("<field>"::geometry))`, named `<table>_<field>_box_idx` |
 | A lookup made from outside the application | `indexes: { by_spot: { fields: [spot], kind: IndexKind.geographic } }` |
 
-A GiST index holds one geometry column. A query that also filters on
-other fields uses their ordinary indexes beside it, and PostgreSQL
-combines them. `ST_DWithin`, `ST_Covers` and the box test each use these
-indexes (verified): the first two through `&&` on the geography's box,
-then the exact test.
+A query that also filters on other fields uses their ordinary indexes beside
+the GiST index, which holds one geometry column, and PostgreSQL combines them.
 
 - **Derived indexes.** A field gets one index however many queries test
   it, and none where an index you declared as geographic already holds
   the field. When the name is taken, the index is named `_gist_idx`
-  instead. The box index records its cast to `geometry` in its method.
+  instead.
 - **Declared indexes.** For lookups made from outside the application,
   an `indexes:` entry may be a block of `fields:` and `kind:`.
-  `kind: IndexKind.geographic` is a GiST index with `geography`'s own
-  operator class, on exactly one geometry field (one of the six or
-  `Geometry`); anything else is refused as `type.setting_value`. A
-  setting a block doesn't have is `type.unknown_setting`, a block without
-  `fields:` is `data.field_list_required`, and the same fields and kind
-  twice is `data.duplicate_rule`. `IndexKind` has `geographic`, `hnsw`,
-  the vector index from [AI](21-ai.md), and `json`
-  ([Special kinds of index](05-data.md#special-kinds-of-index)). A plain
-  index on a geometry field stays a plain one.
+  `kind: IndexKind.geographic` is a GiST index on exactly one geometry
+  field (one of the six or `Geometry`). A plain index on a geometry field
+  stays a plain one.
+- **The other kinds.** `IndexKind` also has `hnsw`, the vector index from
+  [AI](21-ai.md), and `json`
+  ([Special kinds of index](05-data.md#special-kinds-of-index)).
+- **Mistakes:**
+  - a geographic index on anything else is `type.setting_value`;
+  - a setting a block doesn't have is `type.unknown_setting`;
+  - a block without `fields:` is `data.field_list_required`;
+  - the same fields and kind twice is `data.duplicate_rule`.
 
 ### A store with no PostGIS
 
@@ -968,9 +926,9 @@ server. What happens on each kind of store:
 | Store | What happens |
 |---|---|
 | Any store, in an application with no geometry column or index | Nothing: PostGIS is never needed |
-| PostgreSQL with PostGIS available | The first migration with a geometry column or index creates the extension; nothing to configure. Neon, Supabase, Amazon RDS and Google Cloud SQL all offer PostGIS (assumption from their documentation, not tested here) |
-| PostgreSQL without it, or a role that can't create it | `jadpo migrate apply` stops before changing anything, with `migration.extension_missing`. The error names the extension and says that a role allowed to create it runs `CREATE EXTENSION postgis` once. PostGIS isn't a trusted extension, so creating it needs a superuser or the provider's own admin role (verified). The application already refuses to start against a database whose migrations aren't applied ([Migrations](05-data.md#migrations)), which covers the rest |
-| Redis ([Reading and writing entities in Redis](06-reads-and-writes.md#reading-and-writing-entities-in-redis)), and D1 when it arrives | A geometry field is kept in the entity's JSON as its GeoJSON, as a Redis entity keeps all its fields. Any `geo.` condition or order is `query.redis_unsupported`, which names PostgreSQL, as for any query a Redis entity can't serve |
+| PostgreSQL with PostGIS available | The first migration with a geometry column or index creates the extension; nothing to configure. According to their documentation, Neon, Supabase, Amazon RDS and Google Cloud SQL all offer PostGIS |
+| PostgreSQL without it, or a role that can't create it | `jadpo migrate apply` stops before changing anything, with `migration.extension_missing`. The error names the extension and says that a role allowed to create it runs `CREATE EXTENSION postgis` once: a superuser, or the provider's own admin role. The application also refuses to start against a database whose migrations aren't applied ([Migrations](05-data.md#migrations)) |
+| Redis ([Reading and writing entities in Redis](06-reads-and-writes.md#reading-and-writing-entities-in-redis)), and D1 when it arrives | A geometry field is kept in the entity's JSON as its GeoJSON, as a Redis entity keeps all its fields. Any `geo.` condition or order is `query.redis_unsupported`, so you never find out from a failed query |
 
 A Redis entity's geometry comes back as its GeoJSON gives it: a ring wound
 clockwise comes back wound by the right-hand rule. Here a planner's patch
@@ -1087,19 +1045,12 @@ test "a patch drawn clockwise comes back by the right-hand rule" {
 }
 ```
 
-So the compiler refuses what it can see, a `geo.` condition on a store
-that has no spatial queries, and `jadpo migrate apply` refuses what only
-the server knows. Nothing waits for the first query to fail.
+The test draws a patch clockwise, stores it, and gets the same patch back with
+its corners in the other order.
 
 `jadpo migrate apply` finds out whether its role may create the extension
-by trying. Before anything runs, it creates each extension that a pending
-migration needs and the database lacks, inside a savepoint, and rolls it
-back. Whether a role may create an extension that isn't trusted depends
-on the server and the provider's roles: Amazon RDS's `rds_superuser` and
-Neon's `neon_superuser` aren't PostgreSQL superusers (assumption from
-their documentation). Once the database has the extension, the
-migration's `IF NOT EXISTS` needs nothing more. The same holds for
-pgvector.
+by trying, before it runs anything, and undoing it. Once the database has the
+extension, the migration needs nothing more. The same holds for pgvector.
 
 What `jadpo migrate apply` prints when its role can't create PostGIS:
 
@@ -1115,15 +1066,10 @@ error: `main` has no `postgis` extension, and its role can't create it
 <!-- topic: geospatial-queries (was queries) -->
 
 You find records by where they are with a `geo.` call as a query's
-`where:` condition: the bakeries within six kilometres of a customer, the
-pins inside a map's view, the patches that deliver to a door. You can
-also list records nearest first inside a radius.
-
-A query's condition must be one an index can serve: a field, named
-first, compared with a value
-([Filters](06-reads-and-writes.md#filters)). A GiST index serves each
-`geo.` condition, so they are allowed too, with the field first and the
-values after. Any other function of a field is still refused.
+`where:` condition, the field first and the values after. Any other function
+of a field is refused there, since no index could serve it
+([Filters](06-reads-and-writes.md#filters)). You can also list records nearest
+first inside a radius.
 
 Here are the bakery's queries, on the bakeries and patches stored above:
 
@@ -1208,9 +1154,16 @@ query patches_for(customer: Point) -> List<PatchCard> {
 }
 ```
 
-The tests run on PostGIS. A customer on a patch's edge is delivered to
-by the query, as by `geo.contains`, and the bakery 5.3 km away is inside
-a six-kilometre trip and outside a five-kilometre one:
+| Line | What it does |
+|---|---|
+| `where: geo.within(Bakery.spot, doorstep, distance: max_trip)` | Keeps the bakeries at most `max_trip` from the door. |
+| `order: [geo.distance(Bakery.spot, doorstep) asc]` | Puts the nearest first. It needs the radius above, on the same field and point. |
+| `where: geo.within(Bakery.spot, view)` | Keeps the pins inside a box. |
+| `where: geo.contains(DeliveryPatch.outline, customer)` | Keeps the patches that hold the customer's door. |
+
+The tests check two things: a bakery 5.3 km away is inside a six-kilometre
+trip and outside a five-kilometre one, and a customer on a patch's edge is
+delivered to:
 
 ```jadpo check project=geo-storage file=domains/baking/queries/patches_for.test.jadpo
 use baking/entities { Bakery, DeliveryPatch }
@@ -1344,23 +1297,18 @@ CREATE INDEX "delivery_patch_outline_idx" ON "delivery_patch" USING gist ("outli
 
 ### The index finds, the code decides
 
-A query gives exactly the records that the code's own `geo.` operation
-keeps, comparing the field's stored value with the call's values.
-`list.filter` over every record with the same operation would give the
-same list.
+A query gives exactly the records that the code's own `geo.` operation would
+keep: `list.filter` over every record, with the same operation, gives the same
+list. It works in two steps:
 
-PostGIS's own predicates can't be the condition. PostGIS decides in
-doubles with its own tolerances, and its `ST_Covers` on `geography`
-compares two polygons ring by ring, which parts from `geo.contains` in
-the cases under
+1. The statement uses the GiST index to find every record within a millimetre
+   of what the condition says, so none is missed.
+2. Jadpo works the condition out again on each record found, with the same
+   `geo.within`, `geo.contains` or `geo.intersects` your code calls.
+
+PostGIS's own predicates can't be the condition. They have tolerances of their
+own, and `ST_Covers` differs from `geo.contains` in the cases under
 [`contains`, `within` and `intersects`](#contains-within-and-intersects).
-So the statement uses the GiST index to find every record within a
-millimetre of what the condition says, and no record the code keeps is
-left out. The runtime then works the condition out again on each record
-found, with the same `geo.within`, `geo.contains` and `geo.intersects`
-that a body calls, so the interpreter and every compiled target decide
-alike. A point on an edge is in, and those cases give this page's
-answer.
 
 ### A margin of a millimetre
 
@@ -1368,69 +1316,60 @@ The search is a millimetre wider than the condition. For a radius or a
 circle it is `ST_DWithin(field, point, distance + 0.001)`. For `within`,
 `contains` and `intersects` it is `ST_DWithin(field, shape, 0.001)`,
 since anything inside a shape, on its edge or touching it is no distance
-from it, whether PostGIS compares ring by ring or not.
+from it.
 
-PostGIS's distances are good to some nanometres, so a millimetre, some
-hundred thousand times its error, is far more than it can miss. It is
-also close enough that the search rarely finds a row the code turns down.
-The cases where `ST_Covers` parts from `geo.contains` are each within the
-margin: `ST_DWithin` is true where `ST_Covers` is false (verified).
+PostGIS's distances are good to some nanometres, so a millimetre is far more
+than it can miss. It is also close enough that the search rarely finds a row
+the code turns down.
 
 ### Searching a box
 
 A box's sides are parallels and meridians, so the box filter searches the
-point cast to `geometry`, whose `&&` compares longitude and latitude
-directly. It has an index of its own.
+point cast to `geometry`, which compares longitude and latitude directly. It
+has an index of its own.
 
-The filter is always two envelopes, so the statement's text stays fixed.
-A box across the antimeridian searches from its west side to 180 and from
--180 to its east side. A box with a side on the antimeridian also
-searches the line at the other end, -180 being 180. Any other box is
-searched twice as one envelope. The envelopes are worked out from the
-box's west and east sides when the read runs.
+The statement always has two envelopes, so its text stays fixed, and they are
+worked out as the read runs:
 
-`&&` rounds to single precision, outwards. A point at a pole is in only a
-box of every longitude, which the code decides.
+| The box | The two envelopes |
+|---|---|
+| Crosses the antimeridian | From its west side to 180, and from -180 to its east side |
+| Has a side on the antimeridian | The box, and the line at the other end, -180 being 180 |
+| Any other | The box, twice |
+
+A point at a pole is in only a box of every longitude, which the code decides.
 
 ### Nearest first inside a radius
 
 `order: [geo.distance(field, point) asc]` lists records nearest first,
 and needs a `geo.within(distance:)` condition on the same field and
-point. The statement orders the rows inside the radius by `ST_Distance`,
-and the runtime sorts them again by `geo.distance`, rounded to the
-micrometre as code gives it, then by `id`. So two bakeries the same
-distance away come in `id` order, and the order is the code's to the
-last digit.
+point. The final order is by `geo.distance`, rounded to the micrometre as code
+gives it, then by `id`. So two bakeries the same distance away come in `id`
+order.
 
-PostGIS's index-ordered `<->` operator can't give that order, because it
-measures on a sphere: London to Paris is 343,530 m by `<->` and 343,897 m
-by `ST_Distance` (verified). Ordering by it would disagree with
-`geo.distance` for two shops a few hundred metres apart in distance.
+PostGIS's index-ordered `<->` operator isn't used, because it measures on a
+sphere: London to Paris is 343,530 m by `<->` and 343,897 m by
+`geo.distance`. Two shops a few hundred metres apart in distance could come
+out the wrong way round.
 
 ### Only `asc`, and only in a `List`
 
 For "nearest anywhere", use a large radius. Farthest first can't use the
 radius to limit anything, and a page by distance would need a cursor on
 a computed value, so both are refused, as `query.order_direction` and
-`query.order_field`, with reasons naming this page. `geo.distance` is the
-query's only order.
+`query.order_field`. `geo.distance` is the query's only order.
 
 ### How many rows a query fetches
 
 The statement asks for as many rows as the read keeps: a list's
-`limit:` as `LIMIT $n`, a page's size and one more, or every row for a
-query of one record found by a unique field.
+`limit:`, a page's size and one more, or every row for a query of one record
+found by a unique field.
 
-It may have to ask again. The code may turn some rows down, or a row past
-those fetched could still be nearer than the last one kept: PostGIS's
-distance to it, less the margin, isn't past the code's distance to the
-last. Then it asks for four times as many, until it has enough or the
-rows run out. Each ask runs the whole statement again in the same
-transaction and keeps the last answer, so it reads one state of the
-table. A page's cursor comes from the rows the code kept. The margin is a
-millimetre, so a second ask is rare: it needs rows within a millimetre of
-the condition, or one of the cases where `ST_Covers` parts from
-`geo.contains`.
+Rarely, it asks again for four times as many, until it has enough or the rows
+run out. That happens when the code turned some rows down, or when a row past
+those fetched could still be nearer than the last one kept. Every ask runs in
+the same transaction, so the read sees one state of the table. A page's cursor
+comes from the rows the code kept.
 
 ### The result doesn't carry the distance
 
@@ -1441,18 +1380,17 @@ same metres the query ordered by.
 
 ### Where a condition can go
 
-A `geo.` condition is a `where:` line of its own, or joined to the others
-with `and`, in a query, an include's `where:` or an aggregate query
-([In an include or an aggregate](#in-an-include-or-an-aggregate)). An
-index finds the records a condition holds for, never those it doesn't,
-so a `geo.` condition can't be under `not` or `or`. Under
-`or`, the rows the code turns down would need the other side's answer,
-which the statement doesn't give. Its value is always given, so it isn't
-a `where_present:` line.
+A `geo.` condition can be a `where:` line of its own, or joined to others with
+`and`. It works in a query, an include's `where:` or an aggregate query
+([In an include or an aggregate](#in-an-include-or-an-aggregate)).
 
-A record whose field is `none` meets no `geo.` condition. The values are
-parameters, or fields inside a parameter. `within`'s `distance:` may also
-be a length written out, proved never negative as in code.
+- **Not under `not` or `or`.** An index finds the records a condition holds
+  for, never those it doesn't.
+- **Not in `where_present:`,** since its value is always given.
+- **A record whose field is `none`** meets no `geo.` condition.
+- **The values** are parameters, or fields inside a parameter. `within`'s
+  `distance:` may also be a length written out, proved never negative as in
+  code.
 
 ### In an include or an aggregate
 
@@ -1463,15 +1401,11 @@ The code decides there too: an include gives each record the related
 records that `list.filter` with the same operation would keep, and an
 aggregate's totals are of exactly the records it would keep.
 
-- **An include** searches the index as a query does, and the runtime
-  holds each record it finds to the condition again before it joins its
-  list. Each record's list is still ordered and limited on its own; when
-  the code turns rows down and a list comes out short of its `limit:`
-  though more rows were there, the include asks again for four times as
-  many, as a query does.
+- **An include** gives each record its own list, ordered and limited on its
+  own. When the code turns rows down and a list comes out short though more
+  rows were there, the include asks again, as a query does.
 - **An aggregate query** sends two statements. The first finds its
-  records through the index, each with its `id` and the fields the
-  conditions test, and the code decides each one. The second is the
+  records through the index, and the code decides each one. The second is the
   query's usual grouped statement, counting only the records the code
   kept: `"id" = ANY($n)` beside its conditions.
 
@@ -1538,8 +1472,13 @@ query reach_tallies(customer: Point) -> List<ReachTally> {
 }
 ```
 
-A customer on the edge of two of a bakery's patches is delivered to from
-both, and a patch across town is neither listed nor counted:
+In `bakery_reaching`, the condition is inside `include:`, so it filters the
+patches and never the bakery: a bakery that doesn't deliver there comes back
+with an empty list. In `reach_tallies`, `group:` makes one row per bakery and
+`patches: count()` counts the patches that hold the door.
+
+In the test, a customer on the edge of two of a bakery's patches is delivered
+to from both, and a patch across town is neither listed nor counted:
 
 ```jadpo check project=geo-storage file=domains/baking/queries/bakery_reaching.test.jadpo
 use baking/entities { Bakery, DeliveryPatch }
@@ -1676,15 +1615,14 @@ Each form takes what it takes in code:
   `Circle`;
 - `contains` and `intersects` take any geometry.
 
-The messages cite the decisions on point-only distance and on the box
-filter. A `BoundingBox` or `Circle` field, kept in named columns, can't
+A `BoundingBox` or `Circle` field, kept in named columns, can't
 be tested.
 
 ### Comparing geometries with `==`
 
 `==` on a geometry field compares exactly, as PostGIS's `=` on
 `geography` does: an altitude, a ring's winding and a line's direction
-all count (verified), as they do for Jadpo's own `==`. You can't order by
+all count, as they do for Jadpo's own `==`. You can't order by
 a geometry; that is still `query.order_field`.
 
 ### Errors in a `geo.` query
@@ -1700,7 +1638,9 @@ These are the usual query rules, with reasons of their own:
   in a page, and any other function of a field in `order:`, is
   `query.order_field`.
 
-`migration.extension_missing` is the only rule of this page's own.
+`migration.extension_missing` is the only rule of this page's own. Some
+messages cite a decision by number, as in `question 10`; the Decisions table
+in the [design notes](notes/20-geospatial.md#decisions) lists them.
 
 ## Precision and determinism
 <!-- topic: precision-and-determinism -->
@@ -1711,32 +1651,26 @@ would keep. Floats appear only where PostGIS stores and searches:
 
 | Where | Arithmetic | Same on every target? |
 |---|---|---|
-| `geo.` operations in code: interpreter, native, wasm32 | Jadpo's own whole-number fixed point, 256 bits with 136 after the point (about 41 decimal places), its `sqrt` a whole square root and its `sin`, `cos` and `atan2` the series of the standard library's decimal maths ([Numbers](19-standard-library.md#numbers)); results rounded half to even to the result type's scale | Yes: integer arithmetic only, no platform maths library |
+| `geo.` operations in code: interpreter, native, wasm32 | Jadpo's own whole-number arithmetic, about 41 decimal places ([Numbers](19-standard-library.md#numbers)); results rounded half to even to the result type's scale | Yes |
 | Reading GeoJSON | The double JSON gives, held as its shortest decimal | Yes |
 | Coordinates built in code | Rounded to the nearest double's shortest decimal when built | Yes |
 | Storage | PostGIS doubles; exact, given the row above | Yes |
-| Query conditions and order | PostGIS's doubles find the rows, through the index and a millimetre wider than the condition; Jadpo's own code decides each and sorts them | Yes: the code's answer |
+| Query conditions and order | PostGIS's doubles find the rows; Jadpo's own code decides each and sorts them | Yes: the code's answer |
 
 ### No floats in Jadpo's own code
 
-Karney's method needs additions, multiplications, divisions, square
-roots, `sin`, `cos` and `atan2`. All of it runs on whole numbers far
-wider than the result, and is rounded once at the end. A float's `sin`
-differs between platforms' maths libraries, so a float version could give
-different digits on wasm32.
-
-Each result is rounded half to even from the exact binary value. It isn't
-correctly rounded, since the series are finite, but it is the same digits
-on every target. The checker and the runtime share the code, so a polygon
-literal is read by the same code the runtime runs.
+A float's `sin` differs between platforms' maths libraries, so a float version
+could give different digits on wasm32. Every operation runs instead on whole
+numbers far wider than the result, and is rounded once at the end, half to
+even. The checker and the runtime share the code, so a polygon literal is
+checked by the code the running program uses.
 
 ### Coordinates are doubles' shortest decimals
 
-A `Latitude` or a `Longitude`, as a value, a field or a point's part, is
-rounded to the shortest decimal of the nearest IEEE double as it is
-built, before its range is checked, as a `Vector`'s items are. That is
-the same on every target. Every coordinate with up to 15 significant
-digits, which is all a person writes and every GPS gives, is unchanged.
+A `Latitude` or a `Longitude` is rounded to the shortest decimal of the
+nearest IEEE double as it is built, before its range is checked. Every
+coordinate with up to 15 significant digits, which is all a person writes and
+every GPS gives, is unchanged.
 
 Rounding can't take a value in range out of it, since ±90 and ±180 are
 doubles. A double whose shortest decimal has more than 38 places (below
@@ -1745,65 +1679,57 @@ written.
 
 ### Checked against reference answers
 
-`geo.distance` gives the reference distance of Karney's published test
-set of 10,000 geodesics, rounded half to even to the micrometre. Before
-rounding, every distance is within 75 femtometres of the reference.
-`geo.bearing` and `geo.area` are checked against the same set, and every
-predicate, centroid and box against PostGIS's answers on 169 shapes:
-small, continental and pole-holding polygons, polygons across the
-antimeridian and the equator, holes, concave shapes, lines and
-multi-part shapes. Every yes or no is PostGIS's, except where `ST_Covers`
-parts from `geo.contains`
-([`contains`, `within` and `intersects`](#contains-within-and-intersects)).
-The gate runs both checks natively and under WebAssembly, which give the
-same answers. The [design notes](notes/20-geospatial.md#how-the-geodesics-are-checked)
-give the method and its tolerances.
+- **Distances** match Karney's published test set of 10,000 geodesics to the
+  micrometre. Before rounding, each is within 75 femtometres of the
+  reference.
+- **Bearings and areas** are checked against the same set.
+- **Predicates, centroids and boxes** are checked against PostGIS's answers on
+  169 shapes. Every yes or no is PostGIS's, except where `ST_Covers` parts
+  from `geo.contains`
+  ([`contains`, `within` and `intersects`](#contains-within-and-intersects)).
+
+Every build of Jadpo runs these checks natively and under WebAssembly, which
+give the same answers. The
+[design notes](notes/20-geospatial.md#how-the-geodesics-are-checked) give the
+method and its tolerances.
 
 ### Predicates are exact
 
 Whether a point is inside a shape, or two shapes meet, is decided
-exactly, by whole numbers, with no tolerance. So a point exactly on an
-edge, a corner, a meridian or the equator is found on it, and inside
-includes the edge. Where three points lie exactly on one great circle,
-the tie is broken by a fixed rule (Simulation of Simplicity, as Google's
-S2 library does). No float decides anything.
+exactly, with no tolerance. So a point exactly on an edge, a corner, a
+meridian or the equator is found on it, and inside includes the edge. Where
+three points lie exactly on one great circle, a fixed rule breaks the tie.
 
 ### What it costs
 
-These figures are measured natively on an Apple M1 Pro
-(`cargo run --release -p jadpo-value --example geodesics -- bench`).
+A request that measures a handful of things won't notice the cost. A batch
+measuring millions would, and so would the area of a 10,000-point outline
+(about half a second). These are native builds on an Apple M1 Pro:
 
-- **Measures:** a distance along a meridian takes 9 µs; 2 km across
-  London 31 µs; London to Paris 42 µs; London to Sydney 58 µs; nearly
-  antipodal 64 µs. A bearing takes 47 µs, an 11-point line's length
-  315 µs, and 71 µs for the 1° square's area (meridians and the equator
-  are quick). A 100-point patch's area takes 4.5 ms, about 45 µs an edge.
-- **Under WebAssembly:** checking 500 of the test set's geodesics takes
-  0.30 s natively and 0.83 s under Node's WebAssembly, about 2.8 times, so a distance there
-  takes about 110 µs, and 10 ms of CPU measures about 90 distances.
-- **Predicates and shapes:** a point in a 100-point patch takes 0.44 ms,
-  in a 1,000-point one 4.3 ms. A 100-point patch in another takes 30 ms,
-  since each piece of every edge is classified, about n² in the points.
-  Two 100-point patches intersecting take 0.9 ms, `within(distance:)`
-  33 µs, a 100-point patch's centroid 0.37 ms and its box 1.2 ms. Turning
-  each corner into a direction (two sines and cosines) is most of a small
-  polygon's cost.
+| Operation | Time |
+|---|---|
+| A distance | 9 to 64 µs; London to Paris 42 µs |
+| `within(distance:)` | 33 µs |
+| A bearing | 47 µs |
+| An 11-point line's length | 315 µs |
+| A 100-point patch's area | 4.5 ms, about 45 µs an edge |
+| A point in a patch | 0.44 ms for 100 points, 4.3 ms for 1,000 |
+| A 100-point patch in another | 30 ms, growing with the square of the points |
+| Two 100-point patches intersecting | 0.9 ms |
+| A 100-point patch's centroid | 0.37 ms |
+| A 100-point patch's box | 1.2 ms |
 
-A request measures a handful of things. A batch measuring millions, or
-the area of a 10,000-point outline (about half a second), would notice.
-No time limit is enforced, as none is elsewhere; the figures are the
-baseline that tuning measures against.
+Under WebAssembly it takes about 2.8 times as long, so a distance is about
+110 µs, and 10 ms of CPU measures about 90 distances. No time limit is
+enforced.
 
 ### Where code and the database could disagree
 
 They could disagree on a point on, or within a hair of, a polygon's edge,
-and on a distance within a hair of a radius: PostGIS decides in doubles
-with its own tolerances, and Jadpo exactly. `ST_Covers` also parts from
-`geo.contains` on four kinds of polygon. So a query's condition uses
-PostGIS only to find the rows, through the index, a millimetre wider than
-the condition, and the runtime decides each row with the same code a body
-runs ([Finding records by place](#finding-records-by-place)). The index is used, and the answer is the
-code's.
+and on a distance within a hair of a radius. PostGIS decides in doubles with
+its own tolerances, and Jadpo exactly. That is why PostGIS only finds the rows
+and Jadpo's code decides each one
+([Finding records by place](#finding-records-by-place)).
 
 The cost is the code's test on each row found: about 40 µs a distance
 natively, and 0.44 ms for a point in a 100-point patch. So a radius
@@ -1833,9 +1759,7 @@ A map library such as Leaflet or MapLibre takes a layer of features: a
 `FeatureCollection`, each `Feature` a geometry with properties such as a
 name. Jadpo has the two as standard types, so you don't declare your own.
 
-Here is the bakery map's delivery layer. A feature's identity goes in its
-properties, so the bakery a patch belongs to is a property. A layer read
-from a mapping library goes back to it byte for byte:
+Here is the bakery map's delivery layer:
 
 ```jadpo check project=geo-interop file=bakeries.jadpo hidden
 type PatchName = Text {
@@ -1903,6 +1827,17 @@ function drawn_layer(
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `type PatchProperties = Object {` | Declares what each feature says about its patch. A feature's identity goes here too, as `bakery_id`. |
+| `-> FeatureCollection<Polygon, PatchProperties> {` | Says the layer holds polygons, each with those properties. |
+| `features: list.map(` | Turns each stored patch into a `Feature`. |
+| `LayerJson(json.write(layer))` | Writes the layer as GeoJSON. |
+| `json.read(sent, as: FeatureCollection<Polygon, PatchProperties>)` | Reads a layer, checking every geometry and property. |
+
+A layer read from a mapping library goes back to it byte for byte, as the first
+test checks:
+
 ```jadpo check project=geo-interop file=main.test.jadpo
 test "a drawn layer goes back to the map as it came" {
     var sent: LayerJson = LayerJson(
@@ -1930,29 +1865,28 @@ test "a patch with one corner at a height is refused" {
 }
 ```
 
-- **A feature's arguments.** `G` is one of the six geometries or
+- **The two types a feature takes.** `G` is one of the six geometries or
   `Geometry`. `P` is an `Object` type of your application's, whose fields
   are the properties; an `Input`, an `Output` or a standard object isn't
-  allowed. Either kind of wrong argument is refused as `type.mismatch`,
-  where the type is written or where a literal's values give it. A
-  literal takes its arguments from the type its place expects, or else
-  from its values: a feature's from its geometry and its properties, a
-  collection's from its features. A literal never writes them itself:
-  `Feature<Point, Pin> { ... }` is
+  allowed. Either kind of wrong argument is `type.mismatch`.
+- **You don't write them on a literal.** They come from the type its place
+  expects, or else from its values. `Feature<Point, Pin> { ... }` is
   [`type.record_type_arguments`](../errors/type.record_type_arguments.md).
-- **Read strictly.** A feature's members are `type`, which must be
-  `Feature` (another is `variant`), `geometry`, `properties`, and the
-  `bbox` that RFC 7946 §5 lets any object carry. A `bbox` is checked as
-  four or six numbers and ignored, as a geometry's is. An `id` or any
-  other member is `unknown_field`: your application's identity for a
-  feature goes in `properties`. A `geometry` of `null`, which RFC 7946
-  allows, is `required`, since a feature with no geometry is left out;
-  so are `properties` of `null` or none. A collection's members are
-  `type`, `features` and `bbox`. A collection of no features is read, as
-  an empty layer, though a multi-geometry of no parts isn't. Each problem
-  is reported at its place, such as `features.0.properties.vans`. A
-  feature or collection is written in that order, `type` first, with no
-  `bbox`.
+- **A feature is read strictly.** Its members are:
+  - `type`, which must be `Feature` (another is `variant`);
+  - `geometry` and `properties`. A `null`, or neither there, is `required`,
+    though RFC 7946 allows a `geometry` of `null`;
+  - `bbox`, which RFC 7946 §5 lets any object carry. It is checked as four or
+    six numbers and ignored.
+
+  An `id` or any other member is `unknown_field`: your application's identity
+  for a feature goes in `properties`.
+- **A collection's members** are `type`, `features` and `bbox`. A collection
+  of no features is read, as an empty layer, though a multi-geometry of no
+  parts isn't.
+- **Problems and order.** Each problem is reported at its place, such as
+  `features.0.properties.vans`. A feature or collection is written in the
+  order above, `type` first, with no `bbox`.
 - **No text form, and no form for people.** `text.from`, `text.parse`
   and `text.format` on a feature are `type.mismatch`; its geometry and
   its properties have theirs. A feature field in an entity is stored as
@@ -1961,11 +1895,10 @@ test "a patch with one corner at a height is refused" {
 
 A route sends a layer bare, as it sends a `List` or `Page` of an `Output`
 ([Output and status](07-http.md#output-and-status)), so a mapping library
-fetches it as the whole response, plain RFC 7946 GeoJSON. Its properties
-hold only what an `Output` may, so only fields declared for clients leave
-the server. A layer may also be a field of an `Output`. OpenAPI describes
-it as RFC 7946's object with each feature's geometry and properties, and
-the API record names it, as, say, `FeatureCollection<Point, PinProperties>`:
+fetches it as the whole response, plain GeoJSON. Its properties hold only what
+an `Output` may, so only fields declared for clients leave the server. A layer
+may also be a field of an `Output`. OpenAPI and the API record describe it
+too, as, say, `FeatureCollection<Point, PinProperties>`:
 
 ```jadpo check project=geo-layer-route
 type PinLabel = Text {
@@ -2025,7 +1958,8 @@ test "the map fetches its pins as GeoJSON" {
 }
 ```
 
-This route answers `POST`, which any action can do. A layer of stored
+`output: FeatureCollection<Point, PinProperties>` is all the route needs to
+send the layer. This route answers `POST`, which any action can do. A layer of stored
 records comes from a query, which a `GET` route runs, so a mapping library
 fetches it from the route's address
 ([A query giving a map layer](06-reads-and-writes.md#a-query-giving-a-map-layer)).
@@ -2061,6 +1995,9 @@ function sheet_text_for(outline: Geometry) -> SheetText {
 }
 ```
 
+`geo.from_wkt` reads the text into a `Geometry`, and your app says what each of
+its two failures means. `geo.to_wkt` writes one back, longitude first.
+
 ```jadpo check project=geo-wkt file=main.test.jadpo
 test "a patch comes back from the spreadsheet as it went" {
     var sheet_text: SheetText = SheetText(
@@ -2085,45 +2022,31 @@ test "what isn't an outline is refused" {
 ```
 
 - **`geo.from_wkt` gives a `Geometry`,** the variant of the kind the
-  text names, which your code matches, as it matches a `Geometry` read
-  from GeoJSON. There is no `as:` to pick a kind, so you never have to
-  say what a polygon read as a line fails with.
-- **What is read.** The six geometries, keywords in any case, `Z`
-  written apart or joined (`POINT Z (...)`, `POINTZ(...)`), a
-  multi-point's points with or without brackets, any spacing, numbers
-  with an exponent, and `SRID=4326;` before it. A position is two or
-  three numbers, three for `Z`. Each is read as the double it is and held
-  as that double's shortest decimal
-  ([Precision and determinism](#precision-and-determinism)). A third
-  number without `Z` is an altitude, as PostGIS reads it.
-- **What is refused.** `M` and `ZM`, `EMPTY`, `GEOMETRYCOLLECTION`, the
-  curves and every other kind are `malformed`, and so are positions
-  mixing altitudes ([Altitudes are all or nothing](#altitudes-are-all-or-nothing)).
-  A coordinate out of its range is `out_of_range`, where PostGIS's
-  `ST_GeogFromText` coerces it into range with a notice (verified,
-  PostGIS 3.4.2). Any SRID but 4326 is `out_of_range` too, though
-  PostGIS's `geography` takes other geographic systems (`SRID=4258;` is
-  read, verified).
-- **Rings are kept as written,** as storage keeps them, not rewound: only
-  GeoJSON winds rings by the right-hand rule. A polygon is checked as one
-  read from GeoJSON is, closed rings of four points or more and
-  `rings_valid`, and one that isn't valid is `malformed`.
-- **The exact place.** The reader reports the character it stopped at,
-  counted from 0, with the condition: the start of a word that isn't a
-  geometry, the bracket of a ring or line that isn't one, the number out
-  of range, or the SRID's code. The operation's failure carries the
-  condition only, as `encoding.from_hex`'s does; the place is for the
-  tests, and for a later failure that receives it.
+  text names, which your code matches. There is no `as:` to pick a kind.
+- **What is read.** The six geometries, with:
+  - keywords in any case, and any spacing;
+  - `Z` written apart or joined (`POINT Z (...)`, `POINTZ(...)`). A third
+    number without `Z` is an altitude too;
+  - a multi-point's points with or without brackets;
+  - numbers with an exponent;
+  - `SRID=4326;` before it.
+- **What is `malformed`.** `M` and `ZM`, `EMPTY`, `GEOMETRYCOLLECTION`, the
+  curves and every other kind, positions mixing altitudes
+  ([Altitudes are all or nothing](#altitudes-are-all-or-nothing)), and a
+  polygon that isn't valid.
+- **What is `out_of_range`.** A coordinate out of its range, which PostGIS's
+  `ST_GeogFromText` would quietly move into range, and any SRID but 4326.
+- **Rings are kept as written,** as storage keeps them. Only GeoJSON winds
+  rings by the right-hand rule.
+- **The failure carries the condition only,** not the place in the text.
 - **`geo.to_wkt` writes `ST_AsText`'s form:** the keyword in capitals,
   ` Z ` before the brackets when every position has an altitude, no
   space after a comma, a multi-point's points each in brackets, each
   coordinate the decimal the value holds, and an altitude in metres with
-  no trailing zeros. `ST_AsText` keeps at most 15 places after the
-  point, so a coordinate with more (below 10⁻¹⁵ of a degree) comes back
-  from PostGIS rounded: `0.30000000000000004` is written `0.3`
-  (verified). Every other geometry, such as a patch with a hole, a patch
-  wound the other way or one at a height, goes into PostGIS as WKT or
-  EWKT and comes back exactly as written.
+  no trailing zeros.
+- **Through PostGIS and back.** A geometry comes back exactly as written,
+  except that `ST_AsText` keeps at most 15 places after the point:
+  `0.30000000000000004` comes back as `0.3`.
 
 ### Pairs of numbers and GeoJSON text
 
@@ -2168,6 +2091,10 @@ function pasted_patch(pasted: PastedText) fails NotAPlace -> Geometry {
 }
 ```
 
+`from_lat_lng` takes the latitude first and `from_lng_lat` the longitude first.
+Every call says what to do with something that isn't a place, since only the
+running program knows what the list or text holds.
+
 ```jadpo check project=geo-pairs file=main.test.jadpo
 test "each pair says which way round it is" {
     var van_spot: Point = attempt van_at([51.5136, -0.1365])
@@ -2199,43 +2126,34 @@ test "a pasted patch is read longitude first" {
 ```
 
 - **`geo.from_geojson(text)` gives a `Geometry`,** the variant of the
-  kind the text names, as `geo.from_wkt` does, read by the one GeoJSON
-  reader a geometry on the wire is: strict RFC 7946, each ring closed,
-  valid and rewound by the right-hand rule, every position's altitude
-  given or none. Only the six geometries are read; a `Feature`, a
-  `FeatureCollection` or a `GeometryCollection` is `malformed`, since a
-  layer is read with `json.read(text, as: FeatureCollection<G, P>)`.
-  Text that isn't one JSON document or isn't one of the six is
-  `malformed`, and so is a ring that isn't closed or valid, or positions
-  of mixed sizes. A coordinate out of its range, or an altitude past a
-  `Length`'s, is `out_of_range`. The reader reports the place
-  (`coordinates.0.3`) and the rule; the operation's failure carries the
-  condition only, as `geo.from_wkt`'s does. It takes `Text` only, not
-  `Bytes`.
+  kind the text names, read as strictly as a geometry in a request body: each
+  ring closed, valid and rewound by the right-hand rule. It takes `Text` only,
+  not `Bytes`.
+- **What is `malformed`:**
+  - text that isn't one JSON document;
+  - anything but the six geometries, a `Feature`, a `FeatureCollection` and a
+    `GeometryCollection` included. A layer is read with `json.read(text, as:
+    FeatureCollection<G, P>)`;
+  - a ring that isn't closed or valid, or positions of mixed sizes.
+- **What is `out_of_range`:** a coordinate out of its range, or an altitude
+  past a `Length`'s.
 - **A pair is two numbers or three.** `geo.from_lng_lat(numbers)` and
   `geo.from_lat_lng(numbers)` take a `List` of values built on `Int` or
-  `Decimal` and give a `Point`. A third number is the altitude in
-  metres, as GeoJSON's third is, a `Length` rounded half to even to the
-  micrometre. Any other count is `malformed`. Each coordinate is first
-  held as the shortest decimal of its nearest double, as a `Point` built
-  in code is ([Precision and determinism](#precision-and-determinism)),
-  and that value is then held to its range, as GeoJSON's numbers are. So
-  `90.00000000000000001` is 90 and in range; past it is `out_of_range`. The order lives only in the name: a
-  latitude of 91 is `out_of_range` from `from_lat_lng` and a longitude of
-  91 from `from_lng_lat`.
-- **Always attempted.** What a list or a text holds is known only when
-  the program runs, so each call maps both conditions, or `invalid:`,
-  even for a list written out, as `geo.from_wkt` does. No literal is
-  decided while compiling.
+  `Decimal` and give a `Point`. A third number is the altitude in metres,
+  rounded half to even to the micrometre. Any other count is `malformed`.
+- **Rounded, then checked.** Each coordinate is first held as the shortest
+  decimal of its nearest double
+  ([Precision and determinism](#precision-and-determinism)), then held to its
+  range. So `90.00000000000000001` is 90 and in range.
+- **Always attempted.** Each call maps both conditions, or `invalid:`,
+  even for a list written out.
 - **No `geo.to_geojson`.** `json.write` of a geometry already writes its
-  GeoJSON, longitude first, so a pair or a text read here goes back out
-  through it or `geo.to_wkt`.
+  GeoJSON, longitude first.
 
 ## What geospatial leaves out, and what to use instead
 <!-- topic: geospatial-left-out -->
 
-Some geospatial work is left out of the language. Each row says why, and
-what to use instead:
+Some geospatial work is left out of the language:
 
 | Left out | Why | Instead |
 |---|---|---|
@@ -2254,4 +2172,4 @@ what to use instead:
 | Feature | Status |
 |---|---|
 | Everything on this page but the rows below | Built. |
-| Geometries in Redis | Built: an entity in Redis keeps a geometry as its GeoJSON ([Entities in Redis](05-data.md#entities-in-redis)), and every geometry, with and without altitude, comes back from its GeoJSON unchanged, except that a polygon wound clockwise comes back wound by the right-hand rule, which PostGIS storage doesn't do. A `geo.` condition or order on one is `query.redis_unsupported`. |
+| Geometries in Redis | Built: [A store with no PostGIS](#a-store-with-no-postgis) says what one keeps, and [Entities in Redis](05-data.md#entities-in-redis) the rest. |

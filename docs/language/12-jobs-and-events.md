@@ -8,11 +8,8 @@ checked-with: this checkout's jadpo on every gate run
 # Background work
 <!-- topic: jobs-and-events -->
 
-This page covers the work your app does outside a request: schedules that
-run an action on a timer, events an action announces, subscribers that
-react to them, and what happens when that work fails.
-
-Three things start work, and each one calls an ordinary
+This page covers the work your app does outside a request. Three things can
+start work, and each one calls an ordinary
 [action](03-logic.md#functions-and-actions), the kind of function that
 reads and writes stored records:
 
@@ -22,39 +19,29 @@ reads and writes stored records:
 | Schedule | A timer fires | `schedules/` |
 | Subscriber | An event it listens for is committed | `subscribers/` |
 
-All your logic lives in actions, so a reviewer reads one kind of code
-whatever started it. A schedule or a subscriber only adds *when* to run
-and *what happens if it fails*.
+A schedule or a subscriber only says when to run an action and what happens if
+it fails. The logic itself is in the action, whatever started it.
 
-Two more things feed this work without being triggers of their own:
+There are three more ways to give your app background work:
 
-- Work over more items than one action can hold runs as a **batch**. An
-  action starts it, and it calls an action for each item
-  ([Batches](#batches)).
-- The outside world produces events for your subscribers: webhooks, a
-  package's own events and polls, and messages read from a queue
+- To work through more items than one action can hold, an action starts a
+  **batch**, which calls an action for each item ([Batches](#batches)).
+- To react to something outside your app, such as a webhook or a message on a
+  queue, you subscribe to the event it produces
   ([Events from outside](#events-from-outside)).
-- An action can ask for another to run once, after a delay, with
-  `later.run` ([Running an action later](#running-an-action-later-laterrun)).
+- To run something once, after a delay, an action calls `later.run`
+  ([Running an action later](#running-an-action-later-laterrun)).
 
-Much of this page talks about the **tick**. The tick is the runtime's
-regular wake-up, once a minute in most apps: it runs the schedules that
-are due and picks up background work left over
-([The tick](#the-tick)).
+This page often mentions the **tick**: the moment, once a minute in most apps,
+when Jadpo wakes up to run the schedules that are due and pick up any
+background work left over ([The tick](#the-tick)).
 
 ## Schedules
 <!-- topic: schedules -->
 
-Use a schedule for work that should happen on a timer rather than when
-someone asks, such as sending reminders every 15 minutes or tidying up
-once a day. A schedule runs one action: at a fixed interval with
-`every:`, at a time of day with `at:`
-([At a time of day](#at-a-time-of-day-at-on-and-zone)), or at times kept
-in records with `each:`
-([At times kept in records](#at-times-kept-in-records-each)). The
-simplest has a name, an `every:` saying how often, and a `run:` that
-calls an action in the same domain with no arguments. This one notes
-every 15 minutes that the app is running:
+Use a schedule for work that should happen on a timer, such as sending
+reminders every 15 minutes or tidying up once a day. This one notes every 15
+minutes that the app is running:
 
 ```jadpo check project=schedule-first file=app.jadpo hidden
 application {}
@@ -71,6 +58,13 @@ schedule heartbeat_timer {
     run: record_heartbeat()
 }
 ```
+
+- `schedule heartbeat_timer` declares a schedule. The name is your own.
+- `every: 15m` says how often it runs.
+- `run: record_heartbeat()` is the action it calls, brought in by the `use`
+  line.
+
+That action writes one record:
 
 `domains/ops/actions/record_heartbeat.jadpo`:
 
@@ -102,15 +96,18 @@ entity Heartbeat {
 }
 ```
 
-Here `record_heartbeat` runs every 15 minutes. You don't start it, and a
-restart or a deploy doesn't upset its timing. It runs on a server of your
-own and on Workers, where `every:` can't be under a minute.
+No person is behind a schedule: it runs as the system. So a record it writes
+must let `Access.system` in, as the `policy:` here does. `jadpo migrate new
+initial` makes the tables.
 
-`heartbeat_timer`, `record_heartbeat` and `Heartbeat` are your app's own,
-and each `use` line brings one in from its file. `schedule`, `Generated`
-and `Access` are built in. A schedule has no person behind it, so a
-record it writes must let `Access.system` in. Run `jadpo migrate new
-initial` to make the tables.
+You don't start the schedule yourself, and a restart or a deploy doesn't upset
+its timing. It runs on a server of your own and on Workers, where `every:`
+can't be under a minute.
+
+A schedule can also run at a time of day with `at:`
+([At a time of day](#at-a-time-of-day-at-on-and-zone)), or at times kept in
+records with `each:`
+([At times kept in records](#at-times-kept-in-records-each)).
 
 ### `every:` and `run:`
 
@@ -118,141 +115,128 @@ initial` to make the tables.
 zero: `30s`, `15m`, `1h` or `1d`. Anything else is
 `schedule.every_invalid`.
 
-`run:` calls an action of the schedule's own domain. The call passes no
-arguments, and the action takes no parameters. Anything else is
-`schedule.run_invalid`. A schedule holds `run:` and exactly one of
-`every:` and `at:`, with `at:`'s `on:`, `zone:` and `each:`. Anything
-else is `schedule.item_invalid`.
+`run:` calls an action of the schedule's own domain, one that takes no
+parameters, with no arguments. Anything else is `schedule.run_invalid`.
+
+A schedule holds `run:` and exactly one of `every:` and `at:`. `on:`, `zone:`
+and `each:` go with `at:`. Anything else is `schedule.item_invalid`.
 
 ### When runs happen
 
-A schedule's runs fall on a grid of times, counted in UTC from the first
-tick that sees the schedule. Its first run is due one `every:` after that
-tick, and each run after it one `every:` later. The grid is kept in the
-schedule's state row, a row the runtime keeps for each schedule, so a
-restart or a deploy neither moves it nor adds a run. When you change
-`every:`, the new interval takes effect from whichever comes first: the
-due time already kept, or one new interval after the tick.
+The first run is due one `every:` after the first tick that sees the
+schedule, and each run after it one `every:` later. A restart or a deploy
+neither moves these times nor adds a run. They are counted in UTC, and Jadpo
+keeps the next one in the database, in a row for each schedule called its
+**state row**.
 
-Only one run of a schedule happens at a time. Ticks missed while the app
-was down, or while a run was still going, become one run, not a backlog.
-A tick at or past the due time runs the schedule once, and moves its next
-due time to the first grid time after the tick. A due tick that finds the
-schedule paused, or still held by a run that hasn't finished, skips it
-rather than queueing it. The skip is recorded with its reason, and the
-due time moves on in the same way.
+- **When you change `every:`**, the next run is at the due time already kept,
+  or one new interval after the tick, whichever comes first.
+- **One run at a time.** A tick that finds the schedule paused, or a run of it
+  still going, skips that run rather than queueing it, and records why.
+- **Missed runs become one.** If ticks were missed while the app was down, the
+  next tick runs the schedule once, not once for each time missed.
+
+After a run or a skip, the next due time is the first of the schedule's times
+after the tick.
 
 ### The time inside a run
 
-Inside a run, `clock.now` is fixed: every read gives the time the run
-started, which is the tick's time. The action doesn't need the time
-passed in.
+Inside a run, `clock.now` always gives the time the run started, which is the
+tick's time. So the action doesn't need the time passed in.
 
 ### When a run fails
 
-A failed run is logged and shown to the operator, and tried again at its
-next due time, not at every tick. A schedule has no retry settings,
-because its next due time is its retry.
+A failed run is logged, shown to the operator, and tried again at the
+schedule's next due time, not at every tick. That is why a schedule has no
+retry settings.
 
 ### Where a schedule's state is kept
 
-Each schedule's state and its lease (the claim that stops two copies of
-your app running it at once) live in a database. By default that is the
+Each schedule's state is kept in a database, with its **lease**, the claim
+that stops two copies of your app running it at once. By default that is the
 app's only database. With several databases, name one in
-`application { schedules: { store: main } }`
-([Stores](05-data.md#stores)); with several and none named, or none at
-all, each schedule is `schedule.store_required`. `schedules:` also holds
-`trigger:`, which says what ticks a native deployable
-([The tick](#the-tick)). The tables for schedule state and runs are in
-the migration snapshot only when a schedule is declared or an entity
-purges old records.
+`application { schedules: { store: main } }` ([Stores](05-data.md#stores)).
+With several and none named, or with no database at all, each schedule is
+`schedule.store_required`.
+
+`schedules:` also holds `trigger:`, which says what ticks a native deployable
+([The tick](#the-tick)). The migrations include the tables for schedule state
+and runs only when you declare a schedule or an entity purges old records.
 
 ### Schedules Jadpo writes for you
 
-An entity whose [lifecycle](05-data.md#lifecycle) has `purge:` gets an
-hourly purge schedule from the compiler, such as `Member.purge` for
-`Member`. You write nothing for it
-([The purge schedule](#the-purge-schedule)).
+An entity whose [lifecycle](05-data.md#lifecycle) has `purge:` gets an hourly
+schedule that deletes its old records, such as `Member.purge` for `Member`.
+You write nothing for it ([The purge schedule](#the-purge-schedule)).
 
 ### How a schedule runs
 
-- **The lease.** A run first takes the schedule's lease, in one
-  conditional statement on the state row: it succeeds only while the due
-  time is unchanged, the schedule isn't paused and no live lease holds
-  it. So of two instances ticking at once, one runs the schedule and the
-  other does nothing. The lease lasts what is left of the tick's time
-  budget plus a minute
-  ([Running background work](#running-background-work)), at most 16
-  minutes on a native server. A run that held the lease past then was
-  lost with its worker, and its record ends `failed` with
-  `lease_expired`.
-- **A run.** The action is called with nothing, as the system, reaching
-  every tenant's records, or with its record, reaching that record's
-  tenant
-  ([Background work and tenants](#background-work-and-tenants)). It runs
-  in a context of its own whose `clock.now` is the tick's time
-  throughout, and in a new trace. It must finish within the 15-minute
-  limit of a run and within its tick's budget. A run stopped by either is
-  recorded failed with `deadline_exceeded`, and its lease is given back.
-  What the run emits is delivered after it. A failure is recorded with
-  its code and kind. Due schedules run side by side, so one long run
-  holds no other up.
-- **Grants.** A schedule runs as the system, so the records it reaches
-  must name `Access.system` in their policy. A schedule reaching a list
-  that doesn't name it is `policy.system_grant_missing`, as a subscriber
-  or a batch is ([Policy and background work](09-policy.md#policy-and-background-work)).
+- **The lease.** A run first takes the schedule's lease. It gets it only while
+  the due time is unchanged, the schedule isn't paused and no live lease holds
+  it, so when two instances tick at once, one runs the schedule and the other
+  does nothing. The lease lasts what is left of the tick's time budget plus a
+  minute ([Running background work](#running-background-work)), at most 16
+  minutes on a native server. A run still going after that was lost with its
+  worker, and its record ends `failed` with `lease_expired`.
+- **A run.** The action is called as the system. With no arguments it reaches
+  every tenant's records; with a record, it reaches that record's tenant
+  ([Background work and tenants](#background-work-and-tenants)). Each run is a
+  new trace.
+- **The time limit.** A run must finish within 15 minutes and within its
+  tick's budget. One stopped by either is recorded failed with
+  `deadline_exceeded`, and its lease is given back.
+- **Afterwards.** What the run emits is delivered after it. A failure is
+  recorded with its code and kind.
+- **Side by side.** Due schedules run at the same time, so one long run holds
+  no other up.
+- **Grants.** The records a schedule reaches must name `Access.system` in
+  their policy. A schedule reaching one that doesn't is
+  `policy.system_grant_missing`, as it is for a subscriber or a batch
+  ([Policy and background work](09-policy.md#policy-and-background-work)).
 
 ### The tick
 
-The tick is how background work gets started when no request is
-running. How often it comes follows what the app gives it to do, and
-every host ticks as often, calling the same entry point,
-`jadpo_runtime::schedules::tick`:
+The tick starts background work when no request is running. How often it comes
+depends on what your app gives it to do, and is the same on every host:
 
-- **Every minute** while the app has work that can't wait: deliveries,
-  whose sweep makes the first retry within half a minute
-  ([How long between tries](#how-long-between-tries)), batch runs to
-  pick up again, polls, or grants to revoke. A shorter `every:` ticks as
-  often as it, at most once a second, and a received queue every 10
+- **Every minute**, while the app has work that can't wait: subscribers, whose
+  first retry comes within half a minute
+  ([How long between tries](#how-long-between-tries)), batch runs to pick up
+  again, polls, or grants to revoke. An `every:` under a minute ticks as often
+  as it asks, at most once a second. An app that reads a queue ticks every 10
   seconds.
-- **Otherwise as often as its schedules fall due:** the longest whole
-  number of minutes dividing an hour and every `every:`. `15m` ticks
-  every 15 minutes, `45m` with `1h` too, and `1d` every hour. A schedule
-  with `at:` ticks every 15 minutes, since every zone is a whole number
-  of quarter hours from UTC, or as often as its minutes past the hour
-  need: `at: "23:10"` every 5 minutes. A schedule over records ticks
-  every minute, since its times are in its records.
-- **Every hour** with no schedule, for the cleanup.
+- **Otherwise, as often as its schedules need:** the longest whole number of
+  minutes that divides both an hour and every `every:`. So `15m` ticks every 15
+  minutes, `45m` with `1h` does too, and `1d` ticks every hour. A schedule with
+  `at:` ticks every 15 minutes, or more often if its minutes past the hour need
+  it: `at: "23:10"` ticks every 5 minutes. A schedule over records ticks every
+  minute, since its times are in its records.
+- **Every hour**, with no schedule, for the cleanup.
 
-So a database that suspends when idle isn't asked something every minute
-unless the app needs it. Ticks fall on whole periods of UTC, and so does
-a schedule's grid from its first tick. A grid begun under more frequent
-ticks stays: its runs wait for the first tick past their due time.
+So a database that suspends when idle isn't woken every minute unless the app
+needs it. Ticks fall on whole periods of UTC, and so do the times of a schedule
+from its first tick. If the app later ticks less often, a schedule keeps the
+times it had, and each run waits for the first tick after its time.
 
 What does the ticking depends on where the app runs. A **deployable** is
 one program you build and run: a native server, or a Cloudflare Worker
 ([A native deployable](14-tooling.md#a-native-deployable),
 [A Workers deployable](14-tooling.md#a-workers-deployable)).
 
-- **A native server** ticks on its own timer, on its first worker's
-  thread, at each whole period of UTC. You don't write anything for that.
-- **A Worker** ticks on a cron trigger, which `jadpo build` writes into
-  the Wrangler file from the same period: `* * * * *` for a minute or
-  less, `*/15 * * * *` for 15 minutes, `0 * * * *` for an hour. While the
-  app receives a queue, each cron run ticks again at each 10-second mark
-  of its minute. A cron runs at most once a minute, so on a Worker an
-  `every:` under a minute is `deployable.target_unsupported`, naming the
-  schedule.
+- **A native server** ticks on its own timer. You write nothing for it.
+- **A Worker** ticks on a cron trigger, which `jadpo build` writes into the
+  Wrangler file: `* * * * *` for a minute or less, `*/15 * * * *` for 15
+  minutes, `0 * * * *` for an hour. While the app receives a queue, each cron
+  run ticks again every 10 seconds of its minute. A cron runs at most once a
+  minute, so on a Worker an `every:` under a minute is
+  `deployable.target_unsupported`, naming the schedule.
 - **`jadpo dev`** ticks on its own timer, whatever `trigger:` says.
-- **A test's or a tool's host** doesn't tick.
-
-Each state row keeps the last tick that reached it.
+- **Tests and tools** don't tick.
 
 #### Ticking from another scheduler: `ScheduleTrigger.external`
 
-Use it when your platform already has a scheduler you want to run the
-work, such as a Kubernetes CronJob, an ECS scheduled task or a systemd
-timer.
+Use it when your platform already has a scheduler you want to start the work,
+such as a Kubernetes CronJob, an ECS scheduled task or a systemd timer.
 
 ```jadpo check project=external-tick file=app.jadpo
 application {
@@ -262,51 +246,51 @@ application {
 }
 ```
 
-The server then never ticks. Instead, the scheduler runs the
-deployable's `tick` command, `<deployable> tick`. The command reads the
-app's settings and checks its stores' migrations as serving does, runs
-one tick, and ends ([A native deployable](14-tooling.md#a-native-deployable)).
+With `trigger: ScheduleTrigger.external`, the server never ticks. Instead, your
+scheduler runs the deployable's `tick` command, `<deployable> tick`. The
+command reads the app's settings, checks its migrations as serving does, runs
+one tick and ends ([A native deployable](14-tooling.md#a-native-deployable)).
 
-There is no HTTP endpoint for the tick and no tick secret. A scheduler
-that can only call a URL needs a wrapper of its own.
+Run `tick` as often as the server's own timer would, which `jadpo build` prints
+beside the binary. If you run it less often, schedules run late, queues are
+read late, and the ticks-stopped alert says so
+([Watching schedules](#watching-schedules)). Two ticks at once, or a `tick`
+beside a server's own timer, do no harm, because the lease decides which one
+runs each schedule.
 
-Run `tick` as often as the server's own timer would tick, which
-`jadpo build` prints beside the binary. A scheduler that runs it less
-often runs schedules and reads queues late, and the ticks-stopped alert
-says so ([Watching schedules](#watching-schedules)). Two ticks at once,
-or a `tick` beside a server's own timer, do no harm, because the lease
-decides which one runs each schedule.
+There is no HTTP endpoint for the tick and no tick secret, so a scheduler that
+can only call a URL needs a wrapper of its own.
 
-`trigger:` changes only a native deployable. Without it, the value is
-`ScheduleTrigger.native`, the server's own timer. A Worker always ticks
-on its cron, whichever is written.
+`trigger:` changes only a native deployable. Left out, it is
+`ScheduleTrigger.native`, the server's own timer. A Worker always ticks on its
+cron, whichever is written.
 
 #### Changing a Worker's cron
 
-The cron is the app's to change in the Wrangler file it deploys, after
-each build, since `jadpo build` writes its own again. Ticking more often
-costs only each tick's work. Ticking less often slows down schedules,
-retries and leftover deliveries, batch runs, polls and queues, which all
-wait for the next tick, and the hourly cleanup. `jadpo schedules` and
-`jadpo why` then show ticks stopped once twice the period `jadpo build`
-worked out passes with no tick, and `jadpo schedules run` against the
-deployment gives up after the same time with `schedules.no_tick`.
+You can change the cron in the Wrangler file you deploy. Do it after each
+build, since `jadpo build` writes its own again.
+
+Ticking more often costs only each tick's work. Ticking less often slows down
+schedules, retries, leftover deliveries, batch runs, polls, queues and the
+hourly cleanup, which all wait for the next tick. Once twice the period
+`jadpo build` worked out passes with no tick:
+
+- `jadpo schedules` and `jadpo why` show ticks stopped;
+- `jadpo schedules run` against the deployment gives up with
+  `schedules.no_tick`.
 
 #### What each tick does
 
-Each tick does the following, in order. Each step starts only while the
-tick's time budget lasts.
+Each tick does these in order, starting each only while its time budget lasts:
 
 1. It runs the schedules that are due, and any run asked for by hand
-   ([Running a schedule by hand](#running-a-schedule-by-hand)), and
-   delivers what they emit.
-2. In every store holding the runtime's tables, it delivers what is left
-   to deliver. This is the outbox's sweep: up to 100 deliveries, oldest
-   first, that are `pending` past their next attempt or `running` past
-   their lease. A crash between a commit and its delivery, a host that
-   dropped work, or a worker that died holding a lease leaves these
+   ([Running a schedule by hand](#running-a-schedule-by-hand)), and delivers
+   what they emit.
+2. It delivers the events left to deliver, up to 100 deliveries in each
+   database, oldest first: those `pending` past their next attempt, and those
+   `running` past their lease. A crash, or a worker that died, leaves these
    behind.
-3. It picks up batch runs whose lease lapsed.
+3. It picks up batch runs whose lease ran out.
 4. It deletes what is no longer needed (below).
 
 #### What the tick deletes
@@ -322,128 +306,104 @@ The tick deletes:
   ([What an operator sees](#what-an-operator-sees));
 - the handled records of those deliveries (below);
 - browser sessions and API tokens that have ended, and service keys that
-  have expired ([Sign-in and identity](08-identity.md)), which a lookup already
-  ignores. Each is deleted in the store it is kept in, beside its
-  principal's users or services;
+  have expired ([Sign-in and identity](08-identity.md)), which already stopped
+  working;
 - schedule run records and ended batch runs 30 days old
   ([How a run is kept](#how-a-run-is-kept));
 - an operator's log rows 30 days old whose delivery or run is gone.
 
-This cleanup runs after the work that can't wait (due schedules,
-delivery sweeps, queues, polls, alerts and expired batch leases), at most
-once an hour for each store once a pass completes. Each store's
-`jadpo_housekeeping` lease lets one instance in at a time. Stores holding
-only schedule state or AI usage are included. What to clean is worked out
-from the whole application's schema, so a deployable that runs no
-schedules or batches still cleans their history. A pass that failed, hit
-its cap or was interrupted runs again on the next tick. Finishing and
-giving back the lease are checked against the owner's identity, so only
-the owner can do either. A crashed owner's lease ends after the rest of
-its tick's budget and the usual minute. Before each batch of deletes, the
-tick checks its budget and whether the app is stopping.
+This cleanup runs after the work that can't wait, and at most once an hour for
+each database. One instance does it at a time. A pass that failed, was
+interrupted or had too much to delete carries on at the next tick. It covers
+the whole application, so a deployable that runs no schedules or batches still
+cleans up their history.
+
+Each delete takes 1,000 rows at a time, at most ten times a tick: 1,000 events
+with their delivery and handled records, or 1,000 deliveries an operator dealt
+with, with their handled records.
 
 A **handled record** is the note a subscriber leaves to say it has dealt
 with a delivery
 ([Delivery: at least once, safe to repeat](#delivery-at-least-once-safe-to-repeat)).
-It goes only once its delivery can no longer repeat, which is once the
-delivery's own record is gone: with its event deleted, nothing delivers
-it again, whatever an operator does later. In the event's store, the
-statement that deletes the event also deletes the handled records kept
-there for its deliveries, so an app with a single store never keeps one
-after its event. A subscriber that writes another store keeps its record
-there, and the tick deletes it by the delivery's `id` once the event's
-statement has committed. If the tick can't reach that store then, the
-records stay. They only cost space, and none is ever lost early.
+It is deleted only once its delivery's own record is gone, since nothing can
+deliver it again after that. For a subscriber that writes another database, the
+handled record is there, and the tick deletes it after the event. If the tick
+can't reach that database then, the record stays. It only costs space.
 
-What an operator dealt with is kept as long as a run record, then goes.
-A delivery `dismissed` or `cancelled` never runs again, so the tick
-deletes it 30 days after the last action logged on it, with its handled
-records. Nothing else is deleted while its event stays. A delivery that
-could still run (`pending`, `running`, `failed` or `outcome_unknown`) is
-never deleted, however old.
+**What is never deleted.** A delivery that could still run (`pending`,
+`running`, `failed` or `outcome_unknown`) stays, however old, and so does its
+event.
 
-An event goes once every delivery of it that is left has succeeded. An
-event with a delivery that could still run, or one set aside within the
-last 30 days, stays, so `jadpo deliveries` shows that delivery with its
-event. The tick deletes those deliveries before it deletes events, so an
-event whose last such delivery goes is deleted on the same tick. The 30
-days count from the operator's log, not from a column of the delivery:
-each operator action writes its log row together with its change, and a
-log row stays while its delivery does. So the window counts from the
-operator's last action without changing the delivery's table.
-
-Each delete takes 1,000 rows at a time, at most ten times a tick: 1,000
-events with their delivery and handled records, or 1,000 deliveries an
-operator dealt with, with their handled records. The tick hands nothing
-on. What it doesn't reach, the next tick carries on with.
+**What an operator dealt with** is kept for 30 days. A delivery `dismissed` or
+`cancelled` never runs again, so the tick deletes it 30 days after the last
+thing an operator did to it, with its handled records. Until then its event
+stays too, so `jadpo deliveries` can show the delivery with its event. An event
+whose last such delivery goes is deleted on the same tick.
 
 ### The re-seal schedule
 
-An app that keeps anything sealed with its `field_encryption_key:` gets a
-schedule that moves rows from a previous key to the current one every hour,
-`field_encryption.reseal`, written where that key is
-([Rotating the key](15-personal-data.md#rotating-the-key)). It is kept,
-recorded and watched as the purge schedule below is, and its record's `items`
-is how many rows a run moved. It does nothing while no `_PREVIOUS` is set.
+An app that seals anything with its `field_encryption_key:` gets an hourly
+schedule, `field_encryption.reseal`, that moves rows from a previous key to the
+current one ([Rotating the key](15-personal-data.md#rotating-the-key)). Its
+place in your code is where that key is written. It is kept, recorded and
+watched as the purge schedule below is, and its record's `items` is how many
+rows a run moved. It does nothing while no `_PREVIOUS` is set.
 
 ### The purge schedule
 
-An entity whose [lifecycle](05-data.md#lifecycle) has `purge:`, or which
-has a [`retention:`](15-personal-data.md#retention) of its own or on a
-field, and which is kept in a store, gets a schedule of its own that
-deletes its old records and clears its expired values every hour. So does
-an event or an email with a `retention:` on a field, which replaces that
-field's value with `none` in the outbox of every store and in the queue
-messages parked as the event, keyed by the type's born name and placed at
-its first field's `retention:`. You don't write it. It is named after the entity and its operation,
-`Member.purge`, as `Member.delete` is. It is keyed by the entity's born
-name, the name it was first declared with, so renaming the entity keeps
-its state and run records. Its `.jadpo` place, which `jadpo why` gives,
-is the lifecycle's `purge:`, or else the entity's `retention:`, or else
+Jadpo writes this schedule for you. It deletes old records and clears expired
+values every hour. You get one for each:
+
+- entity kept in a store whose [lifecycle](05-data.md#lifecycle) has `purge:`,
+  or which has a [`retention:`](15-personal-data.md#retention) of its own or on
+  a field;
+- event or email with a `retention:` on a field. It replaces that field's value
+  with `none` in every outbox, and in the queue messages parked as the event.
+
+**Its name** is the type's and its operation, such as `Member.purge`. Renaming
+the entity keeps its state and run records. The `.jadpo` place `jadpo why`
+gives is the lifecycle's `purge:`, or else the entity's `retention:`, or else
 its first field's.
 
-It runs every hour on the same kind of grid as any schedule, and is
-recorded and watched like any schedule. Its state row, lease and run
-records are a schedule's, kept in the store `schedules: { store: }`
-names, or in the only database. With several databases and none named,
-the lifecycle's `purge:` is `schedule.store_required`, which suggests the
-entity's own store, and `migration.out_of_date` waits until one is
-named. `jadpo schedules` lists it; `history`, `pause`, `resume`, `run`
-and `jadpo why` take its name; and `jadpo dev` prints each run.
+**It is run and watched like any schedule.** `jadpo schedules` lists it;
+`history`, `pause`, `resume`, `run` and `jadpo why` take its name; and
+`jadpo dev` prints each run. Its state is kept in the store
+`schedules: { store: }` names, or in the only database. With several databases
+and none named, the lifecycle's `purge:` is `schedule.store_required`, which
+suggests the entity's own store, and `migration.out_of_date` waits until one is
+named.
 
-Each run calls the runtime's purge at the tick's time, outside every
-action and every policy: the entity's retention first, then its
-lifecycle's purge, then each field's retention. It deletes or clears at
-most 20 batches of 500 records among them within the run's time limit,
-and the next hour's run carries on with what it leaves. How old a record
-must be is the lifecycle's or the retention's `after:`, or the value the
-app started with for the setting `after:` reads. The run emits nothing.
+**What a run does.** It works outside every action and every policy: the
+entity's retention first, then its lifecycle's purge, then each field's
+retention. It deletes or clears at most 20 batches of 500 records within the
+run's time limit, and the next hour's run carries on with what is left. How old
+a record must be is the lifecycle's or the retention's `after:`, or the value
+the app started with for the setting `after:` reads. The run emits nothing.
 
-A store that can't be reached makes a failed run with `unavailable`, as
-for an action. Anything else the store refuses is `internal_fault`, and
-the batches deleted before it stay deleted. The run records count the
-records deleted, and those a retention cleared a value of (`items`), and
-the partitions a time-series entity's retention dropped (`partitions`,
-[On a time-series entity](15-personal-data.md#on-a-time-series-entity)). The
-screens show `2 records purged` where an
-action's run shows its events, and `jadpo dev`'s `--json` line carries
-`items` and `batches`, how many each batch deleted, and `partitions` for
-a time-series entity's retention. No test runs the
-purge schedule ([Testing](13-testing.md)).
+**When it fails.** A store that can't be reached makes a failed run with
+`unavailable`, as for an action. Anything else the store refuses is
+`internal_fault`. The batches deleted before it stay deleted.
+
+**What it records.** Each run counts the records it deleted or cleared a value
+of (`items`), and the partitions a time-series entity's retention dropped
+(`partitions`, [On a time-series entity](15-personal-data.md#on-a-time-series-entity)).
+The screens show `2 records purged` where an action's run shows its events.
+`jadpo dev`'s `--json` line carries `items`, `batches` (how many each batch
+deleted) and, for a time-series entity's retention, `partitions`.
+
+No test runs the purge schedule ([Testing](13-testing.md)).
 
 ## Schedules on the clock and in records
 <!-- topic: schedules-on-the-clock -->
 
-A schedule can run at a time on the clock, in a zone, instead of every
-so often, and its times can be kept in records people change while the
-app runs. Each still runs one action, one run at a time, as
-[Schedules](#schedules) describes.
+A schedule can run at a time on the clock instead of every so often, and you
+can keep those times in records that people change while the app runs. Each
+still runs one action, one run at a time, as [Schedules](#schedules) describes.
 
 ### At a time of day: `at:`, `on:` and `zone:`
 
-Use `at:` for work people expect at a time on the clock, such as a
-report at 23:00 on weekdays. The time is a clock time in a zone, so it
-stays at 23:00 when the clocks change:
+Use `at:` for work people expect at a time on the clock, such as a report at
+23:00 on weekdays:
 
 ```jadpo check project=schedule-at file=app.jadpo hidden
 application {}
@@ -462,6 +422,14 @@ schedule weekday_report {
     run: send_daily_report()
 }
 ```
+
+- `at: "23:00"` is the time it runs.
+- `on:` lists the days, Monday to Friday here.
+- `zone: Zone.europe_london` is whose clock that is, so the report still goes
+  at 23:00 in London when the clocks change.
+- `run:` is the action, as in any schedule.
+
+The action and the record it writes:
 
 `domains/reports/actions/send_daily_report.jadpo`:
 
@@ -493,8 +461,10 @@ entity DailyReport {
 }
 ```
 
-- **`at:`** is a clock time to the minute, written out as `temporal.resolve`
-  takes one: `"23:00"`, `"07:30"`. A time with seconds, past `23:59`, or
+The rules for each:
+
+- **`at:`** is a clock time to the minute, such as `"23:00"` or `"07:30"`. A
+  time with seconds, past `23:59`, or
   anything else is `schedule.at_invalid`.
 - **`on:`** lists the days it runs, each a `Weekday` once. Left out, it
   runs every day. An empty list, a day given twice or anything else is
@@ -520,23 +490,23 @@ entity DailyReport {
 
 ### When a schedule at a time runs
 
-A schedule with `at:` has no grid: its next due time is its first time
-after the tick, on one of its days, in its zone. Its first run is its
-first time after the first tick that sees it. When you change `at:`,
-`on:` or `zone:`, the next run is the new time's first after the tick.
-Otherwise it runs as an `every:` schedule does: once at the first tick
-at or past its time, a time missed while the app was down running once
-when it is back, and a tick that finds it paused or still running
-skipping it. Its alert for going without a success
-([Watching schedules](#watching-schedules)) counts twice the longest gap
-between two of its runs: two weeks for one that runs on Mondays.
+The next run is the schedule's first time after the tick, on one of its days, in
+its zone. That holds for its first run too, and for the next run after you
+change `at:`, `on:` or `zone:`.
+
+Otherwise it runs as an `every:` schedule does. It runs once, at the first tick
+at or past its time. A time missed while the app was down runs once when the app
+is back. A tick that finds it paused or still running skips it.
+
+Its alert for going without a success ([Watching schedules](#watching-schedules))
+counts twice the longest gap between two of its runs: two weeks for one that
+runs on Mondays.
 
 ### At times kept in records: `each:`
 
-Use `each:` when the times are your users' to set, such as a timer for
-each plug socket. The schedule reads its times from the records of an
-entity, so adding, changing or deleting a record changes when it runs,
-with no deploy:
+Use `each:` when your users set the times, such as a timer for each plug
+socket. The schedule reads its times from an entity's records, so changing a
+record changes when it runs, with no deploy:
 
 ```jadpo check project=schedule-each file=app.jadpo hidden
 application {}
@@ -557,6 +527,16 @@ schedule plug_timers {
     run: apply_timer(timer)
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `each: PlugTimer` | Runs once for each `PlugTimer` record, at that record's own times. |
+| `at: timer.time` | Takes the time from the record. `timer` is the record, named after the last word of `PlugTimer`. |
+| `on: timer.days` | Takes the days from the record. |
+| `zone: timer.zone` | Takes the zone from the record. |
+| `run: apply_timer(timer)` | Calls the action with the record. |
+
+The action switches the timer's plug:
 
 `domains/home/actions/apply_timer.jadpo`:
 
@@ -652,9 +632,9 @@ test "a timer switches its plug" {
 }
 ```
 
-Here each `PlugTimer` record switches its plug at its own time, on its
-own days, in its own zone. A timer someone adds at 07:29 for 07:30 runs at
-07:30 that morning.
+A timer someone adds at 07:29 for 07:30 runs at 07:30 that morning.
+
+The rules for each line:
 
 - **`each:`** names an entity of the schedule's own domain that is kept
   in a store. Anything else is `schedule.each_invalid`.
@@ -674,24 +654,26 @@ own days, in its own zone. A timer someone adds at 07:29 for 07:30 runs at
   through it, such as `timer.plug_id`, type-checked against the action's
   parameters. Anything else is `schedule.run_invalid`.
 
-At each tick the runtime reads the entity's records, as the system, and
-runs the action once for each record whose time came round since the
-tick before. So a record's change takes effect for its next run: one
-added runs at its first time, one whose time moved runs at the new time,
-and one deleted runs no more. The records are read every tick, so a
-schedule over records ticks every minute ([The tick](#the-tick)), and
-reads at most 10,000 of them; more fails the tick's run with
+**What a tick does.** It reads the entity's records, as the system, and runs the
+action once for each record whose time came round since the tick before. So a
+change to a record takes effect at its next run: one you add runs at its first
+time, one whose time moved runs at the new time, and one you delete stops
+running. A schedule over records ticks every minute ([The tick](#the-tick)). It
+reads at most 10,000 records; more fails the tick's run with
 `too_many_records`.
 
-Each record's run is recorded on its own, with the time that came round
-as its due time, and the runs of records due on the same tick happen
-side by side. A run reaches the tenant its record belongs to: the
-record's field of the tenant's `id` type, or the record itself when its
-entity is the tenant. A record of an entity every tenant shares reaches
-only the records every tenant shares
-([Background work and tenants](#background-work-and-tenants)). The
-schedule reads the entity's records as the system, so the entity's
-`read:` must name `Access.system`, or the schedule is
+**Each record's run is its own.** It is recorded separately, with the time that
+came round as its due time, and the runs due on the same tick happen side by
+side.
+
+**What a run reaches.** A run reaches the tenant its record belongs to: the
+record's field of the tenant's `id` type, or the record itself when its entity
+is the tenant. A record of an entity every tenant shares reaches only the
+records every tenant shares
+([Background work and tenants](#background-work-and-tenants)).
+
+**Policy.** The schedule reads the records as the system, so the entity's
+`read:` must name `Access.system`. Otherwise the schedule is
 `policy.system_grant_missing`.
 
 `jadpo schedules run` runs the action once for every record, now, and so
@@ -699,24 +681,24 @@ does a test's `.run()` ([Schedule tests](13-testing.md#schedule-tests)).
 
 ### When a schedule over records runs
 
-A schedule over records keeps one due time for all its records: the
-tick it last read them at. Each tick runs the records whose time came
-round after that and at or before the tick, and moves it to the tick.
-So a time missed while the app was down runs once when it is back,
-whichever record it is. A tick that finds the schedule paused moves on
-past its records' times, and records one skip if any was due. A tick
-that finds the runs of the tick before still going leaves the records'
-times where they were, so they run at the tick after, late rather than
-never. It has no alert for going without a success, since its records
-may run at any time or never.
+Each tick runs the records whose time came round since the last tick that read
+them. So:
+
+- A time missed while the app was down runs once when it is back, whichever
+  record it is.
+- A tick that finds the schedule paused moves on past its records' times, and
+  records one skip if any was due.
+- A tick that finds the last tick's runs still going leaves the records' times
+  where they were. They run at the tick after, late rather than never.
+
+It has no alert for going without a success, since its records may run at any
+time or never.
 
 ## Running an action later: `later.run`
 <!-- topic: running-an-action-later -->
 
-Use `later.run` for one piece of work an action wants done after a
-delay, such as switching a heater off an hour after someone boosts it.
-It calls an action of the same domain once, `after:` that long, with
-values worked out now:
+Use `later.run` for one piece of work an action wants done after a delay, such
+as switching a heater off an hour after someone boosts it:
 
 ```jadpo check project=later-first file=app.jadpo hidden
 application {}
@@ -739,6 +721,14 @@ action boost_heater(heater_id: Heater.id) fails HeaterNotFound -> Heater {
     return heater
 }
 ```
+
+The update switches the heater on. Then `later.run` asks for one more run:
+
+- `after: 1h` is how long to wait, counted from when `boost_heater` commits.
+- `key: heater_id` names the run, so boosting the same heater again replaces
+  the one still waiting. The boost then ends an hour after the last one.
+- `run: end_boost(heater_id)` is the action to call, in the same domain. Its
+  arguments are worked out now.
 
 `domains/home/actions/end_boost.jadpo`:
 
@@ -767,6 +757,9 @@ action stop_boost(heater_id: Heater.id) fails HeaterNotFound -> Heater {
     return attempt end_boost(heater_id)
 }
 ```
+
+`later.cancel(heater_id)` withdraws the run waiting under that key, so
+`end_boost` runs now and not again later.
 
 `domains/home/entities/heater.jadpo`:
 
@@ -843,42 +836,35 @@ test "a stopped boost doesn't end again" {
 }
 ```
 
-Here `end_boost` runs an hour after `boost_heater` commits. Boosting the
-heater again replaces the run still waiting under its key, so the boost
-ends an hour after the last one, and `stop_boost` withdraws it.
-
-`later.run` and `later.cancel` are built in. `later.run` takes three
-things:
+`later.run` and `later.cancel` are built in, and only an action may call them
+(`later.context`). `later.run` takes three things:
 
 - **`after:`**, a `Duration` above zero: how long after the asking action
   commits the run is due. A duration written out as zero or less is
   `later.after_invalid`. The run starts at the first tick at or after
   its time, so within a minute of it.
 - **`run:`**, one call of an action in the same domain, written as a
-  subscriber's `run:` is. Anything else is `later.run_invalid`. Its
-  arguments are worked out now and saved with the run, as a batch's
-  captured values are, so each must have a stored form, as an entity's
-  field does; one without is `later.not_storable`. Its failures are the
-  run's, which nothing in the asking action handles.
-- **`key:`**, optionally, any value with a stored form
-  (`later.not_storable`). A run asked for with a key replaces the one
-  waiting under the same key, if any, and `later.cancel(key)` withdraws
-  it. Keys are the app's own, across its domains, so build one from what
-  it is about, such as the heater's `id`. With several databases, a key
-  is kept in the one the asking action keeps its events in. Cancelling a
-  key nothing waits under does nothing, and a run already started
-  finishes.
+  subscriber's `run:` is. Anything else is `later.run_invalid`. Its arguments
+  are saved with the run, so each must be something an entity's field could
+  hold; one that isn't is `later.not_storable`. The asking action doesn't
+  handle its failures.
+- **`key:`**, optionally, any value an entity's field could hold
+  (`later.not_storable`). A run asked for with a key replaces the one waiting
+  under the same key, if any, and `later.cancel(key)` withdraws it. Keys are
+  shared by the whole app, across its domains, so build one from what it is
+  about, such as the heater's `id`. With several databases, a key is kept in
+  the one the asking action keeps its events in. Cancelling a key nothing waits
+  under does nothing, and a run already started finishes.
 
-Either may be called only in an action (`later.context`).
+What to expect of a later run:
 
-- **Kept with the action's writes.** A run asked for is kept in the
-  same transaction as the asking action's writes, in the store they are
-  in, as its events are ([Where the event is kept](#where-the-event-is-kept)).
-  So an action that rolls back asks for nothing, and one that commits
-  can't lose its run to a crash, a restart or a deploy. A replace or a
-  cancel commits with the action's writes too. An action that writes no
-  store, and an app that names none with `events: { store: }`, has
-  nowhere to keep it (`event.store_required`).
+- **Kept with the action's writes.** The run is saved in the same transaction
+  as the asking action's writes, in the same store, as its events are
+  ([Where the event is kept](#where-the-event-is-kept)). So an action that
+  rolls back asks for nothing, and one that commits can't lose its run to a
+  crash, a restart or a deploy. A replace or a cancel commits the same way. An
+  action that writes no store, in an app that names none with
+  `events: { store: }`, has nowhere to keep it (`event.store_required`).
 - **Runs as the system.** A later run has no person behind it, as a
   subscriber's delivery has none
   ([Runs as the system](#runs-as-the-system)). The records its action
@@ -908,15 +894,11 @@ Either may be called only in an action (`later.context`).
 An action is all-or-nothing: its writes all commit, or none do
 ([All-or-nothing actions](06-reads-and-writes.md#all-or-nothing-actions-and-concurrent-changes)).
 If one action emailed 500 owners and failed on the 300th, its database
-writes would roll back, but 299 emails would already be sent. So a
-schedule that covers many items doesn't do the work itself. It finds the
-items and emits one event per item. Each item is then handled by its own
-action and retried on its own, and one bad item never blocks or undoes
-the rest.
+writes would roll back, but 299 emails would already be sent.
 
-In this example, `overdue_todos` is a [named query](06-reads-and-writes.md#named-queries)
-returning at most 500 todos not yet queued, and `send_reminder` is the
-subscriber that handles each event:
+So a schedule that covers many items doesn't do the work itself. It finds the
+items and emits one event for each. Each item is then handled by its own action
+and retried on its own, and one bad item never blocks or undoes the rest:
 
 ```jadpo fragment
 // domains/planning/actions/queue_chore_census.jadpo
@@ -940,30 +922,29 @@ subscriber send_reminder {
 }
 ```
 
-A query returning a list declares no failures, so its call takes no
-`attempt`. A database outage is a [fault](04-failures.md#faults), and
-the next run tries again. The update can fail, because the todo may have
-changed since it was read, so it takes `attempt`: the failure ends the
-run, nothing commits, and the next run tries again. The query's limit
-bounds each run, and the next run picks up anything left over. Marking
-each todo in the same transaction stops the next run from queueing it
-twice.
+| Line | What it does |
+|---|---|
+| `var todos: List<Todo> = overdue_todos(cutoff)` | Reads at most 500 todos not yet queued, through a [named query](06-reads-and-writes.md#named-queries). A list query declares no failures, so there is no `attempt`. If the database is down, that is a [fault](04-failures.md#faults), and the next run tries again. |
+| `attempt Todo.update(todo) {` | Marks the todo as queued, so the next run doesn't queue it twice. If the todo changed since it was read, the update fails, nothing commits, and the next run tries again. |
+| `emit ReminderDue {` | Announces one event for the todo, once the action commits. |
+| `subscriber send_reminder {` | Handles each event on its own, by running `send_reminder_email`. |
 
-This shape suits a bounded set found by a query. Work over a set with no
-bound, such as every row of an uploaded file, a large export or every
-page of a provider's list, is a [batch](#batches).
+The query's limit bounds each run, and the next run picks up what is left.
+
+This suits a limited set that a query finds. When there is no limit, such as
+every row of an uploaded file, a large export or every page of a provider's
+list, use a [batch](#batches).
 
 ## Batches
 <!-- topic: batches-work-over-many-items -->
 
-Use a batch when one action can't hold the work: importing every row of
-an uploaded spreadsheet, writing a large export, or walking every record
-a query finds or every page of a provider's list. A batch runs in the
-background, a slice at a time. It keeps its place as it goes, so a crash
-or a deploy carries on where it stopped and nothing is done twice.
+Use a batch when one action can't hold the work: importing every row of an
+uploaded spreadsheet, writing a large export, or walking every record a query
+finds. A batch runs in the background, a slice at a time. It keeps its place, so
+after a crash or a deploy it carries on where it stopped, and nothing is done
+twice.
 
-The simplest batch walks every record a query finds. This one marks every
-item in a stocktake as seen, however many there are:
+This one marks every item in a stocktake as seen, however many there are:
 
 ```jadpo check project=batch-first file=app.jadpo hidden
 application {}
@@ -982,13 +963,14 @@ action start_stocktake() -> BatchRun {
 }
 ```
 
-`batches.each` runs `mark_seen` for each item `all_items` gives, a page
-at a time, each page in its own transaction. The batch starts once this
-action commits, and the `BatchRun` it returns names it, for
-[`batches.status`](#progress-cancelling-and-the-summary) to ask about later.
+- `from: all_items(ItemPage {})` is the query that finds the items, a page at a
+  time.
+- `each: item -> mark_seen(item)` is the action to run for each one. A page's
+  items share one transaction.
+- `BatchRun` is what you get back. It names the run, so you can ask how it is
+  getting on ([`batches.status`](#progress-cancelling-and-the-summary)).
 
-`batches` and `BatchRun` are built into Jadpo. The rest are your app's own,
-in these files:
+The batch starts once `start_stocktake` commits. The files it uses:
 
 `domains/stock/actions/mark_seen.jadpo`:
 
@@ -1053,18 +1035,14 @@ entity Item {
 }
 ```
 
-`PageSize` and `PageCursor` are built in. A batch has no person behind it,
-so `Item` lets `Access.system` in, and a real app lists its people beside
-it. Run `jadpo migrate new initial` to make the tables.
+`PageSize` and `PageCursor` are built in. A batch runs as the system, so `Item`
+lets `Access.system` in; a real app lists its people beside it. `jadpo migrate
+new initial` makes the tables.
 
 ### Batches over files
 
-You start a batch with a helper: one for each file format and direction,
-and `batches.each` for work with no file. Every helper handles small and
-large inputs alike, so there is one way to do this whatever the size.
-
-`domains/catalogue/actions/import_products.jadpo` and
-`domains/catalogue/actions/export_products.jadpo`:
+There is a helper for reading and for writing each file format. Use the same one
+whatever the size of the file:
 
 ```jadpo fragment
 // domains/catalogue/actions/import_products.jadpo
@@ -1096,6 +1074,19 @@ action export_products(request: ProductExport) -> BatchRun {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `import.sheet,` | The stored file to read. |
+| `as: ProductRow,` | The type each row is read as. |
+| `each: row -> save_product(row, account: import.account_id),` | Runs this action for each row. |
+| `finished: summary -> import_finished(summary, import: import.id),` | Runs this once, at the end. |
+| `key: import.id` | Makes asking twice for the same import return the same run. |
+| `exports,` | When writing, the store the file goes in. |
+| `format: CsvFormat.spreadsheet,` | Writes CSV for a spreadsheet to open. |
+| `from: products_for_export(request.account_id),` | The query giving the items to write. |
+| `each: product -> ProductExportRow {` | Gives the row to write for each item. |
+| `finished: done -> send_export_ready(done.file, to: request.requested_by),` | Runs once the file is stored. `done.file` is the file. |
+
 | Helper | Reads or writes |
 |---|---|
 | `csv`, `tsv`, `json_lines` and `json` read and write helpers | Files. Each operation's signature, result and failures are in [Data formats](19-standard-library.md#data-formats-json-csv-tsv-and-json-lines) |
@@ -1112,33 +1103,24 @@ end.
 A write helper takes the store to write to, the file's `name:`, a
 `from:` giving the items, an `each:` that returns the row to write for
 each item, and a `finished:`, which receives the stored file. Its
-`from:` is what `batches.each` takes: a named query's call, or a
-provider's list operation's, walked by `page.next`
+`from:` is either call that `batches.each` takes, below
 ([Data formats](19-standard-library.md#reading-and-writing-a-files-rows)).
 
 ### Walking records or a provider's list: `batches.each`
 
-`batches.each` takes a `from:` and calls an action for each item.
-`from:` is a call to a [named query](06-reads-and-writes.md#named-queries)
-returning a `Page`, which the run walks a page at a time
-([Order and pages](06-reads-and-writes.md#order-and-pages)), or a call to
-a provider's list operation, which it walks by `page.next`
-([External services](11-integrations.md)).
+`batches.each` calls an action for each item `from:` gives. `from:` is one of
+these:
 
-A provider's list is asked for a page at a time, after the action that
-starts the run commits. The operation's input is saved with the run, and
-each page after the first is asked for with the `next` cursor of the page
-before, put in the input's one `PageCursor` field. So the input needs
-such a field, as `after: PageCursor?`, and an input with none is
-`type.batch_from_invalid`. A page may be asked for again when its batch
-is undone before it commits, so the operation must be one its package
-marks `changes: false`. Each page is one batch, whatever its size, since
-the provider says where its pages end, unless `each:`'s action makes
-outside calls, as below.
+- a call to a [named query](06-reads-and-writes.md#named-queries) returning a
+  `Page`, which the run walks a page at a time
+  ([Order and pages](06-reads-and-writes.md#order-and-pages));
+- a call to a provider's list operation, which it walks by `page.next`
+  ([External services](11-integrations.md)).
+
+#### Walking a provider's list
 
 Here a club greets every member Acme Clubs lists, a page at a time, and
-keeps how many it went through. The list operation gives a `Page` of
-members, and its input's `after:` takes the cursor:
+keeps how many it went through. The list operation gives a `Page` of members:
 
 ```jadpo check project=batches-provider-list file=app.jadpo hidden
 application {
@@ -1224,6 +1206,10 @@ public type MembersAsked = Object {
 }
 ```
 
+`after: PageCursor?` is where the run puts the cursor for the next page. The
+input needs exactly one `PageCursor` field, and one with none is
+`type.batch_from_invalid`. This action starts the walk:
+
 ```jadpo check project=batches-provider-list file=domains/club/entities/roll_call.jadpo hidden
 /// One walk through the club's members.
 entity RollCall {
@@ -1305,6 +1291,14 @@ action call_roll(roll_call_id: RollCall.id) -> BatchRun {
 }
 ```
 
+- `after: none` asks for the first page.
+- `from: clubs.members.list(asked_for)` is the provider's list operation.
+- `each: member -> welcome(member)` greets each member.
+- `finished:` keeps the count once every page is done.
+- `key: roll_call_id` makes a repeated start return the same run.
+
+The test scripts two pages:
+
 `domains/club/actions/call_roll.test.jadpo`:
 
 ```jadpo check project=batches-provider-list file=domains/club/actions/call_roll.test.jadpo
@@ -1346,17 +1340,25 @@ test "every page of the club's members is greeted" {
 }
 ```
 
-The test scripts the provider's two pages. The run asks for the first
-with the input as it was saved, and for the second with the first page's
-`next`, `"page-2"`, in `after:`.
+The run asks for the first page with the input as you gave it, and for the
+second with the first page's `next`, `"page-2"`, in `after:`.
 
-When `each:`'s action makes outside calls, the run takes the list one
-item at a time, each item a batch of its own
-([Items that make outside calls](#items-that-make-outside-calls)). The
-list's items then need an `id` field holding the provider's own ID for
-each item. The item's calls are keyed by it, and it marks how far
-through its page the run has got. `Member` above has one. Here the club
-sends each member a welcome pack through Acme Clubs, whose
+The rules for a provider's list:
+
+- **When it is asked for.** The first page is asked for after the action that
+  starts the run commits. The operation's input is saved with the run.
+- **It must be a read.** A page may be asked for again, so the operation must be
+  one its package marks `changes: false`.
+- **A page is one batch**, whatever its size, since the provider says where its
+  pages end. The exception is when `each:`'s action makes outside calls, below.
+
+#### When each item makes an outside call
+
+When `each:`'s action makes outside calls, the run takes the list one item at a
+time, each item a batch of its own
+([Items that make outside calls](#items-that-make-outside-calls)). The list's
+items then need an `id` field holding the provider's own ID, as `Member` above
+has. Here the club sends each member a welcome pack through Acme Clubs, whose
 `welcome_packs.create` takes an idempotency key:
 
 ```jadpo check project=batches-provider-calls file=app.jadpo hidden
@@ -1559,12 +1561,12 @@ test "every member is sent one welcome pack" {
 }
 ```
 
-Each member's pack is sent under a key made from the run and the
-member's `id`. A run that stops partway through a page asks for that
-page again and sends a pack to each member on it whose `id` isn't among
-those done, so a member the club adds or removes in the meantime never
-makes another be sent a second pack or be passed over. A list whose items have no `id` can't be
-walked this way, and is
+Each member's pack is sent under a key made from the run and the member's `id`.
+If the run stops partway through a page, it asks for that page again and sends a
+pack to each member on it who hasn't had one. So nobody gets two packs and
+nobody is missed, even if the club adds or removes a member in the meantime.
+
+A list whose items have no `id` can't be walked this way, and is
 [`type.batch_from_invalid`](../errors/type.batch_from_invalid.md).
 
 ### `each:` and `finished:`
@@ -1581,10 +1583,9 @@ be stored may be captured.
 
 ### Starting a run, and `key:`
 
-A helper may be called only in an action. Like `emit`, it starts only
-after the calling action commits. It returns a `BatchRun` at once, and
-the run goes on in the background. If the action rolls back, the run
-never starts.
+Only an action may call a helper. Like `emit`, the run starts once the calling
+action commits, and if the action rolls back it never starts. The helper returns
+a `BatchRun` at once, and the run goes on in the background.
 
 `key:` makes a repeated start return the same run, so a client that
 retries doesn't import a file twice. In an app with a tenant, the same
@@ -1592,10 +1593,12 @@ key in two tenants starts two runs.
 
 ### Progress, cancelling and the summary
 
-`batches.status(run)` gives a `BatchProgress`: the items done, the
-estimated total (from the file's size, or the query's count), the
-problems so far, and the state, `running`, `finished`, `failed` or
-`cancelled`.
+`batches.status(run)` gives a `BatchProgress`, which holds:
+
+- the items done;
+- the estimated total, from the file's size or the query's count;
+- the problems so far;
+- the state: `running`, `finished`, `failed` or `cancelled`.
 
 `batches.cancel(run)` stops the run after the batch in hand.
 
@@ -1608,27 +1611,23 @@ and the rule. These types are described in
 
 ### How a run goes
 
-The run groups its items into batches. Each batch is one transaction
-that commits its writes and the run's position together, so a crash or
-a deploy resumes at the next item and nothing is written twice. A file's
-order is kept, and one run's batches go one after another. Separate runs
-go side by side. The run's state lives in the store `from:`'s query
-reads ([How a run is kept](#how-a-run-is-kept)).
+The run groups its items into batches. Each batch is one transaction that
+commits its writes and the run's position together, so after a crash or a deploy
+the run carries on at the next item and nothing is written twice. A file's order
+is kept, and one run's batches go one after another. Separate runs go side by
+side. The run is kept in the store `from:`'s query reads
+([How a run is kept](#how-a-run-is-kept)).
 
-Each item's action runs inside its batch's transaction, under the rule
-for a handled failure in
+An item whose action fails is undone on its own and becomes a problem, while the
+rest carry on, by the rule for a handled failure in
 [All-or-nothing actions](06-reads-and-writes.md#all-or-nothing-actions-and-concurrent-changes).
-So an item whose action fails is undone on its own and becomes a
-problem, while the rest carry on.
 
-`batches.each` is also the one way to make an outside call for each
-item, since an action can't make outside calls inside `for`
-([Loops](03-logic.md#loops)). When `each:`'s action makes outside calls,
-each item is a batch of its own, run as a subscriber's delivery is. Its
-calls go first, under keys made from the run and the item's place: its
-position in a query's walk or a file, or its `id` in a provider's list.
-Then its writes and the run's position commit together. So an item run
-again replays its calls rather than sending them again.
+`batches.each` is also the one way to make an outside call for each item, since
+an action can't make outside calls inside `for` ([Loops](03-logic.md#loops)).
+Each item is then a batch of its own. Its calls go first, under keys made from
+the run and the item's place: its position in a query's walk or a file, or its
+`id` in a provider's list. Then its writes and the run's position commit
+together. So an item run again replays its calls rather than sending them again.
 
 `finished:` runs once after the last batch, in a transaction of its own.
 
@@ -1673,34 +1672,34 @@ no archives are opened. The format helpers themselves are described in
 
 ### There is no other way
 
-There is no loop over a file's rows, and no way to parse a whole file
-into a list. `store.read(file)` returns `FileContents`, which is for
-passing bytes on ([Files](16-built-in-services.md#files)), and the
-helpers don't accept it. A provider's CSV report is put in a store and
-read like an upload. `json.read` given text is only for single JSON
-documents in memory.
+You can't loop over a file's rows, and you can't parse a whole file into a list.
+`store.read(file)` returns `FileContents`, which is for passing bytes on
+([Files](16-built-in-services.md#files)), and the helpers don't accept it. Put a
+provider's CSV report in a store and read it like an upload. `json.read` given
+text is only for single JSON documents in memory.
 
 ### Choose an order no update changes
 
-An export walks live data, so a record changed while it runs appears as
-its page saw it. To keep every record in exactly once, order `from:`'s
-query by a field no update changes, such as `id`, or a creation time
-followed by `id`. A `from:` ordered by a field that can be updated is
+An export reads live data, so a record changed while it runs appears as its page
+saw it. To have every record in the file exactly once, order `from:`'s query by
+a field no update changes, such as `id`, or a creation time followed by `id`.
+
+A `from:` ordered by a field that can be updated is
 [`type.batch_order_updatable`](../errors/type.batch_order_updatable.md).
-It is an error you may decline when you know the order is safe
+You may decline this error when you know the order is safe
 ([Keeping code as it is, with a reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
 
 ### Batches instead of chained events
 
-Don't page through a large set with an event per page: a chain of events
-stops at 16 deep ([Limits and runtime faults](#limits-and-runtime-faults)),
-so it would stop after 16 pages. Use a batch. Work over many pages of a
-provider's list is a batch too.
+Don't page through a large set, or a provider's list, by emitting an event for
+each page. A chain of events stops at 16 deep
+([Limits and runtime faults](#limits-and-runtime-faults)), so it would stop
+after 16 pages. Use a batch.
 
 ### A sweep, in full
 
-This sweep marks every item seen, a page at a time, once per sweep, and
-keeps how many it went through:
+This sweep marks every item seen, keeps how many it went through, and has
+actions to follow it and stop it:
 
 ```jadpo check project=batches-sweep
 type ShelfCode = Text {
@@ -1791,19 +1790,28 @@ action stop_sweep(shelf_run: BatchRun) -> Unit {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `order: [Item.id asc]` | Walks the items by `id`, which no update changes. |
+| `each: item -> mark_seen(item),` | Marks each item seen. |
+| `finished: summary -> swept(summary, stocktake_id),` | Runs `swept` once at the end, which stores `summary.items`, how many items there were. |
+| `key: stocktake_id` | Starts one run per stocktake, however often it is asked for. |
+| `return batches.status(shelf_run)` | Says how far the run has got. |
+| `batches.cancel(shelf_run)` | Stops the run after the page in hand. |
+
 ## How a run is kept
 <!-- topic: how-a-run-is-kept -->
 
-This topic is the detail of how a `batches.each` run is stored, resumed
-and checked. Most apps never need it: [Batches](#batches)
-says what a batch does. The rules for a file's run and an export's run
-build on this one ([How a file's run is kept](#how-a-files-run-is-kept),
+This is the detail of how a `batches.each` run is stored, resumed and checked.
+Most apps never need it: [Batches](#batches) says what a batch does. The rules
+for a file's run and an export's run build on this one
+([How a file's run is kept](#how-a-files-run-is-kept),
 [How an export's run is kept](#how-an-exports-run-is-kept)).
 
 ### A batch is a page
 
 Each transaction is one page of `from:`, at the size its query's `page:`
-reads. So 60 items in pages of 3 commit 20 times. A page type allowing
+gives. So 60 items in pages of 3 commit 20 times. A page type allowing
 more than the 1,000 items of one batch
 ([Limits and runtime faults](#limits-and-runtime-faults)) is split: a page
 of 2,500 commits as batches of 1,000, 1,000 and 500, each going on from
@@ -1834,23 +1842,18 @@ always has its query's store, so it never needs `events: { store: }`.
 
 ### Starting
 
-The run's row is written in the starting action's transaction, and the
-run is left to start after the response. An action that rolls back
-leaves no row, so nothing runs. A start needs no outbox row: the run's
-row is as durable, and the tick picks up a start a host dropped, as the
-outbox's sweep picks up a delivery.
+The run's row is written in the starting action's transaction, and the run
+starts after the response. An action that rolls back leaves no row, so nothing
+runs. If the host drops the start, the tick picks it up.
 
 A start with a `key:` that finds a run of the same call with the same
 key, compared by its contract JSON, in the same tenant, gives back that
 run, whatever its state and whatever else the call was given. A start
 without a `key:` is always a new run.
 
-In an app with a tenant, `key:` is unique for each call, run's tenant and
-key, so two tenants' runs with the same key never meet. The row keeps the
-tenant: all zeros when the run reaches no tenant's records, or the app
-has no tenant. A later start never finds a row with no tenant kept,
-since nothing says which tenant its key was given in. A retry then
-starts a new run, rather than one tenant being handed another's.
+In an app with a tenant, two tenants' runs with the same key never meet. A run
+that reaches no tenant's records has no tenant to match a key against, so a
+later start with that key always starts a new run.
 
 ### Saved values
 
@@ -1865,26 +1868,21 @@ in the action.
 `key:`, are saved as an entity field holds a value, so an `Input` there
 is `type.batch_capture_not_storable`. A secret is never saved.
 
-The saved values are a JSON array of each value's own JSON (its type's
-contract JSON), with `null` for none. They are kept with the encoding
-they were written in (`jadpo_batch_runs.encoding`) and read with the
-standard JSON reader, a number keeping the digits it was written with.
+The values are saved as JSON, with the version of the encoding they were written
+in (`jadpo_batch_runs.encoding`).
 
 ### Which call started a run
 
-A run names the `batches.each` call that started it by what the call is,
-in identity keys that survive a rename
-([Stable identity](18-records-and-manifest.md#stable-identity)): the
-action starting it, the query `from:` walks, and the action `each:` runs,
-as in `action check_stock from query products_to_check each action
-check_product`. Adding or moving another call leaves the name as it was.
-A second call of the same three in one action adds its place among them
-(` #2`).
+A run remembers which `batches.each` call started it by what the call is: the
+action starting it, the query `from:` walks, and the action `each:` runs, as in
+`action check_stock from query products_to_check each action check_product`. The
+names are ones that survive a rename
+([Stable identity](18-records-and-manifest.md#stable-identity)). Adding or moving
+another call leaves the name as it was. A second call of the same three in one
+action adds its place among them (` #2`).
 
-The run's shape, what it saves and calls, is kept as canonical type
-text, naming declared types by their identity keys, with a digest. So a
-release that changes the compiler's own internals leaves every running
-batch's shape as it was.
+The run also remembers its shape: the types it saves and what it calls. A new
+Jadpo release leaves the shape of every running batch as it was.
 
 ### Problems
 
@@ -1919,9 +1917,8 @@ Each item goes like this:
    held to the position the item was read at. The item's problem, if it
    failed, and the run's next position commit with its writes.
 
-A query's run is then at the item's own cursor, and a file's run just
-after its row, so a run resumed after a crash meets the same item at the
-same place. Each call's key is made from the run and that place (the
+So a run resumed after a crash meets the same item at the same place. Each
+call's key is made from the run and that place (the
 item's cursor, or where its row begins in the file), so the item's calls
 go out again under the keys they were first sent with. A change by
 another transaction runs the item again, up to three times, as it would
@@ -1962,16 +1959,15 @@ outside calls over items with no such field is
 - **A page that lists one `id` twice** ends the run `failed`, since its
   place and its keys couldn't tell the two items apart.
 
-A consuming walk, whose items leave the list as they are done (a list
-of what is still to send, say), is taken up partway through a page the
-same way: the page asked for again lists only what is left, and an item
-started and not committed is finished from its copy. One thing follows
-from the provider, not the run. A provider that pages by offset
-(`page=2`, `offset=50`) can pass items over in a consuming walk: each
-item that leaves moves later ones onto pages the run has already read
-past. Jadpo can't tell an offset from a cursor, so it can't prevent
-this. Walk such a list by a cursor where the provider offers one, or
-start the walk again from the first page until the list is empty.
+**A list whose items leave as they are done**, such as a list of what is still to
+send, resumes the same way. The page asked for again lists only what is left,
+and an item started and not committed is finished from its copy.
+
+Be careful if such a list pages by offset (`page=2`, `offset=50`). Each item that
+leaves moves later ones onto pages the run has already read, so the run can miss
+some. Jadpo can't tell an offset from a cursor, so it can't prevent this. Walk
+the list by a cursor where the provider offers one, or start the walk again from
+the first page until the list is empty.
 
 A `finished:` whose action makes outside calls runs the same way: its
 calls are keyed from the run, and the run's end commits with its writes.
@@ -2025,21 +2021,17 @@ finds it. An app that starts no batch keeps no run, and its
 
 ### Status
 
-`batches.status` reads the counts and the state in the calling action's
-transaction. A `BatchRun` that no store keeps is a fault. Both
-`batches.status` and `batches.cancel` find a run by its `id` alone.
+`batches.status` and `batches.cancel` find a run by its `id` alone. A `BatchRun`
+that no store keeps is a fault.
 
-When the app's runs are kept in more than one store, each of its stores
-keeps the run tables, and `batches.status` asks each in turn: in the
-action's transaction where it is open, and in a statement of its own in
-the others, so asking never ties the action to a store.
+When the app's runs are kept in more than one store, `batches.status` asks each
+in turn. It reads in the action's transaction where that is open, and separately
+in the others, so asking never ties the action to a store.
 
 ### The estimated total
 
-A query's run counts its query as its first page is read, in that page's
-transaction, as the system limited to the run's tenant. It runs the
-query's statement with no page limit or cursor, so the count is what the
-walk would meet if nothing changed. Later pages keep that count.
+A query's run counts its records once, as its first page is read, as the system
+limited to the run's tenant. Later pages keep that count.
 
 A file's run works its estimate out with each page: the items done so
 far, scaled by the file's size over how far into the file they end, and
@@ -2047,61 +2039,55 @@ never fewer than are done. For a gzip file, the size is what it is
 unpacking to, at the rate so far.
 
 `estimated_total` is `none` until then. Once the run has finished it is
-the items done, and once it failed or was cancelled, the last estimate.
-It is kept in `jadpo_batch_runs.estimated_total`. A count the store
+the items done, and once it failed or was cancelled, the last estimate. A count the store
 refuses leaves the run without one rather than stopping it. A query whose
 records Jadpo checks again after its statement, such as one with `geo.`
 conditions ([Finding records by place](20-geospatial.md#finding-records-by-place)), has none.
 
 ### An order an update can change
 
-A `from:` whose query orders by a field that can be updated, before any
-`id`, is `type.batch_order_updatable`. It is reported at the `from:` and
-declined on the action that starts the run. A field can't be updated
-when it is `id`, is marked `immutable: true`, or is generated with
-`Generated.on_create`. What comes after `id`, or after a unique field
-that can't be updated, is passed over, since it never moves a record.
+A `from:` whose query orders by a field that can be updated, before any `id`, is
+`type.batch_order_updatable`. It is reported at the `from:`, and you decline it
+on the action that starts the run.
 
-The check doesn't look at which updates the program makes, so adding one
-elsewhere never makes a run's order wrong after the fact. A policy with
-no `update:` doesn't count either, since adding one is a one-line change.
+A field can't be updated when it is `id`, is marked `immutable: true`, or is
+generated with `Generated.on_create`. What comes after `id`, or after a unique
+field that can't be updated, doesn't matter, since it never moves a record.
+
+The check doesn't look at which updates your code makes, or at whether the policy
+has an `update:`, since either could be added later.
 
 ### Carried on over time
 
-A runner holds its run by a lease lasting what is left of its budget
-plus a minute ([Running background work](#running-background-work)). The
-lease is renewed with each page it commits. The runner goes page after
-page while its budget lasts, then gives its lease back, and a fresh
-invocation carries on from the position that committed. If the budget
-ends in the middle of a page, that page is dropped and nothing it did is
-kept. A run that couldn't commit a page in a whole budget gives its lease
-back and waits for the tick, which picks up every running run whose lease
-has lapsed.
+The process running a batch holds a lease on it, lasting what is left of its
+time budget plus a minute ([Running background work](#running-background-work)),
+and renews it with each page it commits. It goes page after page while its
+budget lasts, then gives the lease back, and a fresh invocation carries on from
+there.
+
+If the budget ends in the middle of a page, nothing that page did is kept. A run
+that couldn't commit a page in a whole budget waits for the tick, which picks up
+every running run whose lease has run out.
 
 ### What a deploy changes
 
-A deploy may change a run's call: its query, its actions or what it
-saves. Or the run's saved values may be in an encoding this release
-doesn't read, such as a later release's after a rollback. Either way,
-the run ends `failed` and says why ("its saved values were written in
-encoding 2, which this release doesn't read"), rather than reading what
-it saved as something else.
+A running run ends `failed`, and says why, when a deploy:
 
-A run with no encoding recorded, whose call and shape match, is read
-with its values as encoding 1's. A run kept before calls were named by
-identity has a name no call now gives, and ends `failed` because "it was
-started by a release that named its `batches.each` call another way".
+- changes its call: its query, its actions or what it saves;
+- can't read the values it saved, such as after a rollback to an earlier
+  release ("its saved values were written in encoding 2, which this release
+  doesn't read");
+- is of a release that names the call differently ("it was started by a release
+  that named its `batches.each` call another way").
+
 To list such runs before a deploy, run `jadpo runs unfinished`
 ([The `jadpo` command](14-tooling.md#the-jadpo-command)).
 
 ### Kept 30 days
 
-In each hourly cleanup pass, in every store that keeps batch runs, a run
-that ended (finished, failed or cancelled) 30 days ago or more is
-deleted, with its problems and its cancel. So are cancels as old for
-runs no store keeps, which happens when a cancel is asked of a
-`BatchRun` a field held after its run was deleted. A run still going is
-never deleted, however old.
+The hourly cleanup deletes a run that ended (finished, failed or cancelled) 30
+days ago or more, with its problems and its cancel. A run still going is never
+deleted, however old.
 
 ### Names
 
@@ -2111,7 +2097,7 @@ no variable may be named `batches`.
 ## How a file's run is kept
 <!-- topic: file-batch-runs (was how-a-file-s-run-is-kept) -->
 
-This topic is what a file helper's read run does beyond a query's run
+This is what a file helper's read run does beyond a query's run
 ([How a run is kept](#how-a-run-is-kept)). It covers `csv.read`,
 `tsv.read`, `json_lines.read` and `json.read`'s file form. Where
 [Batches](#batches) and
@@ -2205,11 +2191,8 @@ document when it names none. Each item is a row. Its row number is its
 place in the list, counting from 1, and a problem's column is the
 field's path, as in JSON Lines.
 
-The document is walked a window at a time, holding only where the walk
-is and the item in hand, so a document of any size is read in the memory
-of its largest item. Objects on the way to the list are read only for
-their members' names. Every other value is passed over, its brackets
-matched and its strings followed.
+The document is read a piece at a time, so a document of any size takes only the
+memory of its largest item. Everything outside the list is passed over.
 
 An item is the text of one value in the list, which the row type reads
 as a request's body is read. So an item that isn't JSON (`tru`), or isn't
@@ -2230,12 +2213,9 @@ Once the list closes, the rest of the document is walked to its end, so
 a document cut short, or followed by more text, stops the run after its
 last item.
 
-Each runner walks the document from its start to the list once, as it
-reads a CSV's header. Each page starts from that walk, set to the
-position its run committed: the byte after the last item done, with its
-line and the next item's place. `items_at:` is part of the call's shape,
-so a deploy that changes it ends a running run `failed`, as one that
-changes what the run saves does.
+A run that resumes walks the document from its start to its place again.
+`items_at:` is part of the call's shape, so a deploy that changes it ends a
+running run `failed`, as one that changes what the run saves does.
 
 ### gzip
 
@@ -2269,7 +2249,7 @@ reads its whole file in one encoding.
 ## How an export's run is kept
 <!-- topic: export-batch-runs (was how-an-export-s-run-is-kept) -->
 
-This topic is what a file helper's write run does beyond a query's run
+This is what a file helper's write run does beyond a query's run
 ([How a run is kept](#how-a-run-is-kept)). It covers `csv.write`,
 `tsv.write`, `json_lines.write` and `json.write`'s file form. Where
 [Batches](#batches) and
@@ -2352,7 +2332,7 @@ What committed stands, and the tick carries the run on.
 
 In an app shared by several customers, each one a **tenant**
 ([Tenancy](09-policy.md#tenancy)), a batch reaches only one tenant's
-records: the one its saved values name. Without a `tenant:`, a batch
+records: the one its saved values name. In an app without a `tenant:`, a batch
 reaches every record the system is granted.
 
 ### Which tenant a run reaches
@@ -2378,31 +2358,32 @@ run that saves no such value, one whose value is `none`, or one with
 values naming different tenants, reaches no tenant's records, only those
 every tenant shares.
 
-A batch that saves no such value at all, and whose `from:` query, or the
-action `each:` or `finished:` calls (itself or through what it calls),
-reaches a tenant's records, is
+A batch that reaches a tenant's records but saves no such value is
 [`policy.batch_tenant_missing`](../errors/policy.batch_tenant_missing.md),
-at that call: every run would find none of them and finish as if there
-were nothing to do. Save the tenant the run is for, read from a record
-the action reaches, usually as `key:`. Work over every tenant at once is
-a schedule's own action, which reaches every tenant, reading with a
-`limit: every` query and writing in a loop
-([Every record that matches](06-reads-and-writes.md#every-record-that-matches));
-no batch reaches every tenant.
+at that call. Every run would find none of them and finish as if there were
+nothing to do. That counts what `from:`'s query reaches, and what the action
+`each:` or `finished:` calls reaches, itself or through what it calls. To fix it,
+save the tenant the run is for, read from a record the action reaches, usually
+as `key:`.
+
+No batch reaches every tenant. For work over all of them, use a schedule's own
+action, which does, reading with a `limit: every` query and writing in a loop
+([Every record that matches](06-reads-and-writes.md#every-record-that-matches)).
 
 ### What a batch needs from policy
 
-A batch runs as the system, so what it reaches must let `Access.system`
-in, as for a schedule or a subscriber
-([Policy and background work](09-policy.md#policy-and-background-work)). Suppose what `from:`'s
-query reads, or what the action `each:` or `finished:` calls reaches
-(itself or through what it calls), has a grant list, a field's own list
-or a line under `actions:` that doesn't name `Access.system`, or is a
-listed query. Then that is `policy.system_grant_missing`, at that query's
-or action's call. Each call is checked, so one batch may be refused at
+A batch runs as the system, so what it reaches must let `Access.system` in, as
+for a schedule or a subscriber
+([Policy and background work](09-policy.md#policy-and-background-work)). That
+covers what `from:`'s query reads, and what the action `each:` or `finished:`
+calls reaches, itself or through what it calls. For each, the grant list, a
+field's own list and any line under `actions:` must name `Access.system`, and a
+listed query won't do. Otherwise it is `policy.system_grant_missing`, at that
+query's or action's call. Each call is checked, so one batch may be refused at
 more than one.
 
-A batch's query that only `Access.public` may read:
+Here the batch's query reads what only `Access.public` may read, by
+`read: [Access.public]`:
 
 ```jadpo check project=e-batch-system-grant-query expect=policy.system_grant_missing
 type ShelfCode = Text {
@@ -2468,7 +2449,8 @@ error: `items` runs as the system, which only `Access.public` lets read `Item`
 check failed: 1 error, 1 file
 ```
 
-A batch's action changing what only `Access.public` may change:
+Here the batch's action changes what only `Access.public` may change, by
+`update: [Access.public]`:
 
 ```jadpo check project=e-batch-system-grant-action expect=policy.system_grant_missing
 type ShelfCode = Text {
@@ -2537,9 +2519,8 @@ check failed: 1 error, 1 file
 ## What a run reaches under policy
 <!-- topic: what-a-run-reaches-under-policy -->
 
-A batch's actions run as the system, but what they do still answers to
-the policy of the people who started the run or read its status. This
-topic says what Jadpo checks so that a batch never leaks a record to
+A batch runs as the system, which can read records that the person who started
+it can't. This is what Jadpo checks so that a batch never shows a record to
 someone who may not read it.
 
 ### What the summary carries
@@ -2613,21 +2594,20 @@ which batch and tenant it is.
 
 ### No request carries a batch type
 
-A request can't name a run. An `Input`, read from a body or, for a `GET`
-or a `DELETE`, from the query string, and a route's placeholder may not
-hold a `BatchRun`, a `BatchProgress`, a `RowProblem` or an
-`ImportSummary`. That holds whether the type is there directly, in a
-list, a map or an option, in an object, through a type built on one, or
-through an entity's field holding one (`Sweep.run`); each is
-`type.batch_input`. A `BatchState` is a plain enum a request may name.
+A request can't name a run. An `Input` and a route's placeholder may not hold a
+`BatchRun`, a `BatchProgress`, a `RowProblem` or an `ImportSummary`; each is
+`type.batch_input`. That holds however deep it is: in a list, a map or an
+option, in an object, through a type built on one, or through an entity's field
+holding one (`Sweep.run`). A `BatchState` is a plain enum a request may name.
 
-A named query's parameter isn't refused, because what is passed to it
-comes from a route's placeholder or input, which are checked, or from an
-action. A batch type's fields can be read
+A named query's parameter isn't refused, because what is passed to it comes from
+a route's placeholder or input, which are checked, or from an action. You reach
+a run from `batches.each`, or from a field the caller may read.
+
+A batch type's fields can be read
 ([Other built-in types](02-values-and-types.md#other-built-in-types)),
 but one named as a type, such as `BatchRun.id`, is `type.unknown_field`,
-as is a field a standard object doesn't have. A run is reached from
-`batches.each`, or from a field the caller may read.
+as is a field a standard object doesn't have.
 
 Here `each:`'s action stores part of the item where more people can read
 it: `post_item` puts a diary's confession, which only its owner may
@@ -2957,10 +2937,10 @@ check failed: 1 error, 2 files
 ## Declaring an event
 <!-- topic: declaring-an-event -->
 
-An event records that something happened, so that other code can react
-to it later without the action that caused it waiting. You declare it as
-a type whose base is `Event`, named in the past tense, one per file in
-the domain's `events/` folder.
+An event records that something happened, so that other code can react to it
+later, without the action that caused it waiting. You declare it as a type whose
+base is `Event`, named in the past tense, one per file in the domain's `events/`
+folder:
 
 ```jadpo check project=todo-events file=app.jadpo hidden
 application {}
@@ -2978,9 +2958,11 @@ type TodoCompleted = Event {
 }
 ```
 
-`TodoCompleted` says a todo was completed, which todo and when. `Event` and
-`Instant` are built in. `Todo` is your app's own entity, a kind of stored
-record, and the `use` line brings it in from its file:
+- `type TodoCompleted = Event` declares the event.
+- `todo_id: Todo.id` says which todo.
+- `completed_at: Instant` says when.
+
+`Todo` is your app's own entity, a kind of stored record:
 
 `domains/planning/entities/todo.jadpo`:
 
@@ -3028,18 +3010,17 @@ uses.
 
 ### The event record
 
-An event's shape is recorded, and a change to it is shown as a diff, as
-an API's shape is ([The public API record](07-http.md#the-public-api-record)).
-This matters because events waiting in the outbox when a new build ships
-are read with the new shape. So every event is recorded, not only
-`public` ones.
+Jadpo records the shape of every event, `public` or not, and shows a change to it
+as a diff, as it does for an API
+([The public API record](07-http.md#the-public-api-record)). This matters
+because events still waiting to be delivered when you deploy are read with the
+new shape.
 
 Each domain that declares an event keeps one record beside its events,
 `domains/<domain>/events/events.jadpo_record` (written by
 `jadpo records update`; never edit it by hand). It is a view in the
 record format (`record events 1`), whose header says it is generated
-from "the events of domain `<domain>`". There is no command of its own:
-`jadpo records update` writes it, and `jadpo records` lists it.
+from "the events of domain `<domain>`". `jadpo records` lists it.
 
 The record holds an `event <Name>` entry for each event, marked `public`
 when another domain may subscribe to it. Under each entry are its fields
@@ -3057,26 +3038,23 @@ with no events, are all put right by `jadpo records update`. A hand edit
 Jadpo couldn't have written is `record.edited`. While an event file has
 errors, the record isn't compared.
 
-Events waiting in the outbox are read with the new shape, and subscribers
-read what an event carries, so an event is both sent and read. A change
-that breaks either needs a person's
-[acceptance](18-records-and-manifest.md#acceptances), as the API
-record's breaks do: an event removed (`planning.TodoCompleted:
-ApiChange.event_removed`), a field removed or retyped
-(`ApiChange.output_field_removed`, `.output_field_retyped`), a required
-field added (`.input_field_required`) or a rule tightened
-(`.rule_tightened`), each named `<domain>.<Event>.<field>`.
+A change that breaks either sending or reading an event needs a person's
+[acceptance](18-records-and-manifest.md#acceptances), as a break in an API does:
+
+- an event removed (`planning.TodoCompleted: ApiChange.event_removed`);
+- a field removed or retyped (`ApiChange.output_field_removed`,
+  `.output_field_retyped`);
+- a required field added (`.input_field_required`);
+- a rule tightened (`.rule_tightened`).
+
+A field is named `<domain>.<Event>.<field>`.
 
 ## Emitting an event
 <!-- topic: emitting-an-event -->
 
-An action announces an event with `emit`, a statement written like
-`reject` ([Raising a failure](04-failures.md#raising-a-failure-reject)).
-The event reaches its subscribers only once the action's writes have
-committed. This action emits the `TodoCompleted` from
-[Declaring an event](#declaring-an-event). `TodoNotFound` is the failure
-the compiler provides for a `Todo` that isn't there
-([The operations every entity gets](06-reads-and-writes.md#the-operations-every-entity-gets)):
+An action announces an event with `emit`, written like `reject`
+([Raising a failure](04-failures.md#raising-a-failure-reject)). This one emits
+the `TodoCompleted` from [Declaring an event](#declaring-an-event):
 
 `domains/planning/actions/complete_todo.jadpo`:
 
@@ -3099,13 +3077,20 @@ action complete_todo(todo_id: Todo.id) fails TodoNotFound -> Todo {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `action complete_todo(todo_id: Todo.id) fails TodoNotFound -> Todo {` | Takes a todo's id. `TodoNotFound` is the failure Jadpo provides for a `Todo` that isn't there ([The operations every entity gets](06-reads-and-writes.md#the-operations-every-entity-gets)). |
+| `var todo: Todo = attempt Todo.update(todo_id) {` | Marks the todo done, or passes the failure on. |
+| `emit TodoCompleted {` | Announces the event, with a value for each of its fields. |
+
+Subscribers hear of it only once the action's writes have committed.
+
 ### Saved with the action, delivered after it
 
-The event is saved in the same database transaction as the action's
-writes, and delivered only after that transaction commits. If the action
-fails or rolls back, the event is thrown away and no subscriber ever
-sees it. This is known as a transactional outbox: the **outbox** is the
-table where events wait to be delivered.
+The event is saved in the same database transaction as the action's writes, in a
+table called the **outbox**, and delivered only after that transaction commits.
+If the action fails or rolls back, the event is thrown away and no subscriber
+ever sees it. This design is known as a transactional outbox.
 
 ### Who can emit
 
@@ -3125,28 +3110,23 @@ subscribers do. A route that needs the finished result waits with
 
 ### Where the event is kept
 
-The event goes in the outbox of the store the action's transaction is
-in, written as the action commits, with a delivery record for each
-subscriber, `pending` and due at once. An action that began no
-transaction keeps them in the store it writes or, if it writes none, in
-the one `events: { store: }` names, beginning its transaction there for
-them.
+The event goes in the outbox of the store the action writes, with a delivery
+record for each subscriber.
 
-An action that emits but writes no store, itself or through what it
-calls, needs `application { events: { store: main } }`. Without it, it is
-`event.store_required`, even when it reads a store.
-
-An event nothing subscribes to is still written. Its row keeps its
-type's key, its payload as the contract's JSON, when it was emitted, the
-emitting action's `traceparent`, the encoding its payload was written
-in, and how deep in a chain of events it is. A route whose action emits
-but writes no store keeps its `Idempotency-Key`s beside its events
+An action that emits but writes no store, itself or through what it calls, needs
+`application { events: { store: main } }` to say where its events go. Without it,
+it is `event.store_required`, even when the action reads a store. If a route runs
+that action, its `Idempotency-Key`s are kept beside its events
 ([Idempotent writes](07-http.md#idempotent-writes)).
 
+An event nothing subscribes to is still written. Its row keeps the event's
+payload as JSON, when it was emitted, the trace it belongs to, and how deep in a
+chain of events it is.
+
 A field with a [`retention:`](15-personal-data.md#on-an-events-or-an-emails-field)
-of its own has its value replaced with `none` in the row once its time is
-up, by the event's purge schedule below; the row stays, with its
-deliveries, which read `none`.
+of its own has its value replaced with `none` once its time is up, by the event's
+[purge schedule](#the-purge-schedule). The row and its deliveries stay, and the
+deliveries read `none`.
 
 ### Limits
 
@@ -3156,9 +3136,7 @@ More than 1,000 events in one action, or an event whose JSON is over
 ## Subscribers
 <!-- topic: subscribers -->
 
-A subscriber reacts to an event: each time the event is committed, it
-runs an action. It names one event in `on:` and the action to run in
-`run:`. Inside `run:`, `event` is the event delivered. This one keeps a note
+A subscriber runs an action each time an event is committed. This one keeps a note
 of each `TodoCompleted` from [Declaring an event](#declaring-an-event):
 
 `domains/planning/subscribers/update_statistics.jadpo`:
@@ -3173,6 +3151,11 @@ subscriber update_statistics {
     run: note_todo(event)
 }
 ```
+
+- `on: TodoCompleted` is the event it listens for.
+- `run: note_todo(event)` is the action to run. `event` is the event delivered.
+
+The action takes the event and writes a record:
 
 `domains/planning/actions/note_todo.jadpo`:
 
@@ -3242,26 +3225,25 @@ A subscriber's action may emit further events.
 ### Runs as the system
 
 A subscriber runs as the system (`Access.system`,
-[Policy and background work](09-policy.md#policy-and-background-work)), not as the user who
-caused the event. If it needs to know who, put a field such as
-`by: User.id` in the event. What its action could reach whose list doesn't
-name `Access.system` is `policy.system_grant_missing`, so a write it could
-never make fails at `jadpo check`, not as a failed delivery.
+[Policy and background work](09-policy.md#policy-and-background-work)), not as
+the user who caused the event. If it needs to know who, put a field such as
+`by: User.id` in the event.
 
-The system may write a `FieldAccess.server_only` field, as any other, where
-the record's own list names `Access.system`: the field keeps out requests,
-and the system is none.
+If its action could reach something whose list doesn't name `Access.system`, that
+is `policy.system_grant_missing`. So `jadpo check` finds a write it could never
+make, before a delivery fails.
+
+The system may write a `FieldAccess.server_only` field where the record's own
+list names `Access.system`, since the field keeps out only requests.
 
 ### What a subscriber stores from its event
 
 Jadpo checks that a subscriber doesn't store a value from its event
 where people who may not read the value could see it.
 
-What an event carries is everything any `emit` of it put there, apart
-from what a request sent. Along a chain of events, it also includes what
-a subscriber's action emits from the event it was given. That is
-because each action's `emit`s, and those of the actions it calls, count
-as part of what it passes to its callers.
+What an event carries is everything any `emit` of it put there, apart from what a
+request sent. Along a chain of events, it also includes what a subscriber's
+action emits from the event it was given.
 
 What the subscriber's action stores from what it is passed is checked
 where the subscriber passes it, as a call is
@@ -3287,10 +3269,11 @@ current state, as [Declaring an event](#declaring-an-event) advises.
 ## Background work and tenants
 <!-- topic: background-work-and-tenants -->
 
-In an app with a `tenant:` ([Tenancy](09-policy.md#tenancy)), each kind
-of background work reaches a stated set of tenants, and "no tenant"
-means the same thing for each: only the records every tenant shares
-([Policy and background work](09-policy.md#policy-and-background-work)):
+In an app with a `tenant:` ([Tenancy](09-policy.md#tenancy)), each kind of
+background work reaches the tenants below. "No tenant's records" always means
+only the records every tenant shares
+([Policy and background work](09-policy.md#policy-and-background-work)). In an
+app without a `tenant:`, each reaches every record the system is granted.
 
 | Work | Reaches |
 |---|---|
@@ -3300,14 +3283,10 @@ means the same thing for each: only the records every tenant shares
 | A subscriber's delivery | The tenant its event's one field of the tenant's `id` type names (`household_id: Household.id`), so the tenant is written in the event where a reviewer sees it. With no such field, more than one, or `none` in it: no tenant's records, only those every tenant shares |
 | A batch's run | The tenant its saved values of the tenant's `id` type name, values naming the same tenant counting as that one ([Batches, tenants and grants](#batches-tenants-and-grants)). With none, `none`, or values naming different tenants: no tenant's records, only those every tenant shares. One saving no such value that reaches a tenant's records is `policy.batch_tenant_missing` |
 | The magic-link `send:` action | The tenant of its delivery, as a subscriber's: `jadpo.MagicLinkEmail` names none, so no tenant's records, only those every tenant shares ([Magic links](08-identity.md#magic-links)) |
-| A webhook's reply action, and `on_first_sign_in:`'s | No tenant's records, only those every tenant shares: each runs as the system inside a request no tenant's event starts, and "no tenant" is never every tenant for them |
+| A webhook's reply action, and `on_first_sign_in:`'s | No tenant's records, only those every tenant shares |
 
-A schedule names no tenant, so it reaches every one. A subscriber and a
-batch name theirs by a value, and a value that names no tenant never
-widens what they reach. The system's runs inside a request (the sign-in
-email's `send:` action, a webhook's reply action and
-`on_first_sign_in:`'s) reach no tenant's records. In an app without a
-`tenant:`, each reaches every record the system is granted.
+Only a plain schedule reaches every tenant. For the rest, naming no tenant never
+means reaching them all.
 
 The value naming a subscriber's or a batch's tenant must come from a
 record of that tenant, which its action reached under its caller's
@@ -3330,9 +3309,7 @@ the other domain subscribes to.
 | Who knows whom | The caller names the action | The emitter does not know who listens |
 | Use for | Rules that must hold together (reserve stock with the order) | Reactions that may happen later (send the confirmation email) |
 
-The subscriber lives in the domain that reacts, and calls that domain's
-own action. The event must be `public` in the domain that emits it. Here
-the `notifications` domain emails someone when a todo in `planning` is
+Here the `notifications` domain emails someone when a todo in `planning` is
 completed:
 
 ```jadpo fragment
@@ -3348,18 +3325,17 @@ action send_completion_email(event: TodoCompleted) fails EmailRejected -> Unit {
 }
 ```
 
+- `on: TodoCompleted` names the other domain's event, which must be `public`
+  there.
+- `run: send_completion_email(event)` calls an action of the subscriber's own
+  domain, the one that reacts.
+
 ## Long-running coordination
 <!-- topic: long-running-coordination -->
 
-A process that waits for several things over time, such as an order
-waiting for both payment and stock, needs no workflow language. Keep its
-progress in an ordinary entity, let each subscriber record one step on
-it, and let a schedule handle deadlines.
-
-Here `record_payment` sets `paid_at` on the order. If stock is already
-reserved, it also sets the order's status to ready and emits
-`OrderReady`. `cancel_expired_orders` cancels orders left unpaid too
-long:
+Some work waits for several things over time, such as an order waiting for both
+payment and stock. Keep its progress in an ordinary entity, let each subscriber
+record one step on it, and let a schedule handle deadlines:
 
 ```jadpo fragment
 // domains/ordering/subscribers/on_payment_succeeded.jadpo
@@ -3380,6 +3356,12 @@ schedule cancel_unpaid_orders {
 }
 ```
 
+- `run: record_payment(event.order_id)` sets `paid_at` on the order. If stock is
+  already reserved, it also sets the order's status to ready and emits
+  `OrderReady`.
+- `run: cancel_expired_orders()` cancels orders left unpaid too long, every 5
+  minutes.
+
 The state is in the database, so it survives restarts and deploys, and
 you can query it and show it in an admin screen. Two steps arriving
 together can't both complete the order, because every write checks
@@ -3389,11 +3371,10 @@ whether the record changed since it was read
 ## Delivery: at least once, safe to repeat
 <!-- topic: delivery-at-least-once-safe-to-repeat -->
 
-Every committed event reaches each of its subscribers at least once.
-A crash can deliver it again, so Jadpo makes a repeat harmless: database
-work happens once, and outside calls carry keys that let the provider
-ignore a repeat. You write nothing for this. Here an action places an order
-and emits `OrderPlaced`, and a subscriber packs the order:
+Every committed event reaches each of its subscribers at least once. A crash can
+deliver it again, so Jadpo makes a repeat harmless: database work happens once,
+and outside calls carry keys that let the provider ignore a repeat. You write
+nothing for this. Here a subscriber packs each order placed:
 
 ```jadpo check project=delivery-first file=app.jadpo hidden
 application {}
@@ -3474,17 +3455,15 @@ entity Order {
 }
 ```
 
-`subscriber`, `event`, `emit` and `Event` are built in, and every other name
-is declared here. `OrderNotFound` is the failure the compiler provides for
-an `Order` that isn't there. If the app crashes after `pack_order` commits,
-the delivery may start again, finds it was already handled and does
-nothing. If `pack_order` fails on the way, Jadpo decides whether to try
+`place_order` emits `OrderPlaced`, and the subscriber runs `pack_order` with the
+order's id. If the app crashes after `pack_order` commits, the delivery may start
+again, finds it was already handled and does nothing. If `pack_order` fails on the way, Jadpo decides whether to try
 again ([Retries and giving up](#retries-and-giving-up)).
 
 ### At least once
 
-An event committed is delivered to each subscriber at least once. A
-crash can deliver it again.
+A crash can deliver an event again, so a subscriber may be started more than once
+for the same event.
 
 ### Database work happens once
 
@@ -3492,14 +3471,11 @@ The subscriber's writes commit together with a **handled record**, a note
 that this delivery was dealt with. A repeated delivery finds the note and
 does nothing.
 
-The handled record (`jadpo_handled_deliveries`, keyed by the delivery's
-`id`) is written after the action's outbox rows, in the store its
-transaction is in by then: the store it writes or, if it writes none,
-the one `events: { store: }` names, where its events are. So an action
-that only emits keeps one, and a repeat emits nothing twice. An action
-that neither writes nor emits keeps none, since running it again changes
-nothing in a database. The handled record references nothing in another
-store.
+The handled record (`jadpo_handled_deliveries`) is kept in the store the action
+writes or, if it writes none, the one `events: { store: }` names, where its
+events are. So an action that only emits keeps one, and a repeat emits nothing
+twice. An action that neither writes nor emits keeps none, since running it again
+changes nothing in a database.
 
 ### Outside calls can repeat
 
@@ -3512,14 +3488,13 @@ A provider that supports idempotency keys ignores the repeat.
 
 ### Every action repeats as a unit
 
-A changing call is a call that changes something at the provider, such
-as taking a payment. A changing call that takes no idempotency key, and
-that its package doesn't mark as safe to repeat, must be the only
-changing call in its action. Once it has gone out, it is never sent
-again blindly. A retry the action would otherwise get, or a rerun after
-a concurrent change
+A **changing call** is one that changes something at the provider, such as taking
+a payment. Some take no idempotency key, and their package doesn't mark them as
+safe to repeat. Such a call must be the only changing call in its action. Once it
+has gone out, Jadpo never sends it again blindly. Where the action would
+otherwise be retried, or run again after a concurrent change
 ([All-or-nothing actions](06-reads-and-writes.md#all-or-nothing-actions-and-concurrent-changes)),
-stops it as `outcome_unknown` for an operator to check instead.
+it stops as `outcome_unknown` for an operator to check.
 
 Changing calls that do take keys may be several, in order. Each is
 recorded as it goes, so a rerun replays what already happened rather
@@ -3535,60 +3510,45 @@ which is also what makes repeats safe.
 
 ### A payload is the contract's JSON
 
-An event saved in the outbox, a job's arguments and the values a batch
-captures are all written as the JSON of their types, by the same codec a
-request's body goes through. So a standard type keeps its currency, its
+Events in the outbox and the values a batch saves are written as the JSON of
+their types, as a request's body is. So a standard type keeps its currency, its
 unit and every decimal place
-([How a standard value is sent, stored and shown](19-standard-library.md#how-a-standard-value-is-sent-stored-and-shown)).
-Every event type is numbered in the plan's JSON table by its identity
-key, and the outbox writes and reads its payload through that table
-([Structured values](05-data.md#structured-values)).
+([How a standard value is sent, stored and shown](19-standard-library.md#how-a-standard-value-is-sent-stored-and-shown),
+[Structured values](05-data.md#structured-values)).
 
-A payload is read with its type as the type is when the payload is
-delivered. An event type's shape is recorded as an API record's is
-([The event record](#the-event-record)), and a change that would break an
-API record, such as a field removed, renamed or narrowed, needs an
-[acceptance](18-records-and-manifest.md#acceptances). A payload saved
-before such a change that no longer reads is parked with its problem,
-never dropped, as a message that keeps failing is
-([Events from outside](#events-from-outside)).
-
-A delivery reads its payload by the encoding its outbox row records
-([Changing a standard type's encoding](19-standard-library.md#changing-a-standard-types-encoding)):
-this release's encoding, or none for a payload kept before encodings
-were recorded, which is read as encoding 1's. A payload in an encoding
-this release doesn't read, such as a later release's after a rollback,
-is never guessed at. Its delivery is parked, `failed` with
-`payload_unreadable` and why, as a payload that no longer reads as its
-type is, with its problem: the rule and the field, never the value.
+An event is read with its type as it is when the event is delivered, not when it
+was emitted. A change that would break events already saved, such as a field
+removed, renamed or narrowed, needs an
+[acceptance](18-records-and-manifest.md#acceptances)
+([The event record](#the-event-record)). An event that can no longer be read is
+parked with its problem, never dropped: its delivery is `failed` with
+`payload_unreadable`, the rule and the field, never the value. The same happens to
+an event written in an encoding this release doesn't read, such as a later
+release's after a rollback
+([Changing a standard type's encoding](19-standard-library.md#changing-a-standard-types-encoding),
+[Events from outside](#events-from-outside)).
 
 ### How a delivery runs
 
-Once the action commits, each delivery is left to the runner, which
-runs it after the response
+Once the action commits, each delivery runs after the response
 ([Running background work](#running-background-work)). The runner:
 
-1. claims the delivery's record in one statement, at the host's time,
-   marking it `running` with a lease of what is left of the invocation's
-   budget plus a minute. A delivery another runner holds, or one not yet
-   due, is left alone;
+1. claims the delivery, marking it `running`, with a lease of what is left of the
+   invocation's budget plus a minute. A delivery another runner holds, or one not
+   yet due, is left alone;
 2. looks for its handled record. A delivery already handled is marked
    `succeeded` without running again;
 3. otherwise runs the subscriber's action as the system, limited to its
-   event's tenant ([Background work and tenants](#background-work-and-tenants)),
-   in a boundary of its own, the unit that commits or rolls back as one,
-   and in a new span of the event's trace;
+   event's tenant ([Background work and tenants](#background-work-and-tenants));
 4. records how it ended.
 
-Tracing follows the work through events. A request starts a trace of
-its own, and continues a valid W3C `traceparent` it brings, in a span of
-its own, only when its caller is trusted
+A trace follows the work through events. An event keeps the trace of the action
+that emitted it, and each attempt to deliver it is a span of that trace, under
+the span that emitted it. The `telemetry:` section sends each attempt's duration
+and failure ([What is sent](16-built-in-services.md#what-is-sent)). A request
+starts a trace of its own, unless a trusted caller sends a `traceparent`, which
+it continues
 ([Trace context and request IDs from outside](16-built-in-services.md#trace-context-and-request-ids-from-outside)).
-An event keeps the trace context of the action that emitted it, so what a
-delivery emits keeps it too. Each attempt is a span of that trace, under
-the span that emitted the event, which the `telemetry:` section sends with
-the attempt's duration and failure
-([What is sent](16-built-in-services.md#what-is-sent)).
 
 A delivery to a subscriber the build no longer has fails as a defect. An
 event 16 deep in a chain of events fails with `event_chain_limit`.
@@ -3596,16 +3556,10 @@ event 16 deep in a chain of events fails with `event_chain_limit`.
 ## Several changing calls in one action
 <!-- topic: several-changing-calls-in-one-action -->
 
-Some jobs take several calls that each change something at a provider.
-Starting a subscription at a payment provider, for example, means
-creating the customer, attaching the card and creating the
-subscription. Each takes effect at the provider as soon as it is made.
-So an action that makes them must never send one twice, and must never
-lose track of one that happened. Jadpo makes this safe by recording each
-call, a **step**, as it goes.
-
-`domains/billing/subscribers/start_subscription.jadpo` and
-`domains/billing/actions/subscribe.jadpo`:
+Some jobs take several calls that each change something at a provider. Each takes
+effect as soon as it is made, so an action must never send one twice, and must
+never lose track of one that happened. Jadpo makes this safe by recording each
+call, a **step**, as it goes. Here an action starts a subscription:
 
 ```jadpo fragment
 // domains/billing/subscribers/start_subscription.jadpo
@@ -3623,8 +3577,12 @@ action subscribe(event: PlanChosen) fails CardDeclined -> Unit {
 }
 ```
 
-The three Stripe calls are steps 1, 2 and 3. The `Account.update` comes
-after the last call, because the action's writes always do.
+| Line | What it does |
+|---|---|
+| `var customer: Stripe.Customer = attempt stripe.customers.create(...)` | Step 1: creates the customer. |
+| `attempt stripe.payment_methods.attach(...)` | Step 2: attaches the card. |
+| `var subscription: Stripe.Subscription = attempt stripe.subscriptions.create(...)` | Step 3: creates the subscription. |
+| `attempt Account.update(...)` | Writes to the database. An action's writes always come after its last call. |
 
 A **changing call** is a provider operation with `changes: true`, or a
 store's `put`. Reads aren't counted.
@@ -3668,25 +3626,18 @@ The compiler checks all of these.
 ### Keys
 
 Each step's idempotency key is made from the app, the environment, the
-connection, the caller's scope, the action's key (the delivery's key, or
-the client's `Idempotency-Key`), the step's number and a key generation,
-hashed to 36 characters or the package's `max_length:`.
+connection, the caller's scope, the action's key (the delivery's key, or the
+client's `Idempotency-Key`), the step's number and a key generation. It is hashed
+to 36 characters or the package's `max_length:`. The caller's scope matters: a
+provider such as Stripe scopes keys to the account, so without it two users
+sending the same key would be given one answer.
 
-A route's action that makes a changing call keeps its client's key, in
-the store it writes or in `events: { store: }`'s, even when it neither
-writes nor emits. Its calls' keys come from the client's key whether or
-not any store keeps it.
-
-A delivery's attempt counts its steps from 1 wherever it runs, a route
-waiting for it with `settle:` included. A sign-in email
-([Built-in emails](16-built-in-services.md#built-in-emails)) is made
-with a new link and code on each attempt, so each attempt's calls go
-under a key of their own, and it keeps no record.
-
-Hashing also fixes a problem single calls have. Jadpo scopes a client's
-key to the caller, but a provider such as Stripe scopes keys to the
-account, so two users sending the same key would otherwise be given one
-answer.
+A delivery's attempts count their steps from 1 wherever they run, a route waiting
+with `settle:` included. A route's calls take their keys from the client's key,
+even when the action neither writes nor emits. A sign-in email
+([Built-in emails](16-built-in-services.md#built-in-emails)) has a new link and
+code on each attempt, so each attempt's calls go under a key of their own, and it
+keeps no record.
 
 Each package states how its provider treats keys
 ([Calling](11-integrations.md#calling)): how long they are kept
@@ -3716,10 +3667,9 @@ being sent. `clock.now` is the time stored in the record, fixed for the
 record's whole life. So timestamps written after a resumed action are
 from when it started, which is also when the provider acted.
 
-Only your code's `clock.now` is fixed. The runtime's own timestamps use
-the host's time: an event's `emitted_at`, from which `within:` counts, a
-request's AWS signature, the day an `ai` budget counts, and a received
-event's time.
+Only your code's `clock.now` is fixed. Jadpo's own timestamps use the real time:
+an event's `emitted_at`, from which `within:` counts, a request's AWS signature,
+the day an `ai` budget counts, and a received event's time.
 
 At each step, the operation and the fingerprint must match the record,
 and at the end every recorded step must have been replayed. Any
@@ -3842,9 +3792,7 @@ The same walk adds up how long a route's outside calls can take:
 
 ### How the record is kept
 
-An action whose longest way makes several changing calls keeps its steps
-when it is run by a subscriber's delivery, or by a route whose API
-requires `Idempotency-Key`, under the key it claimed. The steps go in
+The steps go in
 `jadpo_step_records` and `jadpo_steps`
 ([System tables](05-data.md#system-tables)), in the store it writes or
 in `events: { store: }`'s.
@@ -3879,10 +3827,8 @@ Answers are sealed with `application { steps: { encryption_key: } }`
 
 ### An example
 
-A bakery pays an approved invoice and keeps a copy of it, two changing
-calls each under its own key, and then records the payment, all in a
-subscriber. Its settings, the Acme Pay package and the types it uses are
-hidden here; the subscriber and the action follow them.
+A bakery pays an approved invoice, keeps a copy of it, and then records the
+payment, all in a subscriber:
 
 ```jadpo check project=several-steps file=app.jadpo hidden
 application {
@@ -4081,14 +4027,20 @@ action pay_invoice(event: InvoiceApproved) fails SheetNotKept -> Unit {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var payment: AcmePay.Payment = pay.payments.create(` | Step 1: pays the invoice at Acme Pay. |
+| `var invoice_copy: File = attempt sheets.put(encoding.to_utf8(event.lines), FileType.csv) {` | Step 2: stores a copy of the invoice. A `put` is a changing call too. |
+| `storage_full: SheetNotKept` | Names the failure to give if the store has no room. |
+| `var paid: SupplierPayment = SupplierPayment.create {` | Records both, after the last call. |
+
 #### Following steps in `jadpo dev`
 
-In `jadpo dev`, each step a request's action reached is a line of the
-request's trace, under the request's line, in place of its call. The
-line gives the step's place, its operation, where its answer came from,
-and what became of it: `replayed`, `answered`, its failure's code,
-`in doubt`, `diverged` or `outcome unknown`. It never shows a request,
-an answer or a key.
+In `jadpo dev`, each step a request's action reached is a line under the
+request's line. It gives the step's place, its operation, where its answer came
+from, and what became of it: `replayed`, `answered`, its failure's code,
+`in doubt`, `diverged` or `outcome unknown`. It never shows a request, an answer
+or a key.
 
 A delivery whose action reached steps gets a line of its own, as a
 schedule's run does. It shows the delivery's id, the subscriber and how
@@ -4155,37 +4107,32 @@ test "an approved invoice is paid once" {
 ## Where events travel
 <!-- topic: where-events-travel -->
 
-Events stay inside the Jadpo runtime. Each is stored in the outbox of
-the store the action writes, in the same transaction as the action, and
-the runtime delivers it:
+Events stay inside your app. Each is stored in the outbox of the store the action
+writes, in the same transaction, and Jadpo delivers it:
 
 - on a long-running server, from its own workers;
 - on Cloudflare Workers, right after the commit (`waitUntil`), with the
   once-a-minute tick sweeping up anything left.
 
-So one place holds every log and trace, a request is never slowed by
-delivery, and you don't need a queue service. A route that wants the
-finished result rather than a `202` waits for the work its action set
-off with `settle:`
+So a request is never slowed by delivery, every log and trace is in one place,
+and you don't need a queue service. A route that wants the finished result waits
+for the work its action set off with `settle:`
 ([Waiting for follow-on work](07-http.md#waiting-for-follow-on-work)).
 
-An outside queue is never how events reach your subscribers. A
-connection can *publish* chosen public events outward, so other systems
-can react to them. That is a bridge fed from the outbox after the
-commit, at least once, to a webhook, from a Worker to a queue on
-Cloudflare Queues, or through a package, to SQS, Pub/Sub or Cloudflare
-Queues from a native server, with the trace context attached for an app
-you trust. Reading a queue the other way, through `receiving`, turns each
-message into one of the app's own events in its own outbox
-([Events from outside](#events-from-outside)), so the runtime still
-delivers it to subscribers.
+Events can also cross the edge of your app:
+
+- **Out.** A connection can publish the public events you choose, so other
+  systems can react to them
+  ([Publishing events outward](#publishing-events-outward)).
+- **In.** With `receiving:`, each message on a queue becomes one of your app's own
+  events, which Jadpo delivers to subscribers as usual
+  ([Events from outside](#events-from-outside)).
 
 ### Publishing events outward
 
-`publishing:` in `application { }` names each connection your events
-leave through and lists the events it publishes. Here every
-`ParcelShipped` is posted to a partner's address once the action that
-emits it commits:
+`publishing:` lists the events that leave your app, and the connection each leaves
+through. Here every `ParcelShipped` is posted to a partner's address once the
+action that emits it commits:
 
 `app.jadpo`:
 
@@ -4229,6 +4176,10 @@ config {
 }
 ```
 
+`partner_hooks` is the connection: `driver: Driver.webhook` posts to one address,
+`url:` is the address, and `secret:` signs each post. Under `publishing:`,
+`events: [ParcelShipped]` says what goes through it. The event itself:
+
 `domains/shipping/events/parcel_shipped.jadpo`:
 
 ```jadpo check project=publishing-events file=domains/shipping/events/parcel_shipped.jadpo
@@ -4241,6 +4192,9 @@ public type ParcelShipped = Event {
     shipped_at: Instant
 }
 ```
+
+It is `public`, since other systems will rely on it, and `wire_name:` is the name
+they see.
 
 ```jadpo check project=publishing-events file=domains/shipping/types/tracking_code.jadpo hidden
 /// A parcel's tracking code.
@@ -4311,56 +4265,59 @@ routes Parcels {
 }
 ```
 
-- **What may leave.** Each listed event is a `public` event of one of
-  your domains, since it becomes another system's contract, or the
-  built-in `AuditEntryRecorded` while an entity keeps an audit trail
-  ([Sending audit entries elsewhere](16-built-in-services.md#sending-audit-entries-elsewhere)).
-  A connection to a device, `Driver.websocket` or `Driver.mqtt`, may also
-  list a package's public event as `Package.Event`, as `receiving:` may:
-  a command declared in the device's package, so it is written in the
-  device's own spelling, its `wire_name:` and `wire:` encodings, while
-  your app's own events keep Jadpo's ([Publishing in a device's own
+#### What may be published
+
+Each listed event is one of:
+
+- a `public` event of one of your domains;
+- the built-in `AuditEntryRecorded`, while an entity keeps an audit trail
+  ([Sending audit entries elsewhere](16-built-in-services.md#sending-audit-entries-elsewhere));
+- on a connection to a device (`Driver.websocket` or `Driver.mqtt`), a package's
+  public event, written `Package.Event`. It is a command declared in the device's
+  package, so it is sent in the device's own spelling, its `wire_name:` and
+  `wire:` encodings ([Publishing in a device's own
   spelling](11-integrations.md#publishing-in-a-devices-own-spelling)).
-  An event holding a `File` or `FileContents` stays in the app, since a
-  file's store and key mean nothing outside it. Personal data in an
-  event leaves through its connection, which can't be asked to erase it,
-  so the [personal-data report](15-personal-data.md) lists it there and
-  it needs a person's `ErasureNotPossible` acceptance. Anything else is
-  [`publishing.invalid`](../errors/publishing.invalid.md).
-- **The connection.** One with `driver: Driver.webhook` is one address:
-  `url:`, a `Url` setting or an address written out, HTTPS, or plain
-  HTTP only to this machine; and `secret:`, a `secret: true` setting
-  each event is signed with. It is listed in the network report like any
-  connection, and runs natively and on Workers. One with `driver:
-  Driver.cloudflare_queues` and `queue:` alone is a queue on Cloudflare
-  Queues each event is sent to from a Worker, through a producer binding
-  `jadpo build` writes into the Wrangler file
-  ([The Cloudflare Queues driver](11-integrations.md#the-cloudflare-queues-driver)):
-  it names no dead-letter queue, since whatever consumes the queue owns
-  that, and a queue the app receives is never published to, since its
-  messages would come back as the app's own events. One with `driver:
-  Driver.kafka` is the topic each event is written to, as one record,
-  natively ([The Kafka driver](11-integrations.md#the-kafka-driver)).
-  One with `driver: Driver.websocket` is a socket the app holds open to a
-  device or another server, each event sent as one text frame, natively, and
-  its entry says how long an event stays worth sending, `expires_after:`
-  ([The WebSocket driver](11-integrations.md#the-websocket-driver)).
-  One with `driver: Driver.mqtt` is a broker, each event published to the
-  topic its entry builds from the event's fields, natively, with
-  `expires_after:` too ([The MQTT driver](11-integrations.md#the-mqtt-driver)).
-  One with `package:` names a package that provides `publishing`, such as SQS's, each event
-  sent through the operation its `provides/publishing.jadpo` maps
-  ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)),
-  and runs on every target; it needs no `domains:`, since only the
-  runtime calls it, and a queue the app receives through it is never
-  published to either.
-- **What is sent.** A `POST` of `application/json`, the body holding the
-  event's id, the type it is named by outside and its payload as the
-  contract's JSON:
+
+An event holding a `File` or `FileContents` can't be published, since a file's
+store and key mean nothing outside the app. Anything else is
+[`publishing.invalid`](../errors/publishing.invalid.md).
+
+A connection can't be asked to erase what it was sent. So the
+[personal-data report](15-personal-data.md) lists any personal data in a
+published event, and it needs a person's `ErasureNotPossible` acceptance.
+
+#### Which connections can publish
+
+| Connection | Each event is | Runs on |
+|---|---|---|
+| `driver: Driver.webhook` | Posted to one address | Native and Workers |
+| `driver: Driver.cloudflare_queues` | A message on a Cloudflare queue ([The Cloudflare Queues driver](11-integrations.md#the-cloudflare-queues-driver)) | Workers |
+| `driver: Driver.kafka` | One record on a topic ([The Kafka driver](11-integrations.md#the-kafka-driver)) | Native |
+| `driver: Driver.websocket` | One text frame on a socket held open to a device or another server ([The WebSocket driver](11-integrations.md#the-websocket-driver)) | Native |
+| `driver: Driver.mqtt` | Published to a topic its entry builds from the event's fields ([The MQTT driver](11-integrations.md#the-mqtt-driver)) | Native |
+| `package:`, a package that provides `publishing`, such as SQS's | Sent through the operation its `provides/publishing.jadpo` maps ([How a package provides a capability](11-integrations.md#how-a-package-provides-a-capability)) | Every target |
+
+- **A webhook** takes `url:`, a `Url` setting or an address written out. It must
+  be HTTPS, or plain HTTP only to this machine. `secret:` is a `secret: true`
+  setting. It is listed in the network report like any connection.
+- **A Cloudflare queue** takes `queue:` alone. `jadpo build` writes its producer
+  binding into the Wrangler file. It names no dead-letter queue, since that
+  belongs to whatever reads the queue.
+- **A WebSocket or MQTT connection's** entry says how long an event stays worth
+  sending, with `expires_after:`.
+- **A package's** connection needs no `domains:`, since only Jadpo calls it.
+
+You can't publish to a queue your app also receives, since its messages would
+come back as the app's own events.
+
+#### What is sent
+
+- **The body.** A webhook is a `POST` of `application/json`, holding the event's
+  id, its type and its payload as JSON:
   `{"id": "…", "type": "parcel.shipped", "data": {"tracking_code": "…", "shipped_at": "…"}}`.
   The type is the event's `wire_name:`, or its domain and name,
-  `shipping.ParcelShipped`, no two alike through one connection.
-- **Signed as Standard Webhooks signs.** `webhook-id` is the event's id,
+  `shipping.ParcelShipped`. No two events on one connection may share it.
+- **The signature** follows Standard Webhooks. `webhook-id` is the event's id,
   `webhook-timestamp` the seconds since 1970 as it is sent, and
   `webhook-signature` is `v1,` and the Base64 of the HMAC-SHA-256 of
   `<id>.<timestamp>.<body>` under the secret: the Base64 after `whsec_`,
@@ -4372,45 +4329,56 @@ routes Parcels {
   work that emitted the event; any other is sent none, and never
   `tracestate`
   ([Jadpo's own calls to the apps it trusts](16-built-in-services.md#jadpos-own-calls-to-the-apps-it-trusts)).
-- **On a queue, one message.** A queue is sent the same JSON as one
-  message, unsigned, since only the Worker's binding can send to it, its
-  content type `json`, so a Worker consuming it is handed
-  the object; a message carries no headers, so the trace context, for an
-  app you trust, is its `traceparent` member, after `data`, as
-  CloudEvents carries it. Through a package, that JSON is `event.message`, sent where the mapping puts it:
-  SQS's `MessageBody` as text, Pub/Sub's `data` as its bytes.
-- **At least once, then retried.** Each event's delivery to each
-  connection is tried as a subscriber's is: 10 attempts within 24 hours,
-  each wait longer than the last
-  ([Retries and giving up](#retries-and-giving-up)), every attempt under
-  the same id, so a receiver that keeps ids keeps it once. A `2xx` ends
-  it. A `408`, a `429`, a `5xx`, no answer within 15 seconds or none at
-  all is tried again, and five in a row hold the connection's deliveries
-  behind its circuit breaker. A redirect, never followed, and a `401` or
-  `403` fail it as `misconfigured`, since the address or secret is wrong;
-  any other refusal fails it as `refused`, since the same event would be
-  refused again. A failed one waits in `jadpo deliveries` for an operator.
-  A queue's send that settles ends it; one Cloudflare refuses, or that
-  doesn't settle within 15 seconds, is tried again the same way, and a
-  Worker without the producer binding fails it as `misconfigured`. A
-  package's answer ends it, and its failures are the delivery's, as a
-  subscriber's call's are: `unavailable` and `rate_limited` tried again,
-  any other failing it under the package's own code, such as
-  `queue_does_not_exist`. Its call is sent again whatever its operation
-  says, since the message carries the event's id, so no answer is tried
-  again too.
-- **In development and tests nothing leaves.** `jadpo dev` logs each
-  event in place of sending it, and a test's host catches it; neither
-  needs the connection's settings. Each API's OpenAPI document lists the
-  events the app publishes in `x-jadpo-events`
-  ([The `x-jadpo` fields](07-http.md#the-x-jadpo-fields)).
+- **On a Cloudflare queue**, the message is the same JSON, unsigned, since only
+  the Worker's binding can send to it. Its content type is `json`, so a Worker
+  reading the queue is handed the object. A message has no headers, so the trace
+  context, for an app you trust, is its `traceparent` member, after `data`.
+- **Through a package**, that JSON is `event.message`, sent where the package's
+  mapping puts it: SQS's `MessageBody` as text, Pub/Sub's `data` as its bytes.
 
-Addresses your customers register, on the records of each entity whose
-`webhooks:` lists events, are posted to the same way, each signed with
-its own secret, through the runtime's one network exception
+#### When sending fails
+
+Each event's delivery to each connection is tried as a subscriber's is: 10
+attempts within 24 hours, each wait longer than the last
+([Retries and giving up](#retries-and-giving-up)). Every attempt has the same id,
+so a receiver that remembers ids keeps the event once. For a webhook:
+
+| Answer | What happens |
+|---|---|
+| A `2xx` | Done |
+| A `408`, a `429`, a `5xx`, or no answer within 15 seconds | Tried again. Five in a row hold the connection's deliveries behind its circuit breaker |
+| A redirect, a `401` or a `403` | Failed as `misconfigured`, since the address or secret is wrong. A redirect is never followed |
+| Any other refusal | Failed as `refused`, since the same event would be refused again |
+
+- **A Cloudflare queue** retries a send that Cloudflare refuses or that doesn't
+  settle within 15 seconds. A Worker without the producer binding fails it as
+  `misconfigured`.
+- **A package's** failures are treated as a subscriber's call's are:
+  `unavailable` and `rate_limited` are tried again, and any other fails it under
+  the package's own code, such as `queue_does_not_exist`. When there is no answer
+  the call is sent again, whatever its operation says about repeats, since the
+  message carries the event's id.
+
+A failed one waits in `jadpo deliveries` for an operator.
+
+#### In development and tests
+
+Nothing leaves. `jadpo dev` logs each event instead of sending it, and a test
+catches it. Neither needs the connection's settings.
+
+Each API's OpenAPI document lists the events the app publishes in
+`x-jadpo-events` ([The `x-jadpo` fields](07-http.md#the-x-jadpo-fields)).
+
+#### Addresses your customers register
+
+An entity whose `webhooks:` lists events lets your customers register addresses
+of their own. Each is posted to the same way, signed with its own secret
 ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)).
-Through a package, the connection is the package's and nothing else
-changes. Here the SQS package sends each `ParcelShipped` to a queue:
+
+#### Publishing through a package
+
+Only the connection changes. Here the SQS package sends each `ParcelShipped` to a
+queue:
 
 ```jadpo fragment
 // app.jadpo
@@ -4434,92 +4402,62 @@ publishing: {
 
 ### Running background work
 
-The runtime drives one runner for all background work, so the
-interpreter and compiled code run it the same way. The runner calls an
-action with its arguments, as the system, in a boundary of its own, the
-unit that commits or rolls back as one, and runs what that action sets
-off after it. Every piece of deferred work has a record of its own in
-the store, a delivery or a batch run, so none is lost when an invocation
-stops short.
+All background work is run the same way, in development and in a built app. Jadpo
+calls an action with its arguments, as the system, and then runs what that action
+set off. Every piece of work has a record in the store, a delivery or a batch
+run, so none is lost when the app stops part way.
 
-- **After the response, never in it.** A committed action's deliveries,
-  and the batch runs it started, are left for the runner, not run while
-  the request waits, except under `settle:`. A deployable hands them to
-  its host, which runs them once the response has been sent: on a native
-  server, as a task on the worker thread that answered, with that
-  worker's program, so no thread needs a program of its own; on Workers,
-  with `waitUntil`. What a host does with a request (answer it, and hand
-  on what it left) and with a tick is one runtime type every host wraps.
-  So a native server and `jadpo dev` serve through the same handler, and
-  `jadpo dev` only listens in to print its lines. Each piece gets a
-  context of its own, under the host's clock as it starts and with no
-  seed. A host with nothing to run it on, a test's or a tool's, drops
-  it, and the tick picks up what a dropped piece left.
-- **A budget for each invocation.** An invocation is one run of the
-  host's code: after a response, a tick, or work handed on. Every
-  invocation that runs background work is given a time budget by its
-  host, at most the 15-minute limit of a run. On a native server and
-  under `jadpo dev` the budget is that limit. A test's host may give
-  less. On Workers it is 30 seconds after a response and for work handed
-  on, and 15 minutes for the cron. A tenth of the budget, at most 5
-  seconds, is kept back for giving claims back: once no more than that
-  is left, the runner takes no more work.
-- **A run's limit within the budget.** A subscriber's or a schedule's
-  action runs until the 15-minute limit, or until what is left of the
-  budget before the time kept back, whichever is sooner. Only the body
-  is timed, never its commit: the transaction is held open until the body
-  has its value, then committed outside the timing. So work that
-  committed is never given back as though it hadn't run, and a body that
-  ends past its limit keeps nothing. A delivery stopped this way counts
-  against its `retry:` budget
-  ([Retries and giving up](#retries-and-giving-up)). A schedule's run is
-  recorded failed with `deadline_exceeded`. The purge schedule's run is
-  held to the same limit.
-- **Every lease the budget plus a minute.** A delivery's claim, a
-  schedule's lease and a batch run's lease last what is left of the
-  claimer's budget plus a minute. So a Worker that is ended loses what it
-  held at most 90 seconds after it began. On a native server, with the
-  whole run limit as its budget, a lease lasts at most 16 minutes. A
-  claim taken while a route waits for its follow-on work lasts the
-  longest deadline a route has, 60 seconds, plus the minute.
-- **Work not reached waits in the store.** A delivery an invocation
-  didn't reach stays `pending`, and a batch run waits on its row. What
-  an invocation after a response left goes on in a fresh invocation with
-  a budget of its own, once the invocation ran something. An invocation
-  that could run nothing leaves the work for the tick, rather than handing
-  it on for ever. On a native server the fresh invocation is a task of
-  its own. On Workers it is a request to the Worker itself, through the
-  loopback binding `ctx.exports` gives its own `JadpoHandOn` entrypoint,
-  naming each piece by its record. The fresh invocation reads the pieces
-  back and runs them in its own `waitUntil`, within what is left of its
-  own 30 seconds, counted from its start. With no cron to help, 160 summaries
-  of 2 seconds each were kept over 89 seconds, the largest gap 3.8 seconds, and
-  a Worker deployed under `--env` carried 40 on for 81 seconds (measured once, from one location (London, LHR), on 2026-11-04)
-  ([design notes](notes/12-jobs-and-events.md), "Work handed on, on
-  Workers"). A hand-on the platform refuses, for example past its limit
-  on how many invocations one request may chain, leaves the work in the
-  store for the minute's cron. The tick finds what is due at its time,
-  then runs each piece under the host's clock as that piece starts, so
-  work that takes time never claims with a lease already past.
-- **Stopping gives work back as it was.** A native server asked to stop
-  (SIGTERM, or ctrl-c under `jadpo dev`) accepts nothing more, starts no
-  more ticks, and ends every budget at once. The action running stops,
-  and nothing it did is kept. A delivery is given back `pending`, its
-  attempt not counted, as a route's `within:` gives one back. A batch
-  run's lease is given back. A schedule's run is recorded
-  `deadline_exceeded`, and its lease given back. A route waiting for its
-  follow-on work stops waiting, as when `within:` passes. The server
-  waits at most 10 seconds for this, then ends, and `jadpo dev` exits 0.
-  A second signal ends the process at once, with 143 for SIGTERM or 130
-  for SIGINT. If the signals can't be watched, as when the process has
-  no file descriptors left, `jadpo dev` says so with
-  [`cli.signal_handler_failed`](../errors/cli.signal_handler_failed.md)
-  and runs without them: a signal then ends it at once, and what its
-  background work held waits for its lease to end. A native deployable
-  that can't watch them doesn't start.
+- **After the response, never in it.** A committed action's deliveries, and the
+  batch runs it started, run once the response has been sent, except under
+  `settle:`. On a native server they run on the worker thread that answered. On
+  Workers they run in `waitUntil`. If a host drops a piece, the tick picks it up.
+- **A budget for each invocation.** An invocation is one run of the host's code:
+  after a response, a tick, or work handed on. Each has a time budget, at most the
+  15-minute limit of a run. On a native server and under `jadpo dev` it is that
+  limit. On Workers it is 30 seconds after a response and for work handed on, and
+  15 minutes for the cron. A tenth of the budget, at most 5 seconds, is kept back
+  for giving unfinished work back.
+- **A run's limit within the budget.** A subscriber's or a schedule's action,
+  the purge schedule included, runs until the 15-minute limit, or until its
+  budget ends if that is sooner. One that runs past its limit keeps nothing. A
+  delivery stopped this way counts against its `retry:` budget
+  ([Retries and giving up](#retries-and-giving-up)), and a schedule's run is
+  recorded failed with `deadline_exceeded`. Committing isn't timed, so work that
+  committed is never treated as though it hadn't run.
+- **Every lease is the budget plus a minute.** A delivery, a schedule and a batch
+  run are each held by a lease of what is left of the budget plus a minute. So a
+  Worker that is ended loses what it held at most 90 seconds after it began, and
+  on a native server a lease lasts at most 16 minutes. A delivery claimed while a
+  route waits for its follow-on work is held for the longest deadline a route has,
+  60 seconds, plus the minute.
+- **Work not reached waits in the store.** A delivery not reached stays
+  `pending`, and a batch run waits on its row. After a response, what is left goes
+  on in a fresh invocation with a budget of its own, as long as the last one ran
+  something. Otherwise it waits for the tick. On Workers the fresh invocation is a
+  request to the Worker itself, through its `JadpoHandOn` entrypoint
+  ([design notes](notes/12-jobs-and-events.md), "Work handed on, on Workers"). If
+  Cloudflare refuses it, for example past its limit on how many invocations one
+  request may chain, the work waits for the minute's cron.
+- **Stopping gives work back.** A native server asked to stop (SIGTERM, or ctrl-c
+  under `jadpo dev`) accepts nothing more, starts no more ticks, and stops the
+  actions running, keeping nothing they did:
+  - a delivery goes back to `pending`, its attempt not counted;
+  - a batch run's lease is given back;
+  - a schedule's run is recorded `deadline_exceeded`, and its lease given back;
+  - a route waiting for its follow-on work stops waiting, as when `within:`
+    passes.
+
+  The server waits at most 10 seconds for this, then ends, and `jadpo dev` exits
+  0. A second signal ends the process at once, with 143 for SIGTERM or 130 for
+  SIGINT.
+- **When signals can't be watched**, as when the process has no file descriptors
+  left, a native deployable doesn't start. `jadpo dev` says so with
+  [`cli.signal_handler_failed`](../errors/cli.signal_handler_failed.md) and runs
+  without them: a signal then ends it at once, and what its background work held
+  waits for its lease to end.
 - **Backfills.** A backfill worked out in Jadpo
-  ([Computed backfills](05-data.md#computed-backfills)) runs its rows on
-  the same runner, a batch at a time. Each value is kept and checked by
+  ([Computed backfills](05-data.md#computed-backfills)) runs its rows the
+  same way, a batch at a time. Each value is kept and checked by
   its field's rules, as any value of the field's type is.
 
 ## Channels
@@ -4531,8 +4469,8 @@ device, or a reading to every panel showing it. An event is work for your
 own subscribers, kept until each has had it. A channel's message is for
 whoever is connected now, and nobody else.
 
-A channel is declared in a domain's `channels/` folder, one to a file, as
-an event is in `events/`. Here each lamp has its own stream of commands:
+You declare a channel in a domain's `channels/` folder, one to a file. Here each
+lamp has its own stream of commands:
 
 `domains/devices/channels/lamp_commands.jadpo`:
 
@@ -4546,6 +4484,11 @@ type LampCommands = Channel {
     message: LampCommand
 }
 ```
+
+- `type LampCommands = Channel` declares the channel.
+- `key: Lamp.id` splits it, so each socket hears only the commands for its own
+  lamp.
+- `message: LampCommand` is the type of each message.
 
 ```jadpo check project=lamp-channel file=app.jadpo hidden
 application {}
@@ -4572,12 +4515,12 @@ type LampCommand = Output {
 }
 ```
 
+The settings in full:
+
 - **`message:`** is the type of each message, an `Output`, sent as a route
   sends its output, so field policy holds it to what every subscriber may
   read ([What a message carries](#what-a-message-carries)).
-- **`key:`** splits the channel, so each socket hears only its own part:
-  the commands for one lamp, not every lamp's. It is the `id` of an entity,
-  `Lamp.id`, and then the right to hear a key is the right to read that
+- **`key:`** is the `id` of an entity, such as `Lamp.id`. The right to hear a key is the right to read that
   record. A channel without `key:` is one stream for every subscriber.
   In an app with a `tenant:`, every channel has a key, and one for a whole
   tenant is keyed by the tenant's `id`, `key: Household.id`
@@ -4589,10 +4532,8 @@ type LampCommand = Output {
 
 ### Sending to a channel
 
-Every channel has an operation `<Channel>.send(key, message)`, which an
-action calls, and a channel without a key `<Channel>.send(message)`.
-Here `switch_lamp` sends the command to every socket subscribed to that
-lamp, on every server of the deployable:
+An action sends with `<Channel>.send(key, message)`, or
+`<Channel>.send(message)` for a channel without a key:
 
 `domains/devices/actions/switch_lamp.jadpo`:
 
@@ -4612,16 +4553,18 @@ action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound
 }
 ```
 
+After the update, `LampCommands.send(lamp.id, next_state)` sends the command to
+every socket subscribed to that lamp, on every server of the deployable.
+
 A function never sends, and a send outside an action is
 `channel.send_invalid`. An action that sends keeps its message, like its
 events, in the store it writes; one that writes none names the store
 with `events: { store: }` (`event.store_required`). One action sends at
 most 1,000 messages, and each is at most 64 KiB as JSON.
 
-- **Only once the action commits.** A send is part of the action that
-  makes it, like `emit`: it is never sent for an action that rolls back,
-  and goes once the action's change has committed, after the work that
-  needs it. An action that runs again on a concurrent change sends once.
+- **Only once the action commits.** Like `emit`, a send goes once the action's
+  change has committed, and never for an action that rolls back. An action that
+  runs again on a concurrent change sends once.
 - **At most once.** Each socket open when the message goes gets it once.
   Nothing is kept for a socket that isn't open, and nothing is retried:
   a client that was away reads what it missed from your records when it
@@ -4635,9 +4578,8 @@ most 1,000 messages, and each is at most 64 KiB as JSON.
 - **Who may send.** A send needs no permission of its own: permission to
   run the action covers it, as it covers calling a provider.
 
-A `GET` never sends: a message can make a device act, and a read
-mustn't, so an action that sends is not read-only, and a `GET` that runs
-one is `route.run_kind`.
+A `GET` can't run an action that sends (`route.run_kind`), because a message can
+make a device act, and a read mustn't.
 
 ### Who may subscribe
 
@@ -4670,8 +4612,8 @@ type HouseholdAlerts = Channel {
 }
 ```
 
-A panel on the wall only listens, so its route holds `subscribe:` and no
-`input:` ([What a WebSocket route holds](07-http.md#what-a-websocket-route-holds)):
+`key: Household.id` gives each household its own stream. A panel on the wall only
+listens, so its route has `subscribe:` and no `input:` ([What a WebSocket route holds](07-http.md#what-a-websocket-route-holds)):
 
 `domains/home/routes/panels.jadpo`:
 
@@ -4690,7 +4632,8 @@ routes Panels {
 }
 ```
 
-`switch_lamp` sends to the household the lamp is in, by the lamp's own
+`subscribe: HouseholdAlerts(household)` subscribes the socket to the household in
+its path. `switch_lamp` sends to the household the lamp is in, by the lamp's own
 `household_id`:
 
 `domains/home/actions/switch_lamp.jadpo`:
@@ -4985,9 +4928,8 @@ from `.received` ([Sockets in a route
 test](07-http.md#sockets-in-a-route-test)). Any test asserts what an
 action sent with `assert sent LampCommands(lamp.id)`, or `assert sent
 LampCommands(lamp.id) == LampCommand { on: true }`, as `assert emitted`
-asserts an event. It holds when a step of the test that committed sent
-a message to that key, equal to the one given; a message sent by an
-action that rolled back was never sent:
+asserts an event. It passes when a step of the test that committed sent a
+message to that key, equal to the one given:
 
 ```jadpo check project=lamp-channel file=domains/devices/actions/switch_lamp.test.jadpo
 use devices/entities { Lamp }
@@ -5013,10 +4955,9 @@ that subscribes to nothing.
 ## Events from outside
 <!-- topic: events-from-outside -->
 
-Besides the events your actions emit, five sources outside the app
-produce events: webhooks, a package's own events, polls, queues and Matter
-devices. Each
-event is written to the app's outbox and delivered to subscribers like
+Besides the events your actions emit, five sources outside the app produce events:
+webhooks, a package's own events, polls, queues and Matter devices. Each event is
+written to the app's outbox and delivered to subscribers like
 any other, with the same retries.
 
 ### Webhooks
@@ -5028,9 +4969,8 @@ request, the runtime checks the signature, allowing five minutes of
 clock difference, drops repeats by the provider's event id, and writes
 the event to the outbox. Subscribers run after the commit.
 
-Every webhook event carries the provider's `occurred_at`. Webhooks may
-arrive out of order, which the app handles by ignoring an event older
-than what it stored; a recipe shows how.
+Every webhook event carries the provider's `occurred_at`. Webhooks may arrive out
+of order, so have your action ignore an event older than what it stored.
 
 A webhook that needs a reply runs the connection's named action inside
 the request instead
@@ -5038,10 +4978,9 @@ the request instead
 That event is never kept in the outbox, and its reply is kept with its
 id for a repeat.
 
-An event's id is recorded in `jadpo_received_events`, and its outbox row
-and deliveries are written in the same transaction, in the store
-`events: { store: }` names or the only store of records. `within:` is
-counted from when it arrived. The tick deletes the ids after 30 days.
+An event's id is recorded (in `jadpo_received_events`, for 30 days) in the same
+transaction as the event, in the store `events: { store: }` names or the only
+store of records. `within:` is counted from when the event arrived.
 
 ### A package's own events
 
@@ -5079,17 +5018,13 @@ Polls are for feeds that don't depend on the app's data, such as rates
 or a price list. To check each of the app's own records, write a
 schedule that calls the package; a package can ship one as a recipe.
 
-The tick calls each poll the app subscribes to through its connection
-once it is due. What the poll last saw is kept in `jadpo_polls` beside
-the outbox, and its event and deliveries are kept with the new digest in
-one transaction.
+The tick calls each poll once it is due, through its connection. What the poll
+last saw is kept in the same transaction as its event.
 
 ### Queues, through `receiving`
 
-`receiving` reads messages from a queue and turns each into one of the
-app's events. It is the inbound twin of `publishing`.
-
-`app.jadpo`:
+`receiving:` reads messages from a queue and turns each into one of the app's
+events:
 
 ```jadpo fragment
 // app.jadpo
@@ -5111,13 +5046,14 @@ application {
 }
 ```
 
-Here the `warehouse_queue` connection reads an Amazon SQS queue. Each
-message's `type` field says which event it is, and its `message_id`
-field is its id.
+- `package: AmazonSqs.v2012_11_05` makes `warehouse_queue` an Amazon SQS queue.
+- `type_at: "type"` is the field of each message that says which event it is.
+- `id_at: "message_id"` is the field holding its id, by which repeats are dropped.
+- `events:` lists the events it may carry.
 
-- **What a queue names.** The field giving each message's type
-  (`type_at:`), the field giving its id (`id_at:`), and the events it may
-  carry. A queue of one kind lists one event and no `type_at:`. The
+What Jadpo does with each message:
+
+- **Which events.** A queue of one kind lists one event and no `type_at:`. The
   events come from another Jadpo app's generated package, or are declared
   by the app, in a domain's `events/` or in its own integration in
   `shared/providers/`, each with its `wire_name:`. The queue's package
@@ -5169,10 +5105,7 @@ consumer parks what reaches it.
 
 A Matter connection's devices report their state as events
 ([Controlling Matter devices](11-integrations.md#controlling-matter-devices)).
-`receiving:` lists the events the app takes from the connection, as it
-lists a queue's, and each cluster event it lists, such as
-`Matter.Thermostat.Changed`, is a subscription Jadpo holds with every
-device that has the cluster:
+`receiving:` lists the events the app takes from the connection:
 
 `app.jadpo`:
 
@@ -5221,27 +5154,26 @@ entity Radiator {
 }
 ```
 
-Jadpo keeps each endpoint's last state, and a report that changes it
-writes the event to the outbox in the same transaction, so a device's
-event is delivered at least once and a report that changes nothing is
-none. A device's first report, with nothing kept to compare it with, is a
-change. There is no id from outside to drop repeats by: the outbox's id
-is made from the device, the endpoint, the cluster and the device's data
-version. As for every delivery no order is promised, so a subscriber
-that keeps a reading compares the event's `received_at` with the one it
-has. The device events, `Matter.DeviceAdded`, `Matter.DeviceRemoved` and
-the rest, are emitted by Jadpo itself, in the transaction that changes
-its record of the device, and are received only when `receiving:` lists
-them.
+There are two kinds of event here:
+
+- **A cluster's event**, such as `Matter.Thermostat.Changed`, is a subscription
+  Jadpo holds with every device that has the cluster. Jadpo keeps the last state
+  each device reported and writes an event only when a report changes it. A
+  device's first report counts as a change.
+- **A device event**, `Matter.DeviceAdded`, `Matter.DeviceRemoved` and the rest,
+  comes from Jadpo itself when its record of the device changes.
+
+Each is delivered at least once, as any event is, and no order is promised. So a
+subscriber that keeps a reading compares the event's `received_at` with the one it
+has.
 
 ## Retries and giving up
 <!-- topic: retries-and-giving-up -->
 
-When a subscriber's action fails, Jadpo decides whether to try again
-from the way it failed. You don't write anything for that. A failure
-that may pass, such as a provider being down, is retried later; one that
-would happen again with the same input isn't. The failure kinds are
-those in [Failure kinds](04-failures.md#failure-kinds):
+When a subscriber's action fails, Jadpo decides whether to try again from
+[the kind of failure](04-failures.md#failure-kinds). One that may pass, such as a
+provider being down, is retried later. One that would happen again with the same
+input isn't. You write nothing for this:
 
 | How the action ended | What happens |
 |---|---|
@@ -5258,28 +5190,21 @@ never its fields.
 
 ### How long between tries
 
-Each retry waits longer than the last, with random jitter, so many
-failures don't all retry at once. Each wait is drawn evenly from zero to
-a ceiling that starts at 30 seconds and doubles with each attempt, up to
-6 hours, and is never under a second.
+Each wait is a random time between zero and a ceiling, and never under a second.
+The ceiling starts at 30 seconds and doubles with each attempt, up to 6 hours. The
+randomness stops many failures all being retried at once.
 
-A `Retry-After` from a provider is honoured. When an attempt ends with
-the `unavailable` raised by a refusal whose `Retry-After` gave whole
-seconds (a provider's `408` or `429`, or a webhook receiver's `408`,
-`429` or `5xx` when events are published outward), or with a failure
-mapped from it, the next attempt waits the longer of its drawn wait and the provider's. So
-the provider is never asked sooner than it said, and deliveries it
-refused together still spread out after it. A wait that would put the
-next attempt more than `within:` after the event fails the delivery, as
-any other wait does. A `Retry-After` that gives a date is read as giving
-no wait, as a call's own retries read it
+If a provider says how long to wait, the next attempt waits at least that long.
+This is a `Retry-After` in whole seconds on a `408` or a `429`, or on a webhook
+receiver's `408`, `429` or `5xx` when events are published outward. One that gives
+a date is ignored, as it is for a call's own retries
 ([Calling](11-integrations.md#calling)).
 
 ### How many tries: the default
 
-By default a subscriber gets 10 attempts within 24 hours, then fails. A
-delivery fails when it is past its attempts, or when its next attempt
-would fall more than `within:` after the event was emitted.
+By default a subscriber gets 10 attempts within 24 hours. The delivery fails once
+its attempts are used, or when the next one would fall more than `within:` after
+the event was emitted.
 
 ### Changing the budget: `retry:`
 
@@ -5297,38 +5222,35 @@ subscriber record_payment_webhook {
 }
 ```
 
-This subscriber gets 20 attempts within 3 days. `attempts:` takes 1 to
-100, and `within:` takes up to 30 days; anything else is
-`subscriber.retry_invalid`. A schedule has no `retry:`, since its next
-due time is its retry.
+- `attempts: 20` allows 20 attempts. It takes 1 to 100.
+- `within: 3d` allows them over 3 days. It takes up to 30 days.
+
+Anything else is `subscriber.retry_invalid`. A schedule has no `retry:`, since its
+next due time is its retry.
 
 ### A run that takes too long
 
-A delivery whose action is stopped by the run's time limit
-([Running background work](#running-background-work)) is an attempt
-that ran out of time (`deadline_exceeded`). It counts against its budget
-at once: it is tried again after a wait while the budget lasts, and
-failed after that, with nothing it did kept. So a subscriber that never
-ends fails after its attempts, rather than using up every invocation's
-budget.
+A delivery stopped by the run's time limit
+([Running background work](#running-background-work)) counts as a failed attempt
+(`deadline_exceeded`), and nothing it did is kept. It is tried again while its
+budget lasts. So a subscriber that never ends fails after its attempts, instead of
+running for ever.
 
 ### Given up at the claim
 
-A delivery claimed again after its `retry:` attempts are used, or later
-than `within:` after its event was emitted, fails without running.
-Claiming one a worker held past its lease marks its last failure
-`lease_expired`, as a schedule's run lost with its worker ends. The
-claim that gives up isn't counted as an attempt. The record keeps the
-last attempt's failure, or `deadline_exceeded` for a delivery never
-tried in time. A handled record found first still makes it `succeeded`,
-and a store that can't be reached while looking for one is retried
-within the same budget.
+Before it starts a delivery, Jadpo checks its budget again. If its attempts are
+used, or it is later than `within:` after its event, the delivery fails without
+running, and this doesn't count as an attempt. This happens when a worker died
+holding the last attempt, which is then marked `lease_expired`.
+
+The record keeps the last attempt's failure, or `deadline_exceeded` for a delivery
+never tried in time. If the delivery turns out to have been handled already, it is
+`succeeded`.
 
 ### When a provider keeps failing
 
-Jitter keeps retries from arriving together, but 5,000 deliveries
-calling a provider that is down would still each be tried ten times. So
-the outbox keeps a **circuit breaker** for each connection. After a run
+If a provider is down, 5,000 deliveries that call it shouldn't each be tried ten
+times. So Jadpo keeps a **circuit breaker** for each connection. After a run
 of `unavailable` failures from one provider, the deliveries that call it
 are held rather than tried. After a pause, one of them, the probe, is
 tried, and if it succeeds the rest are released. Held deliveries keep
@@ -5375,17 +5297,10 @@ You don't write anything for this.
   operator's retry gives a fresh budget, the time held included.
 - **Where it is kept.** In `jadpo_circuit_breakers`
   ([System tables](05-data.md#system-tables)), in every store that keeps
-  deliveries, each store's breakers holding its own deliveries. Every
-  change is one conditional statement, so the breaker holds across
-  processes and on Workers. On a D1 store closing it is two, the breaker
-  closed and then what it held released
-  ([Actions on D1](05-data.md#actions-on-d1)). The sweep also releases
-  any delivery whose breaker has closed, which a release racing a hold,
-  or a release that never ran, can leave.
+  deliveries, on D1 too ([Actions on D1](05-data.md#actions-on-d1)). So the
+  breaker holds across processes and on Workers.
 - **The alert.** The tick raises one alert for each outage,
-  `connection_unavailable`, recorded on the breaker's row as a
-  schedule's alerts are on its state, so of several instances only one
-  raises it. It is raised again only after the breaker has closed and
+  `connection_unavailable`, however many instances run. It is raised again only after the breaker has closed and
   opened again. Its log event is
   `{"event": "delivery.alert", "alert": "connection_unavailable", "connection": …, "since": …, "held": …}`,
   and `jadpo dev` prints it with the schedules' alerts.
@@ -5424,8 +5339,6 @@ the list and on the held ones, with when it became unavailable, how many
 it holds and when one is tried again.
 
 You act on an item by its id: the last 8 hex digits of its UUID, or more.
-The last digits are the random part of a version 7 UUID, whose first
-digits are its time.
 
 - **Two more states.** `dismissed` and `cancelled` mean an operator set
   the delivery aside. Neither runs again. Each is kept 30 days after the
@@ -5442,9 +5355,8 @@ digits are its time.
     `resolve --not-done` retries it as `retry` does.
 
   A delivery whose outcome is unknown is never retried blindly: `retry`
-  is refused and points at `resolve`. Each command is one statement that
-  changes the record only from the state it was read in, so of two
-  operators acting at once, one acts and the other is told it changed.
+  is refused and points at `resolve`. If two operators act at once, one acts and
+  the other is told the delivery changed.
 - **Schedule runs.** A schedule's item is its latest run, a skipped tick
   aside, when that run failed or its outcome is unknown. It stays until
   a later run ends it or an operator deals with it, so a schedule failing
@@ -5458,11 +5370,10 @@ digits are its time.
   is, and settle the item in the log.
 - **Who did it.** Every command writes a row of `jadpo_operator_actions`
   ([System tables](05-data.md#system-tables)) in the store the item is
-  in, in the same statement as its change, or on D1 in the same batch.
-  The row holds when, which command, the item and its state then, the
+  in. The row holds when, which command, the item and its state then, the
   name the operator's machine gives (`USER`, else `LOGNAME` or
-  `USERNAME`), and the database role PostgreSQL authenticated, which the
-  statement reads itself (`session_user`), so it can't be faked. D1 has
+  `USERNAME`), and the database role PostgreSQL authenticated
+  (`session_user`), so it can't be faked. D1 has
   no roles, so a D1 store's row holds `d1`
   ([Actions on D1](05-data.md#actions-on-d1)). The CLI shows both under
   the result: `logged  sam · role app_owner`. A row is kept 30 days, as a
@@ -5509,8 +5420,7 @@ item is kept 30 days, then only its step list.
   abandoned, not dismissed or resolved as done, since its action's
   writes never committed.
 
-Each change is one statement with its log row, when the record is in
-the delivery's store. The tick drops a record's answers 30 days after
+The tick drops a record's answers 30 days after
 its last run, and deletes an abandoned record, and its delivery, 30
 days after it was abandoned. A route's client retrying under an
 abandoned record's key is answered `500`, and nothing is sent. The
@@ -5534,8 +5444,8 @@ because it kept failing.
 
 ### Watching schedules
 
-A schedule that stops running usually produces no error at all. Jadpo
-records and checks every part of a schedule's life, so you find out.
+A schedule that stops running usually gives no error at all. So Jadpo records
+every run and every tick, and raises an alert when something looks wrong.
 
 - **Every run is recorded** in a system table, `jadpo_schedule_runs`:
   its due time, start and end; its outcome (`running`, `succeeded`,
@@ -5617,22 +5527,12 @@ records and checks every part of a schedule's life, so you find out.
 
   Each is a log event, `{"event": "schedule.alert", "alert": …}`, which
   the `telemetry:` section sends as a warning.
-- **The tick raises the alerts.** Once a tick's schedules have run, it
-  works out the alerts that hold for each schedule, as any reader does.
-  It records them on the schedule's state row (`alerts`: each alert's id
-  and when it was raised), in one statement that changes the row only
-  while it is what the tick read. Of several instances ticking, or
-  several Workers cron invocations, the one whose statement changed it
-  raises what newly holds, and the others raise nothing. An alert is
-  raised once until it stops holding; changes to its details, such as a
-  growing failure count, change nothing. One that stops and starts again
-  is raised again. A tick never raises "ticks stopped", since a tick
-  arriving proves they haven't. `jadpo dev` prints the alerts its tick
-  raised, so a restarted session doesn't print one already raised.
-  Readers still work the alerts out when they read: `jadpo schedules`
-  and `jadpo why` show those that hold at their own time, since a
-  stopped app raises nothing, and its operator must still see its
-  alerts.
+- **When an alert is raised.** The tick works out which alerts hold after its
+  schedules have run, and raises each new one once, however many instances run.
+  Changes to its details, such as a growing failure count, don't raise it again.
+  One that stops and starts again does. `jadpo schedules` and `jadpo why` work the
+  alerts out for themselves as you run them, so they also show "ticks stopped",
+  which a tick never raises, and the alerts of an app that has stopped.
 
 ### Running a schedule by hand
 
@@ -5649,35 +5549,22 @@ database:
   every tenant at the command's time, with its due time when it started,
   and shows the outcome.
 - **Against a deployment**, meaning any other database, including one
-  `jadpo dev --url` was given, it reads none of the app's settings and
-  builds none of its code, so a deployment's settings and secrets never
-  leave its servers. It writes a new run's id to the state row's
-  `run_requested` column (making the row as the first tick would if it
-  doesn't exist yet), and waits for the record with that id. A request
-  made while another stands joins it, so several requests before a tick
-  make one run. The tick reads `run_requested` with each state row. A
-  schedule's due run goes first, and a request runs on the same tick
-  only when that left the lease free (the due tick was skipped as
-  paused, or none was due) and no live lease holds it. So a tick runs a
-  schedule once at most. It takes the lease in one conditional statement
-  that also clears the request, so of two instances only one runs it.
-  Its record's id is the one requested, its due time is the tick's, and
-  what it emits is delivered after it.
-- **The wait.** The command reads the record every 200 ms, timing the
-  wait on its own clock, so the two machines' clocks never have to
-  agree. A tick has to take the request within twice the period the app
-  ticks at, which is the ticks-stopped alert's limit: 2 minutes for a
-  minute's tick. While another run holds the lease it waits longer, up
-  to the longest lease, 16 minutes, and that again, since it can't know
-  the deployment's budget. Otherwise it withdraws the request, unless a
-  tick took it meanwhile, and fails with `schedules.no_tick`: "No tick
-  picked up `<name>`'s run in 2 min", its next step to check the app is
-  running and run it again. Withdrawing keeps a request from running
-  whenever the app next starts, perhaps much later. Once a tick takes
-  the request, the command waits for the run to end. A run still going
-  past the lease's length was lost with its worker
-  (`schedules.run_failed`). A command interrupted while it waits leaves
-  the request, which the next tick runs.
+  `jadpo dev --url` was given, it asks the app's own tick to run the schedule, and
+  waits. It reads none of the app's settings and builds none of its code, so a
+  deployment's settings and secrets never leave its servers. The request is kept
+  on the schedule's state row (`run_requested`), and several requests before a tick
+  make one run. A schedule's due run goes first, and the request waits for a tick
+  that finds the lease free. The run's due time is the tick's, and what it emits is
+  delivered after it.
+- **The wait.** A tick has to take the request within twice the period the app
+  ticks at: 2 minutes for a minute's tick. While another run holds the lease it
+  waits longer, up to twice the longest lease of 16 minutes. If no tick takes it,
+  the command withdraws the request, so that it doesn't run much later, and fails
+  with `schedules.no_tick`: "No tick picked up `<name>`'s run in 2 min". Its next
+  step is to check the app is running and run it again. Once a tick takes the
+  request, the command waits for the run to end. A run still going past the lease's
+  length was lost with its worker (`schedules.run_failed`). If you interrupt the
+  command while it waits, the request stays, and the next tick runs it.
 - **What it shows.** The run's outcome from its record, on the screens
   above: ``✓ The app's tick ran `<name>` in 12 ms, emitting 1 event``, or
   the failed run's block. A run that fails exits 1 with
@@ -5714,12 +5601,12 @@ These limits may change once they have been measured on real runs.
 | Feature | Status |
 |---|---|
 | Everything else on this page | Built. |
-| Publishing chosen public events outward | Built: through `Driver.webhook`, to one address, and to the addresses customers register ([Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)), signed and retried; through `Driver.cloudflare_queues` to a queue from a Worker; through `Driver.kafka` to a topic, natively ([The Kafka driver](11-integrations.md#the-kafka-driver)); and through a package that provides `publishing`, such as SQS's, on every target ([Publishing events outward](#publishing-events-outward)). |
-| `batches.each` and the file helpers' writes over a provider's list operation, walked by `page.next` | Built: both walk the list a page at a time, and a `batches.each` whose `each:` action makes outside calls takes it one item at a time, by each item's `id` ([Items that make outside calls](#items-that-make-outside-calls)). |
-| Each step's state in `jadpo trace` with the request timelines ([Debugging](17-debugging-and-review.md)) | Built: each step under its action in `jadpo trace` and in each `jadpo watch` match that reaches it, with where its answer came from and its state. |
-| Sending the metrics and the alerts' log events to a monitoring tool | Built: each schedule run and delivery a span of its own with its duration, lateness and failure, the tick's skipped ticks and queue, and each alert raised as a log event, sent by the `telemetry:` section once the tick or invocation has ended, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
-| Channels | Built: `type X = Channel { }` in `channels/` (`channel.settings_invalid`, which a channel without a key is in an app with a `tenant:`), `<Channel>.send` from an action (`channel.send_invalid`), kept in its boundary and sent once it commits, natively with PostgreSQL's `NOTIFY` in the action's transaction to every server of the deployable, a message past 8,000 bytes as a row the tick deletes after five minutes; `subscribe:`, who may hear by the key's record or `channels:`, asked as a socket opens, at each message and once a minute; a message held to what everyone who may subscribe may read (`policy.output_field_unproved`); `assert sent` and a test socket's `.received`; a `GET` that sends is `route.run_kind`; OpenAPI's and the record's `channel`, the permissions report's channels and the manifest's channel nodes; interpreted, compiled and in `jadpo dev` ([Channels](#channels)). Channels on Workers are [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
-| Events from Matter devices | Built, natively: `receiving:` for a Matter connection, each report that changes an endpoint's state kept with its event in one transaction, its id from the device's data version, and the device events ([Matter devices](#matter-devices)). |
+| Publishing chosen public events outward | Built, to an address of your own and to those your customers register ([Publishing events outward](#publishing-events-outward), [Outgoing webhooks](16-built-in-services.md#outgoing-webhooks)). |
+| `batches.each` and the file helpers' writes over a provider's list operation | Built ([Items that make outside calls](#items-that-make-outside-calls)). |
+| Each step's state in `jadpo trace` and `jadpo watch` | Built ([Debugging](17-debugging-and-review.md)). |
+| Sending the metrics and the alerts' log events to a monitoring tool | Built, natively and from a Worker's cron ([What is sent](16-built-in-services.md#what-is-sent)). |
+| Channels | Built natively and in `jadpo dev` ([Channels](#channels)). For Workers, see [WebSockets](07-http.md#websockets)' row "WebSockets on Workers". |
+| Events from Matter devices | Built, natively ([Matter devices](#matter-devices)). |
 | The console's timeline | Not built yet ([Debugging](17-debugging-and-review.md)). |
 
 ## Errors

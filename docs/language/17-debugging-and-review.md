@@ -9,18 +9,15 @@ rules: []
 # Debugging
 <!-- topic: debugging-and-review -->
 
-Jadpo code is written mainly by coding agents and read by people, so two
-jobs matter most. When something goes wrong, you or your agent need to get
-from the symptom to the `.jadpo` line and the reason, without reading the
-code Jadpo generates. And when an agent hands over a large change, you need
-to see what it does to your app, such as who can now read which data,
-before you read it line by line. This page covers both: where errors
-point, how to see what a request did and why, and how to review a change.
+This page covers two jobs:
 
-The command line and the developer console show the same evidence. The compiler and the runtime record that evidence, and
-each view only displays it. If the console shows why a caller was refused,
-that's because the compiler and the runtime recorded the reason, not
-because the console worked it out.
+- **When something goes wrong**, getting from the symptom to the `.jadpo` line and
+  the reason, without reading the code Jadpo generates.
+- **When an agent hands over a change**, seeing what it does to your app, such as
+  who can now read which data, before you read it line by line.
+
+The easiest place to start is [a request in `jadpo dev`](#a-request-in-jadpo-dev).
+These are the tools:
 
 | Tool | What it does |
 |---|---|
@@ -42,14 +39,15 @@ because the console worked it out.
 | Replaying a production request | Opt-in recording of what each effect returned, replayed locally |
 | Query cost of a change | Queries added or removed per path, in the approval report |
 
-Most of this isn't built yet; [What is built](#what-is-built) says which
-parts are.
+[What is built](#what-is-built) says which parts aren't built yet.
+
+The compiler and the runtime record the evidence, and every command and view only
+displays it, so they all agree.
 
 ### A request in `jadpo dev`
 
-`jadpo dev` runs your app and prints one line for each request, with its
-request id, its status and how long it took, so it is where most debugging
-starts. Here is a small app with one route, which stores nothing and which
+`jadpo dev` runs your app and prints one line for each request, so most debugging
+starts there. Here is a small app with one route, which stores nothing and which
 anyone may call:
 
 ```jadpo check project=debugging-first file=app.jadpo hidden
@@ -75,6 +73,9 @@ routes Todos {
     }
 }
 ```
+
+It answers `POST /todos`, reads a `NewTodo` from the body, runs `add_todo` and
+sends back a `TodoView`. The files it uses:
 
 `domains/todos/types/new_todo.jadpo`:
 
@@ -121,9 +122,7 @@ policy {
 }
 ```
 
-`RouteAuthentication`, `Access`, `Text` and `Bool` are built into Jadpo, and
-every other name is declared here. Run `jadpo api update` once, then
-`jadpo dev`, and send it two requests:
+Run `jadpo dev`, and send it two requests:
 
 ```sh
 curl -X POST http://localhost:3000/todos \
@@ -142,20 +141,19 @@ req_4035  POST /todos                        200   6 ms   127.0.0.1
 req_beb8  POST /todos                        422 invalid_input   0 ms   127.0.0.1
 ```
 
-The second title isn't text, so the app refused it with a 422 and said why.
-Its line shows the start of the request's id, which the caller also has in
-the `x-request-id` header and an error's `request_id`, so a report from a
-caller leads to the line.
+Each request's line gives its id, the route, the status, how long it took and
+where it came from. The second title isn't text, so the app refused it with a 422.
+
+The id is the start of the full one. The caller has it too, in the `x-request-id`
+header and an error's `request_id`, so a report from a caller leads you to the
+line.
 
 ## Errors point at the `.jadpo` line
 <!-- topic: errors-point-at-the-jadpo-line -->
 
 Every stack, log event and error response that names a place names a
-`.jadpo` file and line, never the generated code. You don't turn this on;
-it is always the case. The compiler writes a source map, a record of which
-`.jadpo` line each piece of generated code came from. Before a frame is
-logged, the runtime uses that map to rewrite it, on the native target and
-on WebAssembly alike. A fault reads:
+`.jadpo` file and line, never the generated code. This is always on, on the native
+target and on WebAssembly alike. A fault reads:
 
 ```text
 {"event":"operation.failed","classification":"int_overflow","cause":null,
@@ -166,54 +164,53 @@ on WebAssembly alike. A fault reads:
    "domains/ordering/routes/orders.jadpo:8  route POST /orders"]}
 ```
 
-The innermost frame comes first, and the last is the route the request
-came in by. A recursion's frames are one, with how many it stands for
-(`main.jadpo:5  function down (1000 times)`), and past 40 frames the
-middle is counted rather than listed, so an event stays one line.
+- `classification` is what went wrong, here a number too big for its type.
+- `request_id`, `build` and `commit` say which request and which build.
+- `stack` lists where it happened. The innermost place comes first, and the last is
+  the route the request came in by.
+
+An event stays one line. A recursion's frames are one, with how many it stands for
+(`main.jadpo:5  function down (1000 times)`), and past 40 frames the middle is
+counted rather than listed.
 
 A frame inside the runtime's own code shows as `runtime: <component>`
 rather than a generated-code path: `runtime: store` when a database
 refused, `runtime: provider calls` when a provider's answer couldn't be
 read, `runtime: requests` when the runtime failed before any of your code
-ran. That tells you the fault is in Jadpo, not in your app. A panic, which
-is always Jadpo's own mistake, is logged as `runtime.panicked`, its one
+ran. A panic, which is always Jadpo's own mistake, is logged as `runtime.panicked`, its one
 frame the part of Jadpo it happened in (`runtime: http`), and never its
 message.
 
 A domain failure, an outcome your app declares such as `TodoNotFound`,
-still logs no stack. It logs only where it was raised and the path it
+logs no stack. It logs only where it was raised and the path it
 travelled ([Logging](04-failures.md#logging)). Frames carry places and
 names, never values.
 
 ## Production incidents after the code has changed
 <!-- topic: production-incidents-after-the-code-has-changed -->
 
-By the time you look at a production failure, the code may have moved on.
-Every production event names the build it came from and its `.jadpo`
-frames, and `jadpo incident` takes that event and tells you two things:
+By the time you look at a production failure, the code may have moved on. Every
+production event names the build it came from and its `.jadpo` frames.
+`jadpo incident` takes that event and tells you two things:
 
 1. **Where it happened**, in the source of that build: the file, the line
-   and the lines around it. `jadpo build` records the git commit in the
-   deployable's build stamp, the small record of what was built
-   ([Production builds](18-records-and-manifest.md#production-builds)).
-   The runtime logs the stamp with every event, so the command can read
-   the old source from git, build it again, and check that it builds to
-   the same build id. A build another release of Jadpo made is built
-   again with that release, which the command fetches and checks as the
-   launcher fetches a pinned one
-   ([Fetching a release](14-tooling.md#fetching-a-release)).
+   and the lines around it.
 2. **Where that code is now**: the same declaration on your current
-   branch. Jadpo finds it by its stable identity, an ID that follows a
-   declaration through renames and moves
+   branch, found even if it was renamed or moved
    ([Stable identity](18-records-and-manifest.md#stable-identity)). If the
    declaration has changed, been removed or been split, the command says
    so rather than guessing.
 
-It also draws the way the request went, from the `path` number the event
-carries ([Path IDs](16-built-in-services.md#path-ids)), against the build
-that ran, as `jadpo path` draws it: the route, each action and function
-entered, and the branches taken on the way, which a stack no longer
-holds, each with its line as that build had it.
+It reads the old source from git, using the commit in the event
+([Production builds](18-records-and-manifest.md#production-builds)), builds it
+again, and checks that it gives the same build id. If another release of Jadpo made
+that build, the command fetches that release to do it
+([Fetching a release](14-tooling.md#fetching-a-release)).
+
+It also draws the way the request went, as `jadpo path` does: the route, each action
+and function entered, and the branches taken on the way, which a stack doesn't
+hold. It works this out from the event's `path` number
+([Path IDs](16-built-in-services.md#path-ids)).
 
 Give it the log text the event is in: a file, `-` for standard input
 (`pbpaste | jadpo incident -`), or nothing, in a terminal, to paste it at
@@ -246,19 +243,25 @@ $ jadpo incident event.json
 → jadpo test new --from-event event.json  captures it as a test
 ```
 
-`now` says `unchanged`, with the line where the declaration is now; or
-`changed`, following the line past the lines added and removed around
-it, and saying so when the line itself changed; or `split`, when the line
-has moved to a declaration that is new since; or `removed`, when nothing
-has the declaration's identity. A build that can't be rebuilt says why,
-and its frames are still named, since the event carries them: one made
-from a tree with uncommitted changes, which only that tree explains; one
-whose commit the repository doesn't hold, with `git fetch` to run; or one
-made by a release of Jadpo that can't be fetched, which says why, whose
-build id can't be checked. A path is drawn only against a build that
-matches; otherwise `path` names the callables the event's frames name,
-and says why the number isn't drawn. A build another release made and
-matched says so: `rebuilt with jadpo 0.5.2 and it matches`.
+`then` shows the line in the build that failed. `now` says one of:
+
+- `unchanged`, with the line where the declaration is now;
+- `changed`, with the line now, and whether the line itself changed;
+- `split`, when the line has moved to a declaration that is new since;
+- `removed`, when nothing has the declaration's identity.
+
+A build another release made and matched says so: `rebuilt with jadpo 0.5.2 and it
+matches`. When a build can't be rebuilt, the command says why, and still names the
+event's frames. That happens when:
+
+- it was made from a tree with uncommitted changes;
+- your repository doesn't hold its commit, in which case it gives the `git fetch`
+  to run;
+- the release of Jadpo that made it can't be fetched, so its build id can't be
+  checked.
+
+A path is drawn only against a build that matches. Otherwise `path` names the
+actions and functions in the event's frames, and says why the number isn't drawn.
 
 The log text comes from production, so `jadpo incident` reads it as
 untrusted: nothing in it is run or followed, and only values of the form
@@ -293,25 +296,26 @@ deployment's failures are read from is still to be decided.
 ## Breakpoints and stepping
 <!-- topic: breakpoints-and-stepping -->
 
-You can't set a breakpoint in a `.jadpo` file or step through one in an
-editor. An editor's debugger would need to map the generated Rust or
-WebAssembly back to `.jadpo` lines, and their debug information can't do
-that for a language they didn't compile.
+You can't set a breakpoint in a `.jadpo` file or step through one in an editor. The
+debug information in the generated Rust and WebAssembly can't lead an editor back to
+`.jadpo` lines.
 
-Use the [request timeline](#the-request-timeline-in-jadpo-dev),
-[`jadpo why`](#jadpo-why-why-the-language-decided-something) and
-[captured tests](#capturing-a-failing-request-as-a-test) instead. They
-answer the questions a debugger would, in a form both you and your agent
-can read. Agents can't use breakpoints anyway.
+Use these instead. They answer the questions a debugger would, in a form both you
+and your agent can read:
+
+- the [request timeline](#the-request-timeline-in-jadpo-dev), for what a request
+  did;
+- [`jadpo why`](#jadpo-why-why-the-language-decided-something), for why the language
+  decided something;
+- [captured tests](#capturing-a-failing-request-as-a-test), to run a failing request
+  again.
 
 ## `jadpo why`: why the language decided something
 <!-- topic: explain-a-decision (was jadpo-why-why-the-language-decided-something) -->
 
-Much of what surprises people in Jadpo is a decision the language made for
-them: policy hid a record, a lifecycle filtered it out, a subscriber didn't
-run, or a cache answered. `jadpo why` explains one such decision from what
-the compiler knows and what was recorded, and it says so when it doesn't
-know.
+Some surprises are decisions Jadpo made for you: policy hid a record, a subscriber
+didn't run, or a cache answered. `jadpo why` explains one such decision from what was
+recorded, and says so when it doesn't know.
 
 It covers:
 
@@ -352,12 +356,21 @@ todos_for_owner served from cache `cache` (age 14 s, keep: 60 s)
   cache    domains/planning/queries/todos_for_owner.jadpo:10
 ```
 
+In order, these say that:
+
+1. the todo exists, but the caller isn't its owner, so it answered 404;
+2. the todo was soft-deleted, and when it will be purged;
+3. one subscriber ran for the event, and the other listens for another;
+4. the list came from a cached copy, 14 seconds old.
+
 Each answer ends with the `.jadpo` place that made the decision: the
 grant list or the `visible:` line, each subscriber's `on:`, the query's
 `cache:`. On your machine, `jadpo why` reads what `jadpo dev` recorded
 and the local database. For production, it reads a log event you
 exported, as `jadpo incident` does, so it can only explain what the logs
 recorded.
+
+#### Why an action was refused
 
 An action listed under root `policy { actions: }` is explained by its
 line ([Permissions on actions](09-policy.md#permissions-on-actions)): a
@@ -376,6 +389,8 @@ POST /staff/note answered 403 not_permitted
   policy   policy.jadpo:9
 ```
 
+#### From a production log
+
 `jadpo why <request id> --log <file>` reads the request from a production
 log instead, or `--log -` from standard input. It finds the request's
 `failure.rejected` or `operation.failed` event in the text as `jadpo
@@ -384,27 +399,23 @@ a call policy refused, a failure the app's own code raised, or a fault.
 The log keeps no caller and no record, so it can't say which grant
 failed, and it says so; `jadpo incident` shows the lines then and now.
 
+#### Naming what you ask about
+
 A request's id is the one its `jadpo dev` line and its `x-request-id`
 header give, or any start of it. `jadpo why <request id>` names each event
 the request emitted by its id, `evt_` and the last 8 hex digits of its
 outbox row, and a delivery's id is the last 8 hex digits `jadpo
 deliveries` shows. A record is named by its entity and its id, or any
-start of it, and `--as` by the user's id. An id nothing kept is
-`cli.why_arguments`, naming the nearest that is.
+start of it, and `--as` by the user's id. An id that nothing recorded is
+`cli.why_arguments`, naming the nearest one that was.
 
 ## The request timeline in `jadpo dev`
 <!-- topic: the-request-timeline-in-jadpo-dev -->
 
-`jadpo dev` records every request it serves and prints one line for each,
-with its request id. `jadpo trace <request id>` shows that request's whole
-timeline: the route, the caller, the actions and queries with their SQL,
-rows and timings, the writes, the events emitted, the subscribers run, the
-calls to outside services, and the outcome. It takes any start of the
-request's id, or of its trace's id, which a caught mail names
-([The dev inbox](16-built-in-services.md#the-inbox-page)). It is like a development log
-that also gives each query's source line. It is built from the spans, the
-timed steps of a trace, that Jadpo already records
-([Telemetry](16-built-in-services.md#telemetry)).
+`jadpo dev` records every request it serves. `jadpo trace <request id>` shows one
+request's whole timeline: what ran, the SQL it sent, how long each step took and how
+it ended. It takes any start of the request's id, or of its trace's id, which a
+caught mail names ([The dev inbox](16-built-in-services.md#the-inbox-page)):
 
 ```text
 $ jadpo dev
@@ -424,17 +435,20 @@ POST /todos/0192…/done  409 todo_already_done  6 ms  as user 0192…a7
   wrote nothing; no events emitted
 ```
 
-The line gives the route, the caller, the path the request took
-([Path IDs](16-built-in-services.md#path-ids)), which `jadpo path dev`
-draws, and each action, query and write nested as it ran, with its
-time, its rows and each statement it sent, its parameters under it. A
-write that committed and the events it emitted end it, with a `then`
-line for each subscriber the events ran and how it went
-(`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and
-values are cut to fit the screen: `--full` shows them whole, and
-`--json` gives the timeline's document. In a terminal, `2 queries` on the
-request's line is `▲ 2 queries` in the warning colour, and the failure
-and its place are in the failure colour.
+| Line | What it shows |
+|---|---|
+| `POST /todos/0192…/done` | The route, how it ended, its time and the caller. |
+| `route` | Where the route is declared. |
+| `path` | The path the request took ([Path IDs](16-built-in-services.md#path-ids)), which `jadpo path dev` draws. |
+| `action`, `query` | Each step, nested as it ran, with its time and rows. Its SQL and parameters are under it. |
+| `fail` | The failure, and the line that raised it. |
+| `wrote nothing` | What was written and emitted. |
+
+When a request emits events, a `then` line for each subscriber says how it went
+(`then  read_added  succeeded  20 ms  on TodoAdded`). Statements and values are cut
+to fit the screen; `--full` shows them whole, and `--json` gives the timeline as
+data. A write refused because the record had changed shows the version it expected
+and the one it found.
 
 ### What the SQL shows
 
@@ -446,15 +460,15 @@ either.
 
 ### Where timelines are kept
 
-The last 500 timelines are kept in `build/dev/`, which Jadpo generates and
-you never commit. Production records the same spans and sends them through
-OpenTelemetry ([Telemetry](16-built-in-services.md#telemetry)), so you
-view them in whatever tool your team already uses.
+The last 500 timelines are kept in `build/dev/`, which you never commit. In
+production, Jadpo records the same steps as OpenTelemetry spans and sends them to
+whatever tool your team already uses
+([Telemetry](16-built-in-services.md#telemetry)).
 
 ### What gets flagged
 
 A request that runs several queries for one call, or runs a query with no
-index to use, is flagged on its line. The query report, which `jadpo
+index to use, is flagged on its line, as `▲ 2 queries` in a terminal. The query report, which `jadpo
 check` writes to `build/report/`, flags a statement no index serves before
 anything runs, and counts the queries each request can send
 ([The `build/` folder](14-tooling.md#the-build-folder)).
@@ -474,8 +488,8 @@ answered, replayed or in doubt
 ## Watching code run: `jadpo watch`
 <!-- topic: watching-code-run-jadpo-watch -->
 
-Your agent can wait for one part of the code to run and then see its
-inputs and outputs, without reading whole logs.
+Use `jadpo watch` to wait for one part of the code to run and then see its inputs and
+outputs, without reading whole logs:
 
 ```text
 jadpo watch action shipping.book_collection --once --json
@@ -486,17 +500,52 @@ jadpo watch file domains/shipping/actions/book_collection.jadpo
 
 ### What you can watch
 
-You name the code as the compiler knows it: a route, action, query,
-subscriber, schedule, provider operation, domain or file. Add `--failed` or
-`--faulted` to see only the runs that failed or faulted. A name the
-compiler doesn't know is an error that names the nearest match, as
-everywhere else in Jadpo.
+You can watch any of these. Add `--failed` or `--faulted` to see only the runs that
+failed or faulted.
+
+| Kind | How you name it | What matches |
+|---|---|---|
+| A route | Its method and path as declared | Its whole run |
+| A subscriber or schedule | `<domain>.<name>`, or its own name when one domain declares it | Its whole run |
+| An action or query | The same | Each time it runs |
+| A provider operation (`call`) | As the code calls it | Each time it runs |
+| A domain | Its folder | A run whose route, subscriber or schedule it holds, or else each outermost step written in it |
+| A file | Its path | The same |
+
+A kind or name the project doesn't have is
+[`cli.watch_arguments`](../errors/cli.watch_arguments.md), naming the nearest.
 
 ### What each match prints
 
-Each match prints the step that ran: its inputs, its output or failure, the
-queries, writes, events and calls inside it, its timings, and the request
-id, so `jadpo trace <request id>` opens the whole request.
+Each match prints one block for the step that ran:
+
+```text
+$ jadpo watch action planning.add_todo --once
+jadpo watch  action planning.add_todo · until 1 match
+
+Waiting for `jadpo dev` to run it; values are shown in full, on this machine only.
+
+✓ action planning.add_todo  succeeded  4 ms  req_0b1e
+  at        domains/planning/actions/add_todo.jadpo:6
+  input     NewTodo { title: "Buy oat milk" }
+  output    TodoView { id: "0192f0c4-…", title: "Buy oat milk", status: TodoStatus.open }
+  write     Todo.create                 2 ms  1 row
+  emitted   TodoAdded
+
+✓ 1 match
+
+→ jadpo trace req_0b1e  shows the whole request
+```
+
+- The first line says what ran, how it ended, its time and the request's id.
+- `input` and `output` are its values, written as code writes them
+  ([Values in reports](#values-in-reports)).
+- The lines after are what happened inside it: queries, writes, events and calls.
+
+A failed run reads `✗ … failed todo_already_done`, with a `failure` line naming where
+it was raised, and a faulted one `✗ … fault internal_fault`. A provider call shows
+where its answer came from and how it ended (`3 ms  generated ✓ answered`). `--full`
+shows each value whole, and the arguments, output and SQL of what ran inside.
 
 For an action with several changing calls, each step shows its state. A
 step that didn't finish is an item for an operator, the person running the
@@ -506,80 +555,62 @@ app, to resolve
 ### Waiting for one run
 
 `--once` exits after the first match. Your agent starts the command in the
-background, triggers the flow, and waits for the command to finish rather
-than polling. `--count <n>` and `--timeout <duration>` limit how long it
-waits, and `--json` gives the same output as data.
+background, triggers the flow, and waits for the command to finish rather than
+polling. It watches from the moment it starts, so it never misses a flow triggered
+after it.
+
+`--count <n>` waits for that many runs. `--timeout <duration>` limits the wait; if it
+passes first, that is
+[`cli.watch_timed_out`](../errors/cli.watch_timed_out.md).
+
+### As data
+
+With `--json` each match is one document on a line of its own:
+
+| Fields | What they hold |
+|---|---|
+| `kind`, `name`, `place` | What ran, and where it is |
+| `outcome`, `code`, `failure` | `succeeded`, `failed` or `faulted`, and why |
+| `ms`, `at` | How long it took, and when |
+| `input`, `output` | Each argument, and what it gave |
+| `inside` | Each step inside it, by `depth`, with its values and statements |
+| `steps`, `events` | The steps of its changing calls, and the events emitted |
+| `requestId`, `traceId`, `run` | What it was part of |
+
+The header goes to standard error; each match, the footer and the next command go to
+standard output.
 
 ### Values in full, in development only
 
-`jadpo watch` works only in development. It shows values in full, as the
-[development call log](#provider-calls-in-development-jadpo-calls) shows
-what was sent to providers, read from data that `jadpo dev` keeps out of
-git. Secrets are never shown. In production, only the spans are kept, with
-no values ([Telemetry](16-built-in-services.md#telemetry)).
-
-> **Built.** `jadpo dev` keeps each request, each attempt at a delivery
-> and each schedule's run whole in `build/dev/watched.jsonl`, the last
-> 500, readable by its owner alone: its timeline with each action's,
-> query's, write's and provider call's arguments and what it gave,
-> written as code writes a value ([Values in reports](#values-in-reports)),
-> a secret as `<redacted …>`. `jadpo watch <kind> <name>` watches from
-> the moment it starts, so a flow triggered after it is never missed.
-> An action, query, subscriber or schedule is named `<domain>.<name>`, or
-> by its own name when one domain declares it; a route by its method and
-> path as declared; a provider operation as the code calls it; a domain
-> by its folder; a file by its path. A route, subscriber or schedule
-> matches its whole run; an action, query or call each time it runs;
-> and a domain or file the run whose route, subscriber or schedule it
-> holds, or else each outermost step written in it. Each match prints
-> one block:
->
-> ```text
-> $ jadpo watch action planning.add_todo --once
-> jadpo watch  action planning.add_todo · until 1 match
->
-> Waiting for `jadpo dev` to run it; values are shown in full, on this machine only.
->
-> ✓ action planning.add_todo  succeeded  4 ms  req_0b1e
->   at        domains/planning/actions/add_todo.jadpo:6
->   input     NewTodo { title: "Buy oat milk" }
->   output    TodoView { id: "0192f0c4-…", title: "Buy oat milk", status: TodoStatus.open }
->   write     Todo.create                 2 ms  1 row
->   emitted   TodoAdded
->
-> ✓ 1 match
->
-> → jadpo trace req_0b1e  shows the whole request
-> ```
->
-> The header goes to standard error; each match, the footer and the
-> next command to standard output. A failed run reads `✗ … failed
-> todo_already_done` with a `failure` line naming where it was raised,
-> a faulted one `✗ … fault internal_fault`, and a provider call inside
-> shows where its answer came from and how it ended (`3 ms  generated
-> ✓ answered`), each step its action reached under a record following
-> with its state. `--full` shows each value whole, and the arguments,
-> output and SQL of what ran inside. With `--json` each match is one
-> document on a line of its own: `kind`, `name`, `place`, `outcome`
-> (`succeeded`, `failed` or `faulted`), `code`, `failure`, `ms`, `input`
-> (each argument), `output`, `inside` (each step inside it, by `depth`,
-> with its values and statements), `steps`, `events`, `requestId`,
-> `traceId`, `at` and `run`, what the run was. A kind or name the
-> project doesn't have is
-> [`cli.watch_arguments`](../errors/cli.watch_arguments.md), naming the
-> nearest; a `--timeout` that passes before enough runs is
-> [`cli.watch_timed_out`](../errors/cli.watch_timed_out.md). The
-> [design notes](notes/17-debugging-and-review.md) record the choices
-> behind it.
+`jadpo watch` works only in development. It shows values in full, except a secret,
+which shows as `<redacted …>`. `jadpo dev` keeps the last 500 runs in
+`build/dev/watched.jsonl`, which only you can read and git ignores. In production,
+only the spans are kept, with no values
+([Telemetry](16-built-in-services.md#telemetry)). The
+[design notes](notes/17-debugging-and-review.md) record why it works this way.
 
 ## Provider calls in development: `jadpo calls`
 <!-- topic: provider-calls-in-development-jadpo-calls -->
 
 In `jadpo dev`, every provider operation is faked by default, so nothing
-leaves your machine and you need no credentials. A fake answers from the
-package's recordings, real answers saved with the package, where it has
-some, and from generated defaults otherwise
+leaves your machine and you need no credentials. A fake answers from real answers
+saved with the package, where it has some, and from generated defaults otherwise
 ([Provider calls in development](11-integrations.md#provider-calls-in-development)).
+`jadpo calls` lists them:
+
+```text
+$ jadpo calls
+  call    operation                source     answer        time  request
+  call_1  couriers.pickups.create  generated  + answered    0 ms  req_58d4
+  call_2  couriers.pickups.create  scripted   x slot_taken  0 ms  req_9588
+
+calls: 2 calls, 1 answered, 1 failed
+
+next: jadpo calls show call_2  shows what was sent and what came back
+```
+
+The first call was answered with a generated default. The second was
+[scripted](#scripting-the-next-answer) to fail with `slot_taken`.
 
 ### Letting calls through to a sandbox
 
@@ -599,26 +630,56 @@ next call to stripe.payment_intents.create answers card_declined
 
 ### What is logged
 
-Every call is logged, faked or real. The log holds the connection,
-resource and operation, the input, the answer or failure in full, where the
-answer came from (`recording`, `generated`, `scripted`, `sandbox` or
-`service`), the
-attempts and retries, how long it took, and the request id and span. So
-each call appears in `jadpo trace` beside the queries.
+Every call is logged, faked or real, and also appears in its request's
+`jadpo trace`. The log holds:
+
+- the connection, resource and operation;
+- the input, and the answer or failure, in full;
+- where the answer came from: `recording`, `generated`, `scripted`, `sandbox` or
+  `service`;
+- the attempts and retries, and how long it took;
+- the request id and span.
 
 ### Listing calls
 
-`jadpo calls` lists the calls, and `--connection`, `--operation` and
-`--request` narrow the list. `jadpo calls show <id>` prints one call. Both
-take `--json`. The calls are kept with the last 500 timelines in
-`build/dev/` and never committed.
+`--connection`, `--operation` and `--request` narrow the list; `--request` takes any
+start of a request's id. `jadpo calls show <id>` prints one call, with its request as
+it was made and its answer:
+
+```text
+$ jadpo calls show call_2
+`couriers.pickups.create` failed with `slot_taken`
+    call     call_2
+    source   scripted
+    request  req_9588e1fb3505d4a7
+    at       2026-10-20T06:34:34.202Z
+    time     0 ms
+
+sent
+  POST https://sandbox.swift-couriers.example/v1/pickups
+  {
+    "postcode": "N1 9GU",
+    "slot": "pm"
+  }
+
+$ jadpo calls script couriers.pickups.create slot_taken
+Scripted `slot_taken` for the next call to `couriers.pickups.create`
+
+next: jadpo calls  shows the call once the app makes it
+```
+
+Both take `--json`. With no calls yet, the list says `No calls yet` and points at
+`jadpo dev`. With filters that match nothing, it says `No calls match` and repeats the
+filters. The calls are kept in `build/dev/calls.jsonl` and never committed. The
+[design notes for integrations](notes/11-integrations.md) record why the log works
+this way.
 
 ### Scripting the next answer
 
 `jadpo calls script <operation> <failure>` sets the next answer to an
 operation, in the same form as a test's `fakes:`
 ([Fakes for integrations](13-testing.md#fakes-for-integrations)). Your
-agent can use it to walk through a failure path by hand.
+agent can use it to try a failure path by hand.
 
 Fakes keep no state. So for a flow that creates an object and then reads
 it, either let both calls through to the sandbox, or script the read.
@@ -633,15 +694,11 @@ In production, only the spans are kept, with no values
 
 ### Fake OAuth grants
 
-`jadpo dev grants add <connection> --owner <id>` makes a fake OAuth
-grant, the permission a person gives your app to act for them at a
-provider, for that owner
-([OAuth grants](11-integrations.md#oauth-grants)), in the database a
-running `jadpo dev` serves. The owner's code then calls the connection on
-its behalf without connecting at the provider. Its token is sealed with the
-grants' key as a real one is, which `.env.local` gives `jadpo dev` and the
-command alike. A fake grant acts only with faked calls: one let through to
-the provider is refused there, and ends the grant as a revoked one.
+An OAuth grant is the permission a person gives your app to act for them at a
+provider ([OAuth grants](11-integrations.md#oauth-grants)).
+`jadpo dev grants add <connection> --owner <id>` makes a fake one, in the database a
+running `jadpo dev` serves, so that person's code can call the connection without
+connecting at the provider:
 
 ```text
 $ jadpo dev grants add calendar --owner 0192a1f4-7c1e-7d2a-9b3e-5f0c2d8e4a61
@@ -655,76 +712,22 @@ grant added: calendar, 1 owner
 next: jadpo calls  lists the calls made with it
 ```
 
-In a terminal the first line reads `✓ Added a fake grant on calendar` and
-the footer `✓ grant added  calendar · 1 owner`. `--json` gives the
-`connection`, the `owner`, its `entity`, the `scopes` and `fake: true`. A
-connection whose credential isn't a grant, an owner that isn't an `id`, no
-running `jadpo dev`, and a grants' key with no value are each
-`cli.dev_arguments`.
+A fake grant works only with faked calls. A call let through to the provider is
+refused there, and ends the grant as a revoked one. Its token is sealed with the
+grants' key, as a real one is, so `.env.local` must hold that key.
 
-> **Built**. Each
-> call also appears in its request's `jadpo trace`. `jadpo dev` logs each provider call as it ends in
-> `build/dev/calls.jsonl`, and logs an answer from a recording as
-> `recording`. `jadpo calls` reads that file. Here is the plain list after
-> one booking answered with the generated default and one scripted to find
-> its slot taken:
->
-> ```text
-> $ jadpo calls
->   call    operation                source     answer        time  request
->   call_1  couriers.pickups.create  generated  + answered    0 ms  req_58d4
->   call_2  couriers.pickups.create  scripted   x slot_taken  0 ms  req_9588
->
-> calls: 2 calls, 1 answered, 1 failed
->
-> next: jadpo calls show call_2  shows what was sent and what came back
-> ```
->
-> In a terminal, the answers are `✓ answered` and `✗ slot_taken` in their
-> colours, and the footer reads `✓ 2 calls  1 answered · 1 failed`. One
-> call shown in full, with its request as made and its answer laid out one
-> member to a line:
->
-> ```text
-> $ jadpo calls show call_2
-> `couriers.pickups.create` failed with `slot_taken`
->     call     call_2
->     source   scripted
->     request  req_9588e1fb3505d4a7
->     at       2026-10-20T06:34:34.202Z
->     time     0 ms
->
-> sent
->   POST https://sandbox.swift-couriers.example/v1/pickups
->   {
->     "postcode": "N1 9GU",
->     "slot": "pm"
->   }
->
-> $ jadpo calls script couriers.pickups.create slot_taken
-> Scripted `slot_taken` for the next call to `couriers.pickups.create`
->
-> next: jadpo calls  shows the call once the app makes it
-> ```
->
-> The request id in the list is shortened as `jadpo dev`'s request lines
-> shorten it, and `--request` takes any start of it. With no calls yet,
-> the list says `No calls yet` and points at `jadpo dev`. With filters
-> that match nothing, it says `No calls match` and repeats the filters.
-> The [design notes for integrations](notes/11-integrations.md) record the
-> choices behind the development call log.
+`--json` gives the `connection`, the `owner`, its `entity`, the `scopes` and
+`fake: true`. A connection whose credential isn't a grant, an owner that isn't an
+`id`, no running `jadpo dev`, and a grants' key with no value are each
+`cli.dev_arguments`.
 
 ## Traces, metrics and logs in development
 <!-- topic: traces-metrics-and-logs-in-development -->
 
-In development, your app's telemetry, its traces, metrics and logs, stays
-on your machine ([Telemetry](16-built-in-services.md#telemetry)): `jadpo
-dev` keeps every request's, whatever `telemetry: { detail: }` sends, the
-last 500 in `build/dev/`, which is never committed. `jadpo dev
---export-telemetry` also sends it on to the collector the `telemetry:`
-section names, or `OTEL_EXPORTER_OTLP_ENDPOINT`, and doesn't start when
-there is nowhere to send. You read it from the command line, as you read
-the call log:
+In development, your app's traces, metrics and logs stay on your machine
+([Telemetry](16-built-in-services.md#telemetry)). `jadpo dev` keeps the last 500
+requests' in `build/dev/`, which is never committed, whatever
+`telemetry: { detail: }` sends. You read them from the command line:
 
 | Command | Shows |
 |---|---|
@@ -732,16 +735,7 @@ the call log:
 | `jadpo metrics` | The metrics the runtime records and your app's own (`monitoring.jadpo`), added up over the requests, a line each series |
 | `jadpo logs` | The events your app logged, by level, each with its request |
 
-Each command takes the same filters, which choose requests: by route
-(`--route "POST /todos"`), action, domain, failure, slowness
-(`--slower-than 200ms`), request id and the path a request took,
-`--path` with its number or its key
-([Path IDs](16-built-in-services.md#path-ids)), which a request's
-duration is measured by. Metrics and logs are those of the
-requests chosen, and `jadpo logs --level warn` lists only the levels at
-or above. `--follow` keeps printing as new entries arrive, and `--json`
-gives the output as data. Here a greeter has answered three visitors and
-refused one:
+Here a greeter has answered three visitors and refused one:
 
 ```text
 $ jadpo traces
@@ -777,23 +771,30 @@ logs: 1 event
 next: jadpo logs --level warn  lists only what should be looked at
 ```
 
-In a terminal, how each request ended is `✓ 200` or `✗ nobody_to_greet`
-in their colours, and a warning or an error is drawn in its own. With
-nothing kept yet, each says `No traces yet` and points at `jadpo dev`;
-with filters that match nothing, `No traces match` and the filters. A
-filter it can't read is
-[`cli.traces_arguments`](../errors/cli.traces_arguments.md), and so on for the
-other two. The developer console will show the same data.
+Each command takes the same filters, which choose requests:
+
+- by route (`--route "POST /todos"`), action, domain, failure or request id;
+- by slowness (`--slower-than 200ms`);
+- by the path a request took, `--path` with its number or its key
+  ([Path IDs](16-built-in-services.md#path-ids)).
+
+Metrics and logs are those of the requests chosen. `jadpo logs --level warn` lists
+only the levels at or above it. `--follow` keeps printing as new entries arrive, and
+`--json` gives the output as data. A filter a command can't read is
+[`cli.traces_arguments`](../errors/cli.traces_arguments.md), and so on for the other
+two.
+
+`jadpo dev --export-telemetry` also sends the telemetry on, to the collector the
+`telemetry:` section names or to `OTEL_EXPORTER_OTLP_ENDPOINT`. It doesn't start when
+there is nowhere to send.
 
 ## Capturing a failing request as a test
 <!-- topic: capturing-a-failing-request-as-a-test -->
 
-The quickest reliable fix starts by reproducing the bug.
-`jadpo test new --from <request id>` writes a route test that replays a
-request `jadpo dev` recorded, with the data the request read written as
-fixtures, the test data a test starts from. The test asserts what was
-observed. You change the assertion to what should happen, watch the test
-fail, then fix the code. Your agent can do the whole loop.
+`jadpo test new --from <request id>` writes a route test that replays a request
+`jadpo dev` recorded. The test asserts what happened. Change the assertion to what
+should happen, watch the test fail, then fix the code. Your agent can do the whole
+loop:
 
 ```jadpo fragment
 // domains/planning/routes/todos.test.jadpo
@@ -817,6 +818,14 @@ test "completing a todo twice answers a conflict" {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `clock: "2026-10-12T09:14:03Z"` | Sets the time to when the request came in. |
+| `var alice: Principal.user = captured_user_1()` | Makes the user the request ran as. |
+| `var todo: Todo = captured_todo_1(alice)` | Makes the todo the request read, which belongs to that user. |
+| `var response: Response = request {` | Sends the same request, as that user. |
+| `assert response.status == 409` | Asserts what happened. This is the line to change. |
+
 The command writes the test beside the route, and says what it wrote:
 
 ```text
@@ -831,20 +840,16 @@ $ jadpo test new --from req_0b1e
 → jadpo test domains/planning/routes/todos.test.jadpo:5  runs it; change its assertion to what should happen, watch it fail, then fix the code
 ```
 
-Its sentence names the route and what it answered, for you to reword;
-its `clock:` is the time the request came in.
+Its sentence names the route and what it answered, for you to reword.
 
 ### What the captured test holds
 
-- **Fixtures** go in the domain's `fixtures/` folder and create records
-  through the entity's generated operations, each fixture one record made
-  by its entity's [builder](13-testing.md#data-builders) with the fields
-  the request read, and the fields it didn't from the local database
-  ([Shared test data: fixtures](13-testing.md#shared-test-data-fixtures)).
-  A record that refers to another the request read takes that one's
-  fixture's result, so the todo stays its owner's. The user the request
-  ran as is one of them, made as a `Principal.user` the request is sent
-  `as:`.
+- **Fixtures**, the test data a test starts from, go in the domain's `fixtures/`
+  folder ([Shared test data: fixtures](13-testing.md#shared-test-data-fixtures)).
+  Each makes one record through its entity's
+  [builder](13-testing.md#data-builders), with the fields the request read. The
+  fields it didn't read come from the local database. A record that refers to
+  another takes that one's fixture's result, so the todo stays its owner's.
 - **Personal data** is never copied. Fields marked `personal:`, and those
   of a type that is personal data without a mark, are replaced with
   generated values, so a captured test never commits real personal data
@@ -871,11 +876,10 @@ and asserts the status and code the event recorded.
 ## Running a query or action: `jadpo call`
 <!-- topic: running-a-query-or-action-jadpo-call -->
 
-Where Rails has an interactive `rails console`, Jadpo has a one-shot
-command. `jadpo call` runs one query or action against your local
-database as a caller you name, with JSON in and out, so your agent can
-script it. `--input` holds the arguments, one JSON object of the
-parameters by name, read as a request's body is.
+`jadpo call` runs one query or action against your local database, as a caller you
+name, with JSON in and out. It does the job of `rails console`, one command at a time,
+so your agent can script it. `--input` holds the arguments, one JSON object of the
+parameters by name:
 
 ```text
 $ jadpo call todos_for_owner --as 0192…a7 --input '{"owner_id":"0192…a7"}'
@@ -888,8 +892,7 @@ rolled back
 
 ### Policy always applies
 
-`--as <user id>` signs in as that user, through the same principal, the
-record of who is calling, that a route would build
+`--as <user id>` signs in as that user, as a route would
 ([The principal](08-identity.md#the-principal)). Without `--as`, the
 caller is someone who isn't signed in. A parameter whose type is a
 `Principal` is the caller, never input. Nothing switches policy off, so
@@ -918,16 +921,13 @@ never printed.
 
 ### Writes, on your machine only
 
-An action may write. `--rollback` runs it inside a transaction and then
-rolls the transaction back, like Rails' `--sandbox`: the action runs up
-to its commit, its events written in its transaction, and rolls back
-there, so nothing it wrote is kept and nothing it emitted is delivered.
-As with [seeds](05-data.md#seeds), `jadpo call` refuses to run against
-any environment marked production: every database it would reach must
-be on this machine, and one that isn't is refused before anything runs
-(`call.production_refused`). No flag skips this. A database with
-migrations not yet applied is refused too (`call.unavailable`), since a
-call changes nothing it wasn't asked to.
+An action may write. `--rollback` runs it and then undoes it, so nothing it wrote is
+kept and nothing it emitted is delivered.
+
+As with [seeds](05-data.md#seeds), `jadpo call` refuses to run against any environment
+marked production. Every database it would reach must be on this machine, and one that
+isn't is refused before anything runs (`call.production_refused`). No flag skips this.
+A database with migrations not yet applied is refused too (`call.unavailable`).
 
 Every call is recorded in the timeline, under a request id of its own,
 so `jadpo trace` and `jadpo why` work on it. What a committed action
@@ -936,9 +936,9 @@ emits is delivered before the command ends.
 ## The developer console and the application graph
 <!-- topic: the-developer-console (was the-developer-console-and-mcp) -->
 
-The same evidence is also there as a web page. Your coding agent, such as
-Claude Code, Codex or Cursor, uses `jadpo` with `--json`, and `jadpo help
---json` for the command reference, so it reads exactly what the page
+The console, which isn't built yet, will show the same evidence as a web page. Your
+coding agent, such as Claude Code, Codex or Cursor, uses `jadpo` with `--json`, and
+`jadpo help --json` for the command reference, so it reads exactly what the page
 shows. Jadpo has no MCP server for its own tools.
 
 ### What the console shows
@@ -971,16 +971,39 @@ machine.
 ## Reviewing a change
 <!-- topic: reviewing-a-change -->
 
-When an agent hands you a change, you should see it in the order it
-matters. `jadpo approval --before <ref>` writes a report in that order, as
-Markdown and JSON in `build/review/`, and a static web view of the same
-report:
+When an agent hands you a change, run `jadpo approval --before <ref>`. It writes a
+report with what matters most first, as Markdown, JSON and a web page in
+`build/review/`. The terminal says the decisions in full and counts the rest:
 
-What [a first record holds](18-records-and-manifest.md#what-a-first-record-holds)
-that a person decides comes before all of it, under "Decisions compared with
-nothing": each thing `jadpo check` couldn't compare, in plain words, with where
-it shows. A project's first public write, and the first personal data anyone may
-read, lead the report this way.
+```text
+$ jadpo approval --before main
+1 decision needs a person
+◆ `CompanyRole.viewer` can now read `work.Project.budget`     acceptance missing
+    CompanyRole.viewer → GET /projects/{id} → work.project_detail
+      → ProjectView.budget
+
+1 declaration newly reachable
+  budgets.convert_currency  now reached from GET /projects/{id}
+
+  before    main at 1a2b3c4
+  api       1 route added
+  schema    1 migration added
+  access    1 field's grants changed
+  source    6 declarations in 4 files
+
+✓ Wrote build/review/approval.md
+    page  build/review/approval.html
+
+◆ decision  1 change waits for a person's acceptance
+  next      Stop and ask your user whether to accept them; once they agree to
+            these changes, `jadpo acceptance new <purpose>` writes one, and
+            its reason quotes their words. (human)
+```
+
+Here viewers can now read a project's budget, and the lines under it show how. Nobody
+has accepted that yet.
+
+The report's order:
 
 1. **Decisions that need a person.** Each change that needs an acceptance,
    a file in `acceptances/` in which a person accepts it
@@ -1016,34 +1039,13 @@ read, lead the report this way.
 5. **Source,** grouped by declaration rather than by file, by domain, each
    with whether it was added, changed or removed and where it is.
 
-The terminal says the decisions in full, with each one's first path, and
-counts the rest. Exit code 0 means the report was written, whatever it
-says: `jadpo check` is what fails until each decision has its acceptance.
+**A project with nothing to compare with** starts with "Decisions compared with
+nothing": what [a first record holds](18-records-and-manifest.md#what-a-first-record-holds)
+that a person decides, in plain words, with where it shows. A project's first public
+write, and the first personal data anyone may read, lead the report this way.
 
-```text
-$ jadpo approval --before main
-1 decision needs a person
-◆ `CompanyRole.viewer` can now read `work.Project.budget`     acceptance missing
-    CompanyRole.viewer → GET /projects/{id} → work.project_detail
-      → ProjectView.budget
-
-1 declaration newly reachable
-  budgets.convert_currency  now reached from GET /projects/{id}
-
-  before    main at 1a2b3c4
-  api       1 route added
-  schema    1 migration added
-  access    1 field's grants changed
-  source    6 declarations in 4 files
-
-✓ Wrote build/review/approval.md
-    page  build/review/approval.html
-
-◆ decision  1 change waits for a person's acceptance
-  next      Stop and ask your user whether to accept them; once they agree to
-            these changes, `jadpo acceptance new <purpose>` writes one, and
-            its reason quotes their words. (human)
-```
+Exit code 0 means the report was written, whatever it says. `jadpo check` is what
+fails until each decision has its acceptance.
 
 With `--json`, `data` holds the same report as `build/review/approval.json`,
 the `file` it was written to and the `page` that shows it. A source with errors writes no report:
@@ -1085,18 +1087,10 @@ changed and hasn't been accepted with
 
 ### The web view
 
-The web view adds what text can't: the graph of the change, the
-differences between an agent's successive revisions of it, each path opened
-to see what surrounds it, and links from every line to its source. It is a file in `build/review/`, which you open
-on your machine or CI publishes beside the pull request. It holds no
-accounts and records no approvals. Acceptances stay files, reviewed on the
-git host like any other change.
-
-It opens on the decisions that need a person, each with its state and the
-command that writes its acceptance, then follows the report's order. A
-button copies the selected nodes' keys and your request for a coding agent,
-and nothing written in the change, since descriptions and code are written
-by whoever opened the pull request.
+The web view shows the graph of the change, opens each path to what surrounds it, and
+links every line to its source. It is a file, which you open on your machine or CI
+publishes beside the pull request. It holds no accounts and records no approvals:
+acceptances stay files, reviewed on the git host like any other change.
 
 `jadpo approval` writes it as `build/review/approval.html`, beside
 `approval.md` and `approval.json`, and names it on the line under `Wrote`.
@@ -1105,7 +1099,7 @@ disk or from a pull request's checks with no network. It is drawn from the
 report's JSON, which it carries, with the source of every file the report
 names as it is now and as it was:
 
-- **A walk through the change.** A route down the side lists each decision
+- **A walk through the change.** A list down the side holds each decision
   with its state, then newly reachable code, what production uses, query
   cost, the flow chart, the other behaviour and the source; `j` and `k`
   step through them in that order, and `?` lists every key.
@@ -1161,24 +1155,19 @@ names, and the page says when it does.
 ## What the graph and production evidence add
 <!-- topic: what-the-graph-and-production-evidence-add -->
 
-Each of these joins the compiler's graph to path IDs. Every request
-records the path it took through your app, the route, each action and
-query, and each branch taken inside them, as a number the graph can
-decode ([Path IDs](16-built-in-services.md#path-ids)). Production data is always
-an optional input: a file exported from your monitoring tool, or a service
-that holds it. Every command works without it.
+Every request records the path it took through your app: the route, each action and
+query, and each branch taken inside them ([Path IDs](16-built-in-services.md#path-ids)).
+The compiler knows every path there is, so comparing the two tells you what your tests
+miss and what a change touches. Production data is always optional: a file exported
+from your monitoring tool. Every command works without it.
 
 ### Coverage by path
 
-`jadpo test` reports which paths your tests ran, not which lines. Line
-coverage says a branch ran once; path coverage says which combinations of
-branches ran.
-
-Each request a test sends through a route takes a path, and the footer
-counts the different ones the run's tests took. Here the lobby of
-[Path IDs](16-built-in-services.md#path-ids) has route tests welcoming
-Ada Lovelace twice, Grace Hopper once and refusing nobody, three ways
-through its code:
+`jadpo test` counts the different paths your tests took. Line coverage says a branch
+ran once; path coverage says which combinations of branches ran. Here the lobby of
+[Path IDs](16-built-in-services.md#path-ids) has route tests that welcome Ada Lovelace
+twice, welcome Grace Hopper once, and refuse a caller with no name. Those are three
+ways through its code:
 
 ```text
 $ jadpo test
@@ -1313,11 +1302,11 @@ the before side doesn't have. Without `--production`, there is no
 
 ### Replaying a production request
 
-Time, randomness, calls to providers and the database are all declared
-effects, so the runtime knows every source of results that can differ from
-one run to the next. A deployment can opt in to recording what each effect
-returned for a failing request, by setting
-`JADPO_RECORD_FAILING_REQUESTS=true` in its environment:
+You can run a request that failed in production again on your own machine and get the
+same results. Turn it on by setting `JADPO_RECORD_FAILING_REQUESTS=true` in a
+deployment's environment. It then records what a failing request read and was
+answered, from providers and the database, with the time and its random numbers. This
+works on a native server and on Workers:
 
 - only failing requests are recorded: a request a route answered with a
   failure its code raised, or with a fault;
@@ -1337,11 +1326,9 @@ those a session, token, key or nonce is made from
 The event carries the request's id, route, status, code, `path` and
 `path_key`, and the deployment's `build` and `commit`.
 
-`jadpo replay` then runs that request on your machine and gets the same
-results. It extends `test new --from` from `jadpo dev` to production: it
-writes the route test `test new --from` would, from the recording, and
-runs it without saving it. Here a library refused Ada's second loan of a
-book, which she holds already:
+`jadpo replay` then runs that request on your machine. It writes the route test that
+`test new --from` would, from the recording, and runs it without saving it. Here a
+library refused Ada's second loan of a book she already holds:
 
 ```text
 $ jadpo replay production.log
@@ -1358,15 +1345,18 @@ jadpo replay  POST /books/{book_id}/lend · req_0b1e2f3a4b5c · 2026-11-30T09:12
 → jadpo path dev 342  draws the way it went
 ```
 
-The results are the status, the failure's code and the path's key. The
-records the request read are made in a throwaway database of the test
-run's, each through its entity's builder; its provider calls are answered
-by fakes with what they answered; its clock is the recorded one; and its
-code draws the recorded random bytes. Personal data is given generated
-values, the same value wherever the recording kept the same hash, so the
-book's borrower and the email in the request are still the same person.
-Nothing reaches production or a provider, and nothing is written in the
-project.
+`recorded` and `replayed` are the two results: the status, the failure's code and the
+path's key. How the replay is made:
+
+- the records the request read are made in a throwaway database, each through its
+  entity's builder;
+- provider calls are answered by fakes with what they answered;
+- the clock and the random bytes are the recorded ones;
+- personal data gets generated values, the same value wherever the recording had the
+  same hash, so the book's borrower and the email in the request are still the same
+  person.
+
+Nothing reaches production or a provider, and nothing is written in the project.
 
 The log is a file, or standard input with `-` (`pbpaste | jadpo replay
 -`); words a log service puts before each event are passed over. A log
@@ -1406,16 +1396,11 @@ counts, a route's `requests`.
 ## Everything as JSON
 <!-- topic: everything-as-json -->
 
-Every command on this page takes `--json`
-([Tools for agents](14-tooling.md#tools-for-agents)), and each kind of
-evidence has one versioned schema: the fault event, the request timeline,
-`why` answers, the graph and the review report. The console reads those
-same files, so an agent never has to scrape text meant for people.
-
-That evidence is what other tools can rely on: `.jadpo` locations, the
-build and commit on every event, these schemas, and the commands `why`,
-`trace`, `call` and `test new --from`. The console and the review web
-view are built on top of it.
+Every command on this page takes `--json` ([Tools for agents](14-tooling.md#tools-for-agents)),
+so an agent never has to scrape text meant for people. Each kind of evidence has one
+versioned schema: the fault event, the request timeline, `why` answers, the graph and
+the review report. Other tools can rely on those, on `.jadpo` locations, and on the
+build and commit on every event.
 
 ### Values in reports
 
@@ -1426,11 +1411,10 @@ fields, a fault and a timeline, and to their `--json`. So a value keeps a
 standard type's currency, unit and every decimal place, and your agent can
 paste it into a test.
 
-A report is read by people and agents and never read back in as data, so
-it isn't one of the boundaries a standard type is encoded across
+A report is never read back in as data, so it isn't one of the boundaries a standard
+type is encoded across
 ([How a standard value is sent, stored and shown](19-standard-library.md#how-a-standard-value-is-sent-stored-and-shown)).
-Still, no standard type loses its currency, unit or precision in one. A
-personal value in a report follows the rules for
+A personal value in a report follows the rules for
 [personal data](15-personal-data.md).
 
 ## What is built
@@ -1439,20 +1423,19 @@ personal value in a report follows the rules for
 | Feature | Status |
 |---|---|
 | `jadpo calls`, `calls show` and `calls script` | Built. |
-| Each step a request's action reached, as a trace line in `jadpo dev` | Built: each step is a line under its request's line in `jadpo dev`, and a delivery whose action reached steps gets a line of its own. |
+| The request timeline, `jadpo trace` and each step's lines in `jadpo dev` | Built. |
+| `jadpo why`, with `--query` and `--log` | Built. |
+| `jadpo call` | Built. |
+| Mapped `.jadpo` stacks and `jadpo incident` | Built. |
+| `jadpo test new --from` and `--from-event` | Built. |
+| `jadpo dev grants add` | Built. |
+| `jadpo traces`, `metrics` and `logs` | Built. |
+| `jadpo approval` and the review web view | Built. |
+| Path coverage in `jadpo test` | Built. |
+| Recording failing requests and `jadpo replay` | Built. |
+| `jadpo watch`; production counts in review and query cost | Built. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
-| `jadpo approval` | Built: the report in `build/review/` in [this page's order](#reviewing-a-change), the before side built from git and its manifest kept in `build/before/<commit>/`, and the personal-data report's difference, a connection at a time, the connections holding OAuth grants among them. A package's service whose image is new or changed is a decision, said with its image and the hosts granted to it, and so is a bot check let through while its provider is down, `PolicyChange.bot_check_loosened`. |
-| The request timeline and `jadpo trace` | Built: `jadpo dev` keeps each request's timeline, the last 500 in `build/dev/timelines.jsonl`, and each attempt at a delivery it set off in `build/dev/deliveries.jsonl`; a request that ran more than one query, or a query no index serves, is flagged on its line (`▲ 2 queries · no index`); `jadpo trace <id>` shows the route, the caller, each action, query and write with its time, rows, SQL and parameters, each provider call with what was sent and answered and where the answer came from, each step's state, the failure and where it was raised, the outcome and the events emitted, and each subscriber run with its state, from any start of a request's or trace's id; `--full` and `--json`; `jadpo test --keep-failed` keeps a failed test's trace in `build/test/traces/`, named in its report; a caught mail names the `jadpo trace` command for the request that sent it; an enum's variant among a statement's parameters is shown as its variant; each step shows the states its record kept while it was under way, `recorded` and `sent`, then its last; a write refused for a changed version shows the version it expected and the one found; and each subscriber run lists its own action, queries and writes under its `then` line. |
-| The other forms of `jadpo why` | Built: `jadpo why <request id>` (policy concealing or refusing a record, a line under root `policy { actions: }` deciding an action's writes or refusing it as it starts, a role checked against how its holder signed in, a lifecycle hiding a record, a route that needs signing in, a failure the app's own code raised, the reads a cache served and the events emitted), `--query`, `<event id>`, `<delivery id>` and `<Entity> <id> --as <user>`, read from what `jadpo dev` keeps and the local database; and `--log`, a request read from a production log as `jadpo incident` reads one. |
-| `jadpo call` | Built: one query or action against the database on this machine, `--input` read as a request's body, `--as <user id>` through the principal a route builds or no caller, policy always applied, a failure answered as a route's envelope, `--rollback` rolling back at the commit, a database elsewhere or with migrations pending refused, and each call kept in the timeline for `jadpo trace` and `jadpo why`, with the subscribers a committed call's events ran listed under it. |
-| Mapped `.jadpo` stacks and `jadpo incident` | Built: every fault a request logs names its `.jadpo` frames and its route's, on native and WebAssembly, the runtime's own as `runtime: <component>`, and a panic is `runtime.panicked`, never its message; `jadpo incident`, given a file, `-` or pasted text, finds the events in log text, rebuilds each commit once into `build/incident/<commit>.json`, with the release of Jadpo that made the build, fetched and checked as the launcher fetches a pinned release, checks the build id, shows the line and the lines around it, follows the declaration by its stable identity, or says it changed, was removed or was split, and draws the event's path against the build as `jadpo path` draws it. |
-| `jadpo test new --from` and `--from-event` | Built: `jadpo dev` keeps each request a route ran whole in `build/dev/requests.jsonl`, the last 500, readable by its owner alone; `jadpo test new --from <request id>` writes a route test beside the route with its clock, the caller and the records its reads gave as fixtures made through their builders, the fields a read left out filled from the local database, personal fields given generated values, its provider calls' answers as `fakes:`, and its observed status and code asserted; `--from-event <file>` writes the same from a `failure.rejected` or `operation.failed` event, without fixtures. |
-| `jadpo dev grants add` | Built: a fake OAuth grant for an owner in the database a running `jadpo dev` serves, sealed with the grants' key, acting only with faked calls ("Fake OAuth grants"). |
-| The review web view | Built: `build/review/approval.html`, written by `jadpo approval` beside the report and drawn from its JSON, with the source of every file it names, and the page a source with errors leaves. |
+| `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |
 | `jadpo review <pr>`, a page that follows an agent's edits, and what changed between its revisions | Not built yet. |
 | The developer console | Not built yet. |
-| `jadpo incidents` | Not built yet: listing a deployment's recent failures, read from its platform's logs ([A deployment's recent failures](#a-deployments-recent-failures-jadpo-incidents)). |
-| `jadpo traces`, `metrics` and `logs` | Built: what `jadpo dev` keeps of each request's telemetry, filtered by route, action, domain, failure, slowness, request and path, and followed ([Traces, metrics and logs in development](#traces-metrics-and-logs-in-development)). |
-| Path coverage in `jadpo test` | Built: the footer counts the paths the run's tests took, `--full` lists each under its route with how it was answered, the tests that took it and its key, and `--json` gives the same; with `--production`, production path counts as an input, the paths production took that no test takes and those it hasn't used for 90 days. |
-| Recording failing requests and `jadpo replay` | Built: `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing request as `request.recorded`, its personal data as keyed hashes, from either executor on a native server or on Workers; `jadpo replay` reads it from a log file or standard input and runs it as a route test it never saves, on a throwaway database with fakes, its clock and random bytes, and compares the status, code and path. |
-| `jadpo watch`; production counts in review and query cost | Built: `jadpo watch` waits for a route, action, query, subscriber, schedule, provider operation, domain or file to run in `jadpo dev` and shows each run with its values in full ([Watching code run](#watching-code-run-jadpo-watch)); the approval report says the queries a change adds to each route, schedule and subscriber, and with `--production` how much of what production uses the change touches ([Production in review](#production-in-review), [Query cost of a change](#query-cost-of-a-change)). |
+| `jadpo incidents` | Not built yet ([A deployment's recent failures](#a-deployments-recent-failures-jadpo-incidents)). |
