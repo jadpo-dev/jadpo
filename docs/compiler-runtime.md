@@ -7494,6 +7494,14 @@ to a search is taken, one of Bonjour's only after half a second; the next search
 for the same device prefers an answer other than the last, so a wrong one costs
 a try.
 
+Where `interface:` names an interface, `mdns::Mdns::place` holds each address
+found to it, as a device is paired and each time a session is opened after
+(`Node::over_ip`). One on the interface's own networks is tried. Any other IPv6
+address, as a Thread device's behind a border router, is tried when the
+machine's route to it leaves by the interface, which `route::leaves_by` asks of
+the kernel (`RTM_GETROUTE` over netlink on Linux, `RTM_GET` on a routing socket
+on a Mac). When the kernel doesn't say, it isn't tried.
+
 **A border router's dataset** (area 11, "Through a border router on your
 network"). `jadpo thread dataset fetch` (`jadpo_cli::thread`) is
 `jadpo_matter::border_router`, behind the feature `border-router`, which
