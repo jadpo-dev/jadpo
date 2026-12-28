@@ -49,7 +49,8 @@
 //! it switched on or off, whatever it was, and `--software <version>` names
 //! its software. `--max-interval <seconds>` lets it take a subscription's
 //! longest silence as short as that, where it otherwise takes at least 40
-//! seconds.
+//! seconds. `--not-loopback` has it hear nothing sent to the machine's
+//! loopback addresses, as a device that isn't on this machine wouldn't.
 //!
 //! Four flags make it hostile, as anything on the network may be:
 //!
@@ -296,6 +297,7 @@ impl Kind {
 struct Args {
     kind: Kind,
     port: u16,
+    not_loopback: bool,
     discriminator: u16,
     passcode: u32,
     deaf_after_pairing_ms: u64,
@@ -329,6 +331,7 @@ impl Args {
     fn parse() -> Result<Args, String> {
         let mut kind = None;
         let mut port = 5540;
+        let mut not_loopback = false;
         let mut discriminator = 3840;
         let mut passcode = 20202021;
         let mut deaf_after_pairing_ms = 0;
@@ -352,6 +355,7 @@ impl Args {
                     kind = Some(Kind::parse(&text).ok_or(format!("no device `{text}`"))?);
                 }
                 "--port" => port = value()?.parse().map_err(|_| "--port is a number")?,
+                "--not-loopback" => not_loopback = true,
                 "--discriminator" => {
                     discriminator = value()?
                         .parse()
@@ -421,6 +425,7 @@ impl Args {
         Ok(Args {
             kind: kind.ok_or("--device is required")?,
             port,
+            not_loopback,
             discriminator,
             passcode,
             deaf_after_pairing_ms,
@@ -937,6 +942,7 @@ impl<C: Crypto> Device<'_, C> {
             socket,
             matter,
             silent: self.args.silent,
+            not_loopback: self.args.not_loopback,
             deaf_ms: self.args.deaf_after_pairing_ms,
             fabrics: Mutex::new(Cell::new(0)),
             until: Mutex::new(Cell::new(None)),
@@ -1014,6 +1020,7 @@ struct Deaf<'a> {
     socket: &'a Async<UdpSocket>,
     matter: &'a Matter<'a>,
     silent: bool,
+    not_loopback: bool,
     deaf_ms: u64,
     fabrics: Mutex<Cell<usize>>,
     until: Mutex<Cell<Option<Instant>>>,
@@ -1045,6 +1052,19 @@ impl Deaf<'_> {
     }
 }
 
+/// Whether what comes from `from` was sent to a loopback address, which is
+/// then where it comes from: a Mac's loopback interface has a link-local
+/// address too.
+fn on_loopback(from: &std::net::SocketAddr) -> bool {
+    let on = |index: u32| {
+        let all = if_addrs::get_if_addrs().unwrap_or_default();
+        all.iter()
+            .any(|one| one.is_loopback() && one.index == Some(index))
+    };
+    from.ip().to_canonical().is_loopback()
+        || matches!(from, std::net::SocketAddr::V6(v6) if v6.scope_id() != 0 && on(v6.scope_id()))
+}
+
 impl NetworkReceive for &Deaf<'_> {
     async fn wait_available(&mut self) -> Result<(), Error> {
         self.socket.readable().await?;
@@ -1054,6 +1074,9 @@ impl NetworkReceive for &Deaf<'_> {
     async fn recv_from(&mut self, buffer: &mut [u8]) -> Result<(usize, Address), Error> {
         loop {
             let (len, from) = self.socket.recv_from(buffer).await?;
+            if self.not_loopback && on_loopback(&from) {
+                continue;
+            }
             if JOINED.load(Ordering::SeqCst) && !self.deaf() {
                 return Ok((len, Address::Udp(from)));
             }

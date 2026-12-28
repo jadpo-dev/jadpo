@@ -12068,7 +12068,10 @@ controls the same devices. An app has at most one Matter connection
 - **`interface:`** names the network interface Jadpo finds devices on,
   such as `eth0`, for a machine with several. Without it Jadpo uses every
   interface but loopback and those a container engine, a VPN or Jadpo
-  itself made.
+  itself made. A device is reached by the interface named alone, as it
+  pairs and after: at an address on that interface's own networks, or at an
+  IPv6 one, as a Thread device behind a border router has, that the
+  machine's route leads to by that interface.
 - **`test_devices: true`** lets devices with test certificates pair
   ([Test devices](#test-devices)).
 - **`timeout:`**, **`rate_limit:`** and **`audit:`** change how commands
@@ -12082,8 +12085,9 @@ Its settings are checked as other connections' are
 (`connection.key_missing`, `connection.key_invalid` and
 `connection.value_invalid`). [The network report](#the-network-report)
 lists the connection as reaching `the local network`, for the domains
-that call it, so a new Matter connection needs `NetworkChange.host_added`,
-as a new connection does.
+that call it, and `network.jadpo_record` keeps it as `host the local
+network`, so a new Matter connection needs `NetworkChange.host_added`, as a
+new connection does.
 
 ### Making a fabric
 
@@ -12598,7 +12602,8 @@ isn't 8 to 64, or a dataset that isn't one stops the app as it starts,
 naming the setting and never its value.
 
 A device whose network the connection has no credentials for fails
-`no_network`, before it is given a certificate. One on Ethernet needs
+`no_network`, before it is given a certificate, and `jadpo matter pair`
+names joining that network as the step that failed. One on Ethernet needs
 none.
 
 `jadpo matter pair` says how it found the device:
@@ -13171,7 +13176,9 @@ announces. On Linux that is the interface's `accept_ra` at 1, or 2 when
 the machine forwards packets, and `accept_ra_rt_info_max_plen` at 64.
 When a device's only addresses are on a Thread network the machine has
 no route to, Jadpo says so, naming those settings, in `jadpo matter
-devices show` and in the log.
+devices show` and in the log. A machine with two interfaces on that
+network, such as Ethernet and Wi-Fi, may take the route on either, so
+where `interface:` names one it must be the one the route leaves by.
 
 To pair a Thread device out of its box, over Bluetooth, the connection
 needs the network's credentials, its **dataset**, in `thread: { dataset:
@@ -13258,9 +13265,11 @@ entity Lamp {
 ```
 
 - **`radio:`** reads a `FilePath` setting naming the dongle's serial
-  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux
-  and `/dev/cu.usbmodem...` on a Mac, rather than `/dev/ttyACM0`, which
-  can change when it is plugged in again. The app's user needs to read and
+  device. Use the name that stays put, `/dev/serial/by-id/...` on Linux,
+  rather than `/dev/ttyACM0`, which can change when it is plugged in again.
+  On a Mac it is `/dev/cu.usbmodem...` for a dongle with USB of its own,
+  and `/dev/cu.usbserial-...` for one behind a serial chip, such as a
+  CP210x. The app's user needs to read and
   write it, through the `dialout` group on most Linux systems. A radio
   needs the network it is on, so `radio:` without `dataset:` is
   `connection.key_missing`.

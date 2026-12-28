@@ -8,19 +8,17 @@ checked-with: this checkout's jadpo on every gate run
 # Standard library
 <!-- topic: standard-library (was language-gaps-this-page-depends-on, scenario-applications) -->
 
-The standard library is the set of operations every program can use without
-declaring them, such as `list.count(items)` and `temporal.in_zone(at, zone)`,
-over the standard types, such as `Money`. A few are defined on the pages whose
-features need them: [Values and types](02-values-and-types.md),
-[Logic](03-logic.md) and [Dates and times](10-configuration-and-time.md#time-types).
-This page collects the operations, and adds the ones real applications keep
-reaching for. [Standard types](https://jadpo.dev/docs/types) lists every type.
-[What's left out on purpose](#whats-left-out-on-purpose) says what to use
-instead.
+The standard library is what every program can use without declaring or
+importing it: types such as `Money`, and operations on them such as
+`list.count(items)`. [Standard types](https://jadpo.dev/docs/types) lists every
+type. This page lists the operations, and explains the types that need more
+than their own page.
 
-Operations are grouped into namespaces, each named for what it works on.
-You always call an operation through its namespace: `list.count(items)`,
-never `count(items)`.
+You call an operation through its namespace, which is named for what it works
+on: `list.count(items)`, never `count(items)`. The operations on geometry and
+AI are on the [Geospatial](20-geospatial.md) and [AI](21-ai.md) pages. If
+something you expect isn't here, [What's left out on
+purpose](#whats-left-out-on-purpose) says what to use instead.
 
 | Namespace | Holds | Operations | Defined in |
 |---|---|---|---|
@@ -32,12 +30,13 @@ never `count(items)`.
 | `decimal` | Operations on values built on `Decimal` | 13 (1 from Logic) | This page and [Logic](03-logic.md) |
 | `money` | `Money`, its rates and discounts | 10 | This page |
 | `postal` | A UK postcode's parts | 7 | This page |
+| `phones` | A phone number's region, calling code and kind | 3 | This page |
 | `units` | Physical quantities, `DataSize` and `Bitrate` | 3 | This page |
-| `text` | Operations on text, and the contract's `parse`, `format` and `from` for every type | 21 | This page |
+| `text` | Operations on text, and `parse`, `format` and `from` for every standard type | 30 | This page |
 | `bytes` | Joining bytes | 1 | This page |
 | `hash` | SHA-256 digests | 1 | This page |
 | `encoding` | Bytes as text and back | 9 | This page |
-| `crypto` | Encryption, passwords, signatures, message authentication | 10 | This page |
+| `crypto` | Encryption, passwords, signatures, message authentication | 13 | This page |
 | `random` | Tokens, codes, shuffles; actions only | 5 | This page |
 | `json` | One JSON document in memory, and large JSON lists through batches | 4 | This page; the batch forms in [Batches](12-jobs-and-events.md#batches) |
 | `csv` | CSV files, read and written through batches | 2 | [Batches](12-jobs-and-events.md#batches) |
@@ -45,88 +44,77 @@ never `count(items)`.
 | `json_lines` | JSON Lines files, one value per line | 2 | [Batches](12-jobs-and-events.md#batches) |
 | `icalendar` | Calendar files of `CalendarEvent`s | 1 | This page |
 | `temporal` | Instants, dates, local times, zones, formats, recurrence | 24 (21 from Dates and times) | [Zones and local times](10-configuration-and-time.md#zones-and-local-times) and this page |
-| `locale` | Choosing a supported locale | 1 | [Choosing a locale from a request](10-configuration-and-time.md#choosing-a-locale-from-a-request) |
+| `locale` | Choosing a supported locale, and which way its text runs | 2 | [Choosing a locale from a request](10-configuration-and-time.md#choosing-a-locale-from-a-request) and [Text direction](10-configuration-and-time.md#text-direction) |
 | `colour` | Converting `Colour` between spaces, contrast | 5 | This page |
 | `web` | Building URLs, address blocks | 3 | This page |
 | `semver` | Version ranges | 1 | This page |
+| `names` | A name as the public registry writes it | 1 | This page |
 | `media` | Fitting dimensions | 1 | This page |
 | `markup` | Markdown and HTML, made safe | 3 | This page |
 
-There are 179 operations in all: 28 defined on the Values and types,
-Logic, and Dates and times pages, 8 file helpers defined with
-[batches](12-jobs-and-events.md#batches), and 143
-defined here. Operators are counted apart, in
-[the standard operator table](#the-standard-operator-table). Operations
-on geometry and AI are counted on the [Geospatial](20-geospatial.md) and
-[AI](21-ai.md) pages.
+There are 197 operations in all. Operators are counted apart, in [the standard
+operator table](#the-standard-operator-table).
 
-Every standard type also gets the same baseline of operations, generated
-for it and not counted per type: construction, `text.parse`,
-`text.format`, `text.from`, JSON, storage, `==` and order
-([What every standard type can do](#what-every-standard-type-can-do)).
+Every standard type also has the same small set of operations for reading,
+showing, sending and storing it, which isn't counted for each type ([What every
+standard type can do](#what-every-standard-type-can-do)).
 
-The [design notes](notes/19-standard-library.md) record why each part of
-this page is the way it is, and [What is built](#what-is-built) says
-which parts work today.
+[What is built](#what-is-built) says which parts work today, and the [design
+notes](notes/19-standard-library.md) say why each part of this page is the way
+it is.
 
 ## How standard types are named, and what is left out
 <!-- topic: the-standard-types (was shared-vocabulary-types) -->
 
-A standard type's name says exactly what it is, and a type you might look for
-may be part of another or left for your app to define.
-[Standard types](https://jadpo.dev/docs/types) lists every one, from A to Z and
-by group, and each has a page saying what it is and how to make one. Each part
-or kind a standard type names is a standard type too: `IdentityDocument`'s
-`IdentityDocumentKind`, or `RichText`'s `RichTextBlock`. GeoJSON's `Feature` and
-`FeatureCollection` are explained on the [Geospatial](20-geospatial.md) page. Why
-Jadpo defines these types itself is in the
-[design notes](notes/19-standard-library.md#shared-vocabulary-types).
+[Standard types](https://jadpo.dev/docs/types) lists every standard type, from
+A to Z and by group. Each has a page saying what it is and how to make one, and
+so does each part it names, such as `IdentityDocument`'s
+`IdentityDocumentKind`. GeoJSON's `Feature` and `FeatureCollection` are
+explained on the [Geospatial](20-geospatial.md) page.
 
-Three rules shape the list:
+If the type you want isn't there, it may be part of another type, or left for
+your app to define. Three things are worth knowing before you look:
 
-- **Country-specific identifiers are global types,** like the rest.
-  `UkSortCode`, `UsSsn` and `NhsNumber` are named by their country, so
-  they don't clash.
-- **Gender and sex at birth are left out.** They are contested, and they
-  are personal data, so your app models them deliberately, and
-  [Personal data](15-personal-data.md) treats them as sensitive.
-- **A quantity is stored in its SI base unit.** You choose a unit when
-  you make the value and when you show it: `units.of(5, LengthUnit.mile)`
-  holds metres, and `text.format(distance, locale:, unit: LengthUnit.mile)`
-  shows miles. So `==` and ordering just work, and storage is one
-  `numeric` column.
+- **Identifiers from one country are ordinary standard types.** Their names say
+  the country, as in `UkSortCode`, `UsSsn` and `NhsNumber`, so they don't
+  clash.
+- **Gender and sex at birth are left out.** They are contested, and they are
+  personal data, so your app models them deliberately. [Personal
+  data](15-personal-data.md) treats them as sensitive.
+- **A quantity is stored in its SI base unit.** You choose a unit when you make
+  the value and when you show it. `units.of(5, LengthUnit.mile)` holds metres,
+  and `text.format(distance, locale:, unit: LengthUnit.mile)` shows miles. So
+  two lengths compare correctly whatever units they were made in, and each
+  takes one `numeric` column.
+
+The [design notes](notes/19-standard-library.md#shared-vocabulary-types) say
+why Jadpo defines these types itself.
 
 ### How standard types are named
 
-A standard type's name says exactly what it is, so it doesn't take a word
-your app needs for something else. The name is, in order of preference:
+A standard type's name says exactly what it is, so it doesn't take a word your
+app needs for something else. The name is the first of these that fits:
 
-1. the defining standard's own term, qualified until it is unambiguous:
-   `PostalAddress`, `RecurrenceRule`, `ProblemDetails`;
-2. otherwise the noun, qualified by what it holds: `DateRange`,
-   `DataSize`, `ImageDimensions`;
-3. never a bare word an app plausibly uses for its own, different thing,
-   except a generic container that takes a type, such as `Range<T>`, as
-   `List<T>` is.
+1. The defining standard's own term, qualified until only one meaning is left:
+   `PostalAddress`, `RecurrenceRule`, `ProblemDetails`.
+2. The noun, qualified by what it holds: `DateRange`, `DataSize`, `ImageDimensions`.
 
-So it is `CountrySubdivision`, not `Subdivision`, which could be a housing
-subdivision, and `UnitQuantity`, not `Quantity`, which could be an order
-line's count. The same rule gives `SecretText`, `NetworkPort`,
-`WritingScript` and `WebOrigin`, and a time interval is the built-in
-`InstantRange`. A bare word passes when an app using it means the
-standard thing: `Price`, `Area`, `Mass`, `Currency`.
+A bare word is used only when an app that uses it means the standard thing, as
+with `Price`, `Area`, `Mass` and `Currency`, or for a container that takes a
+type, such as `Range<T>`. So it is `CountrySubdivision`, because `Subdivision`
+could be a housing subdivision, and `UnitQuantity`, because `Quantity` could be
+an order line's count. The same rule gives `SecretText`, `NetworkPort`,
+`WritingScript` and `WebOrigin`. A time interval is `InstantRange`.
 
-`Point` and `Length` are the two exceptions, so that geography and
-quantities read naturally (`var shelf: Length = 2metre`). Built-in names
-older than the rule (`File`, `Page`, `Access`) keep their names.
+`Point` and `Length` are two exceptions, so that geography and quantities read
+naturally (`var shelf: Length = 2metre`). A few built-in names older than the
+rule also stay: `File`, `Page` and `Access`.
 
 ### Types that aren't on the list
 
-Some types you might look for are folded into another, so nothing is
-lost: units into their quantity type, roles into the general type, and
-duplicates into the one type they duplicate. Formats and application
-entities are left out:
-
+Some types you might look for are part of another type. A unit belongs to its
+quantity type, a type named for one use is the general type, and duplicates are
+one type. Formats, and records that belong to an app, are left out:
 
 | What | Became |
 |---|---|
@@ -142,8 +130,8 @@ entities are left out:
 
 ### What's left out on purpose
 
-Some things you might reach for aren't in the standard library, each for a
-reason and with something to use instead:
+Some things you might reach for aren't in the standard library. Each has a
+reason, and something to use instead:
 
 | Left out | Why | Instead |
 |---|---|---|
@@ -167,10 +155,10 @@ reason and with something to use instead:
 ## What every standard type can do
 <!-- topic: every-standard-type-meets-one-contract -->
 
-Every standard type comes with the same baseline of operations, so once
-you know how one type is built, read, sent, stored and shown, you know
-them all. Some types add operations of their own on top
-([Extras beyond the baseline](#extras-beyond-the-baseline)).
+Every standard type is made, read from text, sent, stored and shown in the same
+way. Once you know how one works, you know them all. Some types have operations
+of their own as well ([Extras beyond the
+baseline](#extras-beyond-the-baseline)).
 
 Here is a time zone, read from text, written back and shown to a person.
 Save this as `main.jadpo` and run `jadpo test main.jadpo`:
@@ -190,9 +178,19 @@ test "a zone is read, written and shown one way" {
 }
 ```
 
-`Zone`, `Locale` and `text.` are built in, and `NotAZone` is the failure this
-example declares for text that isn't a zone. Every standard type has the
-same operations:
+`Zone`, `Locale` and `text.` are built in, so nothing is imported.
+
+| Line | What it does |
+|---|---|
+| `type NotAZone = Failure {` | Declares the failure this example uses for text that isn't a zone |
+| `var zone: Zone = attempt text.parse("Europe/London", as: Zone) {` | Reads the text as a `Zone`. Reading can fail, so it needs `attempt` |
+| `malformed: NotAZone` | Says which failure to give when the text isn't a zone |
+| `assert zone == Zone.europe_london` | The value read is the same one you would write in code |
+| `assert text.from(zone) == "Europe/London"` | `text.from` writes the form `text.parse` reads back |
+| `assert text.format(zone, locale: Locale.en_gb) == "UK Time"` | `text.format` writes what a person in that locale expects to see |
+
+These are the operations every standard type has. The rest of this page calls
+them the baseline:
 
 | Baseline | What it is | Where a type has none |
 |---|---|---|
@@ -204,26 +202,19 @@ same operations:
 | `==`, and order | `==` on every type; `<` and `sort_by` where the type is ordered (quantities of one kind, `Money` of one currency, times, `SemanticVersion`, `Percentage`) | Order only where it means something |
 | Conversions at named edges | `geo.from_lng_lat`, `units.in`, `Isbn` 10 to 13, `MaskedCardNumber` from a `PaymentCardNumber` | Only where the type has another form |
 
-Each of `text.parse`, `text.format` and `text.from` is one operation over
-every standard type, as `json.read` is one over every input type, so the
-contract adds 2 names, not 700.
+Some standard types take another type (`Range<T>`), or are a choice between
+types (`Discount`, an [enum with data](02-values-and-types.md#enums)), a
+built-in type with limits of its own (`TaxRate`), or a named collection
+(`RichText` is a list, `LocalisedText` a map). A named collection is built,
+sent and read as one your app declares is. An object or a choice is stored in
+named columns, one or more for each part ([How a standard value is sent, stored
+and shown](#how-a-standard-value-is-sent-stored-and-shown)).
 
-A standard type may take a type argument (`Range<T>`), be a choice of
-other types (`Discount`, an [enum with data](02-values-and-types.md#enums)),
-be built on a built-in type with bounds of its own (`TaxRate`), or be a
-named collection (`RichText` a list, `LocalisedText` a map). A named
-collection is built, sent and read as one your app declares is. Every
-standard object and choice is stored in named columns laid out from its
-parts ([How a standard value is sent, stored and shown](#how-a-standard-value-is-sent-stored-and-shown)).
-
-`jadpo suggest` uses each standard type's shape and its signals, such as
-conversion constants, the words of names, format literals and validation
-texts, to find code that hand-rolls the type
+`jadpo suggest` finds code that does by hand what a standard type already does
 ([Suggestions](14-tooling.md#suggestions)).
 
-In this example a form sends a quantity as text, an order's time goes
-into a log line as its canonical text, and a day, a duration and a zone
-are shown to people in their own words:
+The same operations work on your own types. Here a form sends a quantity as
+text, and the time of an order goes into a log line:
 
 ```jadpo check project=contract
 type OrderedAt = Instant {}
@@ -261,6 +252,13 @@ function placed_text(at: OrderedAt) -> LogText {
 }
 ```
 
+`quantity_from` names two failures, because text can be wrong in two ways:
+`malformed` when it isn't a number at all, and `invalid` when it is a number
+outside `Quantity`'s limits. `placed_text` can't fail, since every `Instant`
+has a text form.
+
+The tests show both failures, then some values as people read them:
+
 ```jadpo check project=contract file=main.test.jadpo
 test "standard values are read, written and shown one way" {
     var ordered_quantity: Quantity = attempt quantity_from("4")
@@ -277,8 +275,8 @@ test "standard values are read, written and shown one way" {
 
 ### Extras beyond the baseline
 
-Many groups of types have operations beyond the baseline. Each has its
-full table under [All operations](#all-operations):
+Many groups of types have more operations than the baseline. Each has its full
+table further down this page ([All operations](#all-operations)):
 
 | Group | Extras | Count |
 |---|---|---|
@@ -287,11 +285,12 @@ full table under [All operations](#all-operations):
 | Time and calendar | The 21 from [Dates and times](10-configuration-and-time.md#time-types), plus `temporal.occurrences`, `temporal.open_at` and `temporal.period_between`; `CalendarPeriod` arithmetic by the operator table | 3 new |
 | Ranges (`Range<T>`, `DateRange`, `InstantRange`) | `range.contains`, `range.overlaps`, `range.intersection` | 3 |
 | Colour | `colour.from_hsl`, `from_oklch`, `mix`, `with_lightness`, `contrast` (WCAG 2) | 5 |
-| Security | `crypto` as tabled below, with `sign`, `verify_signature`, `verify_jwt` and `verify_totp` | 10 |
+| Security | `crypto`, with `sign`, `verify_signature`, `verify_jwt` and `verify_totp` | 13 |
 | Web | `web.with_query(url, entries)`, `web.resolve(base, relative)`, `web.cidr_contains(range, address)` | 3 |
 | Software | `semver.satisfies(version, range)`, `names.registry_part(name)` | 2 |
 | Media | `media.fit(dimensions, within:)`, keeping the aspect ratio | 1 |
 | Postal codes | `postal.outward_code`, `inward_code`, `area`, `district`, `sub_district`, `sector` and `unit`: a UK postcode's parts by Royal Mail's format | 7 |
+| Phone numbers | `phones.region`, `calling_code` and `kind` | 3 |
 | Text formats | `markup.to_html`, `rich_to_html`, `to_plain_text`; `text.pick` with fallback. `Html` is always safe: its construction sanitises | 4 |
 | Geometry | `geo.distance`, `length`, `bearing`, `area`, `intersects`, `contains`, `within`, `centroid`, `bounding_box`, the constructions and WKT's two | [Geospatial](20-geospatial.md) |
 | AI (`Vector`, `Embedding`, `ChatMessage`) | `ai.generate`, `stream`, `embed`, `embed_all`, `distance` | [AI](21-ai.md) |
@@ -299,13 +298,14 @@ full table under [All operations](#all-operations):
 
 ### Rules across a type's parts
 
-Some standard types have parts that constrain each other: a range's
-start can't be after its end. Each such constraint is a named rule, as on
-an object type you declare
-([Rules across fields](02-values-and-types.md#rules-across-fields)). So a
-value you build in code is proved or attempted exactly as a value of your
-own type is. Here are each type's rules, in the order they are checked,
-which is also the order OpenAPI's description lists them in:
+Some standard types have parts that limit each other: a range can't start after
+it ends. Each limit is a named rule, exactly as on an object type you declare
+([Rules across fields](02-values-and-types.md#rules-across-fields)). When you
+build such a value, either the compiler can see that the rule holds, or you
+write an `attempt` that says what happens when it doesn't.
+
+These are the rules, in the order they are checked, which is also the order
+OpenAPI lists them in:
 
 | Type | Rule | What it holds |
 |---|---|---|
@@ -336,8 +336,7 @@ which is also the order OpenAPI's description lists them in:
 | | `altitudes_agree` | every position with an altitude, or none ([Altitudes are all or nothing](20-geospatial.md#altitudes-are-all-or-nothing)) |
 | `LineString`, `MultiPoint`, `MultiLineString`, `MultiPolygon` | `altitudes_agree` | every position with an altitude, or none, a multi-geometry's parts with each other ([Altitudes are all or nothing](20-geospatial.md#altitudes-are-all-or-nothing)) |
 
-Here a slot built from two bookings' instants is attempted by its rule,
-and one whose order a condition has already checked needs no `attempt`:
+Here are both ways to build a slot from the times of two bookings:
 
 ```jadpo check project=standard-rules
 type SlotBackwards = Failure {
@@ -372,6 +371,12 @@ function combined_slot_checked(
 }
 ```
 
+- `combined_slot` can't know which booking is later, so it uses `attempt` and
+  maps the rule `start_not_after_end` to the failure `SlotBackwards`.
+- `combined_slot_checked` refuses backwards times with an `if` first. After
+  that the compiler knows the rule holds, so building the range needs no
+  `attempt`.
+
 ```jadpo check project=standard-rules file=main.test.jadpo
 test "a slot never ends before it starts" {
     var morning_slot: InstantRange = InstantRange {
@@ -389,60 +394,58 @@ test "a slot never ends before it starts" {
 }
 ```
 
-- **Each rule behaves like a condition you write.** It is named, proved,
-  attempted and reported exactly as a condition is. It runs on every
-  value made, however it is made: an object literal, `text.parse`, a
-  request's JSON or `json.read`, in compiled code as in the interpreter.
-  The checker reads a literal by the same check. Every check across a
-  standard type's parts is one of these rules, so there is no second
-  mechanism.
-- **How the checker proves a rule.** It reads a literal by what it shows
-  of each part. A part written out is known, a part written `none` is
-  absent, and a part built from a value of a type that can't be `none` is
-  given. A rule its parts decide either holds or is the error
-  `type.invalid_literal`, naming the rule.
-- **A rule ordering two parts** (a range's ends, a rating's, a password
-  policy's lengths) can otherwise be proved as a condition comparing two
-  fields is: by a comparison known where the value is built, or by the
-  declared ranges. A password policy's minimum length of 8, for example,
-  is never above its maximum, which is at least 64. Any other rule on a
-  value built from other values is attempted.
-- **A rule may read one part.** A subtitle cue's start at 0 or later, and
-  its text without `-->`, are named rules checked in the cue's order, not
-  bounds the part's value would be built against on its own. Where one
-  statement covers it, it is one rule: a rating's value from its worst to
-  its best is `value_on_scale`, and a map tile's column and row below 2 to
-  the power of its zoom is `within_zoom`.
-- **Text and JSON break rules by name.** Text in the type's form that
-  breaks a rule (week 53 of 2027, a cue ending before it starts, `PEGI
-  12A`) is read and then breaks the rule; it isn't `malformed`. Only text
-  that isn't the type at all is `malformed`. So
-  `attempt text.parse(raw, as: T)` maps each of `T`'s rules, or
-  `invalid:`. JSON reports the rule at the object's path, or at the
-  field's path for a type sent as its text.
-- **Text written where such a type goes is refused.** That text would be
-  the type's canonical text, which is read only when the program runs.
-  The checker doesn't have the readers the program uses for it, so it
-  couldn't check the rules. The literal is `type.invalid_literal`: write
-  the value out as an object literal, whose rules are checked, or read the
-  text with `text.parse` and `attempt`. A type with one text form and no
-  such rules (`SemanticVersion`, `CardExpiry`, `Colour`) still takes its
-  text.
-- **Any other literal where a standard object type goes is
-  `type.mismatch`:** a number, a `Bool`, or text where a type with no
-  single text form goes (`PostalAddress`, or WKT where a geometry goes,
-  mixed altitudes included).
-- **A value read from the store is checked against its rules,** as a
-  value made anywhere else is. Jadpo never writes a value that breaks
-  one, so a row that does was written by something else. Reading it is a
-  defect naming the rule, never the values. A rule the running program
-  can't decide, such as one on a part of the wrong kind, counts as broken.
-- **OpenAPI** describes a standard object's schema with "Rules across its
-  parts:" and each rule. `Range<T>` is an object of `start` and `end`,
-  each its item or `null`, with its rule in its description.
+#### When a rule is checked
 
-A sale's dates written as a `DateRange`'s text can't be checked while
-compiling:
+A rule runs on every value made, however it is made: an object literal,
+`text.parse`, a request's JSON or `json.read`.
+
+A value read from the store is checked too. Jadpo never writes a value that
+breaks a rule, so a row that does was written by something else. Reading it is
+a defect that names the rule and never the values. A rule that can't be
+decided, such as one on a part of the wrong kind, counts as broken.
+
+#### When you need `attempt`
+
+- **A value written out in full** needs none. The compiler checks it, and a
+  value that breaks a rule is the error `type.invalid_literal`, naming the
+  rule. A part written `none` counts as absent, and a part whose type can't be
+  `none` counts as given.
+- **A rule that puts two parts in order**, such as a range's ends, a rating's,
+  or a password policy's lengths, needs none when a comparison before it, or
+  the types' own limits, show that it holds. A password policy's minimum length
+  of 8, for example, is never above its maximum, which is at least 64.
+- **Any other rule** on a value built from other values needs `attempt`.
+
+A rule can also be about one part: a subtitle cue starts at 0 or later, and its
+text has no `-->`. And one rule can cover a whole statement: `value_on_scale`
+holds a rating's value between its worst and its best, and `within_zoom` holds
+both a map tile's column and its row below 2 to the power of its zoom.
+
+#### In text and JSON
+
+Text in the type's form that breaks a rule, such as week 53 of 2027, a cue
+ending before it starts, or `PEGI 12A`, is read and then breaks the rule. Only
+text that isn't the type at all is `malformed`. So `attempt text.parse(raw, as:
+T)` maps each of `T`'s rules, or `invalid:` for all of them.
+
+JSON reports the rule at the object's path, or at the field's path for a type
+sent as text. OpenAPI lists the rules in the schema's description, after "Rules
+across its parts:". `Range<T>` is an object of `start` and `end`, each its item
+or `null`, with its rule in its description.
+
+#### Text can't stand for these types in code
+
+The compiler can't read a date range out of text, so it couldn't check the
+rules. Text written where a type with rules goes is therefore
+`type.invalid_literal`. Write the value as an object, or read the text with
+`text.parse` and `attempt`. A type with one text form and no such rules
+(`SemanticVersion`, `CardExpiry`, `Colour`) still takes its text.
+
+Any other literal where a standard object goes is `type.mismatch`: a number, a
+`Bool`, or text for a type with no single text form (`PostalAddress`, or WKT
+where a geometry goes, mixed altitudes included).
+
+So this range, written as text, is refused:
 
 ```jadpo check project=e-unread-text expect=type.invalid_literal
 /// When the shop's winter sale runs.
@@ -465,7 +468,7 @@ error: `"2026-12-27/2027-01-03"` can't be checked as a `DateRange` while compili
 check failed: 1 error, 1 file
 ```
 
-Written out, the sale's rules are checked while compiling:
+Written as an object, it is checked while compiling:
 
 ```jadpo check project=unread-text-written
 /// When the shop's winter sale runs.
@@ -480,10 +483,10 @@ function winter_sale() -> DateRange {
 ## How a standard value is sent, stored and shown
 <!-- topic: every-boundary-through-the-contract -->
 
-A standard value keeps its currency, unit and precision wherever it goes
-into or out of your program. Every place a value crosses encodes a
-standard type only through the contract's JSON, storage and text shapes,
-never through an encoder of its own:
+You don't choose how a standard value is sent or stored. Each type has one JSON
+form, one stored form and one text form, and Jadpo uses those everywhere, so a
+value never loses its currency, unit or precision on the way. Read this topic
+when you need to know exactly what a client receives or what a column holds.
 
 | Boundary | Encoding | Specified in |
 |---|---|---|
@@ -504,220 +507,187 @@ never through an encoder of its own:
 | Developer reports | A value as code makes one (`money.from_minor(1050, Currency.gbp)`), which keeps its currency, unit and places and is never read back | [Debugging](17-debugging-and-review.md) |
 | The interpreter and compiled code, native and wasm32 | One runtime crate, so one codec for each shape | This page |
 
-Your app's own structured values are stored as their contract's JSON
-too ([Structured values](05-data.md#structured-values)).
+Your app's own structured values are stored as JSON too ([Structured
+values](05-data.md#structured-values)).
 
 ### Storage layout
 
-Every standard type is stored in one layout, worked out from its parts:
+How a value is stored follows from its parts:
 
-- **An object** is its parts in order, each in as many columns as it
-  takes. An amount of money takes two, its minor units and its
-  currency's code. Another standard object or choice takes its own
-  columns, and a list of text or codes takes one `text[]` column. A
-  `ZonedTime` is two columns, its instant and its zone.
-- **A choice** is its variant's name in a `kind` column, then each field
-  its variants use, once, in the order they first appear. Two variants
-  that use one field name share its column (a `UnitQuantity`'s `amount`,
-  at the finest scale any kind keeps). A column is `NULL` where the
-  stored variant doesn't have that field.
-- **Native where PostgreSQL has the type,** in one column named for the
-  field (a suffix of `""`): ranges in `daterange`, `tstzrange` (an
-  `InstantRange`), `numrange` and `int8range` (a `Range<Duration>` in
-  milliseconds), a `LocalTime` in `time`, a `LocalDateTime` and an
-  event's local times in `timestamp` without a zone, a `Year` and a
-  `UtcOffset` in `smallint`. A `CalendarPeriod` is three `integer`
-  columns, never an `interval`
-  ([Time and calendar additions](#time-and-calendar-additions)).
-- **A range that holds nothing isn't stored.** PostgreSQL keeps every
-  range whose start is its end and that doesn't hold its end as `empty`,
-  without its ends, so it couldn't be read back. Storing one is a fault
-  that says so, and reading `empty` is one too. A `DateRange` of one day
-  holds that day, so it is stored. The compiler doesn't prove at compile
-  time that a stored range isn't empty.
-- **Every standard enum is stored by its code,** as `Currency` is:
-  `Zone` as `Europe/London`, `Locale` as `en-GB`, `HttpMethod` as `GET`,
-  `FileType` as `image/png`.
-- **A quantity's column carries a comment** giving its kind and SI unit,
-  as the units table writes it: `Length in metres (m)`. A column that a
-  choice's variants share names each kind's unit with the variant that
-  holds it. A migration sets the comment with the column and changes it
+| Value | How it is stored |
+|---|---|
+| An object | Its parts in order, each in as many columns as it needs. `Money` takes two, its minor units and its currency's code. A `ZonedTime` takes two, its instant and its zone. A list of text or codes takes one `text[]` column |
+| A choice | The variant's name in a `kind` column, then each field its variants use, once, in the order they first appear. Variants that use one field name share its column (a `UnitQuantity`'s `amount`, at the finest scale any kind keeps). A column is `NULL` where the stored variant doesn't have that field |
+| An enum | Its code, as `Currency` is: `Zone` as `Europe/London`, `Locale` as `en-GB`, `HttpMethod` as `GET`, `FileType` as `image/png` |
+| A range | One column of PostgreSQL's own type: `daterange`, `tstzrange` (an `InstantRange`), `numrange` or `int8range` (a `Range<Duration>` in milliseconds) |
+| A time without a zone | `time` for a `LocalTime`; `timestamp` for a `LocalDateTime` and an event's local times |
+| A `Year` or a `UtcOffset` | `smallint` |
+| A `CalendarPeriod` | Three `integer` columns, never an `interval` ([Time and calendar additions](#time-and-calendar-additions)) |
+| `RichText`, `RichTextBlock` or `LocalisedText` | One `jsonb` column, as your app's [structured values](05-data.md#structured-values) are |
+
+A value in one column has the field's own name, with no suffix. A part that is
+a built-in type but means a standard type is read as the standard type, as
+`OidcClaims`' `email` is read as an `Email`.
+
+#### What the database checks and says
+
+- **A quantity's column has a comment** giving its kind and SI unit, such as
+  `Length in metres (m)`. A column that a choice's variants share names the
+  unit of each. A migration sets the comment with the column and changes it
   with the type, and the migration snapshot records it.
-- **A fixed currency is a check constraint** on each column a type
-  fixes, by the setting that fixes it: a `Money` type's `currency:`, and a
-  rate type's `from:` and `to:` (`<table>_<column>_from_check`). So a
-  stored rate's currencies are always its type's.
-- **An empty value in a field that can't be `none`** reads back as that
-  value: a `ProblemDetails` that says nothing, whose parts may all be
-  `none`, comes back as an empty `ProblemDetails`. In a field that may be
-  `none`, every column `NULL` is `none`, so an empty `ProblemDetails`
-  there reads back as `none`.
-- **A part that is a built-in type held as a standard type** is read as
-  that type, as `OidcClaims`' `email` is read as an `Email`.
-- **JSON-held values.** `RichText`, `RichTextBlock` (a choice whose
-  variants hold lists of objects) and `LocalisedText` are one `jsonb`
-  column each, as your app's [structured values](05-data.md#structured-values)
-  are. The column holds exactly what `json.write` writes for the value,
-  and is read back as `json.read` reads it, with an `Input`'s rules.
-  PostgreSQL keeps `jsonb` in its own key order and spacing, so the
-  stored text isn't byte for byte what was written, but it reads back
-  `==`. Ordering a query by a JSON-held field is refused.
-- **What doesn't read back is a fault,** as any column that doesn't make
-  its type is, named by its field's path and the rule it broke.
+- **A fixed currency is a check constraint.** Where a `Money` type sets
+  `currency:`, or a rate type sets `from:` and `to:`, the column accepts only
+  that currency (`<table>_<column>_from_check`).
 
-**Faults and errors never carry a value.** A value a column can't hold, a
-stored code that isn't one of its enum's, a decimal or a time the
-PostgreSQL wire can't carry, and PostgreSQL's own message for a value it
-can't take (its class 22, whose message may quote the value) are each
-reported by what the value is and the rule it broke, as a `DecodeProblem`
-names the field and the rule. A statement's parameter doesn't know its
-field, so the field isn't named there.
+#### Empty values
+
+- **A range that holds nothing can't be stored.** PostgreSQL would keep it as
+  `empty`, without its ends, so it couldn't be read back. Storing one is a
+  fault that says so, and so is reading `empty`. A `DateRange` of one day holds
+  that day, so it is stored. The compiler doesn't check this for you.
+- **An object whose parts are all `none`** is read back as that object where
+  the field can't be `none`: an empty `ProblemDetails` comes back empty. Where
+  the field can be `none`, every column `NULL` means `none`, so it reads back
+  as `none`.
+
+#### Values kept as JSON
+
+The column holds what `json.write` writes, and is read back as `json.read`
+reads it, with an `Input`'s rules. PostgreSQL keeps `jsonb` in its own key
+order and spacing, so the stored text differs, but the value reads back `==`. A
+query can't be ordered by a field held as JSON.
+
+#### When a value can't be read or written
+
+A column that doesn't make its type is a fault, named by its field's path and
+the rule it broke.
+
+**Faults and errors never include the value.** They say what the value is and
+which rule it broke. That covers a value a column can't hold, a stored code
+that isn't in its enum, a decimal or a time PostgreSQL can't carry, and
+PostgreSQL's own message, which may quote the value. A fault about a
+statement's parameter doesn't name the field, because a parameter doesn't know
+it.
 
 ### Text at a boundary
 
-Text at a boundary is read one way, wherever it arrives:
+Text is read by the same rules wherever it arrives: `text.parse`, a JSON
+string, a path, a query string, a header, a setting or a map's key. It is
+composed to NFC first.
 
-- **One reader per text form.** A built-in type's text is read by one
-  reader, which `text.parse`, a JSON string, a path, a query string, a
-  header, a setting and a map's key all use:
-  - an `Instant` ends in `Z`, also as a `ZonedTime`'s instant in JSON and
-    as an `InstantRange`'s ends;
-  - an `Int` is digits, with a `-` when negative;
-  - a `Decimal` has places after a point, with digits on both sides;
-  - a duration's days are digits.
+| Type | What is read | What is refused |
+|---|---|---|
+| `Instant`, also inside a `ZonedTime` or an `InstantRange` | A time ending in `Z`: `"2026-01-15T12:00:00Z"` | An offset: `2026-10-25T10:30:00+01:00` breaks `format` |
+| `Int` | Digits, with a `-` when negative | `"+5"` |
+| `Decimal` | Digits on both sides of the point | `1_000`, `.5`, `--5` |
+| `Duration` | Days written as digits | `P+1D` |
+| A whole-number standard type (`HttpStatus`, `BasisPoints`) | As `text.parse` reads it | `-0` |
 
-  Text is composed to NFC first. So an `Int` sent as `"+5"`, a `Decimal`
-  written `1_000`, `.5` or `--5`, a duration of days with a sign
-  (`P+1D`) and a whole-number standard type written `-0` are refused.
-- **No request input carries an offset.** Every instant on the wire ends
-  in `Z` (`"2026-01-15T12:00:00Z"`), as [HTTP](07-http.md) and
-  [Time types](10-configuration-and-time.md#time-types) say. An offset is
-  only a way to write an `Instant` literal in source, so a request, a
-  setting and `json.read` refuse one (`2026-10-25T10:30:00+01:00`), also
-  as a `ZonedTime`'s `instant`, breaking `format`.
-- **A place that holds text reads the canonical text** of every standard
-  type that has one. A map's key is a `Money`, a quantity, a `ZonedTime`,
-  a `Range` or a standard object sent as its fields, written as
-  `text.from` writes it. A whole number with a text form of its own
-  (`HttpStatus`, `BasisPoints`) is read as `text.parse` reads it, so `-0`
-  isn't one.
-- **No object in a URL.** A query string and a path's placeholder hold no
-  object ([The query string](07-http.md#the-query-string),
-  [Paths and placeholders](07-http.md#paths-and-placeholders)). The
-  contract's JSON sends an amount of money, a quantity and a `ZonedTime`
-  as an object, so each is `route.query_field_unsupported` or
-  `route.placeholder_type` there, as an object is. A standard object with
-  a canonical text stays out of a query string too, since a query string
-  takes only scalars and enums.
-- **A setting holds the types
-  [What a setting can hold](10-configuration-and-time.md#what-a-setting-can-hold)
-  lists,** read by `text.parse`'s canonical text. The table's "Settings"
-  row names their encoding; it doesn't add types. A `Duration` setting
-  reads `5m` and `PT5M` alike.
-- **A standard named collection crosses a boundary as its type allows:**
-  `type.map_key_boundary` doesn't refuse a `LocalisedText`, whose keys
-  are locales' tags, in an `Input` or an `Output`.
+You can write an offset in an `Instant` literal in code, but never in a
+request, a setting or JSON ([HTTP](07-http.md), [Time
+types](10-configuration-and-time.md#time-types)).
+
+- **A map's key** can be any standard type that has a text form, including
+  `Money`, a quantity, a `ZonedTime` or a `Range`. It is written as `text.from`
+  writes it.
+- **A URL holds no objects.** `Money`, a quantity and a `ZonedTime` are sent as
+  objects, so each is `route.query_field_unsupported` in a query string ([The
+  query string](07-http.md#the-query-string)) and `route.placeholder_type` in a
+  path ([Paths and placeholders](07-http.md#paths-and-placeholders)). A query
+  string takes only single values and enums, so it refuses a standard object
+  that has a text form too.
+- **A setting** holds only the types in [What a setting can
+  hold](10-configuration-and-time.md#what-a-setting-can-hold). A `Duration`
+  setting reads `5m` and `PT5M` alike.
+- **A `LocalisedText`,** whose keys are locales' tags, is allowed in an `Input`
+  or an `Output`: `type.map_key_boundary` doesn't refuse it.
 
 ### JSON at a boundary
 
-Every standard type's JSON has one encoder:
+A type's JSON, and its description in OpenAPI, come from one definition, so
+they always agree.
 
-- **Each type's JSON is read and written from one description of it.**
-  `Money`, `ZonedTime` and every quantity are sent as an object of the
-  members their type lists, each a kind of member: a whole number of
-  minor units, a standard enum's code, an instant, a decimal written as
-  text, or one of the kind's units. OpenAPI describes it from the same
-  list.
-- **A part is described as its type.** In OpenAPI, a standard object's
-  part that is a standard type a built-in type holds is that type's
-  schema: `OidcClaims`' `email` is a string of `format: email` and its
-  `picture` one of `format: uri`.
-- **Zones and sign counts.** A `ZonedTime`'s `zone` is read ignoring
-  case, as a `Zone` is, and OpenAPI lists its zones by name, as it does a
-  `Zone`'s. A `WebAuthnCredential`'s `sign_count` is a JSON number.
-- **A JSON object that names a member twice isn't a document Jadpo
-  reads.** `json.read` gives `malformed`, and a request's body is refused
-  as any body that isn't JSON is, whether the object is an `Object`'s, an
-  `Input`'s or a map's. Another reader might keep the other value, so the
-  value read could be one the sender didn't mean; `crypto.verify_jwt`
-  refuses a token whose claims do the same. A set's repeated item stays a
-  `duplicate` problem, since it is a value, not the document's shape.
-- **The reader is Jadpo's own:** RFC 8259's grammar as `serde_json` reads
-  it, with the same 128 levels of nesting. It reads every number's double
-  correctly rounded, and keeps each number's text as written beside the
-  document.
+- **`Money`, `ZonedTime` and every quantity are objects.** Their members are
+  whole numbers of minor units, an enum's code, an instant, a decimal written
+  as text, or a unit.
+- **A part is described as its type.** In OpenAPI, `OidcClaims`' `email` is a
+  string of `format: email` and its `picture` one of `format: uri`. A
+  `WebAuthnCredential`'s `sign_count` is a JSON number.
+- **A zone's name is read ignoring case,** also inside a `ZonedTime`, and
+  OpenAPI lists the zones by name.
+- **An object that names a member twice is refused.** Another reader might keep
+  the other value, so the one read could be one the sender didn't mean.
+  `json.read` gives `malformed`, a request's body is refused as any body that
+  isn't JSON is, and `crypto.verify_jwt` refuses a token whose claims do the
+  same. A set with a repeated item is JSON, so that stays a `duplicate`
+  problem.
+- **JSON can be nested up to 128 levels deep.** Its grammar is RFC 8259's.
+  Numbers are correctly rounded.
 
 ### SQL literals
 
-A literal in SQL is the value the storage codec makes for it:
+When you write a value in a query's condition or a backfill, Jadpo turns it
+into what the field's column holds. You need this section only when you read
+the SQL Jadpo writes.
 
-- **The literal is decoded for its field first,** exactly as a value in a
-  request body is: `"2026-10-25"` where a `CalendarDate` goes is the date,
-  `5` where `scale: 2` goes is `5.00`, `20%` is the fraction `0.20`,
-  `2.5km` its metres, and `Currency.gbp` the code `GBP`. The same codec
-  then makes both the runtime's parameters and the compiler's literals.
-- **A parameter wherever the statement takes one.** A query's, a `get`'s
-  and an include's conditions, a lifecycle's `visible:` and `when:`, a
-  transition's `set:`, a create's `initial:`, a purge, and a membership's
-  roles in policy bind each literal and enum value as a parameter, the
-  value the codec made. PostgreSQL plans each run of a statement with its
-  parameters' values, so a bound `visible:` still proves a partial
-  index's predicate. `jadpo sql` shows a bound literal's parameter as SQL
-  writes its value: `$3: 'live' · text`.
-- **Written as SQL text only where a statement takes no parameters:** a
-  partial index's predicate (DDL), a migration's backfill (its
-  `postgres.sql` runs as written), and the identity statements whose
-  parameters are fixed (a passkey's, a session's and a service key's
-  lookup, for the caller's `active:` and its policy). The compiler's own
-  text, a column's comment and the codes a check constraint names, is
-  escaped the same way.
-- **How the SQL text is written.** It is PostgreSQL's spelling of the
-  codec's value, cast where the bare spelling could read as another type:
-  - text is quoted, with each `'` doubled. When it holds a backslash or an
-    ASCII control character, it is an escape string (`E'...'`) with each
-    backslash doubled and each control character escaped. So
-    `standard_conforming_strings` can't change its meaning, and it stays on
-    one line: a migration's sections are read line by line, so a `\r`
-    would be dropped, and a line of text starting `-- store:` would be read
-    as a section of its own;
-  - an instant is written in UTC with `+00`, so the session's `TimeZone`
-    can't change it;
-  - a number is written only when it is digits, a sign and a point.
-- **Text holding NUL is never stored.** PostgreSQL text can't hold the
-  NUL character: a backfill holding it is `migration.decision_invalid`, a
-  predicate holding it isn't written (the index holds every row), and a
-  condition binds it, which the store refuses as it refuses a runtime
-  value holding one.
-- **A backfill takes every literal its field's type has,** an instant, a
-  date, a duration, a quantity and a percentage included, each checked as
-  any literal of its type is, so a standard type's own check (an email
-  address's) refuses a backfill that breaks it.
-- **A literal is never absent,** so comparing an optional field with a
-  literal in a `where:` line, or testing it `in` a list of literals,
-  compiles; it isn't `query.optional_value`.
-- **A value held in several columns or as JSON is laid out when the query
-  runs.** A parameter compared with such a field, or an enum value
-  compared with one kept as JSON, is laid out by the runtime as a write
-  keeps it: each column bound as a parameter of its own, by the codec that
-  writes the columns, or its JSON, written by the field's own codec; each
-  item of a list given for `in` the same. An index's predicate takes no
-  parameters, so a lifecycle's condition tests such a field only for
-  `none`.
+**A literal is read for its field first,** as a value in a request body is.
+`"2026-10-25"` compared with a `CalendarDate` is the date, `5` where `scale: 2`
+goes is `5.00`, `20%` is the fraction `0.20`, `2.5km` is its metres, and
+`Currency.gbp` is the code `GBP`.
+
+**It is then sent as a parameter,** wherever the statement takes one. That
+covers the conditions of a query, a `get` and an include, a lifecycle's
+`visible:` and `when:`, a transition's `set:`, a create's `initial:`, a purge,
+and the roles in a policy. PostgreSQL plans each run with its parameters'
+values, so a `visible:` sent this way can still use a partial index. `jadpo
+sql` shows the value: `$3: 'live' · text`.
+
+**It is written into the SQL only where a statement takes no parameters:**
+
+- a partial index's predicate;
+- a migration's backfill, whose `postgres.sql` runs as written;
+- the lookups of a passkey, a session and a service key, for the caller's
+  `active:` and its policy.
+
+Values written into SQL are escaped so that no session setting can change what
+they mean:
+
+- text is quoted, with each `'` doubled. Text with a backslash or an ASCII
+  control character is written as an escape string (`E'...'`), which also keeps
+  it on one line, since a migration is read line by line;
+- an instant is written in UTC with `+00`;
+- a number is written only when it is digits, a sign and a point.
+
+A column's comment and the codes in a check constraint are escaped the same way.
+
+Some cases to know about:
+
+- **Text holding the NUL character can't be stored,** because PostgreSQL text
+  can't hold it. A backfill with one is `migration.decision_invalid`. An index
+  leaves the predicate out and holds every row. A condition sends it, and the
+  store refuses it as it refuses any value holding one.
+- **A backfill takes every literal its field's type has,** including an
+  instant, a date, a duration, a quantity and a percentage. Each is checked by
+  the type's own rules, so a bad email address is refused.
+- **A literal is never `none`.** So you can compare an optional field with a
+  literal in a `where:` line, or test it `in` a list of literals, without
+  `query.optional_value`.
+- **A value held in several columns, or as JSON,** is compared column by
+  column, or as its JSON, and so is each item of a list given for `in`. An
+  index's predicate takes no parameters, so a lifecycle's condition can test
+  such a field only for `none`.
 
 ## Changing a standard type's encoding
 <!-- topic: standard-type-encodings (was changing-a-standard-type-s-encoding) -->
 
-Upgrading Jadpo never makes your stored data unreadable. A Jadpo release
-changes how a standard type is sent, stored or written as text only
-together with a reader for the old form and a release note. A golden file
-per type, built from its examples, pins every form, so a change can't pass
-unnoticed.
+Upgrading Jadpo never makes your stored data unreadable. An encoding is how a
+standard type is written as text, as JSON and in a column. When a release
+changes one, it says so in its release notes and still reads the old form.
 
-A value outlives the release that wrote it wherever it is kept: in a
-column, in an event waiting to be delivered, in a passkey, in a signed
-session cookie. Each of those records which encoding wrote it. So a
-release that changes a form reads what an earlier release kept with that
-release's reader, and an upgrade never strands it.
+This matters because values outlive the release that wrote them: an event
+waiting to be delivered, a passkey, a signed session cookie. Each of those
+records which encoding wrote it, so a later release knows how to read it. You
+don't have to do anything.
 
 The encodings each release writes, as its release notes list them:
 
@@ -726,81 +696,68 @@ The encodings each release writes, as its release notes list them:
 | 1 | 0.1.0 | The first: every standard type's forms as its golden file holds them |
 | 2 | the next | `Jwk` holds `key_ops`, sent as RFC 7517's member and stored in a `text[]` column of its own; encoding 1's `Jwk` reads as `none` there; `PhoneKind` is new, written as its variant's name; `Matter.SetupCode` is new, a secret value written only redacted and never stored |
 
-- **What a golden file pins.** For each valid example of the type: its
-  canonical text (`none` for a type with no single text form, or for a
-  secret value), the JSON the route codec writes, and each storage
-  column's value as it is written into a statement, which is the value
-  the runtime binds. Above them it records each column's suffix,
-  PostgreSQL type and comment. A secret value's JSON is the redaction the
-  codec writes, and a secret value is stored `never`. `Feature` and
-  `FeatureCollection` are read and written through a program whose
-  properties are `{ name }`, as their examples' are, since their second
-  type argument is always your app's own object. People's formats aren't
-  pinned: CLDR's wording isn't an encoding, and no stored value holds it.
-- **One encoding number for a whole release,** currently 1, not one per
-  type. A row or a token holds values of many types, so one number says
-  which reader each needs. A golden file records the encoding that last
-  changed it. A form whose type's file records an encoding at or past the
-  release's can't be rewritten, so changing a form means raising the
-  encoding, and the release notes' row for that encoding must name every
-  type whose file it changed. A new type, or an example added or dropped,
-  changes no form. A type dropped from the release keeps failing the
-  test, since a release keeps reading every type it wrote.
-- **Where the encoding is recorded:** in a signed part's payload (`enc`);
-  in `jadpo_outbox.encoding` for an event's payload, which a delivery
-  reads it by; in `jadpo_batch_runs.encoding` for a batch run's saved
-  values and `key:`; and in `jadpo_passkeys.encoding` for a passkey, which
-  is stored as `WebAuthnCredential`'s contract JSON
-  ([Encodings in system tables](05-data.md#encodings-in-system-tables)).
-  A sealed value keeps its own version byte, which says how it is sealed,
-  not how what it holds is written. An idempotency key's stored response
-  is the bytes that were sent, read back as they were, and holds no
-  encoding.
-- **What was kept before encodings were recorded** is read as it was
-  written, by the reader it was kept with: a signed part without `enc`,
-  whose members are encoding 1's, and a passkey whose `encoding` is
-  `NULL`, whose count is a number or its digits.
-- **An encoding this release doesn't know,** a later release's, is never
-  guessed at. A signed part with one opens nothing and the record is
-  read, a passkey is refused, an event's delivery is parked and a batch
-  run ends `failed`.
-- **An entity's own columns record no encoding.** A form that changes
-  their columns' types shows in the migration snapshot, so `jadpo check`
-  asks for a migration. A form that changes what a column of the same
-  type holds needs the release to provide the migration that rewrites
-  stored values. No release has needed one yet.
+### Where the encoding is recorded
+
+One number covers a whole release, currently 2, because one row or token holds
+values of many types.
+
+| What is kept | Where its encoding is |
+|---|---|
+| A signed part, such as a session cookie | `enc`, in its payload |
+| An event's payload | `jadpo_outbox.encoding` |
+| A batch run's saved values and `key:` | `jadpo_batch_runs.encoding` |
+| A passkey, kept as `WebAuthnCredential`'s JSON | `jadpo_passkeys.encoding` ([Encodings in system tables](05-data.md#encodings-in-system-tables)) |
+
+Two things don't record it. An encrypted value keeps a version byte of its own,
+which says how it is sealed and not how its contents are written. An
+idempotency key's stored response is the bytes that were sent.
+
+A signed part without `enc`, or a passkey whose `encoding` is `NULL`, was kept
+before encodings were recorded, and is read as encoding 1 wrote it.
+
+### An encoding from a later release
+
+If you go back to an older release, it may meet an encoding it doesn't know. It
+never guesses. A signed part opens nothing and the record is read instead, a
+passkey is refused, an event's delivery is parked, and a batch run ends
+`failed`.
+
+### Your entities' columns
+
+A table's own columns record no encoding. If a release changes a type's
+columns, the migration snapshot shows it and `jadpo check` asks for a
+migration. If a release changes what a column holds without changing its type,
+the release has to provide the migration that rewrites the values. No release
+has needed one yet.
+
+### How a change is caught
+
+Each type has a golden file: a record of the text, the JSON and the column
+values its examples give, with each column's suffix, PostgreSQL type and
+comment. A test compares them on every change to Jadpo, so a form can't change
+without a new encoding number and a line in the table above. A secret value's
+file holds the redaction and says it is `never` stored. What `text.format`
+shows people isn't pinned, since its wording comes from CLDR and is never
+stored.
 
 ## Packages use the standard types
 <!-- topic: packages-use-the-standard-types -->
 
-When you declare a type with the same shape as a standard type, the
-compiler reports the error `type.standard_exists` and points you at the
-standard type. It does this in a package's public types (the ones
-`surface.jadpo_record` lists) and in your app's own code alike, because
-an app's `Location { lat, lng }` reaches its API and its tables exactly
-as a package's would. You can
-[decline](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason) it,
-so a type with a genuinely different meaning is kept, with a reason on
-its declaration.
+If you declare a type with the same shape as a standard type, the compiler
+reports the error `type.standard_exists` and names the standard type to use. A
+`Location { lat, lng }` in your app would reach its API and its tables, where
+every other program expects a `Point`. The check covers your app's own code and
+the types a package makes public (the ones `surface.jadpo_record` lists).
 
-The check matches by shape and by the common names for each field, not by
-exact names. It matches an `Object` declaration whose only fields are
-those in the table below, in any order, none of them optional (`T?`).
+If your type really means something different, keep it with a reason on its
+declaration
+([decline](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
 
-Only distinctive shapes match, to keep false matches rare across hundreds
-of types. A shape matches when it has:
+### What matches
 
-- at least two fields;
-- at least one field name that belongs to the domain rather than being
-  generic: `latitude`, `currency` and `iban` count, but `name`, `value`,
-  `id`, `code`, `type` and `text` don't;
-- field types that line up with the standard's, such as numbers for
-  coordinates, or text or an enum for a currency;
-- no fields beyond those.
-
-Single-value types never match by shape. A declaration with a standard
-type's name is already an error, and a differently named `Text` says
-nothing about what it holds.
+The check looks at an object's fields and at the common names for each, not at
+the type's name. An `Object` matches when its fields are exactly those in this
+table, in any order, with none of them optional (`T?`):
 
 | Standard type | Matches an `Object` whose only fields are |
 |---|---|
@@ -810,9 +767,15 @@ nothing about what it holds.
 | `Colour` | `r`, `g`, `b` and optionally `a`, or `red`, `green`, `blue` and optionally `alpha`, built on `Int` or `Decimal` |
 | `LineString`, `Polygon` | a list of a type that itself matches `Point` (`points`, `coordinates`), and nothing else |
 
-The other vocabulary types are single values (`Email`, `Country`,
-`PhoneNumber`), where a shape says nothing, so a package's
-`type Iso2 = Text { pattern: "[A-Z]{2}" }` isn't flagged.
+Only distinctive shapes are in the table, so false matches are rare. Each has
+at least two fields, or a list of points, and at least one field name that
+belongs to its subject, such as `latitude` or `currency`. Names like `name`,
+`value`, `id`, `code`, `type` and `text` don't count.
+
+A type that holds a single value, such as `Email`, `Country` or `PhoneNumber`,
+never matches by shape: a package's `type Iso2 = Text { pattern: "[A-Z]{2}" }`
+isn't flagged. Giving a type of your own a standard type's name is always an
+error.
 
 Here is the error for a package that declares its own point:
 
@@ -832,116 +795,100 @@ The error stops `check` and the build until you do one of two things.
 
 ### Swap to the standard type
 
-For a type not yet stored or on the wire, the fix makes the swap in one
-step, and an agent may apply it: `jadpo fix <name> swap`, or the editor's
-quick fix ([A release that adds a standard type](#a-release-that-adds-a-standard-type)).
-Where the provider sends another form, convert at the edge, in a
+If the type isn't stored or sent yet, the fix changes your code in one step,
+and an agent may apply it: `jadpo fix <name> swap`, or the editor's quick fix
+([A release that adds a standard type](#a-release-that-adds-a-standard-type)).
+Where a provider sends another form, convert it where it arrives, in a
 package's `wire:` or `decode:`.
 
-For a type already stored or in an API record, the fix writes the edit,
-brings up to date the records it changes, and writes the data
-migration, as `jadpo migrate new swap_<name>` would. The change goes
-through the existing `ApiChange` and `DataChange`
-[acceptances](18-records-and-manifest.md#acceptances), which a person
-gives: the fix ends by naming `jadpo acceptance new swap_<name>`.
+If the type is already stored or in an API record, the fix also updates the
+records it changes and writes the data migration, as `jadpo migrate new
+swap_<name>` would. A person then accepts the change, through the usual
+`ApiChange` and `DataChange`
+[acceptances](18-records-and-manifest.md#acceptances): the fix ends by naming
+`jadpo acceptance new swap_<name>`.
 
-- **What the migration does.** A field of the type moves to the standard
-  type's columns, as any field whose column changes type does
-  ([Changing a column's type](05-data.md#changing-a-columns-type)). Its
-  new columns are filled in Jadpo from the old column's JSON, with
-  nothing to decide: each part of the standard type is read from the
-  member the swap renamed, by the part's own reader, then kept and checked
-  by the field's rules. `changes.jadpo` says so in a comment.
-- **Inside a value kept as JSON.** A swapped type held inside a
-  structured value, as in a `List<Slot>` or an object holding a `Slot`,
-  is converted where it is: the value stays in its column, each such
-  object in it is read as above, and the whole value is then read by the
-  field's type now, as a request's body is, and written back in place.
-  A value its type already reads is left as it is.
-- **Held as text.** A type that held text in a column of its own, as a
-  `type.standard_clash` on a `Text` does, moves to the standard type's
-  columns, each stored text read whole by the standard type's own reader,
-  the one every boundary reads it with.
-- **A value that doesn't convert** stops the migration at its record,
-  naming the record's key and the rule, never the value, as any backfill
-  that faults does. A `backfill:` written for the field replaces the
+The migration converts the stored values for you:
+
+- **A field of the type** moves to the standard type's columns, as any field
+  whose column changes type does ([Changing a column's
+  type](05-data.md#changing-a-columns-type)). Each part is read from the old
+  column's JSON, by the name the swap renamed, and checked by the field's
+  rules. There is nothing to decide, and a comment in `changes.jadpo` says so.
+- **Inside a value kept as JSON,** such as a `List<Slot>` or an object holding
+  a `Slot`, the value stays in its column. Each such object in it is converted,
+  then the whole value is read by the field's new type and written back. A
+  value the new type already reads is left as it is.
+- **A type that held text** in a column of its own, as a `type.standard_clash`
+  on a `Text` does, has each stored text read by the standard type.
+- **A value that doesn't convert** stops the migration at its record. The
+  message names the record's key and the rule, never the value. To decide such
+  values yourself, write a `backfill:` for the field, which replaces the
   conversion.
-- **A migration already due.** Where the project already needed a
-  migration, the fix writes none: the `jadpo migrate new` it needs
-  converts the swapped fields with the rest, since the conversion is
-  read from the snapshots, as it is after a swap made by hand.
+- **If the project already needed a migration,** the fix writes none. The
+  `jadpo migrate new` you run next converts the swapped fields with the rest,
+  as it does after a swap made by hand.
 
 ### Decline, with a reason, on the type itself
 
-Write the usual [decline line](01-project-layout-and-modules.md#writing-a-decline)
-directly above the declaration:
-`decline type.standard_exists: "Grid squares, not WGS84 degrees"`. An
-agent or a person may decline. `jadpo approval` lists every decline with
-its reason, so declining by reflex shows in review.
+Write a [decline line](01-project-layout-and-modules.md#writing-a-decline)
+directly above the declaration: `decline type.standard_exists: "Grid squares,
+not WGS84 degrees"`. An agent or a person may decline. `jadpo approval` lists
+every decline with its reason, so a careless one shows in review.
 
 ### False matches
 
-The cost of matching by shape is false matches: an `Object` of `x` and
-`y` grid cells, or an `amount` and `currency` that are a quote rather
-than money, matches. The required reason handles them, and review sees
-each one.
+A shape can match when the meaning differs, such as an `amount` and `currency`
+that are a quote and not money. Decline it, and the reason you write is what a
+reviewer sees.
 
 ### Where the error is reported
 
-The error above is a package's. `jadpo package check` reports it in a
-package's own repository, and `jadpo check` reports it for an installed
-package or your app's own integration, on its `public` types only. A type
-a package keeps to itself is the shape it decodes from
-([Decoding](11-integrations.md#decoding)). On your app's code the error
-reads as under [Errors](#errors).
+The error above is a package's. `jadpo package check` reports it in the
+package's own repository, and `jadpo check` reports it for an installed package
+or your app's own integration. Both look only at `public` types, since a type a
+package keeps to itself is the shape it decodes from
+([Decoding](11-integrations.md#decoding)). On your app's code the error reads
+as under [Errors](#errors).
 
-`Colour`'s alpha is the first field a shape lets an `Object` leave out.
-`LineString` and `Polygon` match through a list, which is one shape, so
-the error names both ([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats); its example is
-under [Errors](#errors)).
+`LineString` and `Polygon` have the same shape, a list of points, so the error
+names both ([GeoJSON and other
+formats](20-geospatial.md#geojson-and-other-formats)). Its example is under
+[Errors](#errors).
 
 ### Reference lists ship with Jadpo
 
-The `Country`, `Language` and `PhoneNumber` lists ship with each Jadpo
-release, as the time-zone database does. Fixed reference data is declared
-in the release, as these enums, not by applications.
+The lists behind `Country`, `Language` and `PhoneNumber` come with each Jadpo
+release, as the time-zone database does. Your app doesn't declare them.
 
 ## A release that adds a standard type
 <!-- topic: standard-type-clashes (was a-release-that-adds-a-standard-type) -->
 
-When a Jadpo upgrade adds a standard type with a name your app already
-uses for a type of its own, your app never breaks silently. The first
-`check` after the upgrade reports each clash as the error
-`type.standard_clash`, naming the standard type and the release that
-added it. Each release's notes list the names it adds. There are two
-fixes:
+A Jadpo upgrade may add a standard type with a name your app already uses. Your
+code never changes meaning silently: `jadpo check` reports the error
+`type.standard_clash`, naming the standard type and the release that added it,
+until you fix it. There are two ways:
 
-- **Swap to the standard type.** This is the same swap as
-  `type.standard_exists` offers: every reference to your type becomes a
-  reference to the standard one, each field the shape matched is read by
-  the standard field's name, and your declaration goes.
-- **Rename your type,** keeping its own meaning under a name of its own.
+- **Swap to the standard type,** when yours means the same thing. Every
+  reference to your type becomes a reference to the standard one, each matched
+  field is read by the standard field's name, and your declaration goes. This
+  is the swap `type.standard_exists` offers.
+- **Rename your type,** when it means something of its own.
 
-`jadpo fix` applies whichever you pick, through the same code as the
-editor's quick fix ([Editor support](14-tooling.md#editor-support)).
+You can't decline this error, since two declarations can't share a name. While
+it stands, the name means the standard type, so you may see other errors as
+well. The rename clears them.
 
-The clash is reported on every declaration named like a standard type,
-whenever it was written. The checker keeps no record of the release a
-project last checked with, so "the first `check` after the upgrade" is
-every `check` until the clash is fixed.
+A type named like one of the language's own types, such as `Text` or `Int`, is
+`semantic.duplicate_declaration` instead. A declaration reported as a clash is
+never also reported as `type.standard_exists`.
 
-For a standard type's name, `type.standard_clash` replaces
-`semantic.duplicate_declaration`'s "is a built-in type". A language
-type's name, such as `Text` or `Int`, keeps
-`semantic.duplicate_declaration`. The clash can't be declined, since two
-declarations can't share a name, and a declaration it names is never
-also `type.standard_exists`. While it stands, a reference to the name
-means the standard type. The errors that gives are the swap's, and the
-rename clears them.
+### Running the fix
 
-`jadpo fix` with no arguments lists each finding it can fix.
-`jadpo fix <name> swap` or `jadpo fix <name> rename <NewName>` makes one,
-listing what changed file by file:
+`jadpo fix` on its own lists each finding it can fix. `jadpo fix <name> swap`
+or `jadpo fix <name> rename <NewName>` makes the change, and lists what changed
+file by file. The editor's quick fix does the same swap ([Editor
+support](14-tooling.md#editor-support)):
 
 ```text
   domains/rooms/types/slot.jadpo
@@ -961,57 +908,48 @@ listing what changed file by file:
 
 ### The swap
 
-The swap is offered on a type only. A failure, an event, an email or an
-entity named like a standard type is renamed instead.
+Only a type can be swapped. A failure, an event, an email or an entity named
+like a standard type is renamed instead.
 
-The swap deletes the declaration, with its comments and `decline` line,
-and its file when nothing else is in it. It writes the standard type's
-name at each reference in the files that can see the declaration. It
-renames each field the shape matched where it is read: in a body by what
-the name resolved to, elsewhere as `Type.field` is written. And it takes
-the name out of `use` lines. Whether the standard type fits is decided by
-checking the result, not by comparing shapes beforehand.
+The swap deletes your declaration, with its comments and its `decline` line,
+and the file when nothing else is in it. It then writes the standard type's
+name at each reference, renames the matched fields where they are read, and
+takes the old name out of `use` lines. Whether the standard type fits is
+decided by checking the result.
 
 ### The rename
 
-The rename writes the new name at the declaration and at every reference
-in the files that can see it, `use` lines included. It moves the file
-named after the declaration to the new name's file. The new name must be
-an unused `UpperCamelCase` name that reads back from its file name, or
+The rename writes the new name at the declaration and at every reference, `use`
+lines included, and renames the declaration's file to match. The new name must
+be an unused `UpperCamelCase` name that reads back from its file name, or
 `jadpo fix` refuses it with `cli.fix_arguments`.
 
-The rename belongs to `jadpo fix` alone and isn't a general
-`jadpo rename`, so it writes no identity line
-(`database/identities.json`). A rename whose result changes stored data
-or an API record stops on that error. The editor offers only the swap,
-since a quick fix can't ask for a name.
+Only `jadpo fix` renames. The editor offers just the swap, since a quick fix
+can't ask for a name. The rename writes no identity line
+(`database/identities.json`), so one that would change stored data or an API
+record stops on that error.
 
 ### Naming what to fix
 
-The name you give `jadpo fix` is the declaration's, as its finding names
-it. A name that two domains each declare privately is refused, naming
-both places.
+Give `jadpo fix` the declaration's name, as the error shows it. If two domains
+each declare that name privately, the fix is refused and names both places.
 
 ### A fix never adds an error
 
-Each fix is checked once made. A fix whose result has an error the
-project didn't have, by rule and headline, changes nothing and shows that
-error. A swap to a standard enum that lacks a variant your code names is
-refused this way. Errors the project already had stay, so you fix one
-finding at a time even while other errors stand: `jadpo check` shows
-them, and `jadpo fix` says how many findings are left. A swap of a type
-already stored or in an API record leaves two kinds of error for later,
-which it doesn't count as added: the migration it writes, and the
-acceptances a person gives
-([Swap to the standard type](#swap-to-the-standard-type)).
+Each fix is checked before it is kept. If the result has an error the project
+didn't have, nothing changes and you see that error. A swap to a standard enum
+that lacks a variant your code names is refused this way.
+
+Errors you already had stay, so you can fix one finding at a time. `jadpo
+check` shows them, and `jadpo fix` says how many findings are left. A swap of a
+type already stored or in an API record leaves two things for you, which don't
+count as added errors: running the migration it writes, and the acceptances a
+person gives ([Swap to the standard type](#swap-to-the-standard-type)).
 
 ### Names each release adds
 
-Each standard type records the release it ships in, as
-`major.minor.patch`. Every type built before Jadpo's first release
-carries `0.1.0`, the workspace's version. A type added since the last
-release carries the next minor release, the one that will ship it. The
-names each release adds, as its release notes list them:
+These are the names each release added. Every type built before Jadpo's first
+release is under `0.1.0`:
 
 | Release | Standard types it adds |
 |---|---|
@@ -1019,17 +957,15 @@ names each release adds, as its release notes list them:
 | 0.8.0 | `PhoneKind` |
 | 0.10.0 | `Matter.SetupCode` |
 
-The example of `type.standard_clash` is under [Errors](#errors). The
-editor's quick fix is titled "Swap for the standard ...". It is
-unavailable where the swap changes stored data, since only `jadpo fix`
-writes the migration.
+[Errors](#errors) has an example of `type.standard_clash`. In the editor the
+quick fix is called "Swap for the standard ...". It isn't offered where the
+swap changes stored data, since only `jadpo fix` writes the migration.
 
 ## What every operation follows
 <!-- topic: what-every-operation-follows -->
 
-Every namespace follows the same rules, so a call you haven't seen before
-reads like one you have. Here are some calls, and what they give. Save this
-as `main.jadpo` and run `jadpo test main.jadpo`:
+Every namespace follows the same rules, so a call you haven't seen before reads
+like one you have. Save this as `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=every-operation
 test "calls through the standard library" {
@@ -1040,93 +976,101 @@ test "calls through the standard library" {
 }
 ```
 
-`text.` and `list.` are built-in namespaces, so nothing is imported.
+| Line | What it does |
+|---|---|
+| `assert text.trim("  Rye loaf ") == "Rye loaf"` | `text.trim` takes the spaces off both ends |
+| `assert text.split("flour,sugar,,eggs", ",") == ["flour", "sugar", "", "eggs"]` | `text.split` cuts at each comma. The empty part between two commas is kept |
+| `assert text.pad_start(text.from(42), 6, fill: "0") == "000042"` | `text.pad_start` fills with zeros up to 6 characters. `text.from` makes the number text first |
+| `assert list.sum([3, 4, 5]) == 12` | `list.sum` adds the items |
 
-- **One namespace per type it works on:** `list.`, `set.` and `map.` for
-  `List<T>`, `Set<T>` and `Map<K, V>`, `text.` for text, `money.` for
-  `Money`. The namespace says what the first argument is, so
-  `set.contains` and `list.contains` stay distinct where they behave
-  differently (order, repeats).
-- **Always called through its namespace:** `text.trim(name)`, never
-  `trim(name)` ([Project layout and modules](01-project-layout-and-modules.md)).
-  A namespace's name can't be used to name a declaration, domain,
-  library, parameter or variable. A field or a named argument can still
-  be called `text`, since `note.text` and `set:` are never read as the
-  namespace.
-- **A moved operation keeps working while you rename the call.** A call
-  to an operation, or through a namespace, that the library has moved is
-  the error `semantic.standard_operation_moved` where it is resolved,
-  with an edit to the new name. Meanwhile it is checked as the operation
-  it moved to.
-- **One name for each operation, and a name from another language says
-  which.** The library never adds a second name for an operation, so
-  `list.length(items)` is [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md),
-  and since `length` is what other languages call `list.count`, the error
-  says so and its edit writes `list.count`. A short list of the names
-  other languages use for the operations `list`, `set`, `map` and `text`
-  have is kept beside the library (`jadpo_std::other_names`), and a name
-  on it is never callable. Where the operation takes more than the call
-  has, as `list.sort_by` takes the key to sort by, the error names the
-  operation and offers no edit. The same name in another case or with its
-  underscores moved (`groupBy` for `group_by`) is the operation itself.
-  A bare name several namespaces answer to, such as `length` (`text.length`,
-  `geo.length`, and `list.count` in other languages), is
-  [`semantic.standard_operation_qualification`](../errors/semantic.standard_operation_qualification.md),
-  and the operation it points to is the one that fits the call's first
-  value; where the value's type isn't known, the error names each.
-- **Pure, with one named exception.** Each operation gives the same
-  result for the same arguments, in the interpreter and on every compiled
-  target, and may be called in a function. The exception is randomness:
-  `random.*`, `crypto.encrypt` and `crypto.hash_password` read the random
-  generator, so, as with `clock.now`, you call them only in actions, and
-  tests fix their results.
-- **Reference data is pinned.** Unicode data (case mapping, white space,
-  the slug's decomposition), CLDR formats and ISO lists are fixed
-  versions shipped with Jadpo, and upgrading them is a reviewed change, as
-  the time-zone database is.
-- **Representations in, representations out**
-  ([Expressions and operators](03-logic.md#expressions-and-operators)). A
-  parameter written `Text` takes any value built on `Text`, `Email` and
-  `Url` included, and one written `Bytes` any value built on `Bytes`. A
-  result written `Text` is plain text, which you turn into a named type by
-  constructing it. A result keeps the argument's named type only where the
-  operation returns one of its arguments or their items unchanged
-  (`integer.max`, `list.filter`, `set.union`), since only then can no rule
-  break.
-- **Named arguments only where a value needs saying**
-  ([Calling](03-logic.md#calling)). The first arguments are positional,
-  and options and modes are named, as `rounding:` is.
-- **Failures are typed** ([Failures](04-failures.md)). An operation that
-  can fail names each condition it fails on, and the call's `attempt` maps
-  each by that name, as `dst:` and `invalid_day:` are mapped in
-  [Zones and local times](10-configuration-and-time.md#zones-and-local-times).
-  The failure is `invalid_value`, and `invalid:` covers every condition
-  without its own arm. Overflow is a defect, as it is for `+`.
-- **Bad arguments are ruled out while compiling where they can be,** as
-  `/` rules out a zero divisor. Beside `never_zero`, an operation's
-  argument can be `never_empty` (a literal isn't `""`, and a value's type
-  has a `min_length` of at least 1) or `never_negative` (a literal isn't
-  below 0, and a value's type has a `min` of at least 0).
-- **Results carry facts for proofs.** A result whose type can't say its
-  bounds carries them in the operation table, as `list.count`'s
-  `at_least: 0` does ([Values and types](02-values-and-types.md)), so
-  constructing a value from it needs no arm for a rule it can't break.
-  `at_most_length_of` marks a text result never longer than an argument
-  (`text.trim`, `text.keep_first`). So `Title(text.trim(title))` can't
-  break `Title`'s `max_length`, though it can still break `min_length` or
-  a `pattern`.
+`text.` and `list.` are built in, so nothing is imported.
+
+### Names and namespaces
+
+There is one namespace for each kind of value: `list.`, `set.` and `map.` for
+collections, `text.` for text, `money.` for `Money`. The namespace says what
+the first argument is, so `set.contains` and `list.contains` can behave
+differently.
+
+You always write the namespace: `text.trim(name)`, never `trim(name)` ([Project
+layout and modules](01-project-layout-and-modules.md)). You can't use a
+namespace's name for a declaration, domain, library, parameter or variable. A
+field or a named argument can still be called `text`, since `note.text` and
+`set:` are never read as the namespace.
+
+Each operation has one name. If you use the name another language gives it, the
+compiler tells you the right one:
+
+- **A name from another language,** as in `list.length(items)`, is
+  [`semantic.unknown_callee`](../errors/semantic.unknown_callee.md), with an
+  edit that writes `list.count`. The same goes for another spelling of the
+  right name (`groupBy` for `group_by`). There is no edit where the operation
+  needs more than you wrote, as `list.sort_by` needs a key.
+- **A bare name** that several namespaces could mean, such as `length`, is
+  [`semantic.standard_operation_qualification`](../errors/semantic.standard_operation_qualification.md).
+  It points to the one that fits the call's first value, or names each where
+  that value's type isn't known.
+- **An operation that has moved** is `semantic.standard_operation_moved`, with
+  an edit to the new name.
+
+### Arguments and results
+
+- **An operation takes any type built on the one it names** ([Expressions and
+  operators](03-logic.md#expressions-and-operators)). A `Text` parameter takes
+  an `Email` or a `Url`, and a `Bytes` parameter takes any type built on
+  `Bytes`.
+- **The result is usually a plain type.** A `Text` result is plain text, which
+  you make into your own type by constructing it. The named type is kept only
+  where the operation returns an argument, or its items, unchanged
+  (`integer.max`, `list.filter`, `set.union`), since then no rule can break.
+- **The first arguments go by position, and options by name**
+  ([Calling](03-logic.md#calling)), as `rounding:` does.
+
+### When an operation can fail
+
+An operation that can fail names each way it can, and you map each to a failure
+in the call's `attempt` ([Failures](04-failures.md)), as `dst:` and
+`invalid_day:` are in [Zones and local
+times](10-configuration-and-time.md#zones-and-local-times). `invalid:` covers
+every way that has no line of its own. The failure's kind is `invalid_value`.
+Overflow is a defect, as it is for `+`.
+
+Some mistakes are caught while compiling, as division by zero is. An
+operation's argument can be marked:
+
+| Mark | What the compiler accepts |
+|---|---|
+| `never_zero` | A value that can't be 0 |
+| `never_empty` | Text that isn't `""`, or a type whose `min_length` is at least 1 |
+| `never_negative` | A number of at least 0, or a type whose `min` is at least 0 |
+
+The compiler also remembers what it knows of a result, so you write fewer
+`attempt`s. `list.count` is never below 0, and `text.trim` and
+`text.keep_first` never give text longer than they were given. So
+`Title(text.trim(title))` can't break `Title`'s `max_length`, though it can
+still break `min_length` or a `pattern`.
+
+### The same result every time
+
+An operation gives the same result for the same arguments, in development and
+in every build, so you can call it in a function. The exception is anything
+random: `random.*`, `crypto.encrypt` and `crypto.hash_password`. As with
+`clock.now`, you call those only in actions, and tests fix their results.
+
+Unicode data, CLDR formats and ISO lists are fixed versions that come with
+Jadpo, as the time-zone database is, so results change only when you upgrade.
 
 ## Validating in the middle of a program
 <!-- topic: validating-in-the-middle-of-a-program -->
 
-To check a value partway through a program, construct it. `Type(value)`
-checks every rule on the type and the types it builds on, and an
-`attempt` maps each rule that can break to the failure the caller gets
-([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)).
-That holds wherever the value came from: a computation, a part of a
-request, a cell of an import, or `json.read`.
+To check a value partway through a program, construct it. `Type(value)` checks
+every rule on the type and on the types it is built on, and an `attempt` maps
+each rule that can break to a failure ([Construction failures by
+rule](02-values-and-types.md#construction-failures-by-rule)). It makes no
+difference where the value came from.
 
-For one value, name the rule that can break:
+For one value, name the rule that can break. Here the quantity is refused when
+it is above `Quantity`'s `max`:
 
 ```jadpo fragment
 var quantity: Quantity = attempt Quantity(line.count * 2) {
@@ -1134,8 +1078,9 @@ var quantity: Quantity = attempt Quantity(line.count * 2) {
 }
 ```
 
-For a whole record, build each part first, as its field's type. The
-object literal then can't fail ([Objects](02-values-and-types.md#objects)):
+For a whole record, build each part first, as its field's type. The object at
+the end then can't fail, because each part has been checked
+([Objects](02-values-and-types.md#objects)):
 
 ```jadpo fragment
 var name: Badge.name = attempt Badge.name(text.trim(profile.display_name)) {
@@ -1147,8 +1092,9 @@ return Badge {
 }
 ```
 
-For data that arrives as text, `json.read` decodes it and checks every
-field rule of the type in one step, so there is no second validation:
+For data that arrives as text, `json.read` reads it and checks every field's
+rules in one step. `malformed` is text that isn't JSON, and `mismatch` is JSON
+that doesn't fit the type:
 
 ```jadpo fragment
 var order: OrderImport = attempt json.read(message.body, as: OrderImport) {
@@ -1165,13 +1111,10 @@ checked by the same construction.
 ## All operations
 <!-- topic: standard-library-operations -->
 
-The sections below list every operation beyond the contract's baseline,
-with its signature, failures and SQL form, one section per namespace or
-group of types. The baseline itself (construction, `text.parse`,
-`text.format`, `text.from`, JSON, storage, `==` and order) is defined
-once, under
-[What every standard type can do](#what-every-standard-type-can-do),
-and isn't repeated.
+The rest of this page has one topic for each namespace or group of types. Each
+lists its operations, what they give, how they can fail, and their [SQL
+form](#sql-forms). The operations every standard type has aren't repeated: they
+are under [What every standard type can do](#what-every-standard-type-can-do).
 
 | Section | Namespace | Operations |
 |---|---|---|
@@ -1181,38 +1124,35 @@ and isn't repeated.
 | Maps | `map` | 10 |
 | Ranges | `range` | 3 |
 | Numbers | `integer`, `decimal` | 18 |
-| Money and payments | `money` | 8 |
+| Money and payments | `money` | 10 |
 | Physical quantities | `units` | 3 |
 | Time and calendar additions | `temporal` | 24 (21 from Dates and times) |
 | Calendar files | `icalendar` | 1 |
-| Text | `text` | 21 |
+| Text | `text` | 30 |
 | Text formats | `markup` | 3 |
-| Hashing and cryptography | `hash`, `crypto` | 11 |
+| Bytes | `bytes` | 1 |
+| Hashing and cryptography | `hash`, `crypto` | 14 |
 | Randomness | `random` | 5 |
 | Encodings | `encoding` | 9 |
 | Data formats | `json`, `csv`, `tsv`, `json_lines` | 10 |
 | Colour | `colour` | 5 |
 | Media | `media` | 1 |
-| Web and software | `web`, `semver` | 4 |
+| Web and software | `web`, `semver`, `names` | 5 |
 | Groups with the baseline only | | 0 |
-| A UK postcode's parts | `postal` | 7 |
-| Locale | `locale` | 1 ([Locales](10-configuration-and-time.md#locales)) |
+| Phone numbers and postal codes | `phones`, `postal` | 10 |
+| Locale | `locale` | 2 ([Locales](10-configuration-and-time.md#locales)) |
 
 ## The standard operator table
 <!-- topic: the-standard-operator-table -->
 
-Operators on standard types work by one fixed table rather than a
-library function per job, so `price * 20%` and `distance / 2h` read as
-they would on paper. The compiler knows each row and checks an operator
-as strictly as a call. Anything not in the table is a compile error
+Operators work on standard types as they do on paper: `price * 20%`, `distance
+/ 2h`. This table lists every combination. Anything else is a compile error
 naming the two types.
 
-The table extends the rule for time in
-[Arithmetic and comparison](10-configuration-and-time.md#arithmetic-and-comparison),
-where `Instant - Instant` gives a `Duration`. The rules for numbers and
-for `+` on text in
-[Expressions and operators](03-logic.md#expressions-and-operators) still
-hold.
+Numbers, and `+` on text, are in [Expressions and
+operators](03-logic.md#expressions-and-operators). Times are explained in
+[Arithmetic and
+comparison](10-configuration-and-time.md#arithmetic-and-comparison).
 
 | Left | Operator | Right | Gives | Notes |
 |---|---|---|---|---|
@@ -1235,158 +1175,146 @@ hold.
 
 ### Money
 
-- **Money in one currency.** Where both types fix the currency
-  (`type CakePrice = Money { currency: Currency.gbp }`), adding two
-  currencies is a compile error. Where a currency is known only while the
-  program runs, as in a SaaS app billing each customer in their own, `+`,
-  `-` and comparisons can fail with the condition `currency_mismatch`. You
-  map it as any construction rule is mapped:
-  `attempt subtotal + line.amount { currency_mismatch: InvoiceCurrencyMismatch }`.
-  Inside `if (money.currency(a) == money.currency(b))` the checker has
-  the proof and the operator is plain, as a range proves a construction
-  ([Conditions as proof](02-values-and-types.md#conditions-as-proof)).
-- **Two amounts follow the named-type rule** in
-  [Expressions and operators](03-logic.md#expressions-and-operators):
-  `+`, `-` and `/` take two amounts of one named type, or one and a plain
-  amount that an operator or a `money` operation made. A currency that
-  both sides fix differently is reported first, as
-  `type.arithmetic_operand` or `type.ordering_operand`.
-- **What the checker knows of a result's currency.** Operators give a
-  plain `Money`, and the checker carries what it knows of its currency,
-  as it carries a number's range: a type's `currency:`, a currency
-  written out in `money.from_minor`, `of` or `sum`, one currency through
-  `+`, `-`, `*` and `/`, and a condition that compares currencies.
-- **`==` and `!=` never fail.** Two amounts in different currencies are
-  unequal, as the contract's `==` says. Only `<`, `<=`, `>` and `>=` need
-  one currency.
-- **An `attempt` around a chain of operators covers every operator in
-  it,** as in `attempt a + b + c { currency_mismatch: ... }`, but not an
-  operator inside a call. In an `attempt`, a block straight after a
-  local's value (`line.amount { ... }`) is the attempt's mappings, not a
-  value built from a block, since only a type builds one. `attempt` still
-  starts a statement, so a comparison under `attempt` is written as a
-  `var`.
-- **The money is written first:** `price * 2`, never `2 * price`, which is
-  `type.arithmetic_operand`, whose next step writes it the other way.
-  `%`, `-price` and `price * price` are refused. `Money / Money` takes a
-  divisor as `/` does, a type whose `min` is at least 1, and gives `/`'s
-  `Decimal`.
-- **Rounding is the type's.** A `Money` type may declare `rounding:`
-  (`type CakePrice = Money { currency: Currency.gbp  rounding: Rounding.half_up }`).
-  `*` and `/` round to a whole minor unit by the left amount's type's
-  `rounding:`, or by `half_even` where it declares none, as constructing
-  into a type with a fixed `scale` rounds
-  ([Values and types](02-values-and-types.md)). So multiplying needs no
-  call, and there is no `money.multiply` or `money.divide`.
-- **`/` by an `Int` is refused,** with a fix to `money.split` or
-  `money.allocate`. Dividing money by a count is almost always sharing it
-  out, and rounding division loses a minor unit: `£10.00 / 3` is `£3.33`,
-  and three of those make `£9.99`. `split` hands every penny to someone.
-  `/` by a `Decimal` is allowed, because that is a rate, not a share:
-  `gross / 1.20` takes VAT off. Halving a price is `price * 50%`.
+`price * 2` multiplies, `price * 20%` takes a percentage, and `subtotal +
+delivery` adds. The amount is written first: `2 * price` is
+`type.arithmetic_operand`, and the error writes it the other way. `%`, `-price`
+and `price * price` are refused.
+
+#### Two currencies
+
+Where both types fix the currency, as `type CakePrice = Money { currency:
+Currency.gbp }` does, adding two different currencies is a compile error
+(`type.arithmetic_operand`, or `type.ordering_operand` for a comparison).
+
+Where the currency is known only while the program runs, as in an app that
+bills each customer in their own, `+`, `-`, `<`, `<=`, `>` and `>=` can fail
+with `currency_mismatch`. You map it like any other failure: `attempt
+subtotal + line.amount { currency_mismatch: InvoiceCurrencyMismatch }`. Inside
+`if (money.currency(a) == money.currency(b))` the compiler knows the currencies
+match, so no `attempt` is needed ([Conditions as
+proof](02-values-and-types.md#conditions-as-proof)). It also remembers a
+currency written out in `money.from_minor`, `of` or `sum`, and one carried
+through `+`, `-`, `*` and `/`.
+
+`==` and `!=` never fail. Two amounts in different currencies are unequal.
+
+One `attempt` covers a whole chain, as in `attempt a + b + c {
+currency_mismatch: ... }`, but not an operator inside a call. `attempt` starts
+a statement, so give a comparison that can fail a `var` of its own.
+
+#### Named types
+
+`+`, `-` and `/` take two amounts of one named type, or one of them and a plain
+amount that an operator or a `money` operation made ([Expressions and
+operators](03-logic.md#expressions-and-operators)). The result is a plain
+`Money`, which you construct into your own type.
+
+#### Rounding
+
+`*` and `/` round to a whole minor unit, such as a penny. They use the
+`rounding:` of the left amount's type, as in `type CakePrice = Money {
+currency: Currency.gbp  rounding: Rounding.half_up }`, or `half_even` when it
+has none ([Values and types](02-values-and-types.md)). So there is no
+`money.multiply` or `money.divide`.
+
+#### Dividing
+
+| You write | What happens |
+|---|---|
+| `gross / 1.20` | Allowed: a `Decimal` is a rate, and this one takes VAT off |
+| `total / 3` | Refused, with a fix to `money.split` or `money.allocate` |
+| `price / other_price` | Gives a `Decimal`. The divisor's type needs a `min` of at least 1 |
+| `price * 50%` | Halves a price |
+
+Dividing by a count is refused because it is almost always sharing money out,
+and rounding loses some. `£10.00 / 3` is `£3.33`, and three of those make
+`£9.99`. `split` gives every penny to someone.
 
 ### Percentages
 
-- **`Percentage` is a type built into the language,** held as the exact
-  fraction it is (`20%` is 0.20). Like `Money`, it is a representation: a
-  signature names a type built on it
-  (`type VatRate = Percentage { min: 0%  max: 100% }`), whose `min:` and
-  `max:` are written with `%`, while a `var` may be a plain `Percentage`.
-  Percentages are ordered.
-- **The `%` literal.** `20%` is a `Percentage`: digits and `%` with
-  nothing between. Its fraction keeps the places written and two more
-  (`12.5%` is 0.125). It may be negative (`-5%`), as a quantity literal
-  may.
-- **`%` as remainder** ([Expressions and operators](03-logic.md#expressions-and-operators))
-  is always written with spaces, as the formatter writes every binary
-  operator, so the two never meet in formatted code. A number, `%` and a
-  name or number all touching (`20%3`, `20%rate`) is
-  `syntax.percent_ambiguous`, naming both readings. It offers no edit,
-  since either could be meant, and the text is read as the remainder so
-  the file still parses.
-- **A bare number where a percentage goes is refused,** as an argument,
-  in a comparison, beside `+` or as a bound, since confusing 0.2 and 20
-  is what the type exists to end. The error is `type.mismatch` (or
-  `type.incomparable`, `type.ordering_operand`, `type.arithmetic_operand`
-  or `type.setting_value`, depending on where the number stands). Its next
-  step names both readings, `25%` if `0.25` is a ratio, or `0.25%`, with
-  no edit.
-- **A ratio becomes a `Percentage` by construction.** Dividing two
-  quantities gives a plain `Decimal` (`lip / total`), and
-  `Percentage(ratio)` makes it a percentage for display: `0.25` gives
-  `25%`. Every value becomes a named type this way, so there is no
-  `units` operation for it.
-- **`Percentage(ratio)` takes a `Decimal`,** a value or a decimal
-  literal, into `Percentage` or any type built on it, checking that
-  type's rules. A whole number (`VatRate(20)`) or an `Int` value is
-  `type.constructor_input`, naming both readings. A named percentage
-  never becomes the plain `Percentage`, as for any representation
-  ([Values and types](02-values-and-types.md)).
-- **A percentage scales what it follows.** "The same kind" in the table,
-  for a number, is a number: `Int * Percentage` gives a `Decimal`, as `*`
-  by a `Decimal` does, rather than rounding to a whole number. A
-  percentage is written after the amount, number or quantity it scales,
-  as a number is (`price * 20%`). `20% * price` and `15% * length` are
-  refused, with the fix written the other way, while `20% * 3` is a
-  percentage, as the table's own row says. A quantity times a percentage
-  rounds half to even to its kind's scale, as it does when multiplied by
-  a number. `+` and `-` of two percentages follow the named-type rule.
-- **No other row.** Nothing divides a percentage (`rate / 2` is refused;
-  `rate * 50%` halves it), adds one to a number or a quantity, or negates
-  a percentage value (`-rate`). A quantity and a percentage are reported
-  as different kinds. `Money + Percentage` is `type.arithmetic_operand`,
-  whose next step writes both readings with the percentage worked out:
-  `price * 120%` or `price + price * 20%` (`price * 80%` or
-  `price - price * 20%` for `-`), and for a percentage value,
-  `price * (100% + rate)`.
-- **A percentage's text and wire.** The canonical text is the fraction
-  as a percentage with no trailing zeros: `20%`, `12.5%`. `text.parse`
-  reads a number, one optional space and `%`, since French and German
-  write `20 %`; anything else is `malformed`. On the wire it is that
-  text, `"20%"`, rather than the fraction a `Decimal` would send, so no
-  client reads 0.2 as 0.2%. A JSON number is the problem `type`, text
-  without `%` is `format`, and OpenAPI shows a string with its pattern. A
-  provider that sends a bare number says which it means in its package's
-  `wire:`, `Wire.percent` for `85` or `Wire.decimal_fraction` for `0.85`
-  ([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
-- **A percentage in storage** is one `numeric` column holding the
-  fraction, 0.15 for 15%, at whatever places the value has.
-- **A percentage for people.** `text.format` is ICU4X's percent formatter
-  over CLDR's pattern: the locale's digits and separators, every place the
-  value keeps as a percentage, and the `%` where the locale puts it, as
-  in `12.5%`, or `20 %` in `de_de` with a no-break space. It takes no
-  options. `Display` writes `20%`.
-- **A percentage in a message.** In a message's wording,
-  `{rate, number, percent}` is the style for a field built on
-  `Percentage`, as `{price, number, currency}` is money's, and shows it as
-  `text.format` does. `{rate}` alone for a percentage, or either style on
-  a field of another kind, is `translation.placeholder_style`, whose edit
-  writes the right one. Any other style is `translation.wording_invalid`.
+Write a percentage as digits and `%` with nothing between: `20%`, `12.5%`,
+`-5%`. For your own type, build on `Percentage`, with limits written the same
+way: `type VatRate = Percentage { min: 0%  max: 100% }`. As with `Money`, a
+signature names a type like that, while a `var` may be a plain `Percentage`.
+Percentages can be compared and sorted.
+
+A `Percentage` is held as the exact fraction, with every place you wrote:
+`12.5%` is 0.125.
+
+#### Calculating with a percentage
+
+The percentage goes after the thing it scales: `price * 20%`, never `20% *
+price`. Only `20% * 3` works that way round, and gives a percentage.
+
+| You write | What you get |
+|---|---|
+| `price * 20%` | Money, rounded by the type's `rounding:` |
+| `count * 20%`, where `count` is an `Int` | A `Decimal`, so nothing is rounded away |
+| `length * 15%` | A quantity, rounded half to even to its kind's scale |
+| `20% + 5%` | `25%`. Two percentages follow the named-type rule |
+| `rate * 50%` | Half the rate. `rate / 2` is refused |
+| `price + 20%` | Refused as `type.arithmetic_operand`. The error writes both readings: `price * 120%`, or `price + price * 20%`. For a value it suggests `price * (100% + rate)` |
+
+You can't add a percentage to a number or a quantity, or negate a percentage
+value (`-rate`).
+
+#### Percentages and plain numbers
+
+`0.25` might mean 25% or 0.25%, so a bare number is refused wherever a
+percentage goes. The error names both readings and makes no edit. It is
+`type.mismatch`, or `type.incomparable`, `type.ordering_operand`,
+`type.arithmetic_operand` or `type.setting_value`, depending on where the
+number stands.
+
+To make a percentage from a ratio, construct it. Dividing two quantities gives
+a `Decimal`, and `Percentage(lip / total)` turns `0.25` into `25%`. It takes a
+`Decimal`, never a whole number: `VatRate(20)` is `type.constructor_input`. A
+named percentage never becomes the plain `Percentage` ([Values and
+types](02-values-and-types.md)).
+
+`%` is also the remainder operator, which is written with spaces ([Expressions
+and operators](03-logic.md#expressions-and-operators)). With no spaces, `20%3`
+or `20%rate` is `syntax.percent_ambiguous`.
+
+#### Reading, sending and showing a percentage
+
+| Where | What it looks like |
+|---|---|
+| As text, `text.from` | `20%`, `12.5%`: no trailing zeros |
+| Read by `text.parse` | A number, one optional space and `%`, since French and German write `20 %`. Anything else is `malformed` |
+| In JSON | `"20%"`, so no client takes 0.2 for 0.2%. A JSON number is the problem `type`, and text without `%` is `format` |
+| In the database | One `numeric` column holding the fraction, 0.15 for 15% |
+| Shown to people, `text.format` | The locale's digits, separators and sign: `12.5%`, or `20 %` in `de_de` with a no-break space. It takes no options |
+| In a message's wording | `{rate, number, percent}`, as `{price, number, currency}` is for money |
+
+A provider that sends a bare number says what it means in its package's
+`wire:`: `Wire.percent` for `85`, or `Wire.decimal_fraction` for `0.85` ([The
+built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
+
+In a message, `{rate}` alone for a percentage, or a style on a field of another
+kind, is `translation.placeholder_style`, and its edit writes the right one.
+Any other style is `translation.wording_invalid`.
 
 ### Ratios and fractions
 
-`Ratio` and `Fraction` are standard objects. A `Ratio`'s `numerator` and
-`denominator` are `Decimal`s of any value, as an exchange rate's are. A
-`Fraction`'s are whole numbers, its `denominator` at least 1.
+A `Ratio` is written `16:9`, and a `Fraction` `3/4`. Both have a `numerator`
+and a `denominator`. A `Ratio`'s are `Decimal`s of any value. A `Fraction`'s
+are whole numbers, with a `denominator` of at least 1.
 
-Each is held as written, so `16:9` and `32:18`, or `1/2` and `2/4`, are
-two different values, as any object's fields compare. Neither is
-ordered: no operation reduces them or compares them by value.
+Each is kept as written, so `16:9` and `32:18` are two different values, and so
+are `1/2` and `2/4`. Nothing reduces them, and they have no order.
 
-Their canonical texts are `16:9` (each number with the places it was
-given) and `3/4`, with no spaces, and they are read back exactly so; a
-denominator below 1 is `malformed`. Each is sent as that text, shown as it
-whatever the locale, and stored in a column per part: `numeric` for a
-`Ratio` and `bigint` for a `Fraction`. `type.standard_exists` matches an
-object of a `numerator` and a `denominator`, by what they are built on.
+They are sent, and shown in every locale, as that text, with no spaces. They
+are read back exactly so, and a denominator below 1 is `malformed`. Each part
+has its own column: `numeric` for a `Ratio`, `bigint` for a `Fraction`. An
+object of your own with just a `numerator` and a `denominator` is
+`type.standard_exists`.
 
 ### No user-defined operators
 
-Your app's types can't declare operators, so `a + b` always means a row
-of this table or of
-[Expressions and operators](03-logic.md#expressions-and-operators). A
-reviewer never has to find an overload to know what an operator does,
-whether it can fail or what it costs.
+Your app's types can't declare operators. `a + b` always means a row of this
+table or of [Expressions and operators](03-logic.md#expressions-and-operators),
+so a reviewer never has to look up what an operator does.
 
 ### VAT, offcuts and pass rates
 
@@ -1452,6 +1380,18 @@ function cake_share() -> Fraction {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `type VatRate = Percentage {` | A percentage with limits, here `0%` to `100%` |
+| `return CakePrice(price * rate)` | Works out the VAT, rounds it to a penny, and makes it a `CakePrice` again |
+| `return CakePrice(price * (100% + rate))` | Adds the rate to `100%` first, so the price is rounded once |
+| `var total: Length = 2metre + 45cm + 3inch` | Adds lengths written in different units |
+| `var trim: Length = total * 15%` | Takes 15% of the length |
+| `return PassRate(good_share)` | Makes a percentage from a `Decimal`: `0.25` is `25%` |
+| `return Fraction {` | Builds a fraction from its two parts |
+
+The tests show what each gives:
+
 ```jadpo check project=percentages file=main.test.jadpo
 test "a percentage scales money, numbers and quantities" {
     var cake: CakePrice = CakePrice(money.from_minor(1250, Currency.gbp))
@@ -1478,9 +1418,9 @@ test "a ratio becomes a percentage, and fractions are written as people write th
 }
 ```
 
-A voucher keeps its discount in one `numeric` column, as the fraction it
-is. Here `Voucher` is an [entity](05-data.md#entities-and-the-id), a kind
-of stored record:
+A percentage in an entity takes one `numeric` column, holding the fraction.
+Here `Voucher` is an [entity](05-data.md#entities-and-the-id), a kind of stored
+record:
 
 ```jadpo check project=percentage-vouchers file=app.jadpo hidden
 application {}
@@ -1532,107 +1472,90 @@ test "a voucher keeps its discount as it was issued" {
 ## SQL forms
 <!-- topic: sql-forms -->
 
-A **SQL form** is a PostgreSQL 16 expression that gives exactly the result
-the runtime gives, for every argument. It lets the database do work that
-would otherwise take a round trip through your app. It matters in three
-places:
+Many operations have a **SQL form**: a PostgreSQL 16 expression that gives
+exactly the result the operation gives. Jadpo uses it to do the work in the
+database instead of reading every row into your app. You never write one. The
+tables on this page list them so you can tell which operations work in these
+three places:
 
-- **Computed backfills.** A backfill whose every operation has a SQL form
-  runs as one `UPDATE` per batch. Any other runs through
-  `jadpo migrate apply`, reading and writing each batch
-  ([Computed backfills](05-data.md#computed-backfills)). Both are
-  correct; the SQL form is only faster.
-- **Aggregate queries.** An aggregate query
-  ([Counts, sums and groups](06-reads-and-writes.md#counts-sums-and-groups))
-  is always one statement. It writes its time buckets (`temporal.year`,
-  `temporal.month` and `temporal.day` of a date, and `temporal.bucket`
-  of an instant) and its averages
-  (`decimal.divide`) with their SQL forms.
-- **Conditions.** A query's condition may compare an operation of a field
-  that has a SQL form, with its other arguments written out, through an
-  index on the form
-  ([Operations in conditions](06-reads-and-writes.md#operations-in-conditions)).
-  Otherwise a query's conditions compute nothing, and a one-step update's
-  `set:` still works a stored field out only with `+` and `-`
-  ([Counters and other one-step updates](06-reads-and-writes.md#counters-and-other-one-step-updates)).
+- **Computed backfills.** A backfill whose every operation has a SQL form runs
+  as one `UPDATE` for each batch. Any other runs through `jadpo migrate apply`,
+  which reads and writes each batch ([Computed
+  backfills](05-data.md#computed-backfills)). Both are correct, and the first
+  is faster.
+- **Aggregate queries.** A query that counts or sums is always one statement
+  ([Counts, sums and groups](06-reads-and-writes.md#counts-sums-and-groups)).
+  It uses the SQL forms of its time buckets (`temporal.year`, `temporal.month`
+  and `temporal.day` of a date, and `temporal.bucket` of an instant) and its
+  averages (`decimal.divide`).
+- **Conditions.** A query's condition may compare an operation of a field, with
+  its other arguments written out, through an index on the form ([Operations in
+  conditions](06-reads-and-writes.md#operations-in-conditions)). Otherwise
+  conditions compute nothing. A one-step update's `set:` works out a stored
+  field only with `+` and `-` ([Counters and other one-step
+  updates](06-reads-and-writes.md#counters-and-other-one-step-updates)).
 
-The rules every SQL form follows:
+### What has no SQL form
 
-- **An operation that can fail has no SQL form,** since a statement can't
-  map a failure to a row.
-- **Some arguments have no form.** An operation's form is written from
-  its arguments: each a SQL expression and how it is held (a built-in
-  type's column, JSON, a range of a built-in type), money's two columns,
-  or what a call writes out, such as a rounding mode, `decimal.round`'s
-  `scale:` or `text.pad_start`'s `fill:`. An operation has no form for
-  arguments the tables don't cover: a rounding mode that isn't written
-  out, `text.from` with `form:` or of a time, or `hash.sha256` of a secret
-  value.
-- **Given values, never `NULL`.** Code tests a value that may be `none`
-  before calling an operation on it, so a form never decides what `none`
-  means. `range.intersection`, whose result may be `none`, gives `NULL`
+- **An operation that can fail,** since a statement can't map a failure to a row.
+- **Some arguments.** Examples are a rounding mode that isn't written out,
+  `text.from` with `form:` or of a time, and `hash.sha256` of a secret value. A
+  form takes columns of built-in types, JSON, ranges of built-in types and
+  money's two columns, or values the call writes out, such as `decimal.round`'s
+  `scale:` or `text.pad_start`'s `fill:`.
+- **`lower` and `upper`.** PostgreSQL 16's follow the database's collation, so
+  they could differ from Jadpo's.
+- **Anything about a list, set or map except `count`.**
+
+### How the results stay the same
+
+You need these details only when you read the SQL. Each form in the tables is
+tested against the operation itself over a hundred thousand inputs on live
+PostgreSQL, on the same columns a backfill reads. The results must match,
+places and widths included, and an input the operation stops on must fail the
+statement.
+
+- **`none`.** Your code handles `none` before calling an operation, so a form
+  never sees it. `range.intersection`, whose result may be `none`, gives `NULL`
   for it.
-- **A whole number is always `bigint`.** A field with a narrow range is
-  stored in a `smallint` or an `integer`
-  ([Storage types](05-data.md#storage-types)), whose `abs` and `/`
-  overflow at -32768 where an `Int`'s don't. So `integer`'s operations
-  widen their arguments first, and `char_length` and
-  `jsonb_array_length` are cast, so arithmetic on what they give
-  overflows exactly where the runtime's does. A value tested against a
-  range is cast to the range's end type for the same reason.
-- **A decimal keeps the places the runtime keeps.** A `numeric` carries
-  its places as a runtime `Decimal` does, so the forms read them with
-  `scale()`. `decimal.round` keeps a value with at most `scale:` places
-  as it is, where `round(x, s)` adds zeros (`1.5` to two places stays
-  `1.5`). `decimal.divide` works the quotient out from the two mantissas
-  with `div` and `mod`, exactly, as the runtime does, never with
-  PostgreSQL's `/`, which rounds to the places it chooses.
-- **A defect stops the statement.** Where the runtime stops with a
-  defect, a whole number past 64 bits or a decimal past 38 digits, the
-  form fails too: `bigint` overflows where an `Int` does, and
-  `decimal.divide`'s mantissa passes through `numeric(38, 0)`, so a
-  backfill stops at the row the runtime would.
-- **`temporal.period_between` without `age`.** The form counts the
-  months between the two months, one fewer when the end's day of the
-  month hasn't reached the start's (one more going back), then steps once
-  toward zero where adding them to the start, years first and then
-  months, each clamped to a month's last day, would pass the end; the
-  days are what is left. The runtime steps until it stops passing; once
-  is always enough, since a clamped day is never past the start's. Year
-  0 is PostgreSQL's 1 BC, whose `extract` gives -1, so the form counts
-  from year 0 as the runtime does. It names its two dates once, in a
-  subquery, and gives the three columns a `CalendarPeriod` is stored in.
-- **Counts and positions clamped to `integer`.** `left`, `right`,
-  `substr`, `lpad` and `rpad` take PostgreSQL's 32-bit `integer`; text is never
-  longer than a gigabyte, so a larger count means what the largest does
-  and is clamped rather than cast, which would fail.
-- **Text in code points, whatever the collation.** Text is compared and
-  ordered in code points, as queries sort it
-  ([What can be sorted](06-reads-and-writes.md#what-can-be-sorted)), with
-  `COLLATE "C"` indexes ([Indexes](05-data.md#indexes)). So a SQL form
-  never depends on the database's collation. That rules out `lower` and
-  `upper`: PostgreSQL 16's follow the collation, and under `"C"` they
-  change only ASCII letters. `ends_with` compares with `COLLATE "C"`;
-  `strpos`, `starts_with`, `replace`, `reverse`, `btrim`, `ltrim` and
-  `rtrim` match code points already. The characters `trim`, `trim_start`
-  and `trim_end` remove are Unicode's 25 `White_Space` characters, which
-  Rust's `str::trim` removes.
-- **No session setting changes a form.** Dates are added without a zone,
-  and escapes are written `E'...'`, so a session's time zone, date style,
-  interval style and `standard_conforming_strings` make no difference.
-- **Lists, sets and maps.** A list or set is stored as a `jsonb` array
-  and a map as a `jsonb` object ([Entities, stores and migrations](05-data.md)); only `count` has a
-  SQL form.
-- **Each form is tested against the runtime before anything uses it.**
-  Each operation with a form is run in the runtime and as its form, on
-  the same columns a backfill reads, and the two results must match,
-  places and widths included. An input the runtime stops on must fail the
-  statement. Every form in the tables below is tested over a hundred
-  thousand inputs on live PostgreSQL.
+- **Whole numbers are `bigint`.** A field with a narrow range is stored in a
+  `smallint` or an `integer` ([Storage types](05-data.md#storage-types)), which
+  would overflow sooner than an `Int`. So arguments are widened first,
+  `char_length` and `jsonb_array_length` are cast, and a value tested against a
+  range is cast to the range's end type.
+- **Decimals keep their places.** A `numeric` carries its places as a `Decimal`
+  does. `decimal.round` leaves a value with at most `scale:` places as it is,
+  where PostgreSQL's `round(x, s)` would add zeros (`1.5` to two places stays
+  `1.5`). `decimal.divide` works the quotient out exactly with `div` and `mod`,
+  never with PostgreSQL's `/`, which chooses its own places.
+- **Overflow stops the statement.** A whole number past 64 bits or a decimal
+  past 38 digits is a defect in Jadpo, and the form fails there too. So a
+  backfill stops at the same row.
+- **`temporal.period_between` doesn't use `age`.** It counts the months between
+  the two dates, one fewer when the end's day of the month hasn't reached the
+  start's (one more going back). It steps once toward zero where adding them to
+  the start, years first and then months, each clamped to a month's last day,
+  would pass the end. The days are what is left. Year 0 is PostgreSQL's 1 BC,
+  whose `extract` gives -1, and the form counts from year 0 as Jadpo does. The
+  result is the three columns a `CalendarPeriod` is stored in.
+- **Large counts are clamped.** `left`, `right`, `substr`, `lpad` and `rpad`
+  take a 32-bit `integer`. Text is never longer than a gigabyte, so a larger
+  count means the same as the largest.
+- **Text is compared in code points,** as queries sort it ([What can be
+  sorted](06-reads-and-writes.md#what-can-be-sorted)), with `COLLATE "C"`
+  indexes ([Indexes](05-data.md#indexes)). The database's collation makes no
+  difference.
+- **Trimming** removes Unicode's 25 `White_Space` characters, in SQL as in Jadpo.
+- **Session settings change nothing.** Dates are added without a zone and
+  escapes are written `E'...'`, so the session's time zone, date style,
+  interval style and `standard_conforming_strings` have no effect.
+- **A list or set is a `jsonb` array and a map a `jsonb` object** ([Entities,
+  stores and migrations](05-data.md)), which is how `count` reads them.
 
-A backfill's operators and conditionals have SQL forms too, tested
-against the runtime the same way. In this table `a` and `b` are their
-operands:
+### Operators in a backfill
+
+A backfill's operators and conditions have SQL forms too. Here `a` and `b` are
+the operands:
 
 | Operator | Operands | SQL form |
 |---|---|---|
@@ -1666,28 +1589,10 @@ The list fixes the item type. A list written out of values fixes it for
 the call it is passed to, as in `list.sort_by([oat, zopf], product ->
 ...)`. A list with a literal in it takes the parameter's type.
 
-`collection` is a reserved namespace with no operations. A call through
-it is `semantic.standard_operation_moved`, and its edit writes `list.`,
-`set.` or `map.`: chosen by the type of the call's first value when that
-value is a name or a field, and `list.` otherwise. The call is then
-checked as that operation.
-
 Some operations take a function, written inline as `item -> expression`
-([Passing functions](03-logic.md#passing-functions)). Three operations
-give their function two values: `list.zip_with` gives an item from each
-list, and `map.filter` and `map.map_values` give an entry's key and its
-value. Their function takes two parameters, written in parentheses,
-`(key, value) -> ...`, and only that way. A function with one parameter
-is never written `(item) ->`. Each parameter takes the type of the value
-the operation gives in its place, and you don't have to use every one.
-(The operations' declarations write such a function as
-`Function<K, V, U>`, the last type being its result.)
-
-A function with a different number of parameters than the operation
-gives is `type.inline_function_parameters`
-([Two parameters](03-logic.md#two-parameters)). A function with two
-parameters anywhere but these three operations is
-`type.inline_function_placement`, and its reason names the three.
+([Passing functions](03-logic.md#passing-functions)): `list.filter(loaves, loaf
+-> loaf.stale)`. `list.zip_with` gives its function two values, an item from
+each list, so you write two parameters in parentheses: `(loaf, goal) -> ...`.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -1714,61 +1619,91 @@ parameters anywhere but these three operations is
 | `group_by(items, key)` | `Map<K, List<T>>`: each key with its items in order | | none |
 | `zip_with(first, second, (a, b) -> ...)` | `List<U>`, pairing items by position, as long as the shorter | | none |
 
-- **No push or pop.** A list's items never change
-  ([Values never change](02-values-and-types.md#values-never-change)). To
-  add an item, `list.append(items, item)` gives a new list. To take the
-  last item off, read it with `list.last`, then `list.drop_last(items, 1)`
-  gives the rest.
-- **The largest is `max_by`,** not `first(reverse(sort_by(...)))`, which
-  sorts the whole list to read one item. In a query, you still write
-  `order:` and `limit:`.
-- **Cutting from either end.** `keep_first`, `keep_last`, `drop_first`
-  and `drop_last` cut items from either end, and text has the same four.
-  `slice` is for a window in the middle. No position counts back from the
-  end: a count or a position is never negative, and one that might be
-  doesn't compile (the operation's `never_negative`). A literal below `0`,
-  or a value whose type has no `min` of at least `0`, is
-  `type.argument_negative`. A call's result, `list.count`'s included, is
-  a plain `Int`, which proves nothing about its sign, so build a count as
-  a type with `min: 0` first.
-- **Keys that order.** `sort_by`, `min_by` and `max_by` need a key that
-  can be put in order: one built on a number, `Text`, `Instant`,
-  `CalendarDate` or `Duration`, or a standard type the contract marks
-  ordered. The key can never be `none`. A `ZonedTime` has no order of its
-  own, just as `<` doesn't compare one
-  ([Expressions and operators](03-logic.md#expressions-and-operators)),
-  so use its instant as the key (`temporal.instant`). Any other key is
-  `type.ordering_operand`. Keys compare in the canonical order, the one
-  fixed order Jadpo gives every type's values
-  ([Collections](02-values-and-types.md#collections), "Set order"), so
-  text sorts by code point, or by a locale's rules with `locale:`
-  ([Text](#text)).
-- **Named types.** An operation that gives `T`, `T?` or `List<T>` keeps
-  the items' named type, such as `Batch` or `BatchWeight`. It doesn't keep
-  a named list type, because `filter` or `drop_first` can break that
-  type's `min_length`; build the result back into it by construction
-  ([Named collection construction](02-values-and-types.md#named-collection-construction)).
-  `flatten` takes a `List<List<T>>`. Collections are invariant: a list of
-  a named list type doesn't stand in for a `List<List<T>>`.
-- **Equal means `==`.** `group_by` groups items whose keys are `==`, and
-  gives the keys in the canonical order, so a key may be of any type.
-  `distinct` keeps each item's first occurrence, found through the
-  canonical order, which agrees with `==` for values of one type.
-- **There is no `items[i]`.** Use `list.at`, which gives `T?`, and handle
-  the missing case with `match`. An index can be out of range, so
-  `items[i]` would need a failure arm or a defect.
-- **`sum` gives a representation,** as `+` does: an `Int` or a `Decimal`,
-  by its items' representation. An empty list gives `0` or `0.00`, as its
-  type says. `Stock(list.sum(counts))` builds the result back into a named
-  type. When the items' type has a `min` of at least `0`, the sum is
-  proved to be at least `0`, so building it needs no arm for `min`. It
-  still needs one for `max` when the type has one.
-- **No `reduce`, `fold` or comparator.** To accumulate, use a `for` loop
-  with a `var mut`, or `sum` for the common case. To sort, give `sort_by`
-  a key, and `reverse` the result for the other direction; there is no
-  sort with a comparator function.
+### Adding and removing items
 
-A day's baking, through every list operation:
+A list never changes ([Values never
+change](02-values-and-types.md#values-never-change)), so there is no push or
+pop. `list.append(items, item)` gives a new list with the item added. To take
+the last item off, read it with `list.last`, and `list.drop_last(items, 1)`
+gives the rest.
+
+`keep_first`, `keep_last`, `drop_first` and `drop_last` cut from either end,
+and text has the same four. `slice` takes a part from the middle.
+
+### Reading one item
+
+There is no `items[i]`, because the position might be past the end. `list.at`
+gives `T?`, and you handle the missing case with `match`.
+
+A count or a position can never be negative, so no position counts back from
+the end. A literal below `0`, or a value whose type has no `min` of at least
+`0`, is `type.argument_negative`. A call's result is a plain `Int`,
+`list.count`'s included, so build it into a type with `min: 0` first.
+
+### Sorting, smallest and largest
+
+Give `sort_by` a key, and `reverse` the result for the other direction. For the
+largest item use `max_by`, which reads each item once. In a query, use `order:`
+and `limit:` instead.
+
+A key must be something with an order: a number, `Text`, `Instant`,
+`CalendarDate`, `Duration`, a type built on one of them, or a standard type
+that is ordered. It can't be `none`. Any other key is `type.ordering_operand`.
+A `ZonedTime` has no order, so sort by its instant (`temporal.instant`)
+([Expressions and operators](03-logic.md#expressions-and-operators)).
+
+Text sorts by code point, or by a language's rules with `locale:`
+([Text](#text)). Every type has one fixed order
+([Collections](02-values-and-types.md#collections), "Set order").
+
+### Adding up
+
+`sum` gives an `Int` or a `Decimal`, whichever the items are built on, and `0`
+or `0.00` for an empty list. Construct the result into your own type:
+`Stock(list.sum(counts))`. When the items can't be negative, the compiler knows
+the sum isn't either, so you need no `attempt` for `min`. You still need one
+for `max`.
+
+There is no `reduce` or `fold`. For anything else, use a `for` loop with a `var
+mut`.
+
+### Types of the results
+
+- **Items keep their named type,** such as `Batch`. The list doesn't keep a
+  named list type, because `filter` or `drop_first` could break its
+  `min_length`. Construct the result back into it ([Named collection
+  construction](02-values-and-types.md#named-collection-construction)).
+- **`flatten` takes a `List<List<T>>`,** and a list of a named list type
+  doesn't count as one.
+- **The list fixes the item type.** In a list written out for a call, as in
+  `list.sort_by([oat, zopf], product -> ...)`, the values fix it. A list with a
+  literal in it takes the parameter's type.
+- **`group_by` and `distinct` compare with `==`,** so a key may be of any type.
+  `group_by` gives its keys in their type's fixed order.
+
+### Functions with two parameters
+
+Only three operations give their function two values: `list.zip_with`,
+`map.filter` and `map.map_values`. The last two give an entry's key and its
+value. The parentheses are required for two parameters and not allowed for one:
+never `(item) ->`. You don't have to use both. The operations' declarations
+write such a function as `Function<K, V, U>`, the last type being its result.
+
+The wrong number of parameters is `type.inline_function_parameters` ([Two
+parameters](03-logic.md#two-parameters)). Two parameters anywhere else is
+`type.inline_function_placement`, which names the three operations.
+
+### `collection` has moved
+
+`collection` is a reserved namespace with no operations. A call through it is
+`semantic.standard_operation_moved`, and its edit writes `list.`, `set.` or
+`map.`, by the type of the call's first value where that is a name or a field,
+and `list.` otherwise.
+
+### A day's baking
+
+This example works out figures for a day's baking. Each function calls one or
+two list operations:
 
 ```jadpo check project=list-operations
 type BatchName = Text {
@@ -1826,10 +1761,15 @@ function over_plan(bakings: List<Batch>, goals: List<BatchWeight>) -> List<OverP
 }
 ```
 
-Each operation gives a new list, or an item of the list as it is, still
-a `Batch`. `takings([])` is `0.00`, a `Decimal`, because a sum has its
-items' representation even when there are none. `by_shelf`'s map is read
-with `map.get` and `map.keys` ([Maps](#maps)).
+| Line | What it does |
+|---|---|
+| `return BatchWeight(units.sum(list.map(bakings, batch -> batch.weight)))` | Takes the weight of each batch, then adds the weights. `units.sum` adds quantities, where `list.sum` adds numbers |
+| `return LoafPrice(list.sum(list.map(bakings, batch -> batch.price)))` | Adds the prices. For an empty day it is `0.00` |
+| `return list.max_by(bakings, batch -> batch.weight)` | Finds the heaviest batch, or `none` when there are no batches |
+| `return list.group_by(bakings, batch -> batch.shelf)` | Gives a map from each shelf to its batches. You read it with `map.get` and `map.keys` ([Maps](#maps)) |
+| `return list.zip_with(bakings, goals, (batch, goal) -> OverPlan(batch.weight > goal))` | Pairs each batch with its goal by position |
+
+The tests call every other operation as well:
 
 ```jadpo check project=list-operations file=main.test.jadpo
 test "list operations give new lists and keep the items as they are" {
@@ -1916,9 +1856,9 @@ as a `Bool`, is `type.ordering_operand`.
 ## Sets
 <!-- topic: sets -->
 
-A set holds items of one type, each only once, and has no order your
-code can use. Each operation is called as `set.<name>`, and each one that
-changes a set gives you a new one.
+A set holds items of one type, each only once. Use one when you only care
+whether something is there, such as the allergens in a recipe. A set never
+changes: `set.with(items, item)` gives you a new one.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -1930,21 +1870,17 @@ changes a set gives you a new one.
 | `intersection(a, b)` | `Set<T>`, items in both | | none |
 | `difference(a, b)` | `Set<T>`, items in `a` and not in `b` | | none |
 
-- **No loop needed.** Each of these is one operation in the runtime, so
-  you never walk a set with `for` to get its result.
-- **Named types.** As for lists, an operation that gives `T` or `Set<T>`
-  keeps the items' named type. It doesn't keep a named set type, because
-  `without` can break that type's `min_length`; build the result back
-  into it by construction, as a named collection's lengths require
-  ([Named collection construction](02-values-and-types.md#named-collection-construction)).
-- **`for` walks a set** in the canonical order of its values
-  ([Collections](02-values-and-types.md#collections)), the order
-  everything that shows a set uses. The loop's variable takes the set's
-  item type, as it does over a list. A set still has no index and no
-  first item.
-- **There is no `filter`, `any`, `all` or `map` on a set.** Use `for`.
+- **To go through a set,** use `for`. There is no `filter`, `any`, `all` or
+  `map` on a set, and no first item. The loop visits the items in their type's
+  fixed order ([Collections](02-values-and-types.md#collections)), which for an
+  enum is the order its variants are declared in.
+- **The items keep their named type.** The set doesn't keep a named set type,
+  because `without` could break its `min_length`. Construct the result back
+  into it ([Named collection
+  construction](02-values-and-types.md#named-collection-construction)).
 
-A bakery's labels, through every set operation and a `for` over a set:
+This example checks recipes against the things a customer can't eat, and lists
+the warnings for a label:
 
 ```jadpo check project=set-operations
 type RecipeName = Text {
@@ -1991,6 +1927,13 @@ function label(warnings: Set<Hazard>) -> List<Hazard> {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return SafeToEat(set.count(set.intersection(recipe.warnings, avoid)) == 0)` | Finds the warnings in both sets. The recipe is safe when there are none |
+| `var mut found: Set<Hazard> = []` | Starts with an empty set. `[]` is a set here because the type says so |
+| `found = set.union(found, recipe.warnings)` | Adds this recipe's warnings. One already there isn't added twice |
+| `for hazard in warnings {` | Goes through the set in its fixed order |
+
 ```jadpo check project=set-operations file=main.test.jadpo
 test "set operations give new sets" {
     var loaf: Recipe = Recipe {
@@ -2018,17 +1961,15 @@ test "set operations give new sets" {
 }
 ```
 
-Two sets are equal when they hold the same items, whatever the order, so
-the literal on the right of `==` can be written in any order. Walking a
-set is the only place its order shows, and it is always the canonical
-order, on every target.
+Two sets are equal when they hold the same items, so you can write the literal
+on the right of `==` in any order.
 
 ## Maps
 <!-- topic: maps -->
 
-A map holds values by key, like a `Map` in TypeScript, except that it
-never changes. Each operation is called as `map.<name>`, and each one
-that changes a map gives you a new one.
+A map holds values by key, like a `Map` in TypeScript, except that it never
+changes: `map.with(entries, key, value)` gives you a new one. Write one as
+`["rye": 450]`, and an empty one as `[]`.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -2043,29 +1984,23 @@ that changes a map gives you a new one.
 | `filter(entries, (key, value) -> ...)` | `Map<K, V>`, the entries accepted | | none |
 | `map_values(entries, (key, value) -> ...)` | `Map<K, U>`, each key with the value given for it | | none |
 
-- **Walk a map through its keys:** `for key in map.keys(prices)` goes
-  through them in the canonical order. `for` over the map itself is
+- **To read a value,** use `map.get`, which gives `V?`, so you handle a missing
+  key with `match`. `map.has` says whether a key is there.
+- **To go through a map,** loop over its keys: `for key in map.keys(prices)`.
+  They come in their type's fixed order. `for` over the map itself is
   `type.mismatch`, and its edit writes `map.keys(<the map>)`.
-- **A map is written out as a map literal,** `["rye": 450]`, where a map
-  is expected, and an empty one as `[]`, just as a list literal written
-  where a set is expected is a set
-  ([A map literal](02-values-and-types.md#a-map-literal)). A named map
-  type's `min_length` and `max_length` check the literal's length while
-  compiling (`type.invalid_literal`). A key known only while the program
-  runs is added with `map.with`. A list with items in it, where a map is
-  expected, is `type.mismatch`.
-- **Named types.** As for lists, an operation that gives `V?`, `Set<K>`
-  or `List<V>` keeps the named type of the keys or values. It doesn't
-  keep a named map type, because `without` can break that type's
-  `min_length`.
-- **Records have no dynamic keys.** There is no `record[name]`: a
-  record's fields are fixed, and each has its own type, such as
-  `Customer.email`. Keys known only while the program runs are what a
-  `Map` is for.
+- **To write a map out,** use a map literal where a map is expected ([A map
+  literal](02-values-and-types.md#a-map-literal)). A named map type's
+  `min_length` and `max_length` are checked while compiling
+  (`type.invalid_literal`). A list with items in it is `type.mismatch`. Add a
+  key known only while the program runs with `map.with`.
+- **Keys and values keep their named types.** The map doesn't keep a named map
+  type, because `without` could break its `min_length`.
+- **A record isn't a map.** There is no `record[name]`: a record's fields are
+  fixed, and each has its own type, such as `Customer.email`. Use a `Map` for
+  keys known only while the program runs.
 
-A shop's stock, through every map operation. `filter` and `map_values`
-give their inline function each entry's key and value, in the canonical
-order of the keys:
+This example keeps a shop's stock as a map from each loaf to how many are left:
 
 ```jadpo check project=map-operations
 type Loaf = Text {
@@ -2114,6 +2049,15 @@ function restocked(stock: Map<Loaf, Stock>, per_tray: Stock) -> Map<Loaf, Stock>
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var on_hand: Stock = match map.get(stock, loaf) {` | Reads the count for this loaf. `some(found)` is the count, and `none` becomes 0 |
+| `return map.with(stock, loaf, Stock(on_hand + count))` | Gives a new map with the new count |
+| `for loaf in map.keys(stock) {` | Goes through the loaves in order of name |
+| `return Stock(list.sum(map.values(stock)))` | Adds up every count |
+| `return map.filter(stock, (loaf, count) -> count > 0 and loaf != withdrawn)` | Keeps the entries that pass the test. The function gets the key and the value |
+| `return map.map_values(stock, (loaf, count) -> Stock(count + per_tray))` | Gives each key a new value |
+
 ```jadpo check project=map-operations file=main.test.jadpo
 test "map operations give new maps" {
     var no_stock: Map<Loaf, Stock> = []
@@ -2142,44 +2086,17 @@ test "map operations give new maps" {
 }
 ```
 
-`map.get` gives `V?`, so a key that may be missing is handled where it is
-read; `map.has` says whether it is there without reading it.
-
 ## Ranges
 <!-- topic: ranges -->
 
-A range is a span of values between a start and an end, such as a
-booking's hours or a band of cake sizes. `Range<T>` holds a `start` and
-an `end` of one ordered type, and either end may be `none` for an open
-end. Two standard ranges say once, in their type, whether they hold
-their end: a `DateRange` includes its end date, and an `InstantRange`
-excludes its end instant.
+A range is everything between a start and an end, such as a booking's hours or
+a band of cake sizes. There are three range types:
 
-A range's start is never after its end, a rule named
-`start_not_after_end`. So a range built from values is proved by a
-condition or built under `attempt`, as an object's rule across its
-fields is ([Rules across a type's parts](#rules-across-a-types-parts)).
-
-Ranges are stored as PostgreSQL's range types (`daterange`,
-`tstzrange`, `numrange`, and `int8range` for whole numbers and
-durations), so their SQL forms are the range operators. A range that
-holds nothing, because its start is its end, isn't stored: PostgreSQL
-keeps every such range as `empty`, without its ends, so storing one is a
-fault rather than losing where it was.
-
-`T` must be a type `<` orders: one built on `Int`, `Decimal`, `Instant`,
-`CalendarDate` or `Duration`. `Text` isn't one, because `<` doesn't take
-it. Any other type is `type.ordering_operand`, reported where the type is
-written or where a literal's ends give it. `Range` with no type argument
-is `type.type_argument_count`.
-
-A `Range<T>` holds its start and not its end, as `InstantRange` does and
-as PostgreSQL's canonical ranges do. An open end holds everything on its
-side, so a range with two open ends holds every value. Two ranges that
-only meet, one's end being the other's start, don't overlap. A range
-whose start is its end holds nothing, so `range.overlaps` is `false` and
-`range.intersection` is `none` for it, as PostgreSQL's `&&` and
-`NULLIF(a * b, 'empty')` give.
+| Type | Holds | Its end |
+|---|---|---|
+| `InstantRange` | Two instants, such as a meeting | Not included, so two meetings that meet at noon don't overlap |
+| `DateRange` | Two dates, such as a holiday | Included |
+| `Range<T>` | Two values of any ordered type. Either can be `none`, for no limit on that side | Not included |
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -2187,22 +2104,17 @@ whose start is its end holds nothing, so `range.overlaps` is `false` and
 | `range.overlaps(a, b)` | `Bool`: the two share at least one value | | `a && b` |
 | `range.intersection(a, b)` | `Range<T>?`, the shared part; `none` when they don't overlap | | `NULLIF(a * b, 'empty')` |
 
-The three operations take a `Range<T>`, an `InstantRange` or a
-`DateRange`, which holds its end date. The ranges in one call are all of
-one range type, since each type keeps its own rule for its end: an
-`InstantRange` and a `Range<Instant>` don't mix (`type.mismatch`). A
-range an operation gives is of that same type, so `range.intersection`
-of two `InstantRange`s is an `InstantRange?`. `range.contains` takes a
-value built on the range's item type.
+Both ranges in a call must be the same range type, and the result is that type
+too. An `InstantRange` and a `Range<Instant>` don't mix (`type.mismatch`),
+since each has its own rule for its end.
 
-An `InstantRange` written as an object literal has its two fields
-checked as an object's fields declared `Instant` are, so a value of a
-named instant type, such as `Moment`, is a mismatch there. A value of the
-type, or a field declared `InstantRange`, has its `start` and `end` read
-through it (`booking.slot.start`). An `InstantRange` holds every instant
-from its start up to, but not including, its end. So two bookings that
-meet at the hour don't overlap, and one that starts and ends at the same
-instant holds nothing:
+A range can't start after it ends. This is the rule `start_not_after_end`, so
+building a range from values needs either a condition that shows the order or
+an `attempt` ([Rules across a type's parts](#rules-across-a-types-parts)).
+
+### Checking bookings for a clash
+
+Here a bakery's bench is booked by the hour:
 
 ```jadpo check project=range-operations
 type Booking = Object {
@@ -2235,6 +2147,12 @@ function common_time(first: Booking, second: Booking) -> InstantRange? {
     return range.intersection(first.slot, second.slot)
 }
 ```
+
+- `range.contains` says whether an instant is inside the slot.
+- `range.overlaps` says whether two slots share any time.
+- `range.intersection` gives the time they share, or `none`.
+
+You read a slot's ends as `booking.slot.start` and `booking.slot.end`.
 
 ```jadpo check project=range-operations file=main.test.jadpo
 test "ranges include their start and exclude their end" {
@@ -2280,32 +2198,21 @@ test "ranges include their start and exclude their end" {
 }
 ```
 
-Write a `Range<T>` as `Range { start: ..., end: ... }`, giving both
-ends, with `none` for an open one. Where a `Range<T>` is expected, its
-ends are checked as `T?`. Elsewhere, its first end that isn't `none`
-gives `T`. Read its ends as `range.start` and `range.end`, each a `T?`.
+A range whose start is its end holds nothing, like the 10:00 booking in the
+test. It overlaps nothing, and its intersection with anything is `none`. You
+can't store one: PostgreSQL would lose its start and end, so storing it is a
+fault.
 
-- **Text.** A range's canonical text is each end's canonical text joined
-  by `/`, with an open end written `..`, as ISO 8601-2 writes one
-  (`2026-10-01/..`). A start after its end breaks
-  `start_not_after_end`.
-- **JSON** is an object of `start` and `end`, with `null` for an open
-  end.
-- **For people,** `text.format` shows each end as its item type is shown,
-  with the item type's options, joined by ` – `, and an open end as `…`.
-  A range of numbers shows each end as a number is shown
-  ([Numbers](#numbers)) and takes no options.
-- **Reading text.** `text.parse(raw, as: Range<T>)` reads a range of a
-  standard type, or of a representation written as itself (`Range<Int>`,
-  `Range<CalendarDate>`). A range of a type with rules of its own, such
-  as `Range<LoafWeight>`, is `type.mismatch`, since nothing would check
-  those rules on its ends.
-- **No order, no shape.** A `Range<T>` isn't ordered.
-  `type.standard_exists`, the error for an app type with a standard
-  type's shape, matches no shape for it, since `InstantRange` already
-  claims a start and an end.
+When you write an `InstantRange` out, its two ends must be plain `Instant`s. A
+value of your own type, such as `Moment`, is a mismatch there.
 
-Bands of cake sizes in slices, one with no upper limit:
+### A range of your own type
+
+Write a `Range<T>` as `Range { start: ..., end: ... }`, giving both ends, with
+`none` for no limit. A range with no limits holds every value. Reading
+`range.start` or `range.end` gives a `T?`.
+
+These are bands of cake sizes, counted in slices:
 
 ```jadpo check project=generic-ranges
 type SliceCount = Int {
@@ -2342,6 +2249,9 @@ function common_weights(first: Range<SliceCount>, second: Range<SliceCount>) -> 
 }
 ```
 
+`large` has no upper limit, so its `end` is `none`. `range.contains` and
+`range.intersection` work as they do for times.
+
 ```jadpo check project=generic-ranges file=main.test.jadpo
 test "a range of any ordered type, either end open" {
     var medium: Range<SliceCount> = Range {
@@ -2369,14 +2279,37 @@ test "a range of any ordered type, either end open" {
 }
 ```
 
+### What `T` can be
+
+`T` must be a type that `<` can compare: one built on `Int`, `Decimal`,
+`Instant`, `CalendarDate` or `Duration`. Any other, `Text` included, is
+`type.ordering_operand`. `Range` with no type is `type.type_argument_count`.
+Where nothing says what `T` is, the first end that isn't `none` decides.
+
+### Sending, storing and showing a range
+
+| Where | What it looks like |
+|---|---|
+| As text | Each end's own text joined by `/`, with `..` for no limit: `2026-10-01/..`, as ISO 8601-2 writes it |
+| In JSON | An object of `start` and `end`, with `null` for no limit |
+| In the database | One column of PostgreSQL's own range type: `daterange`, `tstzrange`, `numrange`, or `int8range` for whole numbers and durations |
+| Shown to people | Each end as its own type is shown, joined by ` – `, with `…` for no limit. It takes the item type's options, and none for a range of numbers ([Numbers](#numbers)) |
+
+`text.parse(raw, as: Range<T>)` reads a range of a standard or built-in type,
+such as `Range<Int>` or `Range<CalendarDate>`. A range of your own type with
+rules, such as `Range<LoafWeight>`, is `type.mismatch`, since nothing would
+check those rules on its ends.
+
+Ranges have no order. An object of your own with a start and an end matches
+`InstantRange`, never `Range<T>`, for `type.standard_exists`.
+
 ## Numbers
 <!-- topic: numbers -->
 
-Numbers have two namespaces: `integer` operations take values built on
-`Int`, and `decimal` operations take values built on `Decimal`. The
-operators `/` and `%` are in
-[Expressions and operators](03-logic.md#expressions-and-operators);
-these operations do what an operator can't.
+`integer` operations work on types built on `Int`, and `decimal` operations on
+types built on `Decimal`. Use them for what the operators can't do, such as
+choosing how to round. `/` and `%` are in [Expressions and
+operators](03-logic.md#expressions-and-operators).
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -2395,89 +2328,71 @@ these operations do what an operator can't.
 | `decimal.atan2(y, x, scale:, rounding:)` | `Decimal`, radians | | none |
 | `decimal.pi(scale:, rounding:)` | `Decimal` | | none |
 
-- **Rounding to a type's scale needs no call.** Building a value of a
-  type with a fixed `scale` rounds it half to even
-  ([Conditions as proof](02-values-and-types.md#conditions-as-proof)), so
-  `decimal.round` is for another rounding mode, or for fewer places than
-  the type keeps.
-- **The rounding modes.** `Rounding` has four: `half_even` takes a half to
-  the even digit, `half_up` takes a half away from zero, `up` rounds away
-  from zero, and `down` rounds toward zero, its SQL form `trunc`. There
-  is no `floor`, `ceiling` or `half_down`.
-- **An `Int` becomes a `Decimal` by multiplying,** as in `count * 1.00`,
-  since `*` may mix the two
-  ([Expressions and operators](03-logic.md#expressions-and-operators)).
-  There is no `decimal.from_integer`.
-- **Parsing and formatting** work as for every standard type, through
-  the contract
-  ([What every standard type can do](#what-every-standard-type-can-do)):
-  `text.parse(raw, as: Quantity)` and `text.format(n, locale:)`. Parsing
-  takes only the form a number has on the wire: no grouping, no decimal
-  comma, no exponent. A spreadsheet's `1.234,50` is a job for a cell
-  decoder, a package's `decode:`.
-- **Formatting for people** uses CLDR's decimal format for the locale,
-  with its digits, grouping and decimal separator, and shows every place
-  the value keeps, as a translation's `{n}` writes it
-  ([Using a message](10-configuration-and-time.md#using-a-message)):
-  `1234.50` is `1,234.50` in `en_gb` and `1.234,50` in `de_de`. It takes
-  no options, so `zone:` or `format:` is `type.temporal_option_unused`. A
-  `Bool` has no format for people.
-- **`min` and `max` take two values of one type,** as `+` does, and give
-  one of them as it is. Two named types that aren't one type after
-  widening are `type.mismatch`. Where one widens to the other, the result
-  has the wider type
-  ([When one type can stand in for another](02-values-and-types.md#when-one-type-can-stand-in-for-another)).
-  A literal takes the other value's type and is checked against all its
-  rules, since the result may be the literal. A plain number, which
-  carries no type of its own, makes the result the plain representation,
-  and so do two literals. Of two equal values, `decimal.min` and
-  `decimal.max` give the first, so `decimal.min(1.50, 1.5)` keeps
-  `1.50`'s places.
-- **`scale:` is a whole number from 0 to 18,** the range a type's `scale`
-  takes ([Representation types](02-values-and-types.md#representation-types)),
-  written out at the call. A value there is `type.mismatch`, as it is for
-  `text.parse`'s `as:`. A literal below 0 is `type.argument_negative`, and
-  any other literal that isn't a whole number up to 18 is
-  `type.mismatch`. `decimal.round` gives *at most* `scale` places, so it
-  keeps a value that has no more places than `scale:` as it is. The maths
-  operations give exactly `scale` places: `decimal.sqrt(4.00, scale: 2,
-  ...)` is `2.00`.
-- **What the checker knows about results.** These facts let it prove a
-  result fits a type without a check
-  ([Conditions as proof](02-values-and-types.md#conditions-as-proof)).
-  `abs` is at least 0, as the table says. `min` and `max` carry their
-  arguments' bounds: the smaller of two values is never above either's
-  top. `integer.from_decimal` and `decimal.round` keep the sign of a value
-  bounded at zero, since no mode rounds across zero. `sqrt` and `exp` are
-  at least 0, and `pi` is at least 3. The checker knows nothing finer: a
-  rounded value's other bounds, and anything built from `sin` or `cos`,
-  which carry no bounds, need a check.
-- **Arguments that must be proved.** `sqrt`'s value and `power`'s
-  exponent are never negative, proved as a count is (`never_negative`),
-  or the call is `type.argument_negative`. `ln` fails `out_of_range`, and
-  that is settled by proof, as a construction's rule is. A literal above
-  0, or a value whose type has a `min` above 0, can't fail, so its call
-  takes no `attempt`; one written with an `attempt` is
-  `failure.attempt_infallible`. Any other value may fail, and the call
-  maps `out_of_range` or `invalid:`; its failure is `invalid_value`.
-- **Edges of the maths.** `atan2(0, 0)` is 0, where no angle is meant,
-  rather than a failure. `atan2(0, x)` for `x` below 0 is π, as `Decimal`
-  has no negative zero to make it -π. `power(value, 0)` is 1 at `value`'s
-  scale, `0^0` included, and every other power keeps the places repeated
-  `*` keeps: `1.50` squared is `2.25`. A `power` past 38 digits or 38
-  places, or an `exp` past 38 digits, is overflow, a defect. An `exp` so
-  far below 0 that it is under half of 10^-18 gives 0, or, with `up`,
-  which rounds away from zero, one unit of the last place.
-- **The same digits on every target.** The maths works on `Decimal`, as
-  there is no `Float`
-  ([Representation types](02-values-and-types.md#representation-types)).
-  Jadpo's own decimal code rounds each result correctly to `scale` with
-  the named rounding, so it is the same wherever the program runs.
-- **In SQL,** PostgreSQL's `round` ties away from zero, which is
-  `half_up`. The other modes are spelled out with a `CASE`, never left to
-  the database.
+### Rounding
 
-A bakery's counts, weights and prices, rounded and compared:
+You often need no call. Building a value of a type with a fixed `scale` rounds
+it, with a half going to the even digit ([Conditions as
+proof](02-values-and-types.md#conditions-as-proof)). Use `decimal.round` for
+another way of rounding, or for fewer places than the type keeps.
+
+| `Rounding` | What it does | 2.25 to one place |
+|---|---|---|
+| `half_even` | A half goes to the even digit | 2.2 |
+| `half_up` | A half goes away from zero | 2.3 |
+| `up` | Always away from zero | 2.3 |
+| `down` | Always toward zero | 2.2 |
+
+There is no `floor`, `ceiling` or `half_down`. In SQL, `half_up` is
+PostgreSQL's `round` and `down` is `trunc`. The others are written with a
+`CASE`.
+
+`scale:` is a whole number from 0 to 18, written out at the call, as a type's
+`scale` is ([Representation
+types](02-values-and-types.md#representation-types)). `decimal.round` gives at
+most that many places, and leaves a value with fewer as it is. The maths
+operations give exactly that many: `decimal.sqrt(4.00, scale: 2, ...)` is
+`2.00`.
+
+### An `Int` and a `Decimal`
+
+To make a `Decimal` from an `Int`, multiply: `count * 1.00` ([Expressions and
+operators](03-logic.md#expressions-and-operators)). To go the other way, use
+`integer.from_decimal`, which asks how to round.
+
+### The smaller or larger of two
+
+`min` and `max` take two values of one type and give one of them as it is.
+
+- A literal takes the other value's type and must fit all its rules, since it
+  may be the result.
+- A plain number, such as `requested + 1`, makes the result plain, and so do
+  two literals.
+- Where one type can stand in for the other, the result has the wider type
+  ([When one type can stand in for
+  another](02-values-and-types.md#when-one-type-can-stand-in-for-another)). Any
+  other two types are `type.mismatch`.
+- Of two equal values you get the first, so `decimal.min(1.50, 1.5)` keeps
+  `1.50`'s places.
+
+### Reading and showing numbers
+
+`text.parse(raw, as: Quantity)` reads a number, and `text.format(n, locale:)`
+shows one ([What every standard type can
+do](#what-every-standard-type-can-do)).
+
+Reading accepts only plain digits with a point: no grouping, no decimal comma,
+no exponent. For a spreadsheet's `1.234,50`, use a package's `decode:`.
+
+Showing uses the locale's digits, grouping and decimal separator, and keeps
+every place, as a translation's `{n}` does ([Using a
+message](10-configuration-and-time.md#using-a-message)): `1234.50` is
+`1,234.50` in `en_gb` and `1.234,50` in `de_de`. It takes no options, so
+`zone:` or `format:` is `type.temporal_option_unused`. A `Bool` can't be shown
+this way.
+
+### Counts, weights and prices
+
+Here a bakery rounds and compares its counts, weights and prices:
 
 ```jadpo check project=number-operations
 type Portions = Int {
@@ -2540,11 +2455,15 @@ function price_label(price: LoafPrice, customer: Locale) -> PresentationText {
 }
 ```
 
-A literal passed to `min` or `max` takes the other value's type and is
-checked against it, so `integer.min(requested, 20)` is an error, because
-`TrayCount` stops at 12. A plain number, such as `requested + 1`, makes
-the result a plain `Int`. The tests check these functions, and each
-rounding mode to one place:
+| Line | What it does |
+|---|---|
+| `return Portions(integer.abs(in_batch - recipe))` | Gives the difference without its sign. It is never below 0, so it always fits `Portions` |
+| `return integer.min(requested, oven)` | Gives the smaller of the two, still a `TrayCount`. Writing `20` here would be an error, because `TrayCount` stops at 12 |
+| `return LoafCount(integer.from_decimal(flour / 450g, rounding: Rounding.down))` | Dividing two weights gives a `Decimal`. Rounding down leaves whole loaves |
+| `return decimal.max(LoafPrice(price * 0.80), lowest)` | Takes a fifth off, but never goes below `lowest` |
+| `return Hydration(decimal.round(hydration, scale: 1, rounding: Rounding.half_up))` | Rounds to one place, with a half going up |
+
+The tests check these functions, and each way of rounding to one place:
 
 ```jadpo check project=number-operations file=main.test.jadpo
 test "number operations give what the page says" {
@@ -2580,14 +2499,16 @@ test "every rounding mode, to one place" {
 }
 ```
 
-A `scale:` that isn't a whole number from 0 to 18 written out at the
-call, as a type's `scale` is, is `type.mismatch`, and one below 0 is
-`type.argument_negative` ([Errors](#errors)).
+A `scale:` that isn't a whole number from 0 to 18 written out at the call is
+`type.mismatch`, and one below 0 is `type.argument_negative`
+([Errors](#errors)).
 
-The maths operations, from `sqrt` to `pi`, on the bakery's tins,
-starters and deliveries. Each result is the true value rounded to
-`scale` places by the mode named, so the same call gives the same digits
-on every target:
+### Roots, powers and angles
+
+These work on `Decimal`, as there is no `Float` ([Representation
+types](02-values-and-types.md#representation-types)). Each result is the true
+value rounded the way you ask, so it is the same wherever the program runs.
+Here they are on a bakery's tins, starters and deliveries:
 
 ```jadpo check project=number-maths
 type TinSize = Decimal {
@@ -2685,13 +2606,43 @@ function northing_after(driven: RoundDistance, course: Course) -> RoundDistance 
 }
 ```
 
-`sqrt`'s value and `power`'s exponent must be proved never negative, as
-a count is, or the call is `type.argument_negative`. `ln` fails with
-`out_of_range` unless its value is proved above 0, by a literal above 0
-or a type whose `min` is above 0. `Growth` allows 0, so `hourly_rise`
-maps the failure. A result past 38 digits, such as
-`decimal.exp(100.0, ...)`, is a defect, as overflow is for `*`. The tests
-check these functions, and each mode on the true value:
+| Line | What it does |
+|---|---|
+| `return TinSurface(decimal.pi(scale: 6, rounding: Rounding.half_even) * radius * radius)` | Works out π r², with π to 6 places |
+| `return TinSize(decimal.sqrt(surface, scale: 2, rounding: Rounding.down))` | Needs no `attempt`, because `TinSurface`'s `min` rules out a negative |
+| `return RecipeScale(decimal.power(1.5, tier))` | Multiplies 1.5 by itself `tier` times, exactly |
+| `return Growth(decimal.exp(rise * proving, scale: 4, rounding: Rounding.half_even))` | Raises e to a power. The result is never below 0 |
+| `var daily: Decimal = attempt decimal.ln(grown, scale: 6, rounding: Rounding.half_even) {` | Takes the natural logarithm. `Growth` allows 0, which has none, so the call can fail |
+| `return Course(decimal.atan2(easting, northing, scale: 6, rounding: Rounding.half_even))` | Gives the angle of a direction, in radians |
+| `return RoundDistance(driven * decimal.sin(course, scale: 6, rounding: Rounding.half_even))` | Turns the angle back into a distance |
+
+Some of these have limits on what they take:
+
+- **`sqrt`'s value and `power`'s exponent** can never be negative. The type has
+  to show it, or the call is `type.argument_negative`.
+- **`ln`** fails with `out_of_range` unless its value is above 0. With a
+  literal above 0, or a type whose `min` is above 0, it can't fail, and an
+  `attempt` there is `failure.attempt_infallible`.
+- **A result past 38 digits,** such as `decimal.exp(100.0, ...)`, is a defect,
+  as overflow is for `*`. So is a `power` past 38 places.
+
+And some have results worth knowing:
+
+- `atan2(0, 0)` is 0. `atan2(0, x)` for `x` below 0 is π.
+- `power(value, 0)` is 1, with `value`'s places, and that includes `0^0`. Any
+  other power keeps the places that repeated `*` keeps: `1.50` squared is
+  `2.25`.
+- An `exp` of a number so far below 0 that it is under half of 10^-18 gives 0,
+  or, with `up`, one unit of the last place.
+
+The compiler remembers some limits of a result, so building your own type from
+it may need no `attempt` ([Conditions as
+proof](02-values-and-types.md#conditions-as-proof)). `abs`, `sqrt` and `exp`
+are at least 0, and `pi` is at least 3. `min` and `max` keep their arguments'
+limits, and rounding never changes a value's sign. It knows nothing about `sin`
+and `cos`, or a rounded value's other limits.
+
+The tests check the functions, then each way of rounding:
 
 ```jadpo check project=number-maths file=main.test.jadpo
 test "the maths gives what the page says" {
@@ -2722,12 +2673,9 @@ test "each mode rounds the true value" {
 ## Money and payments
 <!-- topic: money-and-payments -->
 
-Use `Money` for an amount of money and `Currency` for its currency. Both
-are standard types. An amount is held as a whole number of the
-currency's minor units, such as pence or cents, together with its
-`Currency`. It is never a decimal of pounds. Each currency's exponent,
-the number of digits after its decimal point, comes from ISO 4217: `jpy`
-0, `gbp` 2, `bhd` 3.
+Use `Money` for an amount of money. It holds a whole number of the currency's
+smallest units, such as pence or cents, together with the `Currency`. It is
+never a decimal of pounds, so nothing is lost to rounding.
 
 Here is a price in pounds. Save this as `main.jadpo` and run `jadpo test
 main.jadpo`:
@@ -2743,40 +2691,47 @@ test "a price is held in pence and shown in pounds" {
 }
 ```
 
-`Money`, `Currency`, `Locale`, `money.` and `text.` are built in. `CakePrice` is
-your own type, defined here.
+| Line | What it does |
+|---|---|
+| `type CakePrice = Money {` | Defines your own type for a price, built on `Money` |
+| `currency: Currency.gbp` | Fixes its currency, so adding euros to it doesn't compile |
+| `var cake: CakePrice = CakePrice(money.from_minor(1050, Currency.gbp))` | Makes £10.50 from 1050 pence |
+| `assert text.format(cake, locale: Locale.en_gb) == "£10.50"` | Shows it as someone in Britain would read it |
 
-`Money` is a type built into the language, as `Duration` is, not an
-object: an amount has no fields, and `money.minor` and `money.currency`
-read its two parts. Like `Int`, it is a representation, so a signature
-names a type built on it
-([Signatures use named types](02-values-and-types.md#signatures-use-named-types)).
-A type built on `Money` takes these settings:
+`Money`, `Currency`, `Locale`, `money.` and `text.` are built in.
 
-- `currency:`, a `Currency` variant, fixes the currency;
-- `rounding:`, a `Rounding` variant, says how `*` and `/` round to a
-  minor unit;
-- `min:` and `max:` are whole numbers of minor units.
+### Your own money types
 
-An amount holds at most 2^53 - 1 minor units either side of zero,
-JavaScript's largest safe integer, so the `amount` sent on the wire is
-always a JSON number a client reads exactly. Making or working out an
-amount past that is overflow, a defect, as it is for `+` on `Int`.
+A signature names a type built on `Money`, never `Money` itself ([Signatures
+use named types](02-values-and-types.md#signatures-use-named-types)). The type
+can set:
 
-`Currency` is an enum of the active ISO 4217 codes, written
-`Currency.gbp`, and each release ships the list. It is ISO 4217's list
-less the codes with no minor unit (`N.A.`: the precious metals, the SDR,
-the bond-market units, `XSU`, `XUA`, `XTS` and `XXX`): 164 codes, each
-with its exponent. The codes ISO has withdrawn since 2021 (`ANG`, `BGN`,
-`CUC`, `HRK`, `SLL`, `ZWL`) are retired variants: your code can read
-them but not write them (`type.variant_retired`). Albania's lek is
-`Currency.all_`, because `.all` lists an enum's variants; its code is
-still `ALL`.
+| Setting | What it does |
+|---|---|
+| `currency:` | Fixes the currency, as a `Currency` variant |
+| `rounding:` | How `*` and `/` round to a whole minor unit, as a `Rounding` variant |
+| `min:` and `max:` | Limits, as whole numbers of minor units |
 
-A `Currency` is spelt by its code, `GBP`, on the wire, in settings, in
-OpenAPI and in its column, as every standard enum is, so the database
-reads as the API does. `text.format` gives its CLDR display name, such as
-"Japanese Yen".
+An amount has no fields. `money.minor` and `money.currency` read its two parts.
+It holds at most 2^53 - 1 minor units either side of zero, the largest whole
+number JavaScript reads exactly. Going past that is overflow, a defect, as it
+is for `+` on `Int`.
+
+### Currencies
+
+`Currency` lists the active ISO 4217 codes, 164 of them, written
+`Currency.gbp`. Each knows how many digits its amounts have after the point:
+`jpy` 0, `gbp` 2, `bhd` 3. Codes with no minor unit are left out: the precious
+metals, the SDR, the bond-market units, `XSU`, `XUA`, `XTS` and `XXX`.
+
+It is sent and stored as its code, `GBP`, and `text.format` gives its name,
+such as "Japanese Yen". Albania's lek is `Currency.all_`, because `.all` lists
+an enum's variants. Its code is still `ALL`.
+
+Codes withdrawn since 2021 (`ANG`, `BGN`, `CUC`, `HRK`, `SLL`, `ZWL`) can be
+read but not written in your code (`type.variant_retired`).
+
+### Adding, taxing and sharing amounts
 
 A bakery prices its cakes in pounds, takes orders from abroad in the
 customer's currency, and shares a bill between friends:
@@ -2854,6 +2809,17 @@ function price_label(cake: CakePrice, customer: Locale) -> PresentationText {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `type Payment = Money {}` | An amount in any currency, known only while the program runs |
+| `var entered_amount: Money = attempt money.of(amount, currency) {` | Makes an amount from pounds and not pence. It fails when the currency has fewer places, as yen do |
+| `return CakePrice(cake + delivery)` | Adds two amounts of one currency, which can't fail |
+| `return CakePrice(total * 0.2)` | Multiplies, and rounds by the type's `rounding:` |
+| `return CakePrice(gross / 1.20)` | Divides by a rate, to take VAT off |
+| `return list.map(money.split(total, guests), share -> Payment(share))` | Shares the bill so that every penny goes to someone |
+| `var total: Money = attempt first + second {` | Adds amounts whose currencies might differ, so it can fail with `currency_mismatch` |
+| `return text.format(cake, locale: customer)` | Shows the price in the customer's locale |
+
 ```jadpo check project=money file=main.test.jadpo
 test "amounts add, round and share in minor units" {
     var delivery: CakePrice = CakePrice(money.from_minor(250, Currency.gbp))
@@ -2889,11 +2855,12 @@ test "an amount is shown, written and read one way" {
 }
 ```
 
-Inside `if (money.currency(a) == money.currency(b))`, the checker knows
-the two currencies match, so `+` needs no `attempt`. Comparing a
-currency with one written out, as in `money.currency(a) ==
-Currency.gbp`, proves that currency, so the amount builds a type that
-fixes it with no arm for `currency`:
+### Checking the currency first
+
+If you compare the currencies in an `if`, the compiler knows the answer inside
+it, and `+` needs no `attempt`. Comparing with a currency written out, as in
+`money.currency(paid) == Currency.gbp`, also lets you build a type that fixes
+that currency:
 
 ```jadpo check project=money-proved
 type Payment = Money {}
@@ -2922,42 +2889,21 @@ function sterling(paid: Payment) -> SterlingPayment? {
 ## Exchange rates
 <!-- topic: exchange-rates -->
 
-An `ExchangeRate` says how much one currency is worth in another at a
-moment, so you can convert an amount. It is a standard object with four
-fields: `from` and `to`, each a `Currency`; `rate`, a `Decimal`; and
-`at`, the `Instant` it was quoted at. You build one with its object
-literal and read its fields. One unit of `from` is `rate` of `to`, as a
-currency pair is quoted: `GBP/EUR 1.17` means £1 is €1.17.
+An `ExchangeRate` says how much one currency is worth in another at a moment.
+Jadpo never fetches rates: you get one from a provider, and `money.convert`
+applies it.
 
-A rate can be any `Decimal`. It isn't checked to be above 0, because no
-rule a field can carry says "greater than" and a rate is a provider's
-data. A rate between a currency and itself is allowed.
+It is an object with four fields: `from` and `to`, each a `Currency`; `rate`, a
+`Decimal`; and `at`, the `Instant` it was quoted. One unit of `from` is `rate`
+of `to`, so `GBP/EUR 1.17` means £1 is €1.17.
 
-- **Text.** Its canonical text is the pair, the rate and the instant,
-  `GBP/EUR 1.17 2026-10-18T09:00:00Z`: the ISO 4217 codes, base first,
-  joined by `/` as a currency pair is written; the rate with the places
-  it was given; and the instant in UTC. Codes are read ignoring case. No
-  standard writes a rate with its time, so this is the narrowest text
-  that round-trips. `text.format` shows that same text, whatever the
-  locale, as for a `Uuid`.
-- **JSON** is an object of the four fields, each in its own canonical
-  text.
-- **Storage** is a column per field, `<column>_from` and `<column>_to`
-  (each a `char(3)` code), `<column>_rate` (`numeric`) and `<column>_at`
-  (`timestamptz(3)`). A rate type's `from:` and `to:` add check
-  constraints holding those columns to its currencies
-  (`<table>_<column>_from_check` and `<table>_<column>_to_check`), as a
-  `Money` type's `currency:` holds its currency column.
-- **Shape.** `type.standard_exists`, the error for a declared type with
-  a standard type's shape, matches an object of `from`, `to`, `rate` and
-  `at`, by their common names.
+A rate isn't checked to be above 0, and a rate between a currency and itself is
+allowed.
 
-A shop that takes orders from abroad is given a rate each morning, and
-prices a cake in the customer's currency. `money.convert` takes a rate
-only from the amount's currency. Where the checker knows both
-currencies, a rate the wrong way round doesn't compile. Otherwise the
-call fails `currency_mismatch`, and a condition on `rate.from` proves
-that away:
+### Converting an amount
+
+`money.convert` takes a rate only from the amount's own currency. Here a shop
+prices a cake in a customer's currency, at a rate it was given that morning:
 
 ```jadpo check project=money-rates
 type CakePrice = Money {
@@ -2990,6 +2936,11 @@ function priced_if_from_pounds(cake: CakePrice, rate: ExchangeRate) -> Payment? 
 }
 ```
 
+The first function can't tell which way round the rate is, so the call can fail
+with `currency_mismatch`, and `attempt` maps it to `WrongRate`. The second
+checks `rate.from` first. After that the compiler knows the rate is from
+pounds, so `money.convert` needs no `attempt`.
+
 ```jadpo check project=money-rates file=main.test.jadpo
 test "a rate converts from its own currency only" {
     var pounds_to_euros: ExchangeRate = ExchangeRate {
@@ -3014,15 +2965,12 @@ test "a rate converts from its own currency only" {
 }
 ```
 
-The checker knows an amount's currency from its type or from how it was
-made. It knows a rate's `from` and `to` from its object literal written
-out, or from a condition such as `rate.from == Currency.gbp` or
-`rate.from == money.currency(price)`; such a condition also settles
-`currency_mismatch`, with no `attempt`. Where it knows both, a rate from
-another currency is a type error, `type.mismatch`, not a rule of its
-own. Elsewhere the call fails `currency_mismatch` under `attempt`. The
-result is in the rate's `to` currency where that is known, so building a
-type that fixes that currency needs no arm.
+The compiler learns an amount's currency from its type or from how it was made.
+It learns a rate's from a rate written out, or from a condition such as
+`rate.from == Currency.gbp` or `rate.from == money.currency(price)`. When it
+knows both and they differ, the call is `type.mismatch`. When it knows the
+rate's `to`, you can build a type that fixes that currency without an
+`attempt`.
 
 Here the condition says the rate is from euros, and the cake is in
 pounds:
@@ -3057,45 +3005,13 @@ error: `rate` converts from EUR, and `cake` is in GBP
 check failed: 1 error, 1 file
 ```
 
-A type built on `ExchangeRate` can fix its currencies with `from:` and
-`to:`, as a `Money` type fixes its currency with `currency:`. A
-signature then carries them. The right rate needs no `attempt`, the
-wrong one doesn't compile wherever it is passed, and a rate the app was
-given, or reads from JSON or text, is checked against them where it
-becomes one:
+### A type for one pair of currencies
 
-- **`from:` and `to:` are a rate type's settings,** each a `Currency`
-  variant written out: `type PoundsToEuros = ExchangeRate { from:
-  Currency.gbp, to: Currency.eur }`. Either can be used alone, as in
-  `type FromPounds = ExchangeRate { from: Currency.gbp }`. On any other
-  type they are `type.constraint_base`, and so is `currency:` on a rate
-  type.
-- **The checker reads the rate's type first,** before a rate written out
-  or a condition on `rate.from`. An amount whose type or making fixes the
-  rate type's `from` needs no `attempt`. One fixed to another currency is
-  `type.mismatch` wherever the rate was passed from, its label naming
-  both currencies (`a rate from EUR to GBP`). The result is in the type's
-  `to`. An amount whose currency only the running program knows still
-  takes `currency_mismatch` under `attempt`.
-- **A rate type is built from a value of `ExchangeRate`,** which is its
-  representation, as for any type built on an object
-  ([Representation types](02-values-and-types.md#representation-types)):
-  `PoundsToEuros(rate)`, from an `ExchangeRate` or from another type built
-  on one. The value is checked against the rules the type adds. These
-  fail as `from` and `to`, rule keys named for their settings, and are
-  settled with no arm by the value's own type, a rate written out, or a
-  condition on `rate.from` and `rate.to`. An arm for a currency the type
-  leaves open is `failure.unknown_mapping`. Braces don't build a rate
-  type: `PoundsToEuros { ... }` is `type.not_record`, so a rate written
-  out is `PoundsToEuros(ExchangeRate { ... })`.
-- **A rate read at the boundary is checked against its type.**
-  `json.read` and a request body check the whole rate once its fields
-  are read, failing `mismatch` with the rule `from` or `to` in its
-  `DecodeProblem`. `text.parse` fails `from` or `to`, beside `malformed`.
-  OpenAPI shows each fixed currency as an `enum` of its one code, as it
-  does for a `Money` type's currency. The API record writes the type as
-  `ExchangeRate { from: GBP, to: EUR }`, so changing either shows as an
-  API change.
+If your app always converts the same way, say so in a type: `type PoundsToEuros
+= ExchangeRate { from: Currency.gbp, to: Currency.eur }`. You check a rate
+once, where it arrives. After that no conversion needs an `attempt`, and a rate
+the wrong way round doesn't compile. You can also fix just one side, as in
+`type FromPounds = ExchangeRate { from: Currency.gbp }`:
 
 ```jadpo check project=money-rate-types
 type CakePrice = Money {
@@ -3146,6 +3062,34 @@ function sent_rate(sent: QuoteJson) fails NotARate -> PoundsToEuros {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `from: Currency.gbp` | Fixes what the rate converts from |
+| `return EuroPrice(money.convert(cake, rate))` | Needs no `attempt`: both currencies are known, and the result is in euros |
+| `return attempt PoundsToEuros(todays_quote) {` | Checks an `ExchangeRate` and makes it the narrower type |
+| `from: WrongRate` | The failure when the rate converts from another currency. `to:` is the same for the other side |
+| `return attempt json.read(sent, as: PoundsToEuros) {` | Reads a rate from JSON and checks its currencies in the same step |
+
+- **You build a rate type from an `ExchangeRate`** ([Representation
+  types](02-values-and-types.md#representation-types)): `PoundsToEuros(rate)`,
+  or `PoundsToEuros(ExchangeRate { ... })` for one written out. `PoundsToEuros
+  { ... }` is `type.not_record`.
+- **`from` and `to` need no line in the `attempt`** when the compiler already
+  knows them, from the value's type, a rate written out, or a condition on
+  `rate.from` and `rate.to`. A line for a currency the type leaves open is
+  `failure.unknown_mapping`.
+- **An amount in another currency** is `type.mismatch`, with both currencies in
+  its label (`a rate from EUR to GBP`). An amount whose currency is known only
+  while running can still fail with `currency_mismatch`.
+- **When it is read,** a wrong currency is `mismatch` in `json.read` and a
+  request body, with the rule `from` or `to` in its `DecodeProblem`.
+  `text.parse` fails with `from` or `to`, beside `malformed`.
+- **In your API,** OpenAPI shows a fixed currency as an `enum` of one code, as
+  it does for a `Money` type. The API record writes `ExchangeRate { from: GBP,
+  to: EUR }`, so changing either shows as an API change.
+- **`from:` and `to:` on any other type** are `type.constraint_base`, and so is
+  `currency:` on a rate type.
+
 ```jadpo check project=money-rate-types file=main.test.jadpo
 test "a rate type converts from its own currency only" {
     var todays_quote: ExchangeRate = ExchangeRate {
@@ -3174,8 +3118,7 @@ test "a rate type converts from its own currency only" {
 }
 ```
 
-A rate whose type is the wrong way round is a type error in the function
-it is passed to, with no condition in sight:
+Pass a rate whose type is the wrong way round, and the call doesn't compile:
 
 ```jadpo check project=money-rate-type-inverted expect=type.mismatch
 type CakePrice = Money {
@@ -3209,15 +3152,12 @@ error: `rate` converts from EUR, and `cake` is in GBP
 check failed: 1 error, 1 file
 ```
 
-A type built on one that fixes a currency repeats that currency or
-leaves it out, because a type built on another can only narrow it
-([Constraints](02-values-and-types.md#constraints)). A different
-currency, in an amount's `currency:` or a rate's `from:` and `to:`,
-leaves no value that could follow both. It is
-`type.constraint_contradiction`, as a `scale:` other than the inherited
-one is, and its one-step fix removes the setting. A currency the parent
-leaves open, such as `to:` on a type built on `FromPounds`, may be
-fixed:
+A type built on another can only narrow it
+([Constraints](02-values-and-types.md#constraints)). So it can repeat a fixed
+currency, leave it out, or fix one the parent leaves open, such as `to:` on a
+type built on `FromPounds`. A different currency, in an amount's `currency:` or
+a rate's `from:` and `to:`, is `type.constraint_contradiction`, and its fix
+removes the setting:
 
 ```jadpo check project=money-currency-kept expect=type.constraint_contradiction
 type CakePrice = Money {
@@ -3252,12 +3192,10 @@ next: jadpo fix  fixes this error for you, then checks again
 ## Money operations
 <!-- topic: money-operations -->
 
-The `money` operations make, take apart, add up, share out and convert
-amounts of [`Money`](#money-and-payments). Adding, subtracting and
-comparing amounts use the ordinary operators; the operations below do
-the rest. The "Fails" column names the failure a call can give, which
-you map in an `attempt` (each mapping line is an arm,
-[Attempt](03-logic.md#attempt)).
+These operations make, take apart, add up, share out and convert amounts of
+[`Money`](#money-and-payments). To add, subtract, multiply or compare amounts,
+use the ordinary operators. The "Fails" column names the failure you map in an
+`attempt` ([Attempt](03-logic.md#attempt)).
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -3274,28 +3212,22 @@ you map in an `attempt` (each mapping line is an arm,
 
 ### Money arithmetic
 
-`+`, `-` and comparisons work within one currency. Mixing two currencies
-is a compile error where both types fix their currency. Where the
-currencies are known only while the program runs, it is the failure
-`currency_mismatch`, which you handle in an `attempt`.
-
-You can multiply money by a number or a `Percentage`, and divide it by a
-`Decimal`. The result is rounded by the type's `rounding:`, which is
-`half_even` unless the type declares another. Dividing money by an `Int`
-is refused: use `money.split` instead. The full rules are in
-[The standard operator table](#the-standard-operator-table).
+`+`, `-` and comparisons need one currency. You can multiply money by a number
+or a `Percentage`, and divide it by a `Decimal`. Dividing by an `Int` is
+refused: use `money.split`. Rounding, and what happens when currencies differ,
+are in [The standard operator table](#the-standard-operator-table).
 
 ### Sharing money out
 
 `money.split` and `money.allocate` never round: every minor unit goes to
 some share, so the shares always add up to the total.
 
-- `money.split`'s `parts` is never 0 and never negative. The compiler
-  proves it, as it proves a divisor or a count.
-- `money.allocate`'s ratios are a list of whole numbers. The list is
-  never empty (`type.argument_empty`) and no ratio is negative
-  (`type.argument_negative`). Ratios that are all 0 are a defect, as
-  dividing by zero would be.
+- `money.split`'s `parts` must be at least 1, which the compiler checks from
+  its type.
+- `money.allocate`'s ratios are whole numbers. The list can't be empty
+  (`type.argument_empty`) and no ratio can be negative
+  (`type.argument_negative`). Ratios that are all 0 are a defect, as dividing
+  by zero would be.
 - Leftover minor units go one each to the first shares whose ratio isn't
   0, so a share whose ratio is 0 always gets nothing.
 - A negative total, such as a refund, shares out as a payment does, and
@@ -3303,24 +3235,19 @@ some share, so the shares always add up to the total.
 
 ### Calls that need no arm
 
-In some cases a call can't fail as its "Fails" column says, and its
-`attempt` needs no arm for that failure:
+Some calls can't fail, so they need no `attempt`:
 
-- `money.sum` checks every item's currency against `currency:`, which is
-  also the total of an empty list. When the items' type fixes that
-  currency, the call needs no arm.
-- `money.of`'s `too_many_places` needs no arm when the currency is
-  written out and the amount is an `Int`, a literal with no more decimal
-  places than the currency has, or a type whose `scale` is no more than
-  the currency's exponent (its number of decimal places).
+- **`money.sum`,** when the items' type fixes the currency you give as
+  `currency:`. That currency is also the total of an empty list.
+- **`money.of`,** when the currency is written out and the amount can't have
+  too many places: an `Int`, a literal with few enough, or a type whose `scale`
+  is no more than the currency's.
 
 ### Converting between currencies
 
-`money.convert` applies an `ExchangeRate` your app already holds, so a
-rate applied the wrong way round is a type error, not a silent bug.
-Jadpo doesn't fetch rates: a rate is outside data with a time and a
-source, which a provider package fetches
-([Exchange rates](#exchange-rates)).
+`money.convert` applies an `ExchangeRate` your app already has. Jadpo doesn't
+fetch rates, so use a provider package for that ([Exchange
+rates](#exchange-rates)).
 
 The result is rounded half to even to the target currency's minor unit,
 whatever the amount type's `rounding:` says: £10.50 at 1.17 is €12.285,
@@ -3328,36 +3255,34 @@ so €12.28.
 
 ### Money as text
 
-Money's canonical text is the currency code, a space, and the amount in
-major units with exactly the currency's number of decimal places:
-`GBP 10.50`, `JPY 500`, `BHD 1.250`. `text.parse` reads the code in any
-case. It refuses any other number of places, or an amount past
-[`Money`'s limit](#money-and-payments), as `malformed`.
+As text, money is the currency code, a space, and the amount with exactly the
+currency's number of places: `GBP 10.50`, `JPY 500`, `BHD 1.250`. `text.parse`
+reads the code in any case. Any other number of places, or an amount past
+[`Money`'s limit](#money-and-payments), is `malformed`.
 
-Money has no literal, so `Display`, the form test reports and failed
-assertions use, writes an amount as the code that makes one:
-`money.from_minor(1050, Currency.gbp)`.
+You can't write money as a literal in code. Test reports and failed assertions
+show an amount as the code that makes it: `money.from_minor(1050,
+Currency.gbp)`.
 
 ### Storing money
 
-A money field is stored in two columns: a `bigint` of minor units named
-`<column>_amount`, and a `char(3)` named `<column>_currency` holding the
-ISO 4217 code. It uses both even when the type fixes the currency, so
-opening the type to other currencies later needs no migration, and a
-query can group by currency.
+A money field takes two columns: a `bigint` of minor units named
+`<column>_amount`, and a `char(3)` named `<column>_currency` with the ISO 4217
+code. It uses both even when the type fixes the currency, so you can allow
+other currencies later without a migration, and a query can group by currency.
 
 A type that fixes the currency also adds a check constraint,
-`<table>_<column>_currency_check`, holding the currency column to that
-code. A migration adds or drops it as the type changes.
+`<table>_<column>_currency_check`, which holds the column to that code. A
+migration adds or drops it as the type changes.
 
-A new required amount of money is filled by a computed backfill, as any
-new required field is filled
-([Computed backfills](05-data.md#computed-backfills)). Money has no
-literal, so `0` alone is refused (`` an amount of money has no literal,
-so work one out, such as `CakePrice(money.from_minor(0, Currency.gbp))` ``),
-and `jadpo migrate new` suggests that amount where the type fixes the
-currency, the one nearest zero its bounds allow. Here the orders taken
-before delivery was offered are recorded as delivered free:
+#### Adding a required amount to an existing table
+
+A new required field needs a value for the rows already there ([Computed
+backfills](05-data.md#computed-backfills)). `0` alone is refused, since money
+has no literal, so construct the amount. Where the type fixes the currency,
+`jadpo migrate new` suggests one: the amount nearest zero that its limits
+allow. Here the orders taken before delivery was offered are recorded as
+delivered free:
 
 ```jadpo check project=money-backfill file=app.jadpo hidden
 application {}
@@ -3404,29 +3329,23 @@ migration {
 }
 ```
 
-The amount is worked out in Jadpo, since it is held in two columns, and
-each batch fills both from arrays of their own (`UPDATE "order" SET
-"delivery_amount" = …, "delivery_currency" = …`) before either is made
-required. Each keeps every minor unit as code keeps it: one worked out
-from a stored total, such as `CakePrice(Order.total * 2.5%)`, is rounded
-to a whole minor unit by the type's `rounding:`, half to even where it
-declares none, so 2.5% of £11.00, 27.5p, is kept as 28p, exactly as code
-works it out.
+Jadpo works out the amount and fills both columns, a batch at a time, before it
+makes either required. An amount worked out from a stored one, such as
+`CakePrice(Order.total * 2.5%)`, is rounded exactly as in your code: 2.5% of
+£11.00 is 27.5p, kept as 28p.
 
 ### Money in JSON
 
-Money is sent in one fixed shape, the amount in integer minor units as
-Stripe sends it: `{"amount": 1050, "currency": "GBP"}`. `json.read` and
-`json.write` use the same shape.
+Money is sent as whole minor units and a code, as Stripe sends it: `{"amount":
+1050, "currency": "GBP"}`. `json.read` and `json.write` use the same shape.
 
 - The amount is always a JSON number. It is never sent as a string,
   which is how [Values and types](02-values-and-types.md#numbers-in-json)
   sends an `Int` whose range goes past 2^53 - 1.
 - JSON past `Money`'s limit is refused as `max`.
 - The currency is read in any case and written in capitals.
-- OpenAPI describes it by the JSON it sends, as it does every standard
-  type: an object of `amount`, with the type's bounds, and `currency`, an
-  `enum` of the one code when the type fixes it.
+- OpenAPI describes an object of `amount`, with the type's limits, and
+  `currency`, an `enum` of one code when the type fixes it.
 
 A provider that uses another shape is mapped in its package's `wire:`:
 `Wire.minor_units` for a bare `1050`, and `Wire.number` or `Wire.text`
@@ -3435,41 +3354,36 @@ for `10.50` or `"10.50"` in major units
 
 ### Showing money to people
 
-`text.format` shows money the way a locale writes it, from CLDR's data:
-the symbol or code, the locale's grouping and decimal separators, the
-currency's decimal places and where the symbol goes. For example
-`£1,234.50`, or `1 234,50 €`. It takes three options, each a built-in
-enum:
+`text.format` shows money as people in a locale write it, such as `£1,234.50`
+or `1 234,50 €`. The symbol, its place, the separators and the number of places
+come from CLDR. It takes three options:
 
-- `precision:` is a `MoneyPrecision`. The default, `MoneyPrecision.minor`,
-  gives the currency's places as CLDR gives them for display.
-  `MoneyPrecision.whole` gives `£1,235`, rounding a half away from zero.
-- `display:` is a `MoneyDisplay`: `symbol` (the default), `code` or
-  `name`.
-- `sign:` is a `MoneySign`: `standard` or `accounting`, which shows
-  `(£5.00)`.
+| Option | Values | Default |
+|---|---|---|
+| `precision:` | `MoneyPrecision.minor`, or `MoneyPrecision.whole` for `£1,235`, with a half rounded away from zero | `minor` |
+| `display:` | `MoneyDisplay.symbol`, `code` or `name` | `symbol` |
+| `sign:` | `MoneySign.standard`, or `accounting` for `(£5.00)` | `standard` |
 
 ### Money in a translated message
 
-Inside a [translated message](10-configuration-and-time.md#translations-as-messages),
-a money field is written `{price, number, currency}`, one of the
-messages' placeholder styles. It shows the amount as `text.format` does
-with its default options, in the locale the message is written in. Code
-uses `text.format`; messages use the placeholder.
-
-It is the only style for a field built on `Money`, in a message's
-wording or an email's subject, and it is written exactly so:
+Inside a [translated
+message](10-configuration-and-time.md#translations-as-messages) or an email's
+subject, write a money field as `{price, number, currency}`. It shows the
+amount as `text.format` does with no options, in the message's locale. This is
+the only style for money, and its spelling is exact:
 
 - `{price}` for an amount, or this style on any other field, is
   `translation.placeholder_style`, whose edit writes the right one.
 - Any other spelling, such as `{price,number,currency}`, is
   `translation.wording_invalid`.
 
-A failure's `client:` fields can't be money: the client app formats
-those itself, and the export has no money format yet.
+A failure's `client:` fields can't be money. The client app formats those
+itself, and the export has no money format yet.
 
-An order keeps its total, in pounds, and a deposit in the customer's
-currency, each in two columns:
+### Keeping amounts in an entity
+
+An order keeps its total in pounds, and a deposit in the customer's currency.
+Each takes two columns:
 
 ```jadpo check project=money-orders file=app.jadpo hidden
 application {}
@@ -3535,10 +3449,11 @@ type OrderNotFound = Failure {
 }
 ```
 
-An update by `id` adds to an amount in one step, as it adds to a count
-([Counters and other one-step updates](06-reads-and-writes.md#counters-and-other-one-step-updates)).
-Both amounts' types fix pounds, so the database adds their pence, and
-a surcharge another request adds at the same moment is never lost:
+An update by `id` can add to a stored amount in one step, as it can add to a
+count ([Counters and other one-step
+updates](06-reads-and-writes.md#counters-and-other-one-step-updates)). The
+database does the adding, so a surcharge another request adds at the same
+moment is never lost:
 
 ```jadpo check project=money-orders file=domains/bakery/actions/add_surcharge.jadpo
 use bakery/entities { Order }
@@ -3586,26 +3501,22 @@ test "the database adds a surcharge to the stored total" {
 }
 ```
 
-The statement is `UPDATE "order" SET "total_amount" = ...,
-"total_currency" = "total_currency"`, the pence held to what an amount
-holds: past 2^53 - 1 minor units either side it fails, as working the
-amount out in code is overflow. A stored amount copied whole keeps its
-currency, whatever it is. Where only the running program knows a
-currency, as with `Deposit`, `+` can fail with `currency_mismatch`,
-which no statement can map for a row, so the action loads the order
-first.
+This works because both types fix pounds. Where only the running program knows
+a currency, as with `Deposit`, `+` can fail with `currency_mismatch`, which a
+statement can't map for a row, so load the record first. An amount past
+`Money`'s limit fails the statement.
 
-A query compares an amount by both its columns, so £10 and €10 are
-unequal, and orders amounts by their minor units only where the field's
-type fixes its currency
-([Values kept in several columns or as JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
+A query compares an amount by both its columns, so £10 and €10 are unequal, and
+orders amounts by their minor units only where the field's type fixes its
+currency ([Values kept in several columns or as
+JSON](06-reads-and-writes.md#values-kept-in-several-columns-or-as-json)).
 
 ## Prices, discounts and rates
 <!-- topic: prices-discounts-and-rates -->
 
-These types hold a price, a discount, a price per kilogram or litre, and
-the rates a business quotes: tax, basis points and interest. Each is
-built from `Money`, `Percentage` or a [quantity](#physical-quantities):
+Use these types for a price, an offer, a price per kilogram or litre, and the
+rates a business quotes: tax, basis points and interest. They are built from
+`Money`, `Percentage` and the [quantities](#physical-quantities):
 
 | Type | What it holds | Sent as | Shown as |
 |---|---|---|---|
@@ -3616,90 +3527,10 @@ built from `Money`, `Percentage` or a [quantity](#physical-quantities):
 | `BasisPoints` | A whole number of hundredths of a percent, of any sign | `25`, a JSON number | `25 bp` |
 | `InterestRate` | `rate`, a `Percentage` a year that may be below 0%, and `basis`, an `InterestRateBasis`: `aer`, `apr` or `flat` | `{"rate": "5.5%", "basis": "apr"}` | `5.5% APR` |
 
-### Choices: `Discount` and `UnitPrice`
+### Offers, VAT and shelf labels
 
-`Discount` and `UnitPrice` are each a choice between variants: an
-[enum with data](02-values-and-types.md#enums), the language's tagged
-union, where each variant carries its own fields. You build, match and
-read one as you would your own enum.
-`Discount.percentage_off { percentage: 20% }` builds one, and the
-`match` arm `Discount.percentage_off(off) -> off.percentage` reads it.
-It is sent in JSON in the same tagged form as your own enums, and shown
-by the parts its variant has.
-
-The four records, `Price`, `Discount`, `UnitPrice` and `InterestRate`,
-have no single text form, so `text.from` and `text.parse` refuse them, as
-they refuse a `PostalAddress`. None is ordered, and `.all` refuses a
-choice, as it refuses any enum with data.
-
-### `TaxRate` and the parts' bounds
-
-A `TaxRate` is a `Percentage` that is never below 0%. The standard
-library declares it as a type built on `Percentage` with `min: 0%`, as it
-declares the types held as text, so building one below 0% breaks `min`.
-Its text, JSON, storage and format are `Percentage`'s. It has no maximum,
-because some duties are set above 100%.
-
-The records' parts keep bounds the same way: a price's `Money` and an
-amount off are never below 0, a percentage off is from 0% to 100%, and a
-unit price's amount is never below 0.
-
-### `Price`
-
-A `Price` is an `amount` and `includes_tax`, so a price with tax is
-never taken for one without. It is shown as its amount, because CLDR has
-no words for tax status; your app writes "inc. VAT" itself.
-
-### `Discount`'s variants
-
-`Discount`'s variants, `amount_off` and `percentage_off`, each hold one
-named field, because a variant's data is always named fields.
-
-### Applying a discount
-
-`money.apply_discount(price, discount)` takes a `Price` and gives one,
-keeping `includes_tax`. It is an operation in `money` because
-[the standard operator table](#the-standard-operator-table) has no row
-for a `Discount`.
-
-A percentage's share is rounded half to even to a minor unit before it
-comes off, so a receipt's discount line and its total agree. More off
-than the price leaves nothing, never less. An amount off in another
-currency fails `currency_mismatch`. Which variant a `Discount` holds is
-known only while the program runs, so every call needs its `attempt`.
-
-### `UnitPrice`
-
-A `UnitPrice` is a price per amount of something, as a shelf label
-shows it. It is a choice by the quantity's kind, `per_mass`,
-`per_volume`, `per_length` or `per_area`, the kinds UK law prices goods
-by. Each holds a `price` and the amount it is `per` (`1kg`, `100g`).
-
-It is shown as the price over the amount in its kind's base unit,
-`£2.50/1 kg`, by CLDR's short "per" pattern. A release adds a kind, such
-as energy per kWh, when an application needs one.
-
-### `BasisPoints`
-
-A `BasisPoints` is a whole number of hundredths of a percent, of any
-sign, held within JavaScript's safe integers as an amount of money is.
-Its text is its digits, `-25` for a negative one. It is sent as a JSON
-number, and shown with `bp` in every locale: `25 bp`. There is no
-conversion to a `Percentage`.
-
-### `InterestRate`
-
-An `InterestRate` is a `rate` a year, which may be below 0%, and a
-`basis`. The basis is an `InterestRateBasis`, a standard enum of `aer`,
-`apr` and `flat`. Each value is its own code, and is shown as lenders
-write it, in every locale: `AER`, `APR`, `flat`.
-
-None of these types has a shape, the set of fields Jadpo uses to spot an
-app type that copies a standard one (`type.standard_exists`). None is
-personal data.
-
-A bakery puts offers on its cakes, works out the VAT on a price before tax, and
-labels its apples and its loan as the law and the lender write them:
+Here a bakery puts offers on its cakes, works out VAT, and labels its apples
+and its loan as the law and the lender write them:
 
 ```jadpo check project=prices
 type WrongCurrency = Failure {
@@ -3770,6 +3601,15 @@ function loan_rate() -> InterestRate {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var reduced: Price = attempt money.apply_discount(price, deal) {` | Takes the offer off the price. An amount off might be in another currency, so it can fail |
+| `Discount.percentage_off(off) -> ShareOff(off.percentage)` | Reads the percentage, when the offer is a percentage |
+| `return CakeAmount(untaxed.amount * rate)` | Multiplies the price by the tax rate, rounded to a penny |
+| `var rate: TaxRate = attempt text.parse(raw, as: TaxRate) {` | Reads `20%`. `malformed` is text that isn't a percentage, and `invalid` is one below 0% |
+| `return UnitPrice.per_mass {` | Builds a price for an amount of mass: £2.50 for `1kg` |
+| `return InterestRate {` | Builds a yearly rate and says how the lender works it out |
+
 ```jadpo check project=prices file=main.test.jadpo
 test "a deal comes off a price either way" {
     var cake: Price = Price {
@@ -3826,8 +3666,7 @@ test "rates are shown as they are quoted" {
 }
 ```
 
-A percentage off past 100% doesn't compile, as a literal past any type's
-bounds doesn't:
+A percentage off can't be more than 100%, and the compiler checks one you write out:
 
 ```jadpo check project=discount-past-whole expect=type.invalid_literal
 /// Everything off, and more.
@@ -3852,14 +3691,70 @@ error: `120%` isn't a valid `Discount.percentage_off.percentage`
 check failed: 1 error, 1 file
 ```
 
+### Applying a discount
+
+`money.apply_discount(price, discount)` takes a `Price` and gives one, keeping
+`includes_tax`.
+
+- A percentage is worked out and rounded half to even to a penny before it
+  comes off, so a receipt's discount line and its total agree.
+- More off than the price leaves nothing, never less.
+- An amount off in another currency fails with `currency_mismatch`. The program
+  learns which kind of discount it has only while running, so every call needs
+  an `attempt`.
+
+### `Price`
+
+`includes_tax` says whether the amount includes tax, so a price with tax is
+never taken for one without. It is shown as its amount alone. Your app writes
+"inc. VAT" itself.
+
+### Choices: `Discount` and `UnitPrice`
+
+Each is a choice between variants that carry their own fields, an [enum with
+data](02-values-and-types.md#enums). You build one with
+`Discount.percentage_off { percentage: 20% }`, read it with `match`, and it is
+sent in JSON as your own enums are. `.all` refuses it, as it refuses any enum
+with data.
+
+A `UnitPrice` is what a shelf label shows. Its kinds are those UK law prices
+goods by: mass, volume, length and area. It is shown over the amount in the
+kind's base unit, `£2.50/1 kg`.
+
+### `TaxRate`
+
+A `TaxRate` is a `Percentage` that can't be below 0%. Building one below 0%
+breaks `min`. It has no maximum, because some duties are above 100%. It is
+written, sent and stored as a `Percentage`.
+
+### `BasisPoints`
+
+A `BasisPoints` is a whole number of hundredths of a percent, and may be
+negative. Its text is its digits, `-25`, and it is shown with `bp` in every
+locale. Nothing converts it to a `Percentage`. It stays within the whole
+numbers JavaScript reads exactly.
+
+### `InterestRate`
+
+The `rate` is for a year, and may be below 0%. The `basis` is an
+`InterestRateBasis`: `aer`, `apr` or `flat`, shown in every locale as lenders
+write them, `AER`, `APR` and `flat`.
+
+### Limits these types share
+
+- `Price`, `Discount`, `UnitPrice` and `InterestRate` have no single text form,
+  so `text.from` and `text.parse` refuse them. They have no order.
+- An object of your own like one of these types isn't reported as
+  `type.standard_exists`.
+- None is personal data.
+
 ### Storing prices and rates
 
-A `TaxRate` is stored in one `numeric` column and a `BasisPoints` in one
-`bigint`. The four records are stored a column per part, as an
-`ExchangeRate` is. A `Price` uses `amount`, `currency` and
+A `TaxRate` takes one `numeric` column and a `BasisPoints` one `bigint`. The
+others take a column for each part. A `Price` uses `amount`, `currency` and
 `includes_tax`. A choice such as `Discount` stores its variant's name in
-`kind`, then a column for each part its variants hold, `NULL` where the
-stored variant doesn't have that part:
+`kind`, then a column for each part its variants hold, `NULL` where the stored
+variant doesn't have it:
 
 ```jadpo check project=loan-rates file=app.jadpo hidden
 application {}
@@ -3911,57 +3806,20 @@ is a choice of the three ways an account is written down:
 | `iban` | `iban`, an `Iban` | `{"tag": "iban", "iban": "GB29NWBK60161331926819"}` |
 | `other` | `country`, a `Country`; `bank_code`, its bank's code where the country uses one (a US routing number, an Indian IFSC), or `none`; and `account_number`, each up to ISO 20022's lengths in capital letters and digits | `{"tag": "other", "country": "US", "bank_code": "021000021", "account_number": "123456789"}` |
 
-`other` serves every other country, since no standard defines a US or
-other national account. The parts of `uk` and `iban` are the standard
-payment and identity numbers listed under
-[Groups with the baseline only](#groups-with-the-baseline-only), and
-keep their rules: a sort code's six digits, an IBAN's mod-97 check and
-its country's length.
+Each part of `uk` and `iban` is checked: a sort code's six digits, and an
+IBAN's check digits and its country's length ([Groups with the baseline
+only](#groups-with-the-baseline-only)).
 
-In `other`, `bank_code` is `none` where the bank is part of the account
-number, as in New Zealand. `bank_code` and `account_number` are capital
-letters and digits with no spaces or punctuation, as a document's number
-is, up to ISO 20022's lengths, 35 and 34.
+Use `other` for every other country. Set `bank_code` to `none` where the bank
+is part of the account number, as in New Zealand. Both numbers are capital
+letters and digits with no spaces or punctuation, up to 35 characters for
+`bank_code` and 34 for `account_number`. Jadpo doesn't check a country's own
+form there yet, and `other` doesn't refuse a country that uses IBANs.
 
-Jadpo doesn't check any country's own form in `other` yet, as it doesn't
-check a document's number for a country without a published one. A
-release adds them as they are needed, such as a US bank code as an
-`AbaRoutingNumber`. `other` doesn't refuse a country that uses IBANs.
+### Paying suppliers
 
-### Showing and storing an account
-
-A `BankAccount` is `financial`
-[personal data](15-personal-data.md#marking-personal-fields), as an IBAN
-and a UK account number are on their own. `text.format` shows it masked
-to the last four characters of its number, as it shows a card number:
-`•••• 4958`. That is the last four of the account number for `uk` and
-`other`, and of the IBAN for `iban`. The sort code isn't shown, though it
-isn't secret, so one form serves every variant.
-
-It has no single text form. It is stored as a choice is, like a
-`Discount`: its variant's name in `kind`, then a column for each part,
-`sort_code`, `account_number`, `iban`, `country` and `bank_code`. It has
-no shape, as no choice has one, so your app's own
-`Object { sort_code, account_number }` isn't `type.standard_exists`.
-
-### UK account numbers and the modulus check
-
-A `BankAccount.uk` checks each part's form: a sort code is six digits and
-an account number eight. It doesn't check that the account number fits
-its sort code, by the modulus check Vocalink publishes for Pay.UK's
-payment schemes, because that check needs Vocalink's tables and Jadpo
-ships no list its owner licenses. So a `BankAccount` takes any sort code
-and account number that are each well formed, as Vocalink's
-specification itself presumes valid a sort code its tables don't cover.
-An app that needs the check gets it from a package that ships the
-tables, as
-[Checking a code against its list](#checking-a-code-against-its-list)
-shows for an airport's code. The
-[design notes](notes/19-standard-library.md#uk-modulus-checking) say why.
-
-A business pays its suppliers by the account on each invoice, reads a
-payee's account from a payments form, and shows each account only by its
-last four:
+Here a business builds a supplier's account from an invoice, reads a payee's
+from a payments form, and shows each by its last four digits:
 
 ```jadpo check project=bank-accounts
 type FormText = Text {}
@@ -4007,6 +3865,12 @@ function account_label(account: BankAccount, viewer: Locale) -> PresentationText
 }
 ```
 
+- `BankAccount.uk { ... }` builds an account from its parts. Each part has
+  already been checked by its own type.
+- `json.read(sent, as: BankAccount)` reads any of the three kinds, and fails
+  when a part breaks its rules.
+- The `match` picks the UK accounts, which are the ones Faster Payments can pay.
+
 ```jadpo check project=bank-accounts file=main.test.jadpo
 test "an account is paid by its kind and shown by its last four" {
     var supplier: BankAccount = supplier_account("089999", "66374958")
@@ -4036,8 +3900,7 @@ test "an account whose parts break their rules isn't read" {
 }
 ```
 
-A sort code written out is checked while compiling, as any part's
-literal is:
+A sort code you write out is checked while compiling:
 
 ```jadpo check project=bank-account-literal expect=type.invalid_literal
 /// The account the business's own payments go out from.
@@ -4063,13 +3926,33 @@ error: `"08-99-99"` isn't a valid `BankAccount.uk.sort_code`
 check failed: 1 error, 1 file
 ```
 
+### Showing and storing an account
+
+`text.format` shows only the last four characters of the account number, or of
+the IBAN: `•••• 4958`. The sort code isn't shown. A `BankAccount` is
+`financial` [personal data](15-personal-data.md#marking-personal-fields).
+
+It has no single text form. It is stored as its variant's name in `kind`, then
+a column for each part: `sort_code`, `account_number`, `iban`, `country` and
+`bank_code`. An object of your own with a `sort_code` and an `account_number`
+isn't reported as `type.standard_exists`.
+
+### UK account numbers and the modulus check
+
+A `BankAccount.uk` checks that a sort code is six digits and an account number
+eight. It doesn't check that the two belong together. That check, called the
+modulus check, needs tables that Vocalink publishes for Pay.UK, and Jadpo
+includes no list its owner licenses. If your app needs the check, use a package
+that includes the tables, as [Checking a code against its
+list](#checking-a-code-against-its-list) shows for an airport's code. The
+[design notes](notes/19-standard-library.md#uk-modulus-checking) say why.
+
 ## Physical quantities
 <!-- topic: physical-quantities -->
 
-A quantity type holds a measured amount, such as a length, a mass, a
-temperature or a file's size. Each one (`Length`, `Mass`, `Temperature`
-... and `DataSize`, `Bitrate`) holds an exact `Decimal` in its kind's SI
-base unit, at a fixed scale, a number of decimal places, for each kind.
+Use a quantity type for a measured amount, such as a length, a mass, a
+temperature or a file's size. The value always knows what it measures, so you
+can't add a length to a mass, or mistake feet for metres.
 
 Here is a length with limits. Save this as `main.jadpo` and run `jadpo
 test main.jadpo`:
@@ -4087,20 +3970,24 @@ test "a length is a length, whatever unit made it" {
 }
 ```
 
-`Length`, `Locale` and `text.` are built in, and so are units such as `cm`.
-`ShelfLength` is your own type, defined here.
+| Line | What it does |
+|---|---|
+| `type ShelfLength = Length {` | Defines your own type for a length |
+| `min: 10cm` | Sets its limits, in any units you like |
+| `var shelf: ShelfLength = 90cm` | Makes a length. The number and its unit touch |
+| `assert shelf == 900mm` | The same length in another unit is equal |
+| `assert text.format(shelf, locale: Locale.en_gb) == "0.9 m"` | Shows it, in metres unless you ask for another unit |
 
-You choose a unit only when you make a value or show one. A `Length` is
-a `Length` whatever unit built it, so `==` and comparisons work across
-units: `1km == 1000metre`. Inside a program a quantity has no unit, so
-metres plus centimetres is just `Length + Length`.
+`Length`, `Locale`, `text.` and units such as `cm` are built in.
 
-A quantity is a type built into the language, as `Money` is. You build a
-type on one with `min:` and `max:`, as in `type ShelfLength = Length {
-... }`. Like `Int`, a quantity is a representation type: a signature
-names a type built on it, while a `var` may be a plain `Length`
-([Signatures use named types](02-values-and-types.md#signatures-use-named-types)).
-Every kind is ordered, `Temperature` and `SoundLevel` included.
+You choose a unit when you make a value and when you show one. In between, a
+quantity has no unit: it is an exact `Decimal` in the kind's SI base unit. So
+`1km == 1000metre`, and metres plus centimetres is just a length plus a length.
+
+As with `Money`, a signature names a type built on a quantity, while a `var`
+may be a plain `Length` ([Signatures use named
+types](02-values-and-types.md#signatures-use-named-types)). All kinds can be
+compared and sorted. These are the kinds, with how finely each is held:
 
 | Kind | Base unit | Scale (smallest step) |
 |---|---|---|
@@ -4125,24 +4012,19 @@ Every kind is ordered, `Temperature` and `SoundLevel` included.
 
 ### Making a quantity
 
-Making a quantity always names a unit. There are four ways:
+You always give a unit. There are four ways to make a quantity:
 
-- `units.of(value, unit)`, from an `Int` or a `Decimal` and a unit of
-  the kind: `units.of(5, LengthUnit.kilometre)`.
-- A literal with a unit suffix, such as `5km`, `250g` or `2.5kg`
-  ([Suffixed literals](#suffixed-literals)).
-- `text.parse("5 km", as: Length)`, through the contract. It fails
-  `unknown_unit` for a unit that isn't the kind's, `malformed` for text
-  with no number, or with a rule of the type.
-- Another value of the same kind, by construction into a named type
-  (`RoomWidth(length)`), which checks the type's rules. No conversion is
-  needed, since both are already in metres.
+| Way | Example |
+|---|---|
+| A literal with a unit after it | `5km`, `250g`, `2.5kg` ([Suffixed literals](#suffixed-literals)) |
+| From a number and a unit | `units.of(5, LengthUnit.kilometre)` |
+| From text | `text.parse("5 km", as: Length)` |
+| From another value of the same kind | `RoomWidth(length)`, which checks your type's limits |
 
-A bare number where a quantity is expected is a compile error,
-`type.unit_required`, whose fix asks for the unit (`5km`, or
-`units.of(5, LengthUnit.kilometre)`). It can never be declined
-([Keeping code as it is, with a reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)):
-a number without its unit is the mistake the type exists to prevent.
+A bare number where a quantity goes is `type.unit_required`, and the error asks
+for the unit. You can never decline it ([Keeping code as it is, with a
+reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)),
+because a number without its unit is the mistake the type exists to prevent.
 
 A suffix that names no unit, or misses one only by case (`5mw`, between
 `mW` and `MW`), is `type.unit_unknown`, which names each unit it was
@@ -4150,19 +4032,14 @@ near.
 
 ### Units
 
-Each kind's units are an enum named for the kind, such as `LengthUnit`,
-whose variants are the units' names. A `Length` has `millimetre`,
+Each kind has an enum of its units, such as `LengthUnit`, with `millimetre`,
 `centimetre`, `metre`, `kilometre`, `inch`, `foot`, `yard`, `mile` and
-`nautical_mile`, and so on for each kind. There is one variant for each
-suffix in the table under [Suffixed literals](#suffixed-literals), plus
-the units that have no suffix: the cubic metre
+`nautical_mile`. There is one for each suffix under [Suffixed
+literals](#suffixed-literals). A few units have no suffix: the cubic metre
 (`VolumeUnit.cubic_metre`), and a `TemperatureDifference`'s `celsius`,
 `fahrenheit` and `kelvin`.
 
-A unit's code is its suffix, which text and JSON use too; the cubic
-metre's code is `cubic_metre`. `text.format(value, locale:, unit:)`
-shows a quantity in one of these units, or in its kind's base unit when
-you leave `unit:` out.
+A unit's code, in text and JSON, is its suffix. The cubic metre's is `cubic_metre`.
 
 ### What the suffixes mean
 
@@ -4172,10 +4049,9 @@ you leave `unit:` out.
 - `psi` is a pound-force on a square inch, `kcal` the thermochemical
   4,184 J, `t` the tonne and `knot` 1,852 m an hour.
 
-A value is converted exactly where the unit is defined exactly, and
-rounded half to even to its kind's scale. A `Mass` is held in kilograms
-to 9 places, `numeric(38, 9)`, so `1mcg` is exact, as a medicine's dose
-needs. No other kind has a suffix finer than its scale.
+A value is converted exactly, then rounded half to even to its kind's scale. A
+`Mass` is held to 9 places of a kilogram, `numeric(38, 9)`, so `1mcg` is exact,
+as a medicine's dose needs. No other kind has a suffix finer than its scale.
 
 ### A literal's suffix decides its kind
 
@@ -4190,45 +4066,40 @@ Write the quantity first when you multiply: `bracket * 2`, never
 
 ### Quantities as text
 
-A quantity's canonical text is the number in the base unit with no
-trailing zeros, a space, and the base unit's code: `2.5 kg`,
-`1000 metre`.
+As text, a quantity is its number in the base unit, a space, and the unit's
+code: `2.5 kg`, `1000 metre`.
 
-`text.parse` reads a number, an optional space, and any of the kind's
-units by its code, matching case exactly. It fails `malformed` for text
-with no number or no unit, and `unknown_unit` for another kind's unit or
-a word that is no unit.
+`text.parse` reads a number, an optional space, and any of the kind's units,
+matching case exactly. Text with no number or no unit is `malformed`. Another
+kind's unit, or a word that is no unit, is `unknown_unit`.
 
 ### Showing quantities to people
 
-`text.format`'s `unit:` is a unit of the value's kind. The number is the
-value in that unit, in the locale's digits and separators. It is exact
-where the conversion ends within the places the kind's scale gives in
-that unit, and otherwise rounded half to even to one place fewer: `1oz`,
-held as 0.028349523 kg, is shown as `1 oz`.
+`text.format(value, locale:, unit:)` shows a quantity in the unit you ask for,
+or in the base unit when you leave `unit:` out. It uses the locale's digits and
+separators.
 
-For lengths, areas, volumes and masses, ICU4X has CLDR's unit names, and
-the locale's short pattern places the unit (`252,62 cm`). For the other
-kinds it writes the number, a space and the unit's SI symbol (`21 °C`,
-but `90°`), until ICU4X has their names.
+The number is exact where the conversion ends within the places the kind keeps.
+Otherwise it is rounded to one place fewer, so `1oz`, held as 0.028349523 kg,
+is shown as `1 oz`.
 
-`Display` writes a quantity as code makes one, in its base unit:
-`2.5262metre`, or `units.of(0.001, VolumeUnit.cubic_metre)` for a kind
-whose base unit has no suffix.
+Lengths, areas, volumes and masses use the locale's own short name for the unit
+(`252,62 cm`). The other kinds show the number, a space and the SI symbol (`21
+°C`, but `90°`).
+
+Test reports show a quantity as code writes it: `2.5262metre`, or
+`units.of(0.001, VolumeUnit.cubic_metre)` for a kind whose base unit has no
+suffix.
 
 ### Suffixed literals
 
-Durations already have suffixes, `500ms`, `30s`, `5m`, `2h` and `30d`
-([Durations](10-configuration-and-time.md#durations)). `5m` is five
-minutes, so you write metres as `5metre`, or with `units.of`. The type a
-literal is expected to have never changes what its suffix means, because
-a reviewer can't see that type at the literal.
+Durations have suffixes too: `500ms`, `30s`, `5m`, `2h` and `30d`
+([Durations](10-configuration-and-time.md#durations)). So `5m` is always five
+minutes, and five metres is `5metre`. What a suffix means never depends on the
+type expected there.
 
-Suffixes are case-sensitive, as SI writes them, and the longest suffix
-wins (`dB` before `d`, `mmHg` before `mm`). A near-miss by case (`5mw`,
-between milliwatts and megawatts) is an error naming both. No suffix
-clashes with a duration's or with another unit's; the last column says
-what each kind's suffixes avoid:
+Suffixes are case-sensitive, and the longest match wins (`dB` before `d`,
+`mmHg` before `mm`). The last column says why some are spelt as they are:
 
 | Kind | Suffixes | Clash avoided |
 |---|---|---|
@@ -4254,8 +4125,10 @@ subtracting two temperatures, or from `units.of`. The clinical units,
 `mmHg` and `bpm` among them, are under
 [Groups with the baseline only](#groups-with-the-baseline-only).
 
-A joinery cuts shelves to a customer's length, in whatever unit they give
-it, and works out floors and paces from lengths:
+### Shelves, floors and walks
+
+Here a joinery cuts shelves to a length the customer types, and works out
+floors and walking speeds:
 
 ```jadpo check project=quantities
 type ShelfLength = Length {
@@ -4331,6 +4204,15 @@ function plank_label(plank: Plank, customer: Locale) -> PresentationText {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return Plank(shelf + end_block * 2)` | Adds two brackets to the shelf. The quantity comes before the number |
+| `var shelf: ShelfLength = attempt text.parse(raw, as: ShelfLength) {` | Reads text such as `90 cm`, and names each way it can be wrong |
+| `return RoomFloor(width * room_depth)` | A length times a length is an area |
+| `return WalkingPace(stroll / stroll_time)` | A length divided by a duration is a speed |
+| `return MilesWalked(units.in(stroll, LengthUnit.mile, scale: 2, rounding: Rounding.half_even))` | Gives the plain number of miles, to 2 places |
+| `return text.format(plank, locale: customer, unit: LengthUnit.centimetre)` | Shows the length in centimetres |
+
 ```jadpo check project=quantities file=main.test.jadpo
 test "lengths add across units and are shown in any" {
     var fitted: Length = 2metre + 45cm + 3inch
@@ -4365,15 +4247,13 @@ test "text is read with its kind's units" {
 
 ### Quantity arithmetic
 
-`+` and `-` work within one kind, and `*` and `/` by a plain number keep
-the kind. One kind divided by the same kind gives a plain `Decimal`, as
-`/` does for a named type
-([Expressions and operators](03-logic.md#expressions-and-operators)).
+`+` and `-` need two quantities of one kind. `*` and `/` by a plain number keep
+the kind. A quantity divided by one of the same kind is a plain `Decimal`. A
+divisor's type must rule out zero, and for a duration its type's `min:` does.
 
-Within a kind, `+`, `-` and `/` follow the same named-type rule: the two
-sides are one named type, or a plain quantity an operator or a `units`
-operation made. A divisor's type must exclude zero; for a duration, its
-type's `min:` counts.
+Two named types don't mix: `+`, `-` and `/` take two values of one named type,
+or one and a plain quantity that an operator or a `units` operation made
+([Expressions and operators](03-logic.md#expressions-and-operators)).
 
 These products and quotients are defined, and any other mix is a compile
 error naming the two kinds:
@@ -4400,38 +4280,31 @@ error naming the two kinds:
 | `Temperature` | `-` | `Temperature` | `TemperatureDifference` |
 | `Temperature` | `+` or `-` | `TemperatureDifference` | `Temperature` |
 
-- **Rounding.** A product is exact, and a quotient is worked out exactly
-  where it ends. Either is then rounded half to even to the result
-  kind's scale, as constructing into a type with a fixed `scale` rounds
-  ([Creating values](02-values-and-types.md#creating-values)). For
-  another rounding, use `units.in` with `rounding:`.
+- **Rounding.** The result is rounded half to even to its kind's scale
+  ([Creating values](02-values-and-types.md#creating-values)). For another
+  rounding, use `units.in` with `rounding:`.
 - **`Temperature` doesn't add to itself:** 20 °C plus 20 °C isn't 40 °C.
   It adds only a `TemperatureDifference`. `SoundLevel` is logarithmic, so
   it compares but has no `+` or `-`.
-- **`Duration`** is still the type [Durations](10-configuration-and-time.md#durations)
-  describes. It takes part in the table above without becoming a
-  quantity.
+- **`Duration`** takes part in the table, but it isn't a quantity. It is
+  described under [Durations](10-configuration-and-time.md#durations).
 
 ### Storing quantities
 
-A quantity is stored in one `numeric` column, in the base unit at the
-kind's scale from the table above: `numeric(38, 6)` for a `Length`. The
-column's comment names its kind and SI unit as the units table writes
-it, `Length in metres (m)`. A migration sets the comment with the column
-and changes it with the type. A query compares (`<`, `==`) and orders by
-a quantity field as it does by a number.
+A quantity takes one `numeric` column, in the base unit at the scale in the
+table above: `numeric(38, 6)` for a `Length`. The column has a comment naming
+its kind and unit, `Length in metres (m)`. A query compares and orders it as a
+number.
 
 ### Quantities in JSON
 
-A quantity is sent with its unit named: `{ "value": "2.5", "unit": "kg" }`.
-A bare number in the base unit wouldn't do, because a client can't tell
-it from a number in another unit. The number is decimal text, as every
-`Decimal` is sent ([Values and types](02-values-and-types.md)).
+A quantity is sent with its unit: `{ "value": "2.5", "unit": "kg" }`. The
+number is decimal text, as every `Decimal` is ([Values and
+types](02-values-and-types.md)).
 
-Jadpo writes the base unit and reads any of the kind's units. A JSON
-number for `value` fails as `type`, and another kind's unit as
-`unknown_unit`. `json.read` and `json.write` use the same shape, and
-OpenAPI lists the kind's units as the unit's `enum`.
+Jadpo writes the base unit, and reads any of the kind's units. A JSON number
+for `value` fails as `type`, and another kind's unit as `unknown_unit`. OpenAPI
+lists the units as an `enum`.
 
 A provider or a device that sends a bare number, `21.5` for degrees
 Celsius, is read by its package's `wire:` with the unit the number is in
@@ -4451,8 +4324,7 @@ named by `unit:`
 (`type.arithmetic_operand`), which don't add. A list written out takes
 its first item's kind.
 
-A shelf on file keeps its length in metres, one column, however it was
-cut:
+An entity keeps a length in metres, in one column, whatever unit it was given in:
 
 ```jadpo check project=quantity-shelves file=app.jadpo hidden
 application {}
@@ -4522,10 +4394,13 @@ test "a shelf keeps its length as it was cut" {
 ## Time and calendar additions
 <!-- topic: time-and-calendar-additions -->
 
-These types add to the [time types](10-configuration-and-time.md#time-types):
-a time of day, a month, a week, a range of dates, an amount of calendar
-time, and the text forms of recurrences, opening hours and calendar
-events. Here is an amount of calendar time added to a date. Save this as
+The [time types](10-configuration-and-time.md#time-types) cover instants,
+dates, durations and zones. These types add a time of day, a month, a week, a
+range of dates, and an amount of calendar time such as "one month".
+Recurrences, opening hours and calendar events are types too, and follow under
+their own headings.
+
+Here a month is added to a date. Save this as
 `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=calendar-first
@@ -4542,14 +4417,18 @@ test "a month on from the 31st is the month's last day" {
 }
 ```
 
-`CalendarDate` and `CalendarPeriod` are built in. `RentalDay` is your own type,
-defined here.
+| Line | What it does |
+|---|---|
+| `type RentalDay = CalendarDate {}` | Defines your own type for a day |
+| `var first_day: RentalDay = "2026-01-31"` | A date is written as text |
+| `var one_month: CalendarPeriod = CalendarPeriod {` | Builds an amount of calendar time from its three parts |
+| `assert first_day + one_month == RentalDay("2026-02-28")` | February has no 31st, so the result is its last day |
 
-The 21 `temporal` operations of the time types still apply;
-three of them have SQL forms, so an aggregate query can group by time
-buckets. The types here add three operations, and `temporal.bucket`
-groups instants by spans of a fixed length
-([A time bucket of an instant](06-reads-and-writes.md#a-time-bucket-of-an-instant)):
+`CalendarDate` and `CalendarPeriod` are built in.
+
+These are the operations this topic adds to `temporal`, with the ones that have
+SQL forms ([A time bucket of an
+instant](06-reads-and-writes.md#a-time-bucket-of-an-instant)):
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -4561,58 +4440,47 @@ groups instants by spans of a fixed length
 
 ### `CalendarPeriod`
 
-A `CalendarPeriod` is an amount of calendar time: whole years, months and
-days, written `P1Y2M10D` in ISO 8601. It is neither a `Duration`, which
-is exact time, nor a `DateRange`, which is a span between two dates. It
-has no order, because one month and 30 days don't compare, and `==`
-compares it part by part.
+A `CalendarPeriod` is whole years, months and days, written `P1Y2M10D`. Use it
+for "a month from now", where a `Duration` is an exact length of time and a
+`DateRange` is the days between two dates.
 
-It is stored as its three parts in `integer` columns, not as an
-`interval`. PostgreSQL keeps an interval as months and days, so `P12M`
-would come back as `P1Y`.
-
-`CalendarDate + CalendarPeriod` applies years, then months, then days
-([The standard operator table](#the-standard-operator-table)). A day
-past the month's end becomes that month's last day, so 31 January plus
-one month is 28 or 29 February. That is `temporal.add_months` with
-`InvalidDay.last_valid_day`
-([Zones and local times](10-configuration-and-time.md#zones-and-local-times)).
-An app that must refuse such a date calls `add_months` with
-`InvalidDay.reject` instead.
-
-A `ZonedTime` takes no `CalendarPeriod` by operator, because it would
-also need a `dst:` choice. Use `temporal.add_months` and its siblings.
+It has no order, because a month and 30 days can't be compared. `==` compares
+it part by part. It is stored in three `integer` columns. PostgreSQL's
+`interval` would give `P12M` back as `P1Y`.
 
 ### Moving a date by a period
 
-Moving a date by a period keeps the date's own named type, as
-`Instant + Duration` does
-([Arithmetic and comparison](10-configuration-and-time.md#arithmetic-and-comparison)).
-`date - period` adds the period with every part negated, so 31 March
-less a month is 28 February.
+`date + period` adds the years, then the months, then the days ([The standard
+operator table](#the-standard-operator-table)). `date - period` does the same
+with every part negated. A day past the month's end becomes its last day, so 31
+January plus a month is 28 or 29 February, and 31 March less a month is 28
+February. The result keeps the date's own named type ([Arithmetic and
+comparison](10-configuration-and-time.md#arithmetic-and-comparison)).
 
-The date comes first. `Int * period`, a `Decimal` factor, a `ZonedTime`
-and `<` on periods are refused, as `type.arithmetic_operand` or
-`type.ordering_operand`. Moving past the years a date can hold is the
-fault `time_out_of_range`, and a part past 64 bits is an overflow, which
-is a defect.
+If your app must refuse such a date, call `temporal.add_months` with
+`InvalidDay.reject` ([Zones and local
+times](10-configuration-and-time.md#zones-and-local-times)).
+
+A `ZonedTime` needs a `dst:` choice as well, so an operator can't move one. Use
+`temporal.add_months` and its siblings.
+
+The date comes first. `Int * period`, a `Decimal` factor and `<` on periods are
+refused, as `type.arithmetic_operand` or `type.ordering_operand`. Going past
+the years a date can hold is the fault `time_out_of_range`, and a part past 64
+bits is an overflow, a defect.
 
 ### The period between two dates
 
-`temporal.period_between(start, end)` counts a month once the end's day
-of the month reaches the start's, as PostgreSQL's `age` and `java.time`
-do: 30 January to 28 February is `P29D`. It takes one month fewer where
-clamping to a month's last day would pass the end, and gives the rest as
-days. So `start + period` is `end` for every pair, and every part has
-one sign.
+`temporal.period_between(start, end)` gives the period to add to `start` to get
+`end`. That holds for every pair of dates, and all its parts have one sign.
 
-Going backwards it counts from the end, so it isn't always the forward
-period negated: 25 October to 29 March is `P-6M-27D`, and forward it is
-`P6M26D`.
+It counts a month once the end's day of the month reaches the start's: 30
+January to 28 February is `P29D`. Going backwards it counts from the end, so
+the result isn't always the forward one negated: 29 March to 25 October is
+`P6M26D`, and back again is `P-6M-27D`.
 
-Its SQL form doesn't use `age`, which borrows days from the start's
-month and adds back past the end: 29 January to 1 March 2028 is `age`'s
-1 month 3 days, and here `P1M1D`.
+It doesn't always agree with PostgreSQL's `age`, which can go past the end. For
+29 January to 1 March 2028, `age` gives 1 month 3 days, and this gives `P1M1D`.
 
 ### The calendar types
 
@@ -4634,26 +4502,18 @@ month and adds back past the end: 29 January to 1 March 2028 is `age`'s
 
 ### Calendar types are records of their parts
 
-The types in the table from `LocalTime` to `CalendarPeriod`, except the
-enum `Month`, are records of their parts, as `InstantRange` is, so code
-reads `at.hour` and `week.year`. Each field is either a built-in whole
-number with a range, or another standard type (`LocalDateTime`'s
-`time`). The ranges are `LocalTime`'s `hour` from 0 to 23, a year from 0
-to 9999 as a `CalendarDate`'s is, `Quarter`'s `quarter` from 1 to 4, and
-`UtcOffset`'s `minutes` within 18 hours.
+The types from `LocalTime` to `CalendarPeriod`, except the enum `Month`, are
+records, so you read their parts: `at.hour`, `week.year`.
 
-An object literal proves each range as it proves any object's field
-rules ([Objects](02-values-and-types.md#objects)): a literal out of range
-is `type.invalid_literal`, and a value not proved in range is
-`type.field_unproved`. `LocalTime.hour(raw)` builds a field's value with
-its `min` and `max`. An `IsoWeek`'s week 53 in a year with 52 weeks
-breaks its rule across fields, `week_in_year`, in text too. `Year` is a
-record of one field, `year`.
+A part written out of range is `type.invalid_literal`, and a value that might
+be out of range is `type.field_unproved`
+([Objects](02-values-and-types.md#objects)). `LocalTime.hour(raw)` checks one
+part. An `IsoWeek`'s week 53 in a year with 52 weeks breaks the rule
+`week_in_year`, in text too.
 
 ### Calendar types as text
 
-Canonical text is ISO 8601's, to the second and with nothing optional,
-and only the form written is read:
+Each type has one text form, from ISO 8601, written in full. Only that form is read:
 
 - `09:30:00` for a `LocalTime`, never `09:30`, `24:00:00` or a leap
   second.
@@ -4666,32 +4526,31 @@ and only the form written is read:
 - `october` for a `Month`: its code is its own name, as `Weekday`'s is.
 
 A `CalendarPeriod` writes each part that isn't zero, in the order years,
-months, days, with its own sign when negative, as PostgreSQL writes an
-interval (`P1Y-2M3D`). A period of nothing is `P0D`. Weeks (`P1W`), a
-`+` and a written zero part are refused, so a period has one text.
+months, days, each with its own sign when negative (`P1Y-2M3D`). A period of
+nothing is `P0D`. Weeks (`P1W`), a `+` and a part written as zero are refused.
 
 ### Calendar types in JSON and storage
 
-Each type's JSON is its canonical text, as a `Duration`'s is, except a
-`DateRange`, which is an object of its two dates, as an `InstantRange`
-is. A provider that sends a time to the minute, `"07:30"`, is read
-by its package's `wire: Wire.hours_minutes`
-([The built-in encodings](11-integrations.md#the-built-in-encodings-wire)).
+In JSON each type is its text, except a `DateRange`, which is an object of its
+two dates. A provider that sends a time without seconds, `"07:30"`, is read by
+its package's `wire: Wire.hours_minutes` ([The built-in
+encodings](11-integrations.md#the-built-in-encodings-wire)).
 
-Each is stored natively where PostgreSQL has the type: a `LocalTime` in
-`time`, a `LocalDateTime` in `timestamp` without a zone, a `Year` and a
-`UtcOffset` (its minutes) in a `smallint`, and a `DateRange` in
-`daterange`. A `YearMonth`, a `Quarter` and an `IsoWeek` are stored in a
-`smallint` per part, a `CalendarPeriod` in its three `integer` columns,
-and a `Month` by its code.
+| Type | Stored in |
+|---|---|
+| `LocalTime` | `time` |
+| `LocalDateTime` | `timestamp`, without a zone |
+| `Year`, and `UtcOffset` as its minutes | one `smallint` |
+| `DateRange` | `daterange` |
+| `YearMonth`, `Quarter`, `IsoWeek` | a `smallint` for each part |
+| `CalendarPeriod` | three `integer` columns |
+| `Month` | its code |
 
 ### Which calendar types are ordered
 
-`LocalTime`, `LocalDateTime`, `YearMonth`, `Year`, `Quarter` and
-`IsoWeek` are ordered, part by part in declared order, which is the
-canonical order. `<` and `sort_by` take them. `UtcOffset`, `Month`,
-`DateRange` and `CalendarPeriod` aren't ordered; `Month` is an enum, and
-`Weekday` isn't ordered either.
+You can compare and sort `LocalTime`, `LocalDateTime`, `YearMonth`, `Year`,
+`Quarter` and `IsoWeek`. `UtcOffset`, `Month`, `Weekday`, `DateRange` and
+`CalendarPeriod` have no order.
 
 ### Showing calendar types to people
 
@@ -4702,35 +4561,30 @@ format, or a zone in either's, is
 `type.temporal_option_unused`. A `DateRange` shows each date by a date
 format, and a clock time in it is `type.temporal_format_requires_time`.
 
-The others use CLDR's patterns:
+The others take no format:
 
-- `Month` is CLDR's stand-alone month name: "October".
-- `YearMonth` and `Year` use CLDR's pattern for the parts they have:
-  "October 2026".
-- `UtcOffset` is CLDR's long localized GMT format: "GMT+05:30",
-  "GMT+00:00".
-- `CalendarPeriod` is CLDR's long unit names joined as a list of units,
-  as a `Duration` is: "1 year, 2 months, 10 days", "0 days", each
-  negative part with its sign.
-- `Quarter` and `IsoWeek` are shown as their canonical text, because
-  ICU4X has no quarter or week-of-year patterns yet.
+- `Month`, `YearMonth` and `Year` are written as the locale writes them:
+  "October", "October 2026".
+- `UtcOffset` is "GMT+05:30".
+- `CalendarPeriod` is "1 year, 2 months, 10 days", with a sign on each negative
+  part, and "0 days" when it is empty.
+- `Quarter` and `IsoWeek` are shown as their text, `2026-Q4`, because Jadpo has
+  no locale patterns for them yet.
 
 ### `DateRange`
 
-A `DateRange` includes its end in the `range` operations
-([Ranges](#ranges)): a range whose start is its end holds that day, and
-two ranges that meet on a day overlap on it. Its fields take values
-built on `CalendarDate` as an `InstantRange`'s take instants, so a named
-date type is a mismatch there.
+A `DateRange` includes its last day. So a range whose start is its end holds
+that one day, and two ranges that meet on a day overlap ([Ranges](#ranges)).
 
-Its shape, the fields that mark your own type as a copy of it for
-`type.standard_exists`, is a first day (`start`, `starts_on` or
-`start_date`) and a last day (`end`, `ends_on` or `end_date`), each
-built on `CalendarDate`.
+When you write one out, its ends must be plain `CalendarDate`s, so a named date
+type is a mismatch there. An object of your own is reported as
+`type.standard_exists` when it has just a first day (`start`, `starts_on` or
+`start_date`) and a last day (`end`, `ends_on` or `end_date`).
 
-A rental runs for a calendar period from its first day. How long someone
-has lived somewhere is a period between two days, whatever the clocks
-did in between:
+### Rentals and stays
+
+Here a rental runs for a period from its first day, and a stay is counted
+between two days:
 
 ```jadpo check project=calendar
 type RentalDay = CalendarDate {}
@@ -4766,6 +4620,13 @@ function in_rental(days: DateRange, day: RentalDay) -> InRental {
     return InRental(range.contains(days, day))
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `return rental.first_day + rental.rental_term` | Adds the period to the first day |
+| `return RentalDay(temporal.date(temporal.in_zone(at, zone)))` | Finds which day it is in a zone at an instant |
+| `return temporal.period_between(moved_in, checked_on)` | Counts the years, months and days between two dates |
+| `return InRental(range.contains(days, day))` | Says whether a day is in the range, its last day included |
 
 ```jadpo check project=calendar file=main.test.jadpo
 test "a period counts calendar days, whatever the clocks do" {
@@ -4819,144 +4680,15 @@ test "a month on from the 31st is the month's last day" {
 ## Recurrences and opening hours
 <!-- topic: recurrences-and-opening-hours -->
 
-A `RecurrenceRule` says when something repeats, such as a class every
-Monday at 09:30. An `OpeningHours` says when a place is open, such as
-`Mo-Fr 09:00-17:30`. Calendars and maps exchange and store each as one
-text, so each is held as that text, and its parts (`BYDAY`, a rule's
-spans) aren't fields code reads.
+A `RecurrenceRule` says when something repeats, such as a class every Monday at
+09:30. An `OpeningHours` says when a place is open, such as `Mo-Fr
+09:00-17:30`. Each is held as the text that calendars and maps already use for
+it.
 
-Each is a type built on `Text` that the standard library declares, as
-the payment numbers are. A value is its standard text, its JSON a
-string, and its storage one `text` column. Its validator checks
-construction and literals, and text that breaks it breaks `format`. Your
-app's own type can be built on one.
+### Classes and a bar's nights
 
-`==` compares the text, so two rules written differently are different
-values even when they give the same occurrences. Neither type is
-ordered, and `text.format` shows each as written, because CLDR has words
-for neither.
-
-### A recurrence's text
-
-A recurrence is two lines joined by a line feed, the form `rrule.js` and
-`python-dateutil` write.
-
-The first line is the start. For a timed rule it is `DTSTART;TZID=`, an
-IANA zone, `:` and the first occurrence's local date and time
-(`20261026T093000`). For a rule on dates it is `DTSTART;VALUE=DATE:` and
-a date, as RFC 5545 writes a date-only start (3.3.10) and an all-day
-`VEVENT` writes its `DTSTART`. The type's `pattern` takes either.
-
-The second line is `RRULE:` and the rule in RFC 5545's grammar, its
-parts in any order, each once.
-
-These aren't read: a start in UTC or with no zone (floating), a carriage
-return, a folded line, `RDATE` and `EXDATE`. The rule itself has these
-limits:
-
-- `FREQ` is daily, weekly, monthly or yearly. `SECONDLY`, `MINUTELY` and
-  `HOURLY` are refused, because a rule within a day is where calendars
-  disagree most across a clock change.
-- `UNTIL` is included. It is a UTC time with a zoned start, and a date
-  with a date start, as RFC 5545 requires; the other kind is refused.
-- `COUNT` and `UNTIL` aren't both given.
-- A part RFC 5545's table rules out for the frequency is refused:
-  `BYMONTHDAY` on a weekly rule, `BYWEEKNO` on any but a yearly one, and
-  an ordinal on `BYDAY` on any but a monthly or yearly one.
-- `BYSETPOS` with no other `BY` part is refused.
-- `BYHOUR`, `BYMINUTE` and `BYSECOND` with a date start are refused, as
-  RFC 5545 forbids them.
-- **The start must be the rule's first occurrence.** RFC 5545 leaves any
-  other start undefined, and calendars disagree about it, so refusing it
-  keeps every reader of the text agreeing.
-
-### How a rule expands
-
-A rule expands as `python-dateutil` expands one, in local time. Each
-period (a year, a month, a week from `WKST`, a day) gives the days its
-`BY` parts pick, with RFC 5545's defaults from the start: a yearly rule
-takes the start's month and day, a monthly one its day, a weekly one its
-weekday, and every rule its clock time.
-
-An ordinal on `BYDAY` counts within the month for a monthly rule or one
-with `BYMONTH`, and within the year otherwise. `BYSETPOS` picks from the
-period's set.
-
-A day a month doesn't have (the 31st of a 30-day month, 29 February) is
-never made, so it is skipped and not counted, as the RFC says: a yearly
-rule from 29 February 2024 gives 2028, 2032 and so on.
-
-### Recurrences and daylight saving
-
-Daylight saving follows RFC 5545 (3.3.5 and 3.8.5.3): an occurrence is
-its local time in the rule's zone. One the clocks skip is left out and
-not counted, and one they show twice is the first of the two.
-
-A start that falls in a gap takes the offset before the gap, an hour on
-(`Dst.compatible`), and is still the first occurrence. A rule on dates
-has no zone, and its occurrences are days.
-
-### `temporal.occurrences`
-
-`temporal.occurrences(rule, from:, count:)` gives the next `count`
-occurrences at or after `from:`, or fewer when the rule ends first.
-`COUNT` counts from the rule's start, not from `from:`.
-
-The rule's form is in its text, which the checker can't see in a value,
-so the result's type comes from `from:`:
-
-- An `Instant` gives `List<ZonedTime>`, in the rule's zone.
-- A `CalendarDate` gives `List<CalendarDate>`, the days of the next
-  `count` occurrences on or after it. A rule on dates gives its own
-  days. A timed rule gives the local date of each occurrence in its
-  zone, one for each, from the first instant of `from` there.
-
-A rule on dates asked for instants has no zone to place them in, so it
-is a defect fault, never a guessed zone or an empty list. Code that may
-hold either form asks for days. Text written out for `from:` is an
-`Instant` or a date by how it is written.
-
-`count` is proved from 1 to 1000 while compiling, as a count's sign is:
-a literal within them, or a value whose type's `min` and `max` are.
-Anything else is `type.mismatch`, as a `scale:` outside 0 to 18 is.
-Without `COUNT`, the expansion starts near `from` rather than at the
-rule's start.
-
-### Opening hours' text
-
-Opening hours are written in the part of OpenStreetMap's
-`opening_hours` syntax that every reader agrees on, then a space and the
-zone in brackets, as RFC 9557 writes one:
-`Mo-Fr 09:00-17:30; Sa 10:00-16:00 [Europe/London]`.
-
-- Rules are joined by `; `. Each is weekdays (`Mo-Fr`, `Sa,Su`, or
-  `Fr-Mo` across the week's end) or one date (`2026 Dec 25`), a space,
-  and `HH:MM-HH:MM` spans joined by commas, or `off`.
-- An end is up to `24:00`. An end at or before its start runs past
-  midnight.
-- A later rule replaces an earlier one on the days both select, as in
-  OpenStreetMap.
-- A night past midnight belongs to the day it opens, so a day marked
-  `off` doesn't cut short the night before.
-- A day no rule selects is closed.
-
-These aren't read: `closed`, `24/7`, public holidays (`PH`), months,
-weeks, ranges of dates, sunrise and sunset, comments, and hours past
-`24:00`.
-
-### `temporal.open_at`
-
-`temporal.open_at(hours, at)` reads the clock on the wall in the hours'
-zone. A span holds the minute it opens, not the minute it closes. On
-the night the clocks go back, a bar open to 02:00 is open both times
-01:30 comes round, and on the night they go forward the skipped hour
-never comes.
-
-A class repeats every Monday at 09:30 in London, whatever the clocks do,
-and a bar's Friday and Saturday nights run past midnight. The class
-keeps its local time; a time the clocks skip is left out and not
-counted, and of a time they show twice the first is taken. The bar's
-hours are read by the clock on the wall:
+Here `next_classes` lists the next times of a class, and `is_open` says whether
+a bar is open:
 
 ```jadpo check project=schedules
 type BarHours = OpeningHours {}
@@ -4991,6 +4723,13 @@ function next_classes(
     return list.map(temporal.occurrences(timetable, from: from, count: count), at -> ClassTime(at))
 }
 ```
+
+- `temporal.occurrences` gives the next times a rule makes, as `ZonedTime`s in
+  the rule's zone.
+- `temporal.open_at` reads the clock on the wall in the place's zone.
+
+The tests show both across the nights the clocks change. The class stays at
+09:30 local time, and the bar's Friday and Saturday nights run past midnight:
 
 ```jadpo check project=schedules file=main.test.jadpo
 test "a class keeps its local time when the clocks change" {
@@ -5041,28 +4780,134 @@ test "a night past midnight is open by the clock on the wall" {
 }
 ```
 
+You can build your own type on either. The text is checked when you construct
+one, or while compiling when you write it out, and text that isn't valid breaks
+`format`. In JSON it is a string, and in the database one `text` column.
+
+You can't read a rule's parts in code. `==` compares the text, so two rules
+written differently are different even when they give the same times. Neither
+type has an order, and `text.format` shows each as written.
+
+### A recurrence's text
+
+A recurrence is two lines joined by a line feed, the form `rrule.js` and
+`python-dateutil` write:
+
+| Line | What it holds |
+|---|---|
+| The start | `DTSTART;TZID=`, a zone, `:` and the first local date and time: `DTSTART;TZID=Europe/London:20261026T093000`. For a rule on whole days, `DTSTART;VALUE=DATE:` and a date |
+| The rule | `RRULE:` and the rule as RFC 5545 writes it, its parts in any order, each once: `RRULE:FREQ=WEEKLY;BYDAY=MO` |
+
+These aren't read: a start in UTC or with no zone (floating), a carriage
+return, a folded line, `RDATE` and `EXDATE`. The rule itself has these
+limits:
+
+- `FREQ` is daily, weekly, monthly or yearly. `SECONDLY`, `MINUTELY` and
+  `HOURLY` are refused.
+- `UNTIL` is included. It is a UTC time with a zoned start, and a date
+  with a date start, as RFC 5545 requires; the other kind is refused.
+- `COUNT` and `UNTIL` aren't both given.
+- A part RFC 5545's table rules out for the frequency is refused:
+  `BYMONTHDAY` on a weekly rule, `BYWEEKNO` on any but a yearly one, and
+  an ordinal on `BYDAY` on any but a monthly or yearly one.
+- `BYSETPOS` with no other `BY` part is refused.
+- `BYHOUR`, `BYMINUTE` and `BYSECOND` with a date start are refused, as
+  RFC 5545 forbids them.
+- **The start must be the rule's first occurrence.** Calendars disagree
+  about any other start.
+
+### How a rule expands
+
+A rule is worked out in local time, as `python-dateutil` does. What the rule
+leaves out comes from the start: a yearly rule takes the start's month and day,
+a monthly one its day, a weekly one its weekday, and every rule its clock time.
+The `BY` parts pick days within each year, month, week (from `WKST`) or day.
+
+An ordinal on `BYDAY` counts within the month for a monthly rule or one
+with `BYMONTH`, and within the year otherwise. `BYSETPOS` picks from the
+period's set.
+
+A day a month doesn't have, such as the 31st of June or 29 February, is skipped
+and not counted. A yearly rule from 29 February 2024 gives 2028, 2032 and so
+on.
+
+### Recurrences and daylight saving
+
+Each occurrence is at its local time in the rule's zone, as RFC 5545 says.
+
+- A time the clocks skip is left out and not counted. The one exception is the
+  start: it takes place an hour on (`Dst.compatible`), and is still the first
+  occurrence.
+- A time the clocks show twice is the first of the two.
+- A rule on dates has no zone. Its occurrences are days.
+
+### `temporal.occurrences`
+
+`temporal.occurrences(rule, from:, count:)` gives the next `count`
+occurrences at or after `from:`, or fewer when the rule ends first.
+`COUNT` counts from the rule's start, not from `from:`.
+
+What you get depends on what you pass as `from:`:
+
+- An `Instant` gives `List<ZonedTime>`, in the rule's zone.
+- A `CalendarDate` gives `List<CalendarDate>`, the days of the next
+  `count` occurrences on or after it. A rule on dates gives its own
+  days. A timed rule gives the local date of each occurrence in its
+  zone, one for each, from the first instant of `from` there.
+
+A rule on dates has no zone, so asking it for instants is a defect. If your
+code may hold either kind of rule, ask for days. Text written out for `from:`
+is an `Instant` or a date by how it is written.
+
+`count` must be from 1 to 1000, which the compiler checks from the literal or
+from the type's `min` and `max`. Anything else is `type.mismatch`.
+
+### Opening hours' text
+
+Opening hours are written in the part of OpenStreetMap's
+`opening_hours` syntax that every reader agrees on, then a space and the
+zone in brackets, as RFC 9557 writes one:
+`Mo-Fr 09:00-17:30; Sa 10:00-16:00 [Europe/London]`.
+
+- Rules are joined by `; `. Each is weekdays (`Mo-Fr`, `Sa,Su`, or
+  `Fr-Mo` across the week's end) or one date (`2026 Dec 25`), a space,
+  and `HH:MM-HH:MM` spans joined by commas, or `off`.
+- An end is up to `24:00`. An end at or before its start runs past
+  midnight.
+- A later rule replaces an earlier one on the days both select.
+- A night past midnight belongs to the day it opens, so a day marked
+  `off` doesn't cut short the night before.
+- A day no rule selects is closed.
+
+These aren't read: `closed`, `24/7`, public holidays (`PH`), months,
+weeks, ranges of dates, sunrise and sunset, comments, and hours past
+`24:00`.
+
+### `temporal.open_at`
+
+`temporal.open_at(hours, at)` reads the clock on the wall in the hours'
+zone. A span holds the minute it opens, not the minute it closes. On
+the night the clocks go back, a bar open to 02:00 is open both times
+01:30 comes round, and on the night they go forward the skipped hour
+never comes.
+
 ## Calendar events
 <!-- topic: calendar-events -->
 
-A `CalendarEvent` is an entry in a calendar: a holiday, a booking, a
-shift. It is either all-day or timed.
+A `CalendarEvent` is an entry in a calendar: a holiday, a booking, a shift.
+There are two kinds:
 
-An all-day event holds its first and last days, both included, and no
-zone. A holiday on 25 December is on 25 December wherever it is read, so
-it never moves a day for a reader in Kiritimati, fourteen hours ahead of
-UTC, or in Pago Pago, eleven hours behind.
+- **An all-day event** has a first and a last day, both included, and no zone.
+  A holiday on 25 December is on 25 December wherever it is read.
+- **A timed event** has a local start and end, and the zone they are in. A
+  shift that starts at 22:00 keeps starting at 22:00 when the clocks change.
 
-A timed event holds its local start and end and the zone they are in,
-as a recurrence does, so a shift that starts at 22:00 keeps starting at
-22:00 when the clocks change. `temporal.resolve` turns its start into an
-instant, with `dst:` choosing on the nights the clocks change.
+Either can repeat, with a [recurrence](#recurrences-and-opening-hours) as one
+of its parts.
 
-An all-day event repeats on its days, with a rule that starts on a date
-and has no zone. A birthday on 29 February comes round only in leap
-years, as RFC 5545 skips a day a year doesn't have.
+### Reading and placing an event
 
-Its text is RFC 5545's `VEVENT`, where an all-day event's end is the day
-after its last, and its JSON is its parts:
+Here a diary reads events from text and JSON, and works out when each happens:
 
 ```jadpo check project=calendar-events
 type DiaryText = Text {}
@@ -5185,6 +5030,19 @@ function next_shift_starts(
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `return attempt text.parse(calendar_text, as: CalendarEvent) {` | Reads the text calendars exchange |
+| `return attempt json.read(sent, as: CalendarEvent) {` | Reads the same event from JSON |
+| `var reader_local_day: ReaderDay = ReaderDay(temporal.date(temporal.in_zone(at, zone)))` | Finds which day it is for the reader |
+| `return match event.first_day {` | An all-day event has days, and a timed one has `none` here |
+| `temporal.instant(temporal.resolve(start, zone: zone, dst: Dst.compatible))` | Turns a local start into an instant. `dst:` says what to do on the nights the clocks change |
+| `var landed: ZonedTime = attempt temporal.resolve(at, zone: zone) {` | Without `dst:`, a time the clocks skip or show twice is a failure |
+| `temporal.occurrences(rule, from: from, count: count),` | Lists the next times, or days, a repeating event happens |
+
+The tests build each kind of event and check them across the clock changes in
+London and New York:
 
 ```jadpo check project=calendar-events file=main.test.jadpo
 test "an all-day event keeps its days, wherever and whenever it is read" {
@@ -5402,14 +5260,11 @@ a rule breaks it by name.
 
 ### No `UID` or `DTSTAMP`
 
-RFC 5545 requires a `UID` and a `DTSTAMP` of a `VEVENT` in a calendar
-file, but they belong to that file's copy of the event, not to the
-event: an identity, and the time a calendar store last revised it. A
-`CalendarEvent` is the event itself, so two with the same parts are
-equal. Your app keeps its own identity and times beside one, such as an
-entity's `id`, and `icalendar.write` writes them from those
-([A calendar file](#calendar-files)). A text with either is
-`malformed`.
+A calendar file gives each event a `UID`, its identity, and a `DTSTAMP`, when
+it last changed. A `CalendarEvent` holds neither, and text with either is
+`malformed`. Your app keeps its own identity and times, such as an entity's
+`id`, and `icalendar.write` writes them from those ([A calendar
+file](#calendar-files)).
 
 ### An event as text
 
@@ -5442,26 +5297,21 @@ where it is `none`: `{"summary": "Half-term walk", "first_day":
 time is `"2026-10-24T22:00:00"`, the zone `"Europe/London"`, and the
 recurrence its two lines.
 
-It is shown to people as its canonical text, as a recurrence is, because
-CLDR has no pattern for an event. Your app shows the parts it wants,
-each by its own format, such as `event.first_day` by a date format.
+`text.format` shows an event as its text, so in your app show the parts you
+want, each with its own format, such as `event.first_day` with a date format.
 
-It isn't ordered, and `==` compares it part by part. It has no shape:
-`type.standard_exists` matches no app's event type, since
-`{ title, start, end }` is too common to be distinctive. It isn't
-personal data of itself.
+Events have no order, and `==` compares them part by part. An event type of
+your own isn't reported as `type.standard_exists`. An event isn't personal data
+of itself.
 
 ### Local times and `temporal.resolve`
 
-`temporal.resolve` places a local date and time in a zone. Its first
-argument is a date, given its clock time with `at:`, or a
-`LocalDateTime`, which carries its own and takes no `at:`. That first
-parameter is still named `date`. `at:` is a clock time written out, or a
-`LocalTime`.
+`temporal.resolve` places a local date and time in a zone. Its first argument
+is a `LocalDateTime`, or a date with its clock time given as `at:`. `at:` is a
+clock time written out, or a `LocalTime`.
 
-Either way the local time is placed in `zone:` under `dst:`
-([Zones and local times](10-configuration-and-time.md#zones-and-local-times)),
-unchanged:
+`dst:` says what to do on the nights the clocks change ([Zones and local
+times](10-configuration-and-time.md#zones-and-local-times)):
 
 - In a gap, `Dst.earlier` moves it back by the gap, and `Dst.later` and
   `Dst.compatible` move it forward.
@@ -5473,16 +5323,13 @@ unchanged:
 A date with no `at:` is `type.argument_count`, and `at:` beside a
 `LocalDateTime` is `type.temporal_option_unused`. A value that is
 neither a `LocalTime` nor a clock time written out is
-`type.temporal_clock_invalid`. An editor's snippet for the call leaves
-`at:` out, since it is an option.
+`type.temporal_clock_invalid`.
 
 ### Storing an event
 
-An event is stored a column per part, and each part that may be `none`
-is a column that may be `NULL`. The days are in `date` columns, which no
-reader's zone moves; a local time in a `timestamp` without a zone; the
-zone as its IANA name; and the recurrence as its text. So a stored event
-comes back as it was written:
+An event takes a column for each part, `NULL` where the part is `none`. Its
+days are in `date` columns, a local time in a `timestamp` without a zone, the
+zone as its IANA name and the recurrence as its text:
 
 ```jadpo check project=diary-bookings file=app.jadpo hidden
 application {}
@@ -5562,47 +5409,23 @@ test "an event is kept part by part" {
 ## Calendar files
 <!-- topic: calendar-files -->
 
-`icalendar.write(events, stamp:)` writes a calendar file, RFC 5545's
-`VCALENDAR` in UTF-8, as `Bytes`: what a route sends as `text/calendar`
-([Sending raw bytes](07-http.md#sending-raw-bytes)), or a store keeps for
-an email to attach.
+`icalendar.write(events, stamp:)` writes a calendar file that people can open
+in their own calendar. It gives `Bytes`, which a route sends as `text/calendar`
+([Sending raw bytes](07-http.md#sending-raw-bytes)), or a store keeps for an
+email to attach.
 
-- **`events` is a map of `CalendarEvent`s whose keys are built on
-  `Uuid`.** Each event is under the identity your app keeps it by, such
-  as a booking's `id`, which the file writes as its `UID`. So an event is in a file once, and a
-  calendar that reads the file again changes the events it already has
-  rather than adding them twice. Nothing in the file is random.
-- **`stamp:` is when your app last changed them,** which the file writes
-  as each event's `DTSTAMP`, in UTC to the second: the latest
-  `updated_at` of the records they come from, or `clock.now`, which a
-  test fixes with `clock:`. The same events and stamp always give the
-  same bytes.
-- **The file is** `BEGIN:VCALENDAR`, `VERSION:2.0` and
-  `PRODID:-//Jadpo//Jadpo//EN`; a `VTIMEZONE` for each zone a timed
-  event is in, by its IANA name; each event's text, in the map's order,
-  with its `UID` and `DTSTAMP` after `BEGIN:VEVENT`; and
-  `END:VCALENDAR`. An empty map is a calendar with no events, which a
-  feed with nothing in it serves.
-- **Every line ends with a carriage return and a line feed,** and a line
-  longer than 75 octets is folded, as RFC 5545 3.1 asks: broken before
-  its 76th octet, or before the character that octet is part of, so a
-  character's UTF-8 is never split, and carried on after one space on
-  the next line.
-- **A zone's `VTIMEZONE`** comes from the time zone database Jadpo
-  bundles: the offset in effect when its first event starts, and each
-  change of its clocks until its last event ends. For a recurrence that
-  is its last occurrence's end, or, for one that never ends, the end of
-  2037. Calendars that know a zone by its IANA name, as the common ones
-  do, use their own rules for it; RFC 5545 asks for the `VTIMEZONE` for
-  those that don't.
+- **`events`** is a map of `CalendarEvent`s, each under the `Uuid` your app
+  knows it by, such as a booking's `id`. The file writes that as the event's
+  `UID`, so a calendar that reads the file again changes the event it has and
+  doesn't add it twice.
+- **`stamp:`** is when the events last changed: the latest `updated_at` of
+  their records, or `clock.now`. The file writes it as each event's `DTSTAMP`.
 
-An event whose last day is 31 December 9999 has no day after it to
-write, so the file is the fault `time_out_of_range`, as the event's text
-is. The call fails no other way.
+The same events and stamp always give the same bytes.
 
-A diary's file holds a half-term walk and a weekly night shift. The
-shift is in London, so the file has London's zone: British Summer Time,
-in effect when the shift starts, and the clocks going back that night:
+### A diary's file
+
+Here a diary writes its slots, each under its booking:
 
 ```jadpo check project=calendar-file
 type BookingId = Uuid {}
@@ -5620,6 +5443,9 @@ function diary_file(
     return DiaryFile(icalendar.write(diary_slots, stamp: changed))
 }
 ```
+
+The first test writes a half-term walk and a weekly night shift. The shift is
+in London, so the file includes how London's clocks change:
 
 ```jadpo check project=calendar-file file=main.test.jadpo
 test "a calendar file has each event once, its zone's clocks and its stamp" {
@@ -5700,8 +5526,8 @@ test "a diary with nothing in it is a calendar with no events" {
 }
 ```
 
-A booking's invite is its slot alone, under the booking's own `id`, and
-stamped by the clock of the action that writes it:
+An invite is a file with one event. This one goes under the booking's `id`, and
+is stamped with the time the action runs:
 
 ```jadpo check project=diary-bookings file=domains/diary/types/invite_file.jadpo
 /// A booking's invite, as a calendar file.
@@ -5723,6 +5549,9 @@ action invite(booking_id: Booking.id) fails BookingNotFound -> InviteFile {
     }
 }
 ```
+
+`map.with` makes a map holding just this booking's slot. `clock.now` is the
+action's clock, which the test fixes with `clock:`.
 
 ```jadpo check project=diary-bookings file=domains/diary/actions/invite.test.jadpo
 use diary/entities { Booking }
@@ -5751,22 +5580,46 @@ test "an invite is stamped by the test's clock" {
 }
 ```
 
+### What the file holds
+
+- **Its parts** are `BEGIN:VCALENDAR`, `VERSION:2.0` and
+  `PRODID:-//Jadpo//Jadpo//EN`; a `VTIMEZONE` for each zone a timed
+  event is in, by its IANA name; each event's text, in the map's order,
+  with its `UID` and `DTSTAMP` after `BEGIN:VEVENT`; and
+  `END:VCALENDAR`. An empty map is a calendar with no events, which a
+  feed with nothing in it serves.
+- **Every line ends with a carriage return and a line feed,** and a line
+  longer than 75 octets is folded, as RFC 5545 3.1 asks: broken before
+  its 76th octet, or before the character that octet is part of, so a
+  character's UTF-8 is never split, and carried on after one space on
+  the next line.
+- **A zone's `VTIMEZONE`** comes from the time zone database Jadpo
+  bundles: the offset in effect when its first event starts, and each
+  change of its clocks until its last event ends. For a recurrence that
+  is its last occurrence's end, or, for one that never ends, the end of
+  2037. Calendars that know a zone by its IANA name, as the common ones
+  do, use their own rules for it; RFC 5545 asks for the `VTIMEZONE` for
+  those that don't.
+
+An event whose last day is 31 December 9999 has no day after it to
+write, so the file is the fault `time_out_of_range`, as the event's text
+is. The call fails no other way.
+
 ## Text
 <!-- topic: text -->
 
-The `text` operations count, search, cut, pad and change the case of
-text, and turn other values into text and back. Each is called as
-`text.<name>`, such as `text.trim(name)`.
+The `text` operations count, search, cut, pad and change the case of text, and
+turn other values into text and back. You call each as `text.<name>`:
+`text.trim(name)`.
 
-Text is counted, cut and padded in Unicode code points, as `max_length`
-counts it ([Constraints](02-values-and-types.md#constraints)) and as
-PostgreSQL's `char_length` and Python do. A code point isn't always what a
-person sees as one character: an emoji with a skin tone is two. No
-operation counts those characters (graphemes).
+Lengths and positions count Unicode code points, as `max_length` does
+([Constraints](02-values-and-types.md#constraints)). Most letters are one code
+point. Some things a person sees as one character are more: an emoji with a
+skin tone is two.
 
-None of these operations takes a `PresentationText`, the text Jadpo
-formats for people, because it is a representation of its own
-([Showing dates and times to people](10-configuration-and-time.md#showing-dates-and-times-to-people)).
+These operations don't take a `PresentationText`, the text Jadpo formats for
+people ([Showing dates and times to
+people](10-configuration-and-time.md#showing-dates-and-times-to-people)).
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -5795,8 +5648,10 @@ formats for people, because it is a representation of its own
 | `pick(value, locale:)` | `Text` from a `LocalisedText`: the locale's entry, else its language's, else the default | | none |
 | `slug(value)` | `Text` of lowercase ASCII letters, digits and single `-`: accents dropped, every other run of characters one `-`, none at either end; may be empty | | none |
 
-A bakery's product names, through every text operation. It sorts in
-German and Swedish, so it declares those locales:
+### A bakery's product names
+
+Here a bakery tidies, cuts and sorts its product names. It sorts in German and
+Swedish, so it declares those locales:
 
 ```jadpo check project=text-operations
 locales {
@@ -5895,9 +5750,18 @@ function in_name_order(products: List<Product>, shopper: Locale) -> List<Product
 }
 ```
 
-Text is counted and cut in code points, so a mark written on its own and
-each half of an emoji with a skin tone count as one each. Text in another
-script is cut the same way.
+| Line | What it does |
+|---|---|
+| `return attempt ProductName(text.trim(typed_name)) {` | Takes the spaces off both ends. Trimming could leave nothing, so the rule `min_length` can break |
+| `return Caption(text.keep_first(name, 12))` | Keeps the first 12 code points. The result is never longer than the name, so it needs no `attempt` |
+| `return ProductSlug(text.slug(name))` | Makes a name for a web address: lowercase letters, digits and `-` |
+| `return ShelfLabel(text.upper(name, locale: shopper))` | Writes capitals by the rules of the shopper's language |
+| `return OrderReference(text.pad_start(text.from(number), 6, fill: "0"))` | Turns the number into text, then adds zeros up to 6 digits |
+| `return TagLine(text.join(product.tags, ", "))` | Joins a list with a separator between the items |
+| `return PieceCount(list.count(text.split(line, spacer)))` | Cuts text at each separator and counts the pieces |
+| `return list.sort_by(products, product -> product.name, locale: shopper)` | Sorts names by the shopper's alphabet |
+
+The tests call every operation, and show how code points are counted:
 
 ```jadpo check project=text-operations file=main.test.jadpo
 test "text operations give what the page says" {
@@ -5986,121 +5850,95 @@ test "finding, trimming one end, padding the other and cutting a preview" {
 
 ### Checking text against a pattern
 
-There is no `text.matches`, and no replacing or capturing by regular
-expression. To check whether text looks like a postcode, build the type
-whose `pattern` says what a postcode is:
-`attempt Postcode(raw) { pattern: ... }`
-([Creating values](02-values-and-types.md#creating-values)). A pattern is
-a type's rule, and it is checked in linear time.
+To check whether text looks like a postcode, build a type whose `pattern` says
+what a postcode is: `attempt Postcode(raw) { pattern: ... }` ([Creating
+values](02-values-and-types.md#creating-values)). There is no `text.matches`,
+and no replacing or capturing by regular expression.
 
 ### Joining text
 
-To join two pieces of text, use `+`
-([Expressions and operators](03-logic.md#expressions-and-operators)).
-`text.join` is for a list.
-
-`join` takes a list of any type built on `Text`, such as
-`List<TagName>`, as `list.sum` takes a list of any number type.
-Collections stay invariant everywhere else.
+To join two pieces of text, use `+` ([Expressions and
+operators](03-logic.md#expressions-and-operators)). To join a list, use
+`text.join`, which takes a list of any type built on `Text`, such as
+`List<TagName>`.
 
 ### Cutting and padding
 
-`trim`, `trim_start`, `trim_end`, `slice`, `truncate` and the four cuts
-(`keep_first`, `keep_last`, `drop_first` and `drop_last`) never give
-text longer than they were given. The compiler knows this (`at_most_length_of`), so a type built
-from the result keeps the text's `max_length` without an `attempt` arm.
-It reads the bound from the cut text's type's `max_length`, from a
-literal's length, or from a cut inside a cut. A count written out, as in
-`keep_first(name, 12)`, bounds nothing, because `at_most_length_of`
-records the argument only. `split`'s "at least one item" doesn't prove a
-`min_length` either.
+**Cutting never makes text longer.** The compiler knows this about `trim`,
+`trim_start`, `trim_end`, `slice`, `truncate`, `keep_first`, `keep_last`,
+`drop_first` and `drop_last`. So building a type from the result needs no
+`attempt` for `max_length` when the text you started with already fits. It
+doesn't use the count you write, as in `keep_first(name, 12)`. And it doesn't
+use `split` giving at least one item to prove a `min_length`.
 
-`lower` and `upper` can make text longer (`ß` becomes `SS`), and so can
-`normalise` (`ﬁ` becomes `fi` in NFKC), so they carry no such bound.
+**Changing case can make text longer.** `ß` becomes `SS` with `upper`.
+`normalise` can too: `ﬁ` becomes `fi` in NFKC. Those need the `attempt`.
 
-`keep_first` can split what a person sees as one character, such as an
-emoji with a skin tone, which is two code points. The preview it cuts is
-still valid text.
+**A cut can split one visible character.** `keep_first` and `truncate` may cut
+an emoji from its skin tone. The result is still valid text.
 
-`pad_start`'s and `pad_end`'s `length` is any `Int`. One at or below
-the text's own length gives the text back. `fill:` is required, and is
-one code point written as a text literal. A value, or a literal of any
-other length, is `type.mismatch`, as a `scale:` that isn't written out
-is.
+**`truncate` makes a preview that fits.** Text that is short enough comes back
+whole. Longer text keeps its first `length - 1` code points and ends in `…`.
 
-`truncate` cuts a preview to fit: text of `length` code points or fewer
-is given back whole, and longer text keeps its first `length - 1` and
-ends in `…`, one code point, so the result is never longer than
-`length`. Like `keep_first`, it can split what a person sees as one
-character.
+**Padding never cuts.** Text already at least `length` long comes back as it
+is. `fill:` is required, and is one code point written as a literal. Anything
+else is `type.mismatch`.
 
-White space, for `trim`, `trim_start` and `trim_end`, is Unicode's
-`White_Space` property.
+**Positions work together.** `index_of` and `last_index_of` count as `slice`
+does, so `text.slice(value, at, n)` cuts from the position one gives. They give
+`none` when the text isn't there. A query's condition can't compare an
+operation that may give `none` ([Operations in
+conditions](06-reads-and-writes.md#operations-in-conditions)).
 
-`index_of` and `last_index_of` count in code points, as `slice` does, so
-`text.slice(value, at, n)` cuts from the position one gives. Text that
-isn't there gives `none`, which the code tests before using the
-position. An operation that may give `none` isn't compared in a query's
-condition ([Operations in conditions](06-reads-and-writes.md#operations-in-conditions)).
-
-There is no way to go through text character by character. Each job
-that needs one, such as a slug, a mask, a preview or a change of case,
-is an operation instead.
+White space is Unicode's `White_Space` property. There is no way to go through
+text one character at a time.
 
 ### Arguments checked while compiling
 
-`replace`'s `find` and `split`'s `separator` are never empty
-(`never_empty`). A literal can't be `""`, and a value's type must have a
-`min_length` of at least 1; otherwise the call is `type.argument_empty`
-([Errors](#errors)). Counts and positions are never negative, as for
-lists.
+`replace`'s `find` and `split`'s `separator` can't be empty: a literal can't be
+`""`, and a value's type needs a `min_length` of at least 1. Otherwise the call
+is `type.argument_empty` ([Errors](#errors)). Counts and positions can't be
+negative, as for lists.
 
 ### Text from outside is NFC
 
-The same character can be written in two ways: `é` as one code point, or
-as `e` followed by a combining accent. Every text a request carries, in
-its body, path, query string or headers, is composed to Unicode's NFC as
-it is decoded, before its rules are checked. So `café` typed either way is
-the same text, and `max_length` counts the code points it is kept as
-([Constraints](02-values-and-types.md#constraints),
-[Text is normalised](07-http.md#text-is-normalised)).
+The same character can be written in two ways: `é` as one code point, or as `e`
+followed by a combining accent. Jadpo turns all text in a request into the
+first form, called NFC, before checking its rules. That covers the body, path,
+query string and headers. So `café` typed either way is the same text, and
+`max_length` counts it the same way
+([Constraints](02-values-and-types.md#constraints), [Text is
+normalised](07-http.md#text-is-normalised)).
 
-This holds for every type built on `Text`, an `Email` included, read
-through the route's codecs, a map's keys among them. Text written in code
-and text read back from the database are kept as they are.
+Text written in code, or read back from the database, is kept as it is. For
+text from elsewhere, such as a file's lines or a provider's answer, call
+`text.normalise(value, form:)`:
 
-`text.normalise(value, form:)` composes text a request didn't bring,
-such as a file's lines or a provider's answer: `form: NormalForm.nfc`
-composes it as a request's text is, and `NormalForm.nfkc` also folds
-compatibility characters into their plain forms, so `ﬁ` becomes `fi` and
-a full-width `Ａ` becomes `A`, before text is compared or kept as a key.
-Its tables are the pinned ICU4X release's Unicode data, so every target
-gives the same text. It has no SQL form, since PostgreSQL's `normalize`
-follows the Unicode release PostgreSQL was built with.
+- `NormalForm.nfc` does what a request does.
+- `NormalForm.nfkc` also turns look-alike characters into their plain forms, so
+  `ﬁ` becomes `fi` and a full-width `Ａ` becomes `A`. Use it before comparing
+  text or keeping it as a key.
+
+It has no SQL form, since PostgreSQL's `normalize` may use another version of
+Unicode.
 
 ### Values as text: `from`, `parse` and `format`
 
-`text.from` gives a value as JSON carries it
-([Built-in types](02-values-and-types.md#built-in-types),
-[Time types](10-configuration-and-time.md#time-types)). It takes a
-standard type with a canonical text, and `Int`, `Decimal` and `Bool`;
-anything else is `type.mismatch`. It takes no enum your application
-declares: such an enum has no display label
-([Enums](02-values-and-types.md#enums)), so showing one is a `match`. A
-value built on `Text`, `Email`, `Url`, `IpAddress` or a type your
-application builds on `Text`, gives its text as it is, so code that
-needs `Text` from one writes `text.from(email)` as it would for any other
-value. A secret is still `type.secret_exposed`
-([What may read a secret](#what-may-read-a-secret)).
+**`text.from(value)`** gives a value as JSON carries it ([Built-in
+types](02-values-and-types.md#built-in-types), [Time
+types](10-configuration-and-time.md#time-types)). It takes any standard type
+with a text form, `Int`, `Decimal`, `Bool`, and any type built on `Text`, whose
+text it gives as it is. Anything else is `type.mismatch`. That includes your
+own enums, which have no text for people
+([Enums](02-values-and-types.md#enums)), so show one with a `match`. A secret
+is `type.secret_exposed` ([What may read a secret](#what-may-read-a-secret)).
 
-A standard type's canonical text is the one form
-[the contract](#what-every-standard-type-can-do) writes it as:
+These are the forms it writes:
 
-- A standard enum's code is its variant's entry in its table: a
-  `Country`'s `GB`, a `Zone`'s IANA name, a `Locale`'s BCP 47 tag, a
-  `FileType`'s media type (its variants are `png`, `jpeg`, `webp`, `pdf`,
-  `csv`, `tsv` and `json`), and a `Weekday`'s own name (`monday`), which
-  has no other code. Its `format` is its CLDR name where it has one.
+- A standard enum is its code: a `Country`'s `GB`, a `Zone`'s IANA name, a
+  `Locale`'s BCP 47 tag, a `FileType`'s media type, and a `Weekday`'s own name
+  (`monday`). `FileType`'s variants are `png`, `jpeg`, `webp`, `pdf`, `csv`,
+  `tsv` and `json`.
 - An `Instant` ends in `Z`.
 - A `ZonedTime` is RFC 9557
   (`2026-10-25T09:30:00+00:00[Europe/London]`), and is read only with the
@@ -6110,25 +5948,21 @@ A standard type's canonical text is the one form
 - A `Duration` is the ISO 8601 form JSON already carries, in hours
   (`PT26H`).
 
-`text.parse(raw, as: T)` reads a value from its canonical text. `as:` is
-a type written out: a standard type, or a type built on one or on `Text`,
-`Int`, `Decimal` or `Bool`. Your application's enum or object is
-`type.mismatch`. Text that isn't the type at all fails `malformed`, an
-`Email` that isn't an address included. The rules of the type `as:`
-names break by their own names, as a construction's do. Text read as
-text is never `malformed`.
+**`text.parse(raw, as: T)`** reads a value back from that text. `as:` is a
+standard type, or a type built on one or on `Text`, `Int`, `Decimal` or `Bool`.
+Your own enum or object is `type.mismatch`. Text that isn't the type at all is
+`malformed`, including an `Email` that isn't an address. A rule of the type
+breaks by its own name. Text read as text is never `malformed`.
 
-`text.format(value, locale:)` gives text for people:
+**`text.format(value, locale:)`** gives text for people:
 
 - `Email`, `Url`, `IpAddress`, `Uuid` and `FileType` as their canonical
   text.
-- A `Weekday` as CLDR's stand-alone weekday name.
-- A `Locale` as CLDR's display name ("British English").
-- A `Zone` as CLDR's generic location format ("UK Time").
-- A `Duration` in CLDR's long unit names, joined as the locale joins a
-  list of units ("1 hour, 30 minutes").
-- An `InstantRange` as its two ends in its format, joined by ` – `,
-  CLDR's English interval fallback.
+- A `Weekday` by its name in the locale.
+- A `Locale` by its name: "British English".
+- A `Zone` as "UK Time".
+- A `Duration` in words: "1 hour, 30 minutes".
+- An `InstantRange` as its two ends, joined by ` – `.
 
 `zone:` and `format:` are options of the time types only, as their
 entries say. A missing `format:` is `type.temporal_format_invalid`, and
@@ -6137,17 +5971,15 @@ number is formatted is under [Numbers](#numbers).
 
 ### Slugs
 
-`text.slug` decomposes text canonically (NFD) and drops every mark
-(Unicode general category M), so `é` becomes `e`. Compatibility
-characters, such as `ﬁ` or a full-width `Ａ`, aren't folded: like any
-other character outside ASCII, each becomes `-`.
+`text.slug` drops accents, so `é` becomes `e`. Every other run of characters
+that aren't ASCII letters or digits becomes one `-`, and that includes `ﬁ` and
+a full-width `Ａ`.
 
 ### `text` is a reserved name
 
-`text` is a standard-library namespace, as every standard namespace is.
-It can't name a variable, parameter or declaration, so `text.` always
-means the standard library. A field or a named argument may still be
-called `text`:
+You can't name a variable, parameter or declaration `text`, so `text.` always
+means the standard library. A field or a named argument can still be called
+`text`:
 
 ```jadpo check project=e-text-reserved expect=semantic.standard_namespace_reserved
 type Title = Text {
@@ -6181,46 +6013,38 @@ check failed: 1 error, 1 file
 ## Case and sorting in a locale
 <!-- topic: case-and-sorting-in-a-locale -->
 
-Without `locale:`, case follows Unicode's full default mapping (`ß`
-becomes `SS`, and `İ` becomes `i` and a combining dot), and
-`list.sort_by` sorts text keys by code point, as queries sort them.
+Capitals and alphabetical order differ between languages. In Turkish, `i`
+becomes `İ`. In Swedish, `Ö` comes after `Z`, and in German it sits beside `O`.
+Pass `locale:` to follow a language's rules.
 
-With `locale:`, case follows that locale's rules (`i` becomes `İ` in
-Turkish), and `list.sort_by` orders text keys as the locale's alphabet
-does (`Ö` comes after `Z` in Swedish, and beside `O` in German). Both go
-through ICU4X's case mapping and collation.
+| Operation | Without `locale:` | With `locale:` |
+|---|---|---|
+| `text.upper`, `text.lower` | Unicode's default rules: `ß` becomes `SS`, and `İ` becomes `i` and a combining dot | That locale's rules. Any `Locale` works, declared or not |
+| `list.sort_by` with a text key | By code point, as queries sort | By that locale's alphabet. Names that are equal by its rules keep their order |
 
-Case mapping takes any `Locale`, not only the ones `locales { }`
-declares, because its data is Unicode's: one table for every locale.
+### Ignoring case
 
-`contains_ignoring_case` and `equals_ignoring_case` compare text by
-Unicode's simple case folding, one code point for another, the same in
-every locale: `É` matches `é`, `Σ`, `σ` and `ς` match each other, and
-`K` (the Kelvin sign) matches `k`. A folding that changes the length is
-left out, so `ß` doesn't match `ss`, and `İ` matches only itself. That
-one rule holds in code and in a query, whose search finds what the code
-finds ([Searching inside text](06-reads-and-writes.md#searching-inside-text)).
+`contains_ignoring_case` and `equals_ignoring_case` compare one code point with
+another, the same in every locale. `É` matches `é`, `Σ`, `σ` and `ς` match each
+other, and `K` (the Kelvin sign) matches `k`. Nothing that changes the length
+matches, so `ß` doesn't match `ss`, and `İ` matches only itself. A query's
+search follows the same rule ([Searching inside
+text](06-reads-and-writes.md#searching-inside-text)).
 
-Sorting uses only the locales `locales { }` declares. A `Locale` your
-application doesn't support sorts as the supported locale that a header
-asking for it would get, else as `default:`, the same way text for people
-is written ([Locales](10-configuration-and-time.md#locales)). A
-deployable carries only its supported locales' collation, so it sorts as
-`jadpo test` does. A project that sorts by a locale and declares none is
-`type.temporal_locales_required`, as one that formats is. Files handed to
-the compiler on their own have no application to declare locales, so
-they sort by the `Locale` they are given.
+### Which locales you can sort by
 
-Collation is the locale's default, at CLDR's default strength, so keys
-that are equal by its rules keep their order. On `list.sort_by`,
-`locale:` orders text keys only. With any other key it is
-`type.temporal_option_unused`, whose edit removes it.
+Sorting uses only the locales `locales { }` declares. Any other sorts as the
+supported locale a header asking for it would get, or as `default:`, the same
+way text for people is written
+([Locales](10-configuration-and-time.md#locales)). A project that sorts by a
+locale and declares none is `type.temporal_locales_required`. Files you pass to
+the compiler on their own have no app to declare locales, so they sort by the
+`Locale` they are given.
 
-Here a shop supports British English and Swedish. A shopper writing
-Swedish in Finland gets Swedish order, the supported locale of their
-language. One writing Finnish gets British English order, the shop's
-default, since it supports no Finnish; in Finnish's own alphabet `Ö`
-would come after `Z`:
+`locale:` on `list.sort_by` orders text keys only. With any other key it is
+`type.temporal_option_unused`, and its edit removes it.
+
+Here a shop supports British English and Swedish:
 
 ```jadpo check project=sorting-supported-locales file=app.jadpo
 application {}
@@ -6248,6 +6072,10 @@ action in_name_order(loaves: List<ProductName>, shopper: Locale) -> List<Product
 }
 ```
 
+A shopper writing Swedish in Finland gets Swedish order, since the shop
+supports their language. One writing Finnish gets British English order, the
+shop's default:
+
 ```jadpo check project=sorting-supported-locales file=domains/shop/actions/in_name_order.test.jadpo
 use shop/types { ProductName }
 
@@ -6270,8 +6098,6 @@ Four standard types hold text with structure:
   text editor holds one.
 - `LocalisedText` maps locales to text, and is read with `text.pick`.
 
-None of them is personal data, and none has a shape.
-
 Here is Markdown made into a page's HTML. Save this as `main.jadpo` and
 run `jadpo test main.jadpo`:
 
@@ -6282,7 +6108,11 @@ test "Markdown becomes safe HTML" {
 }
 ```
 
-`Markdown` and `markup.` are built in, so the example declares nothing.
+`markup.to_html` turns the Markdown into HTML, where `*loaf*` becomes
+`<em>loaf</em>`. `Markdown` and `markup.` are built in.
+
+None of the four types is personal data, and an object of your own like one
+isn't reported as `type.standard_exists`. These are the operations:
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -6290,9 +6120,10 @@ test "Markdown becomes safe HTML" {
 | `markup.rich_to_html(rich)` | `Html` from a `RichText` | | none |
 | `markup.to_plain_text(html)` | `Text`, the text content, with a new line between blocks | | none |
 
-A food blog turns a post written in Markdown into its page, keeps only
-the safe part of a profile pasted from a rich text editor, and shows the
-words of a post in a notification:
+### Posts, profiles and previews
+
+Here a food blog makes a post's page, cleans up a profile pasted from an
+editor, and takes the plain words for a notification:
 
 ```jadpo check project=text-formats
 type FormText = Text {}
@@ -6316,6 +6147,10 @@ function preview(post_page: Html) -> PreviewText {
 }
 ```
 
+`Html(pasted_about)` is all it takes to make text safe: whatever the text
+holds, only the safe part is kept. The tests show a script, a click handler and
+a `javascript:` link being removed:
+
 ```jadpo check project=text-formats file=main.test.jadpo
 test "a post's Markdown becomes safe HTML" {
     assert post_body("Soup of the **day**") == "<p>Soup of the <strong>day</strong></p>\n"
@@ -6334,43 +6169,34 @@ test "pasted HTML keeps only what is safe" {
 
 ### `Html` is safe whatever it is built from
 
-An `Html` value holds only the markup its construction keeps: no
-scripts, no event handlers, and links only to `https:` and `mailto:`. It
-is a security boundary. Every way text becomes `Html` runs the one
-sanitiser: `Html(raw)`, `text.parse(raw, as: Html)`, a request's JSON as
-it is read, and `markup.to_html`. None of them fails, because whatever
-the text holds, only the safe part is kept. So none needs an `attempt`,
-and `text.parse` is never `malformed`.
+An `Html` value never holds scripts or event handlers, and its links go only to
+`https:` and `mailto:`. Every way of making one cleans the text first:
+`Html(raw)`, `text.parse(raw, as: Html)`, a request's JSON and
+`markup.to_html`. The step that does this is called the sanitiser. It never
+fails, so none of these needs an `attempt`.
 
 A type built on `Html` keeps its own rules, counted on what is kept: its
 `max_length` counts the text once the script is gone. Naming `format` in
 its `attempt` is `failure.rule_cannot_break`.
 
-A literal written where an `Html` goes must already be what the
-sanitiser keeps, since a literal is checked while compiling. That way
-code never holds HTML that changes when it runs, and a test compares
-against what is really kept. Any other literal is `type.invalid_literal`,
-whose reason and `next:` give the kept form: `"Tom & Jerry"` is written
-`"Tom &amp; Jerry"`.
+HTML you write out in code must already be exactly what the sanitiser keeps, so
+what you read in the code is what the page shows. Anything else is
+`type.invalid_literal`, and the error gives the form to write: `"Tom & Jerry"`
+becomes `"Tom &amp; Jerry"`.
 
-A plain `Text` never becomes an `Html` without `Html(...)`, which is the
-sanitiser, and text operations on an `Html` give plain `Text`. So the
-only `Html` a template may write out unescaped
-([Email](16-built-in-services.md#email)) is one made safe. An `Html` and
-a `Markdown` are each sent and stored as their text. An `Html` read back
-from storage is the text that was stored, made safe when it was built.
+A plain `Text` becomes `Html` only through `Html(...)`, and text operations on
+an `Html` give plain `Text`. So the only HTML a template can write out
+unescaped has been made safe ([Email](16-built-in-services.md#email)). `Html`
+and `Markdown` are sent and stored as their text.
 
 ### What the sanitiser keeps
 
-The sanitiser is ammonia, an allow-list over html5ever, which parses
-HTML as browsers do. Beyond the three rules above, it keeps as little as
-it can. It keeps these elements, with only the attributes in brackets:
+The sanitiser keeps only these elements, with only the attributes in brackets:
 `a` (`href`, `title`), `abbr` (`title`), `b`, `blockquote`, `br`, `code`,
 `del`, `em`, `h1` to `h6`, `hr`, `i`, `ins`, `kbd`, `li`, `mark`, `ol`
-(`start`), `p`, `pre`, `q`, `s`, `small`, `strong`, `sub`, `sup`, `u` and
-`ul`. It keeps no other element or attribute: no images (a remote image
-tells its server who read the page), tables, forms, frames, media,
-styles, classes or ids.
+(`start`), `p`, `pre`, `q`, `s`, `small`, `strong`, `sub`, `sup`, `u` and `ul`.
+So there are no images, since a remote image tells its server who read the
+page, and no tables, forms, frames, media, styles, classes or ids.
 
 A link without its own `https:` or `mailto:` scheme loses its `href`:
 a relative link, a protocol-relative `//host`, `http:`, and `javascript:`
@@ -6383,26 +6209,20 @@ A `script`, `style`, `svg`, `math`, `template`, `iframe`, `object`,
 everything inside it. Any other element the sanitiser doesn't allow goes
 but leaves its text.
 
-What the sanitiser keeps is a fixed point: its output, sanitised again,
-must come back unchanged. That way a browser parsing the page builds the
-tree the allow-list kept, which is the defence against mutation XSS.
-Output that doesn't come back unchanged is kept as escaped text instead,
-and as nothing when even that doesn't. Markup nested more than 512
-elements deep, Blink's limit, is kept as text too: html5ever parses deep
-nesting in quadratic time, so one large value could stall a program.
+As a guard against HTML that changes meaning when a browser reads it, the
+result is cleaned a second time and must come back the same. If it doesn't, it
+is kept as escaped text, and as nothing when even that changes. Markup nested
+more than 512 elements deep is kept as text too. The sanitiser is the ammonia
+library, which reads HTML as browsers do.
 
 ### Markdown
 
-A `Markdown` value is CommonMark 0.31.2, rendered by pulldown-cmark with
-none of its extensions: no tables, strikethrough, task lists or
-footnotes. It is any text with no control character but a tab, a line
-feed or a carriage return, so a form's text area, whose lines end in
-CRLF, sends Markdown as it is.
+A `Markdown` value is CommonMark 0.31.2, with no tables, strikethrough, task
+lists or footnotes. It can be any text with no control character but a tab, a
+line feed or a carriage return, so a form's text area sends it as it is.
 
-`markup.to_html` renders raw HTML inside the Markdown as CommonMark says,
-then sanitises the whole result, so raw HTML is never passed through
-unsanitised. An image is shown as its description, since `Html` keeps no
-images.
+`markup.to_html` cleans the whole result, including any raw HTML inside the
+Markdown. An image is shown as its description, since `Html` keeps no images.
 
 ### Plain text from HTML
 
@@ -6419,68 +6239,20 @@ value's `text.from` is the HTML itself.
 
 ### `RichText`
 
-A `RichText` is a document as a rich text editor holds one, in Portable
-Text's flat shape with its default schema. It is a list of blocks, each
-holding spans of text. A block is a paragraph, a heading of level 1 to 6,
-a quote, or a bulleted or numbered list item with its level, 1 to 9.
-There is no code block, rule, image or table.
+A `RichText` is a document as a rich text editor holds one: a list of blocks,
+each holding spans of text. It has the flat shape of Portable Text's default
+schema.
 
-A span has its marks and at most one link. The marks are `strong`,
-`emphasis`, `code`, `underline` and `strike_through`: Portable Text's
-default decorators, with its `em` and `strike-through` renamed. An HTML
-link can't hold another, so the link is a part of the span, not a mark.
+| Part | Type | What it can be |
+|---|---|---|
+| A block | `RichTextBlock`, a choice | A paragraph, a heading of level 1 to 6, a quote, or a bulleted or numbered list item with its level, 1 to 9 |
+| A span | `RichTextSpan`, an object | Some `text`, its `marks`, and at most one `link` |
+| A mark | `RichTextMark`, an enum | `strong`, `emphasis`, `code`, `underline` or `strike_through` |
 
-Nothing nests, so no type refers to itself. A list item's level says how
-deep it sits, as Portable Text's `level` does and as Word and Google Docs
-nest lists.
+Nothing nests. A list item's level says how deep it sits. There is no code
+block, rule, image or table.
 
-Its parts are three standard types, since a part must be a standard type
-to be read, sent and stored: `RichTextBlock`, a choice; `RichTextSpan`,
-an object sent as its members; and `RichTextMark`, an enum.
-
-It is sent in Jadpo's own form, not with Portable Text's `_type`, `_key`,
-`children` and `markDefs`. The form is an array of its blocks, each in
-the tagged form an enum variant with fields takes in JSON
-([Enums](02-values-and-types.md#enums)). Each span is an object of
-`text`, `marks` and `link`, leaving out the link when it has none:
-
-```json
-[
-  {"tag": "heading", "level": 2, "spans": [{"text": "Method", "marks": []}]},
-  {"tag": "paragraph", "spans": [{"text": "our mill", "marks": ["emphasis"], "link": "https://example.com/mill"}]}
-]
-```
-
-Every block and mark is an element the sanitiser keeps. A link must be
-one the sanitiser keeps as it is, which is either:
-
-- an `https:` URL whose host is ASCII labels of letters, digits and
-  single hyphens, the last beginning with a letter (never an IP address
-  or punycode), with a port up to 65535; or
-- a `mailto:` address,
-
-each in the characters a URL writes unescaped. That refuses some links
-the sanitiser would keep, such as a host written in Unicode, and none it
-would drop; a test of random links holds the two together.
-
-A link that isn't one of these is refused where the document is built or
-read, breaking `pattern`, rather than dropped. A literal that breaks it
-is `type.invalid_literal`, which says the rule in words rather than as
-its pattern. A span's text is never empty, and has no control character
-but a tab or a line feed.
-
-`markup.rich_to_html` writes `<p>`, `<h1>` to `<h6>`, `<blockquote>`,
-list items in `<ul>` or `<ol>` (a deeper item in a list inside the item
-before it), `<strong>`, `<em>`, `<code>`, `<u>` and `<s>`, links with
-`rel="noopener noreferrer nofollow"`, a line feed as `<br>`, and text
-escaped as the sanitiser's serialiser escapes it. It writes no white
-space between elements. A span's marks are written once each, in one
-nesting order, `strong` outermost and `strike_through` innermost, inside
-the link, whatever order the span lists them in. So it writes nothing the
-sanitiser would change, which tests hold it to, and it sanitises the
-result all the same: an `Html` is only ever what the sanitiser keeps.
-
-A recipe site keeps each method as its editor sends it:
+Here a recipe site reads a method as its editor sends it, and makes its page:
 
 ```jadpo check project=rich-text
 type EditorJson = Text {}
@@ -6503,6 +6275,9 @@ function method_page(recipe_method: RichText) -> Html {
     return markup.rich_to_html(recipe_method)
 }
 ```
+
+`json.read` checks the blocks, marks and links. `markup.rich_to_html` writes
+them as HTML.
 
 ```jadpo check project=rich-text file=main.test.jadpo
 test "a recipe's method becomes safe HTML" {
@@ -6541,38 +6316,72 @@ test "a link goes only to https: and mailto:" {
 }
 ```
 
+#### `RichText` in JSON
+
+It is sent as an array of its blocks, each in the tagged form an enum with data
+takes ([Enums](02-values-and-types.md#enums)). A span leaves out `link` when it
+has none. Portable Text's `_type`, `_key`, `children` and `markDefs` aren't
+used:
+
+```json
+[
+  {"tag": "heading", "level": 2, "spans": [{"text": "Method", "marks": []}]},
+  {"tag": "paragraph", "spans": [{"text": "our mill", "marks": ["emphasis"], "link": "https://example.com/mill"}]}
+]
+```
+
+#### Links
+
+A link is one of these, in the characters a URL writes unescaped:
+
+- an `https:` URL whose host is ASCII labels of letters, digits and
+  single hyphens, the last beginning with a letter (never an IP address
+  or punycode), with a port up to 65535; or
+- a `mailto:` address.
+
+Any other link breaks `pattern` where the document is built or read, and in a
+literal it is `type.invalid_literal`. This refuses a few links that would be
+safe, such as a host written in Unicode, and none that wouldn't. A span's text
+is never empty, and has no control character but a tab or a line feed.
+
+#### `RichText` as HTML
+
+`markup.rich_to_html` writes `<p>`, `<h1>` to `<h6>`, `<blockquote>`, and list
+items in `<ul>` or `<ol>`, with a deeper item in a list inside the item before
+it. Marks are `<strong>`, `<em>`, `<code>`, `<u>` and `<s>`, each written once
+and in one order, `strong` outermost, inside the link. Links get `rel="noopener
+noreferrer nofollow"`. A line feed is `<br>`, text is escaped, and there is no
+white space between elements.
+
 ### `LocalisedText`
 
-A `LocalisedText` maps locales to text, such as a product's name in each
-language a shop sells in. It is a named map, `Map<Locale, Text>`, and may
-be empty. It is sent as JSON-LD sends a language map: an object keyed by
-each locale's tag, `{"en-GB": "Rye loaf", "fr-FR": "Pain
-de seigle"}`, rather than a list of entries, so each locale has one entry
-by construction.
+A `LocalisedText` holds one text in several languages, such as a product's name
+in each language a shop sells in. Write one as a map, `[Locale.en_gb: "Rye
+loaf"]` ([A map literal](02-values-and-types.md#a-map-literal)), or build it
+from a map with `LocalisedText(names)` ([Named collection
+construction](02-values-and-types.md#named-collection-construction)). It may be
+empty.
 
-Code writes one as a map literal, `[Locale.en_gb: "Rye loaf"]`
-([A map literal](02-values-and-types.md#a-map-literal)), and builds one
-from a map, `LocalisedText(names)`, as it builds any named map of your
-application's
-([Named collection construction](02-values-and-types.md#named-collection-construction)).
+In JSON it is an object keyed by each locale's tag: `{"en-GB": "Rye loaf",
+"fr-FR": "Pain de seigle"}`.
 
-Its keys are `Locale`s like any other. One read from a request or from
-JSON is a locale your application supports: an unsupported tag breaks
-`variant`, and OpenAPI lists only the supported tags as its keys. One
-written in code may be any locale.
+One read from a request or from JSON may only use locales your app supports:
+any other tag breaks `variant`, and OpenAPI lists the supported ones. One
+written in code may use any locale.
 
-`text.pick` chooses an entry by the fallback chain
-[Locales](10-configuration-and-time.md#locales) describes: the locale's
-own entry, else one in its language (the locale CLDR's likely subtags
-give for the language first, then in the canonical order), else the
-entry of the application's default locale. Text with none of those gives
-its first entry in the canonical order, so text that has any entry always
-shows one. An empty one gives `""`.
+`text.pick` chooses the entry to show, in this order
+([Locales](10-configuration-and-time.md#locales)):
 
-`text.pick`'s `locale:` is checked as `text.format`'s is, since it
-chooses text for a person. One written out must be a locale the
-application supports (`type.locale_unsupported`), and an application with
-no `locales { }` is `type.temporal_locales_required`:
+1. The locale's own entry.
+2. One in the same language, starting with the language's most likely locale.
+3. The entry for the app's default locale.
+4. The first entry there is.
+
+So text with any entry always shows one, and an empty one gives `""`.
+
+A locale you write out in `locale:` must be one the app supports
+(`type.locale_unsupported`), and the app must declare `locales { }`
+(`type.temporal_locales_required`):
 
 ```jadpo check project=localised-text file=app.jadpo
 application {}
@@ -6606,34 +6415,26 @@ test "a loaf's name in the shopper's language" {
 
 ### Showing, sending and storing rich and localised text
 
-`text.format` shows a `RichText`, a block or a span as the text people
-read in it (its HTML's `markup.to_plain_text`), each block on its own
-line. It shows a `LocalisedText` as `text.pick` gives it in that locale.
-Neither type has a single text form, so `text.from` and `text.parse`
-refuse them, and neither is ordered.
-
-Each is a named collection the standard library declares, as a standard
-type may be a list or a map of parts. It is sent as JSON's own
-collection, and a `RichText`, a `RichTextBlock` and a `LocalisedText` are
-each stored as that JSON in one `jsonb` column.
+`text.format` shows a `RichText`, a block or a span as its plain words, each
+block on its own line, and a `LocalisedText` as `text.pick` gives it. Neither
+has a single text form, so `text.from` and `text.parse` refuse them, and
+neither has an order. A `RichText`, a `RichTextBlock` and a `LocalisedText` are
+each stored as their JSON in one `jsonb` column.
 
 ## Bytes
 <!-- topic: bytes -->
 
-A `Bytes` value is a whole: the `bytes` operations make a new one, `encoding`
-writes it as text and reads it back, and `hash` digests it. Each is called as
-`bytes.<name>`. `bytes` is a reserved name, as every standard namespace is, so
-a variable that holds bytes is called something else, such as `raw` or
-`body`.
+`Bytes` holds raw bytes, such as a file or a hash. `bytes.concat` joins two of
+them. To write bytes as text and read them back, use [`encoding`](#encodings),
+and to hash them, [`hash`](#hashing-and-cryptography). `bytes` is a reserved
+name, so call a variable `raw` or `body`.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
 | `concat(first, second)` | `Bytes`, `first`'s bytes then `second`'s; any value built on `Bytes` goes in, and what comes out is plain `Bytes` | | none |
 
-Joining works on the bytes themselves, so nothing passes through text. A
-Merkle tree's node hash, RFC 6962 section 2.1's `SHA-256(0x01 || left ||
-right)`, is two joins. The value in the test is the root of RFC 6962's first
-two test leaves:
+Here two hashes are joined to make the hash above them in a Merkle tree, which
+RFC 6962 defines as `SHA-256(0x01 || left || right)`:
 
 ```jadpo check project=bytes-concat
 type TreeHash = Bytes {}
@@ -6659,6 +6460,10 @@ function join_children(left: TreeHash, right: TreeHash) fails BadHexDigits -> Tr
 }
 ```
 
+`bytes.concat` is called twice: once to put the `01` byte in front of the left
+hash, and once to add the right. The test uses RFC 6962's first two test
+leaves:
+
 ```jadpo check project=bytes-concat file=main.test.jadpo
 test "two joins make a node's input" {
     var left: TreeHash = attempt read_tree_hash(
@@ -6680,10 +6485,21 @@ test "two joins make a node's input" {
 ## Hashing and cryptography
 <!-- topic: hashing-and-cryptography -->
 
-The `hash` and `crypto` operations hash values, encrypt and decrypt
-them, hash and check passwords, sign and check messages, and check
-tokens and one-time codes. Each job has one construction, chosen to be
-safe, so you never choose an algorithm.
+Use these operations to encrypt data, hash passwords, sign messages, and check
+signatures and tokens. There is one way to do each job, chosen to be safe, so
+you never pick an algorithm:
+
+| To | Use | Key |
+|---|---|---|
+| Keep data that only your app can read | `crypto.encrypt` and `crypto.decrypt` | An `EncryptionKey` |
+| Store and check a password | `crypto.hash_password` and `crypto.verify_password` | None |
+| Prove a message came from someone who shares a secret, such as a webhook | `crypto.hmac` and `crypto.verify_hmac` | A `SigningKey` |
+| Sign something anyone can check | `crypto.sign` and `crypto.verify_signature` | A `PrivateKey`, checked with its `PublicKey` |
+| Check a token from a sign-in provider | `crypto.verify_jwt` ([Signed tokens](#signed-tokens)) | The provider's keys |
+| Check a code from an authenticator app | `crypto.verify_totp` ([One-time codes](#one-time-codes)) | A `TotpSecret` |
+| Get a fingerprint of some data | `hash.sha256` | None |
+
+The operations in full:
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -6702,10 +6518,9 @@ safe, so you never choose an algorithm.
 | `crypto.read_certificate(der)` | `Certificate`, read from its DER `Bytes` as its PEM's DER is: a key set's `x5c` after `encoding.from_base64`, or a file's bytes. It needs no key, so a function may call it | `malformed` | none |
 | `crypto.verify_totp(code, secret, algorithm:, digits:)` | `Bool`: whether a `OneTimeCode` is the code RFC 6238 gives a `TotpSecret` at the clock's 30-second step, or one step either side, compared in constant time. HMAC-SHA-1 unless `algorithm:` names `TotpAlgorithm.sha256` or `sha512`, and six digits unless `digits:` is 7 or 8 ([One-time codes](#one-time-codes)); it reads the clock, so actions call it | | none |
 
-A clinic seals each clinical note to its own record, hashes its staff's
-passwords, checks the webhooks its payment provider sends with the secret
-they share, and signs the receipts it issues. The keys are settings,
-each given as a call's `key:` and read nowhere else:
+### A clinic's notes, passwords and receipts
+
+Keys are settings. Here a clinic has three, one for each job:
 
 ```jadpo check project=cryptography file=config.jadpo
 config {
@@ -6714,6 +6529,9 @@ config {
     receipt_key: PrivateKey
 }
 ```
+
+Its code encrypts clinical notes, hashes passwords, checks webhooks from its
+payment provider, and signs receipts:
 
 ```jadpo check project=cryptography
 type ClinicalNote = Text {
@@ -6816,10 +6634,20 @@ function receipt_from(
 }
 ```
 
-A test run makes its own throwaway keys, and its nonces and salts come
-from the test's seed, as `random`'s values do. The older hash is the
-same password at 4 MiB and 3 passes, and the signature is RFC 8032's
-second test vector, the message `r` under its key:
+| Line | What it does |
+|---|---|
+| `return SealedNote(crypto.encrypt(note, key: config.notes_key, context: record))` | Encrypts the note. `context:` ties it to this record, so it can't be moved to another |
+| `var note_bytes: Bytes = attempt crypto.decrypt(` | Decrypts it. A wrong key, another record or an altered note is `unreadable` |
+| `return crypto.hash_password(staff_password)` | Hashes a password. Store the hash, never the password |
+| `return crypto.verify_password(staff_password, stored_hash)` | Says `correct`, `wrong`, or `correct_outdated`, which means you should store a fresh hash |
+| `return WebhookSignature(crypto.hmac(body, key: config.payments_webhook_secret))` | Signs a message with a secret both sides share |
+| `crypto.verify_hmac(body, provider_signature, key: config.payments_webhook_secret)` | Checks a message signed with that secret |
+| `return ReceiptSignature(crypto.sign(receipt, key: config.receipt_key))` | Signs with the private key, so anyone with the public key can check it |
+| `return crypto.public_key(key: config.receipt_key)` | Gives the public key, which is safe to publish |
+
+A test run makes its own throwaway keys, and its random values come from the
+test's seed. In these tests the older hash is the same password with weaker
+settings, and one signature is RFC 8032's second test vector:
 
 ```jadpo check project=cryptography file=main.test.jadpo
 test "a sealed note opens only for its own record" {
@@ -6867,37 +6695,28 @@ test "what the clinic signs checks with the key it publishes" {
 
 ### One construction for each job
 
-A release that changes a construction keeps reading the old format, by
-the sealed value's version byte or the password hash's PHC string, and
-`correct_outdated` tells your app to hash a password again when its owner
-signs in. [Sign-in and identity](08-identity.md) leaves checking a password to your
-application, which is why it needs these operations.
+If a release changes how a job is done, it still reads what earlier releases
+wrote. For passwords, `correct_outdated` tells your app to hash the password
+again when its owner signs in. If you use Jadpo's own sign-in, your app still
+checks the password itself ([Sign-in and identity](08-identity.md)).
 
 ### Keys are settings that code never reads
 
-Code never reads a secret
-([Secrets](10-configuration-and-time.md#secrets)), and a key is no
-exception. A key is an opaque value, held in a setting, or
-[as data](#a-key-is-never-a-value):
+Your code can use a key but never read it
+([Secrets](10-configuration-and-time.md#secrets)). A key is held in a setting,
+or [as data](#a-key-is-never-a-value):
 
-- an `EncryptionKey` setting (32 random bytes) for `encrypt` and
-  `decrypt`;
-- a `SigningKey` setting
-  ([Signing keys](10-configuration-and-time.md#signing-keys)) for `hmac`;
-- a `PrivateKey` setting (an Ed25519 key's 32 bytes) for `sign` and
-  `public_key`.
+| Setting | What it is | Used by |
+|---|---|---|
+| `EncryptionKey` | 32 random bytes | `encrypt`, `decrypt` |
+| `SigningKey` | A shared secret ([Signing keys](10-configuration-and-time.md#signing-keys)) | `hmac`, `verify_hmac` |
+| `PrivateKey` | An Ed25519 key's 32 bytes | `sign`, `public_key` |
 
-You write each key by name, `key: config.<name>`, and nowhere else. That
-makes a `crypto` operation's `key:` one of the places the compiler owns,
-alongside those [Secrets](10-configuration-and-time.md#secrets) lists. A
-key given by position, or read anywhere else, is still
-`configuration.secret_flow`, whose message names the one place the key
-goes. A `key:` given anything but a setting or
-[a key held as data](#a-key-is-never-a-value), such as a parameter or text,
-is `type.mismatch`.
+You give a key only by name, as `key: config.<name>`. A key given by position
+or read anywhere else is `configuration.secret_flow`, and the message names the
+place it goes. A `key:` given a parameter or text is `type.mismatch`.
 
-Reading a key anywhere but a `key:` is `configuration.secret_flow`, even
-to take a fingerprint of it:
+Even taking a fingerprint of a key is refused:
 
 ```jadpo check project=e-key-read expect=configuration.secret_flow
 type KeyFingerprint = Bytes {}
@@ -6926,34 +6745,28 @@ error: `config.notes_key` is a key
 check failed: 1 error, 1 file
 ```
 
-An `EncryptionKey` rotates as a `SigningKey` does, through a
-`NAME_PREVIOUS` setting. A `PrivateKey` reads no `_PREVIOUS`: whoever
-checks a signature holds the public key, so rotating one is the
-verifiers' job.
+To change an `EncryptionKey` or a `SigningKey`, put the old one in the
+setting's `NAME_PREVIOUS`, and both are tried. A `PrivateKey` has no previous
+one: whoever checks your signatures holds the public key, so they need the new
+one.
 
-An `EncryptionKey` or `PrivateKey` setting's environment variable holds
-its 32 bytes as unpadded Base64url, 43 characters. Anything else is
-refused at startup, by the check before the app starts
-([Checking values before the app starts](10-configuration-and-time.md#checking-values-before-the-app-starts)).
-`hmac` and `verify_hmac` use a `SigningKey`'s text bytes directly as the
-HMAC key, so an outside system that shares the secret can check what
-your app signs.
+An `EncryptionKey` or `PrivateKey` setting's environment variable holds its 32
+bytes as unpadded Base64url, 43 characters. Anything else is refused at
+startup, by the check before the app starts ([Checking values before the app
+starts](10-configuration-and-time.md#checking-values-before-the-app-starts)).
+`hmac` and `verify_hmac` use a `SigningKey`'s text bytes directly as the HMAC
+key, so an outside system that shares the secret can check what your app signs.
 
 ### A key is never a value
 
-`EncryptionKey`, `PrivateKey` and `SigningKey` are built-in secret
-types. A key has no text and no JSON form (for `json.write` and
-`json.read`): the secret rule wins over the contract's "never". Code never
-builds a key from a value it can see, and building a key type from a value
-is `type.constructor_input`.
+`EncryptionKey`, `PrivateKey` and `SigningKey` have no text and no JSON form.
+You can't build one from a value: that is `type.constructor_input`.
 
-A setting holds most keys, but a key can also be held as data, one per
-device or person. `crypto.new_key(as: EncryptionKey)` makes one in an action:
-32 bytes from the host's generator, the same whichever key type `as:` names.
-It is opaque, so it does two things. It is stored in a field of a key type,
-which keeps it [sealed](#encrypted-fields), or it is given as a `crypto`
-call's `key:`, straight from a record's field, a `var` holding it or a name a
-`match` binds it to. It may wait in a `var` on the way to either:
+Most keys are settings, but you can also keep a key for each device or person.
+`crypto.new_key(as: EncryptionKey)` makes one in an action. You can do two
+things with it: store it in a field of a key type, which keeps it
+[encrypted](#encrypted-fields), or pass it as a `key:`, from a record's field,
+a `var` or a name a `match` binds:
 
 ```jadpo check project=keys-as-data file=app.jadpo
 application {
@@ -7069,8 +6882,9 @@ action open_for_device(
 }
 ```
 
-A key per device signs too, and what it signs checks with that tablet's
-public key alone:
+`enrol_device` makes both of a tablet's keys. `seal_for_device` reads one
+straight from the record, as `tablet.device_key`. The other key signs, and only
+that tablet's public key checks what it signs:
 
 ```jadpo check project=keys-as-data file=domains/field/actions/signed_on_device.jadpo
 use field/entities { Tablet }
@@ -7124,140 +6938,112 @@ test "what a tablet signs checks with its own public key and no other" {
 }
 ```
 
-Anywhere else is `type.key_as_value`: returned, passed to code of your own,
-compared with anything but `none`, read as text or bytes, or put in another
-value. A key's bytes come from the host's secret randomness, which a
-recording's tape never holds, and leave the runtime only sealed, so neither a
-recording nor a replay holds one. A key held as data has no previous key: it
-rotates by being replaced.
-
-Each executor gives the operation one opaque key value, which prints as
-`<key>`. It comes from the source the plan decides for the call: the
-setting, a key-type field or a `var`. Only the runtime turns it into the key
-it holds.
+Using a key anywhere else is `type.key_as_value`: returning it, passing it to
+code of your own, comparing it with anything but `none`, reading it as text or
+bytes, or putting it in another value. It prints as `<key>`, and no recording
+or replay holds one. A key held as data has no previous key, so to change it
+you replace it.
 
 ### The sealed format
 
-`crypto.encrypt` writes version 1 of the sealed format: a version byte,
-an algorithm byte (1, for XChaCha20-Poly1305), the key's identity (4
-bytes), the 24-byte random nonce, the ciphertext and its 16-byte tag. The
-associated data is the first six bytes and the call's `context:` as
-UTF-8, so the header, the context and the ciphertext are all
-authenticated.
+You need this only to read an encrypted value outside Jadpo. `crypto.encrypt`
+writes, in order:
 
-The key's identity is the first four bytes of HMAC-SHA-256 of a fixed
-label under the key, which says nothing about the key. `decrypt` tries
-each of the current and the previous key whose identity the value
-carries, current first. Anything else is `unreadable`, never saying
-which: a value too short, another version or algorithm, an altered byte,
-or another context or key. An empty value seals and opens.
+| Part | Size |
+|---|---|
+| Version, 1 | 1 byte |
+| Algorithm, 1 for XChaCha20-Poly1305 | 1 byte |
+| The key's identity: the first bytes of HMAC-SHA-256 of a fixed label under the key | 4 bytes |
+| A random nonce | 24 bytes |
+| The encrypted data | |
+| Its tag | 16 bytes |
+
+The associated data is the first six bytes and the call's `context:` as UTF-8,
+so altering any of it is detected.
+
+`decrypt` tries the current key, then the previous one, where the value names
+it. Anything else is `unreadable`, and it never says why. An empty value can be
+encrypted too.
 
 ### Password hashes
 
-`crypto.hash_password` uses OWASP's first choice of Argon2id parameters:
-19,456 KiB, 2 passes, 1 lane, version 19, a 16-byte salt from the
-invocation's random bytes and a 32-byte hash. It writes the reference
-PHC string (`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`, in standard
-Base64 without padding). A hash checks `correct_outdated` when its
-memory, passes, lanes or hash length differs from the release's.
+`crypto.hash_password` uses Argon2id with OWASP's first choice of settings:
+19,456 KiB, 2 passes, 1 lane, version 19, a 16-byte salt and a 32-byte hash. It
+writes the standard text for one, a PHC string:
+`$argon2id$v=19$m=19456,t=2,p=1$<salt>$<hash>`, in Base64 without padding. A
+hash made with other settings checks as `correct_outdated`.
 
-A `PasswordHash` reads only Argon2id at version 19, in its one spelling,
-with bounded costs: at most 2 GiB (RFC 9106's costliest
-recommendation), 16 passes and 16 lanes, a salt of 8 to 64 bytes and a
-hash of 16 to 64. So a hash from outside can't make a sign-in allocate
-without bound. `verify_password` reads the hash again and gives `wrong`
-for anything else, never a fault. A `PasswordHash` is stored as its PHC
-string and never leaves the server (`type.password_hash_exposed`).
+A `PasswordHash` accepts only Argon2id at version 19, with at most 2 GiB, 16
+passes and 16 lanes, a salt of 8 to 64 bytes and a hash of 16 to 64. So a hash
+from elsewhere can't make a sign-in use unlimited memory. `verify_password`
+gives `wrong` for anything else. It is stored as its text and never leaves the
+server (`type.password_hash_exposed`).
 
 `PasswordCheck` is a standard enum, written and stored as its variant's
 name.
 
-Either takes a core tens of milliseconds, by design. On a native server
-it runs beside the thread serving requests, so sign-ins don't hold up the
-others. Inside an inline function, such as a `list.filter`'s, and on
-Cloudflare Workers, it runs where it is. An action's reads
-[close first](06-reads-and-writes.md#passwords-hold-no-snapshot).
+Hashing and checking each take a processor core tens of milliseconds, on
+purpose. On a native server they run on another thread, so other requests don't
+wait. Inside an inline function, such as a `list.filter`'s, and on Cloudflare
+Workers, they run where they are. An action's reads [close
+first](06-reads-and-writes.md#passwords-hold-no-snapshot).
 
 ### Signatures
 
-A `PublicKey` is an Ed25519 key's 32 bytes as unpadded Base64url, the
-same spelling as a `PrivateKey` setting's, and its construction checks
-the spelling. Signing is pure Ed25519, with no prehash and no context.
-`verify_signature` verifies strictly, by RFC 8032's checks, refusing
-small-order keys and non-canonical signatures. So a key that isn't a
-point on the curve, or a signature of another length, gives `false`.
+Signatures are Ed25519, checked strictly by RFC 8032's rules. A `PublicKey` is
+its 32 bytes as Base64url without padding, as a `PrivateKey` setting is. A key
+or a signature that isn't well formed gives `false`.
 
-`verify_hmac` takes the same time whichever key matches: it computes the
-MACs of both keys whatever the first gives, and compares each in constant
-time.
+`verify_hmac` takes the same time whether the message is genuine or not, and
+whichever key matches.
 
 ### Keys and nonces in tests
 
-A test run makes 32 random bytes, as Base64url, for each `EncryptionKey`
-and `PrivateKey`, as it makes a signing key's, while a nonce and a salt
-come from the test's seed. A deployable takes both from the host's
-generator, so no key and nonce repeat.
+A test run makes a random key for each `EncryptionKey`, `PrivateKey` and
+`SigningKey`, while nonces and salts come from the test's seed. A deployed app
+takes them all from the machine's secure generator.
 
 ### Digests
 
-A digest is `Bytes`, and `encoding` writes it as text: `encoding.to_hex`
-for an ETag or a content key.
+A digest is `Bytes`. To write it as text, for an ETag or a content key, use
+`encoding.to_hex`.
 
-There is no MD5 or SHA-1 hash, since both are broken. An outside system
-that still asks for one is reached through a package
-([External services](11-integrations.md)). SHA-1 is used only inside a
-one-time code's HMAC ([One-time codes](#one-time-codes)), which doesn't
-rest on the collision resistance that is broken.
+There is no MD5 or SHA-1, since both are broken. If an outside system still
+asks for one, use a package ([External services](11-integrations.md)). One-time
+codes use SHA-1 inside an HMAC, where its weakness doesn't matter ([One-time
+codes](#one-time-codes)).
 
 ### Encrypted fields
 
-`notes: ClinicalNote { encrypted: true }` on an entity stores the field
-sealed with the application's `field_encryption_key:`, in the sealed format
-above, and decrypts it on load. The field is kept out of unique rules,
-indexes, filters, ordering, search and logs, as the table on
-[Built-in services](16-built-in-services.md) says of field encryption.
-Each value is sealed under a key derived from the setting for this one use,
-and bound to its column and its record's `id`. There is one key for the
-application, never one per person
-([Encrypted fields](15-personal-data.md#encrypted-fields), which also says
-how it rotates, and what losing it costs). A restore is given the key its
-backup was sealed with from your secret store, never from beside the
-backups, and doesn't serve without it
-([What a restore needs](15-personal-data.md#what-a-restore-needs)).
+You often don't need these operations to keep data encrypted. Write `notes:
+ClinicalNote { encrypted: true }` on an entity, and Jadpo encrypts the field
+when it stores it and decrypts it when it loads, with the app's
+`field_encryption_key:`. You can't filter, order, search, index or make unique
+by such a field, and it is kept out of logs ([Built-in
+services](16-built-in-services.md)).
 
-> `encrypt`, `decrypt`, `hash_password`, `verify_password`, `hmac`,
-> `verify_hmac`, `sign`, `verify_signature`, `public_key` and `new_key` are
-> built, each checked against its standard's known answers, with a key held
-> as data too, and built for WebAssembly. None reads randomness itself, and
-> the cipher, Argon2 and Ed25519 wipe their own copies of a key when
-> dropped. Encrypted fields are built.
+Each value is tied to its column and its record's `id`. There is one key for
+the app, never one for each person. [Encrypted
+fields](15-personal-data.md#encrypted-fields) says how to change it, and what
+losing it costs. Keep the key in your secret store, never beside your backups:
+a restored database doesn't serve without it ([What a restore
+needs](15-personal-data.md#what-a-restore-needs)).
+
+> Every operation in this topic is built, and encrypted fields are too. Each
+> is checked against its standard's published answers.
 
 ## One-time codes
 <!-- topic: one-time-codes -->
 
-`crypto.verify_totp` checks the code a person types from an authenticator
-app against the secret the app was set up with. The secret is a
-`TotpSecret`, kept sealed in a field of its own
-([How a secret is kept](#how-a-secret-is-kept)), and the code a
-`OneTimeCode`. Only this operation reads either.
+`crypto.verify_totp` checks the six-digit code a person types from an
+authenticator app. You keep the secret the app was set up with, as a
+`TotpSecret`, and the code arrives as a `OneTimeCode`. Only this operation can
+read either.
 
-It follows RFC 6238: 30-second steps counted from the Unix epoch, each step's
-code the HOTP value (RFC 4226) of the step under the secret. A code holds
-at the clock's step and at the one before or after it, for a phone whose
-clock is a little out. All three steps' codes are worked out and each is
-compared in constant time, so how long a check takes says nothing of which
-step matched.
+### Checking a code at sign-in
 
-Authenticator apps make six digits with HMAC-SHA-1, so that is what a call
-checks unless it says otherwise. `algorithm:` takes a `TotpAlgorithm`,
-`sha1`, `sha256` or `sha512`, for a token set up with another, and
-`digits:` takes 7 or 8, written out or proved from 6 to 8. A code of any
-other length never holds, so an app whose codes are eight digits can't be
-signed in to with the last six of one.
-
-A clinic keeps each member's authenticator secret and checks the code
-they type when they sign in. `verify_totp` reads the clock, so an action
-calls it:
+Here a clinic keeps each member's secret in an encrypted field, which needs a
+`field_encryption_key:`:
 
 ```jadpo check project=one-time-codes file=app.jadpo
 application {
@@ -7297,6 +7083,8 @@ entity Member {
 }
 ```
 
+One action keeps the secret:
+
 ```jadpo check project=one-time-codes file=domains/members/actions/set_up_authenticator.jadpo
 use members/entities { Member }
 
@@ -7309,6 +7097,9 @@ action set_up_authenticator(app_secret: TotpSecret) -> Member {
     }
 }
 ```
+
+Another checks a code. It has to be an action, because `verify_totp` reads the
+clock:
 
 ```jadpo check project=one-time-codes file=domains/members/actions/code_signs_in.jadpo
 use members/entities { Member }
@@ -7361,29 +7152,35 @@ test "RFC 6238's eight-digit codes under each algorithm" {
 }
 ```
 
-`verify_totp` says only whether a code holds now. A code stays good for
-up to a minute and a half, so an app that must refuse the same code twice
-keeps the time it was used ([How a secret is kept](#how-a-secret-is-kept))
-and refuses a code from the same step again.
+### Which codes are accepted
 
-> `verify_totp` is built, checked against all eighteen of RFC 6238's codes
-> on both executors and under WebAssembly.
+A code changes every 30 seconds (RFC 6238). The current one is accepted, and so
+are the one before and the one after, for a phone whose clock is a little out.
+How long the check takes says nothing about which matched.
+
+That means a code works for up to a minute and a half. If your app must refuse
+the same code twice, keep the time it was used ([How a secret is
+kept](#how-a-secret-is-kept)) and refuse a code from the same step.
+
+Authenticator apps make six digits with SHA-1, so that is what a call checks.
+For anything else, pass `algorithm:`, a `TotpAlgorithm` of `sha1`, `sha256` or
+`sha512`, and `digits:`, from 6 to 8. A code of any other length is refused, so
+the last six digits of an eight-digit code don't work.
+
+> `verify_totp` is built, and checked against all eighteen of RFC 6238's codes.
 
 ## Signed tokens
 <!-- topic: signed-tokens -->
 
-`crypto.verify_jwt` checks a JSON Web Token (JWT) that another service
-signed, such as the token a partner's sign-in service gives a person.
-You give it the service's public keys, and it gives the token's claims
-once the signature, the times, the issuer and the audience all hold. It
-checks a token as RFC 8725 advises.
+`crypto.verify_jwt` checks a JSON Web Token (JWT) that another service signed,
+such as the one a partner's sign-in service gives a person. You pass the
+service's public keys. You get the token's claims back only if its signature,
+times, issuer and audience are all right.
 
-A clinic lets members sign in through a partner's sign-in service, which
-signs each token with Ed25519 and publishes its public keys as a key set
-(RFC 7517). The clinic reads the keys as `Jwk`s and checks each token
-against them. The algorithm is the key's, never the token's, and the
-token's times, issuer and audience must hold. `verify_jwt` reads the
-clock, so it is called in an action:
+### Checking a partner's token
+
+Here a clinic lets members sign in through a partner. The partner publishes its
+public keys as a key set, a JSON document that `Jwk` can read:
 
 ```jadpo check project=tokens
 type PartnerKeySet = Object {
@@ -7437,12 +7234,18 @@ action partner_sign_in(
 }
 ```
 
-The test's clock stands at 2026-10-18T09:00:00Z, and each token was made
-with RFC 8032's first test key, whose public half the key set holds. The
-refused tokens are the classic attacks: one past its expiry, one that
-names `alg: none`, one signed with HMAC SHA-256 keyed with the public key
-(mistaking a public key for a shared secret), one whose claims were
-changed after signing, and one issued for another audience:
+| Line | What it does |
+|---|---|
+| `keys: List<Jwk>` | A key set is an object with a list of public keys |
+| `var partner_key_set: PartnerKeySet = attempt json.read(published_key_set, as: PartnerKeySet) {` | Reads the published keys from JSON |
+| `return attempt crypto.verify_jwt(` | Checks the token. It reads the clock, so it is called in an action |
+| `issuer: "https://id.example.com"` | Refuses a token from any other service |
+| `audience: "clinic"` | Refuses a token meant for another app |
+| `expired: PartnerTokenExpired` | Maps each reason for refusal to a failure. Here only an expired token has its own |
+
+The test tries the usual attacks. In order, the refused tokens are past their
+expiry, name `alg: none`, use the public key as if it were a shared secret,
+were changed after signing, and were meant for another app:
 
 ```jadpo check project=tokens file=main.test.jadpo
 test "a partner's token signs in only while it holds" {
@@ -7470,40 +7273,37 @@ test "a partner's token signs in only while it holds" {
 
 ### Three kinds of key, one algorithm each
 
-A `Jwk`'s `kty` is one of:
+| `kty` | Key | Algorithm |
+|---|---|---|
+| `OKP` | Ed25519 (`crv` and `x`) | `EdDSA` |
+| `RSA` | RSA (`n` and `e`) | `RS256` |
+| `EC` | P-256 (`crv`, `x` and `y`) | `ES256` |
 
-- `OKP`, an Ed25519 key (`crv` and `x`), used with `EdDSA`;
-- `RSA` (`n` and `e`), used with `RS256`;
-- `EC`, a P-256 key (`crv`, `x` and `y`), used with `ES256`.
+The key decides the algorithm, never the token. A token is tried only against
+keys of the algorithm its header names. So a token that names `none`, `HS256`,
+or an id belonging to another kind of key fails with `invalid_signature` before
+any key is tried. A key whose own `alg` names another algorithm isn't tried
+either.
 
-A token is tried only against keys used with the algorithm its header
-names, and each with that key's own algorithm. So `none`, `HS256`, an
-RS256 token naming an EC key's id, and the reverse, all fail
-`invalid_signature` before any key is tried. A key whose own `alg` names
-an algorithm other than the token's is never tried. A key set naming any other algorithm,
-such as RS384, RS512, PS256 or ES384, doesn't read. A key set never checks
-HS256, since a `Jwk` never holds a secret; a shared secret is given as
-`secret:` instead ([A shared secret: HS256](#a-shared-secret-hs256)).
+A key set naming any other algorithm, such as RS384, RS512, PS256 or ES384,
+can't be read. A key set never checks HS256, since a `Jwk` never holds a
+secret. For that, use `secret:` ([A shared secret:
+HS256](#a-shared-secret-hs256)).
 
 ### A shared secret: HS256
 
-Some issuers sign with a secret they share with your app rather than a
-private key: HS256, HMAC with SHA-256 (RFC 7518 §3.2). `secret:` takes
-that secret, a `SecretText`, in place of `keys:`, and the token is checked
-against it with HS256 and nothing else. A token naming any other algorithm,
-`none` included, fails `invalid_signature`, and a call gives `keys:` or
-`secret:`, never both (`type.argument_count`). The times, the issuer and
-the audience are checked as they are for a key set's token.
+Some services sign with a secret they share with your app: HS256. Pass it as
+`secret:`, a `SecretText`, in place of `keys:`. Then only HS256 is accepted,
+and any other token fails with `invalid_signature`. The times, issuer and
+audience are checked as before. Passing both `keys:` and `secret:` is
+`type.argument_count`.
 
-The secret's UTF-8 is the HMAC key, as a `SigningKey`'s text is, so an
-issuer that shares it as text signs with the same bytes. RFC 7518 §3.2
-requires a key at least as long as the hash, 32 bytes, so a shorter secret
-checks no token. A type built on `SecretText` with `min_length: 32`
-refuses one where it arrives.
+The secret must be at least 32 bytes long (RFC 7518 §3.2), and a shorter one
+accepts no token. Give your type `min_length: 32` to refuse one where it
+arrives. The key is the secret's text as UTF-8.
 
-Each partner of a clinic signs its own members' tokens with a secret it
-gave the clinic, which the clinic keeps sealed in the partner's record
-([How a secret is kept](#how-a-secret-is-kept)):
+Here each of a clinic's partners has its own secret, kept encrypted in the
+partner's record ([How a secret is kept](#how-a-secret-is-kept)):
 
 ```jadpo check project=shared-secret-tokens file=app.jadpo
 application {
@@ -7568,6 +7368,9 @@ action add_partner(token_secret: PartnerSecret) -> Partner {
 }
 ```
 
+The action passes the secret straight from the record. It gives no `issuer:`,
+so there is no `wrong_issuer` line:
+
 ```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.jadpo
 use partners/entities { Partner }
 use partners/failures { PartnerTokenRefused }
@@ -7584,9 +7387,8 @@ action partner_member(partner: Partner, token: Jwt) fails PartnerTokenRefused ->
 }
 ```
 
-The tokens were made by an outside library: one with the partner's
-secret, one with another partner's, one whose claims were changed after
-signing, and one signed with an Ed25519 key, which names `EdDSA`:
+In the test, the first token is genuine. The others were signed with another
+partner's secret, changed after signing, and signed with an Ed25519 key:
 
 ```jadpo check project=shared-secret-tokens file=domains/partners/actions/partner_member.test.jadpo migrate=initial
 use partners/entities { Partner }
@@ -7613,168 +7415,129 @@ test "a partner's token holds only under its own secret" {
 
 ### Keys come only from the call
 
-A header's `jwk`, `jku`, `x5u` and `x5c` are never read. A header's
-`kid` narrows the keys tried to those with that id; with none, every key
-is tried. A header with `crit` fails `invalid_signature` (RFC 7515
-§4.1.11), and a nested token (`cty: JWT`) is `malformed`.
+A token can't bring its own key: a header's `jwk`, `jku`, `x5u` and `x5c` are
+never read. A header's `kid` narrows the keys tried to those with that id. With
+none, every key is tried. A header with `crit` fails with `invalid_signature`,
+and a token inside a token (`cty: JWT`) is `malformed`.
 
 ### The signature first
 
-Nothing the claims say is read until a key has verified the signature,
-strictly. Then come the times, then the issuer, then the audience.
-
-- Ed25519 is checked as `verify_signature` checks it.
-- RS256 is RSASSA-PKCS1-v1_5 with SHA-256. It is checked by encoding the
-  whole padded digest and comparing it (RFC 8017 §8.2.2), never by
-  parsing it, and the signature must be exactly as long as the modulus.
-- An ES256 signature is R and S, 64 octets (RFC 7518 §3.4), each from 1
-  to below the group's order. A high S is accepted, as RFC 7518, `p256`
-  and RFC 7515 §A.3's own example allow. That matters only to something
-  keyed on a token's text, and Jadpo keeps no token.
+Nothing in the claims is read until a key has verified the signature. Then come
+the times, the issuer and the audience, in that order. An ES256 signature with
+a high S is accepted, as RFC 7518 allows.
 
 ### Times
 
-The times have 30 seconds' leeway: `exp` must be later than now, and
-`nbf` and `iat` no later. A token that breaks one fails `expired` or
-`not_yet_valid`. A token with no `exp` is `malformed`, so no token lives
-for ever. A numeric date is a whole number of seconds within an
-`Instant`'s range; a fraction is `malformed`.
+A token must not have expired (`exp`) or start later than now (`nbf` and
+`iat`), with 30 seconds' leeway. One that breaks this fails with `expired` or
+`not_yet_valid`. A token with no `exp` is `malformed`, and so is a time that
+isn't a whole number of seconds an `Instant` can hold.
 
-`verify_jwt` reads the clock (`Op::reads_clock`), as `clock.now` does,
-so a function calling it is `type.clock_context`. In a test, it reads the
-test's fixed clock.
+Calling `verify_jwt` in a function is `type.clock_context`, since it reads the
+clock. In a test it reads the test's fixed clock.
 
 ### Issuer and audience
 
-`issuer:` and `audience:` are each optional. The issuer is checked only
-when the call names one, so `wrong_issuer` needs its arm only then. The
-audience is always checked: a token with an audience is refused unless
-the call names one of them, and a token with none is refused when the
-call names one (RFC 7519 §4.1.3). Both compare exactly, as RFC 7519
-compares a StringOrURI.
+Both are optional, and both compare exactly.
+
+- **`issuer:`** is checked only when you give one.
+- **`audience:`** is always checked. A token that names an audience is refused
+  unless you name one of them, and a token without one is refused when you do.
 
 ### One reading of the JSON
 
-The header and the claims must each be one JSON object with no member
-named twice at any depth, or the token is `malformed` (RFC 7515 §5.2 and
-RFC 7519 §7.2 allow refusing one). So no other reader can take a
-different value from the same token.
+The header and the claims must each be one JSON object that names no member
+twice, at any depth. Otherwise the token is `malformed`, so no two readers can
+take different values from it.
 
 ### Refused tokens
 
-Refusals are `invalid_value` failures, as every standard operation's
-conditions map to. Nothing here makes a refused token `unauthenticated`.
+A refused token is an `invalid_value` failure. It is never `unauthenticated` on
+its own, so map it to a failure of that kind if that is what your route should
+answer.
 
 ### Your own claims: `as:`
 
-`as:` reads a token's claims into an `Object` your application declares.
-Its fields are read as `json.read` reads an object's. A claim missing, of
-the wrong kind or breaking a rule is `mismatch`, and its first problem
-fills a `problem: DecodeProblem` field as `json.read`'s does. Claims the
-type doesn't name are ignored, as RFC 7519 §4 requires of claims not
-understood, though a nested object it names is read strictly.
+To read claims of your own, such as a role, pass `as:` with an `Object` your
+app declares. Its fields are read as `json.read` reads them, once every other
+check has passed.
 
-Anything but your application's `Object` (`Text`, `JwtClaims`, a list)
-is `type.mismatch`. Nothing is read as the type until the signature, the
-times, the issuer and the audience hold, and `mismatch` needs its arm
-only when `as:` is given.
+A claim that is missing, of the wrong kind or breaks a rule is `mismatch`,
+which needs a line only when you give `as:`. Its first problem fills a
+`problem: DecodeProblem` field. Claims your type doesn't name are ignored,
+though an object nested inside one is read strictly. Anything but an `Object`
+of your own (`Text`, `JwtClaims`, a list) is `type.mismatch`.
 
-A field the type has for one of the seven registered claims (`iss`,
-`sub`, `aud`, `exp`, `nbf`, `iat`, `jti`) is filled with the value the
-call checked, exactly as `JwtClaims` holds it. So one call gives a
-token's subject and its own claims. `iss`, `sub` and `jti` are text,
-`aud` a list of text, and `exp`, `nbf` and `iat` an `Instant`. A field
-declared as another type (`sub: Int`, `exp: Text`) is `type.mismatch`.
-One built on its type (`sub: MemberId`) keeps its own rules, and one
-without `?` that the token leaves out is `mismatch` (`required`).
+Your type can also have fields for the standard claims: `iss`, `sub` and `jti`
+as text, `aud` as a list of text, and `exp`, `nbf` and `iat` as an `Instant`.
+So one call gives a token's subject and its own claims. A field declared as
+another type (`sub: Int`, `exp: Text`) is `type.mismatch`. One built on the
+right type (`sub: MemberId`) keeps its own rules. One without `?` that the
+token leaves out is `mismatch` (`required`).
 
 ### The token types
 
-These types hold what `verify_jwt` takes and gives.
+**`Jwt`** is a signed token as text: three parts of Base64url without padding,
+none empty, and at most 8,192 characters. A token lets whoever holds it in, so
+it is a [secret value](#secret-values) and never shown.
 
-**`Jwt`** is a JWS in compact form: three parts of unpadded Base64url in
-one spelling, none empty, so an unsecured token (RFC 7519 §6) is never
-one, and at most 8,192 characters. A token is a credential, so it is a
-secret value ([Secret values](#secret-values)), never shown.
-
-**`Jwk`** holds one public key and never a secret. Its parts are `kty`,
-`crv`, `x`, `y`, `n`, `e`, `kid` (1 to 256 printable ASCII characters),
-`alg`, `use` (`sig`), `key_ops` and `x5c`,
-each but `kty` optional. Three rules across them hold a key to its kind:
-`parts_of_its_kty` (its kind's parts and no other's),
+**`Jwk`** holds one public key and never a secret. Its parts are `kty`, `crv`,
+`x`, `y`, `n`, `e`, `kid` (1 to 256 printable ASCII characters), `alg`, `use`
+(`sig`), `key_ops` and `x5c`, each but `kty` optional. Three rules across them
+are checked: `parts_of_its_kty` (it has its kind's parts and no other's),
 `algorithm_of_its_kty` (an `alg`, where given, is its kind's) and
-`a_usable_key`.
+`a_usable_key`:
 
-- Ed25519's `x` is 32 bytes as unpadded Base64url in one spelling.
-- An RSA modulus is 2,048 to 4,096 bits, odd and in its fewest octets.
-  Under 2,048 bits can be factored (RFC 7518 §3.3 requires 2,048), and
-  4,096 is the most `rsa` checks by default, so a key set can't make
-  checking a token cost without bound. The exponent is odd, from 3 to
-  2^32 - 1, in its fewest octets.
-- A P-256 point is checked to be on the curve, both by the type's rule
-  and by `p256` again before it is used, each coordinate 32 octets in
-  full (RFC 7518 §6.2.1.2).
+- An Ed25519 `x` is 32 bytes as Base64url without padding.
+- An RSA modulus is 2,048 to 4,096 bits and odd. A shorter one can be broken,
+  and a longer one would make checking slow. The exponent is odd, from 3 to
+  2^32 - 1. Neither has extra zeros in front.
+- A P-256 point is on the curve, each coordinate 32 bytes in full.
 
 A `Jwk` is shown by its key id, else its `x`, else its `n`.
 
-Members a `Jwk` doesn't hold are ignored, as RFC 7517 §4 requires
-(Microsoft's key set sends `issuer` and `cloud_instance_name`, and
-Microsoft's and Auth0's send `x5t`). It is the one standard object that
-ignores them. But a private key's or a shared secret's members (`d`, `p`,
-`q`, `dp`, `dq`, `qi`, `oth`, `k`) make JSON not a `Jwk`. So a key set
-read from outside can't put a secret in a program. A key set whose keys
-don't all read is `mismatch` as a whole, as any list is.
+Members a `Jwk` doesn't know are ignored, since providers add their own:
+Microsoft's key set sends `issuer` and `cloud_instance_name`, and Microsoft's
+and Auth0's send `x5t`. It is the one standard object that does this. But JSON
+with a private or shared key's members (`d`, `p`, `q`, `dp`, `dq`, `qi`, `oth`,
+`k`) isn't a `Jwk`, so a key set can't bring a secret into your program. If any
+key in a set can't be read, the whole set is `mismatch`.
 
-`key_ops` (RFC 7517 §4.3), which WebCrypto's `exportKey("jwk")` always
-writes, is held as `key_ops: Set<Text>`, or `none` when the JSON leaves it
-out. A key whose `key_ops` leaves out `"verify"` can't check a signature:
-`crypto.verify_jwt` doesn't try it, as with a key for another algorithm.
-Each operation is 1 to 64 printable ASCII characters, and one named twice
-makes JSON not a `Jwk`, as RFC 7517 §4.3 forbids.
+`key_ops`, which browsers always write, is a `Set<Text>`, or `none` when left
+out. A key whose `key_ops` leaves out `"verify"` isn't tried. Each is 1 to 64
+printable ASCII characters, and one named twice makes the JSON not a `Jwk`.
 
-A `Jwk`'s `x5c` is carried, and held to the key. It is the certificates'
-DER in standard Base64, as RFC 7517 §4.7 sends them, read with
-`encoding.from_base64` and `crypto.read_certificate`. A key with
-certificates is tried only when its first certificate reads strictly and
-holds the same public key (RFC 7517 §4.7's MUST). Nothing checks the
-chain, which `x5c` alone doesn't make trusted. `x5u`, `x5t` and a
-header's `x5c` are never read.
+`x5c` holds the key's certificates, as Base64 of their DER. You read one with
+`encoding.from_base64` and `crypto.read_certificate`. A key with certificates
+is tried only when its first certificate holds the same public key. Nothing
+checks who issued the certificates, so `x5c` doesn't make a key trusted.
 
-**`JwtClaims`** holds RFC 7519's seven registered claims by their own
-names: `aud` is a list (one audience is read as a list of one), `exp` is
-always there, and each text claim is one line of 1 to 1,024 characters.
-It is sent with those names and Jadpo's instants, not numeric dates, and
-leaves out the claims it doesn't have. It is stored in a column per
-claim, and shown by its subject, else its issuer, else its id, else its
-expiry. A token's other claims (`scope`, `email`) are read with `as:`.
+**`JwtClaims`** holds the seven standard claims by their own names. `aud` is a
+list, `exp` is always there, and each text claim is one line of 1 to 1,024
+characters. It is sent with those names, with its times as instants, and leaves
+out the claims it doesn't have. It takes a column for each claim. It is shown
+by its subject, else its issuer, its id or its expiry. For other claims
+(`scope`, `email`), use `as:`.
 
-**`OAuthScope`** is one RFC 6749 scope-token of 1 to 256 printable ASCII
-characters other than a space, `"` and `\`. [Policy's
-scopes](09-policy.md#scopes) narrow this type to the scopes
-`authentication.jadpo` declares, as a closed subset, rather than
-declaring a type of their own: `OAuthScope.notes_read` names a declared
-scope, and a name none declares is refused.
+**`OAuthScope`** is one permission an OAuth token carries: 1 to 256 printable
+ASCII characters other than a space, `"` and `\`. In a policy, only the scopes
+`authentication.jadpo` declares are allowed, written `OAuthScope.notes_read`
+([Policy's scopes](09-policy.md#scopes)).
 
-**`OidcClaims`** holds OpenID Connect Core's subject (1 to 255 printable
-ASCII characters) and the claims a sign-in reads: `name` and
-`preferred_username` as lines, `given_name` and `family_name` as the
-standard types, `email`, `email_verified`, `phone_number`,
-`phone_number_verified` and `picture`. `gender` stays out, by the rule
-in [How standard types are named, and what is left out](#how-standard-types-are-named-and-what-is-left-out). `birthdate`, `address`,
-`locale`, `zoneinfo` and `updated_at` aren't held, since a sign-in
-doesn't need them. JSON naming a claim it doesn't hold isn't an
-`OidcClaims`, as for every object. It is shown by its name, else its
-email, else its subject.
+**`OidcClaims`** holds what a sign-in through OpenID Connect needs: the subject
+(1 to 255 printable ASCII characters), `name`, `preferred_username`,
+`given_name`, `family_name`, `email`, `email_verified`, `phone_number`,
+`phone_number_verified` and `picture`. `gender` is left out on purpose ([How
+standard types are named, and what is left
+out](#how-standard-types-are-named-and-what-is-left-out)), and `birthdate`,
+`address`, `locale`, `zoneinfo` and `updated_at` because a sign-in doesn't need
+them. JSON naming a claim it doesn't hold isn't an `OidcClaims`. It is shown by
+its name, else its email or its subject.
 
-> `crypto.verify_jwt` and `crypto.read_certificate` are built, and read
-> and check Google's, Microsoft's and Auth0's key sets and tokens. They
-> are tested against RFC 7515's, RFC 7519's, RFC 7520's and RFC 8037's
-> examples and the classic attacks under each algorithm, and HS256 with a
-> shared secret against RFC 7519 §3.1's token under RFC 7515 §A.1's key. Neither reads
-> randomness, and both build for WebAssembly. Both only verify, so
-> RUSTSEC-2023-0071 (Marvin), which leaks an RSA private key through the
-> timing of decryption and signing, doesn't touch them. RS384, RS512,
-> PS256, ES384 and the other algorithms aren't built.
+> `crypto.verify_jwt` and `crypto.read_certificate` are built, and tested
+> with Google's, Microsoft's and Auth0's key sets and tokens, the standards'
+> own examples, and the usual attacks. RS384, RS512, PS256, ES384 and the
+> other algorithms aren't built.
 
 ## Secret values
 <!-- topic: secret-values -->
@@ -7782,7 +7545,7 @@ email, else its subject.
 A secret value is a password, key, token or code that your app receives
 and checks, but never sends, logs, stores or shows. It arrives in a
 request's `Input`, or through `text.parse` or `json.read`, and the
-compiler keeps it from going any further. There are eight:
+compiler keeps it from going any further. There are eight types:
 
 | Type | What it holds |
 |---|---|
@@ -7795,12 +7558,10 @@ compiler keeps it from going any further. There are eight:
 | `OneTimeCode` | The code a person types: six to eight ASCII digits (at least RFC 4226's six, at most RFC 6238's eight), a leading zero kept |
 | `Matter.SetupCode` | A Matter device's pairing code: its 11- or 21-digit manual code, plain or with spaces or hyphens between its groups and its check digit right, or its QR code's text, `MT:` and Base38 ([Pairing a device](11-integrations.md#pairing-a-device)) |
 
-None of them is ordered: your code can't compare one with `<` or sort
-by it. Sets and maps still keep secrets in an order of their own, which
-[Comparing secrets](#comparing-secrets) describes.
+### Signing up, and recognising a key
 
-Here a sign-up form takes a password, which goes no further than its
-hash, and a partner's API key is recognised by what is kept of it:
+Here a password goes no further than its hash, and a partner's API key is
+recognised by a fingerprint of it:
 
 ```jadpo check project=secret-values
 type MemberHandle = Text {
@@ -7839,6 +7600,12 @@ function recognised(offered_key: ApiKey, kept_verifier: KeyVerifier) -> Recognis
 }
 ```
 
+- `chosen_password` is in an `Input`, so it can arrive but can't be sent back.
+- `crypto.hash_password` is the one thing that reads the password. The hash is
+  what you store.
+- `hash.sha256` makes a fingerprint of the API key. To check a key later, hash
+  it again and compare.
+
 ```jadpo check project=secret-values file=main.test.jadpo
 test "a password is kept as its hash" {
     var sign_up: SignUpForm = SignUpForm {
@@ -7859,11 +7626,9 @@ test "a partner's key is recognised by its verifier" {
 ### Where a secret can go
 
 A secret stays on the server. An `Input`, an `Object`, a variable and a
-parameter may hold one, and `json.read` reads one, since none of them
-is written out of the program.
+parameter may hold one, because none of them is written out of the program.
 
-Nothing written out may hold one, however deeply it is nested in lists,
-maps, options, objects, `Input`s or a variant's data. The compiler
+Anything written out can't hold one, however deeply it is nested. The compiler
 refuses a secret in each of these with `type.secret_exposed`:
 
 - an `Output`, which is every way a route answers: JSON, a list or a page
@@ -7875,31 +7640,26 @@ refuses a secret in each of these with `type.secret_exposed`:
 - a webhook's `reply:`, which goes back to whoever sent the webhook and is
   kept to answer a repeat.
 
-`json.write` can't write one either (`type.mismatch`). A `PasswordHash`
-has a rule of its own, `type.password_hash_exposed`, because a hash,
-unlike a secret, is stored.
+`json.write` can't write one either (`type.mismatch`). A `PasswordHash` has a
+rule of its own, `type.password_hash_exposed`, because you do store a hash.
 
-A route has no other way to answer. What it returns must be an `Output`, so
-a bare `Password`, a `List<Password>` or an `Object` holding one is
-`route.output_not_output`. A route sets no response header, no cookie
-and no redirect of its own, so none can be built from a secret. Nor does
-Jadpo echo one: a request refused for a bad secret names the field and the
-rule ([How failures reach the client](07-http.md#how-failures-reach-the-client)),
-and logs, spans and `jadpo dev` never show a value.
+A route answers only with an `Output`, so returning a bare `Password`, a
+`List<Password>` or an `Object` holding one is `route.output_not_output`. Nor
+does Jadpo repeat one back: a request refused for a bad secret names the field
+and the rule ([How failures reach the
+client](07-http.md#how-failures-reach-the-client)), and logs, traces and `jadpo
+dev` never show a value.
 
 ### How a secret arrives
 
-A secret arrives in a request's JSON body, the `Input` of a `POST`, `PUT` or
-`PATCH`. A URL is written to access logs and proxies' logs, kept in a
-browser's history and passed on in a `Referer` header, so a path placeholder
-or the query string of a `GET` or a `DELETE` holding a secret, a list of
-them included, is
+Send a secret in a request's JSON body. A URL ends up in access logs, browser
+histories and `Referer` headers, so a secret in a path or a query string is
 [`route.secret_outside_body`](../errors/route.secret_outside_body.md).
 
-A header field is refused the same way, except for the credentials sent on
-every request: a `BearerToken` (RFC 6750), a `Jwt` and an `ApiKey`. A
-`Password`, a `TotpSecret`, a `SecretText` and a `OneTimeCode` are typed
-once into a form, so each comes in the body:
+A header can carry only the secrets sent on every request: a `BearerToken`, a
+`Jwt` and an `ApiKey`. A `Password`, a `TotpSecret`, a `SecretText` and a
+`OneTimeCode` are typed into a form, so they come in the body. This `GET` would
+read a password from its query string:
 
 ```jadpo check project=e-secret-query expect=route.secret_outside_body
 type LoginAccepted = Bool {}
@@ -7952,20 +7712,15 @@ check failed: 1 error, 1 file
 
 ### Sending a password to a provider
 
-An operation's input is the one thing that holds a secret and leaves the
-server. Your app has a reason to send a provider its own key or a token it
-issued, so `ApiKey`, `BearerToken`, `Jwt`, `TotpSecret`, `SecretText` and
-`OneTimeCode` go out as themselves when an operation takes them: each was
-made for a machine to hand on, and can be replaced by itself.
+Calling a provider is the one way a secret leaves the server. An `ApiKey`,
+`BearerToken`, `Jwt`, `TotpSecret`, `SecretText` or `OneTimeCode` can be sent
+to a provider's operation that takes one. Each was made for a machine to pass
+on, and can be replaced.
 
-A `Password` is a person's, is often the same on every site they use, and
-signs them in to all of it. So a call of a provider's operation whose
+A `Password` can't. People use the same one on many sites, so a call whose
 input holds one, however deep, is
 [`type.password_sent_to_provider`](../errors/type.password_sent_to_provider.md).
-That covers everything the operation sends, since its body, its path's
-placeholders and its query string are all read from its input. An
-`AnyObject` the input holds doesn't say what it holds, so an object holding a
-`Password` is refused where it is given to one, with the same rule
+The same goes for one inside an object given to an `AnyObject`
 ([Types](11-integrations.md#types)).
 
 A `Matter.SetupCode` lets whoever holds it pair the device and control it,
@@ -8071,15 +7826,13 @@ error: `directory.sign_ons.create` sends a `Password` to a provider
 check failed: 1 error, 8 files
 ```
 
-It is a security rule, so a person signs it off: write
+Sometimes a password really has to go out: to sign in to an LDAP or Active
+Directory server, to check it against an old system while people move off it,
+or to set a person's first password at an identity provider. Then write
 `decline type.password_sent_to_provider: "<why>"` above the action, and a
-person accepts the decline in an
-[acceptance](18-records-and-manifest.md#acceptances)
-(`PolicyChange.password_sent_to_provider_declined`). The decline is listed
-in `access.jadpo_record`. This is for the cases where a password really has
-to go out: binding to an LDAP or Active Directory server, checking a
-password against an old system while people move off it, and setting a
-person's first password at an identity provider.
+person accepts it in an [acceptance](18-records-and-manifest.md#acceptances)
+(`PolicyChange.password_sent_to_provider_declined`). The decline is listed in
+`access.jadpo_record`:
 
 ```jadpo check project=e-password-to-provider-signed file=app.jadpo hidden
 application {
@@ -8166,39 +7919,31 @@ action check_password(request: OldDirectory.BindRequest) -> OldDirectory.BindRes
 }
 ```
 
-The rule is the app's to answer, not a package's. A package may describe an
-operation that takes a `Password`, and `jadpo package check` passes it:
-nothing is sent until something calls it, and the type shows in the
-package's surface. The finding comes at the app's call, whether it calls the
-operation or one of the package's public actions given a `Password` that the
-action sends on, so a person answering for the app's users signs it off. A
-`decline` in a package's own code answers nothing (`decline.unused`).
+The app has to decline, not the package. A package may describe an operation
+that takes a `Password`, and `jadpo package check` passes it. The error comes
+at your app's call, whether it calls the operation or a public action of the
+package that sends the password on. A `decline` in a package's own code does
+nothing (`decline.unused`).
 
-A signed-off password is written as itself into that one request and goes
-nowhere else: `jadpo calls` and the development call log show
-`<redacted Password>`, and a step's fingerprint is made without it.
+The password then goes into that one request and nowhere else. `jadpo calls`
+and the development call log show `<redacted Password>`, and a step's
+fingerprint leaves it out.
 
 ### How a secret is kept
 
-A secret is never stored as itself. Each kind is kept as something that
-does the same job:
+You don't store a secret as it is. Keep something that does the same job:
 
-- A password is kept as its `PasswordHash`.
-- An API key or a bearer token is kept as `hash.sha256` of it, as
-  [Identity](08-identity.md#api-tokens) keeps a token's verifier.
-- A `Jwt` is checked when it arrives and never kept.
-- A one-time code is kept only as the time it was used.
-- A `TotpSecret`, which checking a code needs back, and a `SecretText`
-  are stored sealed with the application's `field_encryption_key:`, in a
-  field of their own, whether or not the field says `encrypted: true`
-  ([Encrypted fields](15-personal-data.md#encrypted-fields)). Inside another
-  value one is refused.
-- A key type is stored the same way
-  ([A key is never a value](#a-key-is-never-a-value)).
+| Secret | What to keep |
+|---|---|
+| `Password` | Its `PasswordHash` |
+| `ApiKey`, `BearerToken` | Its `hash.sha256`, as [Identity](08-identity.md#api-tokens) does |
+| `Jwt` | Nothing. It is checked when it arrives |
+| `OneTimeCode` | The time it was used |
+| `TotpSecret`, `SecretText` | The value itself, in a field of its own. Jadpo encrypts it with the app's `field_encryption_key:`, whether or not you write `encrypted: true` ([Encrypted fields](15-personal-data.md#encrypted-fields)). Inside another value it is refused |
+| A key type | The same ([A key is never a value](#a-key-is-never-a-value)) |
 
-An entity's field that holds any other secret is `type.secret_exposed`,
-and the error's `next:` line names what to keep instead. Keeping the
-password itself is refused:
+Any other secret in an entity is `type.secret_exposed`, and the error says what
+to keep instead:
 
 ```jadpo check project=e-password-stored expect=type.secret_exposed
 type MemberHandle = Text {
@@ -8239,13 +7984,11 @@ Only the operation made for a secret reads it:
   `Password`, whose only hash is Argon2id's, nor a `OneTimeCode`, since
   the digest of a six-digit code is found in a million tries.
 
-Everything else that would read a secret is `type.secret_exposed`, so no
-length, part, text or format for people can carry one out:
+Everything else is `type.secret_exposed`:
 
-- any other operation, one over a collection of secrets included, so
-  `text.join` can't join them;
-- any operator but `==` and `!=`, since an order or `matches` would
-  answer questions about the text;
+- any other operation, including one on a collection of secrets, such as
+  `text.join`;
+- any operator but `==` and `!=`, so you can't sort by a secret;
 - `text.from` and `text.format`;
 - building any type except one built on the same secret.
 
@@ -8254,34 +7997,23 @@ Building a type that is built on it is allowed, as in
 
 ### Comparing secrets
 
-`==` and `!=` on secrets take a time that depends on the two values'
-lengths alone, so how long a comparison takes says nothing of where two
-values differ. Every byte up to the longer value's length is compared,
-and the answer is decided only once all of them have been, so the
-comparison never stops early. This is how
-[Identity](08-identity.md#api-tokens) compares its verifiers, and a
-secret compared with text written in source is compared the same way.
+Comparing secrets with `==` or `!=` always looks at every byte. The time it
+takes depends only on the two lengths, so an attacker can't learn where two
+values differ. [Identity](08-identity.md#api-tokens) compares its tokens the
+same way.
 
-A set or a map orders secrets by a comparison that also looks at every
-byte.
-
-A secret value equals its text wherever the two meet, in time that
-depends on the lengths alone: inside a list, a set, a map's keys and
-values, an object and an enum's data, however deep
-(`[p] == ["hunter2hunter2"]`). In the order sets and maps keep, a
-secret value sits among text values, ordered by its text. So
-`set.contains` finds a secret by its text, and finds text by an equal
-secret, and that order always agrees with `==`.
+A secret equals the same text wherever they meet, however deep inside a list, a
+set, a map, an object or an enum's data (`[p] == ["hunter2hunter2"]`). Sets and
+maps can hold secrets. They compare every byte too, and `set.contains` finds a
+secret by its text.
 
 ### Reports show a secret redacted
 
-Wherever Jadpo shows a value, it shows a secret as `<redacted ApiKey>`,
-naming its type: a failed test's values, `jadpo test`'s output and its
-`--json`, a failure's report, a fault, and anything a debugger shows, as
-`jadpo watch` does. Every one of them writes a value the same way.
+Wherever Jadpo shows a value, a secret appears as `<redacted ApiKey>`, naming
+its type. That covers failed tests, `jadpo test --json`, failures, faults and
+`jadpo watch`.
 
-A test that fails over a secret shows it redacted wherever it shows a
-value, and its diff still says which field differs:
+A failed test still says which field differs:
 
 ```jadpo check project=secret-redacted
 type PartnerName = Text {
@@ -8334,32 +8066,28 @@ test failed: 1 failed, 1 pure test
 
 ### A setting that holds a secret
 
-A setting whose type is a secret value follows its `secret:` flag, as
-every setting does ([Secrets](10-configuration-and-time.md#secrets)).
-With `secret: true`, it goes only to places the compiler owns. Without
-it, your code reads it as a secret value, which the rules above keep in
-and show redacted.
+A setting of a secret type follows its `secret:` flag
+([Secrets](10-configuration-and-time.md#secrets)). With `secret: true`, only
+the places Jadpo owns can use it. Without it, your code gets it as a secret
+value, and every rule above applies.
 
 ### Recordings for replay
 
-A recording of a request, kept so it can be replayed
-([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)),
-holds no credential the runtime made. The bytes the runtime makes a
-session, an API token, a service key or a CSRF token from are never kept
-on a recording's tape, nor taken from a replayed one, so a replay makes
-fresh ones. The program's own [`random`](#randomness) draws still replay
-in order.
+A recording of a request, kept so you can replay it ([What the graph and
+production evidence
+add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)),
+holds none of the credentials Jadpo makes: a session, an API token, a service
+key or a CSRF token. A replay makes new ones. Your program's own
+[`random`](#randomness) values replay as they were.
 
-No `crypto.encrypt` nonce is kept either. It is drawn as a credential's
-bytes are, so a replay never seals with a nonce that a production run
-used under the same key. A password's salt isn't secret and stays on the
-tape, so a replayed `hash_password` gives the hash the recorded run made.
+The random part of `crypto.encrypt` isn't kept either, so a replay never
+repeats one a real run used. A password's salt isn't secret and is kept, so a
+replayed `hash_password` gives the same hash.
 
 ### OpenAPI
 
-OpenAPI describes a secret value as a `writeOnly` string, and a
-`Password` with `format: password` as well, so generated clients hide it
-as it is typed.
+OpenAPI marks a secret as a `writeOnly` string, and a `Password` with `format:
+password` as well, so generated clients hide it as it is typed.
 
 ## Security records
 <!-- topic: security-records -->
@@ -8377,50 +8105,18 @@ test "a digest is written as its Base64" {
 }
 ```
 
-`Hash`, `hash.` and `text.` are built in, so the example declares nothing.
+`hash.sha256` gives the digest as `Bytes`, and `Hash(...)` makes it a type of
+its own. `text.from` writes it as Base64. `Hash`, `hash.` and `text.` are built
+in.
 
 ### `Hash`, `Hmac` and `EncryptedValue`
 
-These three hold the bytes `hash.sha256`, `crypto.hmac` and
-`crypto.encrypt` give, as types of their own, so a digest can't be passed
-where a signature is expected. An `EncryptedValue` is ciphertext, so it
-may be stored and sent; only `crypto.decrypt`, with the key, reads what it
-holds.
+These hold what `hash.sha256`, `crypto.hmac` and `crypto.encrypt` give. With a
+type for each, you can't pass a digest where a signature goes. Here a clinic
+uses all three:
 
-Each is built on `Bytes`. The operations still give `Bytes`, and
-building each type from its own call is proved while compiling, so
-`Hash(hash.sha256(x))` needs no `attempt` arm. Any other bytes are
-checked as they are built, so `Hmac(hash.sha256(x))` and bytes from
-anywhere else need one. `crypto.decrypt` takes an `EncryptedValue` as the
-`Bytes` it is.
-
-Each type checks its bytes, and bytes that don't fit break `format`:
-
-- A `Hash` is a SHA-256 digest's 32 bytes.
-- An `Hmac` is an HMAC-SHA-256 tag's 32 bytes.
-- An `EncryptedValue` is the sealed format: its version (1) and its
-  algorithm (1, XChaCha20-Poly1305), then room for its key identity,
-  nonce and tag, so at least 46 bytes, with no most. Whether a sealed
-  value opens is for `crypto.decrypt` to say, with the key.
-
-Their text carries no algorithm tag. Each type has one algorithm
-([Hashing and cryptography](#hashing-and-cryptography) makes no
-algorithm choices), and a sealed value carries its own in its second
-byte. Their canonical text and their JSON are the Base64 of the bytes,
-standard alphabet, padded, in one spelling, which is how every `Bytes`
-value is sent. So a field that was `Bytes {}` becomes a `Hash` with no
-change on the wire. To write a digest as hexadecimal, as for an ETag,
-use `encoding.to_hex`. Each is stored as `bytea`, shown to people as its
-Base64, and not ordered.
-
-Every `Bytes` value compares in constant time, not only these three:
-`==` looks at every byte of two values of one length, whatever the first
-difference, inside records and lists too, and the canonical order a set
-keeps does the same. So comparing a received signature with the one
-expected says nothing of where they differ.
-
-A clinic keeps what it needs to recognise a partner's API key, signs the
-webhooks it sends, and keeps each referral letter sealed to its record:
+It keeps a digest of a partner's API key, signs the webhooks it sends, and
+encrypts each referral letter for its own record:
 
 ```jadpo check project=security-records file=config.jadpo
 config {
@@ -8513,94 +8209,83 @@ test "a sealed referral opens only for its own record" {
 }
 ```
 
+| Type | What it accepts |
+|---|---|
+| `Hash` | 32 bytes, a SHA-256 digest |
+| `Hmac` | 32 bytes, an HMAC-SHA-256 tag |
+| `EncryptedValue` | What `crypto.encrypt` writes: its version and algorithm, then at least enough bytes for the rest, 46 in all. Only `crypto.decrypt`, with the key, says whether it opens |
+
+Building each from its own operation needs no `attempt`, as in
+`Hash(hash.sha256(x))`. Any other bytes need one, and bytes that don't fit
+break `format`. An `EncryptedValue` is safe to store and send, and
+`crypto.decrypt` takes it as it is.
+
+Each is written as padded Base64, in text, in JSON and for people, as any
+`Bytes` value is sent. So changing a field from `Bytes {}` to `Hash` changes
+nothing for your clients. For hexadecimal, use `encoding.to_hex`. Each is
+stored as `bytea` and has no order.
+
+Comparing any two `Bytes` values looks at every byte, so comparing a signature
+you received with the one you expect gives nothing away.
+
 ### `PasswordPolicy`
 
-A `PasswordPolicy` holds the rules your app sets for a password, as NIST
-SP 800-63B describes them: the fewest and most characters, and whether a
-new password is checked against a list of breached ones. It has no
-composition rules, no expiry and no hints, which NIST says not to
-impose.
+A `PasswordPolicy` holds the rules your app sets for a password. They follow
+NIST SP 800-63B, which advises against rules about which characters to use,
+expiry dates and hints, so it has none of those.
 
-- `min_length` is from NIST's 8 (15 where a password is the only factor)
-  to a `Password`'s 256.
-- `max_length` is from NIST's "at least 64" to 256.
-- The fewest is never more than the most. This is proved on a literal,
-  and checked as JSON is read.
-- `check_breached` records whether your app checks a new password against
-  a list of breached ones. NIST says a new password SHALL be compared
-  against such a list, but Jadpo has no list and no operation for it.
+| Part | What it holds |
+|---|---|
+| `min_length` | The fewest characters, from 8 to 256. NIST asks for 15 where a password is the only factor |
+| `max_length` | The most, from 64 to 256, and never below `min_length` |
+| `check_breached` | Whether your app checks a new password against a list of breached ones, as NIST requires. Jadpo has no such list, so your app does the check |
 
-It is sent as an object of its parts, stored in a column per part, and
-shown as its lengths, `15–64`.
+It is sent as an object, stored in a column for each part, and shown as its
+lengths, `15–64`.
 
 ### `WebAuthnCredential`
 
 A `WebAuthnCredential` is a passkey as the server keeps it
-([Passkeys](08-identity.md#passkeys)): its credential ID, its public key,
-its signature counter, its transports, whether it may be and is backed
-up, the name the person gave it, and when it was made and last used. It
-never holds a biometric.
+([Passkeys](08-identity.md#passkeys)). It never holds a fingerprint or a face.
 
-| Part | `webauthn-rs` | What it holds |
-|---|---|---|
-| `credential_id` | `cred_id` | 1 to 1,023 bytes (WebAuthn Level 3) |
-| `public_key` | `cred`, a `COSEKey` | The COSE_Key (RFC 9052 §7) in CBOR, 1 to 2,048 bytes, written as its labels (`1` the key type, `3` the algorithm, `-1` the curve or RSA's `n`, `-2` `x` or RSA's `e`, `-3` `y`), which `webauthn-rs`'s own `COSEKey::try_from` reads back |
-| `sign_count` | `counter` | 0 to 4,294,967,295, a `u32` |
-| `transports` | `transports` | `usb`, `nfc`, `ble`, `internal`, `hybrid`; an empty list is `None`; `smart-card` and `webauthn-rs`'s own `test` aren't kept |
-| `backup_eligible` | `backup_eligible` | Whether it may be backed up or synced |
-| `backed_up` | `backup_state` | Whether it is |
-| `name` | none | The person's name for it, one line |
-| `registered_at`, `last_used_at` | none | When it was registered, and last used (`none` until then) |
+| Part | What it holds |
+|---|---|
+| `credential_id` | Its ID, 1 to 1,023 bytes |
+| `public_key` | Its public key, as a COSE_Key (RFC 9052 §7) in CBOR, 1 to 2,048 bytes |
+| `sign_count` | How many times it has signed, 0 to 4,294,967,295 |
+| `transports` | How a browser can reach it: `usb`, `nfc`, `ble`, `internal` or `hybrid` |
+| `backup_eligible` | Whether it may be backed up or synced |
+| `backed_up` | Whether it is |
+| `name` | The person's name for it, one line |
+| `registered_at`, `last_used_at` | When it was registered, and last used (`none` until then) |
 
-It is sent with its parts' names, its bytes as Base64 and its count as
-any `Int` is sent, stored in a column per part, and shown by its name.
-Each `Bytes` part is bounded by its length.
+It is sent with those names, its bytes as Base64. It is stored in a column for
+each part, and shown by its name.
 
-The `webauthn-rs` column names the part of `webauthn-rs`'s stored
-passkey that each part matches: `webauthn-rs` is the reference the
-runtime's passkey ceremonies are held to. What `webauthn-rs` keeps
-besides is the same for every passkey Jadpo registers, so it isn't held:
-
-- `user_verified` is true and `registration_policy` is `required`, since
-  a passkey is always verified;
-- `extensions` is `RegisteredExtensions::none()`;
-- attestation is never requested, so `attestation` is
-  `ParsedAttestation::default()` and `attestation_format` is `None`.
-
-Checking a passkey's answer reads a stored credential's key, counter,
-`user_verified`, `registration_policy` and backup flags, and its
-`transports` when it lists the credentials allowed, never its
-`extensions`, so leaving them out changes nothing.
+Two things it doesn't keep are the same for every passkey Jadpo registers: the
+person is always verified, and attestation, a statement of who made the device,
+is never requested.
 
 ### `Certificate`
 
-A `Certificate` is an X.509 certificate (RFC 5280), read from its PEM
-(RFC 7468). Use it to read a certificate a partner sends, pin it by its
-fingerprint and check its dates. Its parts are:
+A `Certificate` is an X.509 certificate, read from its PEM text. Use it to read
+a certificate a partner sends, recognise it by its fingerprint and check its
+dates.
 
-- `subject` and `issuer`, each a distinguished name as RFC 4514 writes
-  it;
-- `serial_number`;
-- `not_before` and `not_after`, the first and last instants it is valid
-  at;
-- `fingerprint`, the SHA-256 of its DER, as a `Hash`;
-- `der`, the DER itself, so a program can pass it on.
+| Part | What it holds |
+|---|---|
+| `subject`, `issuer` | Who it is for and who issued it, each a full name such as `CN=lab.example,O=Lab,C=GB`. There is no separate common name |
+| `serial_number` | Its number, in hexadecimal |
+| `not_before`, `not_after` | The first and last instants it is valid at |
+| `fingerprint` | The SHA-256 of the certificate, as a `Hash` |
+| `der` | The certificate's bytes, to pass on |
 
-There is no common-name part; read the subject instead.
+Jadpo reads the parts and never checks the certificate's signature, who issued
+it, its extensions or whether it was revoked. A certificate isn't secret. A
+key's PEM isn't a certificate, and reading one is `malformed`.
 
-Each part is read from what the certificate's issuer signed, so code
-reads the parts and never sets them. An object literal of a
-`Certificate` is `type.constructor_input`, and because
-[values never change](02-values-and-types.md#values-never-change),
-nothing sets a part later.
-
-Nothing here checks a certificate's signature, its chain, its extensions
-or whether it was revoked. A certificate isn't secret. A key's PEM is
-never a certificate, and reading one fails `malformed`.
-
-A clinic receives lab results from a partner, which sends the certificate
-it signs them with. The clinic pins that certificate by its fingerprint
-and checks it is in date:
+Here a clinic reads the certificate its lab signs results with, checks it is
+the one it expects, and checks its dates:
 
 ```jadpo check project=certificates
 type PartnerPem = Text {
@@ -8637,6 +8322,12 @@ function in_date(presented: Certificate, checked_at: CheckedAt) -> CertificateHo
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return attempt text.parse(sent_pem, as: Certificate) {` | Reads the PEM. Anything that isn't one certificate is `malformed` |
+| `return CertificateHolds(presented.fingerprint == pinned_fingerprint)` | Compares the fingerprint with the one the clinic keeps |
+| `presented.not_before <= checked_at and checked_at <= presented.not_after` | Checks the dates, both ends included |
+
 ```jadpo check project=certificates file=main.test.jadpo
 test "a partner's certificate is read, pinned and dated" {
     var lab_certificate: Certificate = attempt partner_certificate(
@@ -8657,8 +8348,9 @@ test "a partner's certificate is read, pinned and dated" {
 }
 ```
 
-Building a certificate from parts chosen in code is refused, since
-nothing would have signed them:
+You can't build a certificate from parts of your own, since nobody would have
+signed them. Nothing can change a part later either, because [values never
+change](02-values-and-types.md#values-never-change):
 
 ```jadpo check project=e-certificate-made-up expect=type.constructor_input
 type CertificateDer = Bytes {}
@@ -8699,67 +8391,44 @@ check failed: 1 error, 1 file
 
 #### How a certificate is read
 
-- **Its text and its JSON are its PEM,** in RFC 7468's strict form: one
-  `CERTIFICATE` block, its DER in standard Base64 lines of 64
-  characters, the last line 1 to 64, each line ending in a line feed. It
-  is read with line feeds, or with a carriage return and a line feed
-  throughout, and the last line's ending is optional. Nothing else is
-  read: text before or after the block, headers, white space, a second
-  block and any other label, `TRUSTED CERTIFICATE` and every key's
-  included, are each `malformed`. Its JSON is that text, as for every
-  type with a canonical text, not its DER in Base64. It is stored in a
-  column per part.
-- **Only DER is read,** at most 64 KiB, whether it is inside a PEM or
-  read from bytes by `crypto.read_certificate`: each length definite and
-  in its fewest octets, no tag number of 31 or more, each INTEGER in its
-  fewest octets, a BOOLEAN all ones or all zeros, a BIT STRING's unused
-  bits zero, each arc of an OBJECT IDENTIFIER in its fewest octets, no
-  universal type constructed but a SEQUENCE or a SET, each time in RFC
-  5280's form (`YYMMDDHHMMSSZ`, `YYYYMMDDHHMMSSZ`), and nothing after
-  the certificate. The algorithm outside what was signed must be the one
-  inside (RFC 5280 §4.1.1.2), each compared as its DER.
-- **The serial number** is positive and at most 20 octets, its sign
-  octet included (RFC 5280 §4.1.2.2), so a negative or a zero one is
-  `malformed`. It is written in lowercase hexadecimal, two digits an
-  octet, without the sign octet and with no separators:
-  `8210cfb0d240e3594463e0bb63828b00` for ISRG Root X1.
-- **Names are written as RFC 4514 writes them:** the relative names last
-  first, joined by `,`, and the attributes of one joined by `+`. The
-  nine types RFC 4514 §3 names go by their short names (`CN`, `L`, `ST`,
-  `O`, `OU`, `C`, `STREET`, `DC`, `UID`), and any other type by its
-  dotted OID. A value of a known string kind (UTF8String,
-  PrintableString, IA5String, NumericString, VisibleString, BMPString,
-  UniversalString) is written as its text, escaped as §2.4 says and with
-  every control character as `\` and its hexadecimal, so a name shows on
-  one line. A TeletexString, any other kind and any type without a short
-  name is written as `#` and the hexadecimal of its DER. A string that
-  isn't its kind's, such as UTF-8 that isn't valid, makes the
-  certificate `malformed`.
-- **Validity** is two instants, both included (RFC 5280 §4.1.2.5).
-  `99991231235959Z`, which RFC 5280 writes for a certificate with no
-  well-defined expiry, is past the latest instant Jadpo holds, so a time
-  in the last hours of 9999 reads as that latest instant. A certificate
-  whose last instant is before its first is read, and is valid at no
-  instant.
-- **It is shown by its subject,** or by its serial number when the
-  subject is empty: RFC 5280 lets a certificate whose names are all in
-  its extensions have an empty subject. It is not ordered, and `==`
-  compares every part, the bytes in constant time.
+- **Its text and its JSON are its PEM:** one `CERTIFICATE` block, its Base64 in
+  lines of 64 characters, each line ending in a line feed. It can also be read
+  with a carriage return and a line feed throughout, and the last line's ending
+  is optional. Text before or after the block, headers, white space, a second
+  block or any other label is `malformed`. It is stored in a column for each
+  part.
+- **The bytes must be strict DER,** at most 64 KiB, whether they are in a PEM
+  or given to `crypto.read_certificate`. Every length and number is in its
+  shortest form, every time in RFC 5280's form, and nothing follows the
+  certificate. The algorithm named outside the signed part must be the one
+  inside.
+- **The serial number** is positive and at most 20 bytes, sign included, or the
+  certificate is `malformed`. It is written in lowercase hexadecimal with no
+  separators: `8210cfb0d240e3594463e0bb63828b00`.
+- **Names are written as RFC 4514 writes them:** the last part first, joined by
+  `,`, or by `+` within one part. Nine kinds go by their short names (`CN`,
+  `L`, `ST`, `O`, `OU`, `C`, `STREET`, `DC`, `UID`), and any other by its
+  dotted number. Control characters are escaped, so a name shows on one line. A
+  value of a kind that isn't ordinary text is written as `#` and its
+  hexadecimal. Text that isn't valid for its kind makes the certificate
+  `malformed`.
+- **A certificate with no expiry** is written with the time `99991231235959Z`,
+  which reads as the latest instant Jadpo holds. One whose last instant is
+  before its first can be read, and is never valid.
+- **It is shown by its subject,** or by its serial number when the subject is
+  empty. It has no order, and `==` compares every part.
 
 ## Randomness
 <!-- topic: randomness -->
 
 `random` gives your app random tokens, codes, whole numbers, shuffles and
-samples. In production it reads the operating system's cryptographic
-generator. In a test it gives the same values on every run, as a test's
-clock is fixed, so a test can name the very values it expects.
+samples. They are safe for security: they come from the operating system's
+secure generator. In a test they are the same on every run, so a test can name
+the values it expects.
 
-`random` is a generated namespace, like `clock`, and only actions, tests
-and fixtures call it. A function is
-pure, so calling `random` from one is `type.random_context`. Every value
-it hands out is recorded for replay, since randomness is one of the
-effects a replayed request depends on
-([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)).
+Call it only in actions, tests and fixtures. A function always gives the same
+result for the same arguments, so calling `random` in one is
+`type.random_context`.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -8769,9 +8438,10 @@ effects a replayed request depends on
 | `random.shuffle(items)` | `List<T>`, the items in random order | | none |
 | `random.sample(items, count)` | `List<T>`, `count` items from different positions, in random order; all of them when `count` is larger | | none |
 
-A shop gives each order a reference a customer reads out on the phone and
-a cancel link no one types; a board game throws a die; a quiz asks its
-rounds in a random order and a prize draw picks its winners:
+### References, dice and prize draws
+
+Here are all five operations at work in a shop, a board game, a quiz and a
+prize draw:
 
 ```jadpo check project=randomness
 type OrderReference = Text {}
@@ -8818,6 +8488,14 @@ action prize_winners(entrants: List<Entrant>, count: WinnerCount) -> List<Entran
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return OrderReference(random.code(8))` | 8 characters that are easy to read out: no `I`, `L`, `O` or `U` |
+| `return CancelToken(random.token())` | A long token for a link nobody types |
+| `return DiceRoll(random.integer(1, 6))` | A whole number from 1 to 6, both included. It always fits `DiceRoll`, so it needs no `attempt` |
+| `return random.shuffle(quiz_rounds)` | The same items in a random order |
+| `return random.sample(entrants, count)` | That many different entrants, or all of them when there are fewer |
+
 ```jadpo check project=randomness file=main.test.jadpo
 test "an order's reference is the same on every run" {
     var reference: OrderReference = new_order_reference()
@@ -8834,62 +8512,48 @@ test "a prize draw picks different entrants" {
 
 ### Every value is as likely as every other
 
-- A token is 32 bytes as Base64url without padding.
-- A code's character is the low five bits of its own byte, so each of
-  the 32 characters is as likely.
-- A whole number is drawn by rejection: a 64-bit draw below 2^64 mod the
-  count is drawn again, then the remainder is taken, so the low numbers
-  aren't favoured. The whole range of `Int` is a draw itself.
-- A shuffle is Fisher and Yates's. A sample is the first `count` steps of
-  one, so its items are in random order too.
+No token, code, number, order or sample is more likely than another. A sample
+takes different positions, so an item listed twice can be picked twice.
 
 ### Where the random bytes come from
 
-Every draw takes its bytes from one source, the invocation's context: a
-replayed run's recorded bytes first, then the host's generator, then the
-test's seed. With none of them, the call is a fault (`internal_fault`),
-never a weaker value. The native host reads the operating system's
-generator (getrandom(2), getentropy), and the Workers host reads the Web
-Crypto API's.
+On a native server the values come from the operating system's generator, and
+on Cloudflare Workers from the Web Crypto API. If neither is available, the
+call is a fault (`internal_fault`), never a weaker value.
 
 ### The same values on every test run
 
-A test's seed is its own, made from the test's key alone, not from the
-run. So every run gives a test the same values, whatever seed orders the
-run, and a test can name the very code it expects. New identities share
-the seed, so they don't change with the order seed either. `--seed`
-decides only the order tests run in.
+Each test has a seed of its own, made from the test's own name and file and not
+from the run. So a test gets the same values every time, in whatever order
+tests run. `--seed` changes only the order.
 
 ### Replaying a recorded run
 
-While a run is recorded, every random byte handed out is kept on its
-tape. A replayed run is given them back in order, so it makes the same
-tokens, codes and shuffles; when they run out there is no randomness to
-give. The bytes the runtime makes credentials from are kept off the tape
-([Recordings for replay](#recordings-for-replay)).
+A recording of a request keeps the random values it drew, so a replay makes the
+same tokens, codes and shuffles ([What the graph and production evidence
+add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)).
+The ones Jadpo makes credentials from aren't kept ([Recordings for
+replay](#recordings-for-replay)). `jadpo replay` gives them back to a
+production request you replay ([Replaying a production
+request](17-debugging-and-review.md#replaying-a-production-request)).
 
 ### What the checker proves
 
-`random.integer(1, 6)` is proved to give 1 to 6 for the type it builds,
-so `DiceRoll(random.integer(1, 6))` needs no `attempt` arm. The proof
-comes from the arguments' bounds, not their order: `min` above `max` is a
-defect where it runs, as overflow is. The checker proves a code's
-`length` from 4 to 32 and a sample's `count` not negative, as it does
-`temporal.occurrences`' `count` and `list.slice`'s.
-
-A deployment that records its failing requests logs each one's tape with
-the rest of its recording, and `jadpo replay` gives the bytes back to the
-request it replays, once its route is found, so what a test makes before
-it draws as a test does
-([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)).
+The compiler knows the limits of `random.integer` from its arguments, so
+building a type that allows them needs no `attempt`. It doesn't compare the
+two: `min` above `max` is a defect while running. `random.code`'s `length` must
+be from 4 to 32, and `random.sample`'s `count` can't be negative.
 
 ## Encodings
 <!-- topic: encodings -->
 
-The `encoding` operations turn bytes into text and back: Base64 and
-Base64url for bytes sent as text, hexadecimal for digests, UTF-8 for text
-as bytes, and percent-encoding for a part of a link. Each is called as
-`encoding.<name>`.
+The `encoding` operations turn bytes into text and back. You call each as
+`encoding.<name>`:
+
+- **Base64 and Base64url** for bytes sent as text, such as an attachment.
+- **Hexadecimal** for digests.
+- **UTF-8** for text as bytes.
+- **Percent-encoding** for a part of a link.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -8903,14 +8567,12 @@ as bytes, and percent-encoding for a part of a link. Each is called as
 | `from_utf8(bytes)` | `Text`; invalid UTF-8 refused, never replaced | `malformed` | none |
 | `to_url_component(text)` | `Text` with everything but RFC 3986's unreserved characters percent-encoded as UTF-8 | | none |
 
-Writing never fails. Reading fails `malformed` for text that isn't the
-encoding at all, and reads only the one form writing gives.
+Writing never fails. Reading fails with `malformed`, so it always needs an
+`attempt`.
 
-A bakery's photos, attachments and links go through `hash.sha256` and
-each encoding. `hash.sha256` takes any value built on `Bytes`, such as
-`PhotoBytes`, or on `Text`, whose UTF-8 it hashes
-(`hash.sha256(email)`). A digest is `Bytes`, which `encoding` writes as
-text:
+### Photos, attachments and links
+
+Here a bakery makes keys for its photos, reads attachments and builds links:
 
 ```jadpo check project=hashing-encodings
 type PhotoBytes = Bytes {
@@ -9002,9 +8664,15 @@ function link_part(title: RecipeTitle) -> LinkPart {
 }
 ```
 
-The values in the test are published ones: SHA-256 of "abc" is NIST's
-FIPS 180-4 example, and the Base64 of "f", "fo" and "foo" are RFC 4648's
-test vectors:
+| Line | What it does |
+|---|---|
+| `return PhotoKey(encoding.to_hex(hash.sha256(photo)))` | Hashes the photo, then writes the digest as 64 hexadecimal digits |
+| `return ShareCode(encoding.to_base64url(hash.sha256(title)))` | Hashes text, and writes the digest in characters that are safe in a URL |
+| `var sent_bytes: Bytes = attempt encoding.from_base64(sent) {` | Reads Base64 a client sent, which might not be valid |
+| `return attempt PhotoBytes(sent_bytes) {` | Checks the size, as the type's `max_length` |
+| `return LinkPart(encoding.to_url_component(title))` | Makes text safe to put in a link |
+
+The tests use published values, from FIPS 180-4 and RFC 4648:
 
 ```jadpo check project=hashing-encodings file=main.test.jadpo
 test "hashing and the encodings give what the page says" {
@@ -9036,79 +8704,74 @@ test "hashing and the encodings give what the page says" {
 
 ### `malformed`
 
-`malformed` is the only condition a decoder fails on. No decoder can be
-proved while compiling, so `malformed` is settled only by an `attempt`,
-never by an option or a proof.
+`malformed` is the only way reading can fail. The compiler can't rule it out,
+so only an `attempt` handles it.
 
 ### One text for each value
 
-What decodes reads only what encodes writes, so no two texts read as the
+Reading accepts only the form that writing gives, so no two texts read as the
 same bytes:
 
-- `from_base64` takes standard, padded Base64 only, its length a
-  multiple of four, and `from_base64url` takes unpadded Base64url only.
-  Both refuse white space, the other alphabet's characters and bits after
-  the last byte that aren't zero (RFC 4648, 3.5).
-- A `Bytes` value on the wire is read and written by the same function,
-  so a request, a response and `json.read` read bytes alike: a request
-  whose Base64 isn't padded breaks `format`.
-- `from_hex` takes an even number of digits in either case. `to_hex`
-  writes lowercase, and `to_url_component`'s escapes are uppercase (RFC
-  3986, 2.1).
+- `from_base64` takes standard Base64 with its padding, and `from_base64url`
+  takes Base64url without. Both refuse white space, the other alphabet's
+  characters, and stray bits at the end.
+- `from_hex` takes an even number of digits in either case, though `to_hex`
+  writes lowercase. `to_url_component` writes its escapes in capitals.
+- `Bytes` in a request or in `json.read` is read the same way as `from_base64`,
+  so Base64 without its padding breaks `format`.
 
 ### Links
 
-There is no `from_url_component`: the runtime decodes paths and query
-strings before your code sees them
-([Paths and placeholders](07-http.md#paths-and-placeholders)).
-`to_url_component` is for a link your code builds, such as an email's
-sign-in link.
+Use `to_url_component` for a link your code builds, such as one in a sign-in
+email. There is no `from_url_component`, because Jadpo decodes paths and query
+strings before your code sees them ([Paths and
+placeholders](07-http.md#paths-and-placeholders)).
 
 ### No base32 and no compression
 
-There is no base32 operation and no compression. gzip is read only
-inside the file readers, with `max_unpacked_size:`
-([Data formats](#data-formats-json-csv-tsv-and-json-lines)).
+There is no base32 operation and no compression. gzip is read only by the file
+readers, with `max_unpacked_size:` ([Data
+formats](#data-formats-json-csv-tsv-and-json-lines)).
 
 ## Data formats: JSON, CSV, TSV and JSON Lines
 <!-- topic: data-formats-json-csv-tsv-and-json-lines -->
 
-Four namespaces turn data in a format into your app's types and back,
-each in one shape. `json` reads and writes one document in memory, or a
-large JSON list in a file. `csv`, `tsv` and `json_lines` read and write
-files only.
+Use these to import a spreadsheet, export a price list, or read and write JSON.
+Each turns data into your app's types and back:
 
-These namespaces are pure: they turn bytes into your app's values and
-back, wherever the bytes came from. Moving the bytes is a store's job,
-with `store.read` and `store.put` ([Files](16-built-in-services.md#files)).
+| Namespace | Use it for |
+|---|---|
+| `csv` | Spreadsheets, and files of rows with single values |
+| `tsv` | The same, with tabs between cells |
+| `json_lines` | Files of rows that hold lists or objects, one JSON value on each line |
+| `json` | One JSON document in memory, or one large JSON list in a file ([`json`](#json)) |
+
+They only turn bytes into values and back. A store moves the bytes, with
+`store.read` and `store.put` ([Files](16-built-in-services.md#files)).
 
 ### Reading and writing a file's rows
 
-A file's rows, however many, are read and written only through these
-operations' batch forms. They run as
-[batches](12-jobs-and-events.md#batches): background
-work over many items that keeps its progress. There is no loop over a
-file's rows and no reading a whole file into a list. How a run goes
-(batches, transactions, resuming, `batches.status` and `batches.cancel`,
-problems) is described with batches; the operations are here.
+A file is read or written as a [batch](12-jobs-and-events.md#batches):
+background work that goes through many items and keeps its progress. You can't
+loop over a file's rows or read a whole file into a list. How a batch runs,
+resumes and reports problems is on that page. The parts you write are:
 
-- A batch form is called only in an action. It starts after the action
-  commits, as `emit` does, and returns a `BatchRun` at once. If the
-  action rolls back, the run never starts.
-- `key:` makes a repeated start return the same run.
-- `each:` and `finished:` take an inline function, written with `->`
-  ([Passing functions](03-logic.md#passing-functions)). Reading, `each:`
-  calls one action per row. Writing, it is a pure expression that gives
-  the row. The values they capture are saved with the run, so they may
-  capture only values that can be stored.
-- Writing takes the store to write to, the file's `name:`, and `from:`.
-  `from:` is a call to a named query that returns a `Page`, walked in
-  keyset pages ([Pages](06-reads-and-writes.md#pages)), or to a
-  provider's list operation, walked by `page.next`
+- **The call,** in an action. It gives a `BatchRun` at once, and the work
+  starts after the action commits. If the action rolls back, it never starts.
+- **`key:`** makes a repeated call return the same run and not start another.
+- **`each:`** is an inline function ([Passing
+  functions](03-logic.md#passing-functions)). When reading, it calls one action
+  for each row. When writing, it gives the row for each item.
+- **`finished:`** is called at the end, with an `ImportSummary` after a read or
+  an `ExportSummary` after a write, which holds the stored `File` ([Other
+  built-in types](02-values-and-types.md#other-built-in-types)).
+- **To write,** you also give the store, the file's `name:`, and `from:`, where
+  the items come from. That is a named query that returns a `Page`
+  ([Pages](06-reads-and-writes.md#pages)), or a provider's list operation
   ([Calling](11-integrations.md#calling)).
-- `finished:` receives an `ImportSummary` after a read, and after a write
-  an `ExportSummary`, which holds the stored `File`
-  ([Other built-in types](02-values-and-types.md#other-built-in-types)).
+
+`each:` and `finished:` may use values from the action around them. Those are
+saved with the run, so they must be values that can be stored.
 
 ### `csv`
 
@@ -9117,67 +8780,10 @@ problems) is described with batches; the operations are here.
 | `csv.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each row of a stored `File` decoded as an `Input` of `as:` and handed to `each:`; `finished:` receives an `ImportSummary`; a gzip file unpacked up to `max_unpacked_size:`; a file with no byte-order mark read in the `TextEncoding` `encoding:` gives, else UTF-8 | Never as a call: a row that can't be decoded, or whose action fails, is a `RowProblem` and the rest carry on; a file-level fault (a missing required column, an unterminated quote named by the line where it opened, bytes that aren't text in the file's encoding) stops the run | none |
 | `csv.write(store, name:, format:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` row by `each:` and written to `name:` in `store`; `format:` a `CsvFormat`, required; `finished:` receives an `ExportSummary` | Never as a call: an item whose action fails is a `RowProblem` | none |
 
-- **Rows are typed both ways.** A row read is an `Input`, and a row
-  written is an `Output`, with their rules, problems and JSON encoding
-  ([HTTP](07-http.md)). A column maps to a field by the field's name, or
-  by `column: "Email address"`. Cells written in other conventions use
-  the `wire:` encodings, such as `Wire.day_month_year`, or a pure
-  `decode:` function. A CSV row holds single values only: a list or an
-  object in one is a compile error that points you to JSON Lines.
-- **A standard type in a cell is its canonical text,** as `text.from`
-  writes it (`GBP 10.50`, `2.5 kg`, `2026-10-25T09:30:00Z`). It is read
-  by `text.parse`, with its failures as the row's problems, so a cell
-  keeps a currency, a unit and every decimal place. A standard type with
-  no single text form (`PostalAddress`, `PersonName`, `Price`, a choice
-  such as `Discount`) counts as an object here, so the compile error
-  points to JSON Lines, whose rows carry the contract's JSON
-  ([How a standard value is sent, stored and shown](#how-a-standard-value-is-sent-stored-and-shown)).
-- **Writing names its reader.** `CsvFormat.spreadsheet` writes a
-  byte-order mark and CRLF line endings, and escapes text that looks
-  like a formula. `CsvFormat.standard` writes CRLF only. A write without
-  `format:` is a compile error.
-- **Encodings.** Reading takes UTF-8 (a byte-order mark removed), UTF-16
-  with a mark, and the legacy encoding `encoding:` declares
-  ([A file in a legacy encoding](#a-file-in-a-legacy-encoding)), never
-  guessing. Writing is UTF-8. gzip (`.csv.gz`) is read only with
-  `max_unpacked_size:`, and no archives are opened.
-  `max_unpacked_size:` is a size written as a `File` field's `max_size:`
-  is (`200mb`), and every reader takes it. A file that isn't gzip is
-  read as it is
-  ([How a file's run is kept](12-jobs-and-events.md#how-a-files-run-is-kept)).
-- **A `RowProblem`** holds the row as a spreadsheet numbers it (the
-  header is row 1, the first data row row 2), the column, the field and
-  the rule, never the value, so personal data stays out of problem lists
-  and logs.
-- **No CSV in memory.** A provider's CSV answer goes into a store and
-  through `csv.read`, so there is one way to read rows.
+#### Writing a spreadsheet
 
-How a row is written:
-
-- **The header and the cells.** A CSV or TSV file starts with its
-  header, the row type's columns in declared order, each named by its
-  `column:` or by its field's name, then one line for each row. A cell is
-  its field's text as a query string holds it, and is read back the same
-  way: a standard type is its canonical text, an enum its variant's
-  name, and `none` an empty cell.
-- **Quoting.** A cell holding the delimiter, a double quote, a carriage
-  return or a line feed is quoted, with its quotes doubled (RFC 4180),
-  in TSV too. Every line, the last among them, ends with CRLF.
-- **Who reads it.** `CsvFormat.spreadsheet` writes a UTF-8 byte-order
-  mark first. It also puts `'` before a cell of a field built on `Text`
-  that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, so a
-  spreadsheet never reads it as a formula. A number's cell, a negative
-  one among them, is never changed. `CsvFormat.standard` does neither.
-- **JSON.** A JSON Lines file is each row's JSON, as a response's body
-  writes it (by its fields' names; `column:` names only a CSV column),
-  with a line feed after each. `json.write`'s file form writes one
-  compact list of the rows. An export of no items is its header alone,
-  an empty file, or `[]`.
-- **The file.** UTF-8, named by `name:`, its `FileType` `csv`, `tsv`,
-  `json_lines` (`application/jsonl`) or `json`.
-
-A bakery writes its price list for the shop's spreadsheet. `each:` turns
-each loaf into a `PriceLine`, and `finished:` keeps the file it wrote:
+Here a bakery writes its price list for a spreadsheet. The file goes into a
+store, here a folder on disk:
 
 ```jadpo check project=csv-export file=app.jadpo
 application {
@@ -9217,6 +8823,9 @@ type LoafPage = Input {
     }
 }
 ```
+
+A row you write is an `Output`. `column:` gives a column a name that isn't the
+field's:
 
 ```jadpo check project=csv-export file=domains/bakery/types/price_line.jadpo
 use bakery/types { LoafCode, LoafPrice }
@@ -9297,6 +8906,8 @@ action prices_listed(done: ExportSummary, list_id: PriceList.id) fails PriceList
 }
 ```
 
+The action starts the export:
+
 ```jadpo check project=csv-export file=domains/bakery/actions/list_prices.jadpo migrate=initial
 use app { price_lists }
 use bakery/entities { PriceList, PriceListNotFound }
@@ -9327,9 +8938,18 @@ action list_prices(list_id: PriceList.id) fails PriceListNotFound -> PriceList {
 }
 ```
 
-Three loaves, one of them with a code a spreadsheet would read as a
-formula, give this file: one line for each loaf, in the order of their
-ids, after the byte-order mark, each line ending in CRLF:
+| Line | What it does |
+|---|---|
+| `var list_run: BatchRun = csv.write(` | Starts the export, and gives a run you can follow |
+| `name: "prices.csv"` | The file's name |
+| `format: CsvFormat.spreadsheet` | Writes the file for a spreadsheet and not for another program |
+| `from: loaves_by_id(LoafPage {})` | Reads the loaves a page at a time |
+| `each: loaf -> PriceLine {` | Turns each loaf into a row |
+| `finished: done -> prices_listed(done, price_list.id)` | Calls an action when the file is ready |
+| `key: price_list.id` | Makes a second call for the same list return the same run |
+
+With three loaves, this is the file. `CsvFormat.spreadsheet` put a `'` before
+`=sour`, so the spreadsheet doesn't read it as a formula:
 
 ```text
 Loaf code,Price
@@ -9338,10 +8958,9 @@ spelt,4.20
 '=sour,5.00
 ```
 
-A bakery reads its suppliers' price sheets into its loaves. The sheet's
-header names the columns, and `column:` names one that isn't the field's
-name. A row whose price isn't a price, or whose loaf's code is taken, is
-a problem, named by its row and column, and the rest carry on:
+#### Reading a spreadsheet
+
+Here the bakery reads a supplier's price sheet into its loaves:
 
 ```jadpo check project=csv-prices file=app.jadpo
 application {
@@ -9369,6 +8988,8 @@ type LoafPrice = Decimal {
     min: 0.00
 }
 ```
+
+A row you read is an `Input`, so every rule of its types is checked:
 
 ```jadpo check project=csv-prices file=domains/bakery/types/price_row.jadpo
 use bakery/types { LoafCode, LoafPrice }
@@ -9466,6 +9087,8 @@ action prices_read(
 }
 ```
 
+The action starts the import. `each:` calls `add_loaf` for every row:
+
 ```jadpo check project=csv-prices file=domains/bakery/actions/read_prices.jadpo migrate=initial
 use bakery/entities { PriceSheet, PriceSheetNotFound }
 use bakery/types { PriceRow }
@@ -9489,9 +9112,10 @@ action read_prices(sheet_id: PriceSheet.id) fails PriceSheetNotFound -> PriceShe
 }
 ```
 
-A sheet like this one adds two loaves. Row 3's price and row 4's code are
-problems, `(3, "Price", "type")` and `(4, "", "code_taken")`, and
-`finished:` hears of four rows, two of them with problems:
+This sheet adds two loaves. Row 3's price isn't a price, and row 4's code is
+already taken. Each is a problem, `(3, "Price", "type")` and `(4, "",
+"code_taken")`, and the other rows carry on. `finished:` hears of four rows,
+two of them with problems:
 
 ```text
 Loaf code,Price
@@ -9501,12 +9125,67 @@ rye,3.80
 oat,2.95
 ```
 
+#### What a cell holds
+
+A cell holds one value. A list or an object in a CSV row is a compile error
+that points you to JSON Lines.
+
+- **The column** is found by the field's name, or by `column: "Email address"`.
+  The header is written in the order the fields are declared.
+- **A cell's text** is the same as in a query string. An enum is its variant's
+  name, and `none` is an empty cell.
+- **A standard type** is its own text (`GBP 10.50`, `2.5 kg`,
+  `2026-10-25T09:30:00Z`), so a cell keeps its currency, unit and decimal
+  places. One with no single text form (`PostalAddress`, `PersonName`, `Price`,
+  a choice such as `Discount`) counts as an object, so use JSON Lines ([How a
+  standard value is sent, stored and
+  shown](#how-a-standard-value-is-sent-stored-and-shown)).
+- **Cells written another way,** such as a day before a month, use a `wire:`
+  encoding like `Wire.day_month_year`, or a `decode:` function. The rules for
+  rows are those of an `Input` and an `Output` ([HTTP](07-http.md)).
+
+#### Problems in a file
+
+A row that can't be read, or whose action fails, is a `RowProblem`. It holds
+the row as a spreadsheet numbers it (the header is row 1), the column, the
+field and the rule. It never holds the value, so personal data stays out of
+lists and logs.
+
+A problem with the whole file, such as a missing column or a quote that never
+closes, stops the run.
+
+#### Choosing a format
+
+`format:` is required when you write CSV or TSV:
+
+| Format | What it writes |
+|---|---|
+| `CsvFormat.spreadsheet` | A byte-order mark first, so the spreadsheet reads accents correctly. `'` before a cell of text that starts with `=`, `+`, `-`, `@`, a tab or a carriage return, so it isn't read as a formula. Numbers are never changed |
+| `CsvFormat.standard` | Neither of those, for another program |
+
+Both write UTF-8 with CRLF after every line. A cell holding the delimiter, a
+double quote or a line break is quoted, with its quotes doubled (RFC 4180).
+
+An export of no items is its header alone, an empty JSON Lines file, or `[]`.
+The file's type is `csv`, `tsv`, `json_lines` (`application/jsonl`) or `json`.
+A JSON row uses the fields' names, since `column:` names only CSV columns.
+
+#### Compressed files
+
+A gzip file (`.csv.gz`) is read only when you give `max_unpacked_size:`, a size
+written as `200mb`. Every reader takes it, and a file that isn't gzip is read
+as it is ([How a file's run is
+kept](12-jobs-and-events.md#how-a-files-run-is-kept)). Archives such as zip
+aren't opened.
+
+There is no CSV in memory. Put a provider's CSV answer into a store, and read
+it with `csv.read`.
+
 #### A file in a legacy encoding
 
-A CSV file says nothing of its encoding, so reading never guesses one.
-A file with no byte-order mark is UTF-8, unless the reader is told
-otherwise by `encoding:`, a `TextEncoding` saved with the run as a
-writer's `format:` is, so it may come from a record:
+A file without a byte-order mark is read as UTF-8. If a supplier's system
+writes something older, name it with `encoding:`. Jadpo never guesses. The
+value can come from a record, so you can keep one for each supplier:
 
 | `TextEncoding` | What writes it |
 |---|---|
@@ -9519,21 +9198,17 @@ writer's `format:` is, so it may come from a record:
 | `gb18030` | Excel on Windows in mainland China, GBK among it |
 | `big5` | Excel on Windows in Taiwan and Hong Kong |
 
-- **Each is the WHATWG Encoding Standard's encoding of that name,**
-  decoded by its index, as browsers decode it, so what a byte means is
-  the standard's, not a platform's.
+- **Each is decoded as browsers decode it,** by the WHATWG Encoding Standard.
 - **A byte the encoding doesn't have stops the run,** named by its line
   and the encoding ("line 3 of its file isn't windows-1253 text"), with
   the rows before it done. Nothing is replaced with `�`.
-- **A byte-order mark wins.** A file that starts with UTF-8's or
-  UTF-16's mark is read in that encoding whatever `encoding:` says, as
-  the standard's decode has it, so a supplier who moves to UTF-8 is
-  still read rightly.
+- **A byte-order mark wins.** A file that starts with UTF-8's or UTF-16's mark
+  is read that way, whatever `encoding:` says. So a supplier who moves to UTF-8
+  is still read correctly.
 - **Every reader takes it:** `csv.read`, `tsv.read`, `json_lines.read`
   and `json.read`'s file form.
 
-A bakery's suppliers send product sheets from older systems, and each
-sheet is kept with the encoding its supplier's system writes:
+Here each product sheet is kept with the encoding its supplier uses:
 
 ```jadpo check project=csv-legacy file=app.jadpo hidden
 application {
@@ -9681,8 +9356,7 @@ query products_by_name() -> List<Product> {
 }
 ```
 
-`domains/bakery/actions/read_products.jadpo` reads a kept sheet in the
-encoding it was kept with:
+The action passes that encoding on:
 
 ```jadpo check project=csv-legacy file=domains/bakery/actions/read_products.jadpo migrate=initial
 use bakery/entities { ProductSheet, ProductSheetNotFound }
@@ -9763,17 +9437,16 @@ TSV is CSV with a tab between cells, so every rule under `csv` applies.
 | `json_lines.read(file, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun`: each line of a stored `File` decoded as one JSON value, an `Input` of `as:`, and handed to `each:`; `finished:` receives an `ImportSummary` | As `csv.read`: a line that can't be decoded is a `RowProblem`; text that isn't text stops the run | none |
 | `json_lines.write(store, name:, from:, each:, finished:, key:)` | `BatchRun`: each item of `from:` turned into an `Output` by `each:` and written as one line; `finished:` receives an `ExportSummary` | As `csv.write` | none |
 
-A JSON Lines row may hold lists and objects, which is why a CSV row that
-needs them is pointed here. Encodings and gzip are as for `csv`, and a
-JSON Lines file takes no `format:`.
+A JSON Lines row can hold lists and objects. [Older
+encodings](#a-file-in-a-legacy-encoding) and gzip work as for `csv`, and there
+is no `format:`.
 
-A writer's `from:` may be a provider's list operation, walked by
-`page.next` as `batches.each` walks one
-([Walking records or a provider's list](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)).
-A club writes every member Acme Clubs lists into a JSON Lines file, a
-page at a time: each page the provider gives is asked for once the page
-before is in the store, with its cursor in the input's `after:`, and its
-rows are one piece of the file:
+#### Exporting from a provider
+
+`from:` can be a provider's list operation ([Walking records or a provider's
+list](12-jobs-and-events.md#walking-records-or-a-providers-list-batcheseach)).
+Jadpo asks for a page, writes it to the store, then asks for the next. Here a
+club writes every member its provider lists into a file:
 
 ```jadpo check project=json-lines-provider-export file=app.jadpo hidden
 application {
@@ -10022,25 +9695,24 @@ test "a page the club can't give yet is asked for again" {
 }
 ```
 
-The first test scripts the provider's two pages: the file is written
-from both, the second asked for with the first's `next`, `"page-2"`. In
-the second, the club can't give its first page in any of the call's
-three tries ([Time limits and retries](11-integrations.md#time-limits-and-retries)),
-so the run waits, and asks for it again, with the same cursor, when the
-tick carries it on.
+The first test gives two pages. The second page is asked for with the first
+one's `next`, `"page-2"`. In the second test the provider fails three times,
+which uses up the call's tries ([Time limits and
+retries](11-integrations.md#time-limits-and-retries)). The run waits a minute,
+then asks for the same page again.
 
-> The readers run as part of a `batches.each` run
-> ([How a file's run is kept](12-jobs-and-events.md#how-a-files-run-is-kept)),
-> and the writers as an export's run does
-> ([How an export's run is kept](12-jobs-and-events.md#how-an-exports-run-is-kept)).
+> Reading and writing files are both built. [How a file's run is
+> kept](12-jobs-and-events.md#how-a-files-run-is-kept) and [How an export's
+> run is kept](12-jobs-and-events.md#how-an-exports-run-is-kept) say what
+> each run stores.
 
 ## `json`
 <!-- topic: json -->
 
-`json` reads and writes JSON. Given text, `json.read` reads one document
-as one of your types, checking every rule of the type, and `json.write`
-writes a value as compact text. Given a stored file, the same two names
-read and write a large JSON list, a row at a time, as a batch.
+`json.read` reads JSON as one of your types, checking every rule of the type.
+`json.write` writes a value as compact text. Given a stored file, the same two
+names read and write a large JSON list as a
+[batch](#reading-and-writing-a-files-rows).
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -10049,10 +9721,9 @@ read and write a large JSON list, a row at a time, as a batch.
 | `json.read(file, items_at:, as:, each:, finished:, key:, max_unpacked_size:, encoding:)` | `BatchRun` over a large JSON list in a stored `File`, `items_at:` naming where the list sits in the document, or left out when the document is the list; each item an `Input` of `as:`, handed to `each:` | As `csv.read` | none |
 | `json.write(store, name:, from:, each:, finished:, key:)` | `BatchRun` writing a large JSON list, each item of `from:` turned into an `Output` by `each:` | As `csv.write` | none |
 
-An order a supplier's system sends as JSON is read as the bakery's type
-and written back. Reading checks every rule of the type, fills `rush`'s
-default and leaves `note` out. Writing gives the fields in declared
-order, with no white space:
+### Reading an order
+
+Here a bakery reads an order its supplier sent as JSON, and writes it back:
 
 ```jadpo check project=json-in-memory
 type SupplierCode = Text {
@@ -10120,10 +9791,14 @@ function order_json(
 }
 ```
 
-Text that isn't JSON fails `malformed`. JSON that isn't a
-`SupplierOrder` (a line's `count` of 0, an unknown field, a missing
-`lines`) fails `mismatch`, and the failure's report names the first
-problem's path and rule, `lines.0.count` and `min`, never the value:
+| Line | What it does |
+|---|---|
+| `type SupplierOrder = Input {` | The shape and rules of the JSON |
+| `default: false` | Used when the JSON leaves `rush` out |
+| `return attempt json.read(sent_order, as: SupplierOrder) {` | Reads and checks the whole document in one step |
+| `malformed: ImportUnreadable` | The text isn't JSON |
+| `mismatch: ImportInvalid` | It is JSON, but not a `SupplierOrder`: a `count` of 0, an unknown field, a missing `lines` |
+| `return OrderJson(json.write(order))` | Writes the order as text, its fields in the order they are declared, with no white space |
 
 ```jadpo check project=json-in-memory file=main.test.jadpo
 test "json reads and writes what the page says" {
@@ -10148,81 +9823,75 @@ test "json reads and writes what the page says" {
 
 ### One name for each direction
 
-`json.read` given text reads one document, and given a file a large
-list; `json.write` is the same. There is no `json.decode`.
+You use the same names for one document and for a large file:
 
-The two forms can't be confused. Given text, `json.read` returns the
-value; given a stored `File` with `each:`, it returns a run; using one
-where the other is expected is a type error. `json.write` given a store
-and named arguments is its file form, and given one value its text form.
+| You give | You get |
+|---|---|
+| `json.read` some text or bytes | The value |
+| `json.read` a stored `File`, with `each:` | A `BatchRun` |
+| `json.write` a value | Text |
+| `json.write` a store, with named arguments | A `BatchRun` |
+
+Using one where the other is expected is a type error. There is no `json.decode`.
 
 ### What JSON can hold
 
-`as:` takes any type an `Input` may hold, and reads it with an `Input`'s
-rules: unknown fields are refused, and `optional` and `default` are
-applied. `json.write` takes any value an `Output` may hold. Both use the
-wire forms that requests and responses use, `Money`'s included
-([Values and types](02-values-and-types.md), [HTTP](07-http.md) and
+`json.read` can read any type an `Input` may hold, by an `Input`'s rules:
+unknown fields are refused, and `optional` and `default` apply. `json.write`
+can write any type an `Output` may hold. Values look as they do in requests and
+responses ([Values and types](02-values-and-types.md), [HTTP](07-http.md) and
 [Dates and times](10-configuration-and-time.md#time-types)).
 
-That is what the wire can carry: values built on the built-in and
-standard types, enums your app or the standard library declares, and
-`Object`, `Input` and `Output` types made of them, in lists, sets and
-maps, nested to any depth.
+That covers built-in and standard types, enums, and `Object`, `Input` and
+`Output` types made of them, in lists, sets and maps, to any depth.
 
-Everything else is `type.mismatch` either way, and the error names the
-type inside that has no JSON form: a failure, an event, an email, a
-message, an entity, `Unit`, a secret (`ApiToken`, `ServiceKey`,
-`PostgresUrl`, `RedisUrl`, `SigningKey`), a magic link's `SignInCode` or
-`SignInToken` ([Magic links](08-identity.md#magic-links)), a
-`PluralCount`, and the built-in types other pages define (`Page`,
-`File`, `IssuedToken`, `DecodeProblem`, `SocketClose`). An entity reaches a client only
-through an `Output` that picks what it sends, and a secret only through
-a route's `Output` or its setting.
+Everything else is `type.mismatch`, and the error names the part that can't be JSON:
 
-`as:` is a type written out, never `T?`. Keep a document that may be
-absent as a `Text?`, and read it only when it is there.
+- a failure, an event, an email, a message or `Unit`;
+- an entity, which reaches a client only through an `Output` that picks what to
+  send;
+- a secret (`ApiToken`, `ServiceKey`, `PostgresUrl`, `RedisUrl`, `SigningKey`),
+  or a magic link's `SignInCode` or `SignInToken` ([Magic
+  links](08-identity.md#magic-links));
+- `PluralCount`, `Page`, `File`, `IssuedToken`, `DecodeProblem` and `SocketClose`.
+
+`as:` can't be `T?`. If a document may be missing, keep it as a `Text?`, and
+read it when it is there.
 
 ### Reading one document
 
-`json.read` reads as a request's body is read, through the same codec:
-one JSON document, with white space allowed around it. Text that isn't
-one, or bytes that aren't UTF-8, are `malformed`. The first problem is
-the first one the wire's reading finds, an object's fields in declared
-order before its unknown ones. A problem with the whole document has an
-empty path.
+`json.read` works as reading a request's body does. The text must be one JSON
+document, with white space allowed around it. Anything else, or bytes that
+aren't UTF-8, is `malformed`. Where several things are wrong, you get the
+first: an object's fields in declared order, then its unknown ones. A problem
+with the whole document has an empty path.
 
 ### Writing one document
 
-`json.write` gives a response body's text: compact UTF-8, with non-ASCII
-characters as themselves and only `"`, `\` and the characters below
-U+0020 escaped. The same value gives byte-identical text on native and
-on WebAssembly, which the gate checks against one fixed text.
+`json.write` gives compact UTF-8. Only `"`, `\` and the characters below U+0020
+are escaped. The same value always gives exactly the same text, wherever the
+program runs.
 
 ### Map keys
 
-A map's key is its canonical text. `json.write` writes a key that isn't
-text as `text.from` writes it, a date as `2026-10-25` and an amount of
-money as `GBP 10.50`, and `json.read` reads it back as `text.parse`
-does. A map keyed by a type with no single text form (an object, a
-choice, a collection, an enum with data) is `type.mismatch` either way.
+A map's key is written as `text.from` writes it, a date as `2026-10-25` and an
+amount of money as `GBP 10.50`, and read back as `text.parse` does. A map keyed
+by something with no single text form, such as an object or a collection, is
+`type.mismatch`.
 
 ### No JSON value of no type
 
-There is no dynamic JSON value. Keep a payload whose shape isn't known
-as `Text`, and pass it on.
+There is no type for "any JSON". If you don't know a payload's shape, keep it
+as `Text` and pass it on.
 
 ### What `mismatch` tells you
 
 `mismatch` names the first problem the way HTTP's `invalid_input` does
 ([How failures reach the client](07-http.md#how-failures-reach-the-client)):
 
-- **The field's path,** with list positions as numbers
-  (`lines.2.quantity`) and a map's entry as `<key>`, whether its key or
-  its value broke the rule, at any depth (`scores.<key>.<key>`). An
-  entry is never named by its key's text or position, since a key is a
-  value. An unknown field's name stays in the path, as it does for a
-  request.
+- **The field's path,** with list positions as numbers (`lines.2.quantity`). A
+  map's entry is always `<key>`, at any depth (`scores.<key>.<key>`), since the
+  key itself is a value. An unknown field's name is in the path.
 - **The rule** (`max`), never the value.
 
 The failure's report names both beside its caret: "breaks `mismatch`
@@ -10230,31 +9899,25 @@ The failure's report names both beside its caret: "breaks `mismatch`
 
 ### A failure that says what was wrong: `DecodeProblem`
 
-To tell the caller which field was wrong, declare a field
-`problem: DecodeProblem` on the failure you map `mismatch` to, in its
-`client` or its `internal` block. It receives the first problem: its
-`field`, the path, with list positions as numbers and an unknown field's
-name as a part, and its `rule`, never the value. A `DecodeProblem` is a
-built-in type holding `field: Text` and `rule: Text`, named as HTTP's
-input problems are.
+To tell the caller which field was wrong, add a field `problem: DecodeProblem`
+to the failure you map `mismatch` to, in its `client` or its `internal` block.
+Jadpo fills it in. A `DecodeProblem` has two fields of text: `field`, the path,
+and `rule`. It never holds the value.
 
-- Only a field written `problem: DecodeProblem` receives it, by that name
-  and that type exactly (not `DecodeProblem?`). A field of another name
-  or type is an ordinary field the arm gives.
-- The arm gives every other field and never `problem`; giving it is
-  `failure.duplicate_context_field`.
-- `invalid:` fills it only when it covers `mismatch` alone.
-- Nothing else fills one. So mapping `malformed:`, a construction's rule
-  or a `reject` to such a failure is `failure.missing_context_field`,
-  its reason naming `mismatch`.
-- Only the runtime builds a `DecodeProblem`. `DecodeProblem { ... }` is
-  `type.not_record`, as `IssuedToken { ... }` and `IssuedKey { ... }`
-  are, so a problem never holds a value a program wrote.
-- Its name is the language's. Like an issued token, it is a built-in
-  object: the API record and the OpenAPI document list it under its own
-  name, with its two fields required and no others.
+The field must have exactly that name and type (not `DecodeProblem?`). The rest
+of the rules follow from Jadpo filling it in:
 
-A program reads its two fields, as the `match` on the outcome does here:
+- Your mapping line gives any other fields, never `problem`
+  (`failure.duplicate_context_field`).
+- Only `mismatch` fills it, or `invalid:` when that covers `mismatch` alone.
+  Mapping `malformed:`, a construction's rule or a `reject` to such a failure
+  is `failure.missing_context_field`.
+- You can't build one yourself: `DecodeProblem { ... }` is `type.not_record`,
+  as it is for `IssuedToken` and `IssuedKey`.
+- The API record and OpenAPI list it under its own name, with its two fields
+  required.
+
+Here `order_problem` reads the two fields with a `match`:
 
 ```jadpo check project=json-decode-problem
 type ProductCode = Text {
@@ -10319,10 +9982,9 @@ function order_problem(sent_order: SupplierMessage) -> List<ProblemPart> {
 }
 ```
 
-The first test reads the problem back: the field and the rule, even where
-the value is a secret. The second lets the failure through, so
-`jadpo test` shows its report, with the problem among the client fields
-and nothing the document held:
+The first test reads the field and the rule, even where the value is a secret.
+The second lets the failure through, so you can see its report, which shows the
+problem and nothing the document held:
 
 ```jadpo check project=json-decode-problem file=main.test.jadpo expect=test.unexpected_failure
 test "the problem names the field and the rule, never the value" {
@@ -10365,11 +10027,11 @@ FAIL  an order whose third line is over the maximum
 test failed: 1 failed, 1 passed, 2 pure tests
 ```
 
-A route whose action reads an order this way sends the problem in the
-failure's `details`
-([How failures reach the client](07-http.md#how-failures-reach-the-client)),
-under the names HTTP's input problems use. A `problem` declared in
-`internal` stays on the server:
+When a route's action fails this way, the problem goes to the client in the
+failure's `details` ([How failures reach the
+client](07-http.md#how-failures-reach-the-client)). It uses the same names as
+HTTP's own input problems. A `problem` declared in `internal` stays on the
+server:
 
 ```json
 {
@@ -10386,38 +10048,13 @@ under the names HTTP's input problems use. A `problem` declared in
 
 ### A large JSON list in a file
 
-Given a stored `File`, `json.read` reads a large JSON list a row at a
-time, as `csv.read` does. How its run goes is in
-[How a file's run is kept](12-jobs-and-events.md#how-a-files-run-is-kept).
+Given a stored `File`, `json.read` reads a large JSON list one item at a time,
+as `csv.read` does. [How a file's run is
+kept](12-jobs-and-events.md#how-a-files-run-is-kept) says how the run goes.
 
-- **The file form is the one given `each:`.** A `json.read` call with
-  `each:`, or with anything else only the file form takes (`items_at:`,
-  `finished:`, `key:`, `max_unpacked_size:`, `encoding:`), is the file
-  form, whose first argument is a stored `File`. Given only text and
-  `as:`, it reads one document in memory, as above.
-- **`items_at:` says where the list sits,** as text written out in the
-  call. It names the members that lead from the document's top object to
-  its list, between dots, as a problem's path names fields
-  (`"data.items"`). It names members only, so a list inside a list isn't
-  reached, and a member whose name holds a dot can't be named. When the
-  document is itself the list, as `json.write` writes one, leave
-  `items_at:` out. Text that isn't written out, or that has an empty
-  member name, is `type.batch_row_invalid`.
-- **Each item is a row,** an `Input` of `as:`. Unlike a CSV row, it may
-  hold lists and objects, as a JSON Lines row may. Its row is its place
-  in the list, counting from 1, and a problem's column is the field's
-  path (`lines.0.count`), never the value. An item that isn't JSON is a
-  `malformed` problem. An item that isn't the row type has its
-  `mismatch` problem's rule, and an item that isn't an object has the
-  rule `type`.
-- **The document around the items is held to JSON's structure:** the
-  objects on the way to the list name each member once. Anything the
-  reader can't read on from stops the run, with the items before it done
-  ([Batches](12-jobs-and-events.md#batches)).
-
-A seed library reads the catalogue a partner library exports: a JSON
-document whose packets sit at `catalogue.packets`, each packet's sowing
-months a list, and which arrives gzipped:
+Here a seed library reads a catalogue that a partner exports. The packets are a
+list at `catalogue.packets`, each packet has a list of sowing months, and the
+file arrives gzipped:
 
 ```jadpo check project=json-file file=app.jadpo
 application {
@@ -10534,9 +10171,17 @@ action read_catalogue(
 }
 ```
 
-A document like this one, gzipped or not, adds two packets. The second
-item's month is a problem, `(2, "sow_in.1", "max")`, and the rest carry
-on:
+| Line | What it does |
+|---|---|
+| `var catalogue_run: BatchRun = json.read(` | Starts the run. Giving `each:` is what makes this the file form |
+| `items_at: "catalogue.packets"` | Where the list is in the document |
+| `as: PacketEntry` | The type of each item, an `Input` |
+| `each: listed_packet -> add_packet(listed_packet)` | Calls an action for each item |
+| `key: partner.id` | Makes a second call for the same partner return the same run |
+| `max_unpacked_size: 200mb` | Accepts a gzip file, up to this size once unpacked |
+
+This document, gzipped or not, adds two packets. The second item's month is a
+problem, `(2, "sow_in.1", "max")`, and the rest carry on:
 
 ```json
 {
@@ -10551,20 +10196,38 @@ on:
 }
 ```
 
-> The hosts' `failure.rejected` event holds a `DecodeProblem` as itself,
-> not as a keyed hash, since a problem never holds a value
-> ([Logging](04-failures.md#logging)). There is no XML format namespace yet.
+The rules:
+
+- **Which form you get.** `each:`, `items_at:`, `finished:`, `key:`,
+  `max_unpacked_size:` or `encoding:` makes the call the file form, whose first
+  argument is a stored `File`. With only text and `as:`, it reads one document
+  in memory.
+- **`items_at:`** is text written out in the call: the names that lead from the
+  top object to the list, with dots between. It can't reach a list inside a
+  list, or a name that has a dot in it. Leave it out when the document is
+  itself the list, as `json.write` writes one. Text that isn't written out, or
+  that has an empty name, is `type.batch_row_invalid`.
+- **Each item is a row,** and may hold lists and objects. Its row number is its
+  place in the list, from 1. A problem's column is the field's path
+  (`lines.0.count`), never the value. An item that isn't JSON is a `malformed`
+  problem. One that isn't the row type has the rule `mismatch` would give, and
+  one that isn't an object has the rule `type`.
+- **The rest of the document must be sound.** The objects on the way to the
+  list name each member once. Anything the reader can't read past stops the
+  run, and the items before it stay done
+  ([Batches](12-jobs-and-events.md#batches)).
+
+> The runtime's `failure.rejected` log event shows a `DecodeProblem` as it is
+> and not as a keyed hash, since a problem never holds a value
+> ([Logging](04-failures.md#logging)). There is no XML namespace yet.
 
 ## Colour
 <!-- topic: colour -->
 
-`Colour` is a colour as a web page uses it: written as CSS writes a hex
-colour, `#1e6fd9`, and held as its red, green, blue and alpha channels.
-Use it for a brand colour, a theme, or a check that text is readable on
-its background.
+Use `Colour` for a brand colour, a theme, or a check that text is readable on
+its background. It is written as CSS writes a hex colour, `#1e6fd9`.
 
-Here is one colour. Save this as `main.jadpo` and run `jadpo test
-main.jadpo`:
+Save this as `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=colour-first
 test "a colour is written as CSS writes it" {
@@ -10574,12 +10237,16 @@ test "a colour is written as CSS writes it" {
 }
 ```
 
-`Colour` and `text.` are built in, so the example declares nothing.
+| Line | What it does |
+|---|---|
+| `var brand_colour: Colour = "#1E6FD9"` | Writes a colour as text. Either case is read |
+| `assert text.from(brand_colour) == "#1e6fd9"` | Its text is always in lower case |
+| `assert brand_colour.blue == 217` | Reads one channel, a number from 0 to 255 |
 
-Here a design system reads its brand colour from a form, checks that body
-text is readable on its page colour, lightens a button for its hover
-state, makes a tint, and turns a designer's HSL and OKLCH values into
-colours:
+### A theme from one colour
+
+Here a design system reads its brand colour from a form, checks that text is
+readable, and works out a hover colour and a tint:
 
 ```jadpo check project=colour
 type FormText = Text {}
@@ -10655,6 +10322,15 @@ function oklch_swatch(
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var typed_colour: Colour = attempt text.parse(raw, as: Colour) {` | Reads a colour someone typed. Anything else is `malformed` |
+| `return YesNo(colour.contrast(text_colour, page_colour) >= 4.5)` | Checks readability. 4.5 is the ratio WCAG asks for in body text |
+| `return colour.with_lightness(button_colour, 75%)` | The same hue, lighter |
+| `return colour.mix(swatch, white, 20%)` | Mixes in 20% white |
+| `return colour.from_hsl(swatch_hue, swatch_saturation, swatch_lightness)` | Turns a designer's HSL values into a colour |
+| `return colour.from_oklch(swatch_lightness, swatch_chroma, swatch_hue)` | The same for OKLCH |
+
 ```jadpo check project=colour file=main.test.jadpo
 test "a colour is read and written as CSS writes it" {
     var house_colour: Colour = attempt settings_colour("#1E6FD9")
@@ -10688,28 +10364,26 @@ test "lightness, mixes, HSL and OKLCH give sRGB colours" {
 
 ### The value
 
-A `Colour` is an object of four channels, `red`, `green`, `blue` and
-`alpha`, each a whole number from 0 to 255, in the sRGB colour space that
-web pages use. Alpha is how opaque the colour is: 255 is fully opaque.
+A `Colour` has four channels, `red`, `green`, `blue` and `alpha`, each a whole
+number from 0 to 255, in sRGB, the colour space web pages use. Alpha is how
+opaque it is: 255 is fully opaque.
 
-Its text is CSS Color 4's hex form: `#1e6fd9`, or `#1e6fd980` when the
-colour isn't opaque. It is written in lower case and read in either case.
-CSS's three- and four-digit short forms, such as `#1e6`, are refused, so
-every colour has text of one length. `#1e6fd9ff` reads as opaque, the same
-colour as `#1e6fd9`.
+Its text is `#1e6fd9`, or `#1e6fd980` when it isn't opaque. `#1e6fd9ff` is read
+as the same colour as `#1e6fd9`. CSS's short forms, such as `#1e6`, are
+refused.
 
-A colour is sent as that text and stored as one `smallint` column per
-channel. It isn't ordered, so `<` doesn't compare two colours. It is shown
-as its text in every locale, and it isn't personal data.
+A colour is sent as that text and stored as one `smallint` column for each
+channel. It is shown as its text in every locale. It has no order, and isn't
+personal data.
 
-CMYK, the colours a printer uses, needs a colour profile, so a package
-provides it rather than the standard library.
+CMYK, the colours a printer uses, needs a colour profile, so that is left to
+packages.
 
 ### Colour operations
 
-Every operation gives an sRGB `Colour`. Other colour spaces, such as HSL
-and OKLCH, appear only as arguments. No operation fails: a value out of
-range is clamped, and a colour sRGB can't show is clipped into it.
+HSL and OKLCH appear only as arguments: every colour you get back is sRGB. No
+operation fails. A value out of range is brought into range, and a colour sRGB
+can't show is clipped to one it can.
 
 | Operation | Gives | Fails | SQL form |
 |---|---|---|---|
@@ -10719,91 +10393,67 @@ range is clamped, and a colour sRGB can't show is clipped into it.
 | `colour.with_lightness(value, lightness)` | `Colour` with its OKLCH lightness set, chroma, hue and alpha kept | | none |
 | `colour.contrast(a, b)` | `Decimal`, WCAG 2's contrast ratio, 1.00 to 21.00, rounded down to 2 places | | none |
 
-A parameter written `Percentage` or `Angle` takes any type built on it, as
-a parameter written `Money` does, so your own named `Angle` or
-`Percentage` type passes. A bare number doesn't: it is `type.mismatch`, or
-`type.unit_required` where an `Angle` is expected.
+You can pass your own types built on `Percentage` or `Angle`. A bare number is
+`type.mismatch`, or `type.unit_required` where an `Angle` is expected.
 
 ### Values out of range
 
-As in CSS, saturation, lightness and a mix's ratio are clamped to 0% to
-100%, and a hue wraps round the circle. An OKLCH lightness is clamped to
-0% to 100%, and its chroma to 0 to 1. CSS clamps chroma only below 0; the
-upper bound of 1 is past every display's gamut, and it keeps the
-arithmetic bounded.
+As in CSS, saturation, lightness and a mix's ratio are held to 0% to 100%, and
+a hue wraps round the circle. An OKLCH chroma is held to 0 to 1. CSS sets no
+upper limit there, but 1 is past what any display can show.
 
-An `Angle` is held in radians to 9 places, so its degrees are rounded to
-6 places before use. That gives an angle written in whole degrees, such
-as `120deg`, exactly.
+An `Angle` is held in radians to 9 places, so its degrees are rounded to 6
+places before use. A whole number of degrees, such as `120deg`, is exact.
 
 ### How the conversions are worked out
 
-The conversions are CSS Color 4's exactly. They use its sample code's
-rational sRGB and XYZ matrices and its OKLab matrices, to their 16 places.
-A hue is powerless, so it is ignored, at a chroma of 0.000004 or less.
+The conversions are CSS Color 4's, with its published matrices. Every target
+gives the same channels, because the arithmetic is decimal and not floating
+point.
 
-To clip a colour into sRGB, Jadpo clamps each channel to 0 to 1 after the
-transfer function. It doesn't use CSS Color 4's chroma-reducing gamut
-mapping. Each channel is then rounded to the nearest whole number from 0
-to 255, a half rounding up, as CSS writes a channel out and as culori's
-`formatHex` does. So `hsl(120deg 100% 25%)`, whose green is 127.5, is
-`#008000`.
-
-`mix` is CSS Color 5's `color-mix(in oklch, a, b ratio)`. Both colours
-are taken into OKLCH, with lightness and chroma premultiplied by alpha.
-The hue goes the shorter way round, and a powerless hue takes the other
-colour's. The alpha is mixed, then rounded as a channel is.
-
-`with_lightness` sets the lightness, keeps the chroma, hue and alpha, and
-then clips the result into sRGB.
-
-The arithmetic is Jadpo's own: fixed point to 18 places in an `i128`,
-with `Decimal`'s correctly rounded `exp`, `ln`, `sin`, `cos`, `atan2`,
-`sqrt` and π. So every target gives the same channels. Tests hold the
-results to CSS Color 4's sample code run in f64, on this page's values and
-200 generated ones. They leave out values within a millionth of a
-rounding boundary, where an f64 can't say which side it is on.
+- **Clipping** holds each channel to its range. It doesn't use CSS Color 4's
+  gamut mapping, which reduces chroma instead.
+- **Rounding** takes each channel to the nearest whole number, a half going up.
+  So `hsl(120deg 100% 25%)`, whose green is 127.5, is `#008000`.
+- **`mix`** is CSS Color 5's `color-mix(in oklch, a, b ratio)`. The hue goes
+  the shorter way round, and alpha is mixed too.
+- **`with_lightness`** keeps the chroma, hue and alpha, then clips.
+- **A grey has no hue.** At a chroma of 0.000004 or less the hue is ignored,
+  and in a mix it takes the other colour's.
 
 ### Contrast
 
-`colour.contrast` gives WCAG 2's contrast ratio, which says whether text
-is readable on its background. Its success criteria 1.4.3 and 1.4.6 test
-against it: 4.5 and 7 for body text.
+`colour.contrast` gives WCAG 2's contrast ratio, which says whether text is
+readable on its background. For body text, WCAG asks for 4.5 (criterion 1.4.3)
+or, more strictly, 7 (1.4.6). The order of the two colours doesn't matter.
 
-The ratio is `(L1 + 0.05) / (L2 + 0.05)`, where `L1` is the relative
-luminance of the lighter colour and `L2` of the darker, so the order of
-the two arguments doesn't matter. Relative luminance uses WCAG 2.0 and
-2.1's threshold of 0.03928, weighted 0.2126, 0.7152 and 0.0722. WCAG
-2.2's sRGB threshold of 0.04045 gives the same result for every 8-bit
-channel.
+The ratio is rounded down to 2 places, so `>= 4.5` never passes a pair just
+below it: `#777777` on white is 4.47 and fails, and red on white is 3.99.
 
-The ratio is worked out to 12 places, then rounded down to 2. WCAG says a
-ratio isn't rounded up to meet a threshold, so `>= 4.5` never passes a
-pair just below it: `#777777` on white is 4.47 (4.478) and fails 4.5, and
-red on white is 3.99.
-
-Alpha isn't read, because WCAG 2 defines contrast only for opaque colours.
-WCAG 3's draft contrast method, APCA, isn't used.
+It is `(L1 + 0.05) / (L2 + 0.05)`, where `L1` and `L2` are the relative
+luminances of the lighter and the darker colour. Alpha isn't read, because WCAG
+2 defines contrast only for opaque colours. WCAG 3's draft method, APCA, isn't
+used.
 
 ### Your own colour types
 
-`type.standard_exists` reports a type of your own with a colour's shape,
-so that you use `Colour` instead. The shape is a red, a green and a blue,
-named in full or by their initials (`red` or `r`) and built on `Int` or
-`Decimal`, and optionally an alpha (`alpha` or `a`). It is the first shape
-with a field that may be left out. The swap renames the fields. A literal
-of a three-channel type then needs its `alpha`, which `check` asks for.
+If you declare a type with a colour's shape, `type.standard_exists` tells you
+to use `Colour`. The shape is a red, a green and a blue, named in full or by
+their initials and built on `Int` or `Decimal`, with or without an alpha
+(`alpha` or `a`).
+
+The swap renames the fields. A literal that had three channels then needs an
+`alpha`, which `check` asks for.
 
 ## Media
 <!-- topic: media -->
 
-The media types describe images, video, audio and captions: an image's
-size, a frame rate, a timecode, a subtitle cue, a film's age rating.
-Each follows its own standard. As every standard type does, each is read
-only in its canonical text. None is ordered, and none is personal data.
+Use the media types for images, video, audio and captions: an image's size, a
+frame rate, a timecode, a subtitle, a film's age rating. Each is read only in
+its canonical text. None has an order, and none is personal data.
 
-Here a video library makes thumbnails, reads a film's age rating, shows
-where an edit starts and writes captions:
+Here a video library makes thumbnails, reads a film's age rating, shows where
+an edit starts and writes captions:
 
 ```jadpo check project=media
 type FormText = Text {}
@@ -10840,6 +10490,14 @@ function caption_text(opening_caption: SubtitleCue) -> FormText {
     return FormText(text.from(opening_caption))
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `return media.fit(video_still, within: tile)` | Gives the size that fits a 320-pixel square |
+| `malformed: NotARating` | The text isn't a rating at all |
+| `rating_of_scheme: NotARating` | The body has no such category, as in `BBFC PG-13` |
+| `return text.format(edit_point, locale: Locale.en_gb)` | Shows a timecode in the notation editors use |
+| `return FormText(text.from(opening_caption))` | Writes a caption as a WebVTT file does |
 
 ```jadpo check project=media file=main.test.jadpo
 test "a thumbnail fits its tile and is never enlarged" {
@@ -10902,139 +10560,114 @@ test "a timecode is shown in SMPTE's notation, a cue as WebVTT writes it" {
 |---|---|---|---|
 | `media.fit(dimensions, within:)` | `ImageDimensions` scaled to fit inside `within`, keeping the aspect ratio, never larger than the original, rounded down to whole pixels and never below 1 | | none |
 
-`media.fit` works as CSS's `object-fit: scale-down` does, in whole
-numbers. The side that limits the fit becomes exactly the box's size. The
-other side is scaled with it and rounded down, never below 1. An image
-that already fits is kept as it is, never enlarged.
+It works as CSS's `object-fit: scale-down` does. The side that limits the fit
+becomes exactly the box's size, and the other is scaled with it.
 
 ### Sizes, ratios and frame rates
 
-- An `ImageDimensions` and a `VideoResolution` are a `width` and a
-  `height` in whole pixels, from 1 to 2,147,483,647. That is PNG's limit,
-  the largest of the common formats'. Each is written `1920x1080`, width
-  first, with a lower-case `x`. Each is sent as named fields, so nothing
-  reads them the wrong way round, and stored as a column each.
-- A `VideoResolution` has the same shape under its own name. It names a
-  resolution by its pixels, never by a name like "4K", which means both
-  3840 and 4096 pixels across.
-- An `AspectRatio` is a `width` and a `height`, whole numbers from 1,
-  written `16:9`. It is held as written, as a `Ratio` is, so `16:9` and
-  `32:18` are two different values. It is sent as its text and stored as
-  a column each. A cinema's 2.39:1 is written `239:100`. A later release
-  can accept decimals without changing any value.
-- A `FrameRate` is a `numerator` and a `denominator`, each from 1 to
-  2,147,483,647, written `30000/1001` or `25/1`. The denominator is always
-  written, and the rate is held as written. It is sent as its text and
-  stored as a column each.
+| Type | What it holds | Written |
+|---|---|---|
+| `ImageDimensions` | A `width` and a `height` in whole pixels, from 1 to 2,147,483,647, which is PNG's limit | `1920x1080`, width first, a lower-case `x` |
+| `VideoResolution` | The same. It never takes a name like "4K", which means both 3840 and 4096 pixels across | `1920x1080` |
+| `AspectRatio` | A `width` and a `height`, whole numbers from 1. A cinema's 2.39:1 is `239:100` | `16:9` |
+| `FrameRate` | A `numerator` and a `denominator`, each from 1 to 2,147,483,647 | `30000/1001`, `25/1` |
+
+An `AspectRatio` and a `FrameRate` are kept as you wrote them, so `16:9` and
+`32:18` are two different values. They are sent as their text. The two sizes
+are sent as named fields, so nothing reads them the wrong way round. All four
+are stored as a column for each part.
 
 ### Boxes, paper and orientation
 
-- A `Rect` is an `x` and a `y`, each any `Decimal`, and a `width` and a
-  `height`, never below 0. Its text is SVG's `viewBox`: `0 0 300 200`.
-- An `Insets` is a `top`, `right`, `bottom` and `left`, each never below
-  0, so a negative margin is refused. Its text is the CSS box model's four
-  sides: `8 16 8 16`.
-- In both texts each number keeps the places it was given, has no leading
-  zero, and is one space from the next, and every part is always written.
-  Each is sent as named fields and stored as a column per part.
-- A `PaperSize` is one of ISO 216's A0 to A10 and B0 to B10, or ANSI/ASME
-  Y14.1's letter, legal and tabloid, coded `A4` or `Letter`. ISO 269's
-  envelope sizes and ledger (tabloid on its side) are left out.
-- An `ExifOrientation` says how a stored image must be turned to show it
-  upright. Its variants are named for where the stored image's first row
-  and column are seen, as libtiff names TIFF 6.0's values: `top_left` to
-  `left_bottom`. They are coded `1` to `8` and sent as that text, as every
-  enum is sent as its code.
-- An `AltText` is one line of an image's text alternative, as WCAG
-  describes it: 1 to 1,000 characters, with no space at either end. An
-  image with nothing to say has `none` in a field that may be empty, never
-  empty text.
+| Type | What it holds | Written |
+|---|---|---|
+| `Rect` | An `x` and a `y`, any `Decimal`, and a `width` and a `height`, never below 0 | As SVG's `viewBox`: `0 0 300 200` |
+| `Insets` | A `top`, `right`, `bottom` and `left`, never below 0, so a negative margin is refused | In CSS's order: `8 16 8 16` |
+| `PaperSize` | ISO 216's A0 to A10 and B0 to B10, or US letter, legal and tabloid. Envelope sizes and ledger (tabloid on its side) are left out | `A4`, `Letter` |
+| `ExifOrientation` | How to turn a stored image to show it upright. The variants, `top_left` to `left_bottom`, say where the stored image's first row and column are seen | `1` to `8` |
+| `AltText` | One line describing an image, 1 to 1,000 characters, no space at either end. For an image with nothing to say, use `none` in a field that may be empty, never empty text | As it is |
+
+In a `Rect`'s or an `Insets`'s text every part is written, one space apart,
+with the decimal places it was given and no leading zero. Both are sent as
+named fields and stored as a column for each part. An `ExifOrientation` is sent
+as its code, in text, as every enum is.
 
 ### Codecs
 
-A `VideoCodec` and an `AudioCodec` are the codec strings the W3C
-WebCodecs Codec Registry lists, in RFC 6381's form, such as `avc1.42001E`
-or `opus`:
+A `VideoCodec` and an `AudioCodec` are codec strings as browsers name them,
+such as `avc1.42001E` or `opus`. They come from the W3C WebCodecs Codec
+Registry:
 
 - video: `av01`, `avc1`, `avc3`, `hev1`, `hvc1` and `vp09`, each with its
   elements, and `vp8`;
 - audio: `mp4a` with its elements, `flac`, `mp3`, `opus`, `vorbis`,
   `ulaw`, `alaw` and the five `pcm-` forms.
 
-The elements after the first aren't checked further. Case is kept, as the
-registry writes them.
+The elements after the first aren't checked further. Case is kept.
 
 ### Timecodes and subtitles
 
-A `Timecode` is a position in a video as SMPTE ST 12-1 writes it:
-`hours` (0 to 23), `minutes` and `seconds` (0 to 59) and `frames` (0 to
-119, room for 120 frames a second), with its `rate` and whether it counts
-`drop_frame`. Drop-frame timecode skips some frame labels so that the
-clock keeps time with a 29.97 frames-a-second video. A timecode has three
-rules:
+A `Timecode` is a position in a video, counted in frames (SMPTE ST 12-1). It
+holds `hours` (0 to 23), `minutes` and `seconds` (0 to 59), `frames` (0 to
+119), its `rate`, and whether it counts `drop_frame`. Drop-frame timecode skips
+some frame numbers so that the clock keeps time with a video of 29.97 frames a
+second.
 
-- `frames_within_rate`: its frames are below its rate's frames a second,
-  rounded up to a whole number;
-- `drop_frame_rate`: drop-frame is used only at 30000/1001 and 60000/1001
-  frames a second, compared by value;
-- `frame_not_dropped`: a drop-frame timecode never names a label that
-  drop-frame skips, frames 0 and 1 (or 0 to 3 at the higher rate) at the
-  start of each minute except every tenth.
+| Rule | What it checks |
+|---|---|
+| `frames_within_rate` | Its frames are below its rate, rounded up to a whole number |
+| `drop_frame_rate` | Drop-frame is used only at 30000/1001 and 60000/1001 frames a second, compared by value |
+| `frame_not_dropped` | A drop-frame timecode never names a number that is skipped: frames 0 and 1 (0 to 3 at the higher rate) at the start of each minute except every tenth |
 
-Its notation, `01:00:00;00`, doesn't say its rate, so a timecode has no
-single text form. It is sent as its parts, stored as a column per part
-(its rate in two), and shown in that notation.
+It is shown as `01:00:00;00`. That doesn't say its rate, so a timecode has no
+single text form. It is sent as its parts, and stored as a column for each, its
+rate in two.
 
-A `SubtitleCue` is a WebVTT cue: a `start` and an `end`, each a
-`Duration` from the start of the media to the millisecond, and its
-`text`, lines with no control character and no blank line. Its rules are
-`start_not_negative`, `end_after_start` and `text_without_arrow`, which
-refuses `-->` in the text. Its canonical text is the cue's timings line,
-its hours in two digits or more, then a line feed and its text, with no
-identifier or settings: `00:00:01.000 --> 00:00:04.000` and its text. It
-is sent as named fields and stored as a column per part.
+A `SubtitleCue` is one WebVTT caption: a `start` and an `end`, each a
+`Duration` from the start to the millisecond, and its `text`, which has no
+control character and no blank line. Its rules are `start_not_negative`,
+`end_after_start` and `text_without_arrow`, which refuses `-->` in the text.
 
-When you write a `Timecode` or a `SubtitleCue` out as a literal, its rules
-are checked while compiling. A value read from JSON is checked as it is
-read. One built in code from other values is built with `attempt`, which
-fails by the rule it breaks.
+Its canonical text is the timings (`00:00:01.000 --> 00:00:04.000`, the hours
+in two digits or more), a line feed, then its text. It has no identifier or
+settings. It is sent as named fields and stored as a column for each part.
+
+The rules of a `Timecode` or a `SubtitleCue` written out as a literal are
+checked when you compile. One from JSON is checked as it is read. One built in
+code from other values needs `attempt`, and fails by the rule it breaks.
 
 ### Age ratings
 
-A `ContentRating` is a `scheme` and a `rating`, one of that body's
-categories as it writes them, its rule `rating_of_scheme`. It is written
-`BBFC 12A` or `PEGI 16`, the body's code read ignoring case and the
-category as the body writes it. It is sent as that text and stored as a
-column each.
+A `ContentRating` is a `scheme`, the body that gives the rating, and a
+`rating`, one of its categories. The rule `rating_of_scheme` checks that the
+category is that body's.
 
-The bodies are a standard enum, `ContentRatingScheme`:
+It is written `BBFC 12A` or `PEGI 16`. The body's code is read in any case, and
+the category only as the body writes it. It is sent as that text and stored as
+a column for each.
 
-- BBFC: U, PG, 12A, 12, 15, 18, R18;
-- the MPA, the MPAA's name since 2019: G, PG, PG-13, R, NC-17;
-- PEGI: 3, 7, 12, 16, 18;
-- ESRB: E, E10+, T, M, AO, RP;
-- the USK, Germany's for games: 0, 6, 12, 16, 18;
-- the ACB, Australia's Classification Board, for films and games: G, PG,
-  M, MA 15+, R 18+, X 18+ (films only), RC, its ages written after a
-  space, `ACB MA 15+`;
-- US television's Parental Guidelines, coded `US-TV`: TV-Y, TV-Y7, TV-G,
-  TV-PG, TV-14, TV-MA, without their content descriptors, so
-  `TV-Y7-FV` is refused.
+| `ContentRatingScheme` | Categories |
+|---|---|
+| BBFC (UK films) | U, PG, 12A, 12, 15, 18, R18 |
+| MPA (US films, the MPAA until 2019) | G, PG, PG-13, R, NC-17 |
+| PEGI (games in Europe) | 3, 7, 12, 16, 18 |
+| ESRB (games in North America) | E, E10+, T, M, AO, RP |
+| USK (games in Germany) | 0, 6, 12, 16, 18 |
+| ACB (Australian films and games) | G, PG, M, MA 15+, R 18+, X 18+ (films only), RC. An age comes after a space: `ACB MA 15+` |
+| US television, coded `US-TV` | TV-Y, TV-Y7, TV-G, TV-PG, TV-14, TV-MA. Content descriptors aren't taken, so `TV-Y7-FV` is refused |
 
-Other bodies, such as Germany's FSK for films and Japan's CERO, come with
-a later release.
+Other bodies, such as Germany's FSK for films and Japan's CERO, come with a
+later release.
 
 ## Web and software
 <!-- topic: web-and-software -->
 
-The web types are the values a web app and its network pass around: URLs
-and paths, domain names, HTTP statuses and headers, cookies, IP ranges,
-and the problem documents an API reports failures with. Each follows its
-standard, and, as every standard type is, each is read only in its
-canonical text.
+Use the web types for URLs and paths, domain names, HTTP statuses and headers,
+cookies, IP ranges, and the problem documents an API reports failures with.
+Each is read only in its canonical text.
 
-Here is a link on a page, followed to its address. Save this as
-`main.jadpo` and run `jadpo test main.jadpo`:
+Here a link on a page is followed to its address. Save this as `main.jadpo` and
+run `jadpo test main.jadpo`:
 
 ```jadpo check project=web-first
 test "a link on a page leads to an address" {
@@ -11044,11 +10677,13 @@ test "a link on a page leads to an address" {
 }
 ```
 
-`Url`, `RelativeUrl` and `web.` are built in, so the example declares nothing.
+`web.resolve` works out where a link leads from the page it is on. `Url`,
+`RelativeUrl` and `web.` are built in, so there is nothing to declare.
 
-Here a shop builds its search links, follows the links on its pages, lets
-its office's network in, reads the domain a seller types, retries a call
-the server failed, and reports a sold-out item as RFC 9457 has it:
+### Links, addresses and API problems
+
+Here a shop builds its search links, checks whether a caller is on its office's
+network, reads the domain a seller types, and reports a sold-out item:
 
 ```jadpo check project=web-and-network
 type ShopLink = Url {}
@@ -11126,6 +10761,16 @@ function problem_sent(problem: ProblemDetails) -> FormText {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `return ShopLink(web.with_query(catalogue_page, tea_query))` | Adds `page` and `q` to the link, encoding what needs it |
+| `return ShopLink(web.resolve(page, page_link))` | Works out where a link on a page leads |
+| `return ShopLink(web.resolve(page, basket))` | The same for a path: every `UrlPath` is a `RelativeUrl` too |
+| `return YesNo(web.cidr_contains(office_network, caller))` | Whether an address is in a range |
+| `return YesNo(status >= 500)` | A status is a number, so its class is a comparison |
+| `return ProblemDetails {` | Describes a failure in the standard form of RFC 9457 |
+| `return FormText(json.write(problem))` | Writes it as it is sent |
+
 ```jadpo check project=web-and-network file=main.test.jadpo
 test "links follow RFC 3986" {
     var search_page: ShopLink = "https://tea.example/search"
@@ -11171,18 +10816,18 @@ test "a status's class is a comparison, and a problem is sent as RFC 9457 has it
 | `semver.satisfies(version, range)` | `Bool`: a `SemanticVersion` is inside a `VersionRange` | | none |
 | `names.registry_part(name)` | `Text`: a name in code as the registry writes it, `AcmeCouriers` as `acme-couriers` | | none |
 
-`web`'s operations never fail, because each takes values that were
-checked when they were built.
+`web`'s operations never fail, because their arguments were checked when they
+were built.
 
-- `web.with_query`'s map is called `entries`, because `query` is a
-  reserved word. Its entries are added in key order, by code point, after
-  any query the URL already has and before its fragment. An empty map
-  leaves the URL as it was.
-- `web.resolve` is RFC 3986 §5.2's strict resolution. It normalises
-  nothing but dot segments (`.` and `..`).
-- `web.cidr_contains` never matches across address families, just as
-  PostgreSQL's `>>=` doesn't. So an IPv4-mapped IPv6 address isn't inside
-  an IPv4 range.
+- **`web.with_query`** adds its entries in key order, by code point, after any
+  query the URL already has and before its fragment. An empty map leaves the
+  URL as it was. The map is called `entries` because `query` is a reserved
+  word.
+- **`web.resolve`** follows RFC 3986 §5.2 strictly. It tidies nothing but `.`
+  and `..` segments.
+- **`web.cidr_contains`** never matches an IPv4 address with an IPv6 range, or
+  the other way round, just as PostgreSQL's `>>=` doesn't. An IPv4-mapped IPv6
+  address isn't inside an IPv4 range.
 
 `semver.satisfies` is under [Software types](#software-types), and
 `names.registry_part` under [Registry names](#registry-names).
@@ -11202,22 +10847,16 @@ checked when they were built.
 | `Imei` | 3GPP's 15 digits, with their Luhn check digit |
 | `Emoji` | one of Unicode's fully-qualified emoji |
 
-Every `UrlPath` is a `RelativeUrl`, and every `DomainName` is a
-`Hostname`. So the first of each pair is built on the second (`public
-type UrlPath = RelativeUrl {}`), and a value of the first passes where the
-second is taken: `web.resolve`'s `relative` takes a path. It never works
-the other way round.
+Every `UrlPath` is a `RelativeUrl`, and every `DomainName` is a `Hostname`. The
+first of each pair is built on the second (`public type UrlPath = RelativeUrl
+{}`), so you can pass a path to `web.resolve`. It doesn't work the other way
+round.
 
 ### Registry names
 
-`names.registry_part(name)` gives a name in code as the public registry
-writes it, so an application that lists or links packages works the name
-out exactly as the registry does. It lower-cases the name and puts a `-`
-before each capital but the first: `AcmeCouriers` is `acme-couriers`,
-`OpenAi` is `open-ai`. It never fails, and changes nothing else, so
-whether the result is a name the registry takes (starting with a
-lower-case letter, then lower-case letters, digits and single `-`, at
-most 39 characters) is the registry's to say.
+Use `names.registry_part` in an app that lists or links packages. It gives a
+name in code as the public registry writes it: `AcmeCouriers` is
+`acme-couriers`, and `OpenAi` is `open-ai`.
 
 ```jadpo check project=registry-part
 type WrittenInCode = Text {
@@ -11239,133 +10878,134 @@ test "a name in code is written as the registry writes it" {
 }
 ```
 
+It lower-cases the name and puts a `-` before each capital but the first. It
+changes nothing else and never fails, so the result may still be a name the
+registry refuses. The registry takes at most 39 characters: a lower-case
+letter, then lower-case letters, digits and single `-`.
+
 ### Types held as text
 
 `UrlPath`, `RelativeUrl`, `Slug`, `DomainName`, `Hostname`, `WebOrigin`,
-`HttpHeaderName`, `UserAgent`, `JsonPointer`, `Cookie`, `Cidr`,
-`MacAddress`, `Imei`, `Emoji` and `PushToken` are held as text, as the
-payment numbers are. Each is a pattern and, where a pattern can't say
-everything, a named validator. For each of them:
+`HttpHeaderName`, `UserAgent`, `JsonPointer`, `Cookie`, `Cidr`, `MacAddress`,
+`Imei`, `Emoji` and `PushToken` are held as text and checked as they are built.
+Only the canonical text is read, none has an order, `text.from` gives the text
+as it is, and `text.parse` fails only as `malformed`.
 
-- only the canonical text is read;
-- none is ordered;
-- `text.from` gives the text as it is;
-- `text.parse` fails only as `malformed`.
+#### URLs and paths
 
-`Hostname`, `WebOrigin` and `Cidr` are text, not an enum and objects,
-because no operation reads their parts and each value has one text. In
-detail:
+- **`RelativeUrl`** is a link without its scheme (RFC 3986 §4.2): a path of any
+  kind, a query and a fragment, or `//`, a host and then those. It is never
+  empty.
+  - The host is a `DomainName` or an IP address in its canonical text, IPv6 in
+    brackets, and a port is from 1 to 65535. A user name before the host is
+    refused.
+  - It is ASCII, with percent-encodings in upper case. Encode other characters
+    first, with `encoding.to_url_component`.
+- **`UrlPath`** is a path that starts with `/`, with no query or fragment.
+- **`WebOrigin`** is `http` or `https` only, with the default port left out. A
+  page's `Origin` header doesn't carry `ws`, `wss` or `ftp`.
 
-- A **`RelativeUrl`** is RFC 3986's relative reference (§4.2), and is
-  never empty. It is a path of any of the RFC's three kinds, a query and
-  a fragment, or an authority after `//` followed by those. The
-  authority's host is a `DomainName` or an IP address in its canonical
-  text, IPv6 in brackets, and its port is from 1 to 65535. User
-  information before the host is refused, because §3.2.1 deprecates it. A
-  percent-encoding is in upper case (§2.1).
-- A `RelativeUrl` is ASCII. An IRI, a URL with characters beyond ASCII
-  (RFC 3987), is percent-encoded first, as `encoding.to_url_component`
-  does.
-- A **`UrlPath`** is RFC 3986's `path-absolute`, a path starting with
-  `/`, with no query or fragment.
-- A **`DomainName`** is what UTS 46's strict processing gives: IDNA 2008
-  with STD3's rules, `CheckHyphens` and the DNS lengths, as Servo's `idna`
-  1.1.0 does it on the pinned ICU4X. That means lower case; letters,
-  digits and hyphens; each label beyond ASCII as its A-label (`xn--...`);
-  no dot at the end; and a last label that isn't all digits.
-- It refuses what IDNA 2008 refuses: `--` in the third and fourth places
-  of a label other than an A-label's `xn--`, as some CDNs' host names
-  have, and `_`, as DNS records' names (`_dmarc`) have. `localhost`, a
-  single label, is a domain name.
-- A domain name is shown as its A-label. Showing the Unicode form safely
-  needs UTS 39's rules for characters that look alike, which aren't
-  decided.
-- A **`WebOrigin`** is `http` or `https` only. The HTML standard's other
-  tuple origins, `ws`, `wss` and `ftp`, aren't what an `Origin` header
-  carries from a page. The default port is left out, as the standard
-  writes an origin.
-- An **`HttpHeaderName`** is a header name in lower case, as HTTP/2 and
-  HTTP/3 send field names, so `==` ignores case without doing anything
-  special.
-- A **`UserAgent`** is RFC 9110's grammar in ASCII, with one space between
+#### Domain names
+
+A **`DomainName`** is in lower-case letters, digits and hyphens, with no dot at
+the end, and its last label isn't all digits. A label with other characters is
+in its ASCII form (`xn--...`). The rules are UTS 46's strict processing of IDNA
+2008, with STD3's rules, `CheckHyphens` and the DNS lengths.
+
+- `localhost`, a single label, is a domain name.
+- `_` is refused, so a DNS record's name such as `_dmarc` isn't one. So is `--`
+  in the third and fourth places of a label that isn't `xn--`, which some CDNs'
+  host names have.
+- It is shown in its ASCII form. Showing the original letters safely needs
+  rules for characters that look alike, which aren't decided.
+
+#### Headers and cookies
+
+- **`HttpHeaderName`** is in lower case, as HTTP/2 and HTTP/3 send names. So
+  `==` works whatever case a client used.
+- **`UserAgent`** is RFC 9110's grammar in ASCII, with one space between
   products and comments.
-- A **`JsonPointer`** is RFC 6901's string form, not its URI fragment
-  form. The empty pointer, which points at the whole document, is one.
-- A **`Cookie`** is a server's `Set-Cookie` value in RFC 6265's strict
-  syntax (§4.1.1), with RFC 6265bis's `SameSite` and name prefixes. Its
-  attributes come after `; `, in the RFC's order and spelling, each at
-  most once. An attribute the RFCs don't define, such as `Partitioned` or
-  `Priority`, is refused.
-- A cookie's `Max-Age` is never 0, as the strict syntax has it. To remove
-  a cookie, give it an `Expires` in the past, whose weekday must be its
-  date's. `SameSite=None` needs `Secure`, and the `__Secure-` and
-  `__Host-` prefixes need their rules, compared ignoring case.
-- A **`Cidr`**, a range of IP addresses, writes its address as
-  `IpAddress` would write it canonically, RFC 5952's form for IPv6, with
-  every host bit zero.
-- A **`MacAddress`** is IEEE 802's own form, upper-case pairs joined by
-  `-`, for EUI-48 only.
-- An **`Imei`**, a phone's identity, is 15 digits with 3GPP TS 23.003's
-  Luhn check digit. An IMEISV, the form with a software version, isn't
-  one.
-- An **`Emoji`** is one of Emoji 18.0's 3,963 fully-qualified emoji, from
-  Unicode 18.0.0's final `emoji-test.txt` under the Unicode License v3,
-  generated once into `jadpo_std::standard::emoji_data`. An unqualified or
-  minimally-qualified form is refused, and so is a skin tone on its own.
-- A **`PushToken`** is the token a phone gives an app for push
-  notifications: opaque text of the characters Apple's and Google's tokens
-  use, up to 4096 of them. It has no part saying which platform it is for,
-  which would add an enum to the language. A Web Push subscription isn't
-  a token.
+- **`Cookie`** is a server's `Set-Cookie` value in RFC 6265's strict syntax,
+  with RFC 6265bis's `SameSite` and name prefixes.
+  - Its attributes come after `; `, in the RFC's order and spelling, each at
+    most once. One the RFCs don't define, such as `Partitioned` or `Priority`,
+    is refused.
+  - `Max-Age` is never 0. To remove a cookie, give an `Expires` in the past.
+    Its weekday must match its date.
+  - `SameSite=None` needs `Secure`. The `__Secure-` and `__Host-` prefixes, in
+    any case, need what they promise.
+
+#### Networks and devices
+
+- **`Cidr`** is a range of IP addresses. Its address is written as `IpAddress`
+  writes it, with every host bit zero.
+- **`MacAddress`** is upper-case pairs joined by `-`, for the 48-bit kind only.
+- **`Imei`** identifies a phone: 15 digits, the last a check digit. The form
+  with a software version, an IMEISV, isn't one.
+- **`PushToken`** is what a phone gives an app so that it can be sent
+  notifications: up to 4096 of the characters Apple's and Google's tokens use.
+  It doesn't say which platform it is for, so keep that beside it. A Web Push
+  subscription isn't a token.
+
+#### Other text
+
+- **`JsonPointer`** is RFC 6901's string form, not its URL fragment form. The
+  empty pointer means the whole document.
+- **`Emoji`** is one of Emoji 18.0's 3,963 fully-qualified emoji. An emoji
+  missing its presentation characters is refused, and so is a skin tone on its
+  own.
 
 ### Types held as numbers, enums and objects
 
-- An **`HttpStatus`** is a whole number from 100 to 599, RFC 9110 §15's
-  three digits, with its registry open. A **`NetworkPort`** is one from 1
-  to 65535; IANA reserves 0, so it is refused.
-- Each is a type built on `Int` with its range. So `<` orders it, and
-  `status >= 500` asks for a class of statuses. JSON sends it as a number,
-  an `integer` column stores it, and `text.format` shows its digits, never
-  grouped: `8080`, not `8,080`.
-- `text.parse` reads only digits within the range, with no sign and no
-  leading zero. Anything else is `malformed`. A type of your own with a
-  narrower range, such as `type HighPort = NetworkPort { min: 1024 }`,
-  breaks `min` or `max` by name.
-- **`HttpMethod`** is the enum that [HTTP](07-http.md),
-  [External services](11-integrations.md) and [Testing](13-testing.md)
-  use. Its five variants are the methods routes are written with: `get`,
-  `post`, `put`, `patch` and `delete`. Its codes are RFC 9110's tokens,
-  such as `GET`, read ignoring case at a boundary as every standard enum's
-  are, and it is stored by its code.
-- RFC 9110's `HEAD`, `OPTIONS`, `CONNECT` and `TRACE` aren't variants.
-  The runtime answers `HEAD` and `OPTIONS` itself, and no route is written
-  with any of them. Adding them later breaks nothing. A proxy that must
-  name the others holds the method as text.
-- A **`ProblemDetails`** is RFC 9457's object for reporting an API
-  failure: its five members, each of which may be `none`, as the RFC
-  allows.
-- Its `type` and `instance` are absolute `Url`s. The RFC allows relative
-  references; resolve one with `web.resolve` first. Its `title` is a line
-  and its `detail` a paragraph.
-- A member the RFC doesn't define is refused, as any object refuses an
-  unknown field. An application with extension members declares its own
-  type.
-- A problem is sent with its `none` members left out, and read with
-  missing members as `none`. It is stored as a column per member. In a
-  field that may be `none`, a row whose columns are all `NULL` reads back
-  as `none`; in a field that can't be, as a problem that says nothing.
-- It has no single text form. `text.format` shows its title and detail
-  on their own lines; with neither, its status; with no status, its type,
-  or `about:blank`.
-- A **`UtmParameters`** is the campaign tags a marketing link carries: an
-  object of `source`, `medium` and `campaign`, each a line, and `term` and
-  `content`, which may be `none`, as Google Analytics' campaign builder
-  has them. GA4's `utm_id` and the other later tags aren't parts.
-- Its canonical text is the query that carries them,
-  `utm_source=mailing&utm_medium=email&utm_campaign=autumn_sale`, in that
-  order, each value percent-encoded as `encoding.to_url_component`
-  encodes it. Its JSON is its parts, and it is stored as a column per
-  part.
+#### Statuses and ports
+
+An **`HttpStatus`** is a whole number from 100 to 599, whether or not a status
+is registered under it. A **`NetworkPort`** is one from 1 to 65535.
+
+Both are built on `Int`, so `<` orders them. They are sent as numbers, stored
+in an `integer` column, and shown without grouping: `8080`, not `8,080`.
+`text.parse` reads only digits within the range, with no sign or leading zero,
+and anything else is `malformed`. A type of your own with a narrower range,
+such as `type HighPort = NetworkPort { min: 1024 }`, fails by `min` or `max`.
+
+#### HTTP methods
+
+**`HttpMethod`** is the enum that [HTTP](07-http.md), [External
+services](11-integrations.md) and [Testing](13-testing.md) use. Its variants
+are `get`, `post`, `put`, `patch` and `delete`. It is sent and stored by its
+code, such as `GET`, which is read in any case.
+
+`HEAD`, `OPTIONS`, `CONNECT` and `TRACE` aren't variants, because no route is
+written with them: Jadpo answers `HEAD` and `OPTIONS` itself. A proxy that must
+name them keeps the method as text.
+
+#### Problem details
+
+A **`ProblemDetails`** reports an API failure in RFC 9457's form. Any of its
+five members may be `none`.
+
+- `type` and `instance` are full `Url`s. Resolve a relative one with
+  `web.resolve` first. `title` is a line and `detail` a paragraph.
+- A member the RFC doesn't define is refused. If yours has more, declare your
+  own type.
+- It is sent with its `none` members left out, and read with missing members as
+  `none`.
+- It is stored as a column for each member. A row whose columns are all `NULL`
+  reads back as `none` where the field may be `none`, and otherwise as a
+  problem that says nothing.
+- It has no single text form. `text.format` shows its title and detail on their
+  own lines. With neither, it shows the status, then the type, then
+  `about:blank`.
+
+#### Campaign tags
+
+**`UtmParameters`** is the tags a marketing link carries: `source`, `medium`
+and `campaign`, each a line, and `term` and `content`, which may be `none`.
+GA4's `utm_id` and other later tags aren't parts.
+
+Its text is the query that carries them, in that order and percent-encoded:
+`utm_source=mailing&utm_medium=email&utm_campaign=autumn_sale`. It is sent as
+its parts and stored as a column for each.
 
 ### Personal data and shapes
 
@@ -11373,20 +11013,18 @@ A user agent, a cookie, a MAC address, an IMEI and a push token are
 `online` [personal data](15-personal-data.md#marking-personal-fields).
 The other web types aren't personal data.
 
-`type.standard_exists` matches none of these types. An application's
-object can't have a field called `type`, as `ProblemDetails` does, and
-`UtmParameters`' part names are too common to be a sign that a type is
-one.
+`type.standard_exists` matches none of these types. A type of yours can't have
+a field called `type`, as `ProblemDetails` does, and the names of
+`UtmParameters`' parts are too common to be a sign.
 
 ## Software types
 <!-- topic: software-types -->
 
-The software types are the values tools and build systems pass around:
-version numbers and ranges, git refs, package and container names,
-licences, trace ids, file names and paths. Each follows its standard, as
-the web types do.
+Use the software types for version numbers and ranges, git refs, package and
+container names, licences, trace IDs, file names and paths. Each follows its
+standard.
 
-Here are two version numbers. Save this as `main.jadpo` and run `jadpo
+Here two version numbers are compared. Save this as `main.jadpo` and run `jadpo
 test main.jadpo`:
 
 ```jadpo check project=software-first
@@ -11397,11 +11035,12 @@ test "versions compare by SemVer's rules, not by their text" {
 }
 ```
 
-`SemanticVersion` is built in, so the example declares nothing.
+As text, `1.9.0` would come after `1.10.0`. As versions, 10 is more than 9.
 
-Here a shop's plugin registry reads the version a release form names,
-offers a release only to the shops whose range it fits, and tells a newer
-release from an older one by SemVer's rules, not by its text:
+### Offering a release
+
+Here a plugin registry reads a release's version, and offers it only to shops
+whose range it fits:
 
 ```jadpo check project=software
 type FormText = Text {}
@@ -11440,6 +11079,13 @@ function release_tag(plugin_release: SemanticVersion) -> FormText {
     return FormText(text.from(plugin_release))
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var typed_version: SemanticVersion = attempt text.parse(raw, as: SemanticVersion) {` | Reads a version someone typed. `v1.10.0` is `malformed` |
+| `return YesNo(semver.satisfies(plugin_release, shop_wants))` | Whether the version is in the range, such as `^1.2.3` |
+| `return YesNo(offered_release > installed_release)` | Whether it is newer |
+| `return YesNo(plugin_release.pre_release == none)` | Reads one part: a full release has no pre-release |
 
 ```jadpo check project=software file=main.test.jadpo
 test "versions follow SemVer's precedence, not their text" {
@@ -11484,167 +11130,154 @@ test "a range takes a pre-release only where it names one" {
 | `IdempotencyKey` | what the `Idempotency-Key` header carries |
 | `Doi` | the DOI Handbook's name |
 
-None of them is personal data. `type.standard_exists` matches none of
-them, so your own `{ major, minor, patch }` type stays your own for now:
-adding a shape later would report every such type at once.
+None of them is personal data, and `type.standard_exists` matches none of them,
+so a `{ major, minor, patch }` type of your own can stay.
 
 ### Versions
 
-A `SemanticVersion` is an object of `major`, `minor` and `patch`, each a
-whole number from 0 up, and `pre_release` and `build`, each text or
-`none`. So code reads its parts: `release.pre_release == none`.
+A `SemanticVersion` has a `major`, a `minor` and a `patch`, each a whole number
+from 0 up, and a `pre_release` and a `build`, each text or `none`.
 
-Its canonical text has no `v` before it, and a number too large for an
-`Int` is `malformed`. It is sent as that text and shown as its text. It is
-stored as a column per part: `bigint` for the numbers, and `text` or
-`NULL` for the rest.
+Its text has no `v` before it, and a number too large for an `Int` is
+`malformed`. It is sent and shown as that text. It is stored as a column for
+each part: `bigint` for the numbers, `text` or `NULL` for the rest.
 
-`<` is SemVer 2.0.0's precedence (§11), so `1.10.0` comes after `1.9.0`
-and every pre-release comes before its release:
+`<` follows SemVer 2.0.0's precedence (§11):
 
-- the numbers compare numerically;
-- a pre-release is below its release;
-- pre-release identifiers compare numerically when they are numbers and
-  in ASCII order when they aren't, numbers first.
+- The numbers compare as numbers, so `1.10.0` comes after `1.9.0`.
+- A pre-release comes before its release.
+- The parts of a pre-release compare as numbers when they are numbers and in
+  ASCII order when they aren't, numbers first.
+- Build metadata is ignored, so neither of `1.0.0+a` and `1.0.0+b` is below the
+  other. They still aren't equal, because `==` compares every part. Sorting,
+  and a set's order, put them in order of that text.
 
-Build metadata is ignored, as §10 says, so neither of `1.0.0+a` and
-`1.0.0+b` is below the other. They still aren't equal, because `==`
-compares every part. Sorting and a set's order go by precedence, then by
-build metadata as text, so they stay total and agree with `==`.
-
-A query can't order by a version, because its columns don't sort by
-precedence.
+A query can't order by a version, because its columns don't sort that way.
 
 ### Version ranges
 
-A `VersionRange` is the range a package asks for, in npm's range grammar
-(node-semver's), because SemVer defines none. It is one or more sets
-joined by ` || `. Each set is made of comparisons (`<`, `<=`, `>`, `>=`),
-`~`, `^`, partial versions (`1.2`, `1.2.x`) and hyphen ranges
-(`1.0.0 - 1.4.2`), with `*` for any version.
+A `VersionRange` is the range a package asks for, in npm's grammar, because
+SemVer defines none. These are the forms it takes:
 
-A range is read in one spelling only:
+- comparisons: `<`, `<=`, `>`, `>=`, one space apart when all must hold;
+- `~1.2.3` and `^1.2.3`;
+- partial versions: `1.2`, `1.2.x`;
+- hyphen ranges: `1.0.0 - 1.4.2`;
+- `*` for any version;
+- ` || ` between ranges, when either will do.
 
-- no `v` or `=` before a version;
-- no space after an operator, and one space between comparisons;
-- the wildcard `x` inside a version, and `*` only on its own;
-- no build metadata, which a range can't use.
+Each means what npm expands it to: `^0.2.3` is `>=0.2.3 <0.3.0-0`.
 
-Each form means what node-semver expands it to: `^0.2.3` is
-`>=0.2.3 <0.3.0-0`. A range is held as its text, so two spellings of one
-set, such as `1.2` and `1.2.x`, are different values.
+A range is read in one spelling only: no `v` or `=` before a version, no space
+after an operator, `x` inside a version and `*` only on its own, and no build
+metadata. It is held as its text, so two spellings of the same range, such as
+`1.2` and `1.2.x`, are different values.
 
-`semver.satisfies(version, range)` says whether a version is inside a
-range, and never fails. It keeps node-semver's rule for pre-releases,
-which Cargo shares: a version with a pre-release is inside a range only
-where a comparison in the same set names a pre-release of the same major,
-minor and patch. So `^1.2.3` never takes `2.0.0-beta.1`, and `*` takes no
-pre-release.
+`semver.satisfies(version, range)` says whether a version is inside a range,
+and never fails. As in npm and Cargo, a pre-release is inside only where the
+range names a pre-release of the same major, minor and patch, among the
+comparisons that must hold together. So `^1.2.3` never takes `2.0.0-beta.1`,
+and `*` takes no pre-release.
 
 ### Types held as text
 
-The other software types are held as text:
+The other software types are held as text.
 
-- A **`GitRef`** is any name `git check-ref-format --allow-onelevel`
-  accepts: a branch (`main`), a tag, a full ref (`refs/heads/main`) or a
-  commit's full hash. It isn't normalised with `--normalize`, so a leading
-  `/` or a `//` is refused. Its length isn't limited, as git's isn't.
-- A **`PackageUrl`** is ECMA-427's canonical form: `pkg:` with no `//`, a
-  lower-case type, and each component percent-encoded only where §5.4
-  says, in upper-case hex, with none of `A-Z a-z 0-9 . - _ ~ :` encoded.
-  Qualifier keys are lower case, sorted, and each appears once with a
-  value. A subpath has no `.`, `..` or empty segment. A registered type's
-  own rules, such as npm's lower-case names or PyPI's normalisation,
-  aren't checked; checking them would refuse more, never accept more.
-- A **`Cve`** is `CVE-`, a year from 1999, a `-` and a sequence number of
-  four digits, or of five to nineteen digits with no leading zero, in
-  upper case. That is the CVE programme's 2014 syntax, with its JSON
-  schema's limit of nineteen digits.
-- A **`SpdxLicence`** is an SPDX 2.3 expression (Annex D) over the SPDX
-  License List 3.29.0, bundled by Embark's `spdx` crate 0.13.6 (CC0 data,
-  Apache-2.0 code). It holds each identifier as the list spells it,
-  deprecated ones included since they still name a licence; `+`; `WITH`
-  an exception on the list; `AND`, `OR` and parentheses; and
-  `LicenseRef-` and `DocumentRef-` references. Operators are upper case,
-  words are one space apart, and parentheses have no space inside.
-  `NONE` and `NOASSERTION` are values a document uses, not expressions,
-  and are refused.
-- A **`TraceId`** and a **`SpanId`** are W3C Trace Context's ids, in
-  lower-case hexadecimal, never all zeros.
-- A **`TraceParent`**, the header that carries a trace from one service
-  to the next, is text, as `Cidr` is, because no operation reads its
-  parts. Only version `00` is read: it is the one version defined, and
-  its length is fixed. Its flags are any two hex digits.
-- A **`FileName`** is a name every common file system takes:
+#### Source and packages
+
+- **`GitRef`** is any name `git check-ref-format --allow-onelevel` accepts: a
+  branch (`main`), a tag, a full ref (`refs/heads/main`) or a commit's full
+  hash. A leading `/` or a `//` is refused. There is no limit on its length, as
+  in git.
+- **`PackageUrl`** is ECMA-427's canonical form: `pkg:` with no `//`, then a
+  lower-case type.
+  - Parts are percent-encoded only where §5.4 says, in upper-case hex, with
+    none of `A-Z a-z 0-9 . - _ ~ :` encoded.
+  - Qualifier keys are lower case and sorted, each once and with a value. A
+    subpath has no `.`, `..` or empty segment.
+  - A package type's own rules, such as npm's lower-case names, aren't checked.
+- **`SpdxLicence`** is an SPDX 2.3 licence expression over the SPDX License
+  List 3.29.0.
+  - It takes each identifier as the list spells it, deprecated ones included,
+    with `+`, `WITH` an exception on the list, `AND`, `OR`, parentheses, and
+    `LicenseRef-` and `DocumentRef-` references.
+  - Operators are upper case, words are one space apart, and there is no space
+    inside parentheses.
+  - `NONE` and `NOASSERTION` aren't expressions, and are refused.
+- **`Cve`** is `CVE-`, a year from 1999, `-`, and a number of four digits, or
+  of five to nineteen with no leading zero, in upper case.
+
+#### Files and patterns
+
+- **`FileName`** is a name every common file system takes:
   - 1 to 255 bytes of UTF-8;
-  - no `/`, `\`, NUL or other control character, and none of Windows'
-    `< > : " | ? *`;
+  - no `/`, `\`, NUL or other control character, and none of Windows' `< > : "
+    | ? *`;
   - not `.` or `..`, and no space or dot at the end, which Windows drops;
-  - not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to
-    `COM9`, `LPT0` to `LPT9`, with `¹²³`), in any case and with any
-    extension, so `nul.txt` is refused.
-- A **`FilePath`** is written with `/`, as POSIX systems and URLs write
-  one, so a Windows path such as `C:\Users` is refused. It is `/` alone,
-  or names joined by `/`, absolute after a leading `/`, each a `FileName`.
-  It is in its shortest form: no `.` segment, `..` only at the start of a
-  relative path, no empty segment, and no `/` at the end. It is at most
-  4096 bytes, Linux's `PATH_MAX`. It says nothing about where files are
-  kept: the [file stores](16-built-in-services.md#files) never make a key
-  from a name.
-- A **`RegularExpression`** is a pattern that a type's `pattern:` takes
-  ([Constraints](02-values-and-types.md#constraints)), compiled by
-  `jadpo_std::compile_pattern` with the `regex` crate. So backreferences
-  and lookaround are refused, as they are there. It is matched against
-  the whole text, and it isn't empty.
-- A **`ContainerImage`** is an OCI distribution reference, written in
-  full: a registry first (a domain in lower case with a `.` or a port, an
-  IP address, or `localhost`), then the repository's components in lower
-  case, then a tag, a digest or both. So `nginx:1.27`, Docker Hub's short
-  form of `docker.io/library/nginx:1.27`, is refused, and so is a
-  reference with neither a tag nor a digest (an implied `latest`). Each
-  image has one text.
-- A **`Digest`** follows the OCI image specification's grammar. Its
-  registered algorithms are held to their own forms: `sha256` and
-  `blake3` are 64 lower-case hex digits, `sha512` 128. An unregistered
-  algorithm passes when it meets the grammar, as the specification asks.
-- A **`Ulid`** is in upper case only, its first character at most `7`. It
-  isn't ordered, as no type held as text is.
-- An **`IdempotencyKey`**, the key a client sends so that a repeated
-  request isn't carried out twice, is 1 to 255 printable ASCII characters
-  with no `"` or `\` and no space at either end. That lets a structured
-  header field carry it unescaped. The draft standard recommends a UUID
-  but doesn't require one.
-- A **`Doi`** is `10.`, a registrant code of four to nine digits with any
-  subdivisions, `/`, and a suffix of printable characters, its ASCII
-  letters in lower case because the DOI Handbook compares them ignoring
-  case. `doi:` and resolver URLs are refused.
+  - not a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to `COM9`,
+    `LPT0` to `LPT9`, with `¹²³`), in any case and with any extension, so
+    `nul.txt` is refused.
+- **`FilePath`** is `/` alone, or `FileName`s joined by `/`, with a leading `/`
+  if it is absolute. A Windows path such as `C:\Users` is refused.
+  - It is in its shortest form: no `.` or empty segment, `..` only at the start
+    of a relative path, and no `/` at the end. It is at most 4096 bytes.
+  - It says nothing about where files are kept: the [file
+    stores](16-built-in-services.md#files) never make a key from a name.
+- **`RegularExpression`** is a pattern that a type's `pattern:` takes
+  ([Constraints](02-values-and-types.md#constraints)). So backreferences and
+  lookaround are refused. It is matched against the whole text, and isn't
+  empty.
+
+#### Containers
+
+- **`ContainerImage`** is an image's full reference, so each image has one text:
+  - first a registry: a lower-case domain with a `.` or a port, an IP address,
+    or `localhost`;
+  - then the repository, in lower case;
+  - then a tag, a digest or both.
+
+  `nginx:1.27`, short for `docker.io/library/nginx:1.27`, is refused. So is a
+  reference with neither a tag nor a digest, which would mean `latest`.
+- **`Digest`** follows the OCI image specification. `sha256` and `blake3` are
+  64 lower-case hex digits, and `sha512` is 128. Another algorithm passes when
+  it fits the grammar.
+
+#### Identifiers
+
+- **`TraceId`** and **`SpanId`** are W3C Trace Context's IDs, in lower-case
+  hexadecimal, never all zeros.
+- **`TraceParent`** is the header that carries a trace from one service to the
+  next. Only version `00` is read, the one version defined. Its flags are any
+  two hex digits.
+- **`Ulid`** is in upper case only, its first character at most `7`. Like every
+  type held as text, it has no order.
+- **`IdempotencyKey`** is what a client sends so that a repeated request isn't
+  carried out twice. It is 1 to 255 printable ASCII characters, with no `"` or
+  `\` and no space at either end. A UUID is recommended, not required.
+- **`Doi`** identifies a paper or data set: `10.`, a registrant code of four to
+  nine digits with any subdivisions, `/`, and a suffix of printable characters,
+  its ASCII letters in lower case. `doi:` and resolver URLs are refused.
 
 ### Log levels
 
 A **`LogLevel`** is an enum of OpenTelemetry's six severities: `trace`,
-`debug`, `info`, `warn`, `error` and `fatal`. All six are there, so a
-later addition doesn't break a `match`. Its codes are their short names,
-such as `INFO`, read ignoring case, and it is stored by its code, as
-`HttpMethod` is.
+`debug`, `info`, `warn`, `error` and `fatal`. Its codes are their short names,
+such as `INFO`, read in any case. It is stored by its code.
 
-A `LogLevel` isn't ordered, because no enum is yet. So when
-[Telemetry](16-built-in-services.md#telemetry) keeps "logs from
-`LogLevel.warn`", the runtime reads that order itself.
+It has no order, because no enum has one yet.
+[Telemetry](16-built-in-services.md#telemetry) knows the order itself when it
+keeps "logs from `LogLevel.warn`".
 
 ## Groups with the baseline only
 <!-- topic: groups-with-the-baseline-only -->
 
-Many standard types are a value with a check and nothing more: an IBAN, a
-card number, a barcode, an NHS number. They have no operations of their
-own. They do what every standard type does
-([What every standard type can do](#what-every-standard-type-can-do)):
-each is built and checked from text or from its parts, sent, stored and
-shown to people. Their rules are how they are built, which `text.parse`
-and the type's data entry already cover.
+Many standard types are a value with a check and nothing more: an IBAN, a card
+number, a barcode, an NHS number. They have no operations of their own. They
+are built, checked, sent, stored and shown as every standard type is ([What
+every standard type can do](#what-every-standard-type-can-do)).
 
-Here a marketplace pays its sellers into the account they type, takes a
-patient's NHS number from a referral, and shows a card on file by its
-last four digits:
+Here a marketplace reads the account a seller types and a patient's NHS number
+from a referral, and shows a card by its last four digits:
 
 ```jadpo check project=payment-numbers
 type FormText = Text {}
@@ -11685,6 +11318,15 @@ function card_label(card: PaymentCardNumber, viewer: Locale) -> PresentationText
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var account: Iban = attempt Iban(raw) {` | Checks an account's length for its country, and its check digits |
+| `format: NotAnIban` | Building one fails by the rule `format` |
+| `var number: NhsNumber = attempt text.parse(raw, as: NhsNumber) {` | Reads and checks a number |
+| `malformed: NotAnNhsNumber` | Reading one fails with `malformed` |
+| `return text.format(account, locale: viewer)` | Shows the account in groups of four |
+| `return text.format(card, locale: viewer)` | Shows only the last four digits of a card |
+
 ```jadpo check project=payment-numbers file=main.test.jadpo
 test "payment and identity numbers are checked as they are built" {
     var account: Iban = attempt payout_account("GB29NWBK60161331926819")
@@ -11706,8 +11348,8 @@ test "they are shown as they are printed" {
 
 ### Checks beyond a pattern
 
-Most of these types are a `pattern:`. Where a rule is more than a pattern
-can say, such as a check digit, the type names one validator:
+Most of these types are checked against a pattern alone. These check something
+a pattern can't, such as a check digit:
 
 | Group | Validators beyond a pattern |
 |---|---|
@@ -11722,112 +11364,106 @@ can say, such as a check digit, the type names one validator:
 
 ### Payment and identity numbers
 
-Seventeen payment and identity numbers are held as text:
-`PaymentCardNumber`, `CardBin`, `PaymentReference`, `InvoiceNumber`,
-`Iban`, `Bic`, `UkSortCode`, `UkAccountNumber`, `AbaRoutingNumber`,
-`Lei`, `Isin`, `UkUtr`, `UkCompanyNumber`, `UkNationalInsuranceNumber`,
-`UsSsn`, `UsEin` and `NhsNumber`.
+Seventeen payment and identity numbers are held as text: `PaymentCardNumber`,
+`CardBin`, `PaymentReference`, `InvoiceNumber`, `Iban`, `Bic`, `UkSortCode`,
+`UkAccountNumber`, `AbaRoutingNumber`, `Lei`, `Isin`, `UkUtr`,
+`UkCompanyNumber`, `UkNationalInsuranceNumber`, `UsSsn`, `UsEin` and
+`NhsNumber`.
 
-**Held as text.** Each is a type built on `Text` that the standard
-library declares; its stub is `public type Iban = Text {}`. So everything
-[Values and types](02-values-and-types.md) says of text applies:
-construction, literals checked while compiling, `attempt`, JSON (a
-string), storage (a `text` column) and `==`. Your own type can be built
-on one and add rules: `type SterlingIban = Iban { pattern: "GB.*" }`.
+#### Reading and building one
 
-Its pattern, matched against the whole text, and its validator are one
-check. Text that fails it breaks `format`, as text that isn't an `Email`
-does, so there is no new rule name. `text.parse` fails only as
-`malformed`. `text.from` is `type.mismatch`, because the value is text
-already. None of them is ordered.
+Only the electronic form is read: upper case, with no spaces or dashes. That is
+`GB29NWBK60161331926819` for an IBAN, `089999` for a sort code and `123456789`
+for an SSN or an EIN. A form or a printed page often has spaces, so take them
+out first, with `text.replace`.
 
-**The canonical text is the electronic form,** in upper case with no
-spaces or dashes: `GB29NWBK60161331926819`, the sort code `089999`, the
-SSN `123456789` and the EIN `123456789`. Only that form is read, as
-`text.parse` reads only canonical text everywhere, so a printed IBAN and
-lower case are refused. Strip a form's spaces before you build one, with
-`text.replace`. An SSN or an EIN with dashes is the printed form.
+Each is a type built on `Text`, so everything [Values and
+types](02-values-and-types.md) says of text applies. It is sent as a string,
+stored in a `text` column, compared with `==`, and checked when you compile if
+you write it out. You can build a type of your own on one: `type SterlingIban =
+Iban { pattern: "GB.*" }`.
 
-**Shown to people in the printed form,** whatever the locale:
+Text that isn't valid breaks the rule `format`, as text that isn't an `Email`
+does. `text.parse` fails only as `malformed`. `text.from` is `type.mismatch`,
+because the value is text already. None has an order.
 
-- an IBAN in groups of four;
-- a sort code in pairs with dashes, `08-99-99`;
-- a National Insurance number in pairs, `AB 12 34 56 C`;
-- an NHS number in groups of 3, 3 and 4, `943 476 5919`;
-- an EIN as 2 then 7 digits;
-- the others as their canonical text.
+#### Showing one to people
 
-The runtime sees only text, so the checker gives `text.format` the name of
-the standard type the value is held as, as an argument you don't write.
+`text.format` gives the printed form, the same in every locale:
 
-**Masked by `text.format`, to be safe.** A `PaymentCardNumber` and a
-`UsSsn` are shown as their last four only, `•••• 4242` and `•••-••-6789`.
-That is as much of a card number as PCI DSS lets a page show, and how the
-SSA and the IRS shorten an SSN. Code that must show the whole number has
-it as text already.
+| Type | Shown as |
+|---|---|
+| `Iban` | Groups of four: `GB29 NWBK 6016 1331 9268 19` |
+| `UkSortCode` | Pairs with dashes: `08-99-99` |
+| `UkNationalInsuranceNumber` | Pairs: `AB 12 34 56 C` |
+| `NhsNumber` | Groups of 3, 3 and 4: `943 476 5919` |
+| `UsEin` | 2 digits, then 7 |
+| `PaymentCardNumber` | Its last four only: `•••• 4242` |
+| `UsSsn` | Its last four only: `•••-••-6789` |
+| The others | As they are |
 
-**Personal data.** Each type names the
-[personal data category](15-personal-data.md#marking-personal-fields)
-its values are in, whatever field holds them:
+The last four digits are as much of a card number as PCI DSS lets a page show.
+Code that must show the whole number already has it as text.
+
+#### Personal data
+
+These types carry a [personal data
+category](15-personal-data.md#marking-personal-fields), whatever field holds
+them:
 
 - `financial` for a card number, an IBAN and a UK account number;
 - `government_id` for a National Insurance number, an SSN and a UTR;
 - `health` for an NHS number.
 
-[Personal data](15-personal-data.md) treats a field of such a type as
-marked with that category: hashed in logs, kept out of caches when the
-category is sensitive, and its reads recorded. Logs carry no values,
-only a failure's code and a fault, so nothing writes one in clear. The
-[check of what reaches a model](21-ai.md#personal-data-sent-to-a-model)
-already reads the category. A failed assertion in `jadpo test` still
-shows the value it compared, which is test data.
+A field of such a type is treated as marked with that category. It is hashed in
+logs, and when the category is sensitive it is kept out of caches and its reads
+are recorded ([Personal data](15-personal-data.md#what-is-built)). The [check
+of what reaches a model](21-ai.md#personal-data-sent-to-a-model) reads the
+category too. A failed assertion in `jadpo test` does show the value it
+compared, which is test data.
 
-**The validators:**
+#### What each check covers
 
-- an IBAN's mod-97, with each country's length from SWIFT's IBAN
-  Registry. A country the registry adds later is refused until a release
-  adds it, as a new currency is;
-- an LEI's ISO 7064 mod 97-10;
-- a card number's Luhn check;
-- an ISIN's Luhn check over its letters as numbers;
-- an ABA routing number's 3-7-1 checksum;
-- an NHS number's mod-11. A check digit of 10 is never issued;
-- a National Insurance number's prefix rules, from HMRC's NIM39110, with
-  a suffix of A to D only;
-- a BIC's country, its fifth and sixth letters, which must be a current
-  ISO 3166-1 code as `Country` holds them, or Kosovo's user-assigned
-  `XK`, which SWIFT issues BICs under as it does IBANs. So `YU`, which was
-  withdrawn, is refused.
+| Type | What is checked |
+|---|---|
+| `Iban` | Its check digits (mod 97), and its length for its country, from SWIFT's registry. A country the registry adds later is refused until a release adds it |
+| `Lei` | Its check digits (ISO 7064 mod 97-10) |
+| `PaymentCardNumber` | Its check digit (Luhn) |
+| `Isin` | Its check digit (Luhn, with letters as numbers) |
+| `AbaRoutingNumber` | Its 3-7-1 checksum |
+| `NhsNumber` | Its check digit (mod 11). A check digit of 10 is never issued |
+| `UkNationalInsuranceNumber` | HMRC's rules for the prefix, and a suffix of A to D |
+| `Bic` | Its country, the fifth and sixth letters: a current ISO 3166-1 code, or Kosovo's `XK`, which SWIFT uses. So `YU`, which was withdrawn, is refused |
 
-The rest are patterns: a card BIN of 6 or 8 digits; a payment reference
-of up to 18 of Bacs's characters; an invoice number of 1 to 200
-characters with no control character and no space at either end; a sort
-code; an account number; a UTR; a company number; an EIN; and an SSN,
-with the areas, groups and serials the SSA never issues refused.
+The rest are patterns:
 
-The UK modulus check needs a sort code and an account number together, so
-it belongs to `BankAccount`, under [Bank accounts](#bank-accounts).
+- a card BIN of 6 or 8 digits;
+- a payment reference of up to 18 of the characters Bacs allows;
+- an invoice number of 1 to 200 characters, with no control character and no
+  space at either end;
+- a sort code, an account number, a UTR, a company number and an EIN;
+- an SSN, except the areas, groups and serials the SSA never issues.
 
-**Test values are published ones** where a scheme publishes them:
-SWIFT's registry IBANs, Stripe's test cards, the NHS Number standard's
-example and its 999 test range, Vocalink's modulus checking test cases
-and GLEIF's LEIs. Where a scheme publishes none, they are made up to the
-rules. Each type's entry says which.
+The UK's modulus check needs a sort code and an account number together, so
+`BankAccount` makes it ([Bank accounts](#bank-accounts)).
 
-Its handling is [Personal data's](15-personal-data.md#what-is-built): a
-field of one of these types is hashed in logs, and its reads are recorded
-when its category is sensitive.
+#### Values to test with
+
+For your own tests, use values a scheme publishes: SWIFT's registry IBANs,
+Stripe's test cards, the NHS Number standard's example and its 999 range,
+Vocalink's modulus test cases and GLEIF's LEIs. Each type's page says whether
+its example is published or made up to the rules.
 
 ## Cards and identity documents
 <!-- topic: cards-and-identity-documents -->
 
-Cards and identity documents are numbers a person holds: a card's brand
-and last four digits, its expiry, a VAT number or tax id, a passport or a
-driving licence. Each number is checked against its country's published
-form, and the ones that identify a person are shown masked.
+Use these types for a card's brand and last four digits, its expiry, a VAT
+number or tax ID, a passport or a driving licence. Each number is checked
+against its country's published form. The ones that identify a person are shown
+masked.
 
-Here is a card number, kept only as its brand and last four digits. Save
-this as `main.jadpo` and run `jadpo test main.jadpo`:
+Here a card number is cut down to its brand and last four digits. Save this as
+`main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=cards-first
 test "a card is kept as its brand and last four digits" {
@@ -11836,12 +11472,14 @@ test "a card is kept as its brand and last four digits" {
 }
 ```
 
-`PaymentCardNumber`, `Locale`, `money.` and `text.` are built in, so the example
-declares nothing.
+`money.mask` works the brand out from the number's first digits.
+`PaymentCardNumber`, `Locale`, `money.` and `text.` are built in, so there is
+nothing to declare.
 
-Here a shop keeps what it may of a customer's card once its payment
-provider has the number, checks a supplier's VAT number by its country's
-form, and records the passport a traveller shows:
+### A card, a VAT number and a passport
+
+Here a shop keeps the part of a card it is allowed to, checks a supplier's VAT
+number, and shows a traveller's document:
 
 ```jadpo check project=cards-and-documents
 type FormText = Text {}
@@ -11875,6 +11513,14 @@ function document_label(held_document: IdentityDocument, viewer: Locale) -> Pres
     return text.format(held_document, locale: viewer)
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `return money.mask(card)` | Gives a `MaskedCardNumber`, safe to keep |
+| `var number: VatNumber = attempt text.parse(raw, as: VatNumber) {` | Reads a VAT number, its country's code first |
+| `malformed: NotAVatNumber` | The text isn't a VAT number at all |
+| `number_of_country: NotAVatNumber` | It doesn't fit its country's form |
+| `return text.format(held_document, locale: viewer)` | Shows only the last four of the document's number |
 
 ```jadpo check project=cards-and-documents file=main.test.jadpo
 test "a card is kept as its brand and last four" {
@@ -11914,9 +11560,9 @@ test "an identity document is shown by its number's last four" {
 }
 ```
 
-A number written out with its country is checked while compiling. A
-French passport's number is two digits, two letters and five digits, so
-this one is refused:
+A number written out with its country is checked when you compile. A French
+passport number is two digits, two letters and five digits, so this one is
+refused:
 
 ```jadpo check project=passport-form expect=type.invalid_literal
 /// The passport a traveller showed at the desk.
@@ -11944,159 +11590,122 @@ check failed: 1 error, 1 file
 
 ### Cards
 
-- **`CardBrand`** is the eight schemes that issue cards under ranges of
-  their own worldwide: American Express, Diners Club, Discover, JCB,
-  Maestro, Mastercard, UnionPay and Visa. No authority gives them codes,
-  so each variant's code is its own name, `american_express`, as a
-  `Continent`'s is. It is shown by the scheme's own name in every locale,
-  "American Express". It isn't personal data.
-- **`MaskedCardNumber`** is what a shop may keep of a card once its
-  payment provider has the number: its last four digits, `last_four`, and
-  its `brand`, a `CardBrand` that is `none` for a card no listed scheme
-  issued. It has no single text form. Its JSON is its parts, and it is
-  stored as a column per part. It is shown as a receipt prints it,
-  `Visa •••• 4242`, or `•••• 1234` with no brand. It is `financial`
-  personal data, as the number is.
-- **`money.mask(card)` makes one** from a `PaymentCardNumber`. It is an
-  operation rather than `MaskedCardNumber(card)`, because a construction
-  converts only between types with one representation
-  ([Creating values](02-values-and-types.md#creating-values)). It takes
-  the brand from the longest issuer range the number starts with:
-  Discover Global Network's published ranges for Discover, Diners Club
-  International, JCB and UnionPay; Mastercard's for its 2-series; and the
-  long-known ranges for Visa, American Express and Maestro.
-- **`CardExpiry`** is a `year` from 2000 to 2099 and a `month`, the year
-  first so that it orders as a month does. Its canonical text is ISO
-  8601's `2028-12`, and only that is read. It is shown as the card prints
-  it, `12/28`, in every locale; the bounds on the year keep that to one
-  month. It is sent as its text and stored as two `integer` columns. It is
-  `financial` personal data, as PCI DSS counts it. No operation says
-  whether a card has expired on a given day.
+- **`MaskedCardNumber`** is what a shop may keep of a card once its payment
+  provider has the number: `last_four`, and `brand`, which is `none` for a card
+  no listed scheme issued. It is shown as `Visa •••• 4242`, or `•••• 1234` with
+  no brand. It has no single text form. It is sent as its parts and stored as a
+  column for each. It is `financial` personal data.
+- **`money.mask(card)` makes one.** You can't write `MaskedCardNumber(card)`,
+  because that form converts only between types held the same way ([Creating
+  values](02-values-and-types.md#creating-values)). The brand comes from the
+  longest issuer range the number starts with.
+- **`CardBrand`** is American Express, Diners Club, Discover, JCB, Maestro,
+  Mastercard, UnionPay or Visa. Its code is its own name, `american_express`,
+  and it is shown by the scheme's name in every locale. It isn't personal data.
+- **`CardExpiry`** is a `year` from 2000 to 2099 and a `month`. Its text is
+  `2028-12`, the only form read, and it is shown as the card prints it,
+  `12/28`. It is sent as its text and stored in two `integer` columns. It is
+  `financial` personal data. No operation says whether a card has expired on a
+  given day.
 
 ### Document numbers
 
-A document's number is in upper case with no spaces or punctuation, as
-the payment numbers are, and it fits its country's published form. The
-named rule is `number_of_country`, or `number_of_kind_and_country` for an
-`IdentityDocument`:
+A document's number is in upper case with no spaces or punctuation, and fits
+its country's published form. The rule is `number_of_country`, or
+`number_of_kind_and_country` for an `IdentityDocument`:
 
-- where a literal writes the kind and the country, the rule is proved
-  while compiling, as the passport example above shows;
-- where the value is built from other values, it is built with
-  `attempt`;
-- in text and JSON, a number that doesn't fit breaks the rule by name.
+- A literal that writes the kind and the country is checked when you compile.
+- One built from other values needs `attempt`.
+- In text and JSON, a number that doesn't fit breaks the rule by name.
 
-A country that publishes no form takes any number within the type's
-bounds: 1 to 25 capitals and digits, the longest a US state's licence
-number may be by AAMVA's 2020 card standard, or 2 to 15 for a VAT number.
-So a number is never refused for its country alone. A release adds
-countries as their forms are published.
+Where a country publishes no form, any number within the type's bounds is
+taken: 1 to 25 capitals and digits, or 2 to 15 for a VAT number. So a number is
+never refused for its country alone. Later releases add countries as they
+publish their forms.
 
 ### VAT numbers and tax ids
 
-**`VatNumber`** is a `Country` and its number. Its canonical text is the
-one VIES, the EU's VAT checking service, uses: the country's code, then
-the number, `GB980780684`.
+**`VatNumber`** is a `Country` and its number, written with the country's code
+first: `GB980780684`. Greece's code here is `EL`, so `GR...` is malformed.
+Northern Ireland's `XI` isn't a country code, so a trader there uses its `GB`
+number.
 
-- Greece's code is `EL`, so `GR...` is malformed.
-- Northern Ireland's `XI` isn't a country code, so a trader there has its
-  `GB` number.
-- It is sent as that text, stored as a column per part, and shown as it
-  is, because a business prints it on its invoices. It isn't personal
-  data, as a US EIN isn't.
+It is sent as that text, stored as a column for each part, and shown as it is,
+because a business prints it on its invoices. It isn't personal data.
 
-The forms come from VIES's table for the 27 member states; HMRC's for the
-United Kingdom, with its mod-97 check and the 9755 variant for newer
-numbers, a branch's three digits unchecked; Norway's and Switzerland's
-mod-11 organisation numbers with their `MVA` and `MWST` suffixes; and,
-outside Europe, Australia's ABN, whose check the ABR publishes.
+| Countries | What is checked |
+|---|---|
+| The 27 EU members | The form in the table of VIES, the EU's checking service. Germany's and France's check digits and Ireland's check letter are checked too. The other countries' aren't, because the Commission doesn't publish how. A French key with a letter is unchecked, and Ireland's old numbers with `+` or `*` aren't read |
+| United Kingdom | HMRC's form and check digits, the newer 9755 kind included. A branch's three digits are unchecked |
+| Norway, Switzerland | The organisation number's check digit, with the suffix `MVA` or `MWST` |
+| Australia | The ABN and its check |
 
-The European Commission publishes no member state's check digit. So only
-Germany's (ISO 7064 MOD 11,10), France's (a key of two digits; one with a
-letter is unchecked) and Ireland's check letter are checked, since every
-number those authorities issue passes them. Ireland's old numbers with
-`+` or `*` aren't read.
+**`TaxId`** is a `Country` and its number, and doesn't say which scheme it is
+from. If your code needs one scheme, use that scheme's type: `UkUtr`, `UsSsn`
+or `UsEin`. A number fits any of its country's forms:
 
-**`TaxId`** is a `Country` and its number, with no scheme. The OECD's
-common reporting standard records a jurisdiction and a tax
-identification number (TIN), and code that needs one scheme has that
-scheme's type: `UkUtr`, `UsSsn` or `UsEin`. A number fits any of its
-country's forms, from the OECD's TIN page for each country and the EU's
-TIN algorithms (DG TAXUD's functional specification 5.03, 2017-02-24):
-
-- the United Kingdom's UTR, unchecked because HMRC publishes no check, or
-  its National Insurance number;
-- Germany's tax identification number, with its repetition rule;
-- France's numéro fiscal;
-- Ireland's PPS number;
-- the US SSN, ITIN and EIN, by the prefixes the IRS assigns;
-- India's PAN;
-- Australia's tax file number, the older eight-digit form by its length
-  only because its check isn't published;
-- Canada's SIN, by its Luhn check.
+| Country | Takes |
+|---|---|
+| United Kingdom | A UTR, unchecked because HMRC publishes no check, or a National Insurance number |
+| Germany | The tax identification number, with its rule on repeated digits |
+| France | The numéro fiscal |
+| Ireland | The PPS number |
+| United States | An SSN, ITIN or EIN, by the prefixes the IRS assigns |
+| India | The PAN |
+| Australia | The tax file number. The older eight-digit kind is checked only for its length |
+| Canada | The SIN, with its Luhn check |
 
 ### Passports, licences and identity documents
 
-**`PassportNumber`** and **`DrivingLicenceNumber`** are a `Country` and a
+**`PassportNumber`** and **`DrivingLicenceNumber`** are each a `Country` and a
 number.
 
-- Passports: the United Kingdom's nine digits (HMPO); Germany's nine
-  characters of its 26 (the Federal Interior Ministry); the United
-  States' nine digits, or a letter and eight (the State Department); and
-  France's, Ireland's, India's, Canada's and Japan's forms as their
-  offices state them.
-- Licences: Great Britain's by the pattern DVLA's own API checks;
-  Northern Ireland's eight digits; Germany's eleven characters, its check
-  digit unchecked because its algorithm is published only second-hand;
-  and India's fifteen. France and Ireland publish no form, and the United
-  States has none nationally, so each takes the bounds.
+| Country | Passport | Driving licence |
+|---|---|---|
+| United Kingdom | Nine digits | Great Britain's by DVLA's pattern, Northern Ireland's eight digits |
+| Germany | Nine of its 26 allowed characters | Eleven characters, the check digit unchecked |
+| United States | Nine digits, or a letter and eight | No national form, so the bounds above |
+| France, Ireland | The form their offices state | None published, so the bounds above |
+| India | The form its office states | Fifteen characters |
+| Canada, Japan | The form their offices state | The bounds above |
 
-**`IdentityDocument`** is its `kind`, its `country`, its `number`, and
-the day it `expires`, which may be `none`, as Spain's DNI for someone
-over 70 never expires. The kind is `IdentityDocumentKind`, a standard enum of
-`passport`, `identity_card`, `driving_licence` and `residence_permit`,
-each its own code, shown as its code.
+**`IdentityDocument`** has a `kind`, a `country`, a `number`, and the day it
+`expires`, which may be `none`: Spain's identity card for someone over 70 never
+expires. The kind is an `IdentityDocumentKind`: `passport`, `identity_card`,
+`driving_licence` or `residence_permit`, shown as its code.
 
-The number fits its kind and country: a passport's or a licence's forms
-above, Germany's identity card, Ireland's Passport Card, and India's
-Aadhaar number by Verhoeff's check (UIDAI). No residence permit's form is
-published, and the United Kingdom, the United States and France publish
-no identity card's.
+Its number is checked by its kind and country. That covers the passports and
+licences above, Germany's identity card, Ireland's Passport Card, and India's
+Aadhaar number with its check digit. The United Kingdom, the United States and
+France publish no form for an identity card, and no country does for a
+residence permit.
 
 ### Masking, test values and shapes
 
-**Masked by `text.format`, to be safe.** A `TaxId`, a `PassportNumber`, a
-`DrivingLicenceNumber` and an `IdentityDocument` are shown as their
-number's last four, `•••• 6789`, as a card number and an SSN are. Each is
-`government_id` personal data, which identifies its holder to the state.
-Code that must show the whole number reads `number`.
+**Masking.** `text.format` shows only the last four of a `TaxId`, a
+`PassportNumber`, a `DrivingLicenceNumber` and an `IdentityDocument`: `••••
+6789`. Each is `government_id` personal data. Code that must show the whole
+number reads `number`.
 
-**Test values are published ones** where an issuer publishes them: DVLA's
-licence examples, the EU's TIN samples, the OECD's PAN, the ATO's own ABN
-and Stripe's test cards. Some come from a company printing its own: SAP's,
-TotalEnergies', Google Ireland's and Equinor's VAT numbers. Elsewhere they
-are made up to the rules. `documents::DOCUMENT_EXAMPLES` holds a valid
-and an invalid number for each rule, for GB, DE, FR, IE, US and one
-country outside Europe (Australia, India or Japan), for each type.
+**Values to test with.** Use ones an issuer publishes: DVLA's licence examples,
+the EU's TIN samples, the OECD's PAN, the ATO's own ABN and Stripe's test
+cards.
 
-**No shapes.** `type.standard_exists` matches none of these objects,
-because `{ country, number }` is too common in applications' own types to
-be a sign that a type is one.
+**No shapes.** `type.standard_exists` matches none of these types, because `{
+country, number }` is too common in an app's own types.
 
-The money group's records are under
-[Money and payments](#money-and-payments), and `BankAccount` under
-[Bank accounts](#bank-accounts).
+The other money types are under [Money and payments](#money-and-payments), and
+`BankAccount` under [Bank accounts](#bank-accounts).
 
 ## Names, addresses and countries
 <!-- topic: names-addresses-and-countries -->
 
-These types hold people's names, postal addresses and email addresses,
-and the closed lists every app needs: countries and their subdivisions,
-languages, scripts, continents, nationalities. Each list is a built-in
-enum, read by its code and shown by its name in the reader's language.
+Use these types for people's names, postal addresses and email addresses, and
+for lists every app needs, such as countries and languages. Each list is a
+built-in enum. You read it by its code and show it by its name in the reader's
+language.
 
-Here is one of those lists. Save this as `main.jadpo` and run `jadpo test
-main.jadpo`:
+Here is a country. Save this as `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=people-first
 test "a country is written by its code and shown by its name" {
@@ -12106,11 +11715,14 @@ test "a country is written by its code and shown by its name" {
 }
 ```
 
-`Country`, `Locale` and `text.` are built in, so the example declares nothing.
+`text.from` gives the code, and `text.format` gives the name in the reader's
+language. `Country`, `Locale` and `text.` are built in, so there is nothing to
+declare.
 
-Here a shop sends parcels abroad and prints each label for the person who
-packs it, greets its customers by name, and reads the countries a
-supplier's file gives by their three-letter codes:
+### Labels, greetings and country codes
+
+Here a shop prints a parcel's label for the person who packs it, greets
+customers by name, and reads three-letter country codes from a supplier's file:
 
 ```jadpo check project=people-and-places
 type FileText = Text {}
@@ -12138,6 +11750,13 @@ function supplier_country(raw: FileText) fails UnknownCountry -> Country {
     return made_in
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `return text.format(parcel_to, locale: packer)` | Lays the address out in its country's order |
+| `return text.format(customer, locale: viewer)` | Puts the name in the order the reader's language uses |
+| `var made_in: Country = attempt text.parse(raw, as: Country, form: CodeForm.alpha3) {` | Reads a three-letter code. Without `form:` it reads the two-letter one |
+| `malformed: UnknownCountry` | No country has that code |
 
 ```jadpo check project=people-and-places file=main.test.jadpo
 test "an address is in its country's order for the reader" {
@@ -12187,9 +11806,10 @@ test "a closed list reads its codes and its other code systems" {
 }
 ```
 
-A name and an address are stored as a column per part, so a query can
-read a town or a country as it reads any column. They come back as they
-were written:
+### Storing a name and an address
+
+A name and an address are stored as a column for each part, so a query can read
+a town or a country as it reads any column:
 
 ```jadpo check project=recipient-addresses file=app.jadpo hidden
 application {}
@@ -12273,203 +11893,160 @@ test "a name and an address are kept part by part" {
 
 ### The lists, and where they come from
 
-Each list is shipped with the release, generated once into
-`jadpo_std::standard::places_data`:
+Each list comes with the release:
 
-- `Country` is ISO 3166-1's 249 assigned codes as CLDR 48.2 carries them:
-  its regular regions, less the exceptionally reserved `AC`, `CP`, `CQ`,
-  `DG`, `EA`, `IC` and `TA` and the user-assigned `XK`. Its alpha-3 and
-  numeric codes come from CLDR's code mappings. Its retired codes are the
-  eleven ISO 3166-3 codes CLDR marks deprecated (`AN`, `BU`, `CS`, `DD`,
-  `FX`, `NT`, `SU`, `TP`, `YD`, `YU`, `ZR`), shown by ISO 3166-3's English
-  names, because CLDR names none of them.
-- `CountrySubdivision` is ISO 3166-2 as CLDR 48.2 carries it: 5,027
-  codes, with the 626 that CLDR marks deprecated retired.
-- `Language` is ISO 639-1's 183 codes, from the Library of Congress's ISO
-  639-2 list (2026-10-18). Its alpha-3 form is ISO 639-2/T. `in`, `iw`,
-  `ji`, `jw` and `mo` are retired. A language with only a three-letter
-  code isn't in the list.
-- `WritingScript` is ISO 15924's 224 codes (2026-10-18), less the
-  private-use range. Its numeric form is ISO 15924's number.
-- `Continent` is UN M49's five regions, and Antarctica, which M49 lists
-  beside them. It follows the authority's list, so the Americas are one
-  region. Its codes are digits, so each variant's code is its own name, as
-  a `Weekday`'s is, and M49's number is its numeric form.
-- `TextDirection` is the enum `locale.direction` gives. Its codes are
-  `ltr` and `rtl`, as HTML's `dir` attribute writes them.
-- `Nationality` takes `Country`'s codes and names, as a passport names a
-  nationality by its country. CLDR has no names for nationalities, and
-  ICAO's codes for travel documents belong to `IdentityDocument`.
-- `Currency` also holds the six codes ISO 4217 has withdrawn since 2021
-  (`ANG`, `BGN`, `CUC`, `HRK`, `SLL`, `ZWL`), retired.
+| List | What it holds |
+|---|---|
+| `Country` | ISO 3166-1's 249 assigned codes, with their three-letter and numeric codes. Reserved and user-assigned codes (`AC`, `CP`, `CQ`, `DG`, `EA`, `IC`, `TA`, `XK`) are left out. Eleven are retired: `AN`, `BU`, `CS`, `DD`, `FX`, `NT`, `SU`, `TP`, `YD`, `YU`, `ZR` |
+| `CountrySubdivision` | ISO 3166-2's 5,027 codes, 626 of them retired |
+| `Language` | ISO 639-1's 183 codes, with their three-letter ISO 639-2/T codes. `in`, `iw`, `ji`, `jw` and `mo` are retired. A language with only a three-letter code isn't in the list |
+| `WritingScript` | ISO 15924's 224 codes, without the private-use ones, and their numbers |
+| `Continent` | UN M49's five regions, and Antarctica. The Americas are one region. Its code is its own name, and M49's number is its numeric form |
+| `TextDirection` | What `locale.direction` gives: `ltr` or `rtl`, as in HTML's `dir` |
+| `Nationality` | `Country`'s codes and names, as a passport names a nationality by its country |
+| `Currency` | Also holds the six codes withdrawn since 2021, retired: `ANG`, `BGN`, `CUC`, `HRK`, `SLL`, `ZWL` |
+
+Countries, their subdivisions and the names of both come from CLDR 48.2.
+Languages and scripts are as published on 2026-10-18.
 
 ### Closed lists are enums
 
-A standard type is a built-in enum when its list is closed, published by
-an authority and rarely changes, as `Locale`, `Zone` and `Weekday` are. A
-huge or fast-changing list stays text with a `pattern:`: `IataAirport`,
-`PostalCode`, `HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`.
-Where this page says so it is also checked against its list. A list its
-owner licenses never is
-([Checking a code against its list](#checking-a-code-against-its-list)).
+A standard type is an enum when an authority publishes its list, the list is
+closed, and it rarely changes, as with `Locale`, `Zone` and `Weekday`. A huge
+or fast-changing list stays text with a pattern: `IataAirport`, `PostalCode`,
+`HsCode`, `UnLocode`, `Icd10Code`, `SpdxLicence`, `Emoji`. Some of those are
+also checked against their list, where this page says so. A list its owner
+licenses never is ([Checking a code against its
+list](#checking-a-code-against-its-list)).
 
-- `HttpStatus` stays a number, because its registry is open by design: an
-  unknown code is still a status.
+- `HttpStatus` stays a number, because an unknown code is still a status.
 - `CallingCode` stays text, because its codes are digits.
-- `CountrySubdivision`, about 5,000 codes with a few changes a year, is
-  an enum. Validating an address needs the list anyway, CLDR names each
-  subdivision, and its changes arrive with releases, as the time-zone
-  database's do.
 
-Jadpo doesn't match names such as "England" or "UK" to codes, in
-`text.parse` or in any operation. Which name means which code is a
-judgement, and it differs by locale: England is
-`CountrySubdivision.gb_eng`, not a country. A dropdown built from `.all`
-already asks a person to pick. A package can offer name matching if an
-import needs it.
+Jadpo doesn't match names such as "England" or "UK" to codes. Which name means
+which code is a judgement, and it differs by language: England is
+`CountrySubdivision.gb_eng`, not a country. For a form, offer a dropdown built
+from `.all`. If an import needs to match names, a package can.
 
 ### Variants and `.all`
 
 A variant is its code in lower case with `_` for `-`:
-`CountrySubdivision.gb_eng`, as `Locale` writes its variants. A code that
-is `all`, which lists the variants, takes a trailing `_`: `Currency.all_`,
-as `true`, `false` or `none` would, which no variant takes. Any other
-reserved word is a variant as it is: `Country.in`, `Language.or`.
+`CountrySubdivision.gb_eng`. A code that is `all` takes a `_` at the end:
+`Currency.all_`. Any other reserved word is a variant as it is: `Country.in`,
+`Language.or`.
 
-**`.all`** lists an enum's variants in its order, a closed list's by
-code, as a `List` of the enum. Retired codes are left out, because a
-dropdown never offers Yugoslavia. On an enum whose variants carry data,
-`.all` is `type.unknown_enum_variant`, and a variant called `all` is
-`type.reserved_variant_name`.
+**`.all`** gives an enum's variants as a `List`, in the enum's order, which for
+these lists is by code. Retired codes are left out, so a dropdown never offers
+Yugoslavia. On an enum whose variants carry data, `.all` is
+`type.unknown_enum_variant`. An enum of yours can't have a variant called `all`
+(`type.reserved_variant_name`).
 
 ### Retired codes
 
-A retired code is refused where code writes it as a value, comparisons
-included: `type.variant_retired`. You can decline it, and the decline's
-reason says why the code still needs the old value. A `match` arm on a
-retired code isn't refused, because it only reads, and a `match` lists
-every variant anyway ([Match](03-logic.md#match)).
+Writing a retired code as a value, in a comparison too, is
+`type.variant_retired`. If your code still needs one, decline the rule, and
+give the reason. A `match` arm on a retired code is fine, because it only
+reads, and a `match` lists every variant anyway ([Match](03-logic.md#match)).
 
 ### Reading codes: `form:`
 
-`form:` picks which of a list's code systems to read or write, as a
-`CodeForm` written out: `CodeForm.alpha3`, `CodeForm.numeric`. A value
-held in a variable is `type.mismatch`. A form the type has no codes in is
-`type.temporal_option_unused`, as an option that means nothing for a type
-is.
+`form:` picks which of a list's kinds of code to read or write:
+`CodeForm.alpha3` for three letters, `CodeForm.numeric` for digits. Write it
+out in the call. A variable there is `type.mismatch`, and a form the type has
+no codes in is `type.temporal_option_unused`.
 
-`text.parse` reads a form's code ignoring case. Where a retired variant
-shares a code with a current one, the code reads as the current one:
-`ind` is `Language.id`, not `Language.in`.
+`text.parse` reads a code in any case. Where a retired code and a current one
+are the same in that form, you get the current one: `ind` is `Language.id`, not
+`Language.in`.
 
-At a boundary, such as a request, JSON, a CSV cell or a setting, a
-standard enum's code is read ignoring case and written back in its
-canonical case. No two codes in these lists differ only by case, so that
-is safe. An unknown code is `invalid_value` naming the field, with the
-rule `variant`. Spaces and other spellings are still refused.
+In a request, JSON, a CSV cell or a setting, a standard enum's code is also
+read in any case, and written back in its proper case. An unknown code is
+`invalid_value` naming the field, with the rule `variant`. Spaces and other
+spellings are refused.
 
 ### Stored and shown
 
-**Stored:** a closed list's column holds its code, as `Currency`'s does:
-`GB`, and `IN` rather than `in`. An object is stored as a column per
-part, named `<field>_<part>`. A part that may be `none` is a column that
-may be `NULL`. A `PostalAddress`'s lines are a `text[]` column, and its
-country is its code.
+**Stored:** a list's column holds its code, such as `GB`. An object is stored
+as a column for each part, named `<field>_<part>`, which may be `NULL` where
+the part may be `none`. A `PostalAddress`'s lines are a `text[]` column, and
+its country is its code.
 
-**Shown:** a country, a continent, a language and a script by CLDR's name
-in the reader's locale, through ICU4X's display names, and a withdrawn
-code by its list's English name. A subdivision is shown by CLDR's English
-name in every locale, because CLDR names few in other languages and
-ICU4X doesn't include them. A continent is shown by CLDR's name for its
-M49 region, and Antarctica by its territory's name.
+**Shown:** a country, a continent, a language and a script are shown by their
+name in the reader's language. A subdivision and a retired code are shown by
+their English name in every locale.
 
 ### People's names
 
-**`PersonName`** is a given name and, where the person has one, a family
-name. A single name is a given name, as CLDR holds a mononym, so no rule
-across the fields is needed. It has no single text form, and its JSON is
+**`PersonName`** is a `given` name and, where the person has one, a `family`
+name. A single name is a given name. It has no single text form, and is sent as
 its parts.
 
-`text.format` applies CLDR's medium, formal pattern for referring to a
-person, from CLDR 48.2's person-name data:
+`text.format` puts the name in the right order, by CLDR's formal pattern:
 
-- the name's locale is the reader's when the name is in the reader's
-  script; otherwise it is the likeliest locale for the name's script,
-  which then formats it;
-- the reader's locale's lists give the order of the parts;
-- the name's locale gives the space between them, none in Japanese.
-
-Jadpo applies the patterns itself. ICU4X's formatter is experimental,
-leaves a pattern's literals behind ("Ada Lovelace ,") and doesn't work out
-the order.
+- When the name is in the reader's script, it follows the reader's language.
+  Otherwise it follows the likeliest language for the name's script.
+- The reader's language decides which part comes first.
+- The name's own language decides the space between them: none in Japanese.
 
 ### Addresses
 
-**`PostalAddress`** is its lines as written, then a locality, a region
-and a postal code, each one line that may be `none`, and its `Country`.
-The region is text as the envelope writes it, not a
-`CountrySubdivision`. A dependent locality or a sorting code goes in the
-lines, and the recipient's name is your application's own field.
+**`PostalAddress`** has its `lines` as written, then a `locality`, a `region`
+and a `postal_code`, each one line that may be `none`, and a `country`. The
+region is text as the envelope writes it, not a `CountrySubdivision`. Put
+anything smaller than a locality, or a sorting code, in the lines. Keep the
+recipient's name in a field of your own.
 
-CLDR has no address formats, so `text.format` uses libaddressinput's,
-Google's formats from UPU data (Apache-2.0, commit `81eb962` of
-2026-05-15):
+`text.format` lays it out in its country's format, from the data behind
+Google's libaddressinput:
 
-- a reader of one of the country's languages gets the country's own
-  format, and anyone else its Latin-script format;
-- the text between two fields appears only where the fields beside it
-  are there;
-- the country's CLDR name comes last for a reader in another country.
+- A reader of one of the country's languages gets the country's own format, and
+  anyone else its Latin-script format.
+- Text between two fields appears only where the fields beside it are there.
+- The country's name comes last, for a reader in another country.
+- Nothing is put in capitals.
 
-Nothing is put in capitals. UPU's capitals are for the envelope, not for
-people reading.
-
-**`EmailWithName`** is a name that may be `none` and an `Email`. Its
-canonical text is RFC 5322's mailbox with RFC 6532's UTF-8:
-`Ada Lovelace <ada@example.com>`. The name is quoted only where it must
-be, and an address with no name is written alone. Only that text is
-read. Its JSON is its parts.
+**`EmailWithName`** is a name, which may be `none`, and an `Email`. Its text is
+`Ada Lovelace <ada@example.com>`, as RFC 5322 and RFC 6532 write it, and only
+that is read. The name is quoted only where it must be, and an address with no
+name is written alone. It is sent as its parts.
 
 ### Lines and other text
 
-**A line**, an object's part of text, is 1 to 200 characters with no
-control character and no space at either end, as an invoice number is. A
-literal is checked while compiling.
+**A line** is 1 to 200 characters with no control character and no space at
+either end. A literal is checked when you compile.
 
 These are held as text:
 
 - `GivenName` and `FamilyName` are a line;
 - `Username` is `[a-z0-9_.-]{1,64}`;
-- `PhoneExtension` is up to 20 digits, the longest libphonenumber reads
-  after `ext.`;
-- `Uprn`, a UK property's unique reference number, is 1 to 12 digits with
-  no leading zero, held as text so that no digit is lost.
+- `PhoneExtension` is up to 20 digits;
+- `Uprn`, a UK property's reference number, is 1 to 12 digits with no leading zero.
 
 ### Personal data and shapes
 
-**Personal data:** a name, a given or family name and a username are
-`identifying`; an email address, a mailbox, an address, an extension and a
-UPRN are `contact`; a nationality is `demographic`. The lists of places aren't
-personal data. Erasure clears a name, a given or family name, an email address,
-a mailbox, a phone number and an address with no `personal:`
-([Contact details and names need no mark](15-personal-data.md#contact-details-and-names-need-no-mark));
-the others only when marked.
+| Category | Types |
+|---|---|
+| `identifying` | A name, a given or family name, a username |
+| `contact` | An email address, with or without a name, a postal address, a phone extension, a UPRN |
+| `demographic` | A nationality |
 
-**No shapes:** `type.standard_exists` matches none of the objects,
-because `{ name, email }` and `{ first_name, last_name }` are too common
-in applications' own types to be a sign that a type is one.
+The lists of places aren't personal data. Erasure clears a name, a given or
+family name, an email address with or without a name, a phone number and a
+postal address even with no `personal:` ([Contact details and names need no
+mark](15-personal-data.md#contact-details-and-names-need-no-mark)). It clears
+the others only when you mark them.
+
+**No shapes:** `type.standard_exists` matches none of the objects, because `{
+name, email }` and `{ first_name, last_name }` are too common in an app's own
+types.
 
 ## Phone numbers and postal codes
 <!-- topic: phone-numbers-and-postal-codes -->
 
-A phone number is kept in its international form and a postal code in
-its country's form, but people type both in their own way. These types
-read what people type, given the country they typed it in, and show a
-phone number as the reader's region dials it.
+People type phone numbers and postcodes in many ways. These types read what
+they type, given the country they typed it in, and keep it in one form.
 
-Here a shop takes a customer's phone number and postcode as they type
-them in their own country, and shows the number to its staff as their
-region dials it:
+Here a shop reads a customer's phone number and postcode, and shows the number
+to its staff as they would dial it:
 
 ```jadpo check project=phones-and-postcodes
 type TypedText = Text {}
@@ -12505,6 +12082,12 @@ function dialled_as(phone: PhoneNumber, staff_locale: Locale) -> PresentationTex
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var phone: PhoneNumber = attempt text.parse(raw, as: PhoneNumber, country: typed_in) {` | Reads a number as people write it in that country |
+| `var postcode: PostalCode = attempt text.parse(raw, as: PostalCode, country: typed_in) {` | Reads a postcode in that country's form |
+| `return text.format(phone, locale: staff_locale)` | Shows the number as it is dialled from the reader's region |
+
 ```jadpo check project=phones-and-postcodes file=main.test.jadpo
 test "a phone number is read as it is typed and kept in E.164" {
     var mobile: PhoneNumber = attempt typed_phone("07400 123456", Country.gb)
@@ -12532,62 +12115,51 @@ test "a postcode is in its country's form" {
 }
 ```
 
-`PhoneNumber`, `CallingCode`, `PostalCode` and `UnLocode` are held as
-text, as the payment numbers are. Each is a pattern and, where it needs
-one, a named validator, and its canonical text is the value. None is
-ordered.
+`PhoneNumber`, `CallingCode`, `PostalCode` and `UnLocode` are held as text and
+checked as they are built. None has an order.
 
 ### Phone numbers
 
-A **`PhoneNumber`** is its E.164 text, the international form with no
-spaces: `+447400123456`. It is valid when libphonenumber's
-`isValidNumber`, the stricter of its two checks, says so: the national
-number matches one of its region's number types (fixed line, mobile,
-freephone and so on) with that type's lengths, not merely a length the
-region uses.
+A **`PhoneNumber`** is kept in E.164, the international form with no spaces:
+`+447400123456`. It must be a number its region really uses, of the right
+length for its kind (fixed line, mobile, freephone and so on). It is `contact`
+personal data.
 
-Its data is libphonenumber's `PhoneNumberMetadata.xml`, release v9.0.41
-(2026-10-08, Apache-2.0), generated once into
-`jadpo_std::standard::phones_data` with each pattern's number type, which
-`phones.kind` reads. A range a regulator opens later is
-refused until a release brings newer data, as a new currency is. A phone
-number is `contact` personal data.
+The data is from libphonenumber v9.0.41 (2026-10-08), and the check is its
+`isValidNumber`. A range a regulator opens later is refused until a release
+brings newer data.
 
-**`text.parse` reads E.164 only,** as it reads only canonical text
-everywhere. To read a number as people write it, pass **`country:`**, a
-`Country` value, the country it was typed in. Then `text.parse` reads:
+#### Reading a number
 
-- a national number with its prefix, `07400 123456`;
-- an international number after `+` or the region's international
-  prefix, `00 44 ...` or `011 44 ...`;
-- a national prefix written after the country code, `+44 (0)7400 ...`,
-  which it leaves out;
+On its own, `text.parse` reads only E.164. To read a number as people write it,
+give **`country:`**, the `Country` it was typed in. Then it reads:
+
+- a national number, `07400 123456`;
+- an international number after `+` or the prefix dialled from that country,
+  `00 44 ...` or `011 44 ...`;
+- a national prefix written after the country code, `+44 (0)7400 ...`, which it
+  leaves out;
 - spaces, dashes, dots, slashes and brackets anywhere.
 
-A number valid in another region with the same calling code is taken,
-such as a Jersey number typed in Britain. An extension belongs in a
-`PhoneExtension`, so text with one is `malformed`. `country:` on a type
-other than `PhoneNumber` and `PostalCode` is `type.temporal_option_unused`,
-as an option that means nothing for a type is.
+A number from another region with the same calling code is taken, such as a
+Jersey number typed in Britain. Text with an extension is `malformed`: keep
+that in a `PhoneExtension`. `country:` on a type other than `PhoneNumber` and
+`PostalCode` is `type.temporal_option_unused`.
 
-**`text.format` picks a phone number's format from the locale,** with no
-option to set. A reader whose region has the number's calling code gets
-the national format, `07400 123456`. The region is the locale's, or its
-likeliest one, as for an address's reader. Any other reader gets the
-international format, `+44 7400 123456`. Both use libphonenumber's formats
-for the calling code's main region.
+#### Showing a number
 
-A **`CallingCode`** is a code ITU-T assigned, with its `+`: `+44`, `+1`
-for the whole North American plan, `+800` and the other non-geographic
-codes. The list is the one libphonenumber's data holds. It isn't
-personal data.
+`text.format` picks the form from the locale. A reader whose region has the
+number's calling code gets the national form, `07400 123456`. Anyone else gets
+the international one, `+44 7400 123456`.
+
+A **`CallingCode`** is a code with its `+`: `+44`, `+1` for the whole North
+American plan, or a code no country has, such as `+800`. It isn't personal
+data.
 
 ### A number's country and kind
 
-What a phone number is comes from the same libphonenumber data that
-checks it, and a type built on `PhoneNumber` can take only some numbers.
-Here a shop texts its customers only on UK mobiles, and calls any UK
-number:
+A type built on `PhoneNumber` can take only some numbers. Here a shop texts
+only UK mobiles, and calls any UK number:
 
 ```jadpo check project=phone-kinds
 type TypedText = Text {}
@@ -12635,6 +12207,15 @@ function uk_number_of(number: PhoneNumber) fails NotAUkNumber -> UkPhone {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `countries: [Country.gb, Country.je, Country.gg, Country.im]` | Takes only numbers of these countries |
+| `kinds: [PhoneKind.mobile]` | Takes only these kinds of number |
+| `var texted: UkMobile = attempt text.parse(raw, as: UkMobile, country: Country.gb) {` | Reads the number, then checks the type's rules |
+| `countries: NotAUkMobile` | It is a phone number, but another country's |
+| `kinds: NotAUkMobile` | It is a phone number, but not a mobile |
+| `var uk: UkPhone = attempt UkPhone(number) {` | Narrows a number the shop already holds |
+
 ```jadpo check project=phone-kinds file=main.test.jadpo
 test "a number's calling code, country and kind" {
     var island_number: PhoneNumber = PhoneNumber("+447797712345")
@@ -12658,71 +12239,65 @@ test "a narrowed type takes only its numbers" {
 }
 ```
 
+#### What a number is
+
 Three `phones` operations say what a number is. None fails, since a
 `PhoneNumber` is always valid:
 
 - **`phones.calling_code(number)`** gives its `CallingCode`, `+44`.
-- **`phones.region(number)`** gives the `Country?` libphonenumber assigns
-  it, as its `getRegionCodeForNumber` does: a Jersey number is
-  `Country.je`, though `+44` is the UK's. A number of a type every region
-  sharing a code uses is the code's main region's, so `+1 800 ...` is
-  `Country.us`. A non-geographic number, of `+800` or another code no
-  country has, is `none`. Ascension's and Tristan da Cunha's numbers are
-  `Country.sh`, the ISO 3166-1 country they belong to, and Kosovo's are
-  `none`, since `Country` has no variant for it.
-- **`phones.kind(number)`** gives its `PhoneKind`, as libphonenumber's
-  `getNumberType` does.
+- **`phones.region(number)`** gives its `Country?`. A Jersey number is
+  `Country.je`, though `+44` is the UK's.
+  - A number of a kind that every region sharing a code uses belongs to the
+    code's main region, so `+1 800 ...` is `Country.us`.
+  - A number of a code no country has, such as `+800`, is `none`. So are
+    Kosovo's, since `Country` has no variant for it.
+  - Ascension's and Tristan da Cunha's numbers are `Country.sh`, the country
+    they belong to.
+- **`phones.kind(number)`** gives its `PhoneKind`.
 
-A **`PhoneKind`** is one of libphonenumber's number types:
-`fixed_line`, `mobile`, `fixed_line_or_mobile`, `toll_free`,
-`premium_rate`, `shared_cost`, `voip`, `personal_number`, `pager`,
-`universal_access`, libphonenumber's UAN, a number a business uses across
-a country, and `voicemail`. A number is `fixed_line_or_mobile` where its
-region's patterns can't tell the two apart, as for every US and Canadian
-number, or where it fits both. It is a kind of its own, never also
-`mobile` or `fixed_line`. A `PhoneKind` is shown by its English name,
-"Toll-free", and isn't personal data.
+A **`PhoneKind`** is `fixed_line`, `mobile`, `fixed_line_or_mobile`,
+`toll_free`, `premium_rate`, `shared_cost`, `voip`, `personal_number`, `pager`,
+`voicemail`, or `universal_access`, a number a business uses across a country.
 
-**A type built on `PhoneNumber` narrows which numbers it takes** with
-two constraints, as a `Money` type fixes its currency:
+A number is `fixed_line_or_mobile` where the two can't be told apart, as for
+every US and Canadian number. It is a kind of its own, and such a number is
+never also `mobile` or `fixed_line`. A `PhoneKind` is shown by its English
+name, "Toll-free", and isn't personal data.
 
-- **`countries:`** lists one or more `Country` values, and holds a number
-  whose `phones.region` is one of them. No territory is implied: a
-  Jersey, Guernsey or Isle of Man number needs `Country.je`, `Country.gg`
-  or `Country.im` listed beside `Country.gb`. A non-geographic number has
-  no region, so no `countries:` holds it.
-- **`kinds:`** lists one or more `PhoneKind` values, and holds a number
-  whose `phones.kind` is one of them. A type for US mobiles lists
-  `PhoneKind.fixed_line_or_mobile`, since libphonenumber can't tell a US
-  mobile from a fixed line.
+#### Taking only some numbers
 
-Both are optional. An empty list, a value listed twice and a country
-libphonenumber has no numbers for, such as `Country.aq`, are
-`type.setting_value`. On a type not built on `PhoneNumber` they are
-`type.constraint_base`. A type built on one that lists countries or kinds
-lists only values it lists, or it is `type.constraint_loosened`.
+A type built on `PhoneNumber` can have either or both of two constraints:
+
+- **`countries:`** takes a number whose `phones.region` is one of the
+  countries. No territory is implied: for Jersey, Guernsey or the Isle of Man,
+  list `Country.je`, `Country.gg` or `Country.im` beside `Country.gb`. A number
+  with no region is never taken.
+- **`kinds:`** takes a number whose `phones.kind` is one of the kinds. For US
+  mobiles, list `PhoneKind.fixed_line_or_mobile`.
 
 They are checked as every rule is:
 
-- **A literal is checked while compiling.** `UkMobile("+441212345678")`,
-  a fixed line, is `type.invalid_literal`.
+- **A literal is checked when you compile.** `UkMobile("+441212345678")`, a
+  fixed line, is `type.invalid_literal`.
 - **A value is checked as it is built.** From a request, `json.read` or
-  `text.parse(raw, as: UkMobile, country: Country.gb)`, which reads the
-  number and then checks the type, a number that breaks one fails the
-  type's usual `invalid_value`, naming the rule, `countries` or `kinds`,
-  and never the number, which is personal data.
-- **A wider number is narrowed by construction.** `UkPhone(number)` from a
-  plain `PhoneNumber` takes `attempt` with an arm for `countries` and for
-  `kinds` ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)),
-  as `CakePrice(amount)` takes one for `currency`. Neither can break when
-  the number's own type lists no more than the target does. Unlike a
-  currency, a condition on `phones.region` or `phones.kind` isn't proof.
-- **OpenAPI and JSON Schema** say them in the field's description, "A
-  phone number whose region is GB, JE, GG or IM, as libphonenumber's data
-  says.", since no pattern can, and the API record writes them as the
-  type does.
+  `text.parse`, a number that breaks one is `invalid_value` naming the rule,
+  `countries` or `kinds`. It never shows the number, which is personal data.
+- **Narrowing a wider number** takes `attempt`, with an arm for each rule
+  ([Construction failures by
+  rule](02-values-and-types.md#construction-failures-by-rule)). It needs none
+  when the number's own type lists no more than the target does. Testing
+  `phones.region` or `phones.kind` in a condition first doesn't remove the
+  need.
+- **OpenAPI and JSON Schema** say them in the field's description, "A phone
+  number whose region is GB, JE, GG or IM, as libphonenumber's data says.",
+  since no pattern can. The API record writes them as the type does.
 
-A literal that breaks a constraint:
+An empty list, a value listed twice, or a country with no numbers, such as
+`Country.aq`, is `type.setting_value`. On a type not built on `PhoneNumber`
+they are `type.constraint_base`. A type built on a narrowed one may list only
+values that one lists, or it is `type.constraint_loosened`.
+
+This literal is a landline:
 
 ```jadpo check project=e-phone-literal expect=type.invalid_literal
 type UkMobile = PhoneNumber {
@@ -12750,7 +12325,7 @@ error: `"+441212345678"` isn't a valid `UkMobile`
 check failed: 1 error, 1 file
 ```
 
-A country listed twice:
+This list has a country twice:
 
 ```jadpo check project=e-phone-twice expect=type.setting_value
 type UkPhone = PhoneNumber {
@@ -12779,43 +12354,36 @@ next: jadpo fix  fixes this error for you, then checks again
 
 ### Postal codes
 
-A **`PostalCode`** on its own is text any country's postal code could be:
-1 to 12 capitals, digits, spaces and dashes, with a letter or digit at
-each end. Its country's rule applies where the country is known: in a
-`PostalAddress`, and in `text.parse(raw, as: PostalCode, country:)`.
+A **`PostalCode`** on its own is text that could be any country's: 1 to 12
+capitals, digits, spaces and dashes, with a letter or digit at each end. Its
+country's rule applies where the country is known, in a `PostalAddress` and in
+`text.parse(raw, as: PostalCode, country:)`. It is `contact` personal data.
 
-The patterns are libaddressinput's, from the commit the address formats
-come from (Apache-2.0), in `postal_codes_data`. Where a pattern leaves a
-separator optional but the country's own examples all write it one way,
-the separator is fixed: a space in `SW1A 1AA`, a dash in `154-0023` and
-`22162-1010`, none in `75004`. So each postal code has one text, and `==`
-holds.
+With `country:`, a postal code is read as people type it, and kept in one form.
+`sw1a1aa` is `SW1A 1AA`, with the space or dash where the country writes it:
+`154-0023`, `22162-1010`, `75004`. Text that could be read two ways is refused.
 
-With `country:`, a postal code is read as people type it: in capitals,
-with one space between words and the separators where the country writes
-them, so `sw1a1aa` is `SW1A 1AA`. Text that could be read two ways is
-refused. A country libaddressinput has no pattern for, such as Ireland,
-whose Eircodes it doesn't hold, takes any postal code. A postal code is
-`contact` personal data, as an address is.
+The patterns are libaddressinput's. A country it has none for, such as Ireland,
+takes any postal code.
 
 **A `PostalAddress`'s postal code must fit its country.** The rule is
-`postal_code_of_country`. An object literal never fails
-([Objects](02-values-and-types.md#objects)), so the rule is proved while
-compiling where a literal writes both the postal code and the country
-(`type.invalid_literal`). An address built in code from other values is
-built with `attempt`. JSON, in a request or through `json.read`, breaks
-the rule by name at the address's path. Stored addresses are read as
-they were written.
+`postal_code_of_country`:
+
+- A literal that writes both is checked when you compile
+  (`type.invalid_literal`), since an object literal never fails while running
+  ([Objects](02-values-and-types.md#objects)).
+- An address built from other values needs `attempt`.
+- JSON, in a request or through `json.read`, breaks the rule by name at the
+  address's path.
+- A stored address is read as it was written.
 
 ### A UK postcode's parts
 
-A UK postcode is made of parts that sorting, delivery and statistics use
-on their own. `SW1A 1AA` is the outward code `SW1A` and the inward code
-`1AA`; its area is `SW`, its district `SW1`, its sub-district `SW1A`, its
-sector `SW1A 1` and its unit `AA`. The seven `postal` operations each give
-one part, by Royal Mail's postcode format.
-Here a courier reads the postcode on a label, sends the parcel to the
-depot for its district, and puts it on the round for its sector:
+Sorting, delivery and statistics use parts of a UK postcode on their own. The
+seven `postal` operations each give one part.
+
+Here a courier reads the postcode on a label, picks the depot for its district
+and the round for its sector:
 
 ```jadpo check project=uk-postcode-parts
 type LabelText = Text {}
@@ -12857,6 +12425,12 @@ function driver_round_for(postcode: PostalCode) fails NotAPostcode -> RoundCode 
     return RoundCode(sector)
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var district: Text = attempt postal.district(postcode) {` | Gives `SW1` for `SW1A 1AA` |
+| `not_uk_format: NotAPostcode` | The postal code isn't in the UK's form |
+| `var sector: Text = attempt postal.sector(postcode) {` | Gives `SW1A 1` |
 
 ```jadpo check project=uk-postcode-parts file=main.test.jadpo
 test "a parcel goes to its district's depot and its sector's round" {
@@ -13016,56 +12590,45 @@ test "a label is read in Royal Mail's own spacing" {
 | `postal.sector(postcode)` | `Text`, the outward code, a space and the inward code's digit: `SW1A 1` | `not_uk_format` | none |
 | `postal.unit(postcode)` | `Text`, the inward code's two letters: `AA` | `not_uk_format` | none |
 
-**Royal Mail's format** is an outward code then an inward code. The
-outward code is one or two letters, a digit, and maybe a letter or a
-digit: `A9`, `A99`, `A9A`, `AA9`, `AA99` or `AA9A`. The inward code is a
-digit and two letters. Any number of spaces may come between them, none
-included, so `PostalCode("SW1A1AA")` has the same parts as `SW1A 1AA`.
-Each part is in capitals, as a `PostalCode` is.
+**The format** is an outward code then an inward code. The outward code is one
+or two letters, a digit, and maybe a letter or a digit: `A9`, `A99`, `A9A`,
+`AA9`, `AA99` or `AA9A`. The inward code is a digit and two letters. Any number
+of spaces may come between, so `PostalCode("SW1A1AA")` has the same parts as
+`SW1A 1AA`. Each part is in capitals.
 
-**A postal code not in that format fails `not_uk_format`.** That is
-another country's code, `75004`, and the two kinds of UK code outside the
-format, `GIR 0AA` and `BFPO` numbers. A `PostalCode` doesn't hold its
-country, so the format is what tells. A call needs no arm for it when its
-postcode is written out in the format, as `money.of` needs none for
-`too_many_places` when its currency and amount are written out.
+**Anything else fails `not_uk_format`:** another country's code, such as
+`75004`, and two kinds of UK code, `GIR 0AA` and `BFPO` numbers. A postcode
+written out in the call needs no `attempt`.
 
-**The letters aren't checked against Royal Mail's areas.** `MA1 1AA` has
-parts, `MA`, `MA1` and so on, though no area is `MA`. Whether a code is a
-real UK postcode is `text.parse` with `country: Country.gb`, which reads
-it against libaddressinput's pattern of areas and refuses `MA1 1AA`.
+**The letters aren't checked.** `MA1 1AA` has parts, though no area is `MA`. To
+check that a postcode could be real, use `text.parse` with `country:
+Country.gb`, which refuses it.
 
-**Nothing is corrected.** A `0` typed for an `O`, or a `1` for an `I`, is
-read as it is written, so `SW1A 2A0` has no parts and `text.parse`
-refuses it. Correcting them would make `text.parse` take text it refuses
-now, and some could be read two ways, which it refuses.
+**Nothing is corrected.** A `0` typed for an `O`, or a `1` for an `I`, is read
+as it is written, so `SW1A 2A0` has no parts and `text.parse` refuses it.
 
 ### UN/LOCODEs
 
 A **`UnLocode`** is a UN code for a trade or transport location: five
-characters with no space, `GBLON`. Its first two are a current ISO 3166-1
-country code and its last three are letters or the digits 2 to 9, as
-UNECE's Recommendation 16 writes them. It is printed with a space,
-`GB LON`.
+characters with no space, `GBLON`. The first two are a current ISO 3166-1
+country code, and the last three are letters or the digits 2 to 9. It is
+printed with a space, `GB LON`.
 
-It isn't checked against the UN/LOCODE list, which Jadpo doesn't ship, so
-a well-formed code such as `GBZZZ` is a `UnLocode` whether or not the
-list holds it. A package that ships the list checks it
-([Checking a code against its list](#checking-a-code-against-its-list)).
+It isn't checked against the UN's list, which Jadpo doesn't ship, so `GBZZZ` is
+a `UnLocode` too. A package that ships the list can check it ([Checking a code
+against its list](#checking-a-code-against-its-list)).
 
-**No shapes:** `type.standard_exists` matches none of these four types,
-because each is a single value.
+`type.standard_exists` matches none of these four types, because each is a
+single value.
 
 ## Commerce, travel and health codes
 <!-- topic: commerce-travel-and-health-codes -->
 
-These are the codes trade, transport and healthcare use: barcodes,
-ISBNs, container numbers, delivery terms, airport codes, blood types,
-diagnosis codes. Each is checked by its standard's pattern or check
-digit, and the closed lists are enums.
+Use these types for barcodes, ISBNs, container numbers, delivery terms, airport
+codes, blood types and diagnosis codes. Each code is checked by its standard's
+pattern or check digit, and each closed list is an enum.
 
-Here is a barcode. Save this as `main.jadpo` and run `jadpo test
-main.jadpo`:
+Here is a barcode. Save this as `main.jadpo` and run `jadpo test main.jadpo`:
 
 ```jadpo check project=codes-first
 test "a barcode holds its 13 digits" {
@@ -13074,12 +12637,13 @@ test "a barcode holds its 13 digits" {
 }
 ```
 
-`Ean13` is built in. The compiler checks a literal, so `"4006381333932"`, with
-the wrong last digit, doesn't compile.
+A code you write out is checked when you compile. `"4006381333932"`, with the
+wrong last digit, doesn't compile.
 
-Here a till scans a product's barcode, a supplier's order names its
-delivery term in whatever case its system writes, and a dock prints each
-container's number as its side is painted:
+### At a till and on a dock
+
+Here a till scans a barcode, an order names its delivery term, and a dock
+prints a container's number:
 
 ```jadpo check project=codes-and-lists
 type ScannedText = Text {}
@@ -13115,6 +12679,13 @@ function container_label(shipped_in: ContainerNumber, viewer: Locale) -> Present
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var till_scan: Ean13 = attempt Ean13(raw) {` | Checks the scanned digits. The last is a check digit |
+| `format: NotAProductCode` | The one way building it can fail |
+| `var trade_term: Incoterm = attempt text.parse(raw, as: Incoterm) {` | Reads a code from a closed list, in any case |
+| `return text.format(shipped_in, locale: viewer)` | Shows the number as it is painted on the container |
+
 ```jadpo check project=codes-and-lists file=main.test.jadpo
 test "a code is checked by its check digit as it is built" {
     var till_scan: Ean13 = attempt scanned_product("4006381333931")
@@ -13138,56 +12709,40 @@ test "a closed list reads its codes in either case" {
 
 ### Codes held as text
 
-The codes are held as text, as the payment numbers are. Each is a pattern
-and, where the table under
-[Groups with the baseline only](#groups-with-the-baseline-only) names
-one, a named validator. Its canonical text is the value, in upper case
-where the standard writes it so and never read in another case. None is
-ordered.
+The codes are held as text and checked as they are built. Letters are in upper
+case where the standard writes them so, and lower case is refused. None has an
+order.
 
 ### Check digits
 
-Where each check comes from:
-
-- GS1's mod 10 (General Specifications 7.9) for `Ean13`, `UpcA`, `Sscc`
-  and `Isbn`. An ISBN is its 13 digits with the prefix 978 or 979 and no
-  hyphens, because where the hyphens go depends on the ISBN agency's
-  ranges.
-- ISO 6346's for `ContainerNumber`.
-- ISO 7064 MOD 11-2 for `Orcid`.
-- Verhoeff's for `SnomedConcept`, with a concept's partition identifier
-  (`00`, or `10` in an extension), so a description's identifier is
-  refused.
-- Elexon's primes for an `Mpan` core.
-- A `Vin`'s check digit is checked where 49 CFR 565 requires it: for a
-  manufacturer whose identifier starts 1 to 5, in North America.
-  Elsewhere ISO 3779 leaves the ninth character to the manufacturer, and
-  European VINs often don't carry a check digit, so checking every VIN
-  would refuse real ones.
+| Type | What is checked |
+|---|---|
+| `Ean13`, `UpcA`, `Sscc`, `Isbn` | GS1's check digit. An ISBN is its 13 digits, starting 978 or 979, with no hyphens |
+| `ContainerNumber` | ISO 6346's check digit |
+| `Orcid` | ISO 7064 MOD 11-2 |
+| `SnomedConcept` | Verhoeff's check digit, and that it identifies a concept and not a description |
+| `Mpan` | Elexon's check digit, on the 13-digit core |
+| `Vin` | Its check digit, for a maker whose identifier starts 1 to 5, in North America. Other makers often don't use one, so checking theirs would refuse real numbers |
 
 ### Patterns only
 
-- a `Sku` is 1 to 64 characters with no space or control character, kept
-  as written;
-- a `LotNumber` and a `SerialNumber` are 1 to 20 characters of GS1's
-  character set 82 (Application Identifiers 10 and 21);
-- an `HsCode`, a customs tariff code, is six to ten digits from chapter
-  01, as a tariff writes it without dots;
-- a `Carrier` is its Standard Carrier Alpha Code, two to four capitals;
-- an `Icd10Code` is a letter, a digit, then a digit or a letter, and
-  after a dot up to four more letters or digits: WHO's `I21.9`, and
-  ICD-10-CM's `C4A.0` and `S52.521A`;
-- an `IataAirline` is two letters, or a letter and a digit;
-- a `BookingReference` is six capitals and digits;
-- a `UnNumber`, which names a dangerous good, is `UN` and four digits;
-- an `Mprn`, a UK gas supply's number, is 6 to 10 digits.
+| Type | What it takes |
+|---|---|
+| `Sku` | 1 to 64 characters with no space or control character, kept as written |
+| `LotNumber`, `SerialNumber` | 1 to 20 of the characters GS1 allows (its set 82) |
+| `HsCode`, a customs tariff code | Six to ten digits from chapter 01, without dots |
+| `Carrier` | A Standard Carrier Alpha Code, two to four capitals |
+| `Icd10Code` | A letter, a digit, then a digit or a letter, and after a dot up to four more letters or digits: `I21.9`, `C4A.0`, `S52.521A` |
+| `IataAirline` | Two letters, or a letter and a digit |
+| `BookingReference` | Six capitals and digits |
+| `UnNumber`, for a dangerous good | `UN` and four digits |
+| `Mprn`, a UK gas supply's number | 6 to 10 digits |
 
 ### Checking a code against its list
 
-Some codes come from a list its owner licenses, and Jadpo ships none of
-them. Each of these types checks only the code's published form, so a
-well-formed code is a value of the type whether or not its list holds
-it:
+Some codes come from a list that its owner licenses, and Jadpo ships none of
+those. For these types it checks only the form, so a well-formed code is
+accepted even if no list has it:
 
 | Type | What is checked | Not checked |
 |---|---|---|
@@ -13198,8 +12753,8 @@ it:
 | `UnLocode` | A current country's ISO 3166-1 code and three letters or digits 2 to 9: `GBLON` | Whether the UN/LOCODE list holds the place |
 | `BankAccount.uk` | A six-digit sort code and an eight-digit account number | Whether the number fits its sort code, by Vocalink's modulus check |
 
-A clinic's system sends each diagnosis by its code, which is read by its
-form alone:
+Here a clinic reads a diagnosis's code. The last test shows a place code that
+is well formed but on no list:
 
 ```jadpo check project=form-only-codes
 type SentCode = Text {}
@@ -13225,16 +12780,17 @@ test "a code is taken by its form, whether or not its list holds it" {
 }
 ```
 
-An app that needs to know a code is on its list gets the check from a
-package that ships the list, whose author holds its licence. It is a
-[library package](11-integrations.md#kinds-of-package): its function takes
-the standard type and gives it back, or fails, so the app's fields, routes
-and stored data keep the standard type. Changing which package checks
-the list changes one call.
+#### Using a package that has the list
 
-Here a travel app takes a departure airport only when IATA lists it. Its
-package is in `shared/providers/`, as an app's own is, and its list is
-cut to three codes:
+If your app needs to know that a code is on its list, use a package that ships
+the list, whose author holds the licence. It is a [library
+package](11-integrations.md#kinds-of-package). Its function takes the standard
+type and gives it back, or fails. Your fields, routes and stored data keep the
+standard type, so changing the package changes one call.
+
+Here a travel app takes a departure airport only when IATA lists it. The
+package is in `shared/providers/`, where an app's own packages go, and its list
+is cut to three codes:
 
 ```jadpo check project=checked-against-a-list file=app.jadpo hidden
 application {}
@@ -13305,8 +12861,8 @@ test "an airport is taken only when its list holds it" {
 }
 ```
 
-A code written out is checked for its form while compiling, and the
-error says the list isn't:
+A code written out is checked for its form when you compile, and the error says
+that the list isn't checked:
 
 ```jadpo check project=iata-airport-literal expect=type.invalid_literal
 /// The airport the airline's flights leave from.
@@ -13329,77 +12885,64 @@ error: `"lhr"` isn't a valid `IataAirport`
 check failed: 1 error, 1 file
 ```
 
-A SNOMED CT concept's term belongs to its release, under SNOMED
-International's licence, so `SnomedConcept` is its identifier alone,
-without a term.
+A `SnomedConcept` is its identifier alone. Its term, the words for it, is under
+SNOMED International's licence.
 
 ### Shown to people
 
-A container number is shown as its side is painted, `CSQU 305438 3`, and
-a UN number as a transport document writes it, `UN 1203`. The rest are
-shown as their canonical text.
+A container number is shown as it is painted, `CSQU 305438 3`, and a UN number
+as a transport document writes it, `UN 1203`. The rest are shown as they are.
 
 ### The closed lists
 
-Each of these is a built-in enum, sorted by its code. Its code is read
-ignoring case and stored as written (`O-`, `FOB`):
+Each of these is a built-in enum. Its code is read in any case and stored as
+written (`O-`, `FOB`):
 
-- `Incoterm`: Incoterms 2020's eleven delivery terms, with `DAT`, `DAF`,
-  `DES`, `DEQ` and `DDU` from earlier editions retired;
-- `BloodType`: ABO and RhD, `A+` to `O-`, whose variants spell the sign
-  out, `BloodType.o_negative`;
-- `Allergen`: the 14 that the UK's Food Information Regulations 2014 and
-  the EU's Regulation 1169/2011 name, without regional additions;
-- `CabinClass`: economy, premium economy, business and first;
-- `CefrLevel`: language levels `A1` to `C2`;
-- `EpcRating`: energy performance bands `A` to `G`, without a score;
-- `Tenure`: freehold, leasehold and commonhold, as HM Land Registry
-  registers land in England and Wales; a share of a freehold is a
-  leasehold with a share;
-- `LawfulBasis`: GDPR Article 6(1)'s six lawful bases.
+| Enum | What it lists |
+|---|---|
+| `Incoterm` | Incoterms 2020's eleven delivery terms. `DAT`, `DAF`, `DES`, `DEQ` and `DDU`, from earlier editions, are retired |
+| `BloodType` | `A+` to `O-`. A variant spells the sign out: `BloodType.o_negative` |
+| `Allergen` | The 14 that UK and EU food law name (the Food Information Regulations 2014 and Regulation 1169/2011) |
+| `CabinClass` | Economy, premium economy, business and first |
+| `CefrLevel` | Language levels `A1` to `C2` |
+| `EpcRating` | Energy performance bands `A` to `G`, without a score |
+| `Tenure` | Freehold, leasehold and commonhold, as in England and Wales. A share of a freehold is a leasehold with a share |
+| `LawfulBasis` | The six lawful bases of GDPR Article 6(1) |
 
-Where codes are words (`premium_economy`), each variant's code is its
-own name, as `Continent`'s are.
+A list whose codes are the same in every language (`FOB`, `B2`, `O-`, `C`) is
+shown by its code. The others are shown by their authority's English wording in
+every locale: "Premium economy", "Cereals containing gluten", "Legitimate
+interests". For another language, use your app's own messages.
 
-**Shown by code or by the authority's wording.** CLDR names none of these
-lists. A list whose codes are written the same in every language (`FOB`,
-`B2`, `O-`, `C`) is shown by its code. A list whose codes are words is
-shown by its authority's English wording in every locale
-(`FormatKey::Names`, as a card brand is), just as a subdivision is shown
-by its English name: "Premium economy", "Cereals containing gluten",
-"Legitimate interests". To show them in another language, word them in
-your app's own messages.
-
-**None is ordered,** not even `CefrLevel` and `EpcRating`. A `match` can
-say their order. The contract orders only what it lists.
+None has an order, not even `CefrLevel` and `EpcRating`. If you need one, write
+it as a `match`.
 
 ### Personal data and test values
 
-**Personal data:** an `Icd10Code`, a `SnomedConcept` and a `BloodType`
-are `health`; an `Orcid` is `identifying`, as a username is; an `Mpan` and
-an `Mprn` are `contact`, as a `Uprn` is, because each names a home's
-supply. An `Allergen` isn't personal data: a menu's allergens describe
-food, and a person's allergy is your application's own field, which you
-mark.
+| Category | Types |
+|---|---|
+| `health` | `Icd10Code`, `SnomedConcept`, `BloodType` |
+| `identifying` | `Orcid` |
+| `contact` | `Mpan`, `Mprn`, since each names a home's supply |
 
-**Test values are published ones** where a standard publishes them:
-GS1's, the ISBN Users' Manual's, NHTSA's, ISO 6346's, ORCID's, SNOMED
-CT's, and UPS's sample tracking number. Where a standard publishes none,
-they are made up to the rules. Each type's entry says which.
+An `Allergen` isn't personal data, because a menu's allergens describe food. If
+you store a person's allergy, mark the field.
+
+For your own tests, use values a standard publishes. Each type's page says
+whether its example is published or made up to the rules.
 
 ## Records and health measures
 <!-- topic: records-and-health-measures -->
 
-These types are the records that sit beside an app's own data: a
-parcel's size and tracking number, a flight, a clothing size, a vehicle
-registration, a rating, a barcode. With them are the health measures a
-clinic records: a pulse, a blood pressure, a glucose level, and a
-prescription's dose.
+These types are small records many apps need: a parcel's size and tracking
+number, a flight, a clothing size, a vehicle registration, a rating, a barcode.
+With them are measures a clinic records: a pulse, a blood pressure, a glucose
+level and a dose.
 
-Here a courier labels each parcel with its size and its carrier's
-tracking number, a travel desk reads the flight a booking names, and a
-library reads the ten-digit ISBNs its old catalogue lists as the books'
-13-digit ones:
+### Books, flights and parcels
+
+Here a library reads old ten-digit ISBNs, a travel desk reads a flight number,
+and a courier prints a parcel's size:
 
 ```jadpo check project=records
 type ScannedText = Text {}
@@ -13438,6 +12981,13 @@ function parcel_in_inches(shipped_box: Dimensions, packer: Locale) -> Presentati
     return text.format(shipped_box, locale: packer, unit: LengthUnit.inch)
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var book: Isbn = attempt text.parse(raw, as: Isbn, form: CodeForm.isbn10) {` | Reads a ten-digit ISBN and gives the 13-digit one |
+| `var ba_flight: FlightNumber = attempt text.parse(raw, as: FlightNumber) {` | Reads `BA123` into its airline and number |
+| `return text.format(shipped_box, locale: packer)` | Shows the size in centimetres |
+| `return text.format(shipped_box, locale: packer, unit: LengthUnit.inch)` | Shows the same size in inches |
 
 ```jadpo check project=records file=main.test.jadpo
 test "an ISBN-10 is read as its 13 digits" {
@@ -13522,9 +13072,10 @@ test "the other records are read and shown by their standards" {
 }
 ```
 
-Here a clinic shows each reading as a clinician reads it, whatever unit
-a monitor sent it in, and keeps a prescription's instruction as its
-parts, never as free text to read back:
+### Readings and prescriptions
+
+Here a clinic reads a pulse and a glucose level, shows each reading as a
+clinician expects it, and prints how to take a medicine:
 
 ```jadpo check project=health-measures
 type MonitorText = Text {}
@@ -13589,6 +13140,16 @@ function label_line(leaflet_dose: DosageInstruction, viewer: Locale) -> Presenta
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var pulse: HeartRate = attempt text.parse(raw, as: HeartRate) {` | Reads a pulse with its unit, `72 bpm` |
+| `unknown_unit: BadPulse` | The unit isn't one for a pulse, as in `72 mmHg` |
+| `max: BadPulse` | It is over 300 beats a minute |
+| `units.of(meter_value, ConcentrationUnit.millimole_of_glucose_per_litre)` | Gives a plain number its unit |
+| `return text.format(chart_reading, locale: viewer)` | Shows a blood pressure as `120/80 mmHg` |
+| `unit: ConcentrationUnit.milligram_per_decilitre` | Shows the same level in the unit US laboratories use |
+| `return text.format(leaflet_dose, locale: viewer)` | Words the instruction from its parts |
+
 ```jadpo check project=health-measures file=main.test.jadpo
 test "a pulse is read in either unit and shown in beats a minute" {
     var pulse: HeartRate = attempt monitored_pulse("72 bpm")
@@ -13646,9 +13207,8 @@ test "an instruction is kept as its parts" {
 }
 ```
 
-A reading written out with its pressures the wrong way round is refused
-while compiling, because the pressure between beats is always below the
-pressure as the heart beats:
+A blood pressure written with its two numbers the wrong way round is refused
+when you compile. The diastolic, between beats, is always below the systolic:
 
 ```jadpo check project=pressure-order expect=type.invalid_literal
 /// A reading typed into the chart.
@@ -13676,185 +13236,150 @@ check failed: 1 error, 1 file
 
 ### Health measures
 
-Three supporting enums go with these types: `ClothingSizeSystem` and
-`ShoeSizeSystem`, the systems a size is in, and `RouteOfAdministration`,
-the routes a dose is taken by.
+Each measure is a quantity, held in its kind's base unit and shown in the
+clinician's, whatever unit it was made in. They are a person's `health` data
+([Personal data](15-personal-data.md)).
 
-**Four units** serve the measures:
+| Type | What it holds | Shown |
+|---|---|---|
+| `HeartRate` | A `Frequency` from 0 to 300 beats a minute | In whole beats a minute, `72 bpm`. It is held to the millihertz, so 73 bpm is held as 1.217 Hz and shown as 73 again |
+| `BloodPressure` | A `systolic` and a `diastolic` `Pressure`, neither below 0, the diastolic below the systolic | In whole millimetres of mercury, `120/80 mmHg` |
+| `BloodGlucose` | A `Concentration`, never below 0 | In millimoles of glucose a litre, to one place, or whole milligrams a decilitre with `unit:` |
 
-- `PressureUnit.millimetre_of_mercury`, `mmHg`, 133.322387415 Pa as CLDR
-  converts it, with the literal suffix `120mmHg`;
-- `FrequencyUnit.beat_per_minute`, `bpm`, 1/60 Hz, with the literal
-  suffix `72bpm`;
-- `ConcentrationUnit.milligram_per_decilitre`, `mgdL`, 0.01 g/L;
-- `ConcentrationUnit.millimole_of_glucose_per_litre`, for glucose alone,
-  whose code is its name: 0.1801557 g/L, by glucose's molar mass of
-  180.1557 g/mol, as CLDR converts its
-  `milligram-ofglucose-per-deciliter`.
+`text.format` takes `unit:` for each. Four units are there for these measures:
 
-The two concentration units have no literal suffix, because theirs would
-hold a `/`. Each unit is read by its code. Text and the wire still write
-a quantity in its base unit.
+| Unit | Code | Equals | Written in code |
+|---|---|---|---|
+| `PressureUnit.millimetre_of_mercury` | `mmHg` | 133.322387415 Pa | `120mmHg` |
+| `FrequencyUnit.beat_per_minute` | `bpm` | 1/60 Hz | `72bpm` |
+| `ConcentrationUnit.milligram_per_decilitre` | `mgdL` | 0.01 g/L | With `units.of` |
+| `ConcentrationUnit.millimole_of_glucose_per_litre`, for glucose alone | Its name | 0.1801557 g/L | With `units.of` |
 
-**The measures are quantities,** each held in its kind's base unit:
-
-- `HeartRate` is a `Frequency` from 0 to 300 beats a minute, shown in
-  whole beats a minute. A frequency is held to the millihertz, so 73 bpm
-  is held as 1.217 Hz and shown as 73 again.
-- `BloodPressure` is a `systolic` and a `diastolic` `Pressure`, neither
-  below 0, the diastolic below the systolic. It is shown `120/80 mmHg`, in
-  whole millimetres of mercury.
-- `BloodGlucose` is a `Concentration`, never below 0, shown in millimoles
-  of glucose a litre to one place, or in whole milligrams a decilitre with
-  `unit:`.
-
-`text.format` takes `unit:` for each, and a value made in another unit,
-such as `16kPa`, is shown in the clinician's. They are a person's
-`health` data ([Personal data](15-personal-data.md)).
+Each unit is read by its code. A quantity's text and JSON are always in its
+base unit.
 
 ### Doses and instructions
 
-**`Dose`** is a choice of an amount by `mass` or by `volume`, at least a
-microgram or a microlitre, the smallest step each kind holds. It is shown
-in milligrams or millilitres exactly, so a microgram dose is never shown
-in a unit a reader could take for a milligram. A count of tablets or of
-units of insulin is your application's own type.
+**`Dose`** is an amount by `mass` or by `volume`, at least a microgram or a
+microlitre. It is always shown in milligrams or millilitres, exactly, so nobody
+takes a microgram dose for a milligram one. For a count of tablets, or units of
+insulin, declare your own type.
 
-**`DosageInstruction`** is the commonest form of FHIR's `Dosage`, held as
-parts, never as free text to read back: a `dose`, a `route`, `times` (at
-least once) `per` a `Duration` above nothing, and `as_needed`. It is
-shown in English, as a route's name is: `500 mg, Oral use, 2 times per 1
-day`. To show it in another language, word it in your app's own
-messages.
+**`DosageInstruction`** says how to take a medicine: a `dose`, a `route`,
+`times` (at least once) `per` a `Duration` above nothing, and `as_needed`. It
+is the commonest form of FHIR's `Dosage`, held as parts and never as free text
+to read back. It is shown in English: `500 mg, Oral use, 2 times per 1 day`.
+For another language, use your app's own messages.
 
-A dose and an instruction describe a medicine, so neither is personal
-data. A patient's prescription is your application's record, which you
-mark.
+**`RouteOfAdministration`** is how a dose is taken: the 14 routes a leaflet
+most often names, from EDQM's Standard Terms. Each variant's code is its own
+name, and it is shown in EDQM's words ("Oral use").
 
-**`RouteOfAdministration`** is the 14 routes of EDQM's Standard Terms
-that a leaflet most often names. Each variant's code is its own name, and
-it is shown as EDQM words it ("Oral use"). EDQM's numeric codes aren't
-used.
+A dose and an instruction describe a medicine, so neither is personal data. A
+patient's prescription is your app's own record, so mark its fields.
 
 ### Sizes
 
-**The size systems** are the UK's, continental Europe's and the US's,
-written `UK`, `EU` and `US`, for clothes and shoes alike. Clothes also
-have France's, Italy's, Japan's and Australia's, `FR`, `IT`, `JP` and
-`AU`: France and Italy number the same garment differently from the rest
-of the continent, so a label gives each beside `EU`. Shoes also have
-Japan's, `JP`, the foot's length in centimetres in steps of 5 mm (JIS S
-5037), `JP 26.5`; Australia sizes shoes in the UK's and the US's systems.
-Mondopoint (ISO 9407), a length in millimetres, `270`, which no other
-system's sizes reach, and China's sizes come with a later release.
+A `ClothingSize` or a `ShoeSize` is a label in a system, not a measurement. It
+is written as the label writes it, `UK 10` or `EU 42`, and stored as a column
+for each part.
 
-A size is the label in its system, not a measurement. A clothing size is
-a number of up to three digits, the US's `00`, or `XXS` to `5XL`. A shoe
-size is a whole or half size. Whose scale it is on, women's, men's or
-children's, belongs to the product, as Google's and schema.org's product
-data hold it. Each size is written as the label writes it, `UK 10` or
-`EU 42`, and stored as a column each.
+| Type | Systems | Sizes |
+|---|---|---|
+| `ClothingSize` | `UK`, `EU`, `US`, `FR`, `IT`, `JP`, `AU` | A number of up to three digits, the US's `00`, or `XXS` to `5XL` |
+| `ShoeSize` | `UK`, `EU`, `US`, `JP` | A whole or half size. Japan's is the foot's length in centimetres, `JP 26.5` |
+
+- France and Italy number clothes differently from the rest of the continent,
+  so labels give each beside `EU`. Australia sizes shoes in the UK's and the
+  US's systems.
+- Whether a size is on a women's, a men's or a children's scale belongs to the
+  product, so keep that beside it.
+- Mondopoint, a shoe length in millimetres such as `270`, and China's sizes
+  come with a later release.
+
+The systems are the enums `ClothingSizeSystem` and `ShoeSizeSystem`.
 
 ### Barcodes, amounts and ratings
 
-**`Barcode`** is a choice by symbology:
+**`Barcode`** is a kind of barcode and the data it carries. It is sent tagged,
+and shown as its data.
 
-- `ean13` and `upc_a`, whose data is the code type of that name, with its
-  GS1 check digit;
-- `code128`, 1 to 80 printable ASCII characters;
-- `qr_code`, 1 to 2,953 characters of ISO 8859-1 in byte mode, as many as
-  a version 40 symbol holds;
-- `code39`, 1 to 80 of Code 39's 43 characters: digits, capital letters,
-  the space and `-.$/+%`, without the `*` that starts and stops a symbol;
-- `data_matrix`, 1 to 1,556 characters of ISO 8859-1, as many as a
-  144 × 144 symbol holds;
-- `pdf417`, 1 to 1,108 printable ASCII characters, as many as a symbol
-  holds in byte compaction, as a boarding pass or a driving licence
-  carries them;
-- `aztec`, 1 to 1,914 characters of ISO 8859-1, as many as a 32-layer
-  symbol holds.
+| Variant | What it can carry |
+|---|---|
+| `ean13`, `upc_a` | The code type of that name, with its check digit |
+| `code128` | 1 to 80 printable ASCII characters |
+| `code39` | 1 to 80 digits, capitals, spaces and `-.$/+%`, without the `*` that starts and stops it |
+| `qr_code` | 1 to 2,953 characters of ISO 8859-1 |
+| `data_matrix` | 1 to 1,556 characters of ISO 8859-1 |
+| `aztec` | 1 to 1,914 characters of ISO 8859-1 |
+| `pdf417`, as on boarding passes and driving licences | 1 to 1,108 printable ASCII characters |
 
-It is sent tagged and shown as its data. EAN-8, UPC-E and ITF-14, each
-a GTIN of a length with no standard type of its own, come with a later
-release.
+The two-dimensional limits are what the largest symbol of each kind holds.
+EAN-8, UPC-E and ITF-14 come with a later release.
 
-**`UnitQuantity`** is a choice of a count, `each` (UN/ECE Recommendation
-20's `EA`), or an amount by `mass`, `volume`, `length` or `area`, the
-kinds `UnitPrice` prices by. None is below 0. It is shown in its kind's
-base unit, as `UnitPrice` is. Recommendation 20's list of trade units
-isn't adopted.
+**`UnitQuantity`** is a count, `each`, or an amount by `mass`, `volume`,
+`length` or `area`, the kinds `UnitPrice` prices by. It is never below 0, and
+is shown in its kind's base unit. Trade units, such as boxes and pallets,
+aren't there.
 
-**`Rating`** is schema.org's `value`, `best` and `worst`: the value is on
-the scale, and the best is above the worst. It is held as written, so 4.5
-of 5 and 9 of 10 are different values, and shown `4.5/5`.
+**`Rating`** is a `value` on a scale from `worst` to `best`, as in schema.org.
+It is held as written, so 4.5 of 5 and 9 of 10 are different values, and shown
+`4.5/5`.
 
-**Rules across parts:** a rating's `best_above_worst` and
-`value_on_scale`, and a blood pressure's `diastolic_below_systolic`. Each
-is proved while compiling for a literal that writes both parts as numbers,
-or as quantities of one kind (`type.invalid_literal`). For a value built
-in code from other values it is proved or attempted. It is checked as
-JSON is read.
+**Rules across parts.** A rating has `best_above_worst` and `value_on_scale`,
+and a blood pressure `diastolic_below_systolic`. A literal that writes both
+parts out is checked when you compile (`type.invalid_literal`). One built from
+other values needs `attempt`, unless the compiler can prove the rule. JSON is
+checked as it is read.
 
 ### Parcels, vehicles and flights
 
-**`Dimensions`** is a `length`, `width` and `height`, none below 0. It is
-sent as named fields and stored as a column each. It is shown in
-centimetres, or in the unit `unit:` names, with the unit written once:
-`30 × 20 × 10 cm`. A parcel's weight is a `Mass` field of your own beside
-it.
+**`Dimensions`** is a `length`, a `width` and a `height`, none below 0. It is
+shown in centimetres, or in the unit you give as `unit:`, written once: `30 ×
+20 × 10 cm`. It is sent as named fields. Keep a parcel's weight in a `Mass`
+field beside it.
 
-**`TrackingNumber`** is a `Carrier` and 6 to 40 capitals and digits,
-which covers the large carriers' published forms. A carrier's own form
-and check digit aren't checked.
+**`TrackingNumber`** is a `Carrier` and 6 to 40 capitals and digits. A
+carrier's own form and check digit aren't checked.
 
-**`VehicleRegistration`** is a `Country` and a mark of up to four groups
-of capitals, letters of a script with no case, or digits, joined by a
-space or a hyphen. It is kept as written, because a separator is part of
-some marks, such as a German district's code.
+**`VehicleRegistration`** is a `Country` and a mark: up to four groups of
+capitals, digits, or letters of a script with no capitals, joined by a space or
+a hyphen. It is kept as written, because the separator is part of some marks.
 
-A tracking number and a registration are each written as the code, a
-space and the rest, and stored as a column each. Neither is personal
-data, as a `Vin` isn't.
+**`FlightNumber`** is an `IataAirline`, a number from 1 to 9999, and an
+optional capital suffix, written with no space or leading zero: `BA123`. For a
+flight on a date, keep a `FlightNumber` and a `CalendarDate`.
 
-**`FlightNumber`** is IATA's SSIM designator: an `IataAirline`, a number
-from 1 to 9999, and an optional capital suffix. It is written with no
-space or leading zero, `BA123`, and stored as a column each. A flight on
-a date is your application's record of a `FlightNumber` and a
-`CalendarDate`.
+A tracking number and a registration are written as the code, a space and the
+rest. All four are stored as a column for each part. A tracking number and a
+registration aren't personal data.
 
 ### Jurisdictions and models
 
-**`Jurisdiction`** is a choice of a `country` or a `subdivision`, sent
-tagged and shown by its CLDR name. Like every choice, it has no single
-text form.
+**`Jurisdiction`** is where a law or a rule applies: a `country` or a
+`subdivision`. It is sent tagged and shown by its name, "England". It has no
+single text form.
 
-**`ModelId`** names an AI model: a `provider` and a `name`, written as
-Hugging Face writes a repository, `meta-llama/Llama-3.1-8B-Instruct`. It
-is kept as written, and the name may hold the `:` and `@` of a version
-tag. It is stored as a column each.
+**`ModelId`** names an AI model: a `provider` and a `name`, written
+`meta-llama/Llama-3.1-8B-Instruct`. It is kept as written, and the name may
+hold the `:` and `@` of a version tag. It is stored as a column for each.
 
 ### Text forms and ISBN-10
 
-**Text forms:** `TextForm::Joined` writes two parts with a separator, the
-first an enum's code, a standard type's text or a pattern's.
-`TextForm::FlightNumber` writes IATA's designator.
+To read an old ten-digit ISBN, use `text.parse(raw, as: Isbn, form:
+CodeForm.isbn10)`. It takes nine digits and a check character, a digit or `X`
+in either case, with no hyphens. It gives the 13-digit ISBN: `978`, the first
+nine digits and a new check digit.
 
-**ISBN-10:** to read an old ten-digit ISBN, use
-`text.parse(raw, as: Isbn, form: CodeForm.isbn10)`. Like `Country`'s
-`form:`, it only reads. It takes nine digits and a check character, a
-digit or `X` in either case, with no hyphens, and gives the ISBN-13: `978`,
-the first nine digits, and GS1's check digit. A wrong check character is
-`malformed`. `text.from` never writes an ISBN-10: asking it to is
-`type.temporal_option_unused`, as asking for a form a list doesn't have
-is.
+A wrong check character is `malformed`. You can't write one back: asking
+`text.from` for that form is `type.temporal_option_unused`.
 
 ## Logic and bits
 <!-- topic: logic-and-bits -->
 
-`and`, `or` and `not` are the logical operators
-([Expressions and operators](03-logic.md#expressions-and-operators)).
-Exclusive or on `Bool` is `!=`. There are no other logic gates; any other
-gate is a one-line function:
+The logical operators are `and`, `or` and `not` ([Expressions and
+operators](03-logic.md#expressions-and-operators)). For exclusive or on `Bool`,
+use `!=`. Any other gate is a one-line function:
 
 ```jadpo fragment
 function nand(a: Bool, b: Bool) -> Bool {
@@ -13862,56 +13387,47 @@ function nand(a: Bool, b: Bool) -> Bool {
 }
 ```
 
-There are no bitwise operations on `Int` or `Bytes`: no and, or, xor,
-not or shifts. Hold flags as a `Set` of an enum instead. Bit-packed data,
-such as a device's payloads, is decoded by the provider package that
-knows the device's format.
+There are no bitwise operations on `Int` or `Bytes`: no and, or, xor, not or
+shifts. Hold flags as a `Set` of an enum. For bit-packed data, such as a
+device's payloads, use the provider package that knows the format.
 
 ## Geospatial types
 <!-- topic: geospatial-types -->
 
-The geospatial types hold places and shapes on the Earth: a point, a
-line, a polygon, a bounding box, a circle, a map tile. All 17 are in
-WGS84, the coordinate system GPS uses, and every coordinate is a named
-field, never a pair of numbers whose order you have to remember.
+These 17 types hold places and shapes on the Earth: a point, a line, a polygon,
+a bounding box, a circle, a map tile. All are in WGS84, the coordinate system
+GPS uses. Every coordinate is a named field, so there is no pair of numbers
+whose order you have to remember.
 
-[Geospatial](20-geospatial.md) covers the work you do with them: the
-`geo.` operations, from measures and predicates to building values with
-`geo.from_geojson`, `geo.from_lng_lat`, `geo.from_lat_lng`, and WKT's
-`geo.from_wkt` and `geo.to_wkt`; storage in PostGIS `geography` columns;
-query conditions and their indexes; and GeoJSON's `Feature` and
-`FeatureCollection`. Routing and geocoding come from provider packages.
-This section describes the types themselves.
+This section describes the types. For examples and for working with them, read
+[Geospatial](20-geospatial.md): measuring, comparing, reading GeoJSON and WKT,
+storing them in PostGIS, and querying by place. Routing and geocoding come from
+provider packages.
 
 ### Points and coordinates
 
 A **`Point`** is a `latitude`, a `longitude`, and an `altitude` that may
 be `none`.
 
-- The latitude and longitude are the standard `Latitude` and `Longitude`,
-  each a `Decimal` with no `scale:`. Each is held as the shortest decimal
-  of the nearest IEEE double, as PostGIS stores it
-  ([Precision and determinism](20-geospatial.md#precision-and-determinism)).
-  So `51.50720000001234567` is kept as `51.50720000001235`, and every
-  coordinate of up to 15 significant digits is kept unchanged.
-- A latitude runs from -90 to 90 and a longitude from -180 to 180, both
-  ends included. So -180 and 180 are both the antimeridian, as RFC 7946
-  takes them.
-- The altitude is a `Length` of either sign: the height above the WGS84
-  ellipsoid, which is what RFC 7946's third coordinate is.
+- A `Latitude` runs from -90 to 90 and a `Longitude` from -180 to 180, both
+  ends included. So -180 and 180 are both the antimeridian.
+- Each is a `Decimal` held as PostGIS stores it, as the shortest decimal of the
+  nearest double ([Precision and
+  determinism](20-geospatial.md#precision-and-determinism)). Every coordinate
+  of up to 15 significant digits is kept unchanged, and `51.50720000001234567`
+  is kept as `51.50720000001235`.
+- The altitude is a `Length` above the WGS84 ellipsoid, or below it when negative.
 
-A **`Bearing`** is a direction in degrees clockwise from true north, from
-0 to 360, both ends included, since no bound leaves its end out. 360 and
-0 are the same direction but different numbers, so an application that
-compares bearings writes north one way. A wind's direction is a
-`Bearing`: the direction it comes from, as WMO reports it.
+A **`Bearing`** is a direction in degrees clockwise from true north, from 0
+to 360. Both ends are north but they are different numbers, so if you compare
+bearings, write north one way. For wind, it is the direction the wind comes
+from.
 
 ### Geometries
 
-A **`Geometry`** is a choice of six variants. Each holds its geometry
-under the variant's own name: `Geometry.polygon { polygon: zone }`.
-
-The geometries' parts are objects, so all six are built and read alike:
+A **`Geometry`** is any one of six shapes. Each variant holds its shape under
+the variant's own name: `Geometry.polygon { polygon: zone }`. A `Point` is
+above, and the other five are objects too:
 
 - a `LineString` and a `MultiPoint` are their `points`;
 - a `Polygon` is its `outer` ring and its `holes`;
@@ -13920,133 +13436,114 @@ The geometries' parts are objects, so all six are built and read alike:
 
 ### No text form
 
-A geometry has no single text form, a `Point` included. Neither does a
-`BoundingBox`, a `Circle`, an `EastingNorthing` or a `MapTile`.
-`text.from` and `text.parse` on one are `type.mismatch`, as on a
-`PostalAddress`. Every text form these have (WKT, the `geo:` URI, a
-tile's `z/x/y`, a box's four numbers) depends on the order of its
-numbers, and an axis order exists only at an edge that names it. WKT is a
-format, not a type: only
-the two WKT operations ([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats)) read and write it.
+No geometry has a single text form, a `Point` included. Neither does a
+`BoundingBox`, a `Circle`, an `EastingNorthing` or a `MapTile`. Any text for
+one depends on the order of its numbers, which is easy to get wrong. So
+`text.from` and `text.parse` on one are `type.mismatch`. For WKT, use the two
+WKT operations ([GeoJSON and other
+formats](20-geospatial.md#geojson-and-other-formats)).
 
 ### GeoJSON
 
-A geometry's JSON is GeoJSON (`Json::GeoJson`), read and written by
-`jadpo-value`'s `geo` module, the one place where `[longitude, latitude]`
-order exists. Each of the five geometries is its RFC 7946 object.
-`Geometry` is the object of the geometry it holds, its `type` saying
-which; it is never the tagged form other choices are sent in
+A geometry's JSON is GeoJSON (RFC 7946). This is the one place where a position
+is written `[longitude, latitude]`, and Jadpo handles the order for you. A
+`Geometry` is written as the shape it holds, its `type` saying which, and not
+in the tagged form other choices are sent in
 ([Enums](02-values-and-types.md#enums)).
 
-Reading is strict where RFC 7946 says MUST, and refuses what this page
-leaves out:
+Reading is strict:
 
 - a latitude or a longitude out of range is refused, as `min` or `max` at
   its place in `coordinates`;
-- a position is two or three numbers. More are refused, because RFC 7946
-  says not to extend it. A geometry's positions all have an altitude or
-  none do (`altitudes_agree`; see
-  [Altitudes are all or nothing](20-geospatial.md#altitudes-are-all-or-nothing));
+- a position is two or three numbers. A geometry's positions all have an
+  altitude or none do (`altitudes_agree`; see [Altitudes are all or
+  nothing](20-geospatial.md#altitudes-are-all-or-nothing));
 - a line has two points or more, and a ring four or more, closed so that
   its last point is its first. Otherwise it is `min_length` or `format`;
-- a multi-geometry has at least one part, though RFC 7946 allows none,
-  and a polygon has at least its outer ring;
-- the members are `type`, `coordinates` and `bbox`. A `bbox` is checked
-  as four or six numbers and otherwise ignored, because a value's box is
-  worked out from its points. `crs` and any other foreign member are
-  `unknown_field`, as every input refuses a field it doesn't have, and
-  WGS84 is the only coordinate system;
-- `GeometryCollection` is refused. So are a `Feature` and a
-  `FeatureCollection` where a geometry goes. Those two are standard types
-  of their own, `Feature<G, P>` and `FeatureCollection<G, P>`, read where
-  one is the type
-  ([GeoJSON and other formats](20-geospatial.md#geojson-and-other-formats)).
+- a multi-geometry has at least one part, and a polygon at least its outer ring;
+- the members are `type`, `coordinates` and `bbox`. A `bbox` must be four or
+  six numbers, and is otherwise ignored. `crs` and any other member are
+  `unknown_field`;
+- a `GeometryCollection` is refused. So is a `Feature` or a `FeatureCollection`
+  where a geometry goes. Those two are types of their own, `Feature<G, P>` and
+  `FeatureCollection<G, P>` ([GeoJSON and other
+  formats](20-geospatial.md#geojson-and-other-formats)).
 
-**Ring winding.** A ring wound either way is read, and rewound to the
-right-hand rule: the outer ring counterclockwise and each hole clockwise.
-RFC 7946 §3.1.6 asks a parser not to refuse a ring wound the other way.
-Every ring is written by the rule, including a polygon built in code. The
-winding is found exactly, on the plane of longitude and latitude, each
-rounded to 9 places. A ring with no area is kept as it is. Whether the
-holes sit inside the outer ring and whether rings cross is the rule
-`rings_valid`
-([Polygons are valid when built](20-geospatial.md#polygons-are-valid-when-built)).
+**Ring direction.** A ring may be read in either direction. It is always held
+and written with the outer ring counterclockwise and each hole clockwise, as
+RFC 7946 asks, a polygon built in code included. A ring with no area is kept as
+it is. Whether the holes sit inside the outer ring, and whether rings cross, is
+the rule `rings_valid` ([Polygons are valid when
+built](20-geospatial.md#polygons-are-valid-when-built)).
 
-**Numbers on the wire.** RFC 7946 is I-JSON, so a coordinate is read as
-the double it is and held as the shortest decimal that is that double; a
-whole number is held exactly. It is written as a JSON number with its
-places, and an altitude in metres with no trailing zeros. A `Latitude`,
-`Longitude` or `Bearing` on its own is a `Decimal`, and is sent as text,
-as every `Decimal` is.
+**Numbers.** A coordinate is written as a JSON number, and an altitude in
+metres with no trailing zeros. A `Latitude`, `Longitude` or `Bearing` on its
+own is sent as text, as every `Decimal` is.
 
 ### Boxes, circles and other types
 
-- A **`BoundingBox`** is its sides by name, `south`, `west`, `north` and
-  `east`, sent as named fields, never as RFC 7946's `bbox` array. Its
-  south is at or below its north, its rule `south_not_above_north`. A
-  west that is east of its east crosses the antimeridian (RFC 7946 §5.2).
-  It is shown from its south-west corner to its north-east one.
-- A **`Circle`** is a `centre`, a `Point`, and a `radius`, a `Length`
-  never below 0. It is sent as named fields, its centre as GeoJSON, and
-  shown `1,000 m around 51.5072° N, 0.1276° W`.
-- A **`Crs`**, a coordinate reference system, is `EPSG:` and its code, 1
-  to 6 digits with no leading zero. WGS84 is `EPSG:4326`. URNs and
-  `OGC:CRS84` aren't read.
-- A **`Geohash`** is 1 to 12 characters of its base 32, in lower case
-  only.
-- An **`H3Cell`** is a cell of Uber's H3 grid, its index (H3's mode 1) as
-  15 lower-case hexadecimal digits. Its bits are checked: reserved bits
-  clear, a resolution from 0 to 15, one of the 122 base cells, a digit
-  from 0 to 6 for each resolution it has and 7 for each it hasn't, and no
-  deleted subsequence on a pentagon. An edge's or a vertex's index isn't a
+- **`BoundingBox`** is its sides by name: `south`, `west`, `north` and `east`.
+  It is sent as those named fields, not as GeoJSON's `bbox` list. Its south is
+  at or below its north (`south_not_above_north`). A west that is east of its
+  east means that the box crosses the antimeridian. It is shown from its
+  south-west corner to its north-east one.
+- **`Circle`** is a `centre`, a `Point`, and a `radius`, a `Length` never
+  below 0. It is sent as named fields, its centre as GeoJSON, and shown `1,000
+  m around 51.5072° N, 0.1276° W`.
+- **`Crs`** names a coordinate system: `EPSG:` and a code of 1 to 6 digits with
+  no leading zero. WGS84 is `EPSG:4326`. URNs and `OGC:CRS84` aren't read.
+- **`Geohash`** is 1 to 12 characters of geohash's base 32, in lower case only.
+- **`H3Cell`** is a cell of Uber's H3 grid, as 15 lower-case hexadecimal
+  digits. It is checked in full, so the index of an edge or a vertex isn't a
   cell.
-- A **`MapTile`** is a tile in OpenStreetMap's XYZ scheme, its row counted
-  from the north, not TMS's. Its `zoom` is from 0 to 30, which keeps `x`
-  and `y` within a 32-bit integer, as PostGIS's `ST_TileEnvelope` takes
-  them. Each of `x` and `y` is below 2 to the power of the zoom, its rule
-  `within_zoom`. It is shown as a tile's URL writes it, `10/511/340`.
-- An **`EastingNorthing`** is a position on a national grid: an `easting`
-  and a `northing`, `Decimal`s held as written, and its `Crs`. It is shown
-  with labels, `easting 530,000, northing 180,000 (EPSG:27700)`. It isn't
-  converted to WGS84 ([What geospatial leaves out, and what to use instead](20-geospatial.md#what-geospatial-leaves-out-and-what-to-use-instead)).
+- **`MapTile`** is a tile in OpenStreetMap's XYZ scheme, its rows counted from
+  the north. Its `zoom` is from 0 to 30, and `x` and `y` are each below 2 to
+  the power of the zoom (`within_zoom`). It is shown as a tile's URL writes it,
+  `10/511/340`.
+- **`EastingNorthing`** is a position on a national grid: an `easting` and a
+  `northing`, `Decimal`s held as written, and its `Crs`. It is shown `easting
+  530,000, northing 180,000 (EPSG:27700)`. It isn't converted to WGS84 ([What
+  geospatial leaves out, and what to use
+  instead](20-geospatial.md#what-geospatial-leaves-out-and-what-to-use-instead)).
 
 ### Shown, stored and matched
 
-**Shown to people:** a latitude or a longitude in the locale's digits,
-with a degree sign and its hemisphere's letter, `N`, `S`, `E` or `W` in
-every locale, and no letter for 0. A point is shown as its latitude, then
-its longitude, then its altitude. A line or a ring is its points in
-brackets, joined by `; `, and a geometry made of others is theirs in
-brackets, joined by `, `.
+**Shown to people:** a latitude or a longitude is in the locale's digits, with
+a degree sign and `N`, `S`, `E` or `W`, the same letters in every locale and
+none for 0. A point is its latitude, its longitude, then its altitude. A line
+or a ring is its points in brackets, joined by `; `, and a geometry made of
+others is theirs in brackets, joined by `, `.
 
-**Stored:** a geometry is one PostGIS `geography` column, checked to its
-type (`Storage::Geography`), and a `BoundingBox` and a `Circle` are named
-columns ([Storing geometries](20-geospatial.md#storing-geometries)). A `Latitude`, `Longitude`
-or `Bearing` is one `numeric` column; a `Crs`, `Geohash` or `H3Cell` one
-`text` column; and a `MapTile` and an `EastingNorthing` a column per
-part, an easting's and a northing's `numeric`.
+**Stored:**
 
-**Shapes:** `type.standard_exists` matches `Point`'s shape: a latitude and
-a longitude by their common names, each built on `Int` or `Decimal`.
-`LineString`'s and `Polygon`'s shapes match through a list of a type that
-matches `Point`. They are one shape, so the error names both
+| Type | Columns |
+|---|---|
+| A geometry | One PostGIS `geography` column, checked to its type ([Storing geometries](20-geospatial.md#storing-geometries)) |
+| `BoundingBox`, `Circle` | Named columns ([Storing geometries](20-geospatial.md#storing-geometries)) |
+| `Latitude`, `Longitude`, `Bearing` | One `numeric` |
+| `Crs`, `Geohash`, `H3Cell` | One `text` |
+| `MapTile`, `EastingNorthing` | One for each part, an easting's and a northing's `numeric` |
+
+**Shapes:** `type.standard_exists` matches a type of yours that has a latitude
+and a longitude by their common names, each built on `Int` or `Decimal`. A list
+of such a type matches both `LineString` and `Polygon`, so the error names both
 ([Packages use the standard types](#packages-use-the-standard-types)).
 
-**Not personal data:** a position is as often where a depot or a sensor
-is as where a person is. To mark a person's position, use the
-[`location` category](15-personal-data.md#marking-personal-fields).
+**Personal data:** a position isn't personal data by itself, because it is as
+often a depot's as a person's. Mark a person's position with the [`location`
+category](15-personal-data.md#marking-personal-fields).
 
-[What is built: Geospatial](20-geospatial.md#what-is-built) says which
-parts of geospatial work are built.
+[What is built: Geospatial](20-geospatial.md#what-is-built) says which parts
+are built.
 
 ## AI types
 <!-- topic: ai-types -->
 
-The AI types are the values an app passes to and from a model: chat
-messages and their roles, vectors and embeddings, and token counts.
+The AI types are the values an app passes to and from a model: chat messages,
+vectors and embeddings, and token counts.
 
-Here is one message, with no model involved. Save this as `main.jadpo` and
-run `jadpo test main.jadpo`:
+Here is one message, with no model involved. Save this as `main.jadpo` and run
+`jadpo test main.jadpo`:
 
 ```jadpo check project=ai-types-first
 test "a chat message is its role and its content" {
@@ -14059,144 +13556,39 @@ test "a chat message is its role and its content" {
 }
 ```
 
-`ChatMessage`, `ChatRole` and `text.` are built in, so the example declares
-nothing.
+A message has a role, which says who wrote it, and its content. `ChatMessage`,
+`ChatRole` and `text.` are built in, so there is nothing to declare.
 
-[AI](21-ai.md) covers the work you do with them: the `ai` capability and
-its operations `ai.generate`, `ai.stream`, `ai.embed` and `ai.embed_all`,
-with their failures ([The `ai` capability](21-ai.md#the-ai-capability));
-prompts as checked files; vectors stored in pgvector and the
-nearest-neighbour query; budgets; personal data sent to a model; and the
-fake that tests answer from.
-
-The models themselves come from provider packages
-([External services](11-integrations.md)). Jadpo renders the prompt from
-a checked file and decodes the answer into a type, as it renders an email
-and hands it to a sender. Training a model is left out: a package or an
-outside service trains it, and your app calls the result. This section
-describes the types themselves.
+This section describes the types. For calling a model, prompts, storing and
+searching vectors, budgets, personal data and testing, read [AI](21-ai.md),
+starting with [The `ai` capability](21-ai.md#the-ai-capability). The models
+themselves come from provider packages ([External
+services](11-integrations.md)). Jadpo doesn't train models.
 
 ### Messages
 
-- **`ChatRole`** is a standard enum of a message's four roles, `system`,
-  `user`, `assistant` and `tool`. It is written and shown as its variant's
-  name in every locale, as every provider's API and a transcript write a
-  `role`.
-- **`ChatMessage`** is its `role` and its `content`, any text: the shape
-  OpenAI's, Anthropic's and Gemini's APIs share,
-  `{"role": "user", "content": "..."}`. A message's name, a tool call's
-  id, and content parts (images, tool calls and results as blocks) aren't
-  part of it, and a member for any of them is refused;
-  [AI](21-ai.md#what-ai-leaves-out-and-what-to-use-instead) leaves tool calling and content parts
-  out. It is stored as a `text` column each, and shown after its role:
-  `user: Which soups are vegan?`.
-- **A message is personal data, `health`,** whatever field holds it
-  ([Personal data](15-personal-data.md)). What a person writes to a model,
-  or is written back, is free text that can hold anything, special
-  category details included. So it takes the sensitive category that fits
-  such text: it is never cached, and every read is recorded.
+- **`ChatRole`** is `system`, `user`, `assistant` or `tool`, written and shown
+  by that name in every locale.
+- **`ChatMessage`** is its `role` and its `content`, any text. It is sent as
+  `{"role": "user", "content": "..."}`, the shape OpenAI's, Anthropic's and
+  Gemini's APIs share. It is stored in two `text` columns, and shown after its
+  role: `user: Which soups are vegan?`.
+- **Other members are refused,** such as a name, a tool call's ID, or content
+  in parts (images, tool calls and results).
+  [AI](21-ai.md#what-ai-leaves-out-and-what-to-use-instead) says what to use
+  instead.
+- **A message is `health` personal data,** whatever field holds it ([Personal
+  data](15-personal-data.md)). What people write to a model can hold anything,
+  medical details included. So it is never cached, and every read is recorded.
 
 ### Vectors
 
-An embedding is a list of numbers a model makes from a text, so that
-texts with similar meanings have nearby vectors. A `Vector` holds one.
+An embedding is a list of numbers a model makes from a text. Texts with similar
+meanings have nearby numbers, which is how you search by meaning. A `Vector`
+holds one.
 
-**Its items are single-precision floats,** as pgvector's `vector` column
-stores them and as models make embeddings, so storing one loses nothing.
-Each item is held as the decimal that is the nearest float to the number
-it was built or read from, rounded half to even as IEEE 754 rounds, in
-its shortest form.
-
-- Building one from `0.123456789` keeps `0.12345679`, as `scale:` keeps a
-  decimal to its places, and a vector never breaks `format`.
-- A JSON number is rounded once, from its text as written to the nearest
-  float. So a float a client wrote out as a double
-  (`-0.006929283495992422`) is that float again (`-0.0069292835`), and a
-  vector written and read back is the vector it was.
-- A decimal holds 38 places, so an item below `1e-30` is held as 0. That
-  is far below a float's precision beside an embedding's other items. An
-  item of `1e38` or more is refused, as `max` (or `min` below 0) at its
-  place in the array.
-- JSON has no NaN or infinity, so neither can be read.
-
-**A vector is a list.** To code it is a `List<Decimal>`, so `list.sum`
-and the other list operations take it. It has 1 to 16,000 items, the
-most pgvector allows in a `vector` column. It is built from a list,
-`Vector([0.5, -0.25])`. It is sent as a JSON array of numbers, never as
-decimals in text as other `Decimal`s are, because every provider sends
-one that way. It is shown in the locale's digits in brackets, joined by
-`; `, as a line's points are: `[0.5; -0.25; 1]`. `==` compares its items
-in order. It isn't ordered.
-
-**`dimensions:` fixes a vector type's length:**
-`type ArticleVector = Vector { dimensions: 1536 }`, a whole number from 1
-to 16,000. It goes only on a type built on `Vector`; elsewhere it is
-`type.constraint_base`.
-
-- A vector of another length breaks `dimensions`, a rule named for its
-  setting, as `from` and `to` are. It is checked first, so where it
-  decides the length it settles `min_length` and `max_length` too.
-- It is proved for a list written out with that many items, or a value of
-  a type with the same `dimensions:`. JSON, `json.read` and OpenAPI
-  (`minItems` and `maxItems`) check it, and the API record writes it.
-- A plain `Vector` has any length, so an `Embedding` can hold any model's.
-  `min_length` and `max_length` narrow a vector type as they narrow a
-  list.
-- A type built on a vector type repeats its `dimensions:` or leaves it
-  out. One outside its lengths, or a different one, is
-  `type.constraint_contradiction`, as a different `scale:` is.
-
-A vector type also holds its items to what its `distance:` and its index
-need: not all zeros when compared by cosine, breaking `distance`, and
-within ±65,504 when indexed at half precision, breaking `min` and `max`
-([Storing a vector](21-ai.md#storing-a-vector) and
-[The vector index](21-ai.md#the-vector-index)).
-
-**No text form.** A vector, an embedding, a usage and a message have no
-text form: `text.from` and `text.parse` on one are `type.mismatch`, as on
-a `PostalAddress`. A vector's JSON array is its one form, and it is also
-pgvector's text.
-
-### Embeddings and token counts
-
-- **`Embedding`** is its `model`, a `ModelId`, and its `vector`, a plain
-  `Vector`. It is sent as named fields, its model as `ModelId`'s text, and
-  shown as its model, then its vector.
-- **`TokenCount`** is a whole number from 0 to JavaScript's largest safe
-  integer, as `UnitQuantity`'s count is, so a period's totals fit too. It
-  is sent as a JSON number, stored in a `bigint`, and shown in the
-  locale's digits with no unit, since "1 tokens" needs a plural form CLDR
-  doesn't name. It is ordered.
-- **`TokenUsage`** is a call's `input`, `output` and `cached` tokens, the
-  last `none` where a provider doesn't say. `cached` counts the input
-  tokens the provider's cache served, within `input`, as OpenAI and Gemini
-  count them, so it is at or below `input`: its rule
-  `cached_within_input`. A provider package that counts them apart, such
-  as Anthropic's, adds them in.
-- A usage's total is `input + output`, worked out where it is needed and
-  never kept, so it can't disagree. A `total` member is refused, as any
-  unknown field is. A usage is sent as named fields, `cached` as `null`
-  when it is `none`, stored as a `bigint` column each, and shown by
-  labels, the same in every locale, as projected coordinates are:
-  `input 1,200, output 350, cached 800`.
-
-Vectors, embeddings and counts aren't personal data on their own. Mark
-an embedding of a person's text with that text's category.
-
-### Stored and matched
-
-**Stored:** a vector is one pgvector `vector(n)` column (`Storage::Vector`),
-and an embedding is three columns, its model's two and its vector
-([Storing a vector](21-ai.md#storing-a-vector)). A count is one `bigint`
-column. A usage and a message are stored as a column per part.
-
-**Shapes:** none of these has a distinctive shape for
-`type.standard_exists`. A `{ role, content }` or an `{ input, output }` is
-too common to flag.
-
-Here a help article's embedding is three numbers, where a real model's
-are 1,536 or more. A list of the wrong length is refused by name:
-
+Here a help article's embedding is three numbers, where a real model's are
+1,536 or more:
 
 ```jadpo check project=embeddings
 type ModelReply = Text {}
@@ -14220,6 +13612,12 @@ function article_vector(model_reply: ModelReply) fails EmbeddingUnreadable -> Ar
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `dimensions: 3` | Fixes how many numbers the vector has |
+| `return attempt json.read(model_reply, as: ArticleVector) {` | Reads the model's reply |
+| `mismatch: EmbeddingUnreadable` | It is JSON, but not a vector of three numbers |
+
 ```jadpo check project=embeddings file=main.test.jadpo
 test "an embedding has its model's length" {
     var article_meaning: ArticleVector = attempt article_vector("[0.5,-0.25,1]")
@@ -14229,6 +13627,80 @@ test "an embedding has its model's length" {
 }
 ```
 
+**Precision.** Models make single-precision numbers (32-bit floats), and
+pgvector stores them that way. So a vector's items are held to that precision,
+and storing one loses nothing:
+
+- Building one from `0.123456789` keeps `0.12345679`.
+- A number a client wrote with more digits (`-0.006929283495992422`) is read
+  back to the float it was (`-0.0069292835`).
+- An item closer to 0 than `1e-30` is held as 0. One of `1e38` or more is
+  refused, as `max` (or `min` below 0) at its place in the list.
+
+**A vector is a list** of 1 to 16,000 items, the most pgvector allows. In code
+it is a `List<Decimal>`, so `list.sum` and the other list operations take it,
+and you build one from a list: `Vector([0.5, -0.25])`. `==` compares its items
+in order. It has no order of its own.
+
+It is sent as a JSON list of numbers, not as text as other `Decimal`s are,
+because every provider sends one that way. It is shown in brackets: `[0.5;
+-0.25; 1]`.
+
+**`dimensions:` fixes a vector type's length,** from 1 to 16,000: `type
+ArticleVector = Vector { dimensions: 1536 }`. On a type not built on `Vector`
+it is `type.constraint_base`.
+
+- A vector of another length breaks the rule `dimensions`, not `min_length` or
+  `max_length`.
+- You need no `attempt` for a list written out with that many items, or for a
+  value of a type with the same `dimensions:`. JSON and `json.read` check it.
+  OpenAPI gives it as `minItems` and `maxItems`, and the API record lists it.
+- A plain `Vector` has any length. `min_length` and `max_length` narrow it as
+  they narrow a list.
+- A type built on a vector type repeats its `dimensions:` or leaves it out. A
+  different one, or one outside its lengths, is
+  `type.constraint_contradiction`.
+
+Two more rules come from how a vector is compared and indexed. One compared by
+cosine can't be all zeros (`distance`), and one indexed at half precision has
+items within ±65,504 (`min` and `max`). They are under [Storing a
+vector](21-ai.md#storing-a-vector) and [The vector
+index](21-ai.md#the-vector-index).
+
+**No text form.** `text.from` and `text.parse` on a vector, an embedding, a
+usage or a message are `type.mismatch`.
+
+### Embeddings and token counts
+
+- **`Embedding`** is its `model`, a `ModelId`, and its `vector`, a plain
+  `Vector`. It is sent as named fields, and shown as its model, then its
+  vector.
+- **`TokenCount`** is a whole number from 0 to 9,007,199,254,740,991, the
+  largest JavaScript holds safely. It is sent as a JSON number, stored in a
+  `bigint`, and shown in the locale's digits with no unit. `<` orders it.
+- **`TokenUsage`** is a call's `input`, `output` and `cached` tokens. `cached`
+  is how many of the input tokens came from the provider's cache, or `none`
+  where the provider doesn't say. It is never more than `input`
+  (`cached_within_input`).
+  - Its total is `input + output`. Work it out where you need it: a `total`
+    member is refused.
+  - A provider package whose provider counts cached tokens apart, as Anthropic
+    does, adds them in.
+  - It is sent as named fields, `cached` as `null` when it is `none`, stored in
+    a `bigint` column for each, and shown the same in every locale: `input
+    1,200, output 350, cached 800`.
+
+Vectors, embeddings and counts aren't personal data on their own. Mark an
+embedding of a person's text with that text's category.
+
+### Stored and matched
+
+**Stored:** a vector is one pgvector `vector(n)` column. An embedding is three
+columns, two for its model and one for its vector ([Storing a
+vector](21-ai.md#storing-a-vector)).
+
+**Shapes:** `type.standard_exists` matches none of these, because `{ role,
+content }` and `{ input, output }` are too common.
 
 [What is built: AI](21-ai.md#what-is-built) says which parts of AI work
 are built.
@@ -14236,15 +13708,13 @@ are built.
 ## Matter types
 <!-- topic: matter-types -->
 
-The Matter types are the values a Matter device holds and takes, typed
-as your app's own data: a thermostat's setpoint is a `Temperature`, a
-lamp's transition a `Duration`, a plug's draw a `Power`, a system mode an
-enum. They are generated
-from the Matter specification, so they say what the standard says, and
-your code never handles a raw number in hundredths of a degree.
+The Matter types are what a Matter device reports and accepts, as your app's
+own kinds of data. A thermostat's setpoint is a `Temperature`, a lamp's
+transition a `Duration` and a plug's draw a `Power`. Your code never handles a
+raw number in hundredths of a degree. The types are generated from the Matter
+specification.
 
-Here a sensor's report is compared with the temperature a room is kept
-at, as any two temperatures are:
+Here a sensor's report is compared with the temperature a room is kept at:
 
 ```jadpo check project=matter-room-temperature
 type RoomTemperature = Temperature {
@@ -14266,6 +13736,12 @@ function reads_below(
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `state: Matter.TemperatureMeasurement.State` | What a temperature sensor reports |
+| `return match state.measured_value {` | The reading, a `Temperature?`. It is `none` while the sensor has none |
+| `some(temperature) -> Chilly(temperature < wanted)` | Compares two temperatures |
+
 ```jadpo check project=matter-room-temperature file=main.test.jadpo
 test "18 °C is too cold for a room kept at 20 °C" {
     var state: Matter.TemperatureMeasurement.State = make.Matter.TemperatureMeasurement.State {
@@ -14280,16 +13756,11 @@ test "a sensor with no reading isn't too cold" {
 }
 ```
 
-`Matter.TemperatureMeasurement.State` is built in: what a temperature
-sensor reports, its `measured_value` a `Temperature?`, `none` while the
-sensor has no reading. `make.` gives one in a test, each attribute you
-leave out at the specification's default, as a data builder fills a
-record's: `none` for one the specification gives no default and that may
-be `none`, and otherwise a value of its type. `RoomTemperature`, `Chilly`
-and `reads_below` are your own.
+`make.` builds a report in a test. Anything you leave out is the
+specification's default, or `none` where it gives no default and the value may
+be `none`. `RoomTemperature`, `Chilly` and `reads_below` are the example's own.
 
-A thermostat's defaults are the specification's, so a state made with
-nothing given has the heating setpoint and limits a new thermostat has:
+So a thermostat made with nothing given has the setpoint and limits a new one has:
 
 ```jadpo check project=matter-thermostat-defaults file=main.test.jadpo
 test "a thermostat starts at the specification's defaults" {
@@ -14307,11 +13778,11 @@ test "a thermostat starts at the specification's defaults" {
 
 ### How they are named
 
-Every Matter type is under `Matter.`, as a package's types are under the
-package's name, since the specification's names, `Thermostat`, `Device`,
-`OnOff`, are names your app may use for its own. So adding a cluster never
-clashes with your code, and `Matter` is a name your app can't give a type,
-domain or package (`type.standard_clash`):
+Every Matter type is under `Matter.`, so names such as `Thermostat` and
+`Device` stay free for your app, and a new cluster never clashes with your
+code. (A cluster is a group of things a device can do, such as switching on and
+off.) `Matter` itself is a name you can't give a type, a domain or a package
+(`type.standard_clash`):
 
 ```jadpo check project=matter-name-taken expect=type.standard_clash
 /// What a household calls its devices.
@@ -14376,16 +13847,17 @@ The connection's call groups are the clusters' names in snake case,
 | A list | A `List` |
 | A nullable value, or an attribute the endpoint doesn't have | The type with `?` |
 
-A value the specification gives a meaning when it is null is a variant
-instead: `Matter.OnOff.StartUpOnOff` has `previous` for null, the state
-the device had before it lost power. Each enum also has `other: { value:
-Int }`, for a value the device sends that the specification Jadpo follows
-doesn't name, so a newer device never fails to report.
+Where the specification gives null a meaning, it is a variant instead.
+`Matter.OnOff.StartUpOnOff` has `previous` for null, the state the device had
+before it lost power.
+
+Each enum also has `other: { value: Int }`, for a value that Jadpo's version of
+the specification doesn't name, so a newer device still reports.
 
 ### The devices
 
-Jadpo follows Matter 1.6, and knows these device types, the lights,
-plugs, sensors, thermostats and radiator valves most homes have:
+Jadpo follows Matter 1.6, and knows the lights, plugs, sensors, thermostats and
+radiator valves most homes have:
 
 | Device | Device type | Its clusters |
 |---|---|---|
@@ -14396,23 +13868,23 @@ plugs, sensors, thermostats and radiator valves most homes have:
 | A temperature or humidity sensor | `temperature_sensor`, `humidity_sensor` | `TemperatureMeasurement`, `RelativeHumidityMeasurement` |
 | Anything on batteries | `power_source` | `PowerSource` |
 
-A device has a type for each thing it is, on the endpoint that does it,
-so a metering plug is both a plug and an electrical sensor, and a battery
-sensor both a sensor and a power source. A device whose other device
-types Jadpo doesn't know still pairs, and its known clusters are reached.
+A device can have several types, each on its own endpoint, a numbered part of
+the device. A metering plug is both a plug and an electrical sensor, and a
+battery sensor both a sensor and a power source. A device with types Jadpo
+doesn't know still pairs, and you can use the clusters Jadpo knows.
 
-**A radiator valve.** Matter has no device type for a thermostatic
-radiator valve, up to 1.6: a valve is a `thermostat`, usually one whose
-`Thermostat` cluster has the heating feature and no cooling, its
-`control_sequence_of_operation` `heating_only`. It usually runs on
-batteries, so it has `PowerSource` too, and on Thread. Your app tells a
-valve from a wall thermostat by its own records, or by the device's
-product. The specification gives no attribute for how far a valve is
-open: `pi_heating_demand`, the heating demand in percent that devices
-built to earlier versions report, is deprecated since 1.5.1, and is still
-read from a device that sends it ([When the specification grows](#when-the-specification-grows)).
-A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
-`keypad_lockout`.
+**A radiator valve** has no type of its own in Matter, up to 1.6. It is a
+`thermostat`, usually with heating and no cooling, so its
+`control_sequence_of_operation` is `heating_only`. It usually runs on
+batteries, so it has `PowerSource` too, and on Thread.
+
+- To tell a valve from a wall thermostat, use your app's own records or the
+  device's product.
+- The specification has no attribute for how far a valve is open. Older devices
+  report `pi_heating_demand`, the heating demand in percent. It is deprecated
+  since 1.5.1, and still read from a device that sends it ([When the
+  specification grows](#when-the-specification-grows)).
+- Its child lock is `ThermostatUserInterfaceConfiguration`'s `keypad_lockout`.
 
 ### The clusters
 
@@ -14429,44 +13901,32 @@ A valve's child lock is `ThermostatUserInterfaceConfiguration`'s
 | `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` and `tolerance` as a `Percentage` | None |
 | `Matter.PowerSource` | `status`, `order`, `description`, `endpoint_list`; when wired, `wired_present`, the `wired_` voltages, frequency and currents, `wired_current_type` and `active_wired_faults`; on batteries, `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_time_remaining`, `bat_charge_level`, `bat_present`, the replacement attributes, the designations and chemistry, `bat_capacity`, `bat_quantity`, the charging attributes and the faults | None |
 
-A thermostat's presets and schedules, which Matter added in 1.4, are read,
-and one is made active with `set_active_preset_request` or
-`set_active_schedule_request`. Changing what a preset or schedule holds
-takes an atomic write of the whole list, which Jadpo doesn't send, so a
-person edits them in the device's own app. The weekly schedule commands
-of earlier versions, removed by 1.6, aren't reached, and nor are 1.6's
-thermostat suggestions and the cluster's own events, which are partly
-provisional in 1.6. Each meter reading
-is a quantity, so it goes straight into a
-[time-series entity](05-data.md#time-series-entities-on-timescaledb).
+**A thermostat's presets and schedules** can be read, and you make one active
+with `set_active_preset_request` or `set_active_schedule_request`. You can't
+change what one holds from Jadpo: a person edits it in the device's own app.
+Weekly schedule commands from earlier versions, 1.6's thermostat suggestions
+and the cluster's own events can't be used.
 
-Each type has a page of its own in `jadpo help`, as every standard type
-does, with its attributes' units, limits and defaults as the specification
-gives them: `jadpo help Matter.Thermostat.State` lists every attribute
-above, and `jadpo help Matter.Thermostat.SystemMode` each mode with its
-number. A device's attribute that its maker defines outside the
-specification isn't reached.
+**A meter's readings** are quantities, so they go straight into a [time-series
+entity](05-data.md#time-series-entities-on-timescaledb).
+
+**Every type has a page in `jadpo help`,** with its attributes' units, limits
+and defaults. `jadpo help Matter.Thermostat.State` lists every attribute above,
+and `jadpo help Matter.Thermostat.SystemMode` each mode with its number.
+Attributes a maker defines outside the specification can't be read.
 
 ### When the specification grows
 
-The Matter types are generated from the data model of the Matter
-version the controller follows, 1.6, which each release names. A
-release that follows a newer version adds clusters, attributes, commands
-and enum values; none is removed before a major release. An attribute
-an earlier version defined and the version Jadpo follows deprecates,
-such as `pi_heating_demand`, stays as an optional field, read from the
-devices that still send it and marked deprecated in `jadpo help`. A value
-newly named in an enum was `other` before, so a `match` that names every
-variant stops compiling until it handles the new one, as adding a
-variant to your own enum does, and the release notes list each. Other
-clusters are added the same way, a cluster at a time, each with its
-device types.
+Each release of Jadpo names the Matter version it follows, now 1.6. A release
+that follows a newer one adds clusters, attributes, commands and enum values.
+None is removed before a major release.
 
-The Matter types are generated by `crates/jadpo-std-data/tests/matter_model.rs`
-from the Matter 1.6 data model the pinned rs-matter generates its own
-clusters from, with what the specification adds: each value's unit, the
-defaults, and what 1.6 deprecated and removed. Its check fails when the
-types differ from what it writes.
+- **A deprecated attribute,** such as `pi_heating_demand`, stays as an optional
+  field. It is read from devices that still send it, and marked deprecated in
+  `jadpo help`.
+- **A newly named enum value** was `other` before. A `match` that names every
+  variant stops compiling until it handles the new one, as when you add a
+  variant to your own enum. The release notes list each one.
 
 ## Coming from TypeScript
 <!-- topic: coming-from-typescript (was how-the-five-languages-compare) -->
@@ -14485,9 +13945,8 @@ differ from what you expect:
 - Hashing, `hash.sha256`, is an ordinary call, not asynchronous, and
   password hashing is `crypto.hash_password`, Argon2id with no choices.
 
-How TypeScript, Rust, Go, Elixir and Python each handle these jobs, and
-what Jadpo took from each, is in the
-[design notes](notes/19-standard-library.md#how-the-five-languages-compare).
+The [design notes](notes/19-standard-library.md#how-the-five-languages-compare)
+compare TypeScript, Rust, Go, Elixir and Python on each of these.
 
 ## What is built
 <!-- topic: standard-library-built -->
@@ -14495,12 +13954,12 @@ what Jadpo took from each, is in the
 | Feature | Status |
 |---|---|
 | Everything on this page not listed below | Built |
-| [Matter types](#matter-types) | Built: the `Matter.` types generated from Matter 1.6's data model for the clusters and device types it lists, their values as quantities, `Duration`, `Percentage` and enums with `other`, `make.` for a cluster's state and a `jadpo help` page for each. |
-| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built: the migration converts each one where it is and rewrites the value in place ([Swap to the standard type](#swap-to-the-standard-type)) |
-| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built: each stored text is read by the standard type's own reader, with no `backfill:` to write ([Swap to the standard type](#swap-to-the-standard-type)) |
-| A backfill of a new required amount of money | Built: worked out in Jadpo, filling both its columns, with the amount `jadpo migrate new` suggests where the type fixes the currency ([Storing money](#storing-money)) |
-| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built: a field of such a type is hashed in logs and histories, and when its category is sensitive it is kept out of caches and its reads are recorded ([What is built: Personal data](15-personal-data.md#what-is-built)) |
-| The rest of geospatial | Built: [What is built: Geospatial](20-geospatial.md#what-is-built) lists it |
+| [Matter types](#matter-types) | Built, for the clusters and device types listed there |
+| A swapped type held inside a value stored as JSON, such as a `List<Slot>` | Built ([Swap to the standard type](#swap-to-the-standard-type)) |
+| Converting a swapped type held in a column of its own, such as a `type.standard_clash` on a `Text` | Built ([Swap to the standard type](#swap-to-the-standard-type)) |
+| A backfill of a new required amount of money | Built ([Storing money](#storing-money)) |
+| What [Personal data](15-personal-data.md) does with each standard type's personal data category | Built ([What is built: Personal data](15-personal-data.md#what-is-built)) |
+| The rest of geospatial | Built ([What is built: Geospatial](20-geospatial.md#what-is-built)) |
 | The rest of AI | Partly built: [What is built: AI](21-ai.md#what-is-built) says which parts |
 
 ## Errors

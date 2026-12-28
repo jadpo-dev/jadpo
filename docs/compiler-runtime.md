@@ -1723,7 +1723,11 @@ of the user's cache folder (`$XDG_CACHE_HOME`, else `~/.cache`, where
 the package cache is; the project's `build/rust/cache/` with neither),
 `<copy>` a digest of where the running `jadpo` is, so two copies of
 Jadpo of one version never share one, and one copy keeps its target
-however often it is rebuilt. Its `locales/<digest>/` holds the
+however often it is rebuilt. A copy that is upgraded, moved or removed
+leaves its target, about 2 GB, so each build that succeeds removes those,
+and their source in `jadpo/runtime/`, that no build has used for 14 days;
+`<version>-<copy>.lock` beside each says when it last was, and is held
+while a build uses it. Its `locales/<digest>/` holds the
 CLDR data a locale set carries, named by a digest of the exported
 files, written under another name and renamed into place, so no build
 reads it half written and identical sets share it. Each build verifies the
@@ -7490,6 +7494,14 @@ to a search is taken, one of Bonjour's only after half a second; the next search
 for the same device prefers an answer other than the last, so a wrong one costs
 a try.
 
+Where `interface:` names an interface, `mdns::Mdns::place` holds each address
+found to it, as a device is paired and each time a session is opened after
+(`Node::over_ip`). One on the interface's own networks is tried. Any other IPv6
+address, as a Thread device's behind a border router, is tried when the
+machine's route to it leaves by the interface, which `route::leaves_by` asks of
+the kernel (`RTM_GETROUTE` over netlink on Linux, `RTM_GET` on a routing socket
+on a Mac). When the kernel doesn't say, it isn't tried.
+
 **A border router's dataset** (area 11, "Through a border router on your
 network"). `jadpo thread dataset fetch` (`jadpo_cli::thread`) is
 `jadpo_matter::border_router`, behind the feature `border-router`, which
@@ -8567,7 +8579,10 @@ say how old they are. On a server that outlives the run, the first store a
 process uses starts a sweep in the background (`jadpo_test::leftovers`),
 one process at a time: it drops emptied copies made, and templates last
 used, over a day ago, and anything else of a run's after a week, unless
-somebody is connected to it. A template's last use is in its database
+somebody is connected to it. Beyond 256 emptied copies, and 256
+templates, those unused longest go however new they are, for up to five
+seconds a sweep, but for a template used in the last two hours, which a
+process may still be copying. A template's last use is in its database
 comment, since its name is a digest. A name with no time in it, as an
 older Jadpo gave, is left alone, but for a template, whose day starts
 when a sweep first sees it. A test whose database couldn't be

@@ -1147,18 +1147,21 @@ fn copies_left_by_one_run_are_used_by_the_next() {
         return;
     }
     let runtime = Runtime::new().unwrap();
-    let first = TestDatabases::new(note_steps("handed_note"), false);
+    // A table of this process's own, and so a template: another process
+    // running this test would take the copies left here, or leave its own.
+    let table = &format!("handed_note_{}", jadpo_test::postgres::process_tag());
+    let first = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&first);
-    runtime.block_on(async { add_note(&host, "handed_note", "left").await.unwrap() });
+    runtime.block_on(async { add_note(&host, table, "left").await.unwrap() });
     host.finish(false);
     // The run is over: its copies are emptied and left on the server.
     drop(first);
     let free = database_ids(&runtime, "jadpo_free_");
     assert!(!free.is_empty(), "the run's copies are left for the next");
-    let second = TestDatabases::new(note_steps("handed_note"), false);
+    let second = TestDatabases::new(note_steps(table), false);
     let host = TestHost::new(&second);
     runtime.block_on(async {
-        assert_eq!(note_count(&host, "handed_note").await, 0, "emptied");
+        assert_eq!(note_count(&host, table).await, 0, "emptied");
         let id = host_rows(
             &host,
             "SELECT oid::int8 FROM pg_database WHERE datname = current_database()",
@@ -1187,9 +1190,20 @@ fn a_run_makes_no_more_copies_than_its_tests_can_use() {
     host.finish(false);
 }
 
-/// Whether the server has a database called `name`.
+/// Whether the server has a database called `name`, and not only one whose
+/// name goes on from it, as another test's `…_12` does from `…_1`.
 fn there(runtime: &Runtime, name: &str) -> bool {
-    !database_ids(runtime, name).is_empty()
+    let server = jadpo_test::database::server().unwrap();
+    let store = postgres(&server.url("postgres")).unwrap();
+    runtime.block_on(async {
+        !rows(
+            &store,
+            "SELECT 1::int4 FROM pg_database WHERE datname = $1",
+            &[SqlValue::Text(name.into())],
+        )
+        .await
+        .is_empty()
+    })
 }
 
 #[test]
@@ -1222,24 +1236,32 @@ fn what_runs_left_long_ago_is_dropped() {
     let runtime = Runtime::new().unwrap();
     let server = jadpo_test::database::server().unwrap();
     let unique = &jadpo_test::postgres::process_tag()[8..];
-    // Named by processes of 2001, and a template last used then.
+    // Named by processes of 2001, and a template last used then. The spare
+    // is of no template (theirs are named by 12 hexadecimal digits), so no
+    // run takes this one, which has no tables, for a copy of its own.
     let old = [
         format!("jadpo_test_3b9aca00{unique}_0"),
-        format!("jadpo_free_b489b64a3cd0_jadpo_left_3b9aca00{unique}_0"),
+        format!("jadpo_free_none_jadpo_left_3b9aca00{unique}_0"),
         format!("jadpo_tpl_old_{unique}"),
     ];
     let new = format!("jadpo_tpl_new_{unique}");
-    for name in old.iter().chain([&new]) {
+    for name in [&old[0], &old[1], &new] {
         server
             .admin(&format!("CREATE DATABASE \"{name}\""))
             .unwrap();
     }
-    server
-        .admin(&format!(
-            "COMMENT ON DATABASE \"{}\" IS 'a jadpo test template, last used 1000000000'",
-            old[2]
-        ))
-        .unwrap();
+    // Named as a template once it is dated: another run's sweep dates one
+    // it finds undated from now, and then nothing here would drop it.
+    let undated = format!("undated_{unique}");
+    for sql in [
+        format!("CREATE DATABASE \"{undated}\""),
+        format!(
+            "COMMENT ON DATABASE \"{undated}\" IS 'a jadpo test template, last used 1000000000'"
+        ),
+        format!("ALTER DATABASE \"{undated}\" RENAME TO \"{}\"", old[2]),
+    ] {
+        server.admin(&sql).unwrap();
+    }
     // Another process may have its turn first.
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while old.iter().any(|name| there(&runtime, name)) {

@@ -6,12 +6,16 @@
 //!   port 5353 ([`bonjour`]), and beside it a question of Jadpo's own
 //!   (`asking`), since a device that is gone, which Bonjour still lists,
 //!   holds up the ones after it. The question goes out on the interfaces
-//!   above alone. Bonjour browses every interface; with `interface:` an
-//!   address on another is left out when a device is paired.
+//!   above alone. Bonjour browses every interface.
 //! - **On Linux** it is rs-matter's own responder and querier, on port
 //!   5353 beside any other mDNS on the machine: one on each interface,
 //!   with a socket of its own, so an address that means something only
 //!   there keeps its interface ([`Mdns::run`], chunk MT8).
+//!
+//! With `interface:` an address found that would be reached by another is
+//! left out, as a device is paired and each time it is reached after
+//! ([`Mdns::place`]): what an answer says of where a device is may be
+//! anyone's.
 
 pub(crate) mod answer;
 #[cfg(target_os = "macos")]
@@ -119,6 +123,63 @@ impl Interface {
             }
         }
     }
+
+    fn is_loopback(&self) -> bool {
+        self.ipv4.is_some_and(|(own, _)| own.is_loopback())
+            || self.ipv6.iter().any(|(own, _)| own.is_loopback())
+    }
+
+    /// Where `addr` is for a connection that names this interface: on its
+    /// networks, or, as a Thread device's behind a border router is, on one
+    /// the machine's route to which leaves by it, as `leaves_by` says. Only
+    /// an IPv6 address means the same on every network, so any other is on
+    /// this one's or isn't tried. A loopback interface leads nowhere else,
+    /// whatever the route to an address of the machine's own says.
+    fn place(
+        &self,
+        addr: &Address,
+        leaves_by: impl FnOnce(std::net::Ipv6Addr) -> std::io::Result<Option<u32>>,
+    ) -> Place {
+        if self.holds(addr) {
+            return Place::Reached;
+        }
+        let Some(std::net::SocketAddr::V6(v6)) = addr.udp() else {
+            return Place::Elsewhere;
+        };
+        let to = *v6.ip();
+        if to.to_ipv4_mapped().is_some()
+            || to.is_unicast_link_local()
+            || to.is_multicast()
+            || to.is_loopback()
+            || to.is_unspecified()
+            || self.is_loopback()
+        {
+            return Place::Elsewhere;
+        }
+        match leaves_by(to) {
+            Ok(Some(index)) if index == self.index => Place::Reached,
+            Ok(Some(_)) => Place::Elsewhere,
+            Ok(None) => Place::Unrouted,
+            Err(error) => {
+                log::info!(
+                    "matter: a device's address isn't tried, since the system didn't say whether {} leads there: {error}",
+                    self.name
+                );
+                Place::Elsewhere
+            }
+        }
+    }
+}
+
+/// Where an address a device was found at is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// Reached, and by the interface `interface:` names when it names one.
+    Reached,
+    /// This machine has no route to it.
+    Unrouted,
+    /// Reached by another interface than the one named, so never tried.
+    Elsewhere,
 }
 
 /// The interfaces devices may be found on: the one `named`, else every
@@ -232,10 +293,23 @@ impl Mdns {
         self.run(matter, crypto).await
     }
 
-    /// Whether a device found at `addr` is on the interface devices are
-    /// looked for on.
-    pub fn accepts(&self, addr: &Address) -> bool {
-        self.only.as_ref().is_none_or(|only| only.holds(addr))
+    /// Whether a device found at `addr` is to be tried there. The named
+    /// interface's addresses are read each time, since they change under a
+    /// controller that runs for long.
+    pub(crate) fn place(&self, addr: &Address) -> Place {
+        let place = match &self.only {
+            None => Place::Reached,
+            Some(only) => interfaces(Some(&only.name))
+                .ok()
+                .and_then(|now| now.into_iter().next())
+                .as_ref()
+                .unwrap_or(only)
+                .place(addr, crate::route::leaves_by),
+        };
+        if place == Place::Reached && !crate::route::routable(addr) {
+            return Place::Unrouted;
+        }
+        place
     }
 
     #[cfg(target_os = "macos")]
@@ -549,5 +623,51 @@ mod tests {
         assert!(!interface.holds(&udp("[fd00:2::7]:5540")));
         assert!(interface.holds(&udp("[fe80::7%4]:5540")));
         assert!(!interface.holds(&udp("[fe80::7%9]:5540")));
+    }
+
+    /// A Thread device's address, behind a border router, is on none of the
+    /// machine's own networks.
+    #[test]
+    fn an_address_off_the_interfaces_networks_is_tried_when_its_route_leaves_by_it() {
+        let interface = Interface {
+            name: "en0".to_string(),
+            index: 4,
+            ipv4: Some((
+                "192.168.1.20".parse().unwrap(),
+                "255.255.255.0".parse().unwrap(),
+            )),
+            ipv6: vec![(
+                "fd00:1::20".parse().unwrap(),
+                "ffff:ffff:ffff:ffff::".parse().unwrap(),
+            )],
+        };
+        let place = |text: &str, route: std::io::Result<Option<u32>>| {
+            interface.place(&Address::Udp(text.parse().unwrap()), |_| route)
+        };
+        let thread = "[fd00:2::7]:5540";
+        assert_eq!(place(thread, Ok(Some(4))), Place::Reached);
+        assert_eq!(place(thread, Ok(Some(9))), Place::Elsewhere);
+        assert_eq!(place(thread, Ok(None)), Place::Unrouted);
+        let refused = Err(std::io::ErrorKind::PermissionDenied.into());
+        assert_eq!(place(thread, refused), Place::Elsewhere);
+        // These are on the interface's own networks or aren't tried,
+        // whatever a route says.
+        for (on, off) in [
+            ("192.168.1.77:5540", "10.0.0.7:5540"),
+            ("[::ffff:192.168.1.77]:5540", "[::ffff:10.0.0.7]:5540"),
+            ("[fe80::7%4]:5540", "[fe80::7%9]:5540"),
+        ] {
+            assert_eq!(place(on, Ok(Some(9))), Place::Reached, "{on}");
+            assert_eq!(place(off, Ok(Some(4))), Place::Elsewhere, "{off}");
+        }
+        let loopback = Interface {
+            ipv6: vec![(std::net::Ipv6Addr::LOCALHOST, u128::MAX.into())],
+            ..interface.clone()
+        };
+        let own = Address::Udp(thread.parse().unwrap());
+        assert_eq!(loopback.place(&own, |_| Ok(Some(4))), Place::Elsewhere);
+        for never in ["[::1]:5540", "[::]:5540", "[ff05::1]:5540"] {
+            assert_eq!(place(never, Ok(Some(4))), Place::Elsewhere, "{never}");
+        }
     }
 }
