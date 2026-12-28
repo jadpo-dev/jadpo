@@ -8,9 +8,8 @@ checked-with: this checkout's jadpo on every gate run
 # Configuration
 <!-- topic: configuration (was configuration-and-time) -->
 
-Configuration is the values your app reads from its environment, such as a
-database address or an API key, and the languages it speaks: its locales,
-and its text translated for the people reading it.
+This page covers two things: the values your app reads from its environment,
+such as a database address or an API key, and the languages it speaks.
 
 Dates and times are in the reference under Values and types. Start at
 [Time types](#time-types) for the current time, dates and time zones, and
@@ -29,12 +28,8 @@ Two rules run through the page:
 <!-- topic: settings-config-jadpo -->
 
 A setting is a value that can differ between deployments, such as the
-database's address or the address emails are sent from. Every setting your
-app needs is a field of one `config { }` declaration, in the file
-`config.jadpo` at the project's root. A field has a type and, optionally,
-`secret: true`, a `default:`, a `binding:` and a `test:` value, each
-explained below. Code reads a setting as `config.<field>` anywhere,
-functions included, because a setting can't change while the app runs.
+database's address or the address emails are sent from. You declare them all in
+one `config { }`, in the file `config.jadpo` at the project's root:
 
 ```jadpo check project=settings
 config {
@@ -48,24 +43,22 @@ config {
 }
 ```
 
-Each value comes from an environment variable named after the field in
-capitals: `mail_sender` reads `MAIL_SENDER`. The declaration has no name,
-since a project has only one. There is no `env.jadpo` and no second file
-that maps settings to variables.
+| Line | What it does |
+|---|---|
+| `browser_origin: Url` | Reads the environment variable `BROWSER_ORIGIN`, which must be a `Url`. |
+| `database_url: PostgresUrl` | Reads `DATABASE_URL`. This type is always [secret](#secrets). |
+| `mail_sender: Email` | Reads `MAIL_SENDER`. |
+| `soft_delete_retention: Duration {` | Reads `SOFT_DELETE_RETENTION`. |
+| `default: 30d` | Uses 30 days when that variable isn't set. A field with no default is required. |
 
-A field is required unless it has a `default:`. There are no optional
-settings: give the field a default, or leave the feature's setting
-required.
+The variable's name is the field's name in capitals. A field can also have
+`secret: true`, a `binding:` and a `test:` value, each explained below. There
+are no optional settings, so give a field a default or leave it required.
 
-What code reads has the field's type. `config.page_size` below is the
-`ListLimit` the field declares, checked when the app starts, so code never
-builds it again. Declare the field with the named type your code uses
-(`page_size: ListLimit { default: 25 }`) and read `config.page_size`
-wherever a `ListLimit` goes. You can declare a setting with a built-in type
-such as `Duration` or `Int`, but a function's parameters and results take
-named types ([Signatures use named types](02-values-and-types.md#signatures-use-named-types)).
-Building a named type from a plainly typed setting is an ordinary
-construction, which can fail, so it needs `attempt`.
+Code reads a setting as `config.<field>` anywhere, functions included, because
+a setting can't change while the app runs. The value has the field's type, and
+is checked when the app starts. So declare a field with the named type your code
+uses:
 
 ```jadpo check project=settings-in-code
 type ListLimit = Int {
@@ -93,6 +86,12 @@ function from_address() -> FromAddress {
 }
 ```
 
+`config.page_size` is a `ListLimit` already, so `first_page` can return it as it
+is. You can also declare a setting with a built-in type such as `Duration` or
+`Int`. But a function's parameters and results take named types
+([Signatures use named types](02-values-and-types.md#signatures-use-named-types)),
+and building one from such a setting can fail, so it needs `attempt`.
+
 ### Environment variable names
 
 By default the variable's name is the field's name in capitals. Write
@@ -107,15 +106,16 @@ config {
 }
 ```
 
+This setting reads `HEROKU_POSTGRESQL_URL` instead of `DATABASE_URL`.
+
 A binding is capital letters, digits and `_`, starting with a capital
 letter, and no two settings read the same variable. A `SigningKey` or an
 `EncryptionKey` setting also reads its variable with `_PREVIOUS` after it
 ([Signing keys](#signing-keys)), so no other setting may bind that name.
 
-Because the name comes from the field, renaming a field renames its
-variable, and a deployment that still sets the old name breaks. So a
-changed variable name is shown for review like any other change to the
-app's contract ([Review and records](18-records-and-manifest.md)).
+Renaming a field renames its variable, and a deployment that still sets the old
+name breaks. So a changed variable name is shown for review
+([Review and records](18-records-and-manifest.md)).
 
 ### What a setting can hold
 
@@ -170,36 +170,23 @@ A variable set to nothing counts as not set.
 
 ### Defaults and test values
 
-A default is a literal of the field's type, such as `default: 25`,
-`default: 5s` or `default: Verbosity.normal`. The compiler checks it against
-every rule of the type and of the types it is built on. `test:` is the value
-every test reads, and is checked the same way. A field with no default that
-a test reads needs a `test:` value
-([Configuration in tests](13-testing.md#configuration-in-tests)).
+`default:` is the value used when the variable isn't set, and `test:` is the
+value every test reads. A field with no default that a test reads needs a
+`test:` value ([Configuration in tests](13-testing.md#configuration-in-tests)).
 
-Neither can name a [constant](03-logic.md#constants), even though a
-constant is also fixed when the code compiles: a value is a constant or a
-setting, never both ([A constant or a setting](#a-constant-or-a-setting)).
+Each is a literal of the field's type, such as `25`, `5s` or
+`Verbosity.normal`, checked against every rule of the type. Neither can name a
+[constant](03-logic.md#constants)
+([A constant or a setting](#a-constant-or-a-setting)).
 
-A secret can have neither. So a production secret someone forgot to set
-stops the app, instead of falling back to a value written in source, and
-secrets never appear in test code.
+A secret can have neither. So when someone forgets to set a production secret,
+the app stops, and never falls back to a value written in source.
 
 ### A constant or a setting
 
-A value that could differ between deployments is a setting. One that never
-does is a [constant](03-logic.md#constants). A value is one or the other,
-never both, so it has one source and one way to read it: a constant is read
-as `security.max_login_attempts`, a setting as `config.max_login_attempts`.
-
-That is why a `default:` never names a constant. If it could, code reading
-the constant directly would quietly ignore the environment. Say
-`security.standard_attempts` (5) were `max_login_attempts`'s default, and
-someone set `MAX_LOGIN_ATTEMPTS=10`: code reading
-`security.standard_attempts` would still allow 5. `default:` on the field
-already names the default, in the one place a reader looks.
-
-There are three kinds of value, from fixed to changing while the app runs:
+Use a setting for a value that could differ between deployments, and a
+[constant](03-logic.md#constants) for one that never does. For a value that
+changes while the app runs, use a flag:
 
 | Kind | Where | Changes | Read as |
 |---|---|---|---|
@@ -207,22 +194,22 @@ There are three kinds of value, from fixed to changing while the app runs:
 | Setting | `config { }` in `config.jadpo` | Per deployment, when the app starts | `config.max_login_attempts` |
 | Flag | `flags { }` in `flags.jadpo` ([Feature flags](16-built-in-services.md#feature-flags)) | While the app runs | `flags.new_checkout` |
 
+A value is one of these, never two. That is why a `default:` never names a
+constant. If it could, code that reads the constant directly would quietly
+ignore the environment variable.
+
 #### Making a constant a setting
 
-When a fixed value needs to differ per deployment, a tool makes the change
-for you: `jadpo config move <constant>` on the command line, or "Make this
-a setting" in the editor on the constant's declaration or any read of it.
-Both run the same code, as the editor's rename runs `jadpo rename`'s
-([Editor support](14-tooling.md#editor-support)). The move is offered,
-never required, so `jadpo fmt --layout`, which makes only the moves an
-error asks for, doesn't make it. In one step it:
+When a fixed value needs to differ per deployment, run
+`jadpo config move <constant>`, or choose "Make this a setting" in the editor on
+the constant's declaration or any read of it
+([Editor support](14-tooling.md#editor-support)). `jadpo fmt --layout` never
+does this by itself. In one step the move:
 
-- adds a field to the one `config { }`, before the first field whose name
-  comes after it (in a new `config.jadpo` when there is none), with the
-  constant's name and type, whose `default:` is the constant's value as
-  written when that is a literal (`5`, `30d`, `0.2000`,
-  `Verbosity.normal`) and otherwise the value the compiler worked out, and
-  whose `///` lines are the constant's;
+- adds a field to `config { }`, in name order, with the constant's name, type
+  and `///` lines. It makes `config.jadpo` when there is none. The `default:` is
+  the constant's value as written when that is a literal (`5`, `30d`, `0.2000`,
+  `Verbosity.normal`), and otherwise the value the compiler worked out;
 - deletes the constant, and a library whose only member it was, and a file
   left holding nothing (with its folder, if that is left empty);
 - rewrites every read, `security.max_login_attempts` (or
@@ -271,10 +258,8 @@ action sign_in(failed_attempts: LoginAttempts) -> AccountLocked {
 }
 ```
 
-The move lists what it changed, file by file (the setting added or filled,
-the constant and anything removed with it, and each read by line; imports
-are left to the diff), then the setting and the variable a deployment can
-now set:
+The move lists what it changed, file by file, then the setting and the variable
+a deployment can now set. It doesn't list changed imports, which the diff shows:
 
 ```text
 $ jadpo config move security.max_login_attempts
@@ -332,8 +317,7 @@ action sign_in(failed_attempts: LoginAttempts) -> AccountLocked {
 ```
 
 Every read changes, so a reviewer sees each place whose behaviour can now
-differ per deployment, and the tool does the rewriting. The new variable,
-`MAX_LOGIN_ATTEMPTS`, comes from the field's name as any setting's does.
+differ per deployment.
 
 The move refuses, editing nothing and saying why, for:
 
@@ -354,22 +338,19 @@ check` shows them, and the editor shows the action as unavailable. A result
 that wouldn't check (another constant left unused, say) is undone and
 refused with the errors it would have, and nothing is written.
 
-When exactly one setting's `default:` names the constant
-(`configuration.default_literal_required`, below), that error alone
-doesn't stop the move: that setting is the one the constant becomes, its
-`default:` becomes the constant's value, and every read becomes
+One error doesn't stop the move: exactly one setting's `default:` naming the
+constant (`configuration.default_literal_required`). The constant then becomes
+that setting. Its `default:` becomes the constant's value, and every read becomes
 `config.<that setting>`.
 
-Moving a setting back to a constant has no command. It is rare, and
-removing a setting changes every deployment's environment, so you make it
-by hand.
+To move a setting back to a constant, edit the code by hand, since it changes
+every deployment's environment.
 
-Jadpo has no constant that an environment variable can override, no
-`config { }` block per domain, no settings gathered from beside their use,
-and no values per environment in source (`production:`, `staging:`). Each
-would make a value look fixed where it differs per deployment, or lose the
-one list of variables an operator sets ([Values on your machine and in
-production](#values-on-your-machine-and-in-production)).
+`config { }` is the one list of variables an operator sets
+([Values on your machine and in production](#values-on-your-machine-and-in-production)).
+So there is no `config { }` per domain, no value per environment in source
+(`production:`, `staging:`), and no constant an environment variable can
+override.
 
 ### Fields in name order
 
@@ -377,20 +358,17 @@ production](#values-on-your-machine-and-in-production)).
 written above it and after it on its line. So two changes that each add a
 setting rarely touch the same lines, and they merge cleanly.
 
-A setting's position means nothing: it is read, bound and reported by name.
-`jadpo config check` and the check before the app starts list settings in
-the order they are written, which is name order once formatted. `jadpo fmt
---check` fails on a `config { }` out of order. The examples on these pages
-are in name order.
+A setting's position means nothing else. `jadpo fmt --check` fails on a
+`config { }` out of order. `jadpo config check` and the check before the app
+starts list settings in the order they are written.
 
 ## Secrets
 <!-- topic: secrets -->
 
 A secret is a setting that must never leave the server, such as a password
-or an API key. Mark it with `secret: true`. Some types are always secret
-and need no flag: `PostgresUrl`, `RedisUrl` and `SigningKey`. Here the
-database's address, a `PostgresUrl`, is read by the connection that uses
-it:
+or an API key. Mark it with `secret: true`. `PostgresUrl`, `RedisUrl` and
+`SigningKey` are always secret, and need no mark. Here a connection reads the
+database's address:
 
 ```jadpo check project=secret-sink
 config {
@@ -427,14 +405,12 @@ other place is a `crypto` call's `key:`, written `key: config.<name>` with
 an `EncryptionKey`, `SigningKey` or `PrivateKey` setting
 ([Hashing and cryptography](19-standard-library.md#hashing-and-cryptography)).
 
-Anywhere else in a function, action, query or test, reading a secret at all
-is an error, `configuration.secret_flow`. That covers returning it, storing
-it, logging it, putting it in a failure, building another value from it,
-passing it on, and even comparing it: `key == config.api_key` is refused,
-because a yes-or-no answer gives the secret away one guess at a time.
+Reading a secret anywhere else in a function, action, query or test is an
+error, `configuration.secret_flow`. So nothing your app prints, stores, returns
+or logs can hold it. You can't even compare it: `key == config.api_key` is
+refused, because a yes-or-no answer gives the secret away one guess at a time.
 
-Because code never reads the secret, nothing your app prints, stores,
-returns or logs can hold it. `jadpo config check`, `jadpo dev` and the check
+`jadpo config check`, `jadpo dev` and the check
 before the app starts say which setting and which variable is wrong, never
 the value.
 
@@ -442,10 +418,8 @@ the value.
 <!-- topic: database-and-other-connection-urls -->
 
 A database or a cache takes its address from a setting. Each one is a
-connection in the `connections:` block of `app.jadpo`, with a driver that
-says what kind of store it is
-([How packages, connections, capabilities and services fit together](11-integrations.md#how-packages-connections-capabilities-and-services-fit-together)
-says what a connection, a driver and a provider package are):
+connection in `app.jadpo`, with a driver that says what kind of store it is
+([How packages, connections, capabilities and services fit together](11-integrations.md#how-packages-connections-capabilities-and-services-fit-together)):
 
 ```jadpo check project=connection-urls file=app.jadpo
 application {
@@ -469,6 +443,13 @@ config {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `main: {` | Names a connection. |
+| `driver: Driver.postgres` | Says it is a PostgreSQL database. |
+| `url: config.database_url` | Reads its address from the setting `database_url`, declared in `config.jadpo`. |
+| `driver: Driver.redis` | Says the second connection, `cache`, is Redis. |
+
 A project that declares no database has one called `main` on PostgreSQL.
 It opens at `config.database_url` when the project declares that setting as
 a `PostgresUrl`.
@@ -487,10 +468,8 @@ connection's `url:` must read a setting of the type its `driver:` needs
 (`configuration.url_type`), and an address written in source is refused the
 same way. The runtime opens the connection only through that setting.
 
-A connection type checks the address's structure as well as its scheme,
-with the same check for literals, the check before the app starts and
-`jadpo config check`. Checking never looks up a name or opens a connection.
-These are invalid:
+A connection type checks the address's structure as well as its scheme. It
+never looks up a name or opens a connection. These are invalid:
 
 - an empty target after the user information;
 - a malformed percent escape;
@@ -499,12 +478,13 @@ These are invalid:
 
 These pass: PostgreSQL addresses with several hosts, encoded credentials,
 bracketed IPv6, and explicit socket addresses (`postgres://%2Ftmp/app`,
-`postgresql:///app?host=/tmp`). The type also accepts `postgres:///app`,
-but that alone gives the driver no socket folder, and the driver assumes
-no default one. The driver checks its own options, and whether the
-database can be reached, separately. A Redis address needs a host and,
-when it has a database path, a number from 0. Every invalid declaration is
-reported at once, and credentials are never shown.
+`postgresql:///app?host=/tmp`). `postgres:///app` passes too, but names no
+socket folder, and the driver assumes no default one. A Redis address needs a
+host. When it has a database path, that is a number from 0.
+
+The driver checks its own options, and whether the database can be reached,
+separately. Every invalid declaration is reported at once, and credentials are
+never shown.
 
 ### TLS and certificates
 
@@ -545,10 +525,9 @@ config {
 
 In production, values come from the platform's environment, or from its
 secret manager, which sets the same variables. On your machine they come
-from one file, `.env.local`, which git ignores. Jadpo has no `.env`,
-`.env.development` or layering of files. When the process's environment and
-the file both set a variable, the environment wins, and nothing else is
-read.
+from one file, `.env.local`, which git ignores. No other file is read, such as
+`.env` or `.env.development`. When the environment and the file both set a
+variable, the environment wins.
 
 Tests use each field's `test:` value, then its default, and `jadpo test`
 makes a throwaway value for every secret, drawn from the run's seed, so a
@@ -580,13 +559,14 @@ since it was read, and with `.env.local` added to `.gitignore` first. That
 line covers the temporary file too, so git leaves out one that a command
 cut off half-way left behind.
 
-Nobody needs to type a key, so nobody should see one. `jadpo config set
-field_encryption_key --generate` makes 32 random bytes for a setting of a key
-type, writes them to `.env.local` the same way, and prints nothing. It needs
-no terminal, so an agent can run it, and it refuses a setting that already has
-a value, since replacing a key leaves what it sealed unreadable
-(`cli.config_generate_refused`). For anywhere else, `jadpo config generate
-field_encryption_key` writes a new key to its output and refuses a terminal,
+Nobody needs to type a key, so let Jadpo make it. `jadpo config set
+field_encryption_key --generate` makes 32 random bytes, writes them to
+`.env.local`, and prints nothing. It needs no terminal, so an agent can run it.
+It refuses a setting that already has a value, since replacing a key leaves what
+it sealed unreadable (`cli.config_generate_refused`).
+
+To send a new key somewhere else, use `jadpo config generate
+field_encryption_key`. It writes the key to its output and refuses a terminal,
 so it only ever goes into a pipe:
 
 ```text
@@ -650,24 +630,21 @@ address, which the Worker reaches through Hyperdrive. They are the settings
 ([The Wrangler file](14-tooling.md#the-wrangler-file)). A setting with a
 `default:` keeps its default unless you name it with `--set <setting>`.
 
-Each value is asked for as `jadpo config set` asks: at a prompt, hidden when
-the setting is secret, never as an argument. A key nobody needs to type, an
-`EncryptionKey` or a `PrivateKey`, isn't asked for: it is made from 32
-random bytes, as `--generate` makes one, and nobody sees it. Every value is
-checked against its setting's type before anything is stored. A value that
-breaks its type is refused by naming the rule it breaks, never the value,
-and asked for again, three times at most. Only then is anything stored.
+It asks for each value as `jadpo config set` does: at a prompt, hidden when
+the setting is secret, never as an argument. It checks every value against its
+setting's type before it stores anything. For one that breaks its type, it names
+the rule and asks again, three times at most. It doesn't ask for an
+`EncryptionKey` or a `PrivateKey`. It makes one from 32 random bytes, and nobody
+sees it.
 
 With nothing to ask for, it needs no terminal, so a coding agent can run it.
 With something to ask for and no terminal, it stops before asking
 (`cli.config_tty_required`) and names what it would ask for, so the agent
 asks you to run it.
 
-Every value is stored as a secret, a setting that isn't secret too.
-Cloudflare keeps two kinds of value for a Worker: variables, and secrets,
-which nobody can read back. `wrangler deploy` deletes every variable its
-Wrangler file doesn't list, and never deletes a secret, so a value stored
-as a secret survives the next deploy.
+Every value is stored as a Cloudflare secret, even for a setting that isn't
+secret. `wrangler deploy` deletes every plain variable its Wrangler file doesn't
+list, and never deletes a secret, so the value survives the next deploy.
 
 It reaches Cloudflare through Wrangler: the `wrangler` on `PATH`, or else
 Wrangler 4.168.0 through `npx`. Sign in to Wrangler first, with `npx
@@ -714,18 +691,20 @@ next: jadpo config push --workers web  asks for it and stores it
 ## Signing keys
 <!-- topic: signing-keys -->
 
-A `SigningKey` is a built-in secret type for the key that sessions and
-tokens are signed with: at least 32 characters, with no spaces.
-Authentication reads it as `signing_key: config.session_signing_key`. When
-your app sets a revocation delay, it signs sessions and tokens with that key
+A `SigningKey` is a built-in secret type for a key that signs things: at least 32
+characters, with no spaces. Your app needs one when it sets a revocation delay,
+to sign sessions and tokens
 ([The application and revocation](08-identity.md#the-application-and-revocation)).
+Authentication reads it as `signing_key: config.session_signing_key`.
 
-A `SigningKey` setting reads its variable and, when that is set,
-`<NAME>_PREVIOUS` as well: `session_signing_key` reads
-`SESSION_SIGNING_KEY` and `SESSION_SIGNING_KEY_PREVIOUS`. New tokens are
-signed with the current key, and tokens signed with either key are
-accepted. So to rotate a key, set the new one and move the old one to
-`_PREVIOUS`. Remove the old one once the longest token lifetime has passed.
+To change the key without signing anyone out:
+
+1. Move the old key to the variable with `_PREVIOUS` after its name, such as
+   `SESSION_SIGNING_KEY_PREVIOUS`.
+2. Set the new key in `SESSION_SIGNING_KEY`. New tokens are signed with it, and
+   tokens signed with either key are accepted.
+3. Remove the old key once the longest token lifetime has passed.
+
 Both keys are checked when the app starts, and neither is ever printed.
 
 An `EncryptionKey` setting rotates the same way, with one difference: what it
@@ -736,21 +715,15 @@ says how the application's `field_encryption_key:` does that.
 ## Client addresses
 <!-- topic: client-addresses -->
 
-By default a native app takes the client's address from the connection,
-and an app on Workers from Cloudflare's `CF-Connecting-IP` header. You don't
-write anything for that.
+Set this when your native app runs behind a load balancer or a CDN. By default
+Jadpo takes the client's address from the connection, and there that is the
+proxy's address. Rate limits count a request by its address while no one is
+signed in ([Rate limits](16-built-in-services.md#rate-limits)), so every client
+would share one allowance.
 
-The address matters because rate limits count a request by its address
-while no one is signed in ([Rate limits](16-built-in-services.md#rate-limits)),
-and `jadpo dev`'s request lines and the
-[request timeline](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)
-show it. Behind a load balancer or a CDN, the connection's own address is
-the proxy's, so every client would share one allowance. The real address is
-in a header the proxy adds, but anyone can send that header, so reading it
-blindly lets a caller choose its own address.
-
-`client_address:` in `app.jadpo` says, once, which header holds the real
-address and how many proxies of your own deployment to believe:
+The proxy puts the real address in a header. But anyone can send that header, so
+Jadpo has to know how much of it to believe. `client_address:` in `app.jadpo`
+says which header holds the address and how many proxies of your own there are:
 
 ```jadpo check project=client-address file=config.jadpo
 use edge/types { ProxyHops }
@@ -778,6 +751,11 @@ type ProxyHops = Int {
 }
 ```
 
+An app on Workers needs none of this, since Cloudflare sends the address in
+`CF-Connecting-IP`. `jadpo dev`'s request lines and the
+[request timeline](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)
+show the address too.
+
 `source:` is one of the four values of `ClientAddressSource`:
 
 | Source | The client's address is | `hops:` |
@@ -790,10 +768,7 @@ type ProxyHops = Int {
 ### `hops:`
 
 `hops:` is how many proxies of your own deployment sit in front of the app.
-It is a count, not a list of trusted address ranges, so it can't go out of
-date when a provider's addresses change. It is never guessed:
-`forwarded_for` and `forwarded` need it, and `connection` and `cloudflare`,
-which don't count along a header, refuse it
+`forwarded_for` and `forwarded` need it. `connection` and `cloudflare` refuse it
 (`configuration.client_address_hops_unused`).
 
 Each trusted proxy adds the address it saw to the right of the header's
@@ -847,8 +822,9 @@ On Workers there is no connection address to fall back to. Cloudflare sets
 caller sent. So `cloudflare` is the only source accepted there, and it is
 what a Workers deployable uses when there is no `client_address:`. An
 address Cloudflare didn't give is unknown there, and requests with no known
-address share one allowance. Asked with a `CF-Connecting-IP` of its own, Cloudflare answered 403 without
-reaching the Worker (measured once, from one location (London, LHR), on 2026-11-04), so a client can't choose its address that way.
+address share one allowance. A client can't choose its address by sending the
+header itself. In a test on 2026-11-04, Cloudflare answered such a request with
+403 and never passed it to the Worker.
 
 Any other source is refused when the project is built for Workers. `jadpo
 check` refuses it for each deployable with `target: Target.wasm`
@@ -885,20 +861,17 @@ A database that is set up correctly but down isn't a configuration error:
 the app starts, reports that it isn't ready, and recovers when the
 database is back ([Health](07-http.md#health)).
 
-The interpreter and compiled code on every platform run the same check, so
-`jadpo config check` and the app can't disagree about what is valid.
+`jadpo config check` and the app always agree about what is valid.
 
-`jadpo dev` is the one place that makes up a value. A database connection
-whose address no variable gives gets a database of its own, on a
-throwaway PostgreSQL started for the session, so a fresh clone of the
-project runs.
+`jadpo dev` makes up one kind of value, so that a fresh clone of the project
+runs. When no variable gives a database connection's address, it starts a
+throwaway PostgreSQL for the session and uses that.
 
 ## Time types
 <!-- topic: time-types -->
 
-Store a moment as an `Instant`. The other types are for what an instant
-isn't: a date with no time, a moment seen in a time zone, a length of
-time, a zone, or a day of the week.
+Store a moment, such as when a todo was created, as an `Instant`. Use the other
+types for things that aren't a moment:
 
 | Type | What it is | Example | On the wire |
 |---|---|---|---|
@@ -909,10 +882,8 @@ time, a zone, or a day of the week.
 | `Zone` | An IANA time zone, a built-in enum | `Zone.europe_london` | `"Europe/London"` |
 | `Weekday` | A built-in enum | `Weekday.monday` | `"monday"` |
 
-Use `CalendarDate` only for facts that really are dates. These types have
-no time of day on its own and no date and time without a zone: a
-`ZonedTime` holds an instant and the zone it is seen in. For what has no
-zone, such as a shop's opening time, use `LocalTime` and `LocalDateTime`
+Use `CalendarDate` only for facts that really are dates. For a time of day with
+no zone, such as when a shop opens, use `LocalTime` or `LocalDateTime`
 ([Time and calendar additions](19-standard-library.md#time-and-calendar-additions)).
 They are never a moment until a zone is chosen.
 
@@ -1044,10 +1015,9 @@ boundary reads a standard type the same way
 ## The current time: `clock.now`
 <!-- topic: the-current-time-clock-now -->
 
-`clock.now` is the time an operation started. It is fixed for the whole
-operation, nested actions included, so every timestamp one request writes
-agrees. A later request, schedule run or retry gets a new value. There is no
-way to read a fresher time, and code never reads the system clock.
+`clock.now` is the current time, taken when the operation started. It stays the
+same for the whole operation, nested actions included, so every timestamp one
+request writes agrees. A later request, schedule run or retry gets a new value.
 
 Only actions read the clock. Functions and queries must give the same answer
 for the same arguments, so they take the time as a parameter
@@ -1141,13 +1111,12 @@ test "instants compare on the timeline" {
 ## Zones and local times
 <!-- topic: zones-and-local-times -->
 
-A zone turns an instant into the local time people see on a clock. This is
-never unclear: `temporal.in_zone(clock.now, Zone.europe_london)` is a
-`ZonedTime`.
+To see an instant as local time, use `temporal.in_zone(clock.now,
+Zone.europe_london)`, which gives a `ZonedTime`. That always works.
 
 Going the other way, from a date and a clock time to an instant, can be
-unclear. At 01:30 on the day the clocks go back, London has two 01:30s, and
-on the day they go forward 01:30 doesn't exist.
+unclear. On the day the clocks go back, London has two 01:30s, and on the day
+they go forward it has none.
 
 ### Choosing the instant: `dst:`
 
@@ -1161,8 +1130,8 @@ to take instead:
   when it doesn't exist, as JavaScript's Temporal does.
 - `Dst.reject`, the same as leaving `dst:` out, fails.
 
-The failure is mapped in the call's `attempt` by the option's name, `dst:`,
-the way a construction's broken rule is mapped
+When the call can fail, name your failure for it in the `attempt`, under `dst:`,
+as for a construction's broken rule
 ([Construction failures by rule](02-values-and-types.md#construction-failures-by-rule)).
 The failure is `invalid_value`, and `invalid:` covers every condition that
 has no arm of its own.
@@ -1222,6 +1191,14 @@ test "a month on from the 31st needs a day the month has" {
     ) == CalendarDate("2026-02-28")
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var opening: ZonedTime = attempt temporal.resolve(day, at: "01:30", zone: Zone.europe_london) {` | Turns the date and 01:30 in London into a moment. |
+| `dst: OpeningUnclear` | Fails with `OpeningUnclear` when that day has two 01:30s, or none. |
+| `temporal.resolve(day, at: "01:30", zone: Zone.europe_london, dst: Dst.compatible)` | Says which moment to take, so the call can't fail and needs no `attempt`. |
+| `var sunday: ZonedTime = temporal.add_days(saturday, 1, dst: Dst.compatible)` | Moves on one calendar day and keeps the clock time, 09:00. |
+| `invalid_day: InvalidDay.last_valid_day` | Takes the month's last day when the month has no 31st. |
 
 `at:` is a clock time written out, `"09:30"` or `"09:30:15"`, which the
 compiler checks (`type.temporal_clock_invalid`), or a `LocalTime`
@@ -1390,13 +1367,10 @@ a change of its own.
 <!-- topic: showing-dates-and-times-to-people -->
 
 To show a date or a time to a person, format it with
-`text.format(value, zone:, locale:, format:)`. Formatting needs three things
-the server must never guess: the zone, the language and the format. The
-call takes all three. The format is either built in or declared once as a
-named type.
-
-The language must be one your app supports, declared in `app.jadpo`
-([Locales](#locales)), so this example is a whole project:
+`text.format(value, zone:, locale:, format:)`. You say the zone, the language
+and the format, so the server never guesses them. The format is either built in
+or a named type of yours. The language must be one your app supports, declared in
+`app.jadpo` ([Locales](#locales)):
 
 ```jadpo check project=format-call file=app.jadpo
 application {}
@@ -1472,10 +1446,8 @@ name.
 ### Where the words come from
 
 The words come from Unicode CLDR 48, the standard data on how each
-language writes dates and numbers, compiled into Jadpo. So the
-interpreter, a native deployable and WebAssembly on Workers write the same
-text, and nothing is read from the platform. `Locale` was made from the
-same release, so every variant has data.
+language writes dates and numbers. It is compiled into Jadpo, so every platform
+writes the same text, and every `Locale` has data.
 
 The calendar is always the Gregorian one, as `calendar: "gregory"` gives in
 `Intl.DateTimeFormat`, so a Thai or Arabic reader of a `CalendarDate` sees
@@ -1518,8 +1490,6 @@ differ in punctuation, joining words, number widths or the padding of a
 A zone's name comes from the zone and the instant: "BST" or "British Summer
 Time" in summer, "GMT" or "Greenwich Mean Time" in winter. Where CLDR has no
 name in the locale, it is the offset ("GMT+1", "UTC+1").
-
-A hidden project on this page checks the table.
 
 ```jadpo check project=format-builtins file=app.jadpo hidden
 application {}
@@ -1708,17 +1678,16 @@ test "a time is shown against now" {
 }
 ```
 
-The words are the locale's own for "now", "4 minutes ago", "yesterday" and
-"tomorrow"; "just now" is English's, and every other locale says what CLDR
-says for "now". Under an hour counts whole minutes, a past value down and a
-future one up, so a value is never said to be further away than it is.
-Dates are the dates on the clock in the zone the value is shown in, not
-blocks of 24 hours, so a day with 25 hours is still one day. The first
-letter of "Today at", "Yesterday at", "Tomorrow at" and a weekday is a
-capital where the script has them. A locale with no word for yesterday or
-tomorrow shows the long date. "Two to six days away" is a weekday and the
-time, in the past or the future alike; a week or more is the long date,
-with no time.
+- **The words** are the locale's own. "Just now" is English's, and every other
+  locale says what CLDR says for "now". A locale with no word for yesterday or
+  tomorrow shows the long date.
+- **Minutes** are whole: a past value is rounded down and a future one up.
+- **Days** are dates on the clock in the zone the value is shown in, not blocks
+  of 24 hours. So a day with 25 hours is still one day.
+- **Two to six days away** is a weekday and the time, in the past or the future
+  alike. A week or more is the long date, with no time.
+- **The first letter** of "Today at", "Yesterday at", "Tomorrow at" and a weekday
+  is a capital, where the script has them.
 
 ### `PresentationText`
 
@@ -1740,10 +1709,8 @@ receive the `Instant` instead.
 <!-- topic: locales -->
 
 A locale is a language as a place writes it, such as British English
-(`Locale.en_gb`) or the French of France (`Locale.fr_fr`). Your app lists
-the locales it supports, once, in `app.jadpo`. Formatting and translations
-accept only those, and writing any other is a compile error. The server's
-own locale is never used.
+(`Locale.en_gb`) or the French of France (`Locale.fr_fr`). List the ones your app
+supports in `app.jadpo`:
 
 ```jadpo check project=locales file=app.jadpo
 application {}
@@ -1754,19 +1721,17 @@ locales {
 }
 ```
 
-`locales { }` is a declaration with no name, like `config { }`. It takes
-`default:`, the locale used when no other is chosen, and `supported:`, the
-list of locales the app supports, each once. Each entry is written
-`Locale.<tag>`, the tag in lower case with `_` for `-` (`Locale.zh_hans` is
-zh-Hans).
+`default:` is the locale used when no other is chosen, and `supported:` lists
+each locale once. A locale is written `Locale.<tag>`, the tag in lower case with
+`_` for `-` (`Locale.zh_hans` is zh-Hans). Formatting and translations accept
+only the ones you list, and the server's own locale is never used.
 
 A locale the list doesn't have is `type.locale_unsupported` when it is
 written out where text is formatted, or as the `default:` or `test:` of a
 `Locale` setting. A project that formats text and declares no locales is
 `type.temporal_locales_required`.
 
-There is no `unsupported:` setting. A request field typed `Locale` is
-decoded like any enum, so a tag the app doesn't support is an
+In a request field typed `Locale`, a tag the app doesn't support is an
 `invalid_value` failure, and the OpenAPI document lists only the supported
 tags. A setting typed `Locale` is read the same way when the app starts. To
 choose a language from a browser's `Accept-Language` header, call a library
@@ -1775,13 +1740,12 @@ function that falls back to `default:`
 
 ### Locales still being translated: `in_progress:`
 
-`in_progress:` is a third, optional option, written once: a list of the
-supported locales whose translations aren't finished yet. Every other
-supported locale must be complete. Only a locale listed here falls back
-where wording is missing, with no error, because listing it is how you say
-so ([Translations as messages](#translations-as-messages)). A locale listed
-there but not in `supported:` is `type.locale_in_progress_unsupported`, and
-the default can't be listed (`type.locale_in_progress_default`).
+By default every supported locale must be fully translated. List one under
+`in_progress:` while its translations aren't finished. Where its wording is
+missing, it then falls back to another locale's, with no error
+([Translations as messages](#translations-as-messages)). A locale listed there
+but not in `supported:` is `type.locale_in_progress_unsupported`, and the default
+can't be listed (`type.locale_in_progress_default`).
 
 ```jadpo check project=locales-in-progress file=app.jadpo
 application {}
@@ -1795,14 +1759,12 @@ locales {
 
 ### A locale the app doesn't support
 
-Text for people is only ever written in a supported locale. A `Locale` the
-list doesn't have can still reach `text.format`, `temporal.format_relative`
-or a message while the app runs: one saved with a record before
-`supported:` changed, or one written out anywhere but `locale:`. It is
-written in the supported locale a browser asking for it would get
-([Choosing a locale from a request](#choosing-a-locale-from-a-request)): a
-supported locale of its language, the one CLDR gives as the language's
-likely region first, else `default:`.
+Your app may still meet a `Locale` it doesn't support while it runs, such as one
+saved with a record before `supported:` changed. Text for that person is written
+in the supported locale a browser asking for it would get
+([Choosing a locale from a request](#choosing-a-locale-from-a-request)). That is
+a supported locale of the same language, the one CLDR gives as the language's
+likely region first, or else `default:`.
 
 A list `list.sort_by` orders in such a locale is put in that same supported
 locale's alphabetical order. So `jadpo test` and a deployable, which carries
@@ -1858,11 +1820,7 @@ test "a locale the application doesn't support is written in one it does" {
 }
 ```
 
-A deployable carries the locale data of its supported locales only.
-`jadpo build` takes from the CLDR data compiled into Jadpo the entries the
-supported locales reach (the locale, then each locale it falls back to,
-down to the root), their sorting rules among them, and the data that is the
-same in every locale, and compiles the deployable with that. `jadpo test`
+A deployable carries only the data its supported locales need. `jadpo test`
 and `jadpo dev` keep every locale, and write the same text.
 
 ### Text direction
@@ -1899,10 +1857,8 @@ out of the locales your app supports, and `default:` when the header names
 none of them. The call never fails, and it is the only way a request chooses
 a locale that isn't written in its input.
 
-`header` is `Text?`, which may hold no value. An input field read with
-`header: "Accept-Language"` and `optional: true`
-([Headers](07-http.md#headers)) is passed straight in, whether the request
-sent the header or not:
+Read the header into an optional input field ([Headers](07-http.md#headers)),
+and pass it straight in, whether the request sent it or not:
 
 ```jadpo fragment
 type PlaceRequest = Input {
@@ -2021,46 +1977,24 @@ header and the same `locales { }`:
   (`type.argument_count`, `type.named_argument_unknown`, `type.mismatch`).
   A project with no `locales { }` has nothing to choose among, which is
   `type.temporal_locales_required`, as it is for formatting.
-- **The name `locale` is reserved.** It is a standard-library namespace
-  now, so a parameter or variable cannot be called `locale`
-  (`semantic.standard_namespace_reserved`); the examples on this page
-  call theirs `reader_locale`. A field or a named argument called `locale`
-  (`locale:`) is a different thing and stays.
+- **The name `locale` is reserved,** since it is a standard-library
+  namespace. So a parameter or variable can't be called `locale`
+  (`semantic.standard_namespace_reserved`), and the examples on this page call
+  theirs `reader_locale`. A field or a named argument may be called `locale`.
 
 ## Translations as messages
 <!-- topic: translations-as-messages -->
 
 [Translate your app's text](../guides/19-translate-your-apps-text.md) does the whole job, start to finish.
 
-Text your server writes for people, such as emails, generated pages and a
-failure's text for client apps, is translated in Jadpo itself. Each message
-is a type, each language is a file of wordings, and both live in the domain
-that uses them.
+You translate the text your server writes for people, such as emails, in Jadpo
+itself. Each piece of text is a message, which is a type. Each language is a file
+of wordings. Both are kept in the domain that uses them.
 
 ### Where translations live
 
-A domain's translations live in `domains/<domain>/translations/`, as its
-emails live in `emails/`. A message a second domain uses moves to
-`shared/translations/`, as anything two domains use does
-([Sharing and promotion](01-project-layout-and-modules.md#sharing-and-promotion)).
-Another domain may call a message only when it is `public`, as for a type;
-a call of a private one is `visibility.private_cross_domain`. Once a public
-message is called from a second domain it is `layout.promotion_required`,
-and its edit, applied by the editor or `jadpo fmt --layout`, makes the
-move: the type to `shared/translations/`, its wording out of each language
-file into the shared one of the same locale, its lines of
-`sources.jadpo_record` into the shared record, so each translation keeps
-what it was made from, and every call, in code, tests and email templates,
-to `translations.shared.<message>`. A message whose fields name one
-domain's type moves once that type has. A
-[`jadpo domain split`](14-tooling.md#jadpo-domain) takes the wording of
-each message, email, enum and failure it moves the same way, into the new
-domain's language files, with its record lines and its calls.
-
-The root `translations/` folder holds only your app's wording for text it
-didn't write: Jadpo's own ([Jadpo's and packages' text](#jadpos-and-packages-text))
-and its library packages'. A `.json` file there is ignored, like any other
-file that isn't source.
+A domain's translations are in `domains/<domain>/translations/`. A message that
+several domains use is in `shared/translations/`:
 
 ```text
 domains/shipping/translations/
@@ -2075,17 +2009,39 @@ translations/                 the app's wording for Jadpo's and packages' text o
     sources.jadpo_record      generated: what each of those was made from
 ```
 
+The root `translations/` folder holds only your app's wording for text it
+didn't write: Jadpo's own ([Jadpo's and packages' text](#jadpos-and-packages-text))
+and its library packages'. A `.json` file there is ignored, like any other
+file that isn't source.
+
+Another domain may call a message only when it is `public`. A call of a private
+one is `visibility.private_cross_domain`. Once a second domain calls a public
+message, it must move to `shared/translations/`
+(`layout.promotion_required`,
+[Sharing and promotion](01-project-layout-and-modules.md#sharing-and-promotion)).
+The editor or `jadpo fmt --layout` makes the move for you. It moves:
+
+- the type, to `shared/translations/`;
+- its wording, into the shared language file of each locale;
+- its lines of `sources.jadpo_record`, so each translation keeps what it was
+  made from;
+- every call, in code, tests and email templates, to
+  `translations.shared.<message>`.
+
+A message whose fields name one domain's type moves once that type has.
+[`jadpo domain split`](14-tooling.md#jadpo-domain) moves the wording, record
+lines and calls of each message, email, enum and failure into the new domain in
+the same way.
+
 ### Messages
 
-A message is one piece of text to translate. It is a type built on
-`Message`, a type base like `Failure`, `Event` and `EmailMessage`, one per
-file in the domain's `translations/` folder, the file named after the type
-([Files and names](01-project-layout-and-modules.md#files-and-names)). Its
-fields are the wording's placeholders. Its `///` description reaches
-translators as context when you export the messages
-([Tooling for translations](#tooling-for-translations)). `Message` is a
-type base, so no type can be called `Message`, and message names are unique
-across the project, as a failure's or an email's are.
+A message is one piece of text to translate. It is a type built on `Message`, in
+a file of its own named after it
+([Files and names](01-project-layout-and-modules.md#files-and-names)). Its fields
+are the wording's placeholders. Its `///` description is there for translators,
+and goes with the message when you export it
+([Tooling for translations](#tooling-for-translations)). Message names are unique
+across the project, and no type can be called `Message`.
 
 ```jadpo check project=translation-messages file=app.jadpo hidden
 application {}
@@ -2129,33 +2085,13 @@ type DeliveryWindow = Message {
 ```
 
 `PluralCount` is a built-in whole number that picks a plural form, such as
-"1 parcel" or "2 parcels". It takes a value built on `Int`, is used directly
-as a `Message` field, and is written as `{count}` in each form's wording. It
-has no use outside a message.
+"1 parcel" or "2 parcels". It takes a value built on `Int`, and is written as
+`{count}` in the wording. Use it only as a `Message` field.
 
 ### Languages
 
-Each language is one `translations { }` declaration, with no name, in a
-file named after its locale (`de_de.jadpo`). Jadpo finds it by the file's
-name, as it finds `config { }`, and code never refers to it by name.
-`translations` is a reserved word, like `config` and `locales`.
-
-A file words the messages, the emails and the enums of its own folder's
-scope: a domain's, or `shared/`'s. An enum is worded in the scope that
-declares it. Each member of the file is a message's, an enum's or an
-email's name in lower_snake_case (`order_shipped` is `OrderShipped`), as the
-message's file name and its call are
-([Naming](01-project-layout-and-modules.md#naming)). When two kinds share a
-name in one scope, the first keeps it, and the naming rules report the
-clash.
-
-Every wording is a plain string whose only syntax is `{field}`. Write a
-literal brace twice: `{{` writes `{` and `}}` writes `}`. There is no
-grouping inside a file: the domain is the group, and nesting is only for
-enum values and plural forms (the root file's groups by owner, below, are
-the exception). There is no message inside another. A value used again,
-such as a product name, is a placeholder, because languages whose words
-change form can't reuse a fragment.
+Each language is one `translations { }`, in a file named after its locale, such
+as `de_de.jadpo`:
 
 ```jadpo check project=translation-messages file=domains/shipping/translations/de_de.jadpo
 translations {
@@ -2170,6 +2106,26 @@ translations {
     delivery_window: "Lieferung am {day}, zwischen {hours}."
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `order_shipped: {` | Words the message `OrderShipped`. A member's name is the message's in lower_snake_case. |
+| `formal: "Guten Tag {name}, Ihre Bestellung wurde versandt."` | The wording when the message's enum field, `formality`, is `formal`. `{name}` is filled from the field `name`. |
+| `one: "{count} Paket"` | The wording for one parcel. |
+| `other: "{count} Pakete"` | The wording for any other number. |
+| `delivery_window: "Lieferung am {day}, zwischen {hours}."` | A message with no enum and no count has one wording. |
+
+- **What a file words.** The messages, emails and enums of its own folder: a
+  domain's, or `shared/`'s. An enum is worded where it is declared. When two of
+  them share a name, the first keeps it, and the naming rules report the clash
+  ([Naming](01-project-layout-and-modules.md#naming)).
+- **Braces.** `{field}` is the only syntax in a wording. For a literal brace,
+  write `{{` or `}}`.
+- **No grouping.** Nesting is only for enum values and plural forms, except in
+  [the root wording file](#the-root-wording-file).
+- **No message inside another.** Pass a value used again, such as a product name,
+  as a placeholder. In many languages words change form, so a fragment can't be
+  reused.
 
 ```jadpo check project=translation-messages file=domains/shipping/translations/en_gb.jadpo hidden
 translations {
@@ -2323,11 +2279,10 @@ test "a discount is written each language's way" {
 
 ### Using a message
 
-The compiler generates one call per message,
-`translations.<domain>.<message>(...)`. It takes every field by name, plus
-`locale:`, one of your app's supported locales. A value given without its
-name is the next field's, in the order the type declares them. The locale
-is always named.
+Show a message by calling `translations.<domain>.<message>(...)`. Give each field
+by name, and `locale:`, one of your app's supported locales. A value given
+without its name is the next field's, in the order the type declares them. The
+locale is always named.
 
 Each field takes a value of its kind:
 
@@ -2337,9 +2292,8 @@ Each field takes a value of its kind:
 - a number field takes a value built on `Int` or `Decimal`.
 
 The call returns `PresentationText`, so the result can be shown but never
-stored. A message belongs to its domain: another domain may call it only
-when it is `public`. So a message two domains use lives in
-`shared/translations/`, and is called `translations.shared.<message>(...)`.
+stored. A message in `shared/translations/` is called
+`translations.shared.<message>(...)`.
 
 In an email template the same call takes the email's locale, and is written
 without `locale:`: `{{ translations.shipping.parcels(count: parcel_count) }}`
@@ -2388,10 +2342,8 @@ action describe_order(
 }
 ```
 
-The text is the language's own. The plural form comes from CLDR's rules for
-the locale, and numbers are written with its digits and separators, from
-the same data as `text.format`. So the interpreter, a native deployable and
-WebAssembly write the same text.
+The plural form comes from CLDR's rules for the locale, and numbers are written
+with its digits and separators:
 
 ```jadpo check project=translation-messages file=domains/shipping/actions/describe_order.test.jadpo
 use shipping/types { Formality }
@@ -2424,14 +2376,13 @@ test "a field given without its name is the next field" {
 ## Email subjects
 <!-- topic: email-subjects -->
 
-An email's subject line is translated like a message. The email's member
-in its domain's language files is the subject, with the email's fields as
-placeholders. Its body is its `.html` and `.txt` templates
-([Email](16-built-in-services.md#email)).
+You translate an email's subject line in its domain's language files, under the
+email's name. The email's fields are the placeholders. The body is in the
+email's `.html` and `.txt` templates ([Email](16-built-in-services.md#email)).
 
-A subject is worded where its emails are written, checked when a language
-file words it, and isn't a call. It is required in every supported locale
-that isn't in progress, as a message's wording is.
+Here the subject of `WelcomeEmail` uses its field `display_name`. You never call
+it: Jadpo uses it when it sends the email. Like a message, it needs a wording in
+every supported locale that isn't in progress.
 
 ```jadpo check project=translation-email file=app.jadpo hidden
 application {}
@@ -2468,20 +2419,18 @@ translations {
 ## Enums with wording
 <!-- topic: enums-with-wording -->
 
-An enum has no label for people of its own
-([Enums](02-values-and-types.md#enums)). To show one, give each of its
-values a wording in its domain's language files. It is checked like a
-message with one enum field. Then `{{ order.status }}` in a template writes
-the wording, and code reads it with
-`translations.<domain>.<enum>(value, locale: ...)`. In a template, writing
-out an enum that has no wording is an error that says to add it.
+To show an enum's value to people, such as an order's status, give each value a
+wording in its domain's language files. An enum has no label for people without
+one ([Enums](02-values-and-types.md#enums)). Then code reads it with
+`translations.<domain>.<enum>(value, locale: ...)`, and `{{ order.status }}` in a
+template writes it. Writing out an enum with no wording in a template is an
+error.
 
-A value's own fields are placeholders in that value's wording, both in the
-enum's wording and in a message that has the enum as its field. Another
-value's fields aren't available.
+Once one language file words an enum, every supported locale must. An enum that
+no file words needs no wording.
 
-An enum is worded in every supported locale as soon as any language file
-words it. One that no file words needs no wording.
+A value's own fields are placeholders in that value's wording, and in a message
+that has the enum as its field. Another value's fields aren't available.
 
 ```jadpo check project=translation-enums file=app.jadpo hidden
 application {}
@@ -2569,29 +2518,22 @@ test "an enum is worded by its value, with the value's fields" {
 ## Failures for client apps
 <!-- topic: failures-for-client-apps -->
 
-A client app can show a failure to its user in the user's language. Word
-the failure in its domain's language files under its code (its `code:`
-when it has one), as you would a message. Its `client: { }` fields are the
-placeholders, and `kind:` and `message:` are not. The wording is never
-written on the failure type itself, so the same rule holds for all text,
-Jadpo's and packages' failures included. Names are unique across the
-project, so a failure and a message never share a key.
+A client app can show a failure to its user in the user's language. Word the
+failure in its domain's language files, as you would a message. Use its code as
+the name, which is its `code:` when it has one. Its `client: { }` fields are the
+placeholders.
 
-Every failure that can reach a response, which is any failure some route's
-`fails` lists anywhere in the project, must have wording in every supported
-locale. Any other failure may be worded, and needn't be. A client field no
-wording writes isn't an error: the client gets it in `details` anyway. The
-not-found failure the compiler provides for an entity
-([The not-found failure](06-reads-and-writes.md#the-not-found-failure)) is
-worded in the entity's domain, as one the project declares is. A project
-that declares no `locales { }` words no failures.
+In a project with `locales { }`, every failure that a route can answer with needs
+wording in every supported locale. Any other failure may have some, and needn't.
+A wording can leave out a client field, since the client gets it in `details`
+anyway. The not-found failure the compiler provides for an entity is worded in
+the entity's domain
+([The not-found failure](06-reads-and-writes.md#the-not-found-failure)).
 
-A client field that is a date, a time or a number is sent as a value (an
-`Instant` stays an instant on the wire,
-[Output and status](07-http.md#output-and-status)). The client formats it
-for its own language before filling the placeholder. So, unlike a
-message's, a failure's date or time field can be a placeholder. The field's
-type decides how the client formats it:
+The client, not the server, fills in the placeholders. It gets a date, a time or
+a number as a value ([Output and status](07-http.md#output-and-status)), and
+formats it for the reader's language. So, unlike a message's, a failure's date or
+time field can be a placeholder. The field's type decides how it is formatted:
 
 | Client field type | Format |
 |---|---|
@@ -2744,12 +2686,9 @@ translations {
 
 ### The file for client apps
 
-`jadpo check` writes, beside each API's OpenAPI document in
-`build/openapi/`, one file per supported locale named
-`<api>.failures.<locale>.json` (`main.failures.fr_fr.json`), for client
-apps to show. It maps each failure code to an object of the same shape,
-with its keys sorted as in every generated JSON file, so a client has one
-way to read it:
+`jadpo check` writes the wording to a file for client apps to read, one for each
+API and supported locale: `build/openapi/<api>.failures.<locale>.json`, such as
+`main.failures.fr_fr.json`. Each failure code has:
 
 - `text` is the wording in `{field}` syntax, a literal brace doubled as in
   a language file.
@@ -2757,10 +2696,8 @@ way to read it:
   must format, each as one of `number`, `decimal`, `date`, `date_time` or
   `duration`.
 
-A locale in progress is sent what the server would write for it, its
-regional sibling's wording and then the default's, so a client has text for
-every code. The example above writes this for `fr_fr` (only `slot_taken`'s
-entry is shown; the file also holds Jadpo's own failures, below):
+The example above writes this for `fr_fr`. The file also holds Jadpo's own
+failures, below, which aren't shown here:
 
 ```json
 {
@@ -2774,19 +2711,20 @@ entry is shown; the file also holds Jadpo's own failures, below):
 }
 ```
 
-The server's `message` stays fixed English, for developers and logs
-([`message:`](04-failures.md#message)).
+A locale in progress gets its regional sibling's wording and then the default's,
+so a client has text for every code. The server's own `message` is always
+English, for developers and logs ([`message:`](04-failures.md#message)).
 
-Jadpo's own failures (`invalid_input`, `rate_limited` and the rest) are
-worded with Jadpo's own messages
-([Jadpo's and packages' text](#jadpos-and-packages-text)), and join every
-API's file. An API gets the ones its routes can meet: the request failures
-for any API with routes, and the failures of signing in for one with a
-route that needs a caller. A Jadpo failure's text is your app's root
-wording for the locale, else what Jadpo ships in it, else the in-progress
-fallback. Your app's own failure under the same code is sent in place of
-Jadpo's. So an API with routes has a file for every supported locale,
-whether or not the app declares failures of its own.
+Jadpo's own failures, such as `invalid_input` and `rate_limited`, are in the file
+too. An API gets the ones its routes can meet: the request failures for any API
+with routes, and the sign-in failures for one with a route that needs a caller.
+Jadpo looks for the wording of each in this order:
+
+1. your app's own failure with the same code;
+2. your app's wording for that locale in the root `translations/` folder, as
+   below;
+3. what Jadpo ships in that locale;
+4. the fallback, for a locale in progress.
 
 ```jadpo check project=translation-failures file=translations/fr_fr.jadpo
 translations {
@@ -2808,38 +2746,26 @@ translations {
 
 ### Jadpo's and packages' text
 
-Text Jadpo writes itself, its built-in emails and its failures' wording, is
-Jadpo's own messages. (Jadpo generates endpoints only, never pages.) Jadpo
-ships their wording in `en_gb` and `en_us`, and later releases add locales.
+Jadpo writes some text itself: its built-in emails and its failures. It ships
+the wording in `en_gb` and `en_us`. If your app supports any other locale, the
+default included, you word that text yourself. Until you do, `jadpo check` fails
+with one error for each such locale, `translation.jadpo_missing`, which lists
+every missing message. A locale under `in_progress:` falls back instead.
 
-An app supporting any other locale words them itself. Until it does, `jadpo
-check` fails with one error for each such locale,
-`translation.jadpo_missing`, pointing at the locale in `supported:` (or at
-the missing file's name), whose reason lists every missing message. An
-`in_progress:` locale falls back instead. The default locale is held to the
-same rule: if Jadpo doesn't ship it, the app words the messages itself.
-`translation.field_unused` doesn't apply to Jadpo's messages.
-
-Only the messages of features your app has switched on count. Rewording a
-message of a feature that is off, such as magic-link wording without
-`magic_link:`, is an error saying the feature is off
-(`translation.feature_off`). `jadpo translations builtin` lists only the
-switched-on features' messages, with their fields.
+You word only the messages of features your app uses, which `jadpo translations
+builtin` lists with their fields. Wording a message of a feature that is off,
+such as a magic-link message without `magic_link:`, is
+`translation.feature_off`. `translation.field_unused` doesn't apply to Jadpo's
+messages.
 
 Every Jadpo message may use `{app_name}`, the application's
 `display_name:`. An app that needs the name translated rewords the
 messages. The magic-link email's messages are listed in
 [Built-in emails](16-built-in-services.md#built-in-emails).
 
-Each of Jadpo's messages has a key, a kind (a message, a failure or an
-enum), the feature that switches it on, the fields it may write besides
-`{app_name}`, a description for translators and the wording Jadpo ships.
-Code can't call them: `translations.jadpo` isn't a scope code can call. An
-email template's `{{ locale.direction }}` writes the wording of Jadpo's
-`TextDirection` enum.
-
-A feature is switched on by what the project has. A message's name is its
-key in the `jadpo: { }` group, and a failure's is its code:
+Your code can't call Jadpo's messages. This table says when each feature is on.
+A message's name is its key in the `jadpo: { }` group, and a failure's is its
+code:
 
 | Feature | On when | Its messages |
 |---|---|---|
@@ -2858,20 +2784,12 @@ key in the `jadpo: { }` group, and a failure's is its code:
 | Outgoing webhooks | an entity's records register addresses for [outgoing webhooks](16-built-in-services.md#outgoing-webhooks) | `webhook_address_invalid`, `webhook_addresses_full` |
 | Acting as an OAuth provider | the app declares [`oauth_provider:`](08-identity.md#acting-as-an-oauth-provider) | `oauth_request_expired`, `oauth_client_invalid` |
 
-The failures of signing in that only some methods can give
-(`user_disabled`, `service_disabled`, `csrf_rejected`) are on only where an
-API accepts those methods, by the same rule as the OpenAPI document's
-responses. An API's file for clients carries the Jadpo failures of its own
-features, and the application needs those of all its APIs together.
+An API's file for clients holds the Jadpo failures of its own features. Your app
+needs wording for those of all its APIs together.
 
 The wording for an idempotency key whose first request is still running
 (`conflict`, 409) is your app's: `conflict` is a code an app declares too,
 so Jadpo doesn't word it.
-
-The twelve magic-link messages are on once `magic_link:` is declared
-([Built-in emails](16-built-in-services.md#built-in-emails)). The messages
-of privacy requests ([Data requests](15-personal-data.md#data-requests))
-join the catalogue with that feature.
 
 `TextDirection`'s wording, `ltr` and `rtl`, is the same HTML values in every
 language, so Jadpo ships it in every locale and no app locale has to word
@@ -2893,8 +2811,7 @@ carries none.
 The root `translations/<locale>.jadpo` holds your app's wording for text it
 didn't write, grouped by whose text it is: `jadpo: { }` for Jadpo's own, and
 the package's name for a package's. This is the one place a language file
-has groups, and each group is checked against its owner's message and
-failure types. A member outside any group is `translation.wording_shape`,
+has groups. A member outside any group is `translation.wording_shape`,
 and a group that names no owner is `translation.group_unknown`.
 
 The root folder holds language files and nothing else
@@ -2924,17 +2841,12 @@ translations {
 ## Packages' text in an app
 <!-- topic: packages-text-in-an-app -->
 
-To show a package's or Jadpo's message in a locale, Jadpo looks first in
-your app's root wording for that locale, then in the owner's own. For an
-in-progress locale it then tries the regional sibling, in the same order,
-and then the default locale, in the same order.
+When a package has text in English only and your app supports French too, you
+write the French yourself, in the root `translations/` folder. Until you do, it
+is an error, since every supported locale must have wording for each package and
+Jadpo message the app can show.
 
-Your app's supported locales must be complete for every package and Jadpo
-message the app can show. So an English-only package in an app that
-supports French is an error until the root file supplies the French.
-
-Here an app supporting English and French installs a package that words
-its text in English only, calls its message, and words the French itself:
+Here an app that supports English and French does that:
 
 ```jadpo check project=translation-packages file=app.jadpo hidden
 application {}
@@ -3055,6 +2967,11 @@ error: `Locale.fr_fr` is supported but package `Postcodes` has no wording in it 
 check failed: 1 error, 4 files
 ```
 
+You can also reword text a package does ship. For a package's or Jadpo's message,
+Jadpo looks first in your app's root wording for the locale, then in the owner's
+own. For an in-progress locale it then tries the regional sibling, and then the
+default locale, each in the same order.
+
 To show a package failure under a different code, not just in different
 words, map it to your app's own failure at the call with `attempt`, as for
 any package failure ([Calling](11-integrations.md#calling)).
@@ -3068,14 +2985,10 @@ fails to compile until you update it.
 
 A package that changes its own wording marks your app's rewording stale,
 through `sources.jadpo_record`
-([Stale translations](#stale-translations-sourcesjadpo_record)), and the
-same holds for Jadpo's wording. The root folder's
-`sources.jadpo_record` records, for each wording your app gives outside the
-default locale, a hash of the default wording it was made from. That is
-your app's own default-locale wording of the message or, if the app gives
-none, what Jadpo or the package ships. A default locale Jadpo doesn't ship
-and the app doesn't word has nothing to compare with, so its translations
-aren't judged.
+([Stale translations](#stale-translations-sourcesjadpo_record)). The same holds
+for Jadpo's wording. The default wording it compares with is your app's own or,
+if the app gives none, what Jadpo or the package ships. When neither has any,
+translations are never stale.
 
 A library package is published with complete wording in its own default
 locale and a `///` description on every public message.
@@ -3178,12 +3091,11 @@ test "the next version is worded under its key" {
 }
 ```
 
-When the second version is added, the app's wording under the folder's
-name no longer says which version it words. It was written while the
-earlier version was held alone, so the check's edit moves it to that
-version's key; the new version is worded afresh. When one of two is
-removed, the other's key goes back to the folder's name, and the removed
-version's group is the app's to delete:
+When you add the second version, the wording under the folder's name no longer
+says which version it is for. `jadpo check` reports it, with an edit that moves it
+to the earlier version's key, and you word the new version afresh. When you remove
+one of the two, the other's key goes back to the folder's name, and you delete the
+removed version's group:
 
 ```jadpo check project=translation-package-versions-moved file=app.jadpo hidden
 application {}
@@ -3424,61 +3336,56 @@ end of the page.
 
 ### Missing wording
 
-Every supported locale must be complete, unless it is listed in
-`in_progress:`. A message, a failure a route can answer with, or an enum
-once any language words it, missing from such a locale is an error:
-`translation.file_missing` for a locale with no language file,
-`translation.wording_missing` for a file that lacks a member. The error's
+Every supported locale must be complete, unless it is listed in `in_progress:`.
+It needs every message, every failure a route can answer with, and every enum
+that any language words. A locale with no language file is
+`translation.file_missing`, and a file that lacks a member is
+`translation.wording_missing`. The error's
 `next:` names the file and the member to add, with the placeholders to use,
 and ends `(agent)`: your coding agent can add it itself.
 
 ### A field no wording uses
 
 A field that no wording in a language uses is `translation.field_unused`.
-One variant leaving a field out is normal. Jadpo has no warnings, so this
-is an error, but a judgement call: a person can answer it by writing
+It is fine for one variant to leave a field out. When a language really needs no
+such word, a person can keep it by writing
 `decline translation.field_unused: "<reason>"` above the member
 ([Keeping code as it is, with a reason](01-project-layout-and-modules.md#keeping-code-as-it-is-with-a-reason)).
-That is right for a language that needs no such word.
 
 ### Locales in progress
 
-`in_progress:` is how you say a locale isn't finished. A locale it lists
-falls back where its language file has no wording, with no error: to the
-same language's regional sibling first (`fr_ca` tries `fr_fr`, if
-supported), then to the default locale. The sentence is written entirely in
+A locale listed under `in_progress:` can have gaps. Where it has no wording, it
+falls back to the same language's regional sibling first (`fr_ca` tries `fr_fr`,
+if supported), then to the default locale. The sentence is written entirely in
 the language it came from.
 
-Wording the file does give is checked as for any locale, so a mistake in
-it is still an error. Removing the locale from `in_progress:` makes the gaps
-errors again. Quality comes from the review setting below, not from
-waiting. `jadpo translations missing` lists what an in-progress locale falls
-back on.
+A mistake in wording the file does give is still an error. Removing the locale
+from `in_progress:` makes the gaps errors again. `jadpo translations missing`
+lists what an in-progress locale falls back on.
 
 ### Stale translations: `sources.jadpo_record`
 
-A translation is stale when the wording it was translated from has changed
-since. Jadpo knows from a file it writes in each `translations/` folder,
-`sources.jadpo_record`, which you commit. It is a record
-([The record format](18-records-and-manifest.md#the-record-format)) headed
-`record translations 1`, written by `jadpo translations update`, listed by
-`jadpo records` and merged by git's `union` merge.
+A translation is stale when the default wording it was translated from has
+changed since (`translation.stale`). That is an error until it is translated
+again and recorded. For an in-progress locale, `jadpo translations missing` lists
+it instead.
 
-It has one line for each translation outside the default locale, sorted,
-with a hash of the default wording it was translated from (`from`) and of
-its own wording when that was recorded (`wording`). A hash is the first 12
-hex digits of BLAKE3 over the member's whole text, every value and plural
-form in name order, so reordering a block changes nothing.
+To use this, run `jadpo translations update`, which writes
+`sources.jadpo_record` in each `translations/` folder, and commit the file. A
+translation with no line in it is never stale, since nothing says what it was
+made from. So a project that never runs the command sees no stale error.
 
-A translation whose `from` no longer matches today's default wording is
-stale (`translation.stale`). That is an error until it is translated again
-and recorded. An in-progress locale's stale translation is listed by `jadpo
-translations missing` instead.
+The file is a record
+([The record format](18-records-and-manifest.md#the-record-format)), headed
+`record translations 1`. It is listed by `jadpo records` and merged by git's
+`union` merge. It has one line for each translation outside the default locale,
+sorted, with two hashes:
 
-A translation with no line yet isn't stale: it was never recorded, so
-nothing says what it was made from. (With review required, it is new and
-not accepted.) So a project that never runs `jadpo translations update`
-sees no stale error.
+- `from`: the default wording it was translated from;
+- `wording`: its own wording when it was recorded.
+
+A hash is the first 12 hex digits of BLAKE3 over the member's whole text, every
+value and plural form in name order, so reordering a block changes nothing.
 
 A line Jadpo can't read is `translation.sources_invalid`, which `jadpo
 translations update` fixes. A header Jadpo didn't write, or lines out of
@@ -3571,11 +3478,10 @@ each problem with its own error:
 ## Tooling for translations
 <!-- topic: tooling-for-translations -->
 
-The `jadpo translations` commands list what is missing, keep the record of
-what each translation was made from, and exchange wording with translation
-services. Each takes `--json` wherever it prints. They succeed whatever
-they list, because they answer a question: `jadpo check` is what fails.
-`update` and `accept` stop on syntax errors.
+The `jadpo translations` commands list what is missing, record what each
+translation was made from, and exchange wording with translation services. They
+succeed whatever they list, since `jadpo check` is what fails. Each takes
+`--json` wherever it prints. `update` and `accept` stop on syntax errors.
 
 ### What is missing or unused
 
@@ -3596,13 +3502,13 @@ text that shows nothing
 
 ### Recording and accepting: `update` and `accept`
 
-`jadpo translations update` writes each folder's `sources.jadpo_record`. It
-can't tell that a translation was redone, only that it changed. So a
-translation with no line, or one reworded since its line, is recorded as
-made from today's default wording, and loses its acceptance. One made from
-wording that changed, and that wasn't reworded, stays stale with its line
-untouched, so the error stays until someone translates it again. `update`
-and `accept` say `still stale` for it.
+`jadpo translations update` writes each folder's `sources.jadpo_record`:
+
+- A translation with no line, or one reworded since its line, is recorded as made
+  from today's default wording, and loses its acceptance.
+- A stale translation that nobody has reworded keeps its line, so the error stays
+  until someone translates it again. `update` and `accept` say `still stale` for
+  it.
 
 `jadpo translations accept <locale>` does what `update` does for that
 locale, then accepts everything of the locale's that isn't stale, so a
@@ -3704,13 +3610,14 @@ and an in-progress locale falls back to what Jadpo ships.
 ## Exchanging translations with a service
 <!-- topic: exchanging-translations -->
 
-Most teams send their wording to a translation service, such as Crowdin,
+You can send your wording to a translation service, such as Crowdin,
 Lokalise or any that reads XLIFF or JSON. `jadpo translations export
 [<locale>]` writes the files to upload, and `jadpo translations import
-<file>` reads the translations back, both with `--json`. They exchange
-every message, enum with wording, failure and email subject the default
-locale words, Jadpo's own messages (those that differ by language), the
-`///` description of each, and each locale's wording.
+<file>` reads the translations back. Both take `--json`.
+
+The files hold every message, enum, failure and email subject the default locale
+words, and Jadpo's own messages that differ by language. Each has its `///`
+description and each locale's wording.
 
 ### Export
 
@@ -3733,10 +3640,8 @@ shares (`TextDirection`'s) isn't exchanged.
 
 The wording is written as it is in the language file, `{field}`
 placeholders and doubled braces included, not as XLIFF inline `<ph>`
-codes. So the same text goes to both formats, comes back exactly, and a
-service sees ordinary text (both services recognise `{x}` as a
-placeholder). A plural form the default locale has no form of is
-translated from the default's `other`.
+codes. Crowdin and Lokalise both recognise `{x}` as a placeholder. A plural form
+the default locale doesn't have is translated from the default's `other`.
 
 ```text
 Wrote build/translations/de_de.xlf
@@ -3764,10 +3669,8 @@ from default wording that has since changed. Its `<segment>` has the
 The JSON is `{ "<id>": { "message": ..., "description": ... } }`, the shape
 Chrome extensions use for `messages.json`. It has a place for a description
 that Crowdin imports as it is ("Chrome JSON": message and description
-fields). `message` is empty until translated. A flat `{ id: text }` object
-is the shape both services take, but it carries no description, which the
-exchange exists to send. Whether Lokalise reads XLIFF 2.0, and imports the
-Chrome shape, hasn't been checked; each format is the other's fallback.
+fields). `message` is empty until translated. Neither format has been tried with
+Lokalise, so if one fails, use the other.
 
 ```text
 <unit id="parcels.one">
@@ -3807,10 +3710,9 @@ Import then does what a person editing the language files would have to:
   changed translations get one, so a round trip never creates or changes a
   line.
 
-Before anything is written, the project is checked as `jadpo check` checks
-it, by the checker's own rules with nothing special for the exchange. Any
-new finding refuses the whole import, with that finding's own rule,
-pointing at the unit of the imported file that caused it:
+Before anything is written, the project is checked as `jadpo check` checks it.
+Any new error refuses the whole import, and points at the unit of the imported
+file that caused it:
 `translation.placeholder_unknown`, `translation.wording_invalid`,
 `translation.variant_missing` for a plural form or enum value left out, or
 the declinable `translation.field_unused` for a placeholder every wording
@@ -3849,15 +3751,13 @@ next: jadpo check  confirms the imported wording
 
 ### Wording that changed while it was being translated
 
-XLIFF carries what each translation was made from. So a unit whose
-`<source>` isn't today's default wording, because the English changed while
-the service worked, is written all the same and recorded as made from that
-other wording. It is stale, counted as `stale` in the summary, and `jadpo
-check` fails with `translation.stale` until it is translated again, as for
-wording changed by hand. This is the one case where import doesn't refuse,
-because the work isn't lost and `translation.stale` already says what to
-do. JSON doesn't carry its source, so its translations are taken as made
-from today's wording.
+The English may change while the service works. An XLIFF file carries what each
+translation was made from, so import can tell. It still writes the translation,
+and records it as made from the older wording. The summary counts it as `stale`,
+and `jadpo check` fails with `translation.stale` until it is translated again.
+
+JSON doesn't carry its source, so its translations are taken as made from today's
+wording.
 
 Your app's own data, such as product names or articles, isn't a
 translation: model translated content as ordinary fields. Library
@@ -3867,18 +3767,17 @@ packages' translations are in
 ## Retention periods
 <!-- topic: retention-periods -->
 
-How long your app keeps deleted records is an ordinary setting, such as
+How long your app keeps deleted records can be a setting, such as
 `soft_delete_retention: Duration`. A lifecycle reads it as
 `purge: { after: config.soft_delete_retention }`
-([Lifecycle](05-data.md#lifecycle)). `after:` takes a `Duration` setting that
-isn't secret (`data.lifecycle_purge_after` otherwise). A purge run uses the
-value the app started with, and a period that isn't above zero deletes
-nothing. A `retention:` on an entity or a field reads its period the same
-way, and only from a setting: `retention: { after:
-config.signup_ip_retention since: created_at }`
-(`data.retention_period` otherwise). How retention fits the wider support
-for personal data, such as marking personal fields, erasure and export,
-is in [Personal data](15-personal-data.md#retention).
+([Lifecycle](05-data.md#lifecycle)). It must be a `Duration` that isn't secret
+(`data.lifecycle_purge_after` otherwise). A purge run uses the value the app
+started with, and a period that isn't above zero deletes nothing.
+
+A `retention:` on an entity or a field reads its period only from a setting:
+`retention: { after: config.signup_ip_retention since: created_at }`
+(`data.retention_period` otherwise). [Personal data](15-personal-data.md#retention)
+says what retention does.
 
 ## What is built
 <!-- topic: configuration-and-time-built -->
