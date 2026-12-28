@@ -1,11 +1,10 @@
 # Keep customers' data apart
 <!-- topic: guide-keep-customers-data-apart -->
 
-When many customer companies share your app, one must never see another's data. In
-Jadpo you name the entity that is a customer, and every record then belongs to one. A
-grant only ever applies inside companies where the caller has a membership, and that
-holds for every query and write in the app, with no filter for you to remember. This
-guide makes a work tracker where each company's projects and chores stay its own.
+By the end of this guide you'll have a work tracker that many companies share, where each
+company's projects and chores stay its own. You name the entity that is a customer, and
+every record then belongs to one. People see a company's records only if they belong to it.
+That holds for every query and write in the app, with no filter for you to remember.
 
 You start from an app where people sign in, with an action called `register` that
 stores a new `Member`, and with queries and output types for projects and chores.
@@ -111,9 +110,8 @@ query company_chores(company_id: Company.id) -> List<ChoreView> {
 
 ## Name the tenant
 
-A tenant is one record of the entity you choose. The root `policy.jadpo` names that
-entity once. An action that isn't reached through an entity's own list, such as starting
-a company, is listed under `actions:`.
+A tenant is one customer whose data is kept apart, here a `Company`. The root
+`policy.jadpo` says so once.
 
 `policy.jadpo`:
 
@@ -128,6 +126,10 @@ policy {
     }
 }
 ```
+
+- `tenant: Company` names the entity whose records are the tenants.
+- `actions:` says who may run an action that no entity's own `policy:` covers. Here anyone
+  signed in may start a company.
 
 Naming a tenant adds a rule to every entity: it needs a reference to `Company`. Leave one out
 and `jadpo check` refuses it:
@@ -144,9 +146,8 @@ error: `Note` doesn't belong to a `Company`
   help: https://jadpo.dev/docs/errors/policy.scope_missing
 ```
 
-`Member` is the other way out: its records belong to no company, so its `policy:` says
-`tenant: Tenancy.shared`. A person reads a note saying so when it goes in. It is who people
-sign in as, which `principal` says in `app.jadpo`, by the unique `handle` they sign in with.
+`Member` is the other way out. It is who people sign in as, and someone can belong to
+several companies, so its records belong to none.
 
 `app.jadpo`:
 
@@ -191,12 +192,15 @@ entity Member {
 }
 ```
 
+- `subject: Member.handle`, in `app.jadpo`, says people sign in as a `Member`, found by
+  their unique `handle`.
+- `read: [id]` lets a member read only their own record.
+- `tenant: Tenancy.shared` says members belong to no company. A person reads a note saying
+  so when it goes in.
+
 ## Say who belongs where
 
-People belong to a company through a membership, a stored record saying which member holds
-which role in which company. Its `membership:` section names those three fields. Grants then
-name roles: `CompanyRole.viewer` in a `read:` list lets in members who hold that role in the
-record's company.
+People belong to a company with a role, which decides what they may do there.
 
 `domains/work/types/company_role.jadpo`:
 
@@ -235,6 +239,9 @@ entity Company {
 }
 ```
 
+`read: [CompanyRole.owner, CompanyRole.viewer]` lets in people who hold either role in this
+company. A membership is the stored record that gives them one:
+
 `domains/work/entities/company_membership.jadpo`:
 
 ```jadpo check project=guide-tenancy file=domains/work/entities/company_membership.jadpo
@@ -264,6 +271,15 @@ entity CompanyMembership {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `company_id: Company.id {` | Says which company. `OnDelete.cascade` deletes the membership when the company goes. |
+| `member_id: Member.id {` | Says which member. |
+| `role: CompanyRole` | Says what they may do there. |
+| `membership: {` | Tells Jadpo this entity holds memberships, and the three lines in it say which field is which. |
+| `create: [CompanyRole.owner]` | Lets only the company's owners add people. |
+| `read: [CompanyRole.owner, member_id]` | Lets owners see every membership, and each member their own. |
 
 ## Found a company and add people
 
@@ -299,6 +315,10 @@ action found_company(name: Label, founder: Principal.user) -> Company {
 }
 ```
 
+`company_id: company.id` is the company just created, and `member_id: founder.id` is the
+caller. Those two lines are what let the first membership through. Anyone after that is added
+by an owner:
+
 `domains/work/actions/add_member.jadpo`:
 
 ```jadpo check project=guide-tenancy file=domains/work/actions/add_member.jadpo
@@ -323,10 +343,8 @@ action add_member(
 
 ## Give each record its tenant
 
-Each entity has its own reference to `Company`, its tenancy reference, even a chore whose
-project already has one. A request has no current tenant of its own, and the caller carries
-no company. A record's tenant is the one its reference names, and someone who belongs to
-several companies is let in to each by their membership there.
+Each entity needs its own reference to `Company`, even a chore whose project already has
+one.
 
 `domains/work/entities/project.jadpo`:
 
@@ -373,7 +391,12 @@ entity Chore {
 }
 ```
 
-A route says which company it works in through its input.
+`company_id: Company.id` is the line that gives each record its tenant. The grants in
+`policy:` then apply only to people with that role in that company.
+
+A request has no current company of its own, and neither does the caller. Someone who
+belongs to several companies is let in to each by their membership there. So a route says
+which company it works in through its input.
 
 `domains/work/actions/add_chore.jadpo`:
 
@@ -437,6 +460,7 @@ Run `jadpo migrate new add_tenants`, then `jadpo records update`.
 ## Test the walls
 
 Tests make requests as each person, which is what proves one company can't reach another.
+`as:` says who is asking.
 
 `domains/work/routes/chores.test.jadpo`:
 

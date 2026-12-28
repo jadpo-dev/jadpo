@@ -1,10 +1,10 @@
 # Back up and restore
 <!-- topic: guide-back-up-and-restore -->
 
-A deployed app keeps its records in a PostgreSQL database, and nothing
-Jadpo does replaces a backup of it. This guide takes a backup with
-PostgreSQL's own programs, restores it into an empty database and starts
-the app on that, which is the practice run to do before you need it.
+By the end of this guide you'll have backed up your app's database, restored
+it into an empty one and started the app on that. It's the practice run to do
+before you need it. A deployed app keeps its records in PostgreSQL, and nothing
+Jadpo does replaces a backup of it.
 
 You need an app that is deployed, such as the book catalogue in
 [Deploy to your own server](10-deploy-natively.md), and `pg_dump` and
@@ -22,12 +22,21 @@ closed account or a stolen password takes the host's own backups too.
 
 ## Take a backup
 
-The app can go on serving meanwhile. This reads the address from the same
-settings file the app does, so no password is typed:
+The app can go on serving meanwhile.
 
 ```sh
 (set -a; . ~/books-app.env; pg_dump --format=custom --file books.dump --dbname "$DATABASE_URL")
 ```
+
+| Line | What it does |
+|---|---|
+| `set -a; . ~/books-app.env;` | Reads the database's address from the same settings file the app does, so you type no password. |
+| `--format=custom` | Writes the kind of file `pg_restore` reads. |
+| `--file books.dump` | Names the file. |
+| `--dbname "$DATABASE_URL"` | Says which database to back up. |
+
+The brackets round the command keep the settings out of the rest of your
+terminal session.
 
 The file holds every record, the runtime's own tables and the list of
 migrations applied. It is as private as the database: keep it encrypted,
@@ -61,7 +70,14 @@ createdb --host localhost --port 5433 --username postgres books_restored
 pg_restore --no-owner --exit-on-error --single-transaction --dbname postgres://postgres@localhost:5433/books_restored books.dump
 ```
 
-It restores everything or, at the first error, nothing. Copy your settings
+| Line | What it does |
+|---|---|
+| `createdb --host localhost --port 5433 --username postgres books_restored` | Makes the empty database. |
+| `--no-owner` | Makes everything belong to the user you restore as, so the original database's users needn't exist here. |
+| `--exit-on-error --single-transaction` | Restores everything or, at the first error, nothing. |
+| `--dbname postgres://postgres@localhost:5433/books_restored` | Says which database to restore into. |
+
+Copy your settings
 file to `~/books-restored.env` and change its `DATABASE_URL` to the new
 address, then see where the restored database stands:
 

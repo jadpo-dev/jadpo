@@ -1,12 +1,10 @@
 # Keep a record of who changed what
 <!-- topic: guide-keep-a-record-of-who-changed-what -->
 
-An entity keeps no history of its changes unless you ask. Give it an `audit:`
-section and Jadpo writes down each change in the same transaction: who made it,
-when, through which action and request, and each changed field's value before
-and after. You write no logging code, and nothing can change a record without
-its entry. This guide keeps the history of a book-keeper's invoices and reads it
-back through a route.
+By the end of this guide a book-keeper's app will keep the history of its invoices, and
+have a route that shows it: who made each change, when, and each changed field before and
+after. You write no logging code. Jadpo writes each entry in the same transaction as the
+change, so nothing can change an invoice without one.
 
 You start from an app with a `Clerk` entity that people sign in as, and actions
 called `hire_clerk` and `annotate_invoice`. [Add sign-in](05-add-sign-in.md) and
@@ -105,12 +103,8 @@ action annotate_invoice(
 
 ## Turn it on
 
-`audit:` goes on the entity. `retention:` says how long each entry is kept,
-counted from when it was written, and takes a `Duration` setting as every period
-does. Write `audit: {}` to keep each entry until its record is erased.
-
-`audit_retention` is a setting of your own, in `config.jadpo`. `Duration` is built
-into Jadpo.
+An entity keeps no history until you give it an `audit:` section. This one keeps each
+entry for seven years, which is a setting of your own. `Duration` is built into Jadpo.
 
 `config.jadpo`:
 
@@ -123,8 +117,7 @@ config {
 }
 ```
 
-`Invoice` is your entity. Its `number` is an `InvoiceNumber`, a standard type built
-into Jadpo.
+`Invoice` is the entity whose history you want:
 
 `domains/billing/entities/invoice.jadpo`:
 
@@ -146,6 +139,12 @@ entity Invoice {
     }
 }
 ```
+
+- `number: InvoiceNumber` uses a standard type built into Jadpo.
+- `audit:` turns the history on. `audit: {}` alone keeps each entry until its record is
+  erased.
+- `retention:` deletes each entry once it's older than `after:`, counted from when it was
+  written. It takes a `Duration` setting, as every period does.
 
 An ordinary action changes it. You add nothing to the action for the change to be
 recorded.
@@ -223,6 +222,16 @@ entity Invoice {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `clerk_id: Clerk.id {` | Says which clerk the invoice belongs to. |
+| `on_delete: OnDelete.restricted` | Refuses to delete a clerk who still has invoices. |
+| `note: InvoiceNote?` | Adds a note, which may be empty. |
+| `discount: Int {` | Adds the discount, with a `policy:` of its own: only the invoice's clerk may read or change it. |
+| `create: [clerk_id]` | Lets a clerk create invoices that are their own. |
+| `read: [Access.authenticated]` | Lets anyone signed in read an invoice, apart from its discount. |
+| `update: [clerk_id]` | Lets only the invoice's clerk change it. |
 
 `Clerk` is who signs in, and `InvoiceNote` is a short text type, both from the app you
 start from.
@@ -330,6 +339,13 @@ action invoice_changes(me: Principal.user, invoice_id: Invoice.id) -> List<Invoi
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var page: Page<AuditEntry> = Invoice.history(invoice_id)` | Reads the latest 25 entries for the invoice. |
+| `return list.map(` | Turns each entry into something the route can send. |
+| `entry -> InvoiceChange {` | Builds one `InvoiceChange` from one entry, with its time, action and user. |
+| `line -> ChangeLine {` | Does the same for each field the change touched. |
+
 `domains/billing/routes/invoices.jadpo`:
 
 ```jadpo check project=guide-audit file=domains/billing/routes/invoices.jadpo
@@ -356,7 +372,8 @@ latest 25 changes. For more, take a `PageCursor` from the caller and pass it as
 ## Test it
 
 These tests make changes through the actions, as a person would, and read them
-back.
+back. The first reads as the invoice's clerk and the second as another clerk, who doesn't
+see `discount`.
 
 `domains/billing/actions/invoice_changes.test.jadpo`:
 

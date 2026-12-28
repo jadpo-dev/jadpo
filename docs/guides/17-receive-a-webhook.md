@@ -1,12 +1,13 @@
 # Receive a webhook
 <!-- topic: guide-receive-a-webhook -->
 
-A webhook is a request another service sends your app when something happens
-there, such as a payment going through. In Jadpo you don't write its route. You
-describe what the sender sends, give the connection the shared secret, and write
-a subscriber. Jadpo generates the route, checks the signature, drops repeats, and
-hands you a typed event after the transaction commits. This guide keeps each
-payment that a payments provider, Acme Pay, announces.
+By the end of this guide your app will keep each payment that a payments provider, Acme
+Pay, tells it about. Acme Pay does that with a webhook: a request it sends your app when
+something happens there.
+
+You describe what the sender sends, give Jadpo the shared secret, and write what your app
+does with it. Jadpo generates the route, checks the signature, drops repeats and hands you
+a typed event.
 
 You start from any app. It gains a `Payment` entity here, along with a query and
 a `GET /payments` route that lists them, so you can see the result.
@@ -67,11 +68,6 @@ package AcmePay.v1 {
 }
 ```
 
-`webhooks:` says how the sender signs what it sends, and where in the body each
-event's id, type and time are. The built-in schemes include
-`SignatureScheme.stripe`, `.standard_webhooks`, used by Svix and others, and
-`.hmac_sha256` with the `header:` that holds the signature.
-
 `shared/providers/acme_pay/v1/provider.jadpo`:
 
 ```jadpo check project=guide-webhooks file=shared/providers/acme_pay/v1/provider.jadpo
@@ -92,9 +88,21 @@ provider {
 }
 ```
 
-Each kind of event is a type in the package's `events/` folder. `wire_name:` is
-the name the sender gives that kind of event, or that field. `occurred_at` is
-filled from the place `webhooks:` names. Any other member of the body is left out.
+| Line | What it does |
+|---|---|
+| `protocol: Protocol.json_http` | Says the API speaks JSON over HTTP. |
+| `hosts: {` | Lists the provider's addresses, one for each environment. |
+| `credential: CredentialScheme.bearer` | Sends the app's key as a bearer token on calls to the provider. |
+| `check: SignatureScheme.stripe` | Says how the sender signs what it sends. |
+| `event_id: "id"` | Names the member of the body that holds each event's id, which is how Jadpo spots a repeat. |
+| `event_type: "type"` | Names the member that says what kind of event it is. |
+| `occurred_at: "created"` | Names the member that says when it happened. |
+
+The other built-in schemes include `.standard_webhooks`, used by Svix and others, and
+`.hmac_sha256` with the `header:` that holds the signature.
+
+Each kind of event is a type in the package's `events/` folder. This one needs a type for
+the payment's reference first.
 
 `shared/providers/acme_pay/v1/types/payment_id.jadpo`:
 
@@ -121,12 +129,19 @@ public type PaymentSucceeded = Event {
 }
 ```
 
-`public` lets your app's subscribers hear it.
+| Line | What it does |
+|---|---|
+| `public type PaymentSucceeded = Event {` | Declares the event. `public` lets your app's subscribers hear it. |
+| `wire_name: "payment.succeeded"` | Is the name the sender gives this kind of event. |
+| `occurred_at: Instant` | Is filled from the member `webhooks:` names. |
+| `payment_id: PaymentId {` | Is a field of the event, sent as `paymentId`, which its own `wire_name:` says. |
+| `pence: Int {` | Is sent under the same name, so it needs no `wire_name:`. |
+
+Any other member of the body is left out.
 
 ## Connect it
 
-A connection with `webhooks: { secret: }` receives the sender's webhooks. Its
-name gives the route: this one is `POST /webhooks/payments`.
+A connection in `app.jadpo` joins the package to your app.
 
 `app.jadpo`:
 
@@ -145,6 +160,15 @@ application {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `payments: {` | Names the connection. The name gives the route: `POST /webhooks/payments`. |
+| `package: AcmePay.v1` | Says which package describes the other end. |
+| `domains: [till]` | Lets the `till` domain use the connection. |
+| `credential: config.acme_pay_key` | Is the key for calls to Acme Pay, from a setting. |
+| `environment: config.acme_pay_environment` | Chooses between the provider's `hosts:`. |
+| `secret: config.acme_pay_webhook_secret` | Is what signatures are checked with. A connection with `webhooks: { secret: }` receives webhooks. |
 
 `config.jadpo`:
 
@@ -169,8 +193,8 @@ app makes through the connection, so `acme_pay_key` can wait.
 
 ## Handle the event
 
-A subscriber takes the event as it takes one of your own. It runs as the system
-caller, so the entity's `create:` has to name `Access.system`.
+A subscriber runs an action for each event. It has no signed-in caller and runs as the
+system, so the entity's `create:` has to name `Access.system`.
 
 `domains/till/entities/payment.jadpo`:
 
@@ -222,6 +246,9 @@ subscriber payment_succeeded {
 }
 ```
 
+`on: AcmePay.PaymentSucceeded` says which event it waits for, and `run: keep_payment(event)`
+is what it does with each one, after the transaction that kept the event commits.
+
 Make the migration for your new tables with `jadpo migrate new receive_payments`,
 and bring the records up to date with `jadpo records update`. The migration also
 makes `jadpo_received_events`, where Jadpo remembers the ids it has seen.
@@ -249,6 +276,9 @@ The connection can reach Acme Pay's hosts, so data your app holds can now leave
 for them. Once your app has a commit to compare with, `jadpo check` asks a person
 to accept that. [Approve a risky change](09-get-a-sign-off.md) goes through the
 steps.
+
+`payments: NetworkChange.host_added` below names the connection and the change accepted,
+and the `///` comment is the person's reason.
 
 `acceptances/20261104T1133_payments_from_acme_pay.jadpo`:
 

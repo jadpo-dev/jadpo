@@ -1,20 +1,18 @@
 # Limit how often a route is called
 <!-- topic: guide-limit-how-often-a-route-is-called -->
 
-Every route already has a rate limit, so you write nothing to get one: 600
-requests a minute for each signed-in caller, and 120 a minute for each address
-on routes open to anyone. You change a limit when a route needs a different
-one, such as a public form that should take far fewer. This guide limits a
-"request a demo" form to five requests a minute from each address.
+By the end of this guide you'll have a "request a demo" form that takes five
+requests a minute from each address and refuses the rest.
+
+Every route already has a limit, so you write one only when a route needs a
+different one. The defaults are 600 requests a minute for each signed-in caller,
+and 120 a minute for each address on routes open to anyone.
 
 You start from an app with nothing in it. Every file this guide uses is shown.
 
 ## Limit one route
 
-`rate_limit:` goes on the route. `requests:` is how many it takes and `within:`
-is the period. `RateLimitKey` and `RouteAuthentication` are built into Jadpo.
-`DemoForm`, `DemoReceived` and `request_demo` are yours, and their files come
-straight after this one.
+A limit of its own goes on the route, in `rate_limit:`.
 
 `domains/sales/routes/demo_requests.jadpo`:
 
@@ -42,8 +40,26 @@ routes DemoRequests {
 }
 ```
 
-The form it takes, what it answers with and the action it runs are ordinary
-files. `DemoRequest` is the record that keeps each request.
+| Line | What it does |
+|---|---|
+| `authentication: RouteAuthentication.none` | Lets anyone send the form. |
+| `rate_limit: {` | Replaces the default limit for this route, so it can loosen a limit as well as tighten it. |
+| `requests: 5` | Takes five requests in each period. |
+| `within: 1m` | Makes the period a minute. |
+| `by: RateLimitKey.ip` | Counts each address. Leave `by:` out and you get `RateLimitKey.caller`, which counts each signed-in caller, or each address when the caller isn't signed in. |
+
+This route's requests have a count of their own, and use none of the caller's
+default allowance.
+
+`within:` takes whole seconds, from `1s` to `24h`. A server program counts any of
+them, as does Redis. Cloudflare's rate-limiting binding on Workers counts only
+`10s` and `1m`, so this route runs on both, and a longer window such as `1h` is a
+compile error on a Worker counting there.
+
+`RateLimitKey` and `RouteAuthentication` are built into Jadpo. `DemoForm`,
+`DemoReceived` and `request_demo` are yours, in the files below: the form the route
+takes, what it answers with and the action it runs. `DemoRequest` is the record that
+keeps each request.
 
 `domains/sales/entities/demo_request.jadpo`:
 
@@ -102,21 +118,6 @@ action request_demo(input: DemoForm) -> DemoReceived {
     }
 }
 ```
-
-`by:` says what is counted:
-
-- `RateLimitKey.ip` counts each address.
-- `RateLimitKey.caller`, which you get if you leave `by:` out, counts each
-  signed-in caller, or each address when the caller isn't signed in.
-
-A limit you write replaces the default for that route, so it can loosen a limit
-as well as tighten it. This route's requests have a count of their own and use
-none of the caller's default allowance.
-
-`within:` takes whole seconds, from `1s` to `24h`, and a server program counts any
-of them, as does Redis. Cloudflare's rate-limiting binding on Workers counts only
-`10s` and `1m`, so this route runs on both, and a longer window such as `1h` is a
-compile error on a Worker counting there.
 
 `jadpo routes` shows each route's limit, and the route's OpenAPI entry lists it
 as `x-jadpo-rate-limit`, so a client can see it:
@@ -206,14 +207,22 @@ application {
 }
 ```
 
+The API here takes 300 requests a minute, and with no `by:` line it counts each
+caller. The `client_address:` section is for an app behind a proxy, which comes next.
+
 ## Count clients behind a proxy
 
-The `client_address:` above matters as soon as your app runs behind a load
-balancer. A native app takes an address from its connection, which would be the
-balancer's, so all your clients would share one allowance. `client_address:`
-says which header holds the real address, and how many proxies of your own
-to believe, so a caller can't choose an address by sending that header itself.
+`client_address:` matters as soon as your app runs behind a load balancer. A native
+app takes an address from its connection, which would be the balancer's, so all your
+clients would share one allowance. Two lines above put that right:
+
+- `source: ClientAddressSource.forwarded_for` says which header holds the real address.
+- `hops: config.proxy_hops` says how many proxies of your own to believe, so a caller
+  can't choose an address by sending that header itself.
+
 On Workers, you write nothing: Jadpo reads Cloudflare's header.
+
+`proxy_hops` is a setting of yours, here one proxy unless you set it otherwise.
 
 `config.jadpo`:
 

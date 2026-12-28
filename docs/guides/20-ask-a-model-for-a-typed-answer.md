@@ -1,12 +1,11 @@
 # Ask a model for a typed answer
 <!-- topic: guide-ask-a-model-for-a-typed-answer -->
 
-Asking a model in Jadpo looks like calling any other function that can fail. You
-write a prompt in a checked file, name the type you want back, and every answer is
-decoded and checked as a request body is, so your code never holds a value that broke
-one of the type's rules. Each failure has a name, each call counts against a daily
-budget, and a test never reaches a real model. This guide adds a help desk that
-answers a bakery's customers.
+By the end of this guide a bakery's app will have a help desk, where a language model
+answers customers' questions. You write the prompt in a file of its own and name the type
+you want back. Jadpo checks every answer against that type, as it checks a request body, so
+your code never holds an answer that broke one of its rules. Each call counts against a
+daily budget, and a test never reaches a real model.
 
 You start from an app with a `support` domain. The route that takes a customer's
 question is shown with the rest, and a line in `policy.jadpo` lets anyone call it, since
@@ -24,13 +23,8 @@ policy {
 
 ## Connect a model
 
-`ai:` names the connection that answers, the models your app uses, and its limits.
-`per_day:` is required, so a loop or a hostile prompt can't spend without end. A call
-is refused before it is sent if it could pass a limit.
-
 The quickest way to start is a model running on your own machine, with no key and no
-cost. `Driver.openai_compatible` talks to any server that speaks OpenAI's Chat
-Completions API, such as vLLM or LM Studio.
+cost.
 
 `app.jadpo`:
 
@@ -56,8 +50,18 @@ application {
 }
 ```
 
-Each model is a setting, so changing one is a change of configuration and never a name
-written in code.
+| Line | What it does |
+|---|---|
+| `local_model: {` | Names the connection, with a name of yours. |
+| `driver: Driver.openai_compatible` | Talks to any server that speaks OpenAI's Chat Completions API, such as vLLM or LM Studio. |
+| `url: config.model_url` | Is the server's address, from a setting. |
+| `ai: {` | Sets up `ai`, which your actions call. |
+| `connection: local_model` | Says which connection answers. |
+| `default: config.drafting_model` | Is the model to use when a call names none. It's a setting, so changing model never changes code. |
+| `limits: {` | Holds the budget. A call that could pass a limit is refused before it's sent. |
+| `tokens: 2000000` | Allows two million tokens a day. `per_day:` is required, so a loop or a hostile prompt can't spend without end. |
+
+The two settings:
 
 `config.jadpo`:
 
@@ -78,9 +82,7 @@ setting. [Connecting a provider](../language/21-ai.md#connecting-a-provider) sho
 
 ## Say what you want back
 
-The answer is a type. Its `///` comments go to the model in the schema, so write them for
-the model to read. A `rule` or a limit the provider can't enforce, such as `max_length`, is
-checked when the answer is decoded, and an answer that fails gets one repair attempt.
+The answer is a type.
 
 `domains/support/types/support_answer.jadpo`:
 
@@ -96,6 +98,13 @@ type SupportAnswer = Output {
 }
 ```
 
+- Each `///` comment goes to the model in the schema, so write it for the model to read.
+- `resolved_by_articles: Bool` and `reply: Text` are the two things the model has to give.
+- `max_length: 2000` is checked when the answer arrives, as is any `rule` or limit the
+  provider can't enforce itself. An answer that fails gets one repair attempt.
+
+What the customer asks is a type too:
+
 `domains/support/types/customer_question.jadpo`:
 
 ```jadpo check project=guide-ai file=domains/support/types/customer_question.jadpo
@@ -105,13 +114,13 @@ type CustomerQuestion = Text {
 }
 ```
 
-`as:` takes most types, but no reference such as `Order.id`, since a model can't know which
-records exist, and no secret. To have a model pick a record, pass it the candidates and
-ask for one of their fields.
+The answer can be most types, but no reference such as `Order.id`, since a model can't
+know which records exist, and no secret. To have a model pick a record, pass it the
+candidates and ask for one of their fields.
 
 ## Write the prompt
 
-A prompt has two files. The type's fields are its placeholders.
+A prompt has two files. The first is a type that says which values go in.
 
 `domains/support/prompts/answer_question.jadpo`:
 
@@ -125,11 +134,8 @@ type AnswerQuestion = Prompt {
 }
 ```
 
-The `.prompt` file beside it holds the words, in two sections. `# Instructions` is fixed
-text, sent as the system message. `# Request` is where the values go, and each
-is sent wrapped in its field's tag, so a customer's words stay data. A free-text
-placeholder under `# Instructions` is a compile error
-(`prompt.free_text_in_instructions`), and so is a field no placeholder uses.
+`question` and `reader_locale` are the prompt's placeholders. The `.prompt` file beside it
+holds the words.
 
 `domains/support/prompts/answer_question.prompt`:
 
@@ -144,6 +150,16 @@ the language of {reader_locale}. Never promise refunds or delivery dates.
 
 {question}
 ```
+
+| Line | What it does |
+|---|---|
+| `# Instructions` | Starts the fixed text, sent as the system message. |
+| `{reader_locale}` | Is replaced by the field's value. |
+| `# Request` | Starts the part where people's words go. |
+| `{question}` | Is replaced by the customer's question, wrapped in the field's tag so that their words stay data. |
+
+Two mistakes are compile errors: a free-text placeholder under `# Instructions`
+(`prompt.free_text_in_instructions`), and a field no placeholder uses.
 
 `jadpo ai show` prints it as a model gets it:
 
@@ -171,10 +187,8 @@ answer_question@846e167a: 2 placeholders, 1 data block
 
 ## Ask the model
 
-`ai.generate` can fail in five ways, and your action says what each one becomes, as it
-does for any outside call. `refused` is the model declining, `malformed` an answer that
-still doesn't decode after its repair, `timed_out` no whole answer in time, `over_budget` a
-limit reached, and `too_long` a prompt too long for the model.
+`ai.generate` asks the model. It can fail, as any outside call can, so the action needs
+failures of its own to give a caller. This guide uses two.
 
 `domains/support/failures/assistant_unavailable.jadpo`:
 
@@ -185,9 +199,6 @@ type AssistantUnavailable = Failure {
     message: "The assistant can't answer now; a person will reply."
 }
 ```
-
-The failure `malformed` maps to may keep the `DecodeProblem`, which says what didn't decode.
-`internal:` keeps it from the client.
 
 `domains/support/failures/answer_unreadable.jadpo`:
 
@@ -202,6 +213,9 @@ type AnswerUnreadable = Failure {
     }
 }
 ```
+
+`problem: DecodeProblem` says what was wrong with the answer. It's under `internal:`, so the
+client never sees it.
 
 `domains/support/actions/answer_customer.jadpo`:
 
@@ -231,9 +245,20 @@ action answer_customer(
 }
 ```
 
-Only actions can call `ai`, and it holds no transaction open while it waits. A route's
-deadline has to leave room for the call: `ai.generate`'s default timeout and attempts come
-to 50 seconds, and a route's own deadline is 10 unless it says otherwise.
+| Line | What it does |
+|---|---|
+| `return attempt ai.generate(` | Asks the model, and returns its answer or fails. |
+| `AnswerQuestion {` | Fills in the prompt's two values. |
+| `as: SupportAnswer,` | Is the type you want back. |
+| `max_output: 600` | Stops the answer at 600 tokens. |
+| `refused: AssistantUnavailable` | Covers the model declining to answer. |
+| `malformed: AnswerUnreadable` | Covers an answer that still doesn't fit the type after its repair. |
+| `timed_out: AssistantUnavailable` | Covers no whole answer in time. |
+| `over_budget: AssistantUnavailable` | Covers a limit reached, or an answer cut off at `max_output:`. |
+| `too_long: AssistantUnavailable` | Covers a prompt too long for the model. |
+
+Only actions can call `ai`, and it holds no transaction open while it waits. The
+route that takes the question comes next.
 
 `domains/support/types/ask_the_desk.jadpo`:
 
@@ -267,6 +292,9 @@ routes Questions {
 }
 ```
 
+`deadline: 60s` leaves room for the model. `ai.generate`'s default timeout and attempts come
+to 50 seconds, and a route's own deadline is 10 unless it says otherwise.
+
 Run `jadpo migrate new add_help_desk`, since budgets are counted in a table in your
 database, and `jadpo records update`.
 
@@ -289,14 +317,8 @@ acceptance {
 
 ## Test it
 
-A test never reaches a real model, and no flag lets a call through. `fakes:` scripts the
-answers by the prompt's name, and each answer is checked against `as:` when the test compiles.
-`raw("...")` is a model's text as it came, which goes through the real decoding and repair.
-A failure's name makes an attempt fail that way, and each scripted answer is one attempt, so
-`malformed, malformed` is an answer that still doesn't decode once corrected.
-
-`ai.answer_question.requests` lists the prompts your code sent, typed, so a test checks what
-went to the model, not its rendered text.
+A test never reaches a real model, and no flag lets a call through. You script the
+model's answers instead.
 
 `domains/support/actions/answer_customer.test.jadpo`:
 
@@ -346,6 +368,15 @@ test "each failure is one of the app's own" {
     assert answer_customer("Sesame?") fails AnswerUnreadable
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `fakes: {` | Scripts the answers for this test. |
+| `ai.answer_question: [` | Lists the answers to one prompt, by its name. Each is one attempt. |
+| `SupportAnswer {` | Is an answer that fits. It's checked against `as:` when the test compiles. |
+| `ai.answer_question.requests` | Lists the prompts your code sent, typed, so a test checks the values that went to the model rather than the rendered text. |
+| `raw("Sure! Our sourdough contains no sesame.")` | Is a model's text as it came, which goes through the real decoding and repair. |
+| `refused, timed_out, over_budget, too_long, malformed, malformed` | Makes each attempt fail that way. `malformed` is there twice because an answer that doesn't fit gets one more try. |
 
 ```sh
 jadpo test

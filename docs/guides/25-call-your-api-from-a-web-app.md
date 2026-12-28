@@ -1,12 +1,11 @@
 # Call your API from a web app
 <!-- topic: guide-call-your-api-from-a-web-app -->
 
-A web page calls your API through a client: a function for each route,
-with its input, its answer and its failures typed, so a typo in a field
-or a failure you forgot to handle shows in your editor rather than in
-production. `jadpo client ts` writes that client from your API, and you
-commit it in the web app. This guide writes one for a small todo API, calls
-it from React, and keeps it up to date when the API changes.
+By the end of this guide a React app will list the todos in your
+API, through a client that Jadpo writes for you. The client has a
+function for each route, with its input, its answer and its failures typed, so
+a typo in a field or a failure you forgot to handle shows in your editor rather
+than in production.
 
 The API is in a folder of its own, `todo-api/`, and the web app is a React
 app in `web/`, beside it, made with Vite or any other bundler.
@@ -206,9 +205,7 @@ it again. An API whose failures have wording for people adds
 
 ## Call a route
 
-`createClient` takes the API's address. Each route is a function, grouped
-by its route group, and its argument is what a route test sends: `params:`
-for the path's placeholders and `input:` for the rest.
+Make the client once, in a file the rest of the web app imports.
 
 `web/src/client.ts`:
 
@@ -218,9 +215,11 @@ import { createClient } from "./api/index.js";
 export const api = createClient({ baseUrl: new URL("/api/", location.origin) });
 ```
 
-A call never throws. It resolves to `{ ok: true, value }`, or to
-`{ ok: false, failure }`, and TypeScript makes you check which before you
-read either:
+`baseUrl` is the API's address, here `/api/` on the site the page came from.
+
+Each route is a function, grouped by its route group. A call never throws. It
+resolves to `{ ok: true, value }`, or to `{ ok: false, failure }`, and
+TypeScript makes you check which before you read either:
 
 ```ts
 const added = await api.todos.create({ input: { title: "Buy milk" } });
@@ -233,10 +232,17 @@ if (added.ok) {
 }
 ```
 
-The failure is one of the codes the route can fail with, as the API
-declares them, `invalid_input` for a request the API refused, `network`
-when no answer came, or `unexpected` for an answer the client can't read.
-Each has a `message`, and its `code` narrows its type.
+| Line | What it does |
+|---|---|
+| `const added = await api.todos.create({ input: { title: "Buy milk" } });` | Calls `POST /todos`. `input:` is the route's input, and a path's placeholders would go in `params:`. |
+| `if (added.ok) {` | Checks that it worked, which gives you `added.value`, the todo. |
+| `} else if (added.failure.code === "invalid_input") {` | Picks out one failure. TypeScript then knows it has `details`. |
+| `console.log(added.failure.message);` | Handles the rest, since every failure has a `message`. |
+
+A failure's `code` is one of those the route can fail with, as the API
+declares them, or one of three others: `invalid_input` for a request the API
+refused, `network` when no answer came, and `unexpected` for an answer the
+client can't read.
 
 A list comes a page at a time, as `{ items, next }`. Pass `next` back as
 `after` for the following page, or let `.pages()` follow them for you:
@@ -283,6 +289,16 @@ export function useCall<T, F>(
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `export type CallState<T, F> =` | Lists the three states a call can be in: loading, done with a value, or failed with a failure. |
+| `call: (signal: AbortSignal) => Promise<Result<T, F>>,` | Takes the call to make. `Result` is the client's type for what a call resolves to. |
+| `const controller = new AbortController();` | Makes the signal that can stop the request. |
+| `void call(controller.signal).then((result) => {` | Makes the call, and keeps its answer in the state. |
+| `return () => controller.abort();` | Stops the request when the component goes, or when `deps` change. |
+
+A component then handles each of the three states:
+
 `web/src/Todos.tsx`:
 
 ```tsx
@@ -324,6 +340,9 @@ export function useTodos(done?: boolean) {
 }
 ```
 
+`queryKey` names the cached answer, `signal` lets TanStack Query stop the
+request, and `throw page.failure` is what makes the failure the query's error.
+
 A mutation does the same with `api.todos.create`. Each write the client
 sends carries an `Idempotency-Key`, and a retry sends the same one, so a
 write retried after a lost answer still adds one todo.
@@ -348,8 +367,11 @@ export const api = createClient({
 });
 ```
 
-A call the API refuses for want of sign-in is a failure like any other,
-and `onSignedOut` hears of it. A web app served from another origin than
+`signIn: browserSession()` is all a web page needs. `onSignedOut` runs when the
+API refuses a call for want of sign-in, here sending the person to the sign-in
+page. The call itself still gives a failure like any other.
+
+A web app served from another origin than
 the API's, such as Vite's `http://localhost:5173`, needs that origin in the
 API's `allowed_origins:`
 ([Calls from another origin](../language/07-http.md#calls-from-another-origin)),

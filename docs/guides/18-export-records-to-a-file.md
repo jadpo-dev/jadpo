@@ -1,11 +1,10 @@
 # Export records to a file
 <!-- topic: guide-export-records-to-a-file -->
 
-An export can hold more records than fit in memory or in one request, so in Jadpo
-it runs in the background. `csv.write` walks a query a page at a time and writes
-each record as a row, and tells your app when the file is ready. A crash partway
-through carries on where it stopped. This guide writes a bakery's price list as a
-file a spreadsheet can open, on the server's own disk.
+By the end of this guide a bakery's app will write its price list as a file a spreadsheet
+can open, on the server's own disk. The export runs in the background, because it can hold
+more records than fit in memory or in one request. If the app crashes partway through, the
+export carries on where it stopped.
 
 You start from an app with a `POST /loaves` route that adds a loaf, through an
 action called `add_loaf`. [Build an API](01-build-an-api.md) shows how to write
@@ -70,10 +69,7 @@ routes Loaves {
 
 ## Say where the file goes
 
-A file goes in a store, a connection in `app.jadpo`. `Driver.disk` keeps files on
-the server's own disk, under the `path:` you give, which has to be outside your
-project. `jadpo dev` keeps them under `.jadpo/files/` instead, so nothing here needs
-that folder on your machine.
+A file goes in a store, which is a connection in `app.jadpo`.
 
 `app.jadpo`:
 
@@ -88,14 +84,16 @@ application {
 }
 ```
 
+- `price_lists:` is the store's name, which is yours to choose.
+- `driver: Driver.disk` keeps its files on the server's own disk.
+- `path:` is the folder, which has to be outside your project. `jadpo dev` uses
+  `.jadpo/files/` instead, so you don't need that folder on your machine.
+
 A native app with a disk store runs on one server, since a second one wouldn't see
 the files, and the build's manifest records that. Cloudflare Workers has no disk, so
 a deployable for Workers can't use this driver. A
 [`Driver.s3` bucket](../language/16-built-in-services.md#the-s3-driver) works on
 both.
-
-`connections:` and `Driver.disk` are built into Jadpo, and the name `price_lists` is
-yours.
 
 ## Read the records a page at a time
 
@@ -124,9 +122,8 @@ entity Loaf {
 ```
 
 An export reads a query that gives pages, so a large table never has to fit in
-memory. Order it by something that doesn't change, here `id`, so a change
-during the run can't move a record between pages. `PageSize` and `PageCursor` are
-standard types for how many records a page holds and where the next one starts.
+memory. The query's input says which page: `PageSize` is how many records it holds
+and `PageCursor` where it starts, both standard types.
 
 `domains/bakery/types/loaf_page.jadpo`:
 
@@ -159,11 +156,13 @@ query loaves_by_id(page: LoafPage) -> Page<Loaf> {
 }
 ```
 
+`order: [Loaf.id asc]` orders the loaves by something that never changes, so a change
+during the run can't move a loaf from one page to another. `page:` gives the page the
+input asks for.
+
 ## Say what a row holds
 
-A row is an `Output` type. Its fields are the file's columns, in order, each named by
-its `column:` or by the field's name. A field can take its type from the entity's field,
-as these do.
+A row is an `Output` type, whose fields are the file's columns, in order.
 
 `domains/bakery/types/price_line.jadpo`:
 
@@ -181,13 +180,12 @@ type PriceLine = Output {
 }
 ```
 
+`code: Loaf.code` takes its type from the entity's field, and `column: "Loaf code"` is the
+heading the spreadsheet shows. Without a `column:`, the heading is the field's name.
+
 ## Keep track of each export
 
-An entity records each price list: the file once it exists, the run writing it, and
-how many loaves it lists. `File` is a field type holding a stored file. Each `File`
-field names its store and what it may hold. Every write is checked against both.
-A subscriber or a batch runs as the system caller, so `read:` and `update:` name
-`Access.system`.
+An entity records each price list and how writing it went.
 
 `domains/bakery/entities/price_list.jadpo`:
 
@@ -211,18 +209,20 @@ entity PriceList {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `list_file: File? {` | Holds the written file, once there is one. |
+| `store: price_lists` | Says which store the file is in. |
+| `max_size: 20mb` | Refuses a file larger than this. |
+| `types: [FileType.csv]` | Refuses a file of any other kind. |
+| `list_run: BatchRun?` | Holds the run that writes the file. |
+| `loaves_listed: Int?` | Holds how many loaves the file lists, once it's written. |
+| `update: [Access.public, Access.system]` | Lets the export update the record. An export runs in the background as the system, so `read:` names `Access.system` too. |
+
 ## Start the export
 
-`csv.write` starts the run and returns a `BatchRun` at once. The run begins after
-your action commits.
-
-- `format:` says who reads the file, and is required. `CsvFormat.spreadsheet` writes
-  a byte-order mark and puts `'` before text that a spreadsheet would read as a
-  formula. `CsvFormat.standard` does neither.
-- `from:` is the query, and `each:` turns each of its records into a row.
-- `finished:` runs when every page is written, and gets an `ExportSummary` with the
-  `file` and how many `items` it holds.
-- `key:` makes starting it safe to repeat: the same key never starts a second run.
+`csv.write` starts the export. This action makes the record, starts the run and keeps it on
+the record.
 
 `domains/bakery/actions/list_prices.jadpo`:
 
@@ -265,6 +265,20 @@ action list_prices() -> PriceListView {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `var list_run: BatchRun = csv.write(` | Starts the run and returns at once. The run itself begins after your action commits. |
+| `price_lists,` | Is the store the file goes in. |
+| `name: "prices.csv",` | Names the file. |
+| `format: CsvFormat.spreadsheet,` | Says who reads the file, and is required. `CsvFormat.spreadsheet` writes a byte-order mark and puts `'` before text that a spreadsheet would read as a formula. `CsvFormat.standard` does neither. |
+| `from: loaves_by_id(LoafPage {}),` | Is the query to read, a page at a time. |
+| `each: loaf -> PriceLine {` | Turns each loaf into a row. |
+| `finished: done -> prices_listed(done, price_list.id),` | Runs `prices_listed` when every page is written. |
+| `key: price_list.id` | Makes starting it safe to repeat: the same key never starts a second run. |
+
+`done` is an `ExportSummary`, with the `file` and how many `items` it holds. The action
+that gets it keeps both:
 
 `domains/bakery/actions/prices_listed.jadpo`:
 
