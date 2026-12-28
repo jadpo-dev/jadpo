@@ -1666,8 +1666,9 @@ pub const MATTER_FABRIC: SystemTable = SystemTable {
 /// `Matter.DeviceId`, never given to another, the
 /// operational certificate Jadpo issued it, which is public, its record
 /// once it is read, its state, `pairing`, `paired` or `removing`, and,
-/// once it is paired, whether it answered when last heard from. No private
-/// key is kept here.
+/// once it is paired, whether it answered when last heard from, and the
+/// issuer and serial number of each certificate its attestation was checked
+/// by, which are public. No private key is kept here.
 pub const MATTER_DEVICES: SystemTable = SystemTable {
     table: "jadpo_matter_devices",
     columns: &[
@@ -1679,6 +1680,9 @@ pub const MATTER_DEVICES: SystemTable = SystemTable {
         column("record", SqlType::Json, true),
         column("reachable", SqlType::Bool, true),
         column("changed_at", SqlType::Timestamp, false),
+        // Added to a table that may hold devices: `NULL` for one paired
+        // before it was kept, and for a simulated one.
+        column("attested_by", SqlType::Json, true),
     ],
     primary_key: &["fabric_id", "node_id"],
     unique: &[SystemUnique {

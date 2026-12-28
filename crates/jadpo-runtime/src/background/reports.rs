@@ -953,6 +953,8 @@ mod tests {
             product_id: 0x8000,
             network: "wifi",
             attestation: "test",
+            attested_by: None,
+            unread: Vec::new(),
             description: Description {
                 endpoints: vec![ReportEndpoint {
                     features: vec![(0x0090, 0b10)],

@@ -858,6 +858,12 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     // The metering plug, the thermostat and the valve are left.
     let rows = crate::deployable::rows(&url, "SELECT count(*) FROM jadpo_matter_devices");
     assert_eq!(rows, [["3"]]);
+    // Each kept with what a later release's revocation lists are asked by.
+    let rows = crate::deployable::rows(
+        &url,
+        "SELECT count(*) FROM jadpo_matter_devices WHERE attested_by->'device'->>'serial' <> '' AND attested_by->'intermediate'->>'issuer_key_id' <> ''",
+    );
+    assert_eq!(rows, [["3"]]);
 }
 
 /// `jadpo dev` on `root` and `url`, once it holds the fabric: until then

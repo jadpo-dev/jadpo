@@ -95,6 +95,11 @@ pub struct Unread {
     pub label: String,
     pub url: String,
     pub why: String,
+    /// The subject key id of the issuer whose certificates it revokes, in
+    /// hexadecimal, as the ledger names it. Missing from a half read before
+    /// this was kept, and from a point whose own doesn't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_key_id: Option<String>,
 }
 
 /// Why a store didn't read.
@@ -132,6 +137,9 @@ pub struct Authorities {
     authorities: Vec<Authority>,
     certification_keys: BTreeMap<Vec<u8>, VerifyingKey>,
     revoked: Revocations,
+    /// Each revocation list that couldn't be read, by its issuer's key id
+    /// when the file has it.
+    unread: Vec<(Option<Vec<u8>>, Unread)>,
 }
 
 impl Authorities {
@@ -191,12 +199,25 @@ impl Authorities {
                 );
             }
         }
+        let mut unread = Vec::new();
+        for list in &file.unread {
+            let issuer = match &list.issuer_key_id {
+                Some(text) => Some(
+                    unhex(text)
+                        .filter(|id| id.len() == KEY_ID_LEN)
+                        .ok_or_else(|| StoreError(format!("`{text}` isn't an issuer's key id")))?,
+                ),
+                None => None,
+            };
+            unread.push((issuer, list.clone()));
+        }
         Ok(Authorities {
             source: file.source.clone(),
             read_at: file.read_at.clone(),
             authorities,
             certification_keys,
             revoked,
+            unread,
         })
     }
 
@@ -251,6 +272,24 @@ impl Authorities {
         self.revoked
             .get(&(key_id.to_vec(), issuer.to_vec()))
             .is_some_and(|serials| serials.contains(serial))
+    }
+
+    /// The revocation lists that couldn't be read which may name a
+    /// certificate issued by one of `issuers`, key ids: a list's issuer is
+    /// one of them, or, for a list whose issuer the file doesn't give, its
+    /// vendor is one of `vendors`.
+    pub(crate) fn unread_for<'a>(
+        &'a self,
+        issuers: &'a [Vec<u8>],
+        vendors: &'a [u16],
+    ) -> impl Iterator<Item = &'a Unread> {
+        self.unread
+            .iter()
+            .filter(|(issuer, list)| match issuer {
+                Some(issuer) => issuers.contains(issuer),
+                None => vendors.contains(&list.vendor_id),
+            })
+            .map(|(_, list)| list)
     }
 }
 

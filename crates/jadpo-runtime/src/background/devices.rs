@@ -55,7 +55,7 @@ pub(crate) const STEP: &str = "UPDATE \"jadpo_matter_pairings\" SET \"step\" = $
 pub(crate) const PAIRING: &str = "SELECT \"device_id\", \"started_by\", \"label\" FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
 
 /// The device joined, answering: its record and its certificate.
-pub(crate) const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"reachable\" = TRUE, \"changed_at\" = $5 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
+pub(crate) const PAIRED: &str = "UPDATE \"jadpo_matter_devices\" SET \"state\" = 'paired', \"certificate\" = $3, \"record\" = $4, \"reachable\" = TRUE, \"changed_at\" = $5, \"attested_by\" = $6 WHERE \"fabric_id\" = $1 AND \"node_id\" = $2";
 
 /// A pairing done with.
 pub(crate) const ENDED: &str = "DELETE FROM \"jadpo_matter_pairings\" WHERE \"id\" = $1";
@@ -549,6 +549,8 @@ fn report_of(
         product_id: SIMULATED_PRODUCT,
         network: "wifi",
         attestation: "test",
+        attested_by: None,
+        unread: Vec::new(),
         description: Description {
             vendor_name: Some("Jadpo".to_string()),
             product_name: Some("Simulated device".to_string()),
@@ -1562,6 +1564,9 @@ impl<'p> Work<'p> {
                 self.deliver(ctx, About::Node(node_id));
                 match paired {
                     Ok(record) => {
+                        if let Some(warning) = revocation_unknown(&record, &report) {
+                            self.log("matter.revocation_unknown", warning);
+                        }
                         super::reports::watch(&held, node_id, &record);
                         self.say(&pairing, &json!({ "paired": record }), true);
                     }
@@ -2150,6 +2155,10 @@ async fn paired(
                     SqlValue::Bytes(certificate),
                     SqlValue::Json(record.to_string()),
                     now,
+                    report
+                        .attested_by
+                        .clone()
+                        .map_or(SqlValue::Null(SqlType::Json), SqlValue::Json),
                 ],
             )
             .await?;
@@ -2384,6 +2393,27 @@ pub fn record_json(
     record
 }
 
+/// What `matter.revocation_unknown` logs of the device `record` describes,
+/// as it pairs: the revocation lists this release couldn't read that may
+/// name one of its certificates; `None` when there is none.
+fn revocation_unknown(record: &Json, report: &Report) -> Option<Json> {
+    if report.unread.is_empty() {
+        return None;
+    }
+    let lists: Vec<Json> = report
+        .unread
+        .iter()
+        .map(|(label, why)| json!({ "label": label, "why": why }))
+        .collect();
+    Some(json!({
+        "device_id": record["id"],
+        "node_id": record["node_id"],
+        "vendor_id": record["vendor_id"],
+        "lists": lists,
+        "message": "The device paired, and whether its certificates are revoked isn't known: a revocation list that may name them couldn't be read when this release of Jadpo was made",
+    }))
+}
+
 /// The fields of the record of the device whose id is `id` that it gives
 /// itself, `said`.
 pub(crate) fn described(id: &str, said: &Description) -> serde_json::Map<String, Json> {
@@ -2494,6 +2524,8 @@ mod tests {
             product_id: 0x8000,
             network: "wifi",
             attestation: "test",
+            attested_by: None,
+            unread: Vec::new(),
             description: Description {
                 vendor_name: Some("Example".into()),
                 product_name: Some("Lamp".into()),
@@ -2524,6 +2556,24 @@ mod tests {
         assert_eq!(endpoint["features"]["thermostat"], json!([]));
         assert_eq!(record["label"], "Desk lamp");
         assert_eq!(record["paired_at"], "1970-01-01T00:00:00Z");
+    }
+
+    /// A device whose maker's revocation list couldn't be read is named in
+    /// a warning, and one whose lists were all read in none.
+    #[test]
+    fn a_device_that_may_be_revoked_is_warned_of() {
+        let mut report = report();
+        let record = record_json(&[7; 16], 3, None, &report, 0);
+        assert_eq!(revocation_unknown(&record, &report), None);
+        report.unread = vec![("Example PAA".into(), "its list couldn't be read".into())];
+        let warning = revocation_unknown(&record, &report).expect("a warning");
+        assert_eq!(warning["device_id"], record["id"]);
+        assert_eq!(warning["node_id"], 3);
+        assert_eq!(warning["vendor_id"], 0xFFF1);
+        assert_eq!(
+            warning["lists"],
+            json!([{ "label": "Example PAA", "why": "its list couldn't be read" }])
+        );
     }
 
     #[test]

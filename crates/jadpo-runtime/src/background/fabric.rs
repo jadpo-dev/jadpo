@@ -69,6 +69,13 @@ pub struct Report {
     pub network: &'static str,
     /// `Matter.Attestation`'s value: `production` or `test`.
     pub attestation: &'static str,
+    /// Its attestation certificates by issuer and serial number, as JSON
+    /// the controller writes and reads: what a later release's revocation
+    /// lists are asked by. `None` for a simulated device, which has none.
+    pub attested_by: Option<String>,
+    /// Each revocation list this release couldn't read that may name one
+    /// of them: its name, and why it wasn't read.
+    pub unread: Vec<(String, String)>,
     pub description: Description,
 }
 

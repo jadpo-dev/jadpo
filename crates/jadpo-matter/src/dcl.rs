@@ -23,7 +23,7 @@
 //!   another issuer.
 //!
 //! A point whose list couldn't be read, or failed a check, is named in the
-//! store's `unread` with why. So is one whose list was to be replaced by
+//! store's `unread` with why and its issuer's key id. So is one whose list was to be replaced by
 //! the time it was read: its own serial numbers are kept, but later ones may
 //! be missing. Every serial number the previous store held is kept, whatever
 //! the lists read now say, since a revocation stays one and an older list
@@ -39,7 +39,7 @@ use crate::trust_store::{
     FORMAT, Named, Revocations, Revoked, StoreError, StoreFile, Unread, authority,
     certification_key, unix_time,
 };
-use crate::x509::{Cert, Crl, hex, unhex};
+use crate::x509::{Cert, Crl, KEY_ID_LEN, hex, unhex};
 
 /// The CSA's own vendor id, which its certification authority carries.
 pub const CSA_VENDOR_ID: u16 = 0xC5A0;
@@ -207,6 +207,9 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
             label: point.label.clone(),
             url: point.url.clone(),
             why,
+            issuer_key_id: key_id(&point.issuer_key_id)
+                .filter(|id| id.len() == KEY_ID_LEN)
+                .map(|id| hex(&id)),
         });
     }
     for entry in previous

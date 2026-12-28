@@ -7449,7 +7449,15 @@ refuses a production half sharing a key with the test half.
 `jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
 half, checking every revocation list's signer chain and signature,
 naming one that can't be read or is past its `nextUpdate`, and keeping
-every serial an earlier half had revoked;
+every serial an earlier half had revoked. A list not read is kept with its
+issuer's key id (`trust_store::Unread`), and `Attested::unread` gives those
+that may name a certificate of a device that passed every check, by either
+certificate's issuer or, with no key id, by vendor; the runtime logs them as
+`matter.revocation_unknown` once the device is kept (`devices::paired`).
+`Attested::certificates`, the issuer's key id and name and the serial number
+of both certificates, is written as JSON to `jadpo_matter_devices`'s
+`attested_by`, `NULL` for a simulated device and for one paired before the
+column was added;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group

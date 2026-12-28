@@ -108,6 +108,11 @@ fn a_revocation_read_before_is_kept_while_its_list_cant_be_read() {
         made.file.unread[0].why,
         "its list couldn't be read: timed out"
     );
+    // With the issuer whose certificates it would revoke.
+    assert_eq!(
+        made.file.unread[0].issuer_key_id.as_deref(),
+        Some("63540E47F64B1C38D13884A462D16C195D8FFB3C")
+    );
     // Without the previous store there is nothing to keep.
     let made = make(&read(None, Some("timed out")), Half::Test, None).unwrap();
     assert_eq!(serials(&made.file), Vec::<String>::new());

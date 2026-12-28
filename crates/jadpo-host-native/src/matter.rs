@@ -766,6 +766,12 @@ fn report_of(report: jadpo_matter::DeviceReport) -> Report {
         product_id: report.product_id,
         network: report.network.name(),
         attestation: report.attestation.name(),
+        attested_by: serde_json::to_string(&report.certificates).ok(),
+        unread: report
+            .unread
+            .into_iter()
+            .map(|list| (list.label, list.why))
+            .collect(),
         description: described(report.description),
     }
 }
