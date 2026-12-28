@@ -36,13 +36,20 @@ routes Todos {
 }
 ```
 
-It answers `POST /todos`. Jadpo reads a `NewTodo` from the JSON body and
-checks it, and `run:` gets it as `input`. `run:` calls the action
-`add_todo`, which returns a `TodoView`, the route's `output:`. The route
-answers 200 with that value as JSON.
+| Line | What it does |
+|---|---|
+| `use todos/types { NewTodo, TodoView }` | Brings in two types from other files of your app, shown below. |
+| `use todos/actions { add_todo }` | Brings in the action the route runs. |
+| `routes Todos {` | Names a group of routes. |
+| `prefix: /todos` | Starts every path in the group. |
+| `POST / {` | Answers `POST /todos`. |
+| `authentication: RouteAuthentication.none` | Lets anyone call it. Without this line, a route needs a signed-in caller. |
+| `input: NewTodo` | Reads a `NewTodo` from the JSON body, and checks it. |
+| `output: TodoView` | Says what the route answers with. It answers 200 and sends the value as JSON. |
+| `run: add_todo(input)` | Calls the action with what came in, and sends back what it returns. |
 
-`NewTodo`, `TodoView` and `add_todo` are your app's own. Each `use` line
-brings a name in from another file of your app, and these are the files:
+`NewTodo`, `TodoView` and `add_todo` are your app's own, and these are their
+files:
 
 `domains/todos/types/new_todo.jadpo`:
 
@@ -89,15 +96,13 @@ policy {
 }
 ```
 
-Most actions take their permission from the stored records they reach
-([Policy](09-policy.md)). `add_todo` reaches none, so `policy.jadpo` says
-who may run it, and `Access.public` means anyone. `RouteAuthentication`,
-`Access`, `Text` and `Bool` are built into Jadpo, so they need no `use`
-line.
+`todos.add_todo: [Access.public]` lets anyone run the action. Most actions
+don't need a line here, because they take their permission from the stored
+records they reach ([Policy](09-policy.md)). `add_todo` reaches none.
 
-Every route needs a signed-in caller unless an `authentication:` line in
-the route says otherwise, as this one does because the app has no sign-in
-yet ([Routes: signed in by default](08-identity.md#routes-signed-in-by-default)).
+`RouteAuthentication`, `Access`, `Text` and `Bool` are built into Jadpo, so
+they need no `use` line. [Routes: signed in by
+default](08-identity.md#routes-signed-in-by-default) covers `authentication:`.
 
 Run `jadpo api update` once, which writes [the public API
 record](#the-public-api-record), then `jadpo dev`, and send it a todo:
@@ -112,10 +117,10 @@ curl -X POST http://localhost:3000/todos \
 {"title":"Buy milk","done":false}
 ```
 
-A route holds no logic of its own. The work lives in
+A route holds no logic of its own. The work is in
 [actions and queries](03-logic.md#functions-and-actions). When an action
-fails, the HTTP status comes from the failure's kind, a category such as
-`not_found` (404), never from the route ([Failure kinds](04-failures.md#failure-kinds)).
+fails, the HTTP status comes from the kind of failure, such as `not_found`
+(404), never from the route ([Failure kinds](04-failures.md#failure-kinds)).
 
 The topics of this page cover:
 
@@ -134,9 +139,8 @@ The topics of this page cover:
 ## Route groups
 <!-- topic: route-groups -->
 
-Every route belongs to a route group: a `routes` declaration with a name
-and a `prefix:`. Each group has a file of its own in its domain's `routes/`
-folder.
+Every route belongs to a route group, which has a name and a `prefix:`. Each
+group has a file of its own in its domain's `routes/` folder:
 
 ```jadpo fragment
 // domains/planning/routes/todos.jadpo
@@ -157,16 +161,16 @@ The file is named after the prefix's fixed segments, joined with `_`:
 `/todos` is `todos.jadpo`, and `/admin/orders` is `admin_orders.jadpo`.
 
 A prefix may hold typed placeholders, which every route in the group can
-use: `prefix: /projects/{project_id: Project.id}/todos` lives in
+use: `prefix: /projects/{project_id: Project.id}/todos`. That group's file is
 `projects_todos.jadpo`. Two prefixes may start the same way, but the
 compiler checks that every URL matches exactly one group, so a URL from a
 log leads to one file.
 
-A route is written `GET /path { }`, keyed by its method and path, which is
-how HTTP, OpenAPI and logs name a route. Everywhere else, a declaration's
-items are written `name: value`; a route entry is the one exception.
+A route starts with its method and path, `GET /path { }`, because that is how
+HTTP, OpenAPI and logs name it. It is the one item in a declaration that isn't
+written `name: value`.
 
-Routes are never `public`, the word that lets another domain use a
+A route is never marked `public`, the word that lets another domain use a
 declaration. Who may call a route is decided by sign-in
 ([Routes: signed in by default](08-identity.md#routes-signed-in-by-default))
 and by [policy](09-policy.md).
@@ -178,8 +182,8 @@ authentication and the query or action it runs.
 ## Paths and placeholders
 <!-- topic: paths-and-placeholders -->
 
-A placeholder in a path is typed where it appears, and reaches what the
-route runs by its name:
+A placeholder reads one part of the path. You give it a name and a type where
+it appears, and pass it to what the route runs by that name:
 
 ```jadpo fragment
 PATCH /{todo_id: Todo.id} {
@@ -189,8 +193,12 @@ PATCH /{todo_id: Todo.id} {
 }
 ```
 
-Here `{todo_id: Todo.id}` reads one segment of the path as a todo's id and
-passes it to `patch_todo` as `todo_id`.
+| Line | What it does |
+|---|---|
+| `PATCH /{todo_id: Todo.id} {` | Reads that part of the path as a todo's id, named `todo_id`. |
+| `input: PatchTodo` | Reads the changes from the body. |
+| `output: TodoView` | Answers with the changed todo. |
+| `run: patch_todo(todo_id, input, current_principal.user)` | Passes the id, the changes and the signed-in user to the action. |
 
 - A placeholder's type is a [named type](02-values-and-types.md#named-types)
   over a scalar, or an entity's id (`X.id`). It is never optional.
@@ -210,10 +218,10 @@ passes it to `patch_todo` as `todo_id`.
 ## One input
 <!-- topic: one-input -->
 
-A route reads at most one input, named by `input:`. It is an `Input` type,
-an object a client sends ([Values and types](02-values-and-types.md)).
-Where the input comes from follows the method: the query string for `GET`
-and `DELETE`, and the JSON body for `POST`, `PUT` and `PATCH`.
+Everything a client sends, apart from placeholders, is one `Input` type
+([Values and types](02-values-and-types.md)), which the route names with
+`input:`. The method decides where it is read from: the query string for
+`GET` and `DELETE`, and the JSON body for `POST`, `PUT` and `PATCH`.
 
 ```jadpo fragment
 type ListTodos = Input {
@@ -236,21 +244,24 @@ GET / {
 }
 ```
 
-`GET /?status=open` fills `status` from the query string, and
-`request_tag` from the `X-Request-Tag` header when it is sent. `limit` is
-25 when the request leaves it out.
+| Line | What it does |
+|---|---|
+| `status: TodoStatus {` | Filled from the query string by `GET /?status=open`. `optional: true` lets a client leave it out. |
+| `limit: PageSize {` | Is 25 when the request leaves it out, as `default: 25` says. |
+| `header: "X-Request-Tag"` | Fills `request_tag` from this header instead of the query string. |
+| `run: todos_for_owner(input, current_principal.user)` | Passes the whole input to the query, with the signed-in user. |
 
 ### The query string
 
-Query-string fields are scalars, enums or lists of them. A list is the key
-repeated: `?status=open&status=done`. A nested object needs a body. A
-secret value needs one too, since a query string is a URL's
+A query-string field holds a single value, an enum or a list of them. To send
+a list, repeat the key: `?status=open&status=done`. A nested object needs a
+body. A secret value needs one too, since a query string is part of the URL
 ([`route.secret_outside_body`](../errors/route.secret_outside_body.md)).
 
 ### Headers
 
-A field read from a header says so with `header:`. A header field is a
-scalar, and each header is named once. A header field never reads a
+A field read from a header says so with `header:`. It holds a single value,
+and each header is named once. A header field never reads a
 credential (`Authorization`, cookies, `X-Jadpo-*`): those belong to
 sign-in ([Sign-in and identity](08-identity.md)). Of the secret values, a
 `BearerToken`, a `Jwt` and an `ApiKey` may come in a header of your own;
@@ -269,21 +280,16 @@ the rest come in the body
 - A body is read only when it is sent as JSON (`Content-Type:
   application/json`, or another `application/…+json` type). Sent with
   another type, or with no `Content-Type` at all, it answers 400
-  `invalid_request`. So what a form a browser posts from another site
-  sends never reaches an action. A blank body is the one exception
+  `invalid_request`. So a form that another site makes a browser post never
+  reaches an action. A blank body is the one exception
   ([A request with no body](#a-request-with-no-body)), and a write a
   [browser session](08-identity.md#browser_session) signs in still needs
   its CSRF token.
 
 ### A request with no body
 
-A body that is empty, or only whitespace, reads as `{}` when the route's
-input has no field the body must send: each is `optional: true`, has a
-`default:` or is read from a header. That holds with a JSON `Content-Type`,
-with another, or with none. So adding an optional field breaks no client
-that sends nothing, and the record asks no one to accept it
-([Breaking changes](#breaking-changes)). Here an engineer may close a
-callout with a note, or with no body at all:
+A client may send no body when nothing in it is required. Here an engineer may
+close a callout with a note, or with no body at all:
 
 ```jadpo check project=close-callout file=app.jadpo hidden
 application {}
@@ -384,6 +390,12 @@ content-type: application/json
 {"id":"0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e","closed":true,"note":null}
 ```
 
+An empty body, or one of only whitespace, reads as `{}` when each field of the
+input is `optional: true`, has a `default:` or is read from a header. The
+`Content-Type` doesn't matter. So you can add an optional field without
+breaking a client that sends nothing, and no one has to accept the change
+([Breaking changes](#breaking-changes)).
+
 When the body must send a field, a blank body is refused as one that
 can't be read: 400 `invalid_request`, "A request body is JSON, sent with
 `Content-Type: application/json`." without a JSON `Content-Type`, and
@@ -391,22 +403,21 @@ can't be read: 400 `invalid_request`, "A request body is JSON, sent with
 
 ### Text is normalised
 
-Text in a request is normalised to Unicode NFC as it is decoded, in the
-body, the path, the query string and headers alike, before the input's
-rules are checked. NFC writes each character one standard way, so equal
-text compares equal however the client spelled it
-([Standard library](19-standard-library.md)).
+Some characters, such as `é`, can be encoded in more than one way. Jadpo turns
+all text in a request into one standard form, Unicode NFC, before it checks
+the input's rules. So equal text compares equal, however the client encoded it
+([Standard library](19-standard-library.md)). This covers the body, the path,
+the query string and headers.
 
 ### Conditional headers
 
-HTTP lets a client make a request conditional on what it saw before, with
-an entity tag (`ETag`) or a date. Jadpo answers with neither, so it can't
-honour such a condition:
+HTTP lets a client say "only do this if nothing has changed", by sending back
+an entity tag (`ETag`) or a date. Jadpo sends neither, so it can't check such a
+condition:
 
 - **`If-Match` or `If-Unmodified-Since`** answers 412
-  `precondition_failed` before anything runs, on any method. With no tag
-  or date to compare, the condition can't hold, and a client that believes
-  its write is guarded never has it go ahead unguarded.
+  `precondition_failed` before anything runs, on any method. So a client that
+  asked for the check never has its write go ahead without it.
 - **`If-None-Match` and `If-Modified-Since`** change nothing: the route
   answers as it would without them.
 
@@ -423,9 +434,9 @@ record's version in the body instead
 ## Output and status
 <!-- topic: output-and-status -->
 
-`output:` names what the route answers with: an `Output` type, an object
-made to be sent to clients. It must be exactly what the action returns, so
-the route shows its contract without anyone opening the action.
+`output:` names what the route answers with. It is an `Output` type, an object
+made to be sent to clients, and must be exactly what the action returns. So
+you can see what a route sends without opening its action.
 
 A route that succeeds answers 200, unless `status:` says otherwise:
 
@@ -437,6 +448,9 @@ POST / {
     run: create_todo(input, current_principal.user)
 }
 ```
+
+`status: SuccessStatus.created` makes this route answer 201. These are the
+choices:
 
 | `status:` | HTTP | Needs |
 |---|---|---|
@@ -457,8 +471,8 @@ failure the action can produce ([Failures](04-failures.md)).
 
 A route may also answer with a map layer: a `FeatureCollection<G, P>`, a
 collection of shapes of geometry `G`, each with properties of type `P`
-([Geospatial](20-geospatial.md)). It is sent bare, as the whole response,
-in plain RFC 7946 GeoJSON, so a mapping library fetches it as its source.
+([Geospatial](20-geospatial.md)). The whole response is plain GeoJSON
+(RFC 7946), so a mapping library can fetch it directly.
 A `GET` gets one from a query ([Reads and writes](06-reads-and-writes.md),
 "A query giving a map layer"); a route with another method gets one from
 an action that builds it.
@@ -486,11 +500,8 @@ an action that builds it.
 
 ### Sending raw bytes
 
-A route's body doesn't have to be JSON. `sends:` names the media type of a
-body of raw bytes, on a route whose `Output` has exactly one field of a type
-built on `Bytes`. That field is the body, with nothing around it. Here a
-land registry keeps a scan of each deed, and a client opens the PDF it is
-sent:
+A route can send a file's bytes, such as a PDF, instead of JSON. Here a land
+registry keeps a scan of each deed, and sends it as a PDF:
 
 ```jadpo check project=raw-bytes file=app.jadpo hidden
 application {}
@@ -567,6 +578,14 @@ routes Deeds {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `pdf: Bytes` | The one field of the `Output`. Its bytes are the whole body, with nothing around them. |
+| `missing: DeedNotFound` | What the query fails with when no deed has this reference. |
+| `output: DeedScan` | Is still exactly what the query returns. |
+| `sends: "application/pdf"` | Sends the bytes, not JSON, and says what kind of file they are. |
+| `cache: immutable` | Lets browsers keep the answer ([Answers that never change](#answers-that-never-change)). |
 
 In a route test, `response.output` is the `Output`, its field the bytes sent:
 
@@ -669,8 +688,9 @@ test "a reference no deed has is not found" {
 
 ### Answers that never change
 
-Nothing caches a route's answer unless the route says so. `cache: immutable`
-says the answer never changes, as a scan of a signed deed doesn't.
+Browsers don't keep a route's answer unless the route says they may. Add
+`cache: immutable` when the answer never changes, as a scan of a signed deed
+doesn't.
 The route's 200 then carries `Cache-Control: public, max-age=31536000,
 immutable`, so a browser or a CDN keeps it for a year and doesn't ask again. It
 goes with `sends:` or with JSON. A failure never carries the header, so a 404
@@ -725,10 +745,7 @@ failure deed_not_found
 ## What a route runs
 <!-- topic: what-a-route-runs -->
 
-`run:` calls one named action. It passes the placeholders, `input` and the
-caller as ordinary arguments. A `GET` calls a named query instead, or an
-action that only reads, so it can never write, as HTTP promises of a `GET`,
-and a read needs no action wrapped around its query:
+`run:` calls one action, or, for a `GET`, usually a query:
 
 ```jadpo fragment
 GET /{todo_id: Todo.id} {
@@ -742,8 +759,12 @@ POST /{todo_id: Todo.id}/complete {
 }
 ```
 
-The query `todo_view` lives in its domain's `queries/` folder, and the
-action `complete_todo` in `actions/`. Your own domain's actions and queries
+`todo_view` is a query, in its domain's `queries/` folder, and `complete_todo`
+an action, in `actions/`. The placeholder `todo_id` is passed as an ordinary
+argument, and so are `input` and the caller when a route needs them.
+
+A `GET` can never write, as HTTP promises. So it calls a query, or an action
+that only reads. Your own domain's actions and queries
 are called by their names. Another domain's `public` ones are called
 through that domain's name, as in `billing.charge(order)`
 ([Project layout and modules](01-project-layout-and-modules.md)). A route
@@ -751,12 +772,11 @@ can't hold an action of its own written inline.
 
 ### A `GET` that runs an action
 
-A query says what to read. A `GET` that has to work a value out, raise more
-than one failure or ask a model runs an action instead, as long as the
-compiler can prove the action only reads. It proves that from the graph:
-the action writes nothing, emits no email and makes no changing call, itself
-and through every action it calls. It may emit an event, so a subscriber
-can count what was read.
+Sometimes a `GET` has to do more than read: work a value out, raise more than
+one failure or ask a model. Then it runs an action, as long as the compiler
+can prove the action only reads. That means the action writes nothing, sends
+no email and makes no call that changes something at a provider. The same goes
+for every action it calls.
 
 Here `GET /tanks/{tank_id}/left` works out whether a tank has room left. It
 can fail two ways, so it answers 404 for a tank that isn't there and 422 for a
@@ -840,6 +860,10 @@ routes Tanks {
     }
 }
 ```
+
+`Tank.get` reads the tank, `reject PastTheEnd {}` ends the action with a
+failure, and the rest works out the answer. None of it writes, so the `GET`
+may run it.
 
 ```jadpo check project=get-action file=domains/storage/fixtures/a_tank.jadpo hidden
 use storage/entities { Tank }
@@ -1081,10 +1105,10 @@ What the proof counts:
 | A provider's operation with `changes: true`, even an idempotent one, or a store's `put` | Not read-only |
 | Calls another action, a package's among them | Whatever that action does |
 
-Anything on any way through the action counts: a write in one branch of an
-`if` is has_room. A function needs no looking into, since a function can't do
-any of these. Anything else makes the route `route.run_kind`, whose message
-names what the action does and where, following the calls.
+Anything the action might do counts, so one write in one branch of an `if` is
+enough to stop a `GET` running it. A function needs no looking into, since a
+function can't do any of these. Anything else makes the route `route.run_kind`,
+whose message names what the action does and where, following the calls.
 
 What Jadpo keeps for itself is not the action's doing, and a `GET` that
 calls a model or a provider may still cause it: a model's use is counted
@@ -1097,15 +1121,15 @@ one. Reads leave no record: the audit trail only records changes, and the
 [access records](15-personal-data.md#access-records) are log events, so
 they go in no statement at all.
 
-The runtime holds what a `GET` runs to the same line, its query or its action.
+The runtime enforces the same rule as the compiler, for a query or an action.
 Its transaction is begun `READ ONLY`, so PostgreSQL itself refuses a write.
 The events it emits are kept in a transaction of their own once its body
 succeeds, as a model's use is counted, and delivered as any action's are;
 a body that fails keeps none. Asking to write, to send an email or to make
-a changing call answers 500 `internal_fault` and keeps nothing. The proof means checked code never gets
-there, so reaching it is a bug in Jadpo.
+a changing call answers 500 `internal_fault` and keeps nothing. Code that
+passes `jadpo check` never gets there, so reaching it is a bug in Jadpo.
 
-Everything else about a `GET` stays as it was. `HEAD` runs the same action and
+`HEAD` runs the same action and
 sends the same head with no body, so a `HEAD` of a route that calls a model
 calls the model. Its input is its query string, there is no `settle:` to set,
 since nothing was set off, and browsers and caches may repeat it. A `GET`
@@ -1120,7 +1144,8 @@ its head, and `note_each_showing` notes nothing.
 
 ### Listing tokens and keys
 
-A `GET` can also run the listings Jadpo generates for sign-in credentials.
+A `GET` can also list a user's sign-in tokens or a service's keys, which Jadpo
+keeps for you.
 `sessions.tokens(user_id)` lists the tokens a user holds, and
 `<Service>.keys(service_id)` the keys a service holds
 ([Service credentials](08-identity.md#service-credentials)). They read the
@@ -1141,9 +1166,9 @@ GET /devices {
 ## Time limits
 <!-- topic: time-limits -->
 
-Every route has a deadline: 10 seconds, unless `deadline:` sets another,
-and never more than 60. A request that hangs holds a database connection,
-so no route may run for long.
+Every route has a deadline, since a request that hangs holds a database
+connection. It is 10 seconds unless `deadline:` sets another, and never more
+than 60:
 
 ```jadpo fragment
 POST /import {
@@ -1159,13 +1184,10 @@ and answers 504 `deadline_exceeded`. A server also has PostgreSQL stop the
 statement the route was waiting for, so a slow one doesn't work on for
 nobody, holding its locks.
 
-That holds for work that never waits too, such as a long calculation. The
-runtime checks the deadline as the work runs, and a body that finishes past
-it commits nothing. Compiled code checks it as the interpreter does: every
-4,096 calls, loop turns and inline-function calls, in a function's loops
-and inside an operation's inline function as in an action's. Each time an
-action's loop checks, it gives the thread back to the other requests
-beside it.
+A long calculation is stopped too. The runtime checks the deadline as the work
+runs, every 4,096 calls, loop turns and inline-function calls, and a body that
+finishes past it commits nothing. Each time an action's loop checks, it lets
+other requests run.
 
 The deadline also covers calls to outside services, which have their own
 shorter timeouts. Each call's `timeout:` times its attempts, summed along
@@ -1181,12 +1203,11 @@ it with `settle:` ([Waiting for follow-on work](#waiting-for-follow-on-work)).
 ## Waiting for follow-on work
 <!-- topic: waiting-for-follow-on-work -->
 
-An action does its own database work and leaves the rest, such as a second
-call to a provider, to subscribers: code that runs when an event the action
-emits is delivered ([Subscribers](12-jobs-and-events.md#subscribers)).
-Without anything more, the route answers once the action commits, and that
-work carries on afterwards. When the client wants the finished result
-rather than a `202`, the route waits for the work with `settle:`:
+An action often leaves some work for later, such as a second call to a
+provider. It emits an event, and a subscriber does the work when the event is
+delivered ([Subscribers](12-jobs-and-events.md#subscribers)). The route
+usually answers without waiting for that. To wait for the finished result, add
+`settle:`:
 
 ```jadpo fragment
 POST /orders {
@@ -1201,15 +1222,21 @@ POST /orders {
 }
 ```
 
-This route places the order, then waits up to 5 seconds for the work it
-set off. It answers with `order_view(result.id)`: 201 if the work finished,
-202 if the 5 seconds ran out first. The body is an `OrderView` either way.
+| Line | What it does |
+|---|---|
+| `run: place_order(input, current_principal.user)` | Places the order, as in any route. |
+| `settle: {` | Then waits for the work the action set off. |
+| `within: 5s` | Waits 5 seconds at most, counted from when the request came in. |
+| `answer: order_view(result.id)` | A query that gives the answer. `result` is what the action returned. |
+| `status: SuccessStatus.created` | Answers 201 if the work finished. If the time ran out first, it answers 202. |
+
+The body is an `OrderView` either way.
 
 ### What the route waits for
 
-After the action commits, the runtime delivers the events it emitted at
-once, while the request waits, and then the events their subscribers emit
-in turn. They run in the request's own invocation, each delivery as any is
+After the action commits, the runtime delivers its events at once, while the
+request waits. Then it delivers the events their subscribers emit, and so on.
+They run in the request's own invocation, each delivery as any is
 delivered
 ([Delivery: at least once, safe to repeat](12-jobs-and-events.md#delivery-at-least-once-safe-to-repeat)),
 as the system limited to its event's tenant
@@ -1232,7 +1259,7 @@ Some work can't be waited for:
   waits on, so a route whose action starts one answers 202
   ([Batches](12-jobs-and-events.md#batches)).
 
-Waiting stops at the first such piece. The rest is left for after the
+Waiting stops at the first of these. The rest is left for after the
 response, and a retry is left to the outbox's sweep, the runtime's regular
 pass over deliveries that are due
 ([Retries and giving up](12-jobs-and-events.md#retries-and-giving-up)).
@@ -1245,10 +1272,9 @@ query reads who is asking through its policy. It runs as the request's
 caller and under the query's policy, as a `GET` running it would. The route
 answers with its result and the route's `status:`.
 
-If `within:` passes first, the route runs the same query and answers
-`202`. So the client gets the same `output:` either way, and knows from the
-status whether the work finished. The work carries on in the background
-either way, exactly as it would without `settle:`.
+If `within:` passes first, the route runs the same query and answers `202`. So
+the client knows from the status whether the work finished. Unfinished work
+carries on in the background, exactly as it would without `settle:`.
 
 The query's failures are the route's too, beside the action's, in OpenAPI
 and the record. A query that fails, through its `missing:` say, answers
@@ -1295,12 +1321,11 @@ with that failure, though the action committed.
 ## Streaming a model's answer
 <!-- topic: streaming-a-model-s-answer -->
 
-When what a route runs returns an `AiStream`, the route sends a model's
-answer as it is written, piece by piece. An `AiStream` is the text
-`ai.stream` asks a model for ([Streaming from a model](21-ai.md#streaming-from-a-model)). It is sent
-as server-sent events, the HTML standard's `text/event-stream`, which is
-the shape OpenAI's and Anthropic's APIs stream in. A model's answer only
-goes one way, so it needs no [WebSocket](#websockets).
+A route can send a model's answer piece by piece, as the model writes it. The
+action returns an `AiStream`, the text it asks a model for with `ai.stream`
+([Streaming from a model](21-ai.md#streaming-from-a-model)). The route sends it
+as server-sent events (`text/event-stream`), as OpenAI's and Anthropic's APIs
+do. The answer only goes one way, so this needs no [WebSocket](#websockets).
 
 ```jadpo check project=ai-stream file=app.jadpo hidden
 application {
@@ -1412,6 +1437,14 @@ action stream_answer(asked: Asked) fails AssistantUnavailable -> AiStream {
     }
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `action stream_answer(asked: Asked) fails AssistantUnavailable -> AiStream {` | Takes the question, and gives a stream. |
+| `AnswerQuestion {` | The app's own prompt, given the customer's question. |
+| `max_output: 600` | Stops the answer at this many tokens. |
+| `timeout: 8s` | Stops waiting after 8 seconds. |
+| `refused: AssistantUnavailable` | Says which failure to give when the model refuses. The three lines after it do the same for the other ways the call can fail. |
 
 The route names `output: AiStream`, exactly what the action returns:
 
@@ -1626,18 +1659,12 @@ test "a refusal before the first piece is the desk's own failure" {
 <!-- topic: websockets -->
 
 A WebSocket is a connection a client keeps open, so the app and the client
-can each send a message whenever they have one. Use one for devices and
-screens that must hear about a change as it happens: a lamp told to turn
-on, or a panel showing each sensor's reading. A request that waits for one
-answer stays an ordinary route, and so does a model's answer, which only
-goes one way ([Streaming a model's answer](#streaming-a-models-answer)).
+can each send a message at any time. Use one for devices and screens that must
+hear about a change as it happens. For a single answer use an ordinary route,
+and for a model's answer [a stream](#streaming-a-models-answer).
 
-A WebSocket route is an entry `WEBSOCKET /path { }` in a route group, like
-`GET /path { }`. It says what each message from the client holds, what
-runs for it, and which [channel](12-jobs-and-events.md#channels)'s
-messages the app sends the client. Here each lamp keeps a socket open: it
-reports its state, hears the commands the app sends it, and is marked
-online while the socket is open.
+Here each lamp keeps a socket open. It reports its state, hears the commands
+the app sends it, and is marked online while the socket is open.
 
 `domains/devices/routes/lamps.jadpo`:
 
@@ -1663,6 +1690,18 @@ routes Lamps {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `WEBSOCKET /{lamp: Lamp.id}/live {` | Answers a WebSocket at `/lamps/{lamp}/live`, where `lamp` is the lamp's id. |
+| `input: LampReport` | What each message from the lamp holds. |
+| `subscribe: LampCommands(lamp)` | Sends the lamp every message the app puts on the channel `LampCommands` for this lamp. |
+| `run: record_report(lamp, input)` | Runs this action for each message from the lamp. |
+| `opened: mark_online(lamp, socket_id)` | Runs once, when the socket opens. |
+| `closed: mark_offline(lamp, socket_id)` | Runs once, when the socket ends. |
+
+A [channel](12-jobs-and-events.md#channels) is a named stream of messages from
+the app. This one has a stream for each lamp:
+
 `domains/devices/channels/lamp_commands.jadpo`:
 
 ```jadpo check project=lamp-commands file=domains/devices/channels/lamp_commands.jadpo
@@ -1675,6 +1714,9 @@ type LampCommands = Channel {
     message: LampCommand
 }
 ```
+
+`key:` tells the streams apart, and `message:` is what each message holds. An
+action sends one with `LampCommands.send`:
 
 `domains/devices/actions/switch_lamp.jadpo`:
 
@@ -1693,6 +1735,10 @@ action switch_lamp(lamp_id: Lamp.id, next_state: LampCommand) fails LampNotFound
     LampCommands.send(lamp.id, next_state)
 }
 ```
+
+The last line sends `next_state` to every socket open for that lamp, once the
+action's change commits. The other two actions keep track of whether the lamp
+is connected:
 
 `domains/devices/actions/mark_online.jadpo`:
 
@@ -1823,12 +1869,13 @@ action record_report(lamp_id: Lamp.id, input: LampReport) fails LampNotFound -> 
 }
 ```
 
-`Lamp` is an entity, with `wanted_on: Bool`, `online: Bool`,
-`socket_id: SocketId?` and `reported_at: Instant`; `LampReport` is an
-`Input` and `LampCommand` an `Output`, all your app's own; `Channel` is
-built in. `switch_lamp` runs from any route, schedule or subscriber, and
-once its change commits, every lamp socket subscribed to `LampCommands`
-for that lamp gets the command. `record_report` sets `reported_at`.
+`mark_offline` changes the lamp only when `lamp.socket_id == socket_id`, so an
+old socket that ends late can't mark a lamp that has reconnected as gone.
+
+`Lamp` is an entity of your app's own, with `wanted_on: Bool`, `online: Bool`,
+`socket_id: SocketId?` and `reported_at: Instant`, which `record_report` sets.
+`LampReport` is an `Input` and `LampCommand` an `Output`. Any route, schedule
+or subscriber can run `switch_lamp`.
 
 ### What a WebSocket route holds
 
@@ -1849,36 +1896,38 @@ for that lamp gets the command. `record_report` sets `reported_at`.
   its key, from a placeholder or the caller (`LampCommands(lamp)`). A
   socket subscribes to one channel and one key, fixed when it opens.
 - **`opened:`** and **`closed:`** each name an action, run once as the
-  socket opens and once as it ends, so a field such as `Lamp.online` says
-  which devices are connected ([When a socket opens and
-  closes](#when-a-socket-opens-and-closes)). Both are optional.
+  socket opens and once as it ends
+  ([When a socket opens and closes](#when-a-socket-opens-and-closes)). Both are
+  optional.
 - **`authentication:`**, `rate_limit:` and the route group's `api:` work as
   on any route.
 
-A route with neither `input:` nor `subscribe:`, an `input:` that isn't
-an `Input`, an `input:` with no `output:`, a `run:` that isn't an action, a `subscribe:` naming
-anything but a channel, an `opened:` or `closed:` that isn't an action,
-one that takes `input`, and an `opened:` that takes `close` are
-`route.websocket_invalid`. A `WEBSOCKET` and a
-`GET` on the same path are `route.path_overlap`, since the upgrade is a
-`GET`.
+Each of these is `route.websocket_invalid`:
+
+- a route with neither `input:` nor `subscribe:`;
+- an `input:` that isn't an `Input`, or that has no `output:` beside it;
+- a `run:`, an `opened:` or a `closed:` that isn't an action;
+- a `subscribe:` naming anything but a channel;
+- an `opened:` or `closed:` that takes `input`, or an `opened:` that takes
+  `close`.
+
+A `WEBSOCKET` and a `GET` on the same path are `route.path_overlap`, since the
+upgrade is a `GET`.
 
 ### Opening the socket
 
 A client opens the socket with a `GET` asking to upgrade, as the
-WebSocket standard (RFC 6455) says. Before it is upgraded, Jadpo checks it
-as it checks any request:
+WebSocket standard (RFC 6455) says. Jadpo checks it first, as it checks any
+request:
 
-- **Sign-in.** The caller signs in as for any route, and a route is signed
-  in by default ([Routes: signed in by
-  default](08-identity.md#routes-signed-in-by-default)). A device usually
-  signs in as a [service](08-identity.md#services), with a service key or an OAuth
-  client credentials token in its `Authorization` header. A web page
-  signs in with its browser session's cookie, since a browser can't set a
-  header on a socket, and then its `Origin` must be the session's
-  `origin:` or one its API lists in `allowed_origins:`, as a write's must,
-  so another site can't open a socket in the person's name. A credential
-  is never read from the URL or from `Sec-WebSocket-Protocol`.
+- **Sign-in.** The caller signs in as for any route
+  ([Routes: signed in by default](08-identity.md#routes-signed-in-by-default)).
+  A device usually signs in as a [service](08-identity.md#services), with a
+  service key or an OAuth client credentials token in its `Authorization`
+  header. A web page signs in with its browser session's cookie. Then its
+  `Origin` must be the session's `origin:` or one its API lists in
+  `allowed_origins:`, so another site can't open a socket in the person's name.
+  A credential is never read from the URL or from `Sec-WebSocket-Protocol`.
 - **Who may subscribe.** Policy decides whether the caller may hear the
   channel at that key ([Channels](12-jobs-and-events.md#channels)).
 - **Limits.** The upgrade counts against the caller's rate limit as one
@@ -1891,36 +1940,36 @@ and stays open until one side closes it.
 
 ### When a socket opens and closes
 
-`opened:` and `closed:` let an app keep track of which clients are
-connected, such as a lamp's `online` field. Each names an action and
-runs it with the path's placeholders, and with `socket_id`, the socket's
-own id, a `SocketId`: a built-in type built on `Uuid`, as `ServiceKey` is
-built on `Text`, holding a version 7 UUID that no other socket has. An
-entity keeps one as `SocketId?`, in a `uuid` column. `closed:` may also
-pass `close`, a built-in `SocketClose`: its `code`, the close code as an
-`Int`, and its `reason`, a `Text` that is Jadpo's reason from [the
-table](#closing) when Jadpo closed the socket, the client's own when the
-client did, and empty when the connection dropped (code 1006). Each runs
-as `run:` does: with the caller signed in at the upgrade as
+`opened:` and `closed:` let an app keep track of which clients are connected,
+such as a lamp's `online` field. Each names an action, which can be given:
+
+- **the path's placeholders;**
+- **`socket_id`,** the socket's own id, which no other socket has. Its type is
+  the built-in `SocketId`, a version 7 UUID. An entity keeps one as
+  `SocketId?`, in a `uuid` column;
+- **`close`,** in `closed:` only: a built-in `SocketClose`, which says why the
+  socket ended. Its `code` is the close code, an `Int`. Its `reason` is a
+  `Text`: Jadpo's reason from [the table](#closing) when Jadpo closed the
+  socket, the client's own when the client did, and empty when the connection
+  dropped (code 1006).
+
+Each runs as `run:` does: with the caller signed in at the upgrade as
 `current_principal`, under its own policy, in a transaction of its own.
 
 - **`opened:`** runs once the socket is upgraded, before any message is
   read; messages wait until it commits. If it fails, Jadpo closes the
   socket with 1011 `open_failed`.
-- **`closed:`** runs once the socket ends, for any reason: either side
-  closing it, 90 seconds of silence, 1001 on a deploy or a stop, 1008 for
-  a lapsed credential, 1013 for a slow reader, or a connection that
-  dropped. It runs after the last message's action has finished, so a
-  socket's actions run in order: `opened:`, each message's `run:`, then
-  `closed:`. It runs as the caller who opened the socket even when the
-  socket closed because that caller's credential lapsed, so a device whose
-  key is revoked is still marked as gone. One that fails is logged with
-  the route and the socket's id, and isn't run again.
+- **`closed:`** runs once the socket ends, for any reason in [the
+  table](#closing) or a dropped connection. It waits for the last message's
+  action to finish. It runs as the caller who opened the socket, even when
+  their credential has lapsed, so a device whose key is revoked is still marked
+  as gone. One that fails is logged with the route and the socket's id, and
+  isn't run again.
 
-`closed:` is best effort. A server that crashes, is killed or loses its
-machine runs no `closed:` for its sockets, and nor does a Durable Object
-that is lost, or that a deploy restarts while it is awake. A field it sets can then say a client is connected when it
-isn't, until the client comes back:
+Don't rely on `closed:` always running. A server that crashes, is killed or
+loses its machine runs no `closed:` for its sockets. Nor does a Durable Object
+that is lost, or that a deploy restarts while it is awake. A field it sets can
+then say a client is connected when it isn't, until the client comes back:
 
 - **The next `opened:` corrects it.** When the device reconnects, its new
   socket's `opened:` sets the field again, so it is right from then.
@@ -1929,10 +1978,8 @@ isn't, until the client comes back:
   silence, up to 90 seconds later. Keep the socket's id in `opened:`, and
   have `closed:` change the record only while it still holds that id, as
   `mark_offline` does.
-- **Where it must be certain, check `reported_at`.** An app that must know a
-  device is there, before it shows it as reachable or relies on a command
-  arriving, also asks when it last heard from it: a lamp that reports
-  every minute and hasn't for two is gone, whatever `online` says.
+- **Where it must be certain, check `reported_at`.** A lamp that reports every
+  minute and hasn't for two is gone, whatever `online` says.
 
 ### The messages
 
@@ -2114,30 +2161,10 @@ reconnects, from a query, so keep them as records.
 ## Sockets in a route test
 <!-- topic: websocket-route-tests -->
 
-`socket { path: }` in a route test opens a `WEBSOCKET` route
-([WebSockets](#websockets)) as the test's caller, and gives a
-`TestSocket`. It takes `path:`, `params:`, `as:`, `sign_in:`,
-`strength:` and `scopes:` as `request { }` does
-([Route tests](13-testing.md#route-tests)), and nothing a socket has no
-use for, such as `method:` or `input:` (`semantic.request_invalid`).
-`.send(message)` sends one message, of the route's `input:` type
-(`semantic.request_invalid` on a route the client only listens on, which
-takes none), and gives what came back for it, its reply or its failure,
-as a `Response`:
-`status` 200 and the reply as `output`, or the failure's status and
-`code`. Each message gets an `id` of its own from the test's seed. An
-upgrade that was refused, or a message refused at sign-in, which closes
-the socket, gives that refusal for every message sent after it. After
-each action the test runs commits, `.received` lists every channel message
-the socket got, in order. Opening the socket runs its `opened:`, and
-`.close()` closes it as the client would, with 1000, and runs its
-`closed:`. A test that opens no socket can still assert
-what an action sent with `assert sent LampCommands(lamp.id)`, as `assert
-emitted` asserts an event.
-
-Here a lamp only reports, so its route subscribes to nothing; one test
-sends a report as the lamp's hub, one opens the socket and closes it,
-and one opens it with no one signed in:
+To test a WebSocket route, open it with `socket { path: }` in a route test.
+Here a lamp only reports, so its route subscribes to nothing. One test sends a
+report as the lamp's hub, one opens the socket and closes it, and one opens it
+with no one signed in:
 
 ```jadpo check project=websocket-lamps file=app.jadpo hidden
 use devices/entities { Hub }
@@ -2368,6 +2395,31 @@ test "a socket nobody signed in to is refused" {
 }
 ```
 
+| Line | What it does |
+|---|---|
+| `var live: TestSocket = socket {` | Opens the socket, which runs its `opened:`. |
+| `path: "/lamps/{lamp}/live"` | The route's path. `params:` fills its placeholders. |
+| `as: Principal.service(hub)` | Signs in as this hub. The last test leaves it out, so no one is signed in. |
+| `var replied: Response = live.send(` | Sends one message, and gives what came back for it. |
+| `live.close()` | Closes the socket as the client would, with 1000, and runs its `closed:`. |
+
+- **`socket { }`** takes `path:`, `params:`, `as:`, `sign_in:`, `strength:` and
+  `scopes:` as `request { }` does ([Route tests](13-testing.md#route-tests)).
+  Anything a socket has no use for, such as `method:` or `input:`, is
+  `semantic.request_invalid`.
+- **`.send(message)`** takes a message of the route's `input:` type. Its
+  `Response` holds the reply, `status` 200 and `output`, or the failure, its
+  status and `code`. On a route the client only listens on, it is
+  `semantic.request_invalid`. Each message gets an `id` of its own from the
+  test's seed.
+- **A refusal lasts.** When the upgrade is refused, or a message is refused at
+  sign-in, which closes the socket, every message sent after it gets that
+  refusal.
+- **`.received`** lists every channel message the socket got, in order, after
+  each action the test runs commits.
+- **Without a socket,** a test can still check what an action sent, with
+  `assert sent LampCommands(lamp.id)`, as `assert emitted` checks an event.
+
 A socket whose route subscribes to a channel lists what it heard in
 `.received`. In the lamps of [WebSockets](#websockets), a lamp's socket
 hears the command `switch_lamp` sends it, and another lamp's socket
@@ -2422,8 +2474,7 @@ opens a household's panels and reads their `.received`.
 ## Health
 <!-- topic: health -->
 
-The runtime always serves two health checks, and there is nothing to
-write:
+Every app answers two health checks. You don't write them:
 
 - `GET /health/live` says the process is running.
 - `GET /health/ready` says every store declared in `app.jadpo` answers
@@ -2468,8 +2519,9 @@ routes AdminOrders {
 }
 ```
 
-A route group names its API with `api:`, and is in `main` when it says
-nothing. Its prefix starts with its API's.
+Each entry in `apis:` names an API and gives its prefix. A route group says
+which API it is in with `api:`, and is in `main` when it says nothing. Its
+prefix starts with its API's, as `/admin/orders` starts with `/admin`.
 
 Each API has its own OpenAPI document, its own record and its own default
 sign-in. Its entry lists the sign-in methods it accepts: here, a browser
@@ -2488,13 +2540,12 @@ when a breaking change must live beside the old version. When you delete
 ## Calls from another origin
 <!-- topic: calls-from-another-origin -->
 
-A browser lets a page read answers only from the server the page came
-from, unless that server says the page's origin may call it. An origin is
-a page's scheme, host and port: `https://app.example.com`, or
-`http://localhost:5173` for a development server on your machine. When
-your web app is served from one origin and your API from another, or a
-desktop app's webview calls your API, list those origins in the API's
-`allowed_origins:`.
+When your web app is at one address and your API at another, the browser stops
+the page reading the API's answers unless the API allows it. To allow it, list
+the page's origin in the API's `allowed_origins:`. An origin is a page's
+scheme, host and port: `https://app.example.com`, or `http://localhost:5173`
+for a development server on your machine. A desktop app's webview has an origin
+too.
 
 `app.jadpo`:
 
@@ -2650,18 +2701,16 @@ Two kinds of sender have no provider package:
 ## Idempotent writes
 <!-- topic: idempotent-writes -->
 
-A client that retries a write after a timeout can't tell whether the first
-try worked. So every route but a `GET` honours the `Idempotency-Key`
-header: the client sends the same key with each try, and a repeat gets the
-first try's answer. The runtime handles the key entirely; the action never
-sees it.
+A client that retries a write after a timeout can't tell whether the first try
+worked. To make a retry safe, it sends an `Idempotency-Key` header, with the
+same key on each try. The write runs once, and a repeat gets the first try's
+answer. Every route but a `GET` supports this, and you write nothing for it.
 
 HTTP already calls `PUT` and `DELETE` idempotent, but a retried `DELETE`
 answers 404 where the first answered 204, and the action behind any write
 may raise events or call providers. So the key covers them too.
 
-- Before the action runs, the runtime claims the key, scoped to the
-  caller.
+- Before the action runs, the runtime claims the key, for this caller alone.
 - Afterwards, it keeps the response with a digest (a hash) of the request,
   in the action's transaction, for 24 hours.
 - A repeat gets the kept response.
@@ -2740,18 +2789,17 @@ The runtime answers these itself, before or around what the route runs:
 
 ### When a repeat is the same request
 
-A request with a key that came before is the same request when its route
-(its method and declared path) and what it says, decoded, are the same.
-What it says is each placeholder and the input: from the query string, the
-headers it reads and the body. The runtime writes these back through the
-route's own codecs as the contract's JSON, and keeps a digest of that.
+Two requests with one key are the same request when they have the same route
+(its method and declared path), the same placeholders and the same input, from
+the query string, the headers it reads and the body. The runtime writes these
+as JSON and keeps a digest of that. So spacing and the order of the JSON's
+members make no difference.
 
 That JSON writes every secret value (`Password`, `BearerToken` and the
 rest, see [Standard library](19-standard-library.md)) as its kind alone. So
 the digest the runtime keeps says nothing of a secret, whether it came in
 the body or the path, and whoever can read the key table can't test
-guessed passwords against it. A repeat that differs only in its JSON's
-spacing or member order is the same request, answered as the first was.
+guessed passwords against it.
 
 A repeat that differs in a secret is another request, refused with
 `idempotency_key_reused`, so someone who learns another caller's key
@@ -2780,18 +2828,18 @@ responses and the application's own tables as well.
 
 ### When the host has no clock
 
-A deployable, a program `jadpo build` makes from the app such as a native
-server ([Declared deployables](14-tooling.md#declared-deployables)),
-answers under its host's clock. When the clock can't be read (the system
-clock is before 1970), every request, health checks included, is 500
+A deployable, such as a native server `jadpo build` makes
+([Declared deployables](14-tooling.md#declared-deployables)), uses its host's
+clock. When the clock can't be read (the system clock is before 1970), every
+request, health checks included, is 500
 `internal_fault` and nothing runs. Its fault, for the host's log, says the
 host has no clock. `jadpo dev` doesn't start (`cli.dev_start_failed`, "The
 system clock can't be read").
 
 ### Wording for people
 
-The envelope's `message` stays fixed English. Text for people in client
-apps comes from the app's language files
+The envelope's `message` is always English. To show a failure to people in
+their own language, a client app uses wording from the app's language files
 ([Failures for client apps](10-configuration-and-time.md#failures-for-client-apps)).
 Every failure a route can produce has wording in every supported locale,
 keyed by its code, with its client fields as placeholders. Client fields
@@ -2972,11 +3020,10 @@ webhooks, signed with the scheme it names
 ## A TypeScript client
 <!-- topic: a-typescript-client -->
 
-A web page, a React Native app or a Tauri window calls your API through
-a client: a function for each route, with its input, its answer and its
-failures typed. `jadpo client ts` writes one from the API's OpenAPI
-document, so a frontend calls `api.todos.create({ input: { title } })`
-instead of building a request and guessing at the answer:
+`jadpo client ts` writes a TypeScript client for your API: a function for each
+route, with its input, its answer and its failures typed. A web page, a React
+Native app or a Tauri window then calls `api.todos.create({ input: { title } })`
+instead of building a request by hand:
 
 ```sh
 jadpo client ts ../todo-api --out src/api
@@ -3057,6 +3104,15 @@ if (made.ok) {
   mark(made.failure.details.problems);
 }
 ```
+
+| Line | What it does |
+|---|---|
+| `const api = createClient({` | Makes the client. |
+| `baseUrl: "https://api.example.com/"` | The API's address. |
+| `signIn: apiToken({ get: () => token, set: (renewed) => (token = renewed) })` | Signs in with a token, and keeps each renewed one. |
+| `const made = await api.todos.create({ input: { title: "Buy milk" } });` | Calls `POST /todos` and waits for the answer. |
+| `if (made.ok) {` | Is true when it worked, and then `made.value` is the answer. |
+| `} else if (made.failure.code === "invalid_input") {` | Checks which failure it was, and then `details` has the type for that failure. |
 
 Every call resolves to `{ ok: true, value }` or `{ ok: false, failure }`,
 and never throws. A failure is one of:
@@ -3163,11 +3219,12 @@ failure wording, since the served document has none.
 ## The public API record
 <!-- topic: the-public-api-record -->
 
-Each API has a committed, readable record of its routes, fields and
-failure codes: `api/main.jadpo_record` for `main`. `jadpo check` fails
-while the record disagrees with the source, and `jadpo api update`
-rewrites it. So every change to the API is a diff of one file, and a
-breaking change is caught at review, not by a client in production.
+The public API record is a file in your project that lists each route, field
+and failure code of an API: `api/main.jadpo_record` for `main`. `jadpo api
+update` writes it from the source, you commit it, and `jadpo check` fails while
+the two disagree. So every change to the API shows in a review as a diff of
+one file, and a breaking change is caught there, not by a client in
+production.
 
 The record is written in the
 [record format](18-records-and-manifest.md#what-is-committed-and-why). Its
@@ -3325,6 +3382,14 @@ failure todo_not_found
     todo_id: Uuid
 ```
 
+| Line | What it does |
+|---|---|
+| `GET /openapi.json` | A route Jadpo generates, which serves the API's OpenAPI document. |
+| `POST /todos` | The first route of the group, with its full path. The lines under it say how a client calls it and what it gets. |
+| `fails todo_not_found` | A failure code the route can answer with. |
+| `input CreateTodo` | What a client sends, field by field, with each rule. |
+| `failure todo_not_found` | The failure's status, its message and the fields sent with it. |
+
 ```jadpo check project=todos file=domains/planning/routes/todos.test.jadpo hidden
 use planning/types { TodoView }
 use planning/actions { CreateTodo, create_todo }
@@ -3393,42 +3458,37 @@ test "a todo that isn't there is not found" {
 
 ### Breaking changes
 
-A change that can break a client also needs an acceptance written by a
-person: a route removed, a field clients must send added to an input, an
-output field removed, a body sent as another media type, or a failure code
-changed. A field clients must send has neither `optional: true` nor a
-`default:`, even one that may be `none`, which is then sent as `null`. A
-route that had no input and now has one with such a field breaks too,
-since its clients send no body. A new optional field, or an input of only
-optional fields where there was none, breaks no one
-([A request with no body](#a-request-with-no-body)). An acceptance is a file in
-`acceptances/` saying a person accepts the change
-([Acceptances](18-records-and-manifest.md#acceptances)). Every change that
-needs one uses the same form, such as a database drop, a policy weakening
-or a new domain: one file per decision, listing the changes it allows,
-counted only in the change that adds it.
+A change that can break a client needs a person to accept it, in a file in
+`acceptances/` ([Acceptances](18-records-and-manifest.md#acceptances)). `jadpo
+check` compares each API's record with the one on the default branch at its
+merge base. It names each break with the entry the acceptance lists:
 
-`jadpo check` compares each API's record with the record on the default
-branch at its merge base, and names each break with the entry an
-acceptance lists: `"main GET /todos/{todo_id: Uuid}":
-ApiChange.route_removed`, `main.CreateTodo.due:
-ApiChange.input_field_required`, `main.CreateTodo.title:
-ApiChange.rule_tightened` (a bound raised or lowered, a rule added, a type
-changed, `none` no longer allowed, an enum variant gone, an optional
-field now one clients must send),
-`main.TodoView.priority: ApiChange.output_field_removed` or
-`.output_field_retyped`, and `main.todo_locked: ApiChange.failure_changed`
-(the code gone or its status changed). A route that now takes or
-answers with another type is compared field by field with the one it had. A
-route that now sends another media type, or starts or stops sending raw bytes,
-is `"main GET /deeds/{deed_ref: Text}": ApiChange.media_type_changed`
-([Sending raw bytes](#sending-raw-bytes)).
-A route made open to anyone is `PolicyChange.route_public`
-([Protecting policy](09-policy.md#protecting-policy)), and a route whose
-rate limits are turned off, whose entry says `rate_limit none`, is
-`"main POST /restocks": PolicyChange.rate_limit_removed`, or `main:
-PolicyChange.rate_limit_removed` where the `api main` entry says it
-([Turning a limit off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
+| What changed | The entry |
+|---|---|
+| A route is removed | `"main GET /todos/{todo_id: Uuid}": ApiChange.route_removed` |
+| An input has a new field clients must send | `main.CreateTodo.due: ApiChange.input_field_required` |
+| An input accepts less: a bound raised or lowered, a rule added, a type changed, `none` no longer allowed, an enum variant gone, or an optional field now one clients must send | `main.CreateTodo.title: ApiChange.rule_tightened` |
+| An output field is removed, or its type changed | `main.TodoView.priority: ApiChange.output_field_removed`, or `.output_field_retyped` |
+| A failure code is gone, or its status changed | `main.todo_locked: ApiChange.failure_changed` |
+| A route sends another media type, or starts or stops sending raw bytes ([Sending raw bytes](#sending-raw-bytes)) | `"main GET /deeds/{deed_ref: Text}": ApiChange.media_type_changed` |
+
+A field clients must send has neither `optional: true` nor a `default:`, even
+one that may be `none`, which is then sent as `null`. A route that had no input
+and now has one with such a field breaks too, since its clients send no body. A
+new optional field, or an input of only optional fields where there was none,
+breaks no one ([A request with no body](#a-request-with-no-body)). A route that
+now takes or answers with another type is compared field by field with the one
+it had.
+
+Every change that needs a person uses the same form, such as a database drop, a
+policy weakening or a new domain: one file per decision, listing the changes it
+allows, counted only in the change that adds it. A route made open to anyone is
+`PolicyChange.route_public` ([Protecting
+policy](09-policy.md#protecting-policy)), and a route whose rate limits are
+turned off, whose entry says `rate_limit none`, is `"main POST /restocks":
+PolicyChange.rate_limit_removed`, or `main: PolicyChange.rate_limit_removed`
+where the `api main` entry says it ([Turning a limit
+off](16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 `acceptances/` and `api/` are owned in CODEOWNERS, the file a code host
 reads to know who must approve changes to a path, so the host's review
@@ -3437,11 +3497,12 @@ shows who approved it. `jadpo new` writes one listing them.
 ## Write revisions
 <!-- topic: write-revisions -->
 
-After a write, a client can make sure its next read sees that write rather
-than an older cached copy. Every write returns a `Jadpo-Revision` header,
-and browsers get the same value as a cookie. A client that sends it back
-skips caches ([Reads and writes](06-reads-and-writes.md)); one that does
-not may see a cached copy up to its `keep:`.
+After a write, a client may still be sent an older, cached copy. To make sure
+its next read sees the write, it sends back the `Jadpo-Revision` header the
+write answered with. Browsers do this by themselves, since they get the same
+value as a cookie. A read that carries it skips older cached copies
+([Reads and writes](06-reads-and-writes.md)). One that doesn't may see a copy
+as old as the cache's `keep:`.
 
 The revision is the server's clock, in milliseconds, as the write
 answered. Each successful write of an app that declares a cache carries
@@ -3455,14 +3516,9 @@ does a write's repeat answered from its `Idempotency-Key`.
 ## Actions as tools for agents
 <!-- topic: actions-as-tools-for-agents -->
 
-An app can serve chosen actions as tools over MCP, the protocol coding
-agents and chat assistants use to call tools, so you can build an app for
-agents as you build one for client apps.
-
-A `tools` declaration lists which actions are tools. It lives in a
-domain's `tools/` folder, one declaration to a file named after it, as a
-route group does, and its `///` comment describes the server to the
-agent:
+An app can let AI agents run its actions. It serves the ones you choose as
+tools over MCP, the protocol coding agents and chat assistants use to call
+tools. You list them in a `tools` declaration:
 
 `domains/journal/tools/note_tools.jadpo`:
 
@@ -3476,15 +3532,20 @@ tools NoteTools {
 }
 ```
 
-It is independent of `routes`, so an action can be reached over HTTP,
-over MCP, both or neither. A query may be a tool too, as a route may run
-one. `api:` names the API that serves the tools, and is needed only when
-the app declares more than one. Its name is UpperCamelCase and shares the
-domain's names with its types and route groups, so `NoteTools` beside a
-`Notes` route group.
+| Line | What it does |
+|---|---|
+| `/// Notes an agent can keep for the member who signed it in.` | Describes the server to the agent. |
+| `tools NoteTools {` | Names the declaration. It has a file of its own, named after it, in a domain's `tools/` folder. |
+| `actions: [keep_note, notes_page]` | Lists the tools: here an action and a query. |
 
-Nothing is written for each tool: it comes from its action, as the
-[OpenAPI](#openapi) document comes from routes:
+This is separate from `routes`, so an action can be reached over HTTP, over MCP,
+both or neither. `api:` names the API that serves the tools, and is needed only
+when the app declares more than one. Its name is UpperCamelCase and shares the
+domain's names with its types and route groups, so `NoteTools` beside a `Notes`
+route group.
+
+You write nothing more for each tool. What the agent sees comes from the
+action, as the [OpenAPI](#openapi) document comes from routes:
 
 `domains/journal/actions/keep_note.jadpo`:
 
