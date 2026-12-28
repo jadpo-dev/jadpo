@@ -121,7 +121,7 @@ impl BorderRouter {
     pub(crate) fn open(
         named: Option<&str>,
         told: &async_channel::Sender<Happened>,
-        permitted: &Permitted,
+        permitted: Permitted,
     ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
         let links = border::Links {
             named: named.map(str::to_string),

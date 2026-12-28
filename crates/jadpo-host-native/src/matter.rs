@@ -928,11 +928,12 @@ pub fn keep_permissions() -> std::io::Result<Permitted> {
 /// dropped: its name, `Ok(None)` for a server that is none. `Err` a problem
 /// for each permission or device the server lacks, with its fix (area 11,
 /// "Jadpo as a border router"; chunk MT16). `jadpo dev`, which runs as the
-/// person at the terminal, never asks for one.
+/// person at the terminal, never asks for one. The thread that is
+/// `permitted` to has nothing more to do then, and ends.
 pub fn border_router<'a>(
     plan: &jadpo_std::RuntimePlan,
     fabric: Option<&'a Arc<MatterFabric>>,
-    permitted: &Permitted,
+    permitted: Permitted,
 ) -> Result<Option<&'a str>, Vec<Value>> {
     let connection = jadpo_std::connections::border_router(&plan.connections);
     let (Some(connection), Some(fabric)) = (connection, fabric) else {

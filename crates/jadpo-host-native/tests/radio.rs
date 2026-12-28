@@ -669,12 +669,12 @@ fn a_border_router_lacking_something_says_what() {
         }
     };
     let fabric = jadpo_host_native::matter::MatterFabric::stand_in("home");
-    let permitted = jadpo_host_native::matter::keep_permissions().unwrap();
     let open = |plan| {
-        jadpo_host_native::matter::border_router(&plan, Some(&fabric), &permitted)
+        let permitted = jadpo_host_native::matter::keep_permissions().unwrap();
+        jadpo_host_native::matter::border_router(&plan, Some(&fabric), permitted)
             .map(|name| name.map(str::to_string))
     };
-    assert_eq!(open(plan(false)), Ok(None));
+    // First, since this thread has none to keep from then on.
     match open(plan(true)) {
         // As root of a container given all three.
         Ok(interface) => assert!(interface.unwrap().starts_with("jadpo")),
@@ -693,4 +693,5 @@ fn a_border_router_lacking_something_says_what() {
             }
         }
     }
+    assert_eq!(open(plan(false)), Ok(None));
 }

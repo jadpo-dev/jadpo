@@ -42,7 +42,7 @@ impl BorderRouter {
     pub(crate) fn open(
         _named: Option<&str>,
         _told: &async_channel::Sender<Happened>,
-        _permitted: &Permitted,
+        _permitted: Permitted,
     ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
         let why = "this server was built without OpenThread, which runs its radio";
         Err(vec![("radio_unbuilt", why.to_string())])
