@@ -179,7 +179,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 20] = [
+pub const LOOK_CLASSES: [&str; 19] = [
     "answers",
     "buttons",
     "choice",
@@ -195,7 +195,6 @@ pub const LOOK_CLASSES: [&str; 20] = [
     "primary",
     "quiet",
     "refused",
-    "second",
     "secondary",
     "step",
     "wrong",

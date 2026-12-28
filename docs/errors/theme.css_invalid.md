@@ -149,7 +149,7 @@ journey BookRepair {
 `app.css`:
 
 ```jadpo check project=e-theme-css-invalid file=app.css expect=theme.css_invalid
-.primery > button {
+.primery {
     background: var(--text);
 }
 ```
@@ -158,7 +158,7 @@ journey BookRepair {
 error: No page has the class `primery`
  --> app.css:1:1
   |
-1 | .primery > button {
+1 | .primery {
   | ^^^^^^^^ nothing it would style
   reason: Jadpo draws the pages, so their classes are its own and one for each journey, `.page-<journey>`. A rule for any other does nothing.
   next: Write `.primary` (agent)
@@ -313,7 +313,7 @@ journey BookRepair {
 `app.css`:
 
 ```jadpo check project=e-theme-css-invalid-fixed file=app.css
-.primary > button {
+.primary {
     background: var(--text);
 }
 ```

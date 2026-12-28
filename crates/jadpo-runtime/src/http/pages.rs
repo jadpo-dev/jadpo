@@ -634,7 +634,7 @@ fn press(
     } else {
         "secondary"
     };
-    let mut out = format!("<form method=\"post\" class=\"{look}\">");
+    let mut out = "<form method=\"post\">".to_string();
     let mut held = String::new();
     let mut waits = String::new();
     if let Some(needs) = &button.needs
@@ -670,7 +670,7 @@ fn press(
         }
     }
     out.push_str(&format!(
-        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}.{name}\"{held}>{label}</button>{waits}</form>",
+        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{}.{name}\"{held}>{label}</button>{waits}</form>",
         stage.name
     ));
     Some(out)

@@ -795,7 +795,7 @@ has. Here the store's main button is black, or white on a dark page, and an
 order's page has a larger heading:
 
 ```jadpo check project=journey-store file=app.css
-.primary > button {
+.primary {
     background: var(--text);
     color: var(--page);
 }
@@ -816,7 +816,7 @@ classes, which stay the same from release to release:
 |---|---|
 | `.page-<journey>` | Every page of one journey: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
-| `.primary`, `.secondary` | A page's button, or a form's main one; `.second` and `.quiet` are a form's other ones |
+| `.primary`, `.secondary`, `.quiet` | A main button, one beside it, and one that goes back |
 | `.link` | A button that looks like a link |
 | `.needs` | Why a button can't be pressed yet |
 | `.step` | "Step 1 of 3" |

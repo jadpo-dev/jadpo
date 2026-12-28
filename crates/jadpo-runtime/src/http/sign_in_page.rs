@@ -350,7 +350,7 @@ impl At<'_> {
                     .reader
                     .own("page_sign_in_with", &[("provider", name)])?;
                 inside.push_str(&format!(
-                    "<button type=\"submit\" class=\"second\" name=\"{WITH}\" value=\"{at}\">{}</button>",
+                    "<button type=\"submit\" class=\"secondary\" name=\"{WITH}\" value=\"{at}\">{}</button>",
                     escape_html(&with)
                 ));
             }
