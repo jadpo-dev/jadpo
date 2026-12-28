@@ -322,7 +322,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
 mod shared {
     use jadpo_matter::{ShareRequest, Shared};
     use jadpo_std::matter::setup_code;
-    use jadpo_thread::border::{BorderRouter, Links, open};
+    use jadpo_thread::border::{BorderRouter, Links, keep_permissions, open};
 
     use super::*;
 
@@ -508,16 +508,53 @@ mod shared {
         .unwrap()
     }
 
+    /// The threads of this process with either of a border router's
+    /// permissions, but its first, which is the test harness's.
+    fn permitted() -> Vec<String> {
+        // CAP_NET_ADMIN and CAP_NET_RAW.
+        const NETWORK: u64 = 1 << 12 | 1 << 13;
+        const SETS: [&str; 4] = ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"];
+        let own = std::process::id().to_string();
+        let has = |line: &str| {
+            let set = SETS.iter().find_map(|name| line.strip_prefix(name));
+            set.is_some_and(|set| u64::from_str_radix(set.trim(), 16).unwrap() & NETWORK != 0)
+        };
+        let threads = std::fs::read_dir("/proc/self/task").unwrap().flatten();
+        let threads = threads.filter(|thread| thread.file_name().to_str() != Some(&own));
+        // One may end while it is looked at.
+        let status =
+            threads.filter_map(|one| std::fs::read_to_string(one.path().join("status")).ok());
+        let mut all: Vec<String> = status
+            .filter(|status| status.lines().any(has))
+            .filter_map(|status| {
+                Some(
+                    status
+                        .lines()
+                        .next()?
+                        .strip_prefix("Name:")?
+                        .trim()
+                        .to_string(),
+                )
+            })
+            .collect();
+        all.sort();
+        all
+    }
+
     /// Jadpo, as a deployable has it: a radio, a border router, and a
     /// controller that pairs a lamp onto its network and shares it.
     fn server() {
-        let interface = open().unwrap();
         joins_the_home(1);
-        let links = Links {
-            named: Some("eth0".to_string()),
-            eligible: |_| false,
-        };
-        let router = BorderRouter::start(interface, links, |_| {}).unwrap();
+        let kept = keep_permissions().unwrap();
+        let router = kept.run(|| {
+            let links = Links {
+                named: Some("eth0".to_string()),
+                eligible: |_| false,
+            };
+            BorderRouter::start(open().unwrap(), links, |_| {}).unwrap()
+        });
+        let router = router.unwrap();
+        drop(kept);
         let air = Air::new(0);
         let (own, others) = (air.radio(1), air.radio(2));
         let made = jadpo_std::matter::dataset::generate(&|bytes| getrandom::fill(bytes).is_ok());
@@ -559,6 +596,11 @@ mod shared {
         }));
         hears(&ours, LAMP, true);
         say("heard that it is on");
+        // Neither the radio's thread, whose C++ reads what comes over the
+        // air, nor the controller's or async-io's has its permissions.
+        let threads = std::fs::read_dir("/proc/self/task").unwrap().count();
+        assert!(threads > 4, "{threads}");
+        assert_eq!(permitted(), ["jadpo-border"]);
         let passed = router.passage().passed;
         say(&format!("passed {} {}", passed.inward, passed.outward));
         // Until the home is done with it.
@@ -628,10 +670,11 @@ fn a_border_router_lacking_something_says_what() {
     };
     let fabric = jadpo_host_native::matter::MatterFabric::stand_in("home");
     let open = |plan| {
-        jadpo_host_native::matter::border_router(&plan, Some(&fabric))
+        let permitted = jadpo_host_native::matter::keep_permissions().unwrap();
+        jadpo_host_native::matter::border_router(&plan, Some(&fabric), permitted)
             .map(|name| name.map(str::to_string))
     };
-    assert_eq!(open(plan(false)), Ok(None));
+    // First, since this thread has none to keep from then on.
     match open(plan(true)) {
         // As root of a container given all three.
         Ok(interface) => assert!(interface.unwrap().starts_with("jadpo")),
@@ -650,4 +693,5 @@ fn a_border_router_lacking_something_says_what() {
             }
         }
     }
+    assert_eq!(open(plan(false)), Ok(None));
 }

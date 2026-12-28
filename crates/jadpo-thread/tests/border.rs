@@ -9,7 +9,7 @@
 use std::io::{BufRead as _, BufReader, Read as _};
 use std::process::{Command, Stdio};
 
-use jadpo_thread::border::{Missing, keep_permissions, open};
+use jadpo_thread::border::{BorderRouter, Links, Missing, keep_permissions, open};
 
 pub(crate) const ROLE: &str = "JADPO_TEST_ROLE";
 
@@ -182,10 +182,14 @@ fn an_interface_is_up_and_closed_and_goes_with_its_process() {
 /// the sets that hold them.
 fn given() -> Vec<(String, u64)> {
     let status = Command::new("cat").arg("/proc/self/status").output();
-    let status = String::from_utf8(status.unwrap().stdout).unwrap();
+    sets(&String::from_utf8(status.unwrap().stdout).unwrap())
+}
+
+/// Those that `status` has, as the kernel tells it of a thread.
+fn sets(status: &str) -> Vec<(String, u64)> {
     let set = |line: &str| {
         let (name, set) = line.split_once(':')?;
-        let held = ["CapPrm", "CapEff", "CapAmb"].contains(&name);
+        let held = ["CapInh", "CapPrm", "CapEff", "CapAmb"].contains(&name);
         held.then(|| {
             (
                 name.to_string(),
@@ -196,28 +200,78 @@ fn given() -> Vec<(String, u64)> {
     status.lines().filter_map(set).collect()
 }
 
+/// CAP_NET_ADMIN and CAP_NET_RAW.
+const NETWORK: u64 = 1 << 12 | 1 << 13;
+
+/// This process's threads that have either, by name, in any set.
+fn permitted() -> Vec<String> {
+    let threads = std::fs::read_dir("/proc/self/task").unwrap();
+    let of = |thread: std::io::Result<std::fs::DirEntry>| {
+        // One may end while it is looked at.
+        let status = std::fs::read_to_string(thread.ok()?.path().join("status")).ok()?;
+        let has = sets(&status).iter().any(|(_, set)| set & NETWORK != 0);
+        let name = status.lines().next()?.strip_prefix("Name:")?.trim();
+        has.then(|| name.to_string())
+    };
+    let mut all: Vec<String> = threads.filter_map(of).collect();
+    all.sort();
+    all
+}
+
 fn passes_on() -> String {
-    // CAP_NET_ADMIN and CAP_NET_RAW.
-    const NETWORK: u64 = 1 << 12 | 1 << 13;
     let before = given();
-    assert_eq!(before.len(), 3, "{before:?}");
+    assert_eq!(before.len(), 4, "{before:?}");
     assert!(
         before.iter().all(|(_, set)| set & NETWORK == NETWORK),
         "{before:?}"
     );
-    keep_permissions().unwrap();
-    // Nor from a thread that was there before the interface.
+    // The test's own first thread, which waits for this one, is no server's.
+    let already = permitted();
+    let kept = keep_permissions().unwrap();
+    // Nor from a thread that was there before the interface, which can't
+    // take them back.
     let (opened, wait) = std::sync::mpsc::channel();
     let earlier = std::thread::spawn(move || {
         wait.recv().unwrap();
+        assert_eq!(
+            open().unwrap_err()[..2],
+            [
+                Missing::Capability("CAP_NET_ADMIN"),
+                Missing::Capability("CAP_NET_RAW")
+            ]
+        );
         given()
     });
-    // It has them itself still.
-    let _interface = open().unwrap();
+    let router = kept.run(|| {
+        let links = Links {
+            named: None,
+            eligible: |_| false,
+        };
+        BorderRouter::start(open().unwrap(), links, |_| {}).unwrap()
+    });
+    let router = router.unwrap();
+    drop(kept);
     opened.send(()).unwrap();
     for after in [given(), earlier.join().unwrap()] {
         assert!(after.iter().all(|(_, set)| set & NETWORK == 0), "{after:?}");
     }
+    // One thread has them, for as long as it is a border router.
+    let one = |name: &str| {
+        let mut all = already.clone();
+        // This thread was among them, and gave them up.
+        let own = std::thread::current();
+        let own = own.name().unwrap().get(..15).unwrap().to_string();
+        all.remove(all.iter().position(|one| *one == own).unwrap());
+        all.push(name.to_string());
+        all.sort();
+        all
+    };
+    crate::routing::until(
+        "the border router's alone",
+        || format!("{:?}", permitted()),
+        |now| (now == format!("{:?}", one("jadpo-border"))).then_some(()),
+    );
+    router.stop();
     "nothing passed on".to_string()
 }
 

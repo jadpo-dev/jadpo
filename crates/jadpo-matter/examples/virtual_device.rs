@@ -51,13 +51,14 @@
 //! longest silence as short as that, where it otherwise takes at least 40
 //! seconds.
 //!
-//! Three flags make it hostile, as anything on the network may be:
+//! Four flags make it hostile, as anything on the network may be:
 //!
 //! - `--iterations <n>` answers a pairing with `n` rounds of key derivation,
 //!   whatever it uses itself.
 //! - `--disowns` answers every request for an operational session that it
 //!   shares no fabric with the asker, which it says unsigned, though it holds
 //!   the fabric still.
+//! - `--silent` advertises it on the network and answers nothing there.
 //! - `--endless` gives a thermostat's list of presets no end.
 //!
 //! `--deaf-after-pairing-ms <ms>` makes it ignore every message for that
@@ -304,6 +305,7 @@ struct Args {
     max_interval: Option<u16>,
     iterations: Option<u32>,
     disowns: bool,
+    silent: bool,
     bluetooth: Option<String>,
     needs_thread: bool,
     /// The program that runs its Thread radio, and the radio's device.
@@ -336,6 +338,7 @@ impl Args {
         let mut max_interval = None;
         let mut iterations = None;
         let mut disowns = false;
+        let mut silent = false;
         let mut bluetooth = None;
         let mut needs_thread = false;
         let mut thread = None;
@@ -386,6 +389,7 @@ impl Args {
                     )
                 }
                 "--disowns" => disowns = true,
+                "--silent" => silent = true,
                 "--endless" => ENDLESS.store(true, Ordering::SeqCst),
                 "--bluetooth" => bluetooth = Some(value()?),
                 "--thread" => {
@@ -426,6 +430,7 @@ impl Args {
             max_interval,
             iterations,
             disowns,
+            silent,
             bluetooth,
             needs_thread,
             thread,
@@ -931,6 +936,7 @@ impl<C: Crypto> Device<'_, C> {
         let deaf = Deaf {
             socket,
             matter,
+            silent: self.args.silent,
             deaf_ms: self.args.deaf_after_pairing_ms,
             fabrics: Mutex::new(Cell::new(0)),
             until: Mutex::new(Cell::new(None)),
@@ -1002,11 +1008,12 @@ impl<C: Crypto> Device<'_, C> {
     }
 }
 
-/// The device's socket, deaf for a while after a pairing installs a
-/// fabric's certificate when the test asks for that.
+/// The device's socket, deaf for good, or for a while after a pairing
+/// installs a fabric's certificate, when the test asks for that.
 struct Deaf<'a> {
     socket: &'a Async<UdpSocket>,
     matter: &'a Matter<'a>,
+    silent: bool,
     deaf_ms: u64,
     fabrics: Mutex<Cell<usize>>,
     until: Mutex<Cell<Option<Instant>>>,
@@ -1018,6 +1025,9 @@ impl Deaf<'_> {
     /// each message comes, so the spell starts before the controller's
     /// next step reaches the device, however busy the machine is.
     fn deaf(&self) -> bool {
+        if self.silent {
+            return true;
+        }
         if self.deaf_ms > 0 {
             let count = self.matter.with_state(|state| state.fabrics.iter().count());
             let grew = self.fabrics.lock(|seen| {

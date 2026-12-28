@@ -579,6 +579,59 @@ fn a_device_sharing_its_discriminator_with_another_still_pairs() {
     other.fabrics_until(has_node(12), Duration::from_secs(10));
 }
 
+/// So is one that doesn't answer, though it was the only one there when
+/// the pairing began.
+#[test]
+fn a_device_that_doesnt_answer_is_passed_over() {
+    let controller = controller(true);
+    let silent = Device::start("plug", &["--silent"]);
+    let passcode = passcode();
+    let short = Discriminator::Short((silent.discriminator() >> 8) as u8);
+    assert!(controller.pair(request(13, Code::new(passcode, short))));
+    // The device meant starts only once the other is being tried, so that
+    // the two aren't found together.
+    let happenings = controller.happenings();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        match happenings.try_recv() {
+            Some(Happening::Step {
+                step: Step::Opening,
+                ..
+            }) => break,
+            Some(Happening::Step { .. } | Happening::Trouble { .. }) => {}
+            Some(other) => panic!("expected the silent device to be tried, got {other:?}"),
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+        assert!(Instant::now() < deadline, "the silent device wasn't found");
+    }
+    let passcode = passcode.to_string();
+    let meant = Device::start_at(
+        "plug",
+        silent.discriminator(),
+        &["--passcode", passcode.as_str()],
+    );
+    match ended(&controller, Duration::from_secs(120)) {
+        (_, Happening::Paired { node_id, .. }) => assert_eq!(node_id, 13),
+        (_, other) => panic!("expected the device to pair, got {other:?}"),
+    }
+    meant.fabrics_until(has_node(13), Duration::from_secs(10));
+}
+
+/// With no other to find, that it didn't answer is the reason given.
+#[test]
+fn a_device_that_doesnt_answer_fails_timed_out() {
+    let controller = controller(true);
+    let silent = Device::start("plug", &["--silent"]);
+    assert!(controller.pair(request(2, silent.code())));
+    match ended(&controller, Duration::from_secs(120)) {
+        (steps, Happening::Failed { refusal, .. }) => {
+            assert_eq!(refusal, Refusal::TimedOut);
+            assert_eq!(steps, [Step::Finding, Step::Opening]);
+        }
+        (_, other) => panic!("expected timed_out, got {other:?}"),
+    }
+}
+
 #[test]
 fn a_removed_device_holds_the_fabric_no_more() {
     let controller = controller(true);

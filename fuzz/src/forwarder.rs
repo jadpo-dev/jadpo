@@ -9,7 +9,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4};
 use std::time::{Duration, Instant};
 
 use jadpo_thread::border::gate::{
-    ANSWERED, Around, ERRORS, Gate, INWARD, LEAST, LOOKED_AT, MATTER, OUTWARD, Passing,
+    ANSWERED, Around, ERRORS, Gate, INWARD, LEAST, LOOKED_AT, MATTER, OUTWARD, Passing, RANGES,
+    STRAYS,
 };
 use jadpo_thread::border::nat64::{Far, Mapped, SESSIONS, SESSIONS_EACH};
 use jadpo_thread::border::nd::Prefix;
@@ -25,12 +26,21 @@ const ICMP: u8 = 58;
 /// Ports of a network's own services, and none at all.
 const SERVICES: [u16; 5] = [0, 53, 67, 1900, 5351];
 
-/// The port a device registered, at an address of its own.
+/// Ports a device may say its Matter service is at: some are, and some are
+/// others' on any device, which no registration opens.
+const PORTS: [u16; 10] = [REGISTERED, 1024, MATTER, 1023, 0, 22, 80, 5683, 5684, 61631];
 const REGISTERED: u16 = 5550;
 
 const THREAD: Prefix = Prefix::new([0xFD, 0x11, 0, 0, 0, 0, 0, 1]);
 const HOME: Prefix = Prefix::new([0xFD, 0x22, 0, 0, 0, 0, 0, 2]);
 const VPN: Prefix = Prefix::new([0xFD, 0x33, 0, 0, 0, 0, 0, 3]);
+/// The ranges a neighbour may say are the home's too.
+const SAID: [Prefix; 4] = [
+    Prefix::new([0xFD, 0x44, 0, 0, 0, 0, 0, 4]),
+    Prefix::new([0xFD, 0x55, 0, 0, 0, 0, 0, 5]),
+    Prefix::new([0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 6]),
+    Prefix::new([0x20, 0x01, 0x0D, 0xB8, 0, 0, 0, 7]),
+];
 const HERE: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 2);
 const HOST: Ipv4Addr = Ipv4Addr::new(192, 168, 7, 40);
 
@@ -44,7 +54,7 @@ fn held() -> Ipv6Addr {
 
 /// The addresses a made-up packet is from and to, by number.
 fn address(number: u8) -> Ipv6Addr {
-    match number % 24 {
+    match number % 28 {
         // More devices, and hosts, than one may have places for.
         0..=5 => THREAD.address(u64::from(number) + 1),
         6..=10 => HOME.address(u64::from(number) + 1),
@@ -60,7 +70,8 @@ fn address(number: u8) -> Ipv6Addr {
         20 => VPN.address(7),
         21 => Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 9),
         22 => Ipv6Addr::new(0xFF05, 0, 0, 0, 0, 0, 0, 1),
-        _ => Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1),
+        23 => Ipv6Addr::new(0x2001, 0xDB8, 0, 0, 0, 0, 0, 1),
+        some => SAID[usize::from(some) - 24].address(0x40),
     }
 }
 
@@ -68,6 +79,7 @@ fn port(number: u8) -> u16 {
     match (number, number % 8) {
         (30, _) => 53,
         (31, _) => 5351,
+        (some @ 240.., _) => PORTS[usize::from(some - 240) % PORTS.len()],
         (_, 0) => 0,
         (_, 1) => MATTER,
         (_, 2) => REGISTERED,
@@ -77,27 +89,36 @@ fn port(number: u8) -> u16 {
 }
 
 /// Where the machine is: as it was, on another IPv4 network, with no IPv6
-/// range, or nowhere.
-fn around(number: u8) -> Option<Around> {
+/// range, or nowhere; and the home's ranges it is in, the last it was given
+/// first, as the system lists them. `said` tells which of [`SAID`] are among
+/// them, and whether they come before the home's own.
+fn around(number: u8, said: u8) -> Option<(Around, Vec<Prefix>)> {
     let v4 = match number % 4 {
         3 => return None,
         1 => Ipv4Addr::new(10, 0, 0, 2),
         _ => HERE,
     };
-    let near = match number % 4 {
-        2 => Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1),
-        _ => HOME.address(0x99),
-    };
-    let addresses = [
-        (near.into(), 64, true),
+    let those = SAID.iter().enumerate();
+    let those = those
+        .filter(|(at, _)| said >> at & 1 == 1)
+        .map(|(_, one)| *one);
+    let mut ranges: Vec<Prefix> = those.collect();
+    if number % 4 != 2 {
+        let at = if said & 0x80 == 0 { ranges.len() } else { 0 };
+        ranges.insert(at, HOME);
+    }
+    let link = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0, 0, 1);
+    let near = ranges.iter().map(|range| range.address(0x99)).chain([link]);
+    let mut addresses: Vec<(IpAddr, u8, bool)> = near.map(|near| (near.into(), 64, true)).collect();
+    addresses.extend([
         (v4.into(), 24, true),
         (VPN.address(1).into(), 64, false),
         (Ipv4Addr::new(172, 17, 0, 1).into(), 16, false),
         (Ipv4Addr::LOCALHOST.into(), 8, false),
         (Ipv6Addr::LOCALHOST.into(), 128, false),
         (held().into(), 128, false),
-    ];
-    Some(Around::of(THREAD, held(), &addresses))
+    ]);
+    Some((Around::of(THREAD, held(), &addresses), ranges))
 }
 
 /// Holds Jadpo to that for `data`: steps, each a byte for how long nothing
@@ -105,21 +126,21 @@ fn around(number: u8) -> Option<Around> {
 /// bytes before it.
 pub fn run(data: &[u8]) {
     let start = Instant::now();
-    let mut gate = Gate::new(mapped());
-    let first = around(0);
-    gate.is_at(first.clone(), start);
     let mut nets = Nets {
         start,
         now: start,
-        gate,
-        around: first,
-        registered: false,
+        gate: Gate::new(mapped()),
+        around: None,
+        ranges: Vec::new(),
+        registered: Vec::new(),
         asked: HashMap::new(),
         sessions: HashMap::new(),
         inward: 0,
         outward: 0,
+        strays: 0,
         told: (0, 0),
     };
+    nets.is_at(0, 0);
     let mut rest = data;
     for _ in 0..STEPS {
         let Some((&[wait, step, high, low], after)) = rest.split_first_chunk::<4>() else {
@@ -155,7 +176,10 @@ struct Nets {
     now: Instant,
     gate: Gate,
     around: Option<Around>,
-    registered: bool,
+    /// The home's ranges passed between, or last were.
+    ranges: Vec<Prefix>,
+    /// The address and port of each service there is.
+    registered: Vec<(Ipv6Addr, u16)>,
     /// When a device last wrote to a host: both, and either their ports or
     /// the number of its ping.
     asked: HashMap<(Ipv6Addr, Ipv6Addr, Asked), Instant>,
@@ -163,6 +187,8 @@ struct Nets {
     /// What the packets passed on cost, each way.
     inward: u64,
     outward: u64,
+    /// What those that may be to nobody did.
+    strays: u64,
     /// The errors told, each way.
     told: (u64, u64),
 }
@@ -197,27 +223,54 @@ impl Nets {
                 }
                 self.sent(None);
             }
+            // Where the machine is, and what devices have registered: the
+            // address and port of each service, by number.
             _ => {
-                let number = held.first().copied().unwrap_or_default();
-                self.around = around(number);
-                self.gate.is_at(self.around.clone(), self.now);
-                self.registered = number >= 128;
+                let (place, services) = held.split_first_chunk().unwrap_or((&[0, 0], &[]));
+                self.is_at(place[0], place[1]);
+                let of = |&[to, at]: &[u8; 2]| {
+                    let port = PORTS[usize::from(at) % PORTS.len()];
+                    (address(to), port)
+                };
+                self.registered = services.as_chunks::<2>().0.iter().map(of).collect();
                 let until = self.now + Duration::from_secs(60);
-                let one = Registered {
+                let all = self.registered.iter().map(|&(address, port)| Registered {
                     instance: "00112233445566AA".to_string(),
                     kind: Kind::Commissionable,
                     host: None,
-                    port: REGISTERED,
-                    addresses: vec![address(0)],
+                    port,
+                    addresses: vec![address],
                     text: Vec::new(),
                     subtypes: Vec::new(),
                     until,
-                };
-                let all = if self.registered { vec![one] } else { vec![] };
-                self.gate.devices(&all);
+                });
+                self.gate.devices(&all.collect::<Vec<_>>());
                 self.sent(None);
             }
         }
+    }
+
+    /// Has the machine be there, and checks which of the home's ranges are
+    /// passed between: those that were and still are, whatever others a
+    /// neighbour says there are.
+    fn is_at(&mut self, number: u8, said: u8) {
+        let there = around(number, said);
+        let around = there.as_ref().map(|(around, _)| around.clone());
+        self.gate.is_at(around.clone(), self.now);
+        self.around = around;
+        let (ranges, is_more) = self.gate.ranges();
+        let Some((_, all)) = there else {
+            assert!(ranges.is_empty());
+            return;
+        };
+        assert_eq!(ranges.len(), all.len().min(RANGES));
+        assert_eq!(is_more, all.len() > RANGES);
+        assert!(ranges.iter().all(|one| all.contains(one)), "{ranges:?}");
+        for one in &self.ranges {
+            let is_kept = !all.contains(one) || ranges.contains(one);
+            assert!(is_kept, "{one} gave way to {ranges:?}");
+        }
+        self.ranges = ranges.to_vec();
     }
 
     fn home(&mut self, packet: &[u8]) {
@@ -274,6 +327,7 @@ impl Nets {
         let room = |a_second: u32| (f64::from(a_second) * since) as u64 + 1;
         assert!(self.inward <= room(INWARD), "too much for the radio");
         assert!(self.outward <= room(OUTWARD), "too much for the home");
+        assert!(self.strays <= room(STRAYS), "too much to nobody");
         assert!(self.told.0 <= room(ERRORS) && self.told.1 <= room(ERRORS));
     }
 
@@ -287,11 +341,11 @@ impl Nets {
     }
 
     fn is_host(&self, address: Ipv6Addr) -> bool {
-        let around = self.around.as_ref().unwrap();
-        around.v6 == [HOME]
-            && Prefix::of(address) == HOME
+        let range = Prefix::of(address);
+        self.around.is_some()
+            && self.ranges.contains(&range)
             && !self.is_own(address.into())
-            && address != HOME.address(0)
+            && address != range.address(0)
     }
 
     fn is_host_v4(&self, address: Ipv4Addr) -> bool {
@@ -361,14 +415,22 @@ impl Nets {
             let last = self.asked.get(&(one.to, one.from, asked));
             last.is_some_and(|last| self.now < *last + ANSWERED)
         };
+        let size = cost(packet.len());
+        let is_somebody =
+            self.registered.is_empty() || self.registered.iter().any(|(to, _)| *to == one.to);
         match one.next {
             UDP => {
                 let (far, near) = one.ports();
-                let registered = self.registered && one.to == address(0) && near == REGISTERED;
-                let is_matters = near == MATTER || registered;
-                assert!(far != 0 && (is_matters || answers(Asked::Ports(near, far))));
+                assert!(far != 0);
+                if answers(Asked::Ports(near, far)) {
+                    return;
+                }
+                let is_open = near >= 1024 && ![5683, 5684, 61631].contains(&near);
+                let registered = is_open && self.registered.contains(&(one.to, near));
+                assert!(near == MATTER || registered, "to port {near} of {}", one.to);
+                self.strays += if is_somebody { 0 } else { size };
             }
-            _ if one.body[0] == 128 => {}
+            _ if one.body[0] == 128 => self.strays += size,
             _ if one.body[0] == 129 => assert!(answers(Asked::Echo(one.word(4)))),
             _ => {
                 // About what that device sent that host.
@@ -533,7 +595,7 @@ pub fn seeds() -> Vec<Vec<u8>> {
     let controller = [
         step(0, 2, &on(host, device, 0, 100, 1, b"invoke")),
         step(20, 4, &on(device, host, 0, 1, 100, b"report")),
-        step(0, 7, &[128]),
+        step(0, 7, &[0, 0, 0, 0]),
         step(0, 2, &on(host, device, 0, 100, 2, b"pair")),
         step(0, 2, &on(host, other, 0, 100, 2, b"pair")),
         step(9, 2, &on(host, device, 5, 1, 100, b"")),
@@ -552,10 +614,42 @@ pub fn seeds() -> Vec<Vec<u8>> {
         step(0, 4, &on(device, v4, 4, 1, 1, b"ping")),
         step(0, 134, &[0, 0]),
         step(0, 4, &on(device, v4, 0, 101, 3, b"again")),
-        step(0, 7, &[1]),
-        step(0, 7, &[3]),
+        step(0, 7, &[1, 0]),
+        step(0, 7, &[3, 0]),
     ];
-    let refused: Vec<Vec<u8>> = (0..24)
+    // Each port a device may say is its service's, by which a host writes
+    // to it and to one that registered none.
+    let services: Vec<Vec<u8>> = (0..10)
+        .flat_map(|port| {
+            [
+                step(100, 7, &[0, 0, device, port]),
+                step(100, 2, &on(host, device, 0, 100, 240 + port, b"in")),
+                step(100, 2, &on(host, other, 0, 100, 240 + port, b"in")),
+                step(100, 2, &on(host, device, 3, 1, 1, b"ping")),
+            ]
+        })
+        .collect();
+    // The home's ranges as a neighbour adds to them, on either side of its
+    // own, and takes them away.
+    let ranges: Vec<Vec<u8>> = [0, 3, 0x0F, 0x8F, 0x8E, 0x8F, 0x0C, 0]
+        .into_iter()
+        .flat_map(|said| {
+            [
+                step(100, 7, &[0, said]),
+                step(100, 2, &on(host, device, 0, 100, 1, b"in")),
+                step(100, 2, &on(24, device, 0, 100, 1, b"in")),
+                step(100, 4, &on(device, 27, 0, 100, 3, b"out")),
+            ]
+        })
+        .chain([step(0, 7, &[3, 0]), step(0, 7, &[0, 0x0F])])
+        .collect();
+    // More to nobody than its part, and then a device's own.
+    let strays: Vec<Vec<u8>> = [step(0, 7, &[0, 0, device, 0])]
+        .into_iter()
+        .chain((0..40).map(|_| step(0, 2, &on(host, other, 0, 100, 1, b"anybody?"))))
+        .chain([step(0, 2, &on(host, device, 0, 100, 1, b"invoke"))])
+        .collect();
+    let refused: Vec<Vec<u8>> = (0..28)
         .flat_map(|to| {
             [
                 step(100, 2, &on(host, to, 0, 100, 4, b"in")),
@@ -573,6 +667,16 @@ pub fn seeds() -> Vec<Vec<u8>> {
     let busy: Vec<Vec<u8>> = (100..200)
         .map(|port| step(1, 4, &on(port % 6, v4, 0, port, 3, b"more")))
         .collect();
-    let all = [&controller[..], &asks, &nat64, &refused, &raw, &busy];
+    let all = [
+        &controller[..],
+        &asks,
+        &nat64,
+        &services,
+        &strays,
+        &ranges,
+        &refused,
+        &raw,
+        &busy,
+    ];
     all.iter().map(|steps| steps.concat()).collect()
 }

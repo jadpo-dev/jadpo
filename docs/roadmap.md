@@ -110,21 +110,14 @@ radios.
   Done when the device pairs onto the network `wifi:` names and answers a
   command, and the failure without the profile names it.
   Rows: area 11, "Pairing a new Matter device over Bluetooth".
-- [ ] **MT20 Security review of Thread and the border router** `opus ·
-  xhigh`, **needs a maintainer** at the end, with a real radio
-  and devices: area 11, "Pairing a new device", "Thread networks", "Jadpo
-  as a border router". Two
-  reviewers go over all of it against the pages: Wi-Fi and Thread
-  credentials (settings, memory, logs, Bluetooth), the dataset fetch's
-  session, the Spinel parser with a fuzz target, service registration,
-  what forwarding lets through and what the border router exposes, and the
-  permissions it holds. Fixes go in the same pull request. Then a
-  maintainer runs Jadpo on Linux with an nRF52840 or ESP32-H2 radio on
-  OpenThread's co-processor firmware, pairs a Thread device out of its box
-  over Bluetooth onto Jadpo's own network and a Wi-Fi device the same
-  way, and reaches the Thread device from a phone through Jadpo as the
-  border router. Done when both reviews' findings are fixed or written on
-  the pages, and the maintainer's devices work as the pages say.
+- [ ] **MT20 Thread and the border router with a real radio** `opus · high`,
+  **needs a maintainer**: area 11, "Pairing a new device", "Thread networks",
+  "Jadpo as a border router". A maintainer runs Jadpo on Linux with an
+  nRF52840 or ESP32-H2 radio, or another on OpenThread's co-processor
+  firmware, pairs a Thread device out of its box over Bluetooth onto Jadpo's
+  own network and a Wi-Fi device the same way, and reaches the Thread device
+  from a phone through Jadpo as the border router. Done when the
+  maintainer's devices work as the pages say.
   Rows: area 11, "Pairing a new Matter device over Bluetooth", "Jadpo as a
   Thread border router".
 

@@ -74,6 +74,7 @@ pub mod fetch;
 pub mod files;
 pub mod http;
 mod instance;
+pub mod lines;
 #[cfg(feature = "matter")]
 pub mod matter;
 /// What a deployable whose plan doesn't reach Matter has in the Matter

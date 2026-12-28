@@ -12220,7 +12220,9 @@ before it uses it.
   holds the fabric (`held`), waits for it (`standby`, and not ready) or
   runs `jadpo dev`'s stand-in (`no_fabric`), and how many devices are
   reachable of those on the fabric, with `"controller": "stopped"` while
-  the controller isn't running. A connection with a [Thread radio of its
+  the controller isn't running, or `"failing"` while what carries its
+  messages or finds its devices keeps failing and is tried again. A
+  connection with a [Thread radio of its
   own](#through-a-radio-of-jadpos-own) adds how it is, `"radio":
   "joined"`: `opening`, `refused`, `joining`, `joined`, `lost` or
   `stopped`. It never fails for a device that is off, nor for the radio,
@@ -12694,7 +12696,8 @@ of yours. It checks:
   key, so the certificate is its own;
 - that the CSA's certification of the product is signed by the CSA's
   keys, and names the vendor and product the device and its certificate
-  name.
+  name. A certification the CSA has given provisionally counts as any
+  other, and such a device is `production`.
 
 The authorities, the CSA's keys and the revocation list come with each
 Jadpo release, from the CSA's ledger ([The trust
@@ -13531,8 +13534,27 @@ registered. A device that leaves, or whose lease ends, is taken back at once.
 - **Only under the names Matter makes**, which are digits, so no Thread
   device can pass for a printer or for the machine Jadpo runs on.
 - **Only its addresses in the Thread network's own range**, the one the
-  route goes to: none on your network, and none that works inside the Thread
-  network alone.
+  route goes to: none that works inside the Thread network alone, and never
+  Jadpo's own there.
+- **Only where that range is reached.** When another border router gives it,
+  Jadpo has the range from the Thread network, where any device could say the
+  same. So it publishes only while a router on your network announces a route
+  to exactly that range, and only a private one (`fd…`) that isn't in use on
+  your network. A hub may give the Thread network a range of the internet's
+  that your router handed it. Jadpo can't tell that one from any other, so the
+  devices registered with Jadpo aren't published then. `jadpo thread` and the
+  log (`matter.border_router_unpublished`) say so after half a minute.
+- **An address is the first device's to register it**, by the key a device
+  registers with, until that lease ends, so no other device can say what is
+  there. It has four names at most, and the 512 services Jadpo publishes are
+  shared out, so a device with many leaves room for the rest.
+
+A device that is reset has a new key, and normally a new address, so it
+registers at once. One that comes back at its old address is refused until
+its old lease ends, after an hour or two, 27 hours at most, and then
+registers by itself. Until then it is neither published nor found through
+Jadpo. Restarting the app forgets every registration, so the device is let
+in the next time it tries.
 
 Jadpo asks your network whether a name is free before it uses it, and leaves
 a name that anything else answers to with whatever has it. When a device
@@ -13558,23 +13580,35 @@ machine answers for.
 
 Jadpo passes packets on itself, and never turns on Linux's own forwarding,
 which would route every other network the machine is on too. So nothing
-passes once the app has stopped, however it stopped, and no route, rule or
-setting is left behind.
+passes once the app has stopped, however it stopped, and it changes no rule or
+setting. A stop takes back each address and route it made. After a crash or a
+kill one may be left: where Jadpo gave your network its address range, this
+machine keeps its address in it, and Linux's route to it, for up to 30
+minutes.
 
 Only this passes:
 
 | From | To | What |
 |---|---|---|
-| A machine on your network | A Thread device | Matter (UDP, to port 5540 or the one the device registered), pings, and answers to what the device sent it |
+| A machine on your network | A Thread device | Matter (UDP, to port 5540 or one registered for that address), pings, and answers to what the device sent it |
 | A Thread device | A machine on your network | UDP, but not to a network's own services, pings, and answers |
 
-- **Your network is the one it announces on,** by the address range the
-  machine is in there. Nothing from or to the internet, a VPN, a container
+- **No registration opens another kind of port:** none below 1024, and not
+  5683, 5684 or 61631, where devices take the Thread network's own commands.
+- **Your network is the one it announces on,** by the address ranges the
+  machine is in there, three at most. When routers give more, those it had
+  first stay for as long as it has them. A machine with an address in the
+  others alone doesn't reach the Thread devices, which `jadpo thread` and the
+  log (`matter.border_router_unreached`) say. Nothing from or to the internet, a VPN, a container
   network or any other network of the machine's passes, and nor does a
   packet that claims an address it can't have.
-- **A Thread device never reaches the machine Jadpo runs on,** at any of its
-  addresses, so your database and the app itself stay out of its reach. It
-  speaks to Jadpo over the radio alone.
+- **A Thread device never reaches the machine Jadpo runs on through Jadpo,**
+  at any of its addresses, so your database stays out of its reach. Linux
+  tells Jadpo when the machine gains or loses an address, and nothing more
+  passes until Jadpo has read them all again, or while it can't. Jadpo also
+  asks Linux of each new host whether it is this machine. What a device says
+  to Jadpo itself, as it registers or answers a command, comes over the
+  radio.
 - **Nor your network's own services,** at ports below 1024 and at 1900,
   5350, 5351 and 5353. Your router's could open your home to the internet:
   many open a port to whoever on your network asks (UPnP, NAT-PMP and PCP),
@@ -13582,8 +13616,12 @@ Only this passes:
 - **Not TCP, and nothing sent to a group.** Matter commands and reports are
   UDP. Another app's command to a group of devices at once doesn't reach
   Thread devices through Jadpo: it has to go to each.
-- **No more than the radio carries,** half of it for any one address, so one
-  busy machine leaves room for the rest.
+- **No more than the radio carries,** half of it for any one address, and an
+  eighth for pings, errors and what is sent to an address no device
+  registered. So one busy machine leaves room for the rest. These limits
+  aren't for a hostile one, which can send from as many made-up addresses as it
+  likes: it can slow or stop what others send the devices for as long as it
+  goes on, and gets nothing else by it.
 
 OpenThread's own border router, which many hubs run, lets your whole network
 reach every port of a Thread device. Jadpo doesn't: a device may trust
@@ -13609,8 +13647,9 @@ network are reached, never the internet, for UDP and pings, and only when the
 device writes first. To the machine it reaches, Jadpo's own is the sender, as
 with any NAT: one that trusts Jadpo's machine by its address trusts every
 Thread device over UDP. A device has 8 such exchanges at once, all of them 64,
-and one ends two minutes after the device last sent anything in it. Where
-another border router offers the Thread network such a range, Jadpo leaves it
+and one ends two minutes after the device last sent anything in it, or sooner
+when a new one needs its place: the device's own oldest, or of all 64 the
+oldest of the device that has most. Where another border router offers the Thread network such a range, Jadpo leaves it
 to that one.
 
 **When a device is found and doesn't answer,** `jadpo thread` says how far
@@ -13625,11 +13664,18 @@ its packets get:
 
 ### What its permissions reach
 
-A service manager gives a server that isn't root its permissions in a way
-that every program it starts has them too. Jadpo stops that as it starts,
-before anything else, so none of them can change your network. A server that
-is root in a container has its permissions by being root, and so do the
-programs it starts there.
+One thread of the server's has them, the border router's. The others have
+neither: not those that answer requests, not the one that reads the radio,
+and not the programs the server starts. A service manager gives a server that
+isn't root its permissions in a way that all of those would have them too, so
+Jadpo gives them up as it starts, before anything else, in every thread but
+that one.
+
+A server that is root in a container gives them up in the same way. The
+programs it starts there are root too, and Linux would give them both back
+but for a limit that Jadpo sets while it has `CAP_SETPCAP`, as it has in
+Docker unless you drop that. Leave it there: without it those programs have
+both.
 
 ## How the Matter controller works
 <!-- topic: how-the-matter-controller-works -->
@@ -13645,7 +13691,11 @@ held. A reader adding a device doesn't need it.
    at the same time: with `wifi:` or `thread:`, and without them on Linux
    when an adapter is on, so that a device needing a network fails
    `no_network`. Devices on the network are tried first, one device at a
-   time, and up to 16 with that discriminator.
+   time, and up to 16 with that discriminator. One that another code
+   opens, or that doesn't answer within 30 seconds, is passed over, and
+   the search goes on 12 seconds more for the one meant, on the network
+   and over Bluetooth. If it finds none, the pairing fails for the last
+   one's reason.
 2. **Opening a session.** The code's passcode opens a PASE session, the
    password-based one Matter uses only for pairing. The device says how
    many rounds of key derivation the passcode takes, which Jadpo does only

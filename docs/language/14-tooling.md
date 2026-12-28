@@ -2878,7 +2878,8 @@ one does that. What they say of a device that is found and doesn't answer is
 in [What passes between the
 networks](11-integrations.md#what-passes-between-the-networks). When nothing
 can pass, `reason` and `next` say why, and the footer is `▲ nothing passed
-on`.
+on`. When some of the machines there can't be reached, it is `▲ not every
+machine reached`.
 
 It never opens the radio itself, so it takes nothing from the app that has
 it. A radio that isn't in use has the reason and what to do, and the
@@ -4672,7 +4673,8 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   can publish no device there is `matter.border_router_unpublished`
   ([Which devices it
   publishes](11-integrations.md#which-devices-it-publishes)). Why it can
-  pass nothing on is `matter.border_router_unreached`
+  pass nothing on, or not to every machine there, is
+  `matter.border_router_unreached`
   ([What passes between the
   networks](11-integrations.md#what-passes-between-the-networks));
 - `runtime.store_ahead`, when a database applied later migrations that the

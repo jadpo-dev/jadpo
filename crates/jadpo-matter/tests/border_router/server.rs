@@ -52,6 +52,8 @@ pub enum Way {
     OtherSuite,
     /// Its `ServerHello` has an extension nobody asked for.
     Unasked,
+    /// A `Finished` in the clear comes in the record of its last message.
+    Early,
     /// Its `Finished` is another's.
     BadFinished,
     /// It asks for a cookie again and again.
@@ -299,6 +301,10 @@ impl Server {
             self.next += 1;
             self.transcript.update(&whole);
             messages.push(whole);
+        }
+        if self.way == Way::Early {
+            let last = messages.last_mut().unwrap();
+            last.extend(handshake(message::FINISHED, self.next, &[0; 12]));
         }
         self.flight = if self.way == Way::Pieces {
             let mut pieces: Vec<Vec<u8>> = messages.iter().flat_map(|it| cut(it, 100)).collect();
