@@ -53,6 +53,44 @@ they followed.
 > Good: Jadpo needs to know which record a signed-in person is. `subject:`
 > names the field it finds them by, such as `User.email`.
 
+### Get the reader to the first example quickly
+
+Before the first example, a page gives only what that example needs: what
+the reader will have at the end, what they start with, and any term the
+code uses. Everything else goes after the example, or last under a
+heading that says it's optional. This holds for every kind of page. A
+page or topic whose parts have a fixed order keeps that order, and keeps
+what comes before its first example short.
+
+> Bad: a page on writing a route that first describes every file
+> `jadpo new` wrote, 570 words before the reader's first line of code.
+>
+> Good: the same page says what you'll build and what you need, then
+> shows the code. The tour of the other files comes last.
+
+### Explain the code line by line
+
+Straight after an example, say what each line that's new to the reader
+does, in the order the lines appear. With four or more such lines, use a
+table with the columns "Line" and "What it does". With fewer, use a
+sentence each. Say what the line does for the app, and leave out closing
+brackets.
+
+What counts as new depends on the page:
+
+- on the Learn path, a line no earlier page has explained;
+- in a guide or a reference topic, each line that does the job the page or
+  topic is about. Its reader may have come from a search, so for any other
+  line they may not know, give a few words and a link to its topic;
+- on an error page, the line the error points at, and each line a fix
+  changes.
+
+> Bad: "This group answers paths starting `/todos`" below a route of ten
+> lines, with `run:` left for the reader to work out.
+>
+> Good: a row for each line, such as "`run: add_todo(input)`: Runs the
+> action with the checked body."
+
 ### One idea per paragraph, and sentences that read
 
 A paragraph makes one point. A sentence carries one fact, or two joined
@@ -107,7 +145,8 @@ notice is sameness, more than any one word:
   this guide fixes a page's parts, a part with little to say is one
   sentence.
 - Explain in paragraphs. Use a list for things a reader compares or
-  follows in order, without a bold label on every item.
+  follows in order, without a bold label on every item, and a table for
+  [the lines of an example](#explain-the-code-line-by-line).
 - Don't use "it's not X, it's Y", threes for rhythm, a colon before each
   reveal, or a last line that sums up.
 - Let sentences be as long as what they say. A run of equally short ones
