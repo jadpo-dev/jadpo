@@ -19,8 +19,9 @@
 //! PostgreSQL may settle on one plan for all of a named statement's
 //! parameters. Jadpo's statements hold conditions that apply only when a
 //! parameter is given: one plan for those absent, chosen after five runs,
-//! reads a whole table where a plan for the values uses an index. A proven connection therefore has `plan_cache_mode` set to plan
-//! for the values each time, before it names anything.
+//! reads a whole table where a plan for the values uses an index. A proven
+//! connection therefore has `plan_cache_mode` set to plan for the values
+//! each time, before it names anything.
 
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
