@@ -2274,7 +2274,12 @@ known to lose is CSV of short fields, all quoted, where about half the
 characters are escaped: as Wasm it takes some 15% longer than a character
 at a time. Finding such stretches and writing each whole byte by byte won
 back up to 10%, but the check cost prose, code and ordinary CSV about as
-much, so it was left out.
+much, so it was left out. A UUID's and an
+instant's digits likewise go straight into the text they are part of
+(`uuid_text`, `jadpo_std::format_instant`): formatted a part at a time,
+they were about a quarter of the CPU of a request that lists 50 rows. A
+text's characters are counted for its length rules only when its number
+of bytes leaves the answer open (`Rules::length_holds`).
 
 *Why:* reading a request by its entry makes about a third of the codec
 walk's allocations and takes under half its time; writing gains less,
