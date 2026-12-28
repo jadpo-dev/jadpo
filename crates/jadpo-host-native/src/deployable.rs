@@ -173,11 +173,11 @@ fn trigger(program: &Program) -> ScheduleTrigger {
 /// stopped the start, as log objects.
 fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     // Before the first thread it starts, which watches the signals.
-    crate::matter::keep_permissions().map_err(|error| {
+    let permitted = crate::matter::keep_permissions().map_err(|error| {
         vec![problem(
             "permissions_passed_on",
             format!(
-                "The programs it starts couldn't be kept from having its permissions: {error}."
+                "Its other threads and the programs it starts couldn't be kept from having its permissions: {error}."
             ),
         )]
     })?;
@@ -206,12 +206,15 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     // As a Thread border router it needs permissions and a device, and a
     // server without them stops here, naming each (area 11, "Jadpo as a
     // border router"; chunk MT16).
-    if let Some(interface) = crate::matter::border_router(program.runtime(), fabric.as_ref())? {
+    let opened = crate::matter::border_router(program.runtime(), fabric.as_ref(), &permitted)?;
+    if let Some(interface) = opened {
         log.event(
             "matter.border_router_opened",
             [("interface", Value::from(interface))],
         );
     }
+    // The thread that opened it has nothing more to do, and ends.
+    drop(permitted);
     // `jadpo matter` asks it through a socket of its own, on this machine
     // (area 14, "`jadpo matter`"; chunk MT1); another server of it already
     // answering there keeps it, and this one, a standby, opens it once that

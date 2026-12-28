@@ -42,6 +42,7 @@ pub mod nd;
 #[cfg(target_os = "linux")]
 mod netlink;
 pub mod packet;
+mod permitted;
 #[cfg(target_os = "linux")]
 mod port;
 pub mod publish;
@@ -59,6 +60,7 @@ use gate::{Passed, RANGES};
 pub use links::Links;
 use nat64::Mapped;
 use nd::Prefix;
+pub use permitted::{Permitted, keep_permissions};
 pub use publish::Count;
 
 use crate::srp::Registered;
@@ -202,17 +204,8 @@ impl Interface {
     }
 }
 
-/// Has the programs this process starts get none of the permissions it was
-/// given, which it keeps itself. Linux holds what is passed on for each
-/// thread, and a thread has what the one that started it had: so a server
-/// calls this first, before it has any other.
-pub fn keep_permissions() -> std::io::Result<()> {
-    #[cfg(target_os = "linux")]
-    rustix::thread::clear_ambient_capability_set()?;
-    Ok(())
-}
-
-/// Brings up an interface: `Err` everything it lacks.
+/// Brings up an interface: `Err` everything it lacks. The thread that asks
+/// has the permissions it takes ([`Permitted`]).
 #[cfg(target_os = "linux")]
 pub fn open() -> Result<Interface, Vec<Missing>> {
     use rustix::fs::{Mode, OFlags};

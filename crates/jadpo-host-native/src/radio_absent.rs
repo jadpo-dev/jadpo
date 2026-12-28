@@ -23,8 +23,15 @@ pub(crate) fn refused(_setting: &RadioSetting) -> Option<String> {
 }
 
 /// A server with no radio is given no permission for one.
-pub(crate) fn keep_permissions() -> std::io::Result<()> {
-    Ok(())
+#[derive(Debug)]
+pub struct Permitted;
+
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "`radio.rs`'s starts a thread, which can fail"
+)]
+pub(crate) fn keep_permissions() -> std::io::Result<Permitted> {
+    Ok(Permitted)
 }
 
 /// No border router, which a radio's network alone has.
@@ -35,6 +42,7 @@ impl BorderRouter {
     pub(crate) fn open(
         _named: Option<&str>,
         _told: &async_channel::Sender<Happened>,
+        _permitted: &Permitted,
     ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
         let why = "this server was built without OpenThread, which runs its radio";
         Err(vec![("radio_unbuilt", why.to_string())])

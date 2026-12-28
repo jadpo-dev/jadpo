@@ -87,10 +87,23 @@ pub fn over(mesh: &jadpo_thread::Mesh) -> Arc<dyn jadpo_matter::Mesh> {
     Arc::new(Mesh(mesh.clone()))
 }
 
-/// Has the programs this server starts get none of its permissions, called
-/// before it has a second thread.
-pub(crate) fn keep_permissions() -> std::io::Result<()> {
-    border::keep_permissions()
+/// The thread with a border router's permissions, which nothing else of the
+/// server's has, nor any program it starts.
+#[derive(Debug)]
+pub struct Permitted(border::Permitted);
+
+/// Has that thread keep them, called before the server has a second.
+pub(crate) fn keep_permissions() -> std::io::Result<Permitted> {
+    border::keep_permissions().map(Permitted)
+}
+
+/// A word and a sentence for what a border router lacks.
+fn lacks(missing: &border::Missing) -> (&'static str, String) {
+    (missing.word(), missing.to_string())
+}
+
+fn failed(error: &std::io::Error) -> (&'static str, String) {
+    lacks(&border::Missing::Failed(error.to_string()))
 }
 
 /// Jadpo as its Thread network's border router: a network interface of its
@@ -103,19 +116,28 @@ pub(crate) struct BorderRouter(jadpo_thread::border::BorderRouter);
 impl BorderRouter {
     /// Brings it up: `Err` a word and a sentence for each thing the machine
     /// or the server's permissions lack. What it announces, on the
-    /// interface `named` or the home's, `told` is told.
+    /// interface `named` or the home's, `told` is told. It is a thread that
+    /// `permitted` starts, so it alone has the permissions from then on.
     pub(crate) fn open(
         named: Option<&str>,
         told: &async_channel::Sender<Happened>,
+        permitted: &Permitted,
     ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
-        let said = |missing: &border::Missing| (missing.word(), missing.to_string());
-        let interface =
-            border::open().map_err(|missing| missing.iter().map(said).collect::<Vec<_>>())?;
         let links = border::Links {
             named: named.map(str::to_string),
             eligible: jadpo_matter::mdns::eligible,
         };
         let told = told.clone();
+        let opened = permitted.0.run(move || BorderRouter::begin(links, told));
+        opened.unwrap_or_else(|error| Err(vec![failed(&error)]))
+    }
+
+    fn begin(
+        links: border::Links,
+        told: async_channel::Sender<Happened>,
+    ) -> Result<BorderRouter, Vec<(&'static str, String)>> {
+        let interface =
+            border::open().map_err(|missing| missing.iter().map(lacks).collect::<Vec<_>>())?;
         let tell = move |what: Told| {
             let happened = match what {
                 Told::Doing(doing) => happened(&doing),
@@ -132,10 +154,7 @@ impl BorderRouter {
         };
         border::BorderRouter::start(interface, links, tell)
             .map(BorderRouter)
-            .map_err(|error| {
-                let why = border::Missing::Failed(error.to_string());
-                vec![said(&why)]
-            })
+            .map_err(|error| vec![failed(&error)])
     }
 
     /// Takes back what it announced, and stops.

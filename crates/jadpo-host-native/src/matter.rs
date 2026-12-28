@@ -912,11 +912,14 @@ pub fn fabric(
         })
 }
 
-/// Has the programs this server starts get none of the permissions a
-/// border router is given (area 11, "Jadpo as a border router"; chunk
-/// MT17). It holds for the calling thread and those that come from it, so a
+pub use crate::radio::Permitted;
+
+/// Has the permissions a border router is given kept by one thread, which
+/// [`border_router`] has open it: nothing else of this server's has them,
+/// nor any program it starts (area 11, "Jadpo as a border router"; chunk
+/// MT20). It holds for the calling thread and those that come from it, so a
 /// server calls it before it has a second.
-pub fn keep_permissions() -> std::io::Result<()> {
+pub fn keep_permissions() -> std::io::Result<Permitted> {
     crate::radio::keep_permissions()
 }
 
@@ -929,13 +932,14 @@ pub fn keep_permissions() -> std::io::Result<()> {
 pub fn border_router<'a>(
     plan: &jadpo_std::RuntimePlan,
     fabric: Option<&'a Arc<MatterFabric>>,
+    permitted: &Permitted,
 ) -> Result<Option<&'a str>, Vec<Value>> {
     let connection = jadpo_std::connections::border_router(&plan.connections);
     let (Some(connection), Some(fabric)) = (connection, fabric) else {
         return Ok(None);
     };
     let named = fabric.settings.interface.as_deref();
-    let opened = BorderRouter::open(named, &fabric.heard.0).map_err(|missing| {
+    let opened = BorderRouter::open(named, &fabric.heard.0, permitted).map_err(|missing| {
         let problem = |(word, said): (&str, String)| {
             json!({
                 "problem": word,
