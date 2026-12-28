@@ -63,6 +63,8 @@ pub(crate) struct Prefixes {
     mesh_local: Option<[u8; 8]>,
     /// Of those a border router gave it.
     others: Vec<[u8; 8]>,
+    /// Jadpo's own addresses, which are no device's.
+    own: Vec<Ipv6Addr>,
 }
 
 impl Prefixes {
@@ -82,7 +84,13 @@ impl Prefixes {
         Prefixes {
             mesh_local: Some(mesh_local).filter(ours),
             others: halves.filter(ours).collect(),
+            own: Vec::new(),
         }
+    }
+
+    /// The same, where Jadpo has the addresses `own` itself.
+    pub(crate) fn but(self, own: Vec<Ipv6Addr>) -> Prefixes {
+        Prefixes { own, ..self }
     }
 
     pub(crate) fn is_mesh_local(&self, address: &Ipv6Addr) -> bool {
@@ -96,10 +104,13 @@ impl Prefixes {
         self.is_mesh_local(address) || self.others.iter().any(|half| octets.starts_with(half))
     }
 
-    /// Whether a device can register `address`: not one that says where on
-    /// the network a router is, which changes as the network does.
+    /// Whether a device can register `address`: not one of Jadpo's, nor one
+    /// that says where on the network a router is, which changes as the
+    /// network does.
     pub(crate) fn can_register(&self, address: &Ipv6Addr) -> bool {
-        self.hold(address) && !(self.is_mesh_local(address) && is_locator(address))
+        self.hold(address)
+            && !self.own.contains(address)
+            && !(self.is_mesh_local(address) && is_locator(address))
     }
 }
 
@@ -171,7 +182,7 @@ impl Mesh {
         };
         let mut registered = known.registered.clone();
         registered.retain_mut(|one| {
-            one.addresses.retain(|address| on.hold(address));
+            one.addresses.retain(|address| on.can_register(address));
             !one.addresses.is_empty()
         });
         registered
@@ -363,6 +374,33 @@ mod tests {
             assert_eq!(on.hold(&address), held, "{address}");
             assert_eq!(on.can_register(&address), registers, "{address}");
         }
+    }
+
+    /// Jadpo's own address there is no device's, whoever says it is.
+    #[test]
+    fn jadpos_own_addresses_are_not_registered() {
+        let owns: Vec<Ipv6Addr> = vec!["fd11::9".parse().unwrap(), "fd22::9".parse().unwrap()];
+        let on = on(&[("fd22::", 64)], &[]).but(owns.clone());
+        let other: Ipv6Addr = "fd22::1".parse().unwrap();
+        assert!(on.can_register(&other));
+        assert!(owns.iter().all(|own| on.hold(own) && !on.can_register(own)));
+        // Nor one that was a device's until it was Jadpo's.
+        let mesh = joined();
+        let one = |addresses| Registered {
+            instance: "1-1".to_string(),
+            kind: Kind::Operational,
+            host: None,
+            port: 5540,
+            addresses,
+            text: Vec::new(),
+            subtypes: Vec::new(),
+            until: Instant::now() + Duration::from_secs(60),
+        };
+        mesh.register(vec![one(vec![other, owns[1]]), one(owns)]);
+        mesh.joined(on);
+        let registered = mesh.registered();
+        assert_eq!(registered.len(), 1);
+        assert_eq!(registered[0].addresses, [other]);
     }
 
     #[test]
