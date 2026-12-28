@@ -719,6 +719,10 @@ impl Transaction for Watched {
         self.variants = at.to_vec();
     }
 
+    fn last(&mut self) {
+        self.inner.last();
+    }
+
     fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
         let Watched {
             inner,

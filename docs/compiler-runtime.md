@@ -4866,7 +4866,18 @@ length. Round trips: the sign-in lookup, an idempotency key's claim (one
 and its release, the response a failed action keeps, and `SELECT 1` each
 run as one statement on their own (`Database::query_once`, autocommit),
 and the PostgreSQL driver sends a transaction's `BEGIN` with its first
-statement, both written before either answer is read; an idle connection
+statement, both written before either answer is read. A `GET`'s query or
+`get` that is one statement whatever it finds (`read::one_statement`: no
+includes, search settings or recheck) is its transaction's last
+(`ActionBody::one_read`, `Transaction::last`), and the driver sends the
+`COMMIT` behind it too, so the read waits on the store once: a
+transaction begun `READ ONLY` has nothing a later rollback would undo, and
+PostgreSQL answers the `COMMIT` after a refused statement by rolling back.
+A transaction that may write never does this, since what it wrote is
+judged before it is kept, nor does one held open for another to end, and a
+statement after the last is a fault. On Workers, where each socket write
+and read costs more than the work around it, the messages saved are CPU as
+well as waiting. An idle connection
 found closed at that first round trip ran nothing, so it is sent again on
 another, but an autocommitted statement only when none of
 its bytes were written, since once it left the server may have committed
@@ -4882,8 +4893,8 @@ the transport against live PostgreSQL once connections are open
 (`crates/jadpo-cli/tests/round_trips.rs`): a signed-in write with an
 `Idempotency-Key` takes 5 round trips (the lookup, the claim,
 `BEGIN` with the insert, the response kept, `COMMIT`), and a signed-in
-`GET` policy hides takes 3 (the lookup, `BEGIN` with the read,
-`ROLLBACK`); the write's repeat takes 2.
+`GET` policy hides takes 2 (the lookup, and the read with its `BEGIN` and
+`COMMIT`); the write's repeat takes 2.
 `/health/ready` is answered from the worker's last check for a second
 (`Host::monotonic_ms`), so probes cost each store at most one statement a
 second per worker. The interpreter's machine gives the thread back each
