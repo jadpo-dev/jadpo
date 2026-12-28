@@ -580,6 +580,14 @@ const BOUNDARIES: &[(&str, Option<&str>)] = &[
 /// anywhere else, a new crate's above all, fails here.
 const MAY_ENCODE: &[(&str, &str)] = &[
     (
+        "crates/jadpo-plan/src/pages.rs",
+        "decides which kind of box a page's form shows for an answer, by the built-in type its codec reads, and encodes no value (chunk PG6b)",
+    ),
+    (
+        "crates/jadpo-runtime/src/http/forms.rs",
+        "shows an amount of money among a form's words through the contract's own `present`, read by people and never read back as data (chunk PG6b)",
+    ),
+    (
         "crates/jadpo-check/src/journeys.rs",
         "reads how long a journey's stage usually waits, `store: 4h`, as a duration in milliseconds, by the contract's own reader",
     ),
