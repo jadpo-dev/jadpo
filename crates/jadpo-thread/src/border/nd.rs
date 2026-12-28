@@ -53,7 +53,7 @@ pub struct Prefix(u64);
 impl Prefix {
     pub const LENGTH: u8 = 64;
 
-    pub fn new(octets: [u8; 8]) -> Prefix {
+    pub const fn new(octets: [u8; 8]) -> Prefix {
         Prefix(u64::from_be_bytes(octets))
     }
 

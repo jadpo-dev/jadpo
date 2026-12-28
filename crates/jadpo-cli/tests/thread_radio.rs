@@ -306,6 +306,60 @@ fn a_border_router_says_so_and_what_it_announces() {
             "devices not published: router, 1 device"
         ]
     );
+    // What passes between the two networks, by number.
+    let passing = |to: u32, from: u32, refused: Value, nat64: Value| {
+        let mut routing = announcing(None);
+        routing["passing"] = json!({
+            "open": true,
+            "to_devices": to,
+            "from_devices": from,
+            "refused": refused,
+            "nat64": nat64,
+            "nat64_elsewhere": false,
+            "reason": null,
+            "next": null,
+        });
+        routing
+    };
+    let none = json!({"elsewhere": 0, "not_matter": 0, "here": 0, "too_many": 0, "broken": 0});
+    let all = json!({"elsewhere": 3, "not_matter": 12, "here": 1, "too_many": 40, "broken": 2});
+    let nat64 = json!({"range": "fd12:3456:789a:64::/96", "sessions": 1});
+    assert_eq!(
+        lines(&router("joined", passing(0, 0, none.clone(), Value::Null))),
+        [
+            is,
+            route,
+            "  passed: 0 to devices · 0 from them",
+            "thread up: router, 1 device"
+        ]
+    );
+    assert_eq!(
+        lines(&router("joined", passing(214, 198, all, nat64))),
+        [
+            is,
+            route,
+            "  passed: 214 to devices · 198 from them",
+            "  refused: 3 to or from elsewhere · 12 not Matter's · 1 to this machine · 40 too many at once · 2 broken",
+            "  nat64: fd12:3456:789a:64::/96 · 1 session",
+            "thread up: router, 1 device"
+        ]
+    );
+    let mut closed = passing(0, 0, none, Value::Null);
+    closed["passing"]["open"] = json!(false);
+    closed["passing"]["nat64_elsewhere"] = json!(true);
+    closed["passing"]["reason"] = json!("This machine has no IPv6 address on `eth0`.");
+    closed["passing"]["next"] = json!("Set `net.ipv6.conf.eth0.accept_ra=2` with `sysctl`");
+    assert_eq!(
+        lines(&router("joined", closed)),
+        [
+            is,
+            route,
+            "  nat64: by another border router",
+            "  reason: This machine has no IPv6 address on `eth0`.",
+            "  next: Set `net.ipv6.conf.eth0.accept_ra=2` with `sysctl`",
+            "nothing passed on: router, 1 device"
+        ]
+    );
     // What it last announced is no news once the radio is off its network.
     let lost = router("lost", announcing(None));
     assert!(

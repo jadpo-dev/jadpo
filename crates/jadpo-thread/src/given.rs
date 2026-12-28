@@ -1,12 +1,15 @@
-//! The address range Jadpo gives its Thread network as its border router
-//! (chunk MT17), in the network data, where devices look for one: each
-//! makes itself an address there, which the home's network can reach.
+//! What Jadpo tells its Thread network as its border router, in the network
+//! data, where devices look: the address range each makes itself an address
+//! in, which the home's network can reach (chunk MT17), and what they reach
+//! through Jadpo (chunk MT19).
 //!
 //! The `openthread` crate reads the ranges a network has and has no safe
-//! call that gives it one, so this file has the `unsafe` that takes: three
-//! calls of OpenThread's C interface, in [`OpenThread::with_instance`],
-//! which gives the instance only while nothing else uses it. What must hold
-//! for them is what must for those in `advert.rs`:
+//! call that gives it one, nor any for a route, so this file has the
+//! `unsafe` that takes: six calls of OpenThread's C interface, in
+//! [`OpenThread::with_instance`], which gives the instance only while
+//! nothing else uses it, and one read of an address it wrote, which C has as
+//! a union. What must hold for the calls is what must for those in
+//! `advert.rs`:
 //!
 //! - they run on the thread OpenThread runs on, which `thread` not being
 //!   `Send` sees to;
@@ -15,17 +18,24 @@
 //! - none of them calls back into this crate or `openthread`'s.
 #![allow(unsafe_code)]
 
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
 use openthread::sys::{
-    otBorderRouterAddOnMeshPrefix, otBorderRouterConfig, otBorderRouterRegister,
-    otBorderRouterRemoveOnMeshPrefix, otError_OT_ERROR_NONE, otIp6Prefix,
-    otRoutePreference_OT_ROUTE_PREFERENCE_LOW,
+    OT_NETWORK_DATA_ITERATOR_INIT, otBorderRouterAddOnMeshPrefix, otBorderRouterAddRoute,
+    otBorderRouterConfig, otBorderRouterRegister, otBorderRouterRemoveOnMeshPrefix,
+    otBorderRouterRemoveRoute, otError_OT_ERROR_NONE, otExternalRouteConfig, otIp6Prefix,
+    otNetDataGetNextRoute, otRoutePreference_OT_ROUTE_PREFERENCE_LOW,
 };
 use openthread::{OpenThread, OtBorderRouterConfig, OtRoutePreference};
 
 use crate::advert::wait;
+use crate::border::nat64::Mapped;
 use crate::border::nd::Prefix;
+use crate::border::{Beyond, Whose as Nat64};
+
+/// The most routes looked at: a network's data holds fewer.
+const ROUTES: usize = 64;
 
 /// Whose range the network has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,6 +44,70 @@ pub(crate) enum Whose {
     Nobodys,
     Ours,
     Anothers(Prefix),
+}
+
+/// What the network is told is reached through Jadpo.
+#[derive(Debug, Default)]
+pub(crate) struct Ways(Vec<Way>);
+
+/// A range that is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// Of the home's network.
+    Home(Prefix),
+    /// Of its hosts with no IPv6.
+    Nat64(Mapped),
+}
+
+/// Another border router's range for hosts with no IPv6.
+#[derive(Clone, Copy, Debug)]
+struct Other {
+    low: bool,
+    address: Ipv6Addr,
+}
+
+impl Ways {
+    /// Tells the network of what is `beyond` Jadpo, and of nothing else:
+    /// but for hosts with no IPv6 where another border router reaches them.
+    /// Called each time the network may have changed.
+    pub(crate) fn keep(&mut self, thread: &OpenThread<'_>, beyond: &Beyond) -> Nat64 {
+        let others = others(thread);
+        let own = beyond.nat64;
+        let said = own.is_some_and(|own| self.0.contains(&Way::Nat64(own)));
+        let own = own.filter(|own| !yields(*own, said, &others));
+        let ranges = beyond.ranges.iter().map(|range| Way::Home(*range));
+        let wanted: Vec<Way> = ranges.chain(own.map(Way::Nat64)).collect();
+        for gone in self.0.extract_if(.., |way| !wanted.contains(way)) {
+            unroute(thread, gone);
+        }
+        for way in wanted {
+            // One there is no room for is asked for again.
+            if !self.0.contains(&way) && route(thread, way) {
+                self.0.push(way);
+            }
+        }
+        match own {
+            Some(own) if self.0.contains(&Way::Nat64(own)) => Nat64::Ours,
+            _ if !others.is_empty() => Nat64::Anothers,
+            _ => Nat64::Nobodys,
+        }
+    }
+
+    /// Takes them all back.
+    pub(crate) fn withdraw(&mut self, thread: &OpenThread<'_>) {
+        for way in self.0.drain(..) {
+            unroute(thread, way);
+        }
+    }
+}
+
+/// Whether Jadpo's `own` range for hosts with no IPv6 gives way to one of
+/// the `others`: a network needs one, so any does before `own` is `said`,
+/// and then one more preferred, or as little and lower.
+fn yields(own: Mapped, said: bool, others: &[Other]) -> bool {
+    let own = own.address(Ipv4Addr::UNSPECIFIED);
+    let wins = |one: &Other| !said || !one.low || one.address < own;
+    others.iter().any(wins)
 }
 
 /// The range Jadpo gives.
@@ -145,12 +219,94 @@ fn remove(thread: &OpenThread<'_>, range: Prefix) {
     });
 }
 
-fn written(range: Prefix) -> otIp6Prefix {
-    let mut written = otIp6Prefix {
-        mLength: Prefix::LENGTH,
+/// Adds a route to this machine's part of the network data, which any other
+/// to the same place is taken before.
+fn route(thread: &OpenThread<'_>, way: Way) -> bool {
+    let mut config = otExternalRouteConfig {
+        mPrefix: way.written(),
         ..Default::default()
     };
-    written.mPrefix.mFields.m8 = range.address(0).octets();
+    config.set_mPreference(otRoutePreference_OT_ROUTE_PREFERENCE_LOW);
+    config.set_mNat64(matches!(way, Way::Nat64(_)));
+    config.set_mStable(true);
+    thread.with_instance(|instance| {
+        // SAFETY: `instance` is live for these calls, and the first copies
+        // from `config`.
+        unsafe {
+            otBorderRouterAddRoute(instance, &raw const config) == otError_OT_ERROR_NONE
+                && otBorderRouterRegister(instance) == otError_OT_ERROR_NONE
+        }
+    })
+}
+
+fn unroute(thread: &OpenThread<'_>, way: Way) {
+    let range = way.written();
+    thread.with_instance(|instance| {
+        // SAFETY: `instance` is live for these calls, and the first reads
+        // `range` alone.
+        unsafe {
+            otBorderRouterRemoveRoute(instance, &raw const range);
+            otBorderRouterRegister(instance);
+        }
+    });
+}
+
+/// The ranges for hosts with no IPv6 other border routers give the network.
+fn others(thread: &OpenThread<'_>) -> Vec<Other> {
+    let mut found = Vec::new();
+    let mut at = OT_NETWORK_DATA_ITERATOR_INIT;
+    for _ in 0..ROUTES {
+        let mut one = otExternalRouteConfig::default();
+        let more = thread.with_instance(|instance| {
+            // SAFETY: `instance` is live for the call, which reads and
+            // writes `at` and writes `one`, and keeps neither.
+            unsafe { otNetDataGetNextRoute(instance, &raw mut at, &raw mut one) }
+        });
+        if more != otError_OT_ERROR_NONE {
+            break;
+        }
+        if one.mNat64() && !one.mNextHopIsThisDevice() {
+            // SAFETY: each of the union's fields is the same sixteen bytes,
+            // which are any there can be.
+            let octets = unsafe { one.mPrefix.mPrefix.mFields.m8 };
+            found.push(Other {
+                low: one.mPreference() == otRoutePreference_OT_ROUTE_PREFERENCE_LOW,
+                address: Ipv6Addr::from(octets),
+            });
+        }
+    }
+    found
+}
+
+/// Where a device of the network has the host `address`, which has no IPv6,
+/// by what the network's data says.
+#[cfg(feature = "testing")]
+pub(crate) fn mapped(thread: &OpenThread<'_>, address: Ipv4Addr) -> Option<Ipv6Addr> {
+    let range = others(thread).first()?.address;
+    Some(Ipv6Addr::from(
+        range.to_bits() | u128::from(address.to_bits()),
+    ))
+}
+
+impl Way {
+    fn written(self) -> otIp6Prefix {
+        match self {
+            Way::Home(range) => written(range),
+            Way::Nat64(range) => prefixed(range.address(Ipv4Addr::UNSPECIFIED), Mapped::LENGTH),
+        }
+    }
+}
+
+fn written(range: Prefix) -> otIp6Prefix {
+    prefixed(range.address(0), Prefix::LENGTH)
+}
+
+fn prefixed(address: Ipv6Addr, length: u8) -> otIp6Prefix {
+    let mut written = otIp6Prefix {
+        mLength: length,
+        ..Default::default()
+    };
+    written.mPrefix.mFields.m8 = address.octets();
     written
 }
 
@@ -193,6 +349,27 @@ mod tests {
             let there = [given(range, preference)];
             assert_eq!(gives_way(own, false, &there).is_some(), before, "{range}");
             assert_eq!(gives_way(own, true, &there).is_some(), after, "{range}");
+        }
+    }
+
+    /// The same of the range for hosts with no IPv6.
+    #[test]
+    fn a_network_has_one_range_for_hosts_with_no_ipv6() {
+        let own = Mapped::new([0xFD, 0x55, 0, 0, 0, 0, 0, 0x64, 0, 0, 0, 0]);
+        let of = |address: &str, low| Other {
+            low,
+            address: address.parse().unwrap(),
+        };
+        assert!(!yields(own, false, &[]) && !yields(own, true, &[]));
+        for (address, low, after) in [
+            ("fd11::", true, true),
+            ("fd99::", true, false),
+            ("fd99::", false, true),
+            ("64:ff9b::", true, true),
+        ] {
+            let others = [of(address, low)];
+            assert!(yields(own, false, &others), "{address}");
+            assert_eq!(yields(own, true, &others), after, "{address}");
         }
     }
 

@@ -1701,6 +1701,10 @@ impl<'p> Work<'p> {
                         "matter.border_router_unpublished",
                         json!({ "message": message }),
                     ),
+                    Radio::Unreached { message } => (
+                        "matter.border_router_unreached",
+                        json!({ "message": message }),
+                    ),
                 };
                 self.log(event, fields);
                 crate::fabric::heard_now(self.host());
