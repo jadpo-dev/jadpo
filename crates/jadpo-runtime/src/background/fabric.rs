@@ -146,7 +146,7 @@ pub enum Happening {
     Paired {
         pairing: [u8; 16],
         node_id: i64,
-        report: Report,
+        report: Box<Report>,
         certificate: Vec<u8>,
     },
     /// It didn't, for `refusal`, a `Matter.PairingRefusal`'s value. `holds`:

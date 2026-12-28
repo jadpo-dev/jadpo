@@ -709,7 +709,7 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
         } => Happening::Paired {
             pairing,
             node_id: node(node_id),
-            report: report_of(report),
+            report: Box::new(report_of(*report)),
             certificate,
         },
         jadpo_matter::Happening::Failed {

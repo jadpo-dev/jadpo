@@ -366,7 +366,7 @@ pub enum Happening {
     Paired {
         pairing: [u8; 16],
         node_id: u64,
-        report: DeviceReport,
+        report: Box<DeviceReport>,
         authority: String,
         certificate: Vec<u8>,
     },
@@ -1533,7 +1533,7 @@ impl<C: Crypto> Node<'_, C> {
         Ok(Happening::Paired {
             pairing: request.pairing,
             node_id: request.node_id,
-            report,
+            report: Box::new(report),
             authority: attested.authority,
             certificate,
         })
