@@ -1623,7 +1623,7 @@ rules! {
     TRANSLATION_MEMBER_DUPLICATE: "translation.member_duplicate", area 10, Error, Agent,
         "A member is written twice in a language file";
     TRANSLATION_MEMBER_UNKNOWN: "translation.member_unknown", area 10, Error, Agent,
-        "A language file words something that is no message, enum or email";
+        "A language file words something that is no message, enum, email or stage of a journey";
     TRANSLATION_MESSAGE_UNKNOWN: "translation.message_unknown", area 10, Error, Agent,
         "A translation call names no message or enum";
     TRANSLATION_OPTION_UNKNOWN: "translation.option_unknown", area 10, Error, Agent,

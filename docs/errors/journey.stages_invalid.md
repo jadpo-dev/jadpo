@@ -25,19 +25,6 @@ locales {
 }
 ```
 
-```jadpo check project=e-journey-stages-invalid file=domains/repairs/translations/en_gb.jadpo hidden
-translations {
-    book_repair: {
-        stages: {
-            booked: "We're mending your bicycle"
-            mended: "Ready to ride"
-            cancelled: "Cancelled"
-        }
-    }
-    repair_not_found: "We can't find that repair."
-}
-```
-
 ```jadpo check project=e-journey-stages-invalid file=domains/repairs/types/repair_stage.jadpo hidden
 /// Where a repair is.
 type RepairStage = Enum {
@@ -121,6 +108,19 @@ routes ApiRepairs {
 }
 ```
 
+```jadpo check project=e-journey-stages-invalid file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
+        }
+    }
+    repair_not_found: "We can't find that repair."
+}
+```
+
 `domains/repairs/journeys/book_repair.jadpo`:
 
 ```jadpo check project=e-journey-stages-invalid file=domains/repairs/journeys/book_repair.jadpo expect=journey.stages_invalid
@@ -161,7 +161,7 @@ error: `Repair.urgent` isn't a stage
   rule: journey.stages_invalid
   help: https://jadpo.dev/docs/errors/journey.stages_invalid
 
-check failed: 1 error, 7 files
+check failed: 1 error, 8 files
 
 next: jadpo fix  fixes this error for you, then checks again
 ```
@@ -185,19 +185,6 @@ application {
 locales {
     default: Locale.en_gb
     supported: [Locale.en_gb]
-}
-```
-
-```jadpo check project=e-journey-stages-invalid-fixed file=domains/repairs/translations/en_gb.jadpo hidden
-translations {
-    book_repair: {
-        stages: {
-            booked: "We're mending your bicycle"
-            mended: "Ready to ride"
-            cancelled: "Cancelled"
-        }
-    }
-    repair_not_found: "We can't find that repair."
 }
 ```
 
@@ -281,6 +268,19 @@ routes ApiRepairs {
         output: RepairView
         run: find_repair(repair_id)
     }
+}
+```
+
+```jadpo check project=e-journey-stages-invalid-fixed file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
+        }
+    }
+    repair_not_found: "We can't find that repair."
 }
 ```
 

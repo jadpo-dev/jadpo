@@ -25,19 +25,6 @@ locales {
 }
 ```
 
-```jadpo check project=e-journey-path-invalid file=domains/repairs/translations/en_gb.jadpo hidden
-translations {
-    book_repair: {
-        stages: {
-            booked: "We're mending your bicycle"
-            mended: "Ready to ride"
-            cancelled: "Cancelled"
-        }
-    }
-    repair_not_found: "We can't find that repair."
-}
-```
-
 ```jadpo check project=e-journey-path-invalid file=domains/repairs/types/repair_stage.jadpo hidden
 /// Where a repair is.
 type RepairStage = Enum {
@@ -121,6 +108,19 @@ routes ApiRepairs {
 }
 ```
 
+```jadpo check project=e-journey-path-invalid file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
+        }
+    }
+    repair_not_found: "We can't find that repair."
+}
+```
+
 `domains/repairs/journeys/book_repair.jadpo`:
 
 ```jadpo check project=e-journey-path-invalid file=domains/repairs/journeys/book_repair.jadpo expect=journey.path_invalid
@@ -158,7 +158,7 @@ error: A page's placeholder is only its name
   rule: journey.path_invalid
   help: https://jadpo.dev/docs/errors/journey.path_invalid
 
-check failed: 1 error, 7 files
+check failed: 1 error, 8 files
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make
@@ -180,19 +180,6 @@ application {
 locales {
     default: Locale.en_gb
     supported: [Locale.en_gb]
-}
-```
-
-```jadpo check project=e-journey-path-invalid-fixed file=domains/repairs/translations/en_gb.jadpo hidden
-translations {
-    book_repair: {
-        stages: {
-            booked: "We're mending your bicycle"
-            mended: "Ready to ride"
-            cancelled: "Cancelled"
-        }
-    }
-    repair_not_found: "We can't find that repair."
 }
 ```
 
@@ -276,6 +263,19 @@ routes ApiRepairs {
         output: RepairView
         run: find_repair(repair_id)
     }
+}
+```
+
+```jadpo check project=e-journey-path-invalid-fixed file=domains/repairs/translations/en_gb.jadpo hidden
+translations {
+    book_repair: {
+        stages: {
+            booked: "We're mending your bicycle"
+            mended: "Ready to ride"
+            cancelled: "Cancelled"
+        }
+    }
+    repair_not_found: "We can't find that repair."
 }
 ```
 
