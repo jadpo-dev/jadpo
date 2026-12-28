@@ -2775,6 +2775,10 @@ pub struct RouteTable {
     /// What Jadpo says around them; `None` when nothing is asked.
     #[serde(default)]
     pub form_words: Option<crate::pages::FormWords>,
+    /// The styles that give its pages the app's own brand colour, once
+    /// `application { theme: }` gives one (area 22; chunk PG6c).
+    #[serde(default)]
+    pub theme: Option<String>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

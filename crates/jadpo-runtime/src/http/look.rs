@@ -17,14 +17,21 @@ use super::{Request, Response};
 pub(super) const LOOK: &str = include_str!("look.css");
 
 /// Nothing runs and nothing loads from elsewhere: a page is its HTML, its
-/// typeface and its look, which is named by its hash so that no other style
-/// is let in.
-pub(super) static POLICY: LazyLock<String> = LazyLock::new(|| {
-    let look = jadpo_value::encoding::to_base64(&jadpo_value::hash::sha256(LOOK.as_bytes()));
+/// typeface and its look, with the app's `theme` when it has one. Each is
+/// named by its hash, so that no other style is let in.
+pub(super) fn policy(theme: Option<&str>) -> String {
+    static OWN: LazyLock<String> = LazyLock::new(|| hash(LOOK));
+    let theme = theme.map_or_else(String::new, |theme| format!(" {}", hash(theme)));
     format!(
-        "default-src 'none'; style-src 'sha256-{look}'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        *OWN
     )
-});
+}
+
+fn hash(style: &str) -> String {
+    let hash = jadpo_value::hash::sha256(style.as_bytes());
+    format!("'sha256-{}'", jadpo_value::encoding::to_base64(&hash))
+}
 
 /// The typeface. Only a program that draws pages names it, so any other's
 /// binary holds none of its 62 KB.

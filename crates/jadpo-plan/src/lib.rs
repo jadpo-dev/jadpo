@@ -61,6 +61,7 @@ mod routes;
 mod search;
 mod serving;
 mod sites;
+mod theme;
 mod types;
 mod uses;
 mod writes;
@@ -1399,6 +1400,11 @@ impl Plan {
         routes.refusals = pages::refusals(db, project, &pages, &forms);
         (routes.pages, routes.forms) = (pages, forms);
         routes.form_words = pages::form_words(db, project, &routes);
+        if !(routes.pages.is_empty() && routes.forms.is_empty()) {
+            routes.theme = jadpo_check::theme::theme(db, project)
+                .brand
+                .map(theme::styles);
+        }
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);

@@ -160,6 +160,7 @@ fn the_list_is_every_section_the_area_pages_give() {
             "schedules",
             "steps",
             "telemetry",
+            "theme",
             "translations",
         ]
     );

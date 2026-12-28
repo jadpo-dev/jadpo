@@ -182,6 +182,7 @@ mod test_writes;
 mod text;
 mod text_formats;
 mod text_search;
+mod theme;
 mod time;
 mod tokens;
 mod totals;

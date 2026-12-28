@@ -106,6 +106,7 @@ mod std_lib;
 pub mod suggest;
 pub mod surface;
 pub mod telemetry;
+pub mod theme;
 pub mod thresholds;
 pub mod tools;
 pub mod translations;
@@ -583,6 +584,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
+        out.extend(theme::theme(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(
             documents_mapping::mappings(db, project)

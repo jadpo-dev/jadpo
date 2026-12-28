@@ -223,3 +223,39 @@ fn a_page_is_drawn_from_what_its_route_answers() {
         text(&unreadable)
     );
 }
+
+#[test]
+fn a_page_takes_the_apps_own_brand_colour() {
+    let files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|&(path, text)| {
+            let text = match path {
+                "app.jadpo" => text.replacen(
+                    "application {\n",
+                    "application {\n    theme: {\n        brand: \"#c8324f\"\n    }\n",
+                    1,
+                ),
+                _ => text.to_string(),
+            };
+            (path, text)
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+    let (_dir, root) = project(&files);
+    let page = get_with(&root, "/orders/00000000-0000-4000-8000-000000000001", &[]);
+    assert_eq!(page.status, 200);
+    let html = String::from_utf8(page.body.clone()).expect("text");
+    let theme = html
+        .split_once("</style><style>")
+        .and_then(|(_, rest)| rest.split_once("</style>"))
+        .map(|(theme, _)| theme)
+        .expect("the app's own shades, after Jadpo's look");
+    assert!(
+        theme.starts_with(":root{--brand:#c8324f;--on-brand:#ffffff;"),
+        "{theme}"
+    );
+    let hash = jadpo_value::hash::sha256(theme.as_bytes());
+    let named = format!(" 'sha256-{}';", jadpo_value::encoding::to_base64(&hash));
+    let policy = header(&page, "content-security-policy");
+    assert!(policy[0].contains(&named), "{policy:?}");
+}

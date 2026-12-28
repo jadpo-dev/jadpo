@@ -12,7 +12,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::forms::{self, Answers, Listed, Reader, Wrong};
-use super::look::{FONT_PATH, LOOK, POLICY};
+use super::look::{FONT_PATH, LOOK, policy};
 use super::trie::{Found, Methods, segments};
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
@@ -448,7 +448,7 @@ fn drawn(
         message(&why(app, api, answered.as_ref(), locale, locales))
     };
     // A page can show one person's record: no cache keeps it.
-    finish(response, &body, locale, Cache::Never)
+    finish(app.table, response, &body, locale, Cache::Never)
 }
 
 /// The language a request is answered in.
@@ -467,7 +467,14 @@ pub(super) enum Cache {
 }
 
 /// `response` with `body` drawn as its page.
-pub(super) fn finish(mut response: Response, body: &Body, locale: u32, cache: Cache) -> Response {
+pub(super) fn finish(
+    table: &RouteTable,
+    mut response: Response,
+    body: &Body,
+    locale: u32,
+    cache: Cache,
+) -> Response {
+    let theme = table.theme.as_deref();
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));
@@ -484,11 +491,11 @@ pub(super) fn finish(mut response: Response, body: &Body, locale: u32, cache: Ca
             ("vary", "accept-language"),
             ("referrer-policy", "same-origin"),
             ("x-content-type-options", "nosniff"),
-            ("content-security-policy", &POLICY),
+            ("content-security-policy", &policy(theme)),
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    response.body = document(body, locale).into_bytes();
+    response.body = document(body, locale, theme).into_bytes();
     response
 }
 
@@ -770,19 +777,20 @@ pub(super) fn called(
     translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
-fn document(body: &Body, locale: u32) -> String {
+fn document(body: &Body, locale: u32, theme: Option<&str>) -> String {
     let lang = tag(locale);
     let dir = match jadpo_value::locale::direction(locale) {
         Value::Variant(direction) if direction.ordinal == 1 => " dir=\"rtl\"",
         _ => "",
     };
+    let theme = theme.map_or_else(String::new, |theme| format!("<style>{theme}</style>"));
     let Body {
         above,
         title,
         inside,
     } = body;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style></head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}</head><body><main>{above}<h1>{title}</h1>{inside}</main></body></html>\n"
     )
 }
 

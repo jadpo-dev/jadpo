@@ -427,8 +427,8 @@ starts.
   filled in and moved to its end in the interpreter, natively and on Workers.
   Rows: area 22, "Asking someone to sign in, then bringing them back".
 - [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
-  end, to look at one real journey. An app gives its brand colour, and Jadpo
-  works out the shades that stay readable, light and dark; it may add colours
+  end, to look at one real journey. Its brand colour is
+  built (`theme: { brand: }`, names to confirm); an app may also add colours
   and sizes to its design, add CSS, or replace a component. A colour or size
   outside the design is refused, and a change to Jadpo's look reaches an app
   that changed its own only when the app takes the new version. The look so far
@@ -436,7 +436,7 @@ starts.
   record's stages and what it has cost, comes with the pages that need it.
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
-  Rows: area 22, "Changing how an app's pages look".
+  Rows: area 22, "Changing the rest of how an app's pages look".
 - [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
   more to load, or one record that has no stages. Names to confirm.
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it

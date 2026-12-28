@@ -685,7 +685,31 @@ asks.
 - **Text can be made larger** in the browser, and everything grows with it.
 - **Someone who asks their device for less motion** sees none.
 
-You can't change it yet.
+### Your brand colour
+
+Give the app its brand colour in `app.jadpo`, and its pages' main buttons,
+links and chosen options take it, light and dark:
+
+```jadpo check project=brand-colour file=app.jadpo
+application {
+    theme: {
+        brand: "#c8324f"
+    }
+}
+```
+
+Jadpo works out the other shades from it: the button pointed at, the text on
+it, and a link on a dark page. It uses your colour as it is wherever it can
+be read. Where it can't, Jadpo makes it only as much darker or lighter as it
+takes to reach the contrast WCAG AA asks of text, and keeps its hue. A pale
+colour, such as a yellow, keeps its shade and gets dark text.
+
+Anything but `#` and six digits is
+[`theme.settings_invalid`](../errors/theme.settings_invalid.md). A mistake
+stays red whatever the brand, so a red brand's buttons look much like errors;
+the icon and the words still tell them apart.
+
+You can't change the rest of the look yet.
 
 ## What is built
 <!-- topic: pages-built -->
@@ -703,7 +727,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Asking someone to sign in, then bringing them back | Not built yet: a page or a form answers 401. |
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
 | Jadpo's own look | Built. |
-| Changing how an app's pages look | Not built yet. |
+| An app's own brand colour, `theme: { brand: }` | Built. |
+| Changing the rest of how an app's pages look | Not built yet. |
 
 ### Errors
 
@@ -724,3 +749,4 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.stage_missing`](../errors/journey.stage_missing.md)
 - [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
 - [`journey.stages_invalid`](../errors/journey.stages_invalid.md)
+- [`theme.settings_invalid`](../errors/theme.settings_invalid.md)

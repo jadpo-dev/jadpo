@@ -576,7 +576,7 @@ async fn stepped(
     let refused = |refused: Response| {
         let json = serde_json::from_slice(&refused.body).ok();
         let body = message(&why(app, &form.api, json.as_ref(), locale, locales));
-        finish(refused, &body, locale, Cache::Never)
+        finish(app.table, refused, &body, locale, Cache::Never)
     };
     let Some(plan) = locales else {
         return refused(cant(request_id));
@@ -740,7 +740,7 @@ async fn stepped(
         headers: rekeyed,
         ..Response::default()
     };
-    finish(response, &body, locale, Cache::Back)
+    finish(app.table, response, &body, locale, Cache::Back)
 }
 
 /// The first step with an answer that can't be taken, and why.
