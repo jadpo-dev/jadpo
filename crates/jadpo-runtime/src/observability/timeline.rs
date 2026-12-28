@@ -675,6 +675,22 @@ impl Transaction for Watched {
         })
     }
 
+    fn query_each<'a>(
+        &'a mut self,
+        reads: &'a [crate::Reading<'a>],
+    ) -> LocalFuture<'a, crate::Readings> {
+        Box::pin(async move {
+            let read = self.inner.query_each(reads).await;
+            for (reading, rows) in reads.iter().zip(&read) {
+                let count = rows.as_ref().ok().map(|rows| rows.len() as u64);
+                self.wrote |= reading.loads.is_none() && writes(reading.sql);
+                self.watch
+                    .statement(reading.sql, &reading.params, count, &reading.variants);
+            }
+            read
+        })
+    }
+
     fn version_read(&self, table: &str, id: &SqlValue) -> Option<String> {
         self.inner.version_read(table, id)
     }

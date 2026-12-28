@@ -1,6 +1,7 @@
 """Timing-independent guards shared by the golden application comparison."""
 import hashlib
 import datetime as dt
+import json
 from pathlib import Path
 
 # Jadpo native and its Wasm build on workerd; TypeScript on Bun, Node and workerd.
@@ -14,6 +15,17 @@ def validate_conformance(reports, case_ids):
             or set(observed) != expected
             or any(row.get('status') != 'passed' for row in reports)):
         raise ValueError('All 44 current-source contract cases must pass on all five targets')
+
+
+def contract_failure(stdout, stderr):
+    """What a failed contract run says went wrong: its first failed case, or the end of its errors."""
+    try:
+        failed = [case for case in json.loads(stdout)['cases'] if case['status'] != 'passed']
+        first = failed[0]
+        target = first.get('target') or first.get('runtime')
+        return f'{len(failed)} failed, first {target} {first["id"]}: {first.get("message", "")[:1000]}'
+    except (ValueError, LookupError, TypeError):
+        return stderr.strip()[-1000:] or 'it printed no reason'
 
 
 def validate_build(stamp, inputs):

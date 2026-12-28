@@ -58,6 +58,7 @@ mod screen;
 mod select;
 pub mod watch;
 pub mod what_ran;
+pub mod wire;
 pub mod workerd;
 pub mod workerd_install;
 
