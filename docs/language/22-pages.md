@@ -593,7 +593,7 @@ shown in UTC, and says so. Someone `only:` leaves out gets 403
 
 Text from a record is always shown as text, never read as HTML.
 
-### Pressing a button
+## Pressing a button
 <!-- topic: pressing-buttons -->
 
 Each button is a small form sent to the page's own address, so it works with no
