@@ -300,24 +300,32 @@ a coat depend on its colour. Put the earlier answer in the address of `from:`,
 by its field's name:
 
 ```jadpo fragment
-steps: {
-    colour: {
-        fields: {
-            dye_id: {
-                from: GET /api/coats/dyes
-                name: DyeView.name
+journey GetCoat {
+    ...
+    form: {
+        on_submit: POST /api/coats/purchases
+        steps: {
+            colour: {
+                fields: {
+                    dye_id: {
+                        from: GET /api/coats/dyes
+                        name: DyeView.name
+                    }
+                }
+            }
+            size: {
+                fields: {
+                    cut_id: {
+                        from: GET /api/coats/dyes/{dye_id}/cuts
+                        name: CutView.name
+                        left: CutView.in_stock
+                    }
+                }
             }
         }
+        ...
     }
-    size: {
-        fields: {
-            cut_id: {
-                from: GET /api/coats/dyes/{dye_id}/cuts
-                name: CutView.name
-                left: CutView.in_stock
-            }
-        }
-    }
+    ...
 }
 ```
 
@@ -336,22 +344,26 @@ such as a price, and sends it with them. The route can then refuse it when it
 is out of date, so nobody pays a price they were never shown:
 
 ```jadpo fragment
-form: {
-    on_submit: POST /api/coats/purchases
-    steps: {
-        ...
-    }
-    agrees_to: {
-        cost: {
-            from: GET /api/coats/cuts/{cut_id}/cost
-            name: CostView.cost
+journey GetCoat {
+    ...
+    form: {
+        on_submit: POST /api/coats/purchases
+        steps: {
+            ...
+        }
+        agrees_to: {
+            cost: {
+                from: GET /api/coats/cuts/{cut_id}/cost
+                name: CostView.cost
+            }
+        }
+        if_refused: {
+            CostChanged: {
+                back_to: check
+            }
         }
     }
-    if_refused: {
-        CostChanged: {
-            back_to: check
-        }
-    }
+    ...
 }
 ```
 
