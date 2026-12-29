@@ -5,11 +5,12 @@ A schedule's `on:` isn't a list of `Weekday`s each given once, or, over records,
 ## Why Jadpo refuses it
 
 `on:` says which days of the week a schedule with `at:` runs on, read in
-its zone. Each day is a `Weekday`, and a day given twice adds no run, so
+its zone. Each day is a `Weekday`. A day given twice adds no run, so
 Jadpo refuses the repeat rather than let it look as if the schedule ran
-twice that day. An empty list would never run at all: leave `on:` out to
-run every day. Over records, `on:` may instead read each record's own
-days, a `List<Weekday>` or `Set<Weekday>` field such as `timer.days`.
+twice that day. With an empty list the schedule would never run. To run
+every day, leave `on:` out. When the schedule runs over records, `on:`
+may instead read each record's own days, from a `List<Weekday>` or
+`Set<Weekday>` field such as `timer.days`.
 
 ## What it looks like
 

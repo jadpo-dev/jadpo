@@ -5,11 +5,11 @@ A `locales { }` declaration sets an option that doesn't exist.
 ## Why Jadpo refuses it
 
 `locales` takes `default:`, `supported:` and `in_progress:`, and nothing
-else. There is no `unsupported:` setting, because a locale you don't list is
-already refused: a request field typed `Locale` is decoded like any enum, so
-a tag the application doesn't support is an `invalid_value` failure, and
-choosing a language from an `Accept-Language` header falls back to
-`default:`.
+else. There is no `unsupported:` setting, because a locale you don't
+list is already refused. A request field typed `Locale` is decoded like
+any enum, so a tag the application doesn't support is an `invalid_value`
+failure. Choosing a language from an `Accept-Language` header falls back
+to `default:`.
 
 ## What it looks like
 

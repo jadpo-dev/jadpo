@@ -241,7 +241,9 @@ query authors_named(name: Author.name) -> List<Author> {
 }
 ```
 
-Each author's `id` can then be passed to a query of `Book` that tests a reference to it, or an `include:` can bring the books in under a field of the result.
+Each author's `id` can then be passed to a query of `Book` that tests a
+reference to it. Or an `include:` can bring the books in under a field
+of the result.
 
 ## Related
 

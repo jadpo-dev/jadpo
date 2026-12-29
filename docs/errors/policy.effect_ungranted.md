@@ -142,13 +142,13 @@ error: `POST /tidings` runs `note_tidings`, which nobody may call
 check failed: 1 error, 1 file
 ```
 
-A command to a Matter device is an update of the record its endpoint was
-read from. An endpoint Jadpo can't follow back to one record has no
-`update:` to decide, so the action that sends the command needs a line of
-its own, wherever it is called from and whatever else it touches. Reaching
-the fabric's devices with `home.devices` needs one too. Here a lamp keeps
-a list of parts, and the command goes to one out of the list, though
-anyone may update a `Lamp`:
+A command to a Matter device counts as an update of the record its
+endpoint was read from. When Jadpo can't follow an endpoint back to one
+record, no `update:` decides who may send the command. The action that
+sends it then needs a line of its own, wherever it is called from and
+whatever else it touches. Reaching the fabric's devices with
+`home.devices` needs one too. Here a lamp keeps a list of parts, and the
+command goes to one out of the list, though anyone may update a `Lamp`:
 
 ```jadpo check project=e-effect-ungranted-matter file=config.jadpo hidden
 config {
@@ -250,11 +250,11 @@ error: `POST /lamps/{lamp_id}/on` sends `home.on_off.on` to an endpoint read fro
 check failed: 1 error, 6 files
 ```
 
-A field's own `policy:` can let nobody change it, as a field only the
-identity provider sets does. A route whose action may set such a field
-could only be refused, whether it always sets it or only when the
-request supplies it, as a patch does. Here a user may change their
-display name, but nobody may change their email:
+A field's own `policy:` can let nobody change it, such as a field only
+the identity provider sets. A route whose action may set that field
+could only ever be refused. That is so whether the action always sets
+it, or sets it only when the request supplies it, as a patch does. Here
+a user may change their display name, but nobody may change their email:
 
 main.jadpo:
 
@@ -455,8 +455,8 @@ the application ([A membership role](../language/09-policy.md#a-membership-role)
 A role held in one record lets nobody in here, for the reason above.
 
 **If the action commands a Matter device no record decides**, keep the
-endpoint in a field of the record whose `update:` should decide, and read
-it from the record where the command is sent, as in
+endpoint in a field of the record whose `update:` should decide. Then
+read it from the record where the command is sent, as in
 `home.on_off.on(lamp.endpoint)`. When the action is meant to reach any
 device, as an installer's is, list the action that sends the command:
 
@@ -554,9 +554,10 @@ policy {
 }
 ```
 
-A line that names a user field or a role held in a record lets nobody in
-here, since the device would be reached before a write was refused
-([Commands to a Matter device](../language/09-policy.md#commands-to-a-matter-device)).
+A line here can't name a user field or a role held in a record, because
+it would let nobody in. The device would be reached before a write could
+be refused ([Commands to a Matter
+device](../language/09-policy.md#commands-to-a-matter-device)).
 
 **If a route sets a field nobody may change**, leave the field out of
 what its action writes. For a patch, take it out of the `Input`:

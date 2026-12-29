@@ -4,7 +4,10 @@ A `jadpo privacy` command names an action it doesn't have, or a state or page `r
 
 ## Why Jadpo refuses it
 
-`jadpo privacy requests` lists the data requests people have made, each with its legal deadline. A state or a page it doesn't know would show an empty list, and someone reading that would think there was nothing to do, so it is refused before the database is touched.
+`jadpo privacy requests` lists the data requests people have made, each
+with its legal deadline. If you gave it a state or a page it doesn't
+know, it could only show an empty list, and you might think there was
+nothing to do. So it refuses before it touches the database.
 
 ## What it looks like
 

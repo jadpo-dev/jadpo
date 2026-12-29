@@ -5,9 +5,9 @@ A prompt's type has a field that its prompt file never writes.
 ## Why Jadpo refuses it
 
 A prompt is two files: a type whose fields are the values it is given,
-and a `.prompt` file of text, where each `{field}` placeholder writes one
-of them. The model is sent only that text, so what a reviewer reads in
-the `.prompt` file is exactly what the model gets.
+and a `.prompt` file of text, where each `{field}` writes one of them.
+The model is sent only that text, so what a reviewer reads in the
+`.prompt` file is exactly what the model gets.
 
 A field the text never writes is never sent. Either the text forgot it,
 and the model is missing something the code meant it to have, or the

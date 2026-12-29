@@ -5,11 +5,11 @@ A `jadpo sql --explain` command can't make the disposable database it plans a qu
 ## Why Jadpo refuses it
 
 `jadpo sql <query> --explain` shows PostgreSQL's plan for each statement
-the query sends. PostgreSQL makes a plan only for tables it holds, so the
-command makes a disposable database at the latest migration, as `jadpo
-test` makes one: on the server `JADPO_TEST_DATABASE_URL` names, or on one
-it starts from PostgreSQL's own tools. When it can make none, there is
-nothing to plan on, so the command stops.
+the query sends. PostgreSQL makes a plan only for tables it holds, so
+the command makes a disposable database at the latest migration, as
+`jadpo test` does. It makes it on the server `JADPO_TEST_DATABASE_URL`
+names, or on one it starts from PostgreSQL's own tools. When it can't
+make one, there is nothing to plan on, so the command stops.
 
 Jadpo won't plan on your app's own database instead. That database may be
 production's, and whether to touch it only you can say.

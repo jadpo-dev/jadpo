@@ -4,10 +4,11 @@ An email's attachments may add up to more than its mail package accepts.
 
 ## Why Jadpo refuses it
 
-A mail package says how much it accepts in all, in its `limits: { attachments: }`,
-and each `File` field says the most it may hold. If those could add up to more
-than the package accepts, the largest email would be refused when it was
-sent, at a time when no one is there to fix it.
+A mail package says how much it accepts in all, in its
+`limits: { attachments: }`, and each `File` field says the most it may
+hold. If the fields could add up to more than the package accepts, the
+largest email would be refused when it was sent, with no one there to
+fix it.
 
 ## What it looks like
 

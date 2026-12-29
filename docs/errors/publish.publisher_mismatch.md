@@ -4,11 +4,12 @@ A release names another publisher than the one asked to publish it.
 
 ## Why Jadpo refuses it
 
-`package.jadpo` names a package's publisher so a fork can't be published as the
-original. The registry reads that name from the release and holds it to what it
-knows: a repository's earlier releases are one publisher's, a name is released
-from one repository, and a signed-in member asks as one publisher. A release
-that disagrees is refused, whoever would have confirmed it.
+`package.jadpo` names a package's publisher so a fork can't be published
+as the original. The registry reads that name from the release and
+compares it with what it knows. All of a repository's releases come from
+one publisher, a name is released from one repository, and a signed-in
+member asks as one publisher. A release that disagrees is refused,
+whoever would have confirmed it.
 
 ## What it looks like
 

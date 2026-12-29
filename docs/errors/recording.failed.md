@@ -5,12 +5,13 @@ A recording by `jadpo package record` or `jadpo ai record` got no answer worth k
 ## Why Jadpo refuses it
 
 `jadpo package record` calls one operation of a provider's sandbox once
-and keeps the answer as that operation's recording, which tests and
-`jadpo dev` answer from; `jadpo ai record` does the same for a prompt's
-model. A recording is only worth keeping if it is an answer the
-operation's types read. When the call can't be made, gets no answer, or
-gets one that doesn't decode, nothing is recorded, so no test ever
-answers from it.
+and keeps the answer as that operation's recording. Tests and
+`jadpo dev` answer from it. `jadpo ai record` does the same for a
+prompt's model.
+
+A recording is only worth keeping if the operation's types can read the
+answer. When the call can't be made, gets no answer, or gets one that
+doesn't decode, nothing is recorded, so no test ever answers from it.
 
 ## What it looks like
 
@@ -115,13 +116,16 @@ error: The sandbox didn't answer `couriers.parcels.get`
 and ask you which fix you want, because the choice is yours to make: it
 decides which of Acme's services the call reaches.
 
-An answer the operation's types don't read is refused the same way,
-with the field that didn't decode and the type to correct, which your
-agent can do. So is an answer to an operation with no `output:` that no
-type can be written from, such as `null` or a list of several kinds of
-value: nothing is written, and your agent gives the operation an
-`output:` from the provider's documentation. `jadpo ai record` says the same of a model that gave no
-answer, or a fixture that failed before anything was asked.
+An answer the operation's types can't read is refused the same way. The
+error names the field that didn't decode and the type to correct, which
+your agent can do.
+
+An operation with no `output:` may get an answer that no type can be
+written from, such as `null` or a list of several kinds of value.
+Nothing is written then either, and your agent gives the operation an
+`output:` from the provider's documentation. `jadpo ai record` says the
+same when a model gave no answer, or when a fixture failed before
+anything was asked.
 
 ## How to fix it
 

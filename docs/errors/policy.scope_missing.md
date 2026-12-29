@@ -10,10 +10,10 @@ reference to the scope: an editor of a company may read the ledgers whose
 `company_id` names that company. A `Ledger` with no `company_id` has no
 company, so `CompanyRole.editor` could never let anyone in.
 
-Naming a tenant in root `policy { }` works the same way. Every grant on a
-tenant's records applies only within the tenants where the caller has a
-membership, so each entity needs its own reference to the tenant, or
-says that every tenant shares it.
+Naming a tenant in root `policy { }` works the same way. Every grant on
+a tenant's records applies only within the tenants where the caller has
+a membership. So each entity needs its own reference to the tenant, or
+has to say that every tenant shares it.
 
 ## What it looks like
 

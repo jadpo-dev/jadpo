@@ -5,11 +5,10 @@ A later run's `run:` isn't one call of an action in the calling action's own dom
 ## Why Jadpo refuses it
 
 A later run starts after the action that asked for it has committed and
-returned, so what it runs is written as a subscriber's `run:` is: one
-call of an action in the same domain, whose arguments are worked out now
-and saved with the run. Anything else, such as an action's name without
-a call or a function, has no action for the run to call, and without
-`after:` there is no time to run it at.
+returned. So `run:` is written as a subscriber's is: one call of an
+action in the same domain, whose arguments are worked out now and saved
+with the run. An action's name without a call, or a function, gives the
+run no action to call. Without `after:`, there is no time to run it at.
 
 ## What it looks like
 

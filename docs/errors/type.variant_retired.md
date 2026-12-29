@@ -4,11 +4,12 @@ Code writes a retired code of a closed list, one its authority no longer issues,
 
 ## Why Jadpo refuses it
 
-A closed list keeps a code its authority withdraws, so stored data and old
-messages still read, but new code that writes one is refused: a shipment
-can't be sent to Yugoslavia. A `match` arm on a retired code only reads,
-so it isn't refused. Code that reads old records may name the code on
-purpose, which only you know, so you can decline this with a reason.
+A closed list keeps a code its authority withdraws, so stored data and
+old messages can still be read. New code that writes one is refused: a
+shipment can't be sent to Yugoslavia. A `match` arm on a retired code
+only reads, so it isn't refused. Code that reads old records may name
+the code on purpose, which only you know, so you can decline this with a
+reason.
 
 ## What it looks like
 
@@ -69,9 +70,9 @@ function to_belgrade() -> Consignment {
 
 The consignment now goes to Serbia, under the code in use today.
 
-**If the old code is what you mean**, write a decline line with the reason
-directly above the declaration that writes it, with the code in a `var` of
-its own:
+**If the old code is what you mean**, put the code in a `var` of its
+own. Then write a decline line with the reason directly above the
+declaration that writes it:
 
 ```jadpo fragment
 decline type.variant_retired: "Reissues paperwork for consignments sent before the code was withdrawn"

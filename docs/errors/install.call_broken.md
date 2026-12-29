@@ -5,12 +5,15 @@ A change to the app's API breaks a call another app in the same repository makes
 ## Why Jadpo refuses it
 
 Another Jadpo app calls yours through a package made from your API
-(`jadpo package add ../depot`). When both apps live in one repository,
-`jadpo check` in your app reads the other apps' `jadpo.lock` files,
+(`jadpo package add ../depot`). When both apps are in one repository,
+`jadpo check` in your app reads the other apps' `jadpo.lock` files. It
 compares the package each made from your folder with the one your API
-makes now, and names every call the change breaks: a route gone, a field
-callers must now send, a rule that now refuses what they send, or a
-field they read gone or retyped.
+makes now, and names every call the change breaks:
+
+- a route that is gone
+- a field callers must now send
+- a rule that now refuses what they send
+- a field they read that is gone or has another type
 
 An acceptance lets a breaking change through for clients nobody can
 see. These callers can be seen, and moved in the same change, so an

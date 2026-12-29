@@ -4,13 +4,17 @@ A query reads an entity kept in Redis in a way only a database can serve, such a
 
 ## Why Jadpo refuses it
 
-Redis keeps no indexes of its own. Jadpo finds a record there by its
-`id`, by the key it keeps for each value of a field with `unique: true`,
-or, for a field `indexes:` lists, by the set it keeps for each value,
-which gives a page in creation order and its `count()`. A query that
-asks anything else, a range, `in`, `or`, an `order:`, an `include:`,
-`matches`, a search inside text or a `geo.` test, would have to read
-every record, and Redis keeps no list of them.
+Redis keeps no indexes of its own. Jadpo can find a record there in
+three ways:
+
+- by its `id`
+- by the key it keeps for each value of a field with `unique: true`
+- by the set it keeps for each value of a field `indexes:` lists, which
+  gives a page in creation order and its `count()`
+
+Anything else would have to read every record, and Redis keeps no list
+of them. That rules out a range, `in`, `or`, an `order:`, an `include:`,
+`matches`, a search inside text and a `geo.` test.
 
 ## What it looks like
 

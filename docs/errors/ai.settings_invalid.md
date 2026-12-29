@@ -4,19 +4,27 @@ The application's `ai:` holds a setting it doesn't take, or leaves out one it ne
 
 ## Why Jadpo refuses it
 
-`application { ai: }` says how the app reaches a model: `connection:`,
-a connection with `driver: Driver.openai_compatible` or to a package
-that fills `ai`, and `models:`, the models it asks, each a `ModelId`
-setting, with `default` among them. A model is a setting so that moving
-to another is a reviewed change to configuration, and a `ModelId`
-always names a provider and a model, never free text a typo can slip
-into. Jadpo refuses a model that isn't a `ModelId` setting, `models:`
-without `default`, a connection that answers no model and a key `ai:`
-doesn't take, since each leaves a call asking something other than
-what the reader of `app.jadpo` sees. `keep_content:` is checked the same
-way: each prompt it lists is one of the app's, `keep:` a duration from
-`1d` to `3650d`, and its store the one everyone who signs in is kept in
-([Keeping prompts and answers](../language/21-ai.md#keeping-prompts-and-answers)).
+`application { ai: }` says how the app reaches a model. It needs two
+settings:
+
+- `connection:` names a connection with `driver:
+  Driver.openai_compatible`, or one to a package that fills `ai`.
+- `models:` lists the models the app asks, each a `ModelId` setting,
+  with `default` among them.
+
+A model is a setting so that moving to another is a reviewed change to
+configuration. A `ModelId` always names a provider and a model, so a
+typo can't slip in as free text.
+
+Jadpo refuses a model that isn't a `ModelId` setting, `models:` without
+`default`, a connection that answers no model and a key `ai:` doesn't
+take. Each would leave a call asking something other than what the
+reader of `app.jadpo` sees.
+
+`keep_content:` is checked the same way. Each prompt it lists must be
+one of the app's, and `keep:` a duration from `1d` to `3650d`. Its store
+must be the one that holds everyone who signs in ([Keeping prompts and
+answers](../language/21-ai.md#keeping-prompts-and-answers)).
 
 ## What it looks like
 
@@ -170,9 +178,9 @@ application {
 }
 ```
 
-A call that names no model now asks `meta-llama/Llama-3.1-8B-Instruct`,
-and a value for `drafting_model` that doesn't name a provider and a
-model, such as `llama`, stops the app at start.
+A call that names no model now asks `meta-llama/Llama-3.1-8B-Instruct`.
+If `drafting_model` is given a value that doesn't name a provider and a
+model, such as `llama`, the app stops at start.
 
 **If `models:` has no `default`**, name the model a call asks when it
 names none `default`. In `app.jadpo`:

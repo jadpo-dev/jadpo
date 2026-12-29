@@ -4,11 +4,11 @@ An entity's `search:` holds something it doesn't take, or leaves out what it nee
 
 ## Why Jadpo refuses it
 
-`search:` says which of an entity's fields people search its records by
-and what language their words are in, and the compiler builds the
-column, the index and the migration from exactly that. A field that
-isn't text has no words to search, and a search with no language can't
-tell a word's stem or its stop words, so Jadpo won't guess either. Here
+`search:` says which of an entity's fields people search its records by,
+and what language their words are in. The compiler builds the column,
+the index and the migration from exactly that. A field that isn't text
+has no words to search. Without a language, a search can't tell a word's
+stem or which common words to skip. Jadpo won't guess either. Here
 `priority` is a number:
 
 ## What it looks like
@@ -86,9 +86,12 @@ error: `Todo`'s `search:` doesn't say what language its words are in
 check failed: 1 error, 1 file
 ```
 
-So is a field that isn't the entity's, a field listed twice, a setting
-`search:` doesn't take, a language that isn't one of `SearchLanguage`'s,
-and a field stored as `jadpo_search`, the column the words are kept in.
+Each of these is refused in the same way:
+
+- a field that isn't the entity's, or a field listed twice
+- a setting `search:` doesn't take
+- a language that isn't one of `SearchLanguage`'s
+- a field stored as `jadpo_search`, the column the words are kept in
 
 ## How to fix it
 

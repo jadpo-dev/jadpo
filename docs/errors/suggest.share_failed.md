@@ -4,13 +4,15 @@ Jadpo HQ couldn't be reached, or refused what `jadpo suggest share` sent, so the
 
 ## Why Jadpo refuses it
 
-`jadpo suggest share` sends the hashes of what a suggest session
-learned, the suggestions taken, ignored and found, to Jadpo HQ at the
-address `JADPO_SUGGEST_HQ` gives. A connection that fails or times out,
-and HQ's own trouble, are tried again up to three times over three and a
-half seconds. When the last try fails, or HQ refuses what was sent, the
-command stops, sends nothing more, and keeps every entry in
-`.jadpo/suggest_pending` for the next run, so nothing is lost.
+`jadpo suggest share` sends Jadpo HQ the hashes of what a suggest
+session learned: the suggestions taken, ignored and found. It sends them
+to the address `JADPO_SUGGEST_HQ` gives. When a connection fails or
+times out, or HQ has trouble of its own, the command tries again, up to
+three times over three and a half seconds.
+
+When the last try fails, or HQ refuses what was sent, the command stops
+and sends nothing more. It keeps every entry in `.jadpo/suggest_pending`
+for the next run, so nothing is lost.
 
 Jadpo won't send the entries somewhere else, or drop them: where your
 project's hashes go, and whether they go at all, is yours to decide.

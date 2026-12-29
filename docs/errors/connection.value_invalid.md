@@ -4,11 +4,11 @@ A connection's key holds a value it can't take, such as a credential that isn't 
 
 ## Why Jadpo refuses it
 
-A connection's values are read from each deployment, and each key has a shape
-it must be: a credential comes from a secret setting that code never sees,
-`sandbox:` names the package's own operations and resources, and `erasure:`
-names a field of a person's record. Each of these can only be checked against
-what the key means, and the wrong shape either leaks a secret or does nothing.
+A connection's values are read from each deployment, and each key takes
+one kind of value. A credential comes from a secret setting that code
+never sees, `sandbox:` names the package's own operations and resources,
+and `erasure:` names a field of a person's record. A value of the wrong
+kind either leaks a secret or does nothing.
 
 ## What it looks like
 
@@ -229,11 +229,12 @@ check failed: 1 error, 12 files
 next: jadpo fix  fixes this error for you, then checks again
 ```
 
-`erasure: { key: }` names the field of the person's record holding what the
-provider knows them by, so it is a field of a `person: true` entity, of the
-type the package's `erasure:` `by:` names. Each of these is this error, such
-as `` `pay`'s `erasure:` key `User.plan` isn't a `CustomerId` ``
-([Erasure at providers](../language/15-personal-data.md#erasure-at-providers)).
+`erasure: { key: }` names the field that holds what the provider knows
+the person by. It has to be a field of a `person: true` entity, of the
+type the package names in `by:` under its own `erasure:`. Anything else
+is this error, such as
+`` `pay`'s `erasure:` key `User.plan` isn't a `CustomerId` `` ([Erasure
+at providers](../language/15-personal-data.md#erasure-at-providers)).
 
 A driver's keys are held to their own shapes, such as a whole number of at
 least 1 for `namespace:`:

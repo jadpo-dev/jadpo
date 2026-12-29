@@ -4,14 +4,13 @@ A subscriber failed for good during a test, or its rerun no longer matched the r
 
 ## Why Jadpo refuses it
 
-In a test, what a step emits is delivered before the next line runs, so a
-subscriber's failure is part of what the step did. A delivery that fails
-for good, because its failure isn't worth retrying, on its last attempt or
-on a fault, ends the test, since whatever the test checked next would rest
-on work that never happened. The report names the event, the subscriber
-and the attempt, then the failure as
-[`test.unexpected_failure`](../errors/test.unexpected_failure.md) shows
-one.
+In a test, what a step emits is delivered before the next line runs, so
+a subscriber's failure is part of what the step did. A delivery fails
+for good when its failure isn't worth retrying, when it fails on its
+last attempt, or on a fault. That ends the test, since whatever it
+checked next would rest on work that never happened. The report names
+the event, the subscriber and the attempt, then shows the failure as
+[`test.unexpected_failure`](../errors/test.unexpected_failure.md) does.
 
 ## What it looks like
 

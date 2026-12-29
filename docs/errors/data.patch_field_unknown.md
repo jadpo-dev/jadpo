@@ -4,9 +4,9 @@ A patch's `Input` has a field the entity doesn't, or its `when_supplied:` names 
 
 ## Why Jadpo refuses it
 
-A patch sets each field its input supplies on the entity's field of the
-same name, so every field of the input has to be one of the entity's.
-`when_supplied:` acts when the request supplied one of the patch's fields,
+A patch copies each field its input supplies to the entity's field of
+the same name, so every field of the input has to be one of the
+entity's. `when_supplied:` acts when the request supplied a given field,
 so it has to name one of the input's.
 
 ## What it looks like

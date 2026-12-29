@@ -4,11 +4,11 @@ An API's `authentication:` isn't a list of sign-in methods the application decla
 
 ## Why Jadpo refuses it
 
-An API's `authentication:` says who can call anything in it, so each entry
-has to be a way of signing in the application has set up. A method nobody
-declared could never sign anyone in, and Jadpo won't drop it or read it as
-another method, because either would change who can reach the API. Each
-method is listed once.
+An API's `authentication:` says who can call anything in it, so each
+entry has to be a sign-in method the application has set up. A method
+nobody declared could never sign anyone in. Jadpo won't drop it or read
+it as another method, because either would change who can reach the API.
+Each method is listed once.
 
 ## What it looks like
 

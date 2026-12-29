@@ -5,9 +5,9 @@ A comparison is written with another language's operator instead of `==` or `!=`
 ## Why Jadpo refuses it
 
 `===` and `!==` compare without converting types in JavaScript and
-TypeScript, and Jadpo's `==` and `!=` never convert between types, so there
+TypeScript. Jadpo's `==` and `!=` never convert between types, so there
 is no stricter form to ask for. SQL's `<>` and `=`, and the tests for a
-missing value `IS NULL` and `is None`, are this error too: each has one
+missing value `IS NULL` and `is None`, are this error too. Each has one
 Jadpo spelling, written with `==` or `!=`.
 
 ## What it looks like

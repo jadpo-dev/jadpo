@@ -4,17 +4,21 @@ A `WEBSOCKET` route takes no message and hears no channel, takes something other
 
 ## Why Jadpo refuses it
 
-A WebSocket route stays open for messages both ways. Each message from the
-client is the `Input` that `input:` names, the action `run:` names runs
-for it, and what the action returns is the message's reply, of the type
-`output:` names, as on a `POST`. Every message gets a reply, so a socket
-that takes messages names the reply's type, `Unit` for one with no `data`.
-A socket has no status and no response of its own, so `status:`,
-`settle:` and the other items only a request holds mean nothing on one,
-and a route that takes no message and hears no channel would hold a
-connection open for nothing. `opened:` runs as the socket opens, before
-any message, and `closed:` once it has ended, so neither has a message to
-pass as `input`, and `opened:` has no `close` to pass.
+A WebSocket route stays open for messages both ways. Each message from
+the client is the `Input` that `input:` names, and the action `run:`
+names runs for it. What the action returns is the message's reply, of
+the type `output:` names, as on a `POST`. Every message gets a reply, so
+a socket that takes messages names the reply's type, which is `Unit` for
+a reply with no `data`.
+
+Some settings mean nothing on a socket. It has no status and no response
+of its own, so it can't have `status:`, `settle:` or the other items
+only a request holds. A route that takes no message and hears no channel
+would hold a connection open for nothing.
+
+`opened:` runs as the socket opens, before any message, and `closed:`
+once it has ended. So neither has a message to pass as `input`, and
+`opened:` has no `close` to pass.
 
 ## What it looks like
 

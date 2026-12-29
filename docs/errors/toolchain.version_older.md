@@ -46,17 +46,17 @@ decides which Jadpo release line the project is written for.
 When the installed `jadpo` tried to fetch the release and couldn't, the
 reason starts with why, and the next step fits the cause:
 
-- GitHub couldn't be reached: run the command again once this machine
+- GitHub couldn't be reached. Run the command again once this machine
   can reach github.com.
-- GitHub's API refused for its hourly limit: run the command again in
-  an hour.
-- No release of the line is published: name a published line in
+- GitHub's API refused because of its hourly limit. Run the command
+  again in an hour.
+- No release of the line is published. Name a published line in
   `jadpo:`.
-- There is no cache folder to keep the release in: set
-  `XDG_CACHE_HOME` to one.
-- The download failed its SHA-256 or attestation check: run the command
-  again to fetch it afresh, and if it fails the same way, install the
-  newest `jadpo`, whose trusted root may be newer.
+- There is no cache folder to keep the release in. Set `XDG_CACHE_HOME`
+  to one.
+- The download failed its SHA-256 or attestation check. Run the command
+  again to fetch it afresh. If it fails the same way, install the newest
+  `jadpo`, whose trusted root may be newer.
 
 When `jadpo.lock` pins an exact release, the error names that release,
 and the reason says the lock pins it. If no such release is published,
@@ -75,7 +75,7 @@ The installed `jadpo` then runs the release the project names, fetching
 it once if it doesn't keep it, and the command's own output follows.
 
 **If the project should move up to this `jadpo`'s line**, bring its code
-up to that line, then name it: in `app.jadpo`, the major and minor
+up to that line, then name it. In `app.jadpo`, write the major and minor
 numbers `jadpo --version` shows, in place of `X.Y`:
 
 ```jadpo fragment

@@ -4,10 +4,11 @@ The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSO
 
 ## Why Jadpo refuses it
 
-`jadpo package protocol <document>` checks a file, an `https://` address, or
-an `http://` address on this machine. A file that isn't there, an answer other
-than 200, or text that isn't JSON says nothing about whether the registry
-conforms, so it is an error of its own and not a list of differences.
+`jadpo package protocol <document>` checks a file, an `https://`
+address, or an `http://` address on this machine. The file may not be
+there, the answer may not be a 200, or the text may not be JSON. None of
+those says whether the registry conforms, so this is an error of its own
+and not a list of differences.
 
 ## What it looks like
 

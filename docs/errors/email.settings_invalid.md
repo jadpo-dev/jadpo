@@ -4,11 +4,11 @@ An application's `email:` or `display_name:` setting is invalid.
 
 ## Why Jadpo refuses it
 
-`email:` names the connection every email goes through, one that provides
-`email`, and the address they are from, and `display_name:` is the
-application's name as its readers see it. If either is wrong, every email
-would fail in the same way when it was sent, so Jadpo stops at the setting
-instead.
+`email:` names the connection every email goes through, which has to
+provide `email`, and the address they are from. `display_name:` is the
+application's name as its readers see it. If either is wrong, every
+email would fail in the same way when it was sent, so Jadpo stops at the
+setting instead.
 
 ## What it looks like
 
@@ -100,9 +100,9 @@ error: `app.display_name` is written, but the application has no `display_name:`
 check failed: 1 error, 3 files
 ```
 
-An `email:` that isn't a block, has an option it doesn't take or leaves one
-out, a `from:` that isn't an address, and a `display_name:` that isn't the
-name written out are all refused the same way.
+The same error reports an `email:` that isn't a block, has an option it
+doesn't take or leaves one out. It also reports a `from:` that isn't an
+address, and a `display_name:` that isn't written out as text.
 
 ## How to fix it
 

@@ -4,7 +4,9 @@ A `jadpo` command line has a flag the command doesn't take.
 
 ## Why Jadpo refuses it
 
-A flag that isn't one could be a typo for another, and running the command without it would do something you didn't ask for, such as printing text where JSON was expected. So nothing runs, and the nearest flag is named.
+An unknown flag could be a typo for another. Running the command without
+it could do something you didn't ask for, such as printing text where
+you wanted JSON. So nothing runs, and the error names the nearest flag.
 
 ## What it looks like
 

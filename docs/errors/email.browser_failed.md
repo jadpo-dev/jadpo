@@ -4,11 +4,11 @@ A `jadpo email open` command couldn't start the browser to open a mail's link.
 
 ## Why Jadpo refuses it
 
-`jadpo email open <mail> <link>` opens a link of a mail the dev inbox
-caught in your browser: the program `BROWSER` names, or else the
-system's opener, `open` on a Mac and `xdg-open` elsewhere. When that
-program isn't there, or can't be run, nothing opens, so the command says
-which program it tried and gives the link to open by hand.
+`jadpo email open <mail> <link>` opens a link from a mail the dev inbox
+caught in your browser. It runs the program `BROWSER` names, or else the
+system's opener, which is `open` on a Mac and `xdg-open` elsewhere. When
+that program isn't there, or can't be run, nothing opens. The command
+then says which program it tried, and gives the link to open by hand.
 
 Jadpo won't choose a browser for you: which program opens links on your
 machine is yours to set.
@@ -16,9 +16,9 @@ machine is yours to set.
 ## What it looks like
 
 `jadpo dev` caught a welcome mail, and `BROWSER` names a program that
-isn't installed. The output was copied from a run rather than checked,
-since a mail reaches the inbox only through `jadpo dev`; the mail was
-written into `build/dev/inbox` as `jadpo dev` writes it:
+isn't installed. A mail reaches the inbox only through `jadpo dev`, so
+the output was copied from a run rather than checked. For that run, the
+mail was written into `build/dev/inbox` as `jadpo dev` writes it:
 
 ```jadpo check project=e-browser-failed file=app.jadpo hidden
 application {}

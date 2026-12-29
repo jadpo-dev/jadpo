@@ -61,9 +61,10 @@ The version row passes with the next minor version, 2.1.0, and the
 surface is written for it.
 
 **If the change is worth breaking for**, publish it as a new package,
-`Postcodes.v3`, in a folder of its own: its `package.jadpo` names
+`Postcodes.v3`, in a folder of its own. Its `package.jadpo` names
 `Postcodes.v3`, and `Postcodes.v2` stays as it was released. Its first
-release is 3.0.0, the major version its label names. Run the bar there:
+release is 3.0.0, from the major version its label names. Run the
+publishing checks there:
 
 ```sh
 jadpo package check

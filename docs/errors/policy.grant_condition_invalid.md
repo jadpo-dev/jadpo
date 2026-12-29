@@ -7,13 +7,13 @@ A grant's `when:` tests something other than the record's own fields.
 A `when:` lets an entry in a grant list in only while the record's own
 fields say so, such as a shopping list that is for the whole household.
 Jadpo adds the condition to the `WHERE` of every statement that reads or
-changes those records, beside the entry it narrows, so it can test only
+changes those records, beside the entry it narrows. So it can test only
 the record the statement reaches.
 
 A parameter isn't there when a query lists records, and the caller is
 already who the entry names. Another record's fields belong to that
-record's own policy: whoever may read a record you point at is let in by
-naming that record's grant, not by testing its fields.
+record's own policy. To let in whoever may read a record you point at,
+name that record's grant, and don't test its fields.
 
 ## What it looks like
 

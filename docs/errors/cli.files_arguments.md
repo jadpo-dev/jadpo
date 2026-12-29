@@ -4,11 +4,11 @@ A `jadpo files` command names an action it doesn't have, a store the app doesn't
 
 ## Why Jadpo refuses it
 
-`jadpo files` reaches a store of files by its connection in `app.jadpo`,
-and a file by the key the runtime made for it. It never acts on another
-store or file for a name it doesn't know, never writes over a local file,
-and never puts bytes under a key that already holds a file, since a file
-never changes once it is kept.
+`jadpo files` finds a store of files by its connection in `app.jadpo`,
+and a file by the key Jadpo gave it when the app ran. It never acts on
+another store or file when it doesn't know the name, and never writes
+over a local file. A file never changes once it is kept, so it also
+never puts bytes under a key that already holds one.
 
 ## What it looks like
 

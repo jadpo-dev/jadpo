@@ -5,16 +5,17 @@ An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a f
 ## Why Jadpo refuses it
 
 `allowed_origins:` lists the origins a browser may call the API from
-([Calls from another origin](../language/07-http.md#calls-from-another-origin)).
-A web app's origin differs between deployments, `https://app.example.com`
-in production and `http://localhost:5173` on your machine, so it comes
-from a `Url` setting, which each deployment gives its own value. Only a
-desktop or mobile shell's origin, which is fixed and isn't `http` or
-`https`, is written as text.
+([Calls from another
+origin](../language/07-http.md#calls-from-another-origin)). A web app's
+origin differs between deployments, such as `https://app.example.com` in
+production and `http://localhost:5173` on your machine. So it comes from
+a `Url` setting, which each deployment gives its own value. Only the
+origin of a desktop or mobile shell is written as text, because it is
+fixed and isn't `http` or `https`.
 
-`"*"` and `"null"` are refused too. `*` would let every site call the API
-as the person signed in, and `null` is the origin a sandboxed frame or a
-local file sends, which any page can make.
+`"*"` and `"null"` are refused too. `*` would let every site call the
+API as the person signed in. `null` is what a sandboxed frame or a local
+file sends, and any page can make one of those.
 
 ## What it looks like
 

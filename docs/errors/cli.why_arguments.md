@@ -4,7 +4,16 @@ A `jadpo why` command names nothing to explain, an id nothing kept, an entity or
 
 ## Why Jadpo refuses it
 
-`jadpo why` explains one decision: for a request, an event or a delivery `jadpo dev` kept, by its id; for a request a production log holds, by its id and `--log`; for a record, by its entity and id; or for a schedule, by its name. An id or a name it doesn't know could be a typo for another, so it names the nearest it has rather than guessing.
+`jadpo why` explains one decision. You name what to explain in one of
+these ways:
+
+- a request, an event or a delivery that `jadpo dev` kept, by its id
+- a request in a production log, by its id and `--log`
+- a record, by its entity and id
+- a schedule, by its name
+
+An id or a name it doesn't know could be a typo for another, so the
+command names the nearest one it has and explains nothing.
 
 ## What it looks like
 

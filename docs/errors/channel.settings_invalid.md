@@ -4,16 +4,21 @@ A channel's `key:`, `message:` or `wire_name:` is missing, or isn't what a chann
 
 ## Why Jadpo refuses it
 
-A channel's `key:` splits its messages so each socket hears only its own
-part, and who may hear a key is who may read the record it names, so a
-key is an entity's `id`, never another field. Its `message:` is the
-`Output` every subscriber is sent, and its `wire_name:` the `type` each
-message carries to the client, which mustn't be one of the frames Jadpo
-sends itself, `reply`, `failure` or `pong`. In an app with a `tenant:`,
-every channel has a key: a request has no tenant of its own, and a caller
-may belong to several, so a socket names the tenant it hears, and a
-channel for a whole tenant is keyed by the tenant's `id`. Jadpo won't
-guess which record a key names or what a message holds.
+A channel's settings are checked for these reasons:
+
+- `key:` splits the messages so that each socket hears only its own
+  part. Whoever may read the record a key names may hear that key, so a
+  key is an entity's `id`, never another field.
+- `message:` is the `Output` every subscriber is sent.
+- `wire_name:` is the `type` each message carries to the client. It
+  mustn't be one of the frames Jadpo sends itself, `reply`, `failure` or
+  `pong`.
+
+In an app with a `tenant:`, every channel has a key. A request has no
+tenant of its own, and a caller may belong to several, so a socket names
+the tenant it hears. A channel for a whole tenant is keyed by the
+tenant's `id`. Jadpo won't guess which record a key names or what a
+message holds.
 
 ## What it looks like
 
@@ -162,9 +167,9 @@ says who may subscribe under `channels:`
 ([`policy.channel_ungranted`](policy.channel_ungranted.md)). An app with a
 `tenant:` has no such stream.
 
-**If every member of a tenant hears every message**, in an app with
-`tenant: Household`, key the channel by the household's `id`, and name
-the household in the socket's `subscribe:`:
+**If every member of a tenant hears every message**, key the channel by
+the tenant's `id`, and name the tenant in the socket's `subscribe:`.
+This app has `tenant: Household`:
 
 ```jadpo fragment
 type HouseholdAlerts = Channel {

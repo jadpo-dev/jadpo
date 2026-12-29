@@ -5,37 +5,49 @@ A connection in `publishing:` isn't one events are published through, an entity'
 ## Why Jadpo refuses it
 
 `publishing:` sends chosen events to other systems once the action that
-emits them commits. Each entry is named after a connection with
-`driver: Driver.webhook`, the one address its events are posted to,
-signed, natively `driver: Driver.kafka`, the topic its events are written
-to, `driver: Driver.websocket`, a device's socket its events are
-written to as frames, or `driver: Driver.mqtt`, a broker whose topics,
-listed under `topics:`, its events are published to, from a Worker `driver: Driver.cloudflare_queues`, a queue its events
-are sent to, or a connection to a package whose
-`provides/publishing.jadpo` says how it sends each event. A database's
-connection posts nothing, a package that doesn't provide `publishing`
-can't publish, and a queue the app receives is never published to, since
-its messages would come back as the app's own events. The entry lists, in
-`events:`, the events it publishes, and each becomes another system's
-contract: a receiver writes code against its fields. So only an event a
-domain offers as `public` leaves, or the built-in `AuditEntryRecorded`
-while an entity keeps an audit trail, and each is named outside by its
-`wire_name:`, or its domain and name, no two alike through one
-connection. Jadpo never guesses which events you meant to share. A
-device's socket or broker may also take a package's public event, a
-command in the device's own spelling, which names its type with a text
-`wire_name:`; and its entry says how long an event stays worth sending,
-`expires_after:`, at most 24 hours, since a command a device gets an hour
-late, to open a door or start a heater, can do harm. A broker's topic has
-no wildcards, takes each event under one topic only, fills each `{name}`
-level from a field every event it lists has, and is never one the same
-connection receives, since the app would hear its own events back.
+emits them commits. Each entry is named after a connection, and only
+some connections can publish:
 
-An entity's `webhooks:` lists the events the addresses its records
-register receive, chosen the same way, and each one names the record
-whose addresses get it in its one field typed `<Entity>.id`. Without that
-field, or with two, Jadpo can't tell which customer an event belongs to,
-and it never sends one customer's event to another's address.
+| Connection | Where its events go |
+|---|---|
+| `driver: Driver.webhook` | posted to one address, signed |
+| `driver: Driver.kafka`, natively | written to a topic |
+| `driver: Driver.websocket` | written to a device's socket, as frames |
+| `driver: Driver.mqtt` | published to a broker's topics, listed under `topics:` |
+| `driver: Driver.cloudflare_queues`, from a Worker | sent to a queue |
+| a package's | sent as its `provides/publishing.jadpo` says |
+
+A database's connection posts nothing, and a package that doesn't
+provide `publishing` can't publish. A queue the app receives is never
+published to, since its messages would come back as the app's own
+events.
+
+`events:` lists the events the entry publishes. Each becomes another
+system's contract, because a receiver writes code against its fields. So
+Jadpo never guesses which events you meant to share. An event leaves
+only if a domain offers it as `public`, or if it is the built-in
+`AuditEntryRecorded` while an entity keeps an audit trail. Outside, each
+is named by its `wire_name:`, or its domain and name, and no two may be
+alike through one connection.
+
+An entry for a device's socket or a broker has two more rules. It may
+also take a package's public event, a command in the device's own
+spelling, which names its type with a text `wire_name:`. It says how
+long an event stays worth sending in `expires_after:`, at most 24 hours.
+A device that gets a command an hour late, to open a door or start a
+heater, can do harm.
+
+A broker's topic has no wildcards, and takes each event under one topic
+only. It fills each `{name}` level from a field that every event it
+lists has. It is never a topic the same connection receives, since the
+app would hear its own events back.
+
+An entity's `webhooks:` lists the events sent to the addresses its
+records register, chosen by the same rules. Each event names the record
+whose addresses get it, in its one field typed `<Entity>.id`. Without
+that field, or with two, Jadpo can't tell which customer an event
+belongs to, and it never sends one customer's event to another's
+address.
 
 ## What it looks like
 
@@ -293,11 +305,10 @@ check failed: 1 error, 4 files
 
 ## How to fix it
 
-**If the event should reach another system**, give its address and the
-secret each event is signed with to a connection with `driver:
-Driver.webhook`, name that connection in `publishing:`, and make the
-event `public`.
-In `app.jadpo`:
+**If the event should reach another system**, make three changes. Give a
+connection with `driver: Driver.webhook` the system's address and the
+secret each event is signed with, name that connection in `publishing:`,
+and make the event `public`. In `app.jadpo`:
 
 ```jadpo fragment
     connections: {
@@ -363,13 +374,13 @@ public type ParcelShipped = Event {
 ```
 
 Each `ParcelShipped` is now posted to the address in
-`config.partner_hook_url` once the action that emits it commits, signed
-with `config.partner_hook_secret`, and tried again while the partner's
-server is down.
+`config.partner_hook_url` once the action that emits it commits. It is
+signed with `config.partner_hook_secret`, and tried again while the
+partner's server is down.
 
 **If the event goes to the addresses a customer registers**, keep one
-field typed `<Entity>.id`, naming the record whose addresses receive it,
-and set it where the event is emitted. In
+field typed `<Entity>.id`, naming the record whose addresses receive it.
+Set it where the event is emitted. In
 `domains/market/events/order_moved.jadpo`:
 
 ```jadpo fragment

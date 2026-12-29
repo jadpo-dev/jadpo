@@ -4,12 +4,11 @@ Nothing was typed at the prompt of `jadpo config set` or `jadpo config push`, or
 
 ## Why Jadpo refuses it
 
-`jadpo config set` stores the one value you type at its prompt. An
-empty answer would leave the setting unset, which `jadpo config check`
-already reports, so it stores nothing rather than an empty value. For a
-secret it also turns off the terminal's echo first, and if the terminal
-won't hide what you type, it reads nothing at all rather than show the
-secret on screen.
+`jadpo config set` stores the one value you type at its prompt. An empty
+answer would leave the setting unset, which `jadpo config check` already
+reports, so the command stores nothing. For a secret, it first stops the
+terminal showing what you type. If the terminal can't do that, the
+command reads nothing at all, so the secret never appears on screen.
 
 Jadpo won't choose a value for you: only you know it.
 

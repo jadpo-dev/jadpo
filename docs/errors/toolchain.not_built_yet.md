@@ -46,11 +46,11 @@ A slot for a `File` field over 100 MB is refused where it is asked for,
 since such a field gets a slot in parts
 ([Large uploads go in parts](../language/16-built-in-services.md#large-uploads-go-in-parts)).
 
-A file on an email partial, which sends nothing of its own, is refused,
-and so is a file an email's field holds other than as a `File`, a
-`FileContents` or a list, set or map's values of them, since each would
-compile and never be sent
-([Attachments](../language/16-built-in-services.md#attachments)).
+A file on an email partial is refused, because a partial sends nothing
+of its own. An email's field can hold a file only as a `File`, a
+`FileContents`, or a list, set or map's values of them. A file it holds
+any other way is refused too. Each of these would compile and never be
+sent ([Attachments](../language/16-built-in-services.md#attachments)).
 
 ## How to fix it
 

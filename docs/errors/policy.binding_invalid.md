@@ -5,10 +5,14 @@ A grant, a membership or a `tenant:` names something that can't say who is allow
 ## Why Jadpo refuses it
 
 A policy is checked against the caller, so everything in it has to be
-something Jadpo can compare with the caller: a field that is a reference to
-the principal's user entity, a role a membership holds, or a value of
-`Access`. A field typed `Uuid` might hold a user's id, but nothing says it
-does, so a grant on it could never be proved.
+something Jadpo can compare with the caller:
+
+- a field that is a reference to the principal's user entity
+- a role a membership holds
+- a value of `Access`
+
+A field typed `Uuid` might hold a user's id, but nothing says it does,
+so a grant on it could never be proved.
 
 The same goes for what a membership says. Its `member:` must be the user, its
 `scope:` a reference, and its `role:` a field of the role's enum.
@@ -118,9 +122,10 @@ error: `member: label` doesn't point at a user
 check failed: 1 error, 1 file
 ```
 
-A grant, `scope:`, `role:`, `tenant:` and each list in a policy are refused
-the same way when what they name can't do the job: a role with no such
-value, a value of `Access` that doesn't exist, or a grant that isn't a list.
+A grant, `scope:`, `role:`, `tenant:` and each list in a policy are
+refused the same way when what they name can't do the job. Examples are
+a role with no such value, a value of `Access` that doesn't exist, and a
+grant that isn't a list.
 
 Under `actions:`, an action in a project with domains is named through its
 domain, as a call from another domain names it. A bare name that is one
@@ -237,9 +242,13 @@ error: `added_by_id` isn't a reference to `ShoppingList`
 check failed: 1 error, 1 file
 ```
 
-The same rule refuses `create` as the other record's effect, since that
-record already exists, a link in `create:`, either form under `actions:`,
-and a grant reaching into another domain, another store or Redis.
+The same rule refuses these too:
+
+- `create` as the other record's effect, since that record already
+  exists
+- a link in `create:`
+- either form under `actions:`
+- a grant reaching into another domain, another store or Redis
 
 ## How to fix it
 

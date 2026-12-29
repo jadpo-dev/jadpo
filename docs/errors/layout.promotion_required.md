@@ -67,9 +67,10 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-Moving to the right folder is not enough: a second declaration in a file
-moves to a file of its own once another file uses it, so every name a `use`
-line brings in is `<folder>/<name>.jadpo`. The edit makes the move, and
+Moving to the right folder isn't enough when the file holds more than
+one declaration. Once another file uses the second one, it needs a file
+of its own, so that every name a `use` line brings in is
+`<folder>/<name>.jadpo`. The edit makes the move, and
 `jadpo fmt --layout` makes it and updates the imports:
 
 ```jadpo check project=e-promotion-file file=app.jadpo hidden

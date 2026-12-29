@@ -4,12 +4,12 @@ Something else saved `.env.local` while `jadpo config set` was saving a value in
 
 ## Why Jadpo refuses it
 
-`jadpo config set` saves a value by reading `.env.local`, writing a new
-file beside it, and putting that in the old one's place. Just before the
-swap, it reads `.env.local` again. If the file changed in between,
-because an editor, a script or a second `jadpo config set` saved it, the
-swap would throw that change away, so the command stops, and
-`.env.local` keeps what the other program saved.
+To save a value, `jadpo config set` reads `.env.local`, writes a new
+file beside it, and swaps that in for the old one. Just before the swap,
+it reads `.env.local` again. An editor, a script or a second
+`jadpo config set` may have saved the file in between, and the swap
+would throw that change away. So the command stops, and `.env.local`
+keeps what the other program saved.
 
 Jadpo won't merge the two saves for you: the other change may be a
 secret, and only you know which value you meant.

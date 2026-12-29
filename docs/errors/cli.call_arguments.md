@@ -4,7 +4,10 @@ A `jadpo call` command names no query or action, one the project doesn't declare
 
 ## Why Jadpo refuses it
 
-`jadpo call` runs one query or action, which may write, so it runs the one you name and never a guess at another. Its input is one JSON object, each member a parameter by name, and `--as` signs in as a user who is in the database, as a route would sign them in.
+`jadpo call` runs one query or action. An action may write, so the
+command runs the one you name and never guesses at another. Its input is
+one JSON object, with each parameter as a member by name. `--as` signs
+in as a user who is in the database, as a route would sign them in.
 
 ## What it looks like
 

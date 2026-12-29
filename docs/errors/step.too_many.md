@@ -5,13 +5,14 @@ An action makes more than 8 changing calls on one way through it.
 ## Why Jadpo refuses it
 
 Each changing call, a provider operation with `changes: true` or a
-store's `put`, is a step: the runtime records it before sending it and
-keeps its answer, so a retry replays the steps already answered instead
-of sending them again. An action may make at most 8 on any one way
-through it, counting those of the actions it calls. Past that, a retry
-has more to replay and more that can be left in doubt than one action
-should carry, so Jadpo asks for the rest of the work to be a follow-on
-of its own, which is retried on its own.
+store's `put`, is a step. Jadpo records it before sending it and keeps
+its answer, so a retry replays the steps already answered instead of
+sending them again.
+
+An action may make at most 8 on any one way through it, counting those
+of the actions it calls. Past that, a retry has too much to replay, and
+too much can be left in doubt. So Jadpo asks for the rest of the work to
+go into a follow-on action, which is retried on its own.
 
 ## What it looks like
 
@@ -175,10 +176,10 @@ type SheetNotKept = Failure {
 `share_prices` now makes one changing call, and every shop's page links
 the same `File`.
 
-**If each shop needs its own sheet**, keep eight in `share_prices` and
-emit an event, and leave the ninth to a subscriber of it, which is
-delivered once `share_prices` has committed and retried on its own. In
-`domains/bakery/actions/share_prices.jadpo`:
+**If each shop needs its own sheet**, keep eight in `share_prices`, emit
+an event, and leave the ninth to a subscriber of it. The event is
+delivered once `share_prices` has committed, and the delivery is retried
+on its own. In `domains/bakery/actions/share_prices.jadpo`:
 
 ```jadpo fragment
 action share_prices(price_list: PriceList) fails SheetNotKept -> List<File> {
@@ -328,9 +329,9 @@ type SheetNotKept = Failure {
 }
 ```
 
-The eight sheets are kept, and the event saved, by `share_prices`; the
-quayside sheet follows in its own delivery, and a failure there is
-retried without keeping the other eight again.
+`share_prices` keeps the eight sheets and saves the event. The quayside
+sheet follows in its own delivery, and a failure there is retried
+without keeping the other eight again.
 
 ## Related
 

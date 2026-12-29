@@ -6,9 +6,9 @@ A role's requirement asks for a sign-in that no way in the app can give.
 
 A role counts only for someone whose sign-in meets its requirement. Here
 `StaffRole.admin` needs a token from another provider
-(`SignInMethod.external_token`), and `authentication { }` declares no
-`external_token:`, so no one could ever sign in that way and no one
-could ever hold the role.
+(`SignInMethod.external_token`), but `authentication { }` declares no
+`external_token:`. So no one could ever sign in that way, or ever hold
+the role.
 
 Jadpo won't choose for you: which way in the admins must use, and so
 where their access is ended, is a policy decision.

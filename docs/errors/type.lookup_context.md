@@ -5,10 +5,10 @@ Code outside an action looks a person up by email with `<Entity>.lookup`.
 ## Why Jadpo refuses it
 
 `<Entity>.lookup(email: address)` finds the one person whose account has
-an address, whoever may read their record, so it runs only behind the
-permission check of the action that calls it: that action's line under
-root `policy { actions: }`. A function, a query, a test and a schedule's
-code have no such line, so only an action calls it.
+an address, whoever may read their record. So it runs only behind the
+permission check of the action that calls it, which is that action's
+line under root `policy { actions: }`. A function, a query, a test and a
+schedule's code have no such line, so only an action calls it.
 
 ## What it looks like
 

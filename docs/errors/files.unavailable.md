@@ -4,12 +4,12 @@ A store of files couldn't be reached, read or written by a `jadpo files` command
 
 ## Why Jadpo refuses it
 
-`jadpo files` reaches a store as the deployed app does: a disk store at
-its `path:` on the server's own disk, and an S3 store with the settings the
-environment gives, then `.env.local`. When the folder isn't on this
-machine, a setting has no value, or the store can't be reached or has no
-room, there is nothing to read or write, so the command stops before it
-does either.
+`jadpo files` reaches a store as the deployed app does. It finds a disk
+store at its `path:` on the server's own disk, and an S3 store with the
+settings from the environment, then `.env.local`. There is nothing to
+read or write when the folder isn't on this machine, a setting has no
+value, or the store can't be reached or is full. So the command stops
+before it does either.
 
 Jadpo won't make a disk store's folder to read it, or guess at another
 store. The folder may be production's, on another server, and whether

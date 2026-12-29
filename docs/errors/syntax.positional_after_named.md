@@ -4,9 +4,9 @@ An argument without a name follows a named one.
 
 ## Why Jadpo refuses it
 
-Once an argument is named, every argument after it is named too. A value
-with no name after a named one has no position a reader can count from, so
-what it means would depend on which parameters the names before it had
+Once an argument is named, every argument after it is named too. After a
+named one, a value with no name has no position a reader can count from.
+What it meant would depend on which parameters the names before it had
 already used.
 
 ## What it looks like

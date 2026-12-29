@@ -4,11 +4,12 @@ No border router on the network takes a one-time code now, the one named doesn't
 
 ## Why Jadpo refuses it
 
-A border router says it takes a one-time code only while its own app shows
-one, for a few minutes, and only on the network it is on. Until then there
-is nothing for `jadpo thread dataset fetch` to find. When several take a
-code, only one of them shows yours: each takes only a few tries, and a
-code offered to the wrong one is a try lost, so Jadpo asks you which.
+A border router says it takes a one-time code only while its own app
+shows one, for a few minutes, and only on the network it is on. Until
+then, `jadpo thread dataset fetch` has nothing to find. When several
+take a code, only one of them shows yours. Each takes only a few tries,
+and offering your code to the wrong one wastes one, so Jadpo asks you
+which.
 
 ## What it looks like
 
@@ -47,9 +48,9 @@ jadpo thread dataset fetch home_thread_dataset --border-router "Hall hub"
 
 Only that border router is given the code.
 
-**If a code is shown and nothing is found**, check that this machine is on
-the border router's network, not a guest network or a VPN, and that no
-firewall drops mDNS, UDP port 5353. Then run it again:
+**If a code is shown and nothing is found**, check two things. This
+machine has to be on the border router's network, not a guest network or
+a VPN, and no firewall may drop mDNS, UDP port 5353. Then run it again:
 
 ```sh
 jadpo thread dataset fetch home_thread_dataset

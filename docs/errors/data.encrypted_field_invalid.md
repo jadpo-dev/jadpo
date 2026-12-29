@@ -4,12 +4,14 @@ A field that can't be stored sealed, or that says it isn't sealed when its type 
 
 ## Why Jadpo refuses it
 
-A sealed column holds bytes only the application can open, so anything the
-database itself has to read can't be one: a record's `id`, a reference,
-which is a foreign key, a generated field, and a `File`, whose column points
-at bytes kept in a store. The reverse is refused too: a key type, a
-`TotpSecret` and a `SecretText` are secrets, never stored as themselves, so a
-field of one can't turn `encrypted:` off.
+A sealed column holds bytes only the application can open, so a field
+the database itself has to read can't be sealed. That rules out a
+record's `id`, a reference, which is a foreign key, a generated field,
+and a `File`, whose column points at bytes kept in a store.
+
+The opposite is refused too. A key type, a `TotpSecret` and a
+`SecretText` are secrets that are always stored sealed, so a field of
+one can't turn `encrypted:` off.
 
 ## What it looks like
 

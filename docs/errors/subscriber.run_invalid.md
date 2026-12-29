@@ -5,13 +5,16 @@ A subscriber's `run:` isn't a call of an action in the subscriber's own domain.
 ## Why Jadpo refuses it
 
 A subscriber's `run:` is one call: an action of the subscriber's own
-domain, passed the event or fields of it, so all the logic lives in the
-action, where it is tested and reviewed like any other. A bare name
-doesn't say what the action is given. A function isn't something a
-delivery can run, since a delivery is an action's run, its writes and
-events committed together. And a subscriber lives in the domain that
-reacts, so another domain's action is reached through an action of the
-subscriber's own domain that calls it.
+domain, passed the event or fields of it. All the logic then lives in
+the action, where it is tested and reviewed like any other. So three
+things are refused:
+
+- A bare name doesn't say what the action is given.
+- A function can't be a delivery's run, whose writes and events are
+  committed together.
+- Another domain's action can't be called directly. A subscriber lives
+  in the domain that reacts, so an action of its own domain calls the
+  other one.
 
 ## What it looks like
 

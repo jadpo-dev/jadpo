@@ -5,11 +5,14 @@ A setting under `privacy:` isn't one of its settings, or isn't valid.
 ## Why Jadpo refuses it
 
 `privacy:` holds `erasure_log:`, `self_service:`, `path:`,
-`generate_routes:`, `exports:`, `erasures:` and `emails:`. Anything else is a typo or a
-setting from somewhere else, and Jadpo would rather say so than leave a person
-unable to make the request the setting was meant to allow. A value has to be
-of the right shape too: `path:` and `self_service`'s pages are paths on your
-site, and `generate_routes:` is `true` or `false`.
+`generate_routes:`, `exports:`, `erasures:` and `emails:`. Anything else
+is a typo or a setting from somewhere else. Ignoring it could leave a
+person unable to make the request the setting was meant to allow, so
+Jadpo reports it.
+
+A value has to be of the right kind too. `path:` and `self_service`'s
+pages are paths on your site, and `generate_routes:` is `true` or
+`false`.
 
 ## What it looks like
 

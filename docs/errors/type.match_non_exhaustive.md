@@ -4,12 +4,12 @@ A `match` on an enum, a `Bool` or a value that may be `none` leaves out one of i
 
 ## Why Jadpo refuses it
 
-A `match` picks what to do for each case of a value, and on an enum, a
-`Bool` or a nullable value every case can be listed. Listing them all
-means a variant added to an enum later stops every `match` that has to
-handle it from compiling, until it does. A `match` that left a case out
-would have nothing to do when that case came, so Jadpo refuses it, and
-`_` isn't allowed to stand for the rest.
+A `match` picks what to do for each case of a value. On an enum, a
+`Bool` or a nullable value, every case can be listed, and Jadpo requires
+them all. When a variant is added to an enum later, every `match` that
+has to handle it then stops compiling until it does. A `match` that left
+a case out would have nothing to do when that case came, so Jadpo
+refuses it, and `_` isn't allowed to stand for the rest.
 
 ## What it looks like
 

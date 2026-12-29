@@ -76,11 +76,12 @@ default branch is history, and editing it is
 
 ## How to fix it
 
-**If you accept the changes**, the `///` line directly above
-`acceptance` holds your words, with who said them and where, such as
-`/// Ana Ruiz (catalogue owner), in chat on 2026-10-20: "No client reads
-a book's author."` You write it yourself, or your agent writes what you
-told it. Then check again:
+**If you accept the changes**, put your reason on the `///` line
+directly above `acceptance`. It holds your words, with who said them and
+where, such as
+`/// Ana Ruiz (catalogue owner), in chat on 2026-10-20: "No client reads a book's author."`
+You can write it yourself, or your agent can write what you told it.
+Then check again:
 
 ```sh
 jadpo check

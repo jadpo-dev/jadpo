@@ -4,15 +4,17 @@ Code sends personal data into a field a package labels `personal: none`, which s
 
 ## Why Jadpo refuses it
 
-A provider package labels every field it sends: a category where the field
-holds personal data or may, and `personal: none` where it never does. A
-provider treats what a `none` field holds as never being personal data, so
-it may keep it, log it or show it without the care personal data needs, and
-erasing someone there may not reach it. So an app can't give one personal
-data: a field marked `personal:`, or a value of a standard type that is
-personal data whatever holds it, such as an `Email`, however the value got
-there. What only decided the value, such as a test of a person's name, isn't
-sent in it and isn't refused.
+A provider package labels every field it sends: a category where the
+field holds personal data or may, and `personal: none` where it never
+does. The provider may keep, log or show what a `none` field holds
+without the care personal data needs, and erasing someone there may not
+reach it.
+
+So an app can't put personal data in one. That means a field marked
+`personal:`, or a value of a standard type that is always personal data,
+such as an `Email`, however the value got there. A value that personal
+data only helped to choose, such as by a test of a person's name, isn't
+refused.
 
 The app may know the provider better than its package says, so you can
 decline it with a reason, which the personal-data report lists beside the

@@ -4,12 +4,12 @@ A `client_address:` that counts proxies has no `hops:`, or one that isn't a coun
 
 ## Why Jadpo refuses it
 
-`forwarded_for` and `forwarded` find the client by counting the proxies of
-your own deployment from the right of a header, because anything to the
-left of them could be written by the caller. A count of 0, a missing count
-or a count that could turn out to be 0 would pick an address the caller
-chose. So the count is never guessed, and a setting that supplies it has to
-declare `min:` of 1 or more, so the app can't start with less.
+`forwarded_for` and `forwarded` find the client by counting your own
+deployment's proxies from the right of a header, because the caller
+could have written anything to the left of them. A count that is 0,
+missing or able to turn out as 0 would pick an address the caller chose.
+So the count is never guessed. A setting that supplies it has to declare
+`min:` of 1 or more, so the app can't start with less.
 
 ## What it looks like
 

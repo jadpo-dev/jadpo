@@ -6,8 +6,9 @@ A create, update or patch sets a field that only the entity's lifecycle may chan
 
 A lifecycle owns every field its transitions set and every field its
 `initial:` gives. Those fields change only through the transitions, so a
-record always moves between its stages as the lifecycle says: a `when:`
-is checked, and every field the transition sets changes together.
+record always moves between its stages as the lifecycle says. Each
+`when:` is checked, and all the fields a transition sets change
+together.
 
 Here `hide_todo` sets `deleted_at` with a plain update. That skips the
 `delete` transition, so anything the transition adds later, such as a

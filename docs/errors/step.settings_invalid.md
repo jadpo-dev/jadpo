@@ -4,16 +4,18 @@ The application's `steps:` holds something other than an `encryption_key:` that 
 
 ## Why Jadpo refuses it
 
-An action that makes several changing calls keeps each call's answer,
-so that a retry replays it rather than sending the call again. Those
+An action that makes several changing calls keeps each call's answer, so
+that a retry replays it rather than sending the call again. Those
 answers can hold anything a provider sent back, so they are kept
 encrypted, with the key `application { steps: { encryption_key: } }`
-reads. That key must be a `SigningKey` setting: secret, at least 32
-characters, and replaced without losing what was kept by moving the old
-value to the variable with `_PREVIOUS` after its name. A key written in
-the source would sit in the repository and every review, and a setting
-of another type has none of those guarantees, so Jadpo refuses both, as
-it does any other setting under `steps:`.
+reads.
+
+That key must be a `SigningKey` setting. It is then secret and at least
+32 characters. You can also replace it without losing what was kept, by
+moving the old value to the variable with `_PREVIOUS` after its name. A
+key written in the source would sit in the repository and every review,
+and a setting of another type has none of those guarantees. Jadpo
+refuses both, as it does any other setting under `steps:`.
 
 ## What it looks like
 

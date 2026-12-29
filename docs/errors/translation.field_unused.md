@@ -4,10 +4,10 @@ No wording in a language uses one of a message's fields.
 
 ## Why Jadpo refuses it
 
-A call gives every field of a message a value, so a language that never
+A call gives every field of a message a value. A language that never
 writes one of them has either dropped a placeholder by mistake or has no
-need of that word. The two look the same to Jadpo, so it stops rather than
-letting a forgotten customer name ship in one language.
+need of that word. The two look the same to Jadpo, so it stops rather
+than let a forgotten customer name ship in one language.
 
 ## What it looks like
 

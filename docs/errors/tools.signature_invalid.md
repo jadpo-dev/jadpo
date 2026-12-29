@@ -5,12 +5,12 @@ A tool's action takes a parameter an agent can't send, or returns something an a
 ## Why Jadpo refuses it
 
 A tool's arguments are its action's parameters, which an agent sends as
-JSON, and its answer is what the action returns. So each parameter is what
-an `Input` field may hold, and the action returns an `Output`, a list or
-page of one, or nothing, as a route's does: the same rules decide what a
-client app and an agent may send and see. An agent always acts for the
-person who signed it in, so a `Principal` parameter is that person, never a
-service.
+JSON, and its answer is what the action returns. The same rules decide
+what a client app and an agent may send and see. So each parameter is
+what an `Input` field may hold, and the action returns an `Output`, a
+list or page of one, or nothing, as a route's does. An agent always acts
+for the person who signed it in, so a `Principal` parameter is that
+person, never a service.
 
 ## What it looks like
 

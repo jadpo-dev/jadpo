@@ -4,16 +4,17 @@ A batch reaches a tenant's records but saves no value naming which tenant, so ev
 
 ## Why Jadpo refuses it
 
-In an app with a `tenant:`, a batch's run works as the system within the
-tenant its saved values of the tenant's `id` type name: a `from:` argument,
-a value `each:` or `finished:` captures, or `key:`. A run that saves none
-reaches no tenant's records, only those every tenant shares, and a value
-naming no tenant never widens what it reaches.
+In an app with a `tenant:`, a batch's run works as the system within one
+tenant. It finds which from its saved values of the tenant's `id` type:
+a `from:` argument, a value `each:` or `finished:` captures, or `key:`.
+A run that saves none reaches no tenant's records, only those every
+tenant shares. A value that names no tenant never widens what the run
+reaches.
 
-So a batch that saves no tenant's id and walks, reads or changes a tenant's
-records would start, walk nothing and finish, every time, as if there were
-nothing to do. No test would see anything go wrong. Jadpo refuses it
-instead, at the call that reaches the tenant's records.
+Suppose a batch saves no tenant's id, but walks, reads or changes a
+tenant's records. Every time, it would start, walk nothing and finish,
+as if there were nothing to do, and no test would see anything go wrong.
+So Jadpo refuses it, at the call that reaches the tenant's records.
 
 ## What it looks like
 

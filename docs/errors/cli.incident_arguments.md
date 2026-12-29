@@ -4,7 +4,11 @@ A `jadpo incident` command is given more than one file, one it can't read, or no
 
 ## Why Jadpo refuses it
 
-`jadpo incident` explains the events in one log text: a file, standard input (`-`), or, with no argument in a terminal, text given at its prompt. Two files could hold two builds' events, and with no terminal there is no prompt to give text at, so it names what it takes rather than guess which text was meant.
+`jadpo incident` explains the events in one log text. The text comes
+from a file, from standard input (`-`), or, with no argument in a
+terminal, from what you give at its prompt. Two files could hold events
+from two builds, and with no terminal there is no prompt. In either case
+the command says what it takes rather than guess which text you meant.
 
 ## What it looks like
 

@@ -5,10 +5,10 @@ An entity has a field that holds an API token or a service key.
 ## Why Jadpo refuses it
 
 An API token or a service key signs someone in. Jadpo shows each one
-once, in the output of the action that issues it, and keeps only a
-verifier of it, so a copy of the database signs no one in. A field that
-kept the token itself would put a working credential in every backup and
-every read of the record.
+once, in the output of the action that issues it. It keeps only a
+verifier, which can check the token but isn't one, so a copy of the
+database signs no one in. A field that kept the token itself would put a
+working credential in every backup and every read of the record.
 
 ## What it looks like
 

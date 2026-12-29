@@ -4,13 +4,14 @@ A `rule` is written in a type other than an `Object`, an `Input` or an `Output`,
 
 ## Why Jadpo refuses it
 
-A rule relates the fields of one object, so it belongs in the block of an
-`Object`, an `Input` or an `Output`, and is checked whenever a value of it
-is made, or in an entity's, where every write keeps it
-([Rules across an entity's fields](../language/05-data.md#rules-across-an-entitys-fields)).
-A type built on one value has no fields to relate, and limits its value
-with constraints such as `max:`. Events, failures, messages and enums have
-no rules either.
+A rule relates the fields of one object. So it belongs in the block of
+an `Object`, an `Input` or an `Output`, and is checked whenever a value
+of it is made. It can also go in an entity's, where every write keeps it
+([Rules across an entity's
+fields](../language/05-data.md#rules-across-an-entitys-fields)). A type
+built on one value has no fields to relate, and limits its value with
+constraints such as `max:`. Events, failures, messages and enums have no
+rules either.
 
 ## What it looks like
 

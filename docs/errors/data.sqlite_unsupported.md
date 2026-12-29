@@ -5,17 +5,14 @@ A query or a write of a store on D1 needs a statement SQLite has no form of.
 ## Why Jadpo refuses it
 
 A D1 store runs the statements a PostgreSQL store runs, translated to
-SQLite in one place
-([Actions on D1](../language/05-data.md#actions-on-d1)). A few have no
-SQLite form Jadpo writes yet, such as ordering by an enum's declared
-order. `jadpo check` works out every statement a D1 store's queries and
-writes send once the project has no other error, and refuses the query
-or the write whose statement it can't translate, so the driver never
-meets one at run time.
+SQLite ([Actions on D1](../language/05-data.md#actions-on-d1)). Jadpo
+can't translate a few of them yet, such as ordering by an enum's
+declared order. Once the project has no other error, `jadpo check` works
+out every statement a D1 store's queries and writes send. It refuses a
+query or a write it can't translate, so none fails while the app runs.
 
-Jadpo won't choose between moving the records to PostgreSQL and
-changing what the query does: the first changes where the data lives,
-and the second what the app does.
+Jadpo won't choose for you. Moving the records to PostgreSQL changes
+where the data lives, and changing the query changes what the app does.
 
 ## What it looks like
 

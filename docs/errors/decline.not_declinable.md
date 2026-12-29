@@ -4,11 +4,11 @@ A `decline` line names a rule that can't be declined, or no rule at all.
 
 ## Why Jadpo refuses it
 
-A few rules ask for a judgement: they point at code that is often right to
-leave, such as a function that looks like one in a library, and those can be
-declined. Every other rule reports a mistake, which a reason can't answer,
-because the app would still be wrong. The error's `reason:` lists the rules
-that can be declined.
+A few rules ask for a judgement. They point at code that is often right
+to leave, such as a function that looks like one in a library, so you
+can decline them. Every other rule reports a mistake. A reason can't
+answer that, because the app would still be wrong. The error's `reason:`
+lists the rules that can be declined.
 
 ## What it looks like
 

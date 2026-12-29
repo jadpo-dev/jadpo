@@ -4,14 +4,16 @@ A query that finds erased people reads more than their `id` and the fields erasu
 
 ## Why Jadpo refuses it
 
-Erasing a person can keep part of their record, because the law makes you
-keep it, and hides the rest of them from every query. `include_erased: true`
-lets a query find that record for the reason it was kept, and for nothing
-else. So it reads only the person's `id` and the fields that say `erase:
-Erasure.retained`, in its result, its conditions and its order, for everyone
-it finds, erased or not, and it brings no other records with it. Accepted, a
-query could use a kept record to learn about someone who asked to be
-forgotten.
+Erasing a person can keep part of their record, because the law makes
+you keep it, and hides that record from every query.
+`include_erased: true` lets a query find it for the reason it was kept,
+and for nothing else.
+
+So the query reads only the person's `id` and the fields that say
+`erase: Erasure.retained`. That goes for its result, its conditions and
+its order, for everyone it finds, erased or not, and it brings no other
+records with it. Otherwise, a query could use a kept record to learn
+about someone who asked to be forgotten.
 
 ## What it looks like
 

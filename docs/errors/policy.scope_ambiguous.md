@@ -4,11 +4,11 @@ An entity has two references a role or the tenant could apply through, and doesn
 
 ## Why Jadpo refuses it
 
-A role held in a `Company` applies to a record through its reference to that
-company. When a record has two such references, the source and the destination
-of a transfer say, the role could apply through either, and which one you mean
-decides who can see the record. Jadpo won't pick, because the wrong guess
-exposes data.
+A role held in a `Company` applies to a record through its reference to
+that company. A record can have two such references, such as the source
+and the destination of a transfer. The role could then apply through
+either, and which one you mean decides who can see the record. Jadpo
+won't pick, because the wrong guess exposes data.
 
 The tenant has the same question: a record belongs to one tenant, so a record
 with two references to the tenant must say which one is its.
@@ -419,8 +419,7 @@ policy {
 The transfer now belongs to the source company.
 
 **If a link entity refers to a side twice**, keep the one reference the
-grant follows, and keep the other fact some other way, such as on the
-item:
+grant follows. Keep the other fact some other way, such as on the item:
 
 ```jadpo check project=e-scope-ambiguous-link-fix hidden
 type Handle = Text {

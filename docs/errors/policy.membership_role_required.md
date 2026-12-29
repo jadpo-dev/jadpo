@@ -4,10 +4,11 @@ A `membership:` doesn't say which field holds the role in `role:`.
 
 ## Why Jadpo refuses it
 
-A membership is what turns an enum into a role someone holds, and it says
-three things: where the role is held (`scope:`), who holds it (`member:`) and
-which field holds it (`role:`). `role:` is the field typed with the role's enum. Without it, nobody could work out who holds the
-role, so Jadpo can't check any grant that names it.
+A membership turns an enum into a role someone holds. It says where the
+role is held (`scope:`), who holds it (`member:`) and which field holds
+it (`role:`). `role:` is the field typed with the role's enum. Without
+it, nobody could work out who holds the role, so Jadpo can't check any
+grant that names it.
 
 ## What it looks like
 

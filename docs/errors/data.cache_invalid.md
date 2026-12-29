@@ -86,10 +86,14 @@ check failed: 1 error, 4 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-A `keep:` outside `1s` to `1d`, a setting other than `store:` and `keep:`,
-either of them left out, a `caches:` holding anything but `records:`, an
-entity in Redis, and an entity whose `read:` grants name a role or that
-belongs to a tenant are this error too.
+The same error reports each of these:
+
+- a `keep:` outside `1s` to `1d`
+- a setting other than `store:` and `keep:`, or either of them left out
+- a `caches:` holding anything but `records:`
+- an entity in Redis
+- an entity whose `read:` grants name a role, or that belongs to a
+  tenant
 
 ## How to fix it
 

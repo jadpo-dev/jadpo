@@ -5,9 +5,9 @@ A query ordered by `nearest` returns a page of records.
 ## Why Jadpo refuses it
 
 A page continues after a cursor, and a cursor holds the values of the
-query's order. A distance is worked out for each call rather than stored,
-and it changes as records are added and change, so the next page could skip
-a record or show one again.
+query's order. A distance is worked out for each call, not stored, and
+the order it gives changes as records are added and changed. So the next
+page could skip a record or show one again.
 
 ## What it looks like
 

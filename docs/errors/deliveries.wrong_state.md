@@ -12,8 +12,8 @@ nothing, or the wrong thing: cancelling a delivery that already failed
 stops nothing. So nothing is done, and the error says what state the
 item is in and what applies to it.
 
-Jadpo won't do the action that applies instead: whether a failed
-delivery is sent again or set aside decides what the app does for the
+Jadpo won't do the action that applies instead. Sending a failed
+delivery again or setting it aside decides what the app does for the
 person it was for.
 
 ## What it looks like
@@ -134,10 +134,10 @@ seed {
 ```
 
 Each delivery's id is random, so a run prints a different id every time
-and can't be checked; this output is copied from a real run. It is
-`jadpo deliveries` on a Mac, with `DATABASE_URL` naming a new PostgreSQL
-database after `jadpo migrate apply` and the seed `demo` wrote a note,
-whose delivery failed, then `cancel` on that delivery:
+and can't be checked. This output is copied from a real run on a Mac,
+with `DATABASE_URL` naming a new PostgreSQL database after
+`jadpo migrate apply`. The seed `demo` wrote a note, whose delivery
+failed. The run is `jadpo deliveries`, then `cancel` on that delivery:
 
 ```sh
 jadpo deliveries

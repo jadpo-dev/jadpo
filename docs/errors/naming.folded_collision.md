@@ -64,18 +64,21 @@ type DueDate = CalendarDate {}
 Each name now has a file of its own, so a search for either finds only that
 one.
 
-In a project, `jadpo rename DueDate <new name>` does it: it renames the
-declaration, moves it to the new name's file and changes every place that
-uses it, so the error's `next:` names that command.
+In a project, use `jadpo rename DueDate <new name>`, which is what the
+error's `next:` names. It renames the declaration, moves it to the new
+name's file and changes every place that uses it.
 
-**If an input or output shares its action's name**, rename the type. An
-input that only its action uses (its route and tests don't count) sits in
-the action's file and may take its name: `type CompleteTodos = Input`
-beside `action complete_todos` in `actions/complete_todos.jadpo`. Once
-another action or query uses it, it has a file of its own in `types/`,
-where it can't. The error then names the type and its new name: the
-action's name with `Request` for an input, or `View` for an output (a
-query's or function's name likewise), unless that name is taken:
+**If an input or output shares its action's name**, rename the type.
+
+An input that only its action uses may take the action's name, because
+it sits in the action's file: `type CompleteTodos = Input` beside
+`action complete_todos` in `actions/complete_todos.jadpo`. Its route and
+tests don't count as other uses. Once another action or query uses it,
+it needs a file of its own in `types/`, and a name of its own.
+
+The error then names the type and its new name. That is the action's
+name with `Request` for an input, or `View` for an output, unless that
+name is taken. The same goes for a query's or function's name:
 
 ```text
   reason: Both names become `complete_todos.jadpo`, so a search for one finds the other; `complete_todos` is an action in `domains/planning/actions/complete_todos.jadpo`. Only an input in its action's own file may take the action's name.

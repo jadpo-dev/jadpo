@@ -6,9 +6,9 @@ A migration decides about something that isn't changing.
 
 `jadpo migrate new` works out what a migration changes and lists the
 decisions it needs. A decision about something the migration doesn't
-change does nothing, and whoever reads it would think it had: a typo in a
-field's name, or a decision left over from a change that has since been
-undone.
+change does nothing, though whoever reads it would think it had. It may
+come from a typo in a field's name, or be left over from a change that
+has since been undone.
 
 ## What it looks like
 
@@ -68,8 +68,8 @@ check failed: 1 error, 4 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-Dropping a field that is still there is this error with a message of its
-own, since a drop takes a migration of its own, which writes the line for
+A drop of a field that is still there is this error too, with a message
+of its own. A drop takes a separate migration, which writes the line for
 you:
 
 ```jadpo check project=e-decision-unknown-drop file=app.jadpo hidden

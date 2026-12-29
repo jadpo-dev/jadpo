@@ -5,11 +5,11 @@ A file given to `jadpo translations import` isn't XLIFF 2.x or JSON in the shape
 ## Why Jadpo refuses it
 
 `jadpo translations import` writes what a translation service sends back
-into the project's language files. It reads two formats, XLIFF 2.0 or
-2.1 and the JSON `export` writes, and it reads all of a file before it
+into the project's language files. It reads two formats: XLIFF 2.0 or
+2.1, and the JSON `export` writes. It reads all of a file before it
 writes anything. A file in another format, or one that isn't well
-formed, could put wording in the wrong place, so the whole import stops,
-says where in the file it went wrong, and nothing is written.
+formed, could put wording in the wrong place. So the whole import stops,
+writes nothing and says where in the file it went wrong.
 
 Jadpo won't convert the file for you: what a service exports is set in
 the service, and only you can change it there.
@@ -79,10 +79,12 @@ and ask you which fix you want, because the choice is yours to make: it
 decides how the project's wording goes to the translation service and
 comes back.
 
-A file that is XLIFF 2.x or JSON but isn't well formed, holds a unit
-twice or in several segments, or was translated from another default
-language is refused the same way, with what is wrong at the place in
-the file where it is.
+These are refused the same way, with what is wrong and where in the file
+it is:
+
+- a file that is XLIFF 2.x or JSON but isn't well formed
+- one that holds a unit twice or in several segments
+- one that was translated from another default language
 
 ## How to fix it
 

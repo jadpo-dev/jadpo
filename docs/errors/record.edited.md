@@ -4,10 +4,10 @@ A record file that Jadpo writes holds something Jadpo couldn't have written, or 
 
 ## Why Jadpo refuses it
 
-A record is a file Jadpo writes from your code and you commit with it, so a
-change to one always means the source or a command changed it. A comment or a
-tidied line would make its diff mean something else, and the next write would
-lose the edit anyway.
+Jadpo writes a record from your code and you commit the two together, so
+a change to a record always means the source or a command changed it. A
+comment or a tidied line would make its diff mean something else, and
+the next write would lose the edit anyway.
 
 `jadpo check` fails while a record is edited, and `jadpo test` and `jadpo dev`
 still run.
@@ -276,11 +276,12 @@ error: `database/identities.jadpo_record` was edited by hand: `Note` was born `m
 check failed: 1 error, 4 files
 ```
 
-The lock is judged the same way. A release never changes once it is
-installed, so a line for one the base locked with another digest was
-written by hand, as when an installed package's file is changed and the
-digest [`package.digest_mismatch`](package.digest_mismatch.md) gives is
-copied into the lock:
+The lock is checked the same way. A release never changes once it is
+installed. If a line for one now has a different digest from the base's,
+someone wrote it by hand. That happens when an installed package's file
+is changed and the digest that
+[`package.digest_mismatch`](package.digest_mismatch.md) gives is copied
+into the lock:
 
 ```jadpo check project=e-record-edited-lock file=app.jadpo hidden
 application {}
@@ -334,15 +335,16 @@ check failed: 1 error, 2 files
 and ask you which fix you want, because the choice is yours to make: it
 decides whether the change to the package's files is kept.
 
-A view that Jadpo could have written, such as one whose `status 200` reads
-`status 201`, is never this error, however it came about: it is
-[`record.out_of_date`](record.out_of_date.md), and `jadpo check` writes it
-again outside CI. That is most often a record `jadpo check` wrote from an
-earlier state of a change, which no build can tell from a careful edit.
+A view that Jadpo could have written, such as one whose `status 200`
+reads `status 201`, is never this error, however it came about. It is
+most often a record `jadpo check` wrote from an earlier state of a
+change, and no build can tell that from a careful edit. So the error is
+[`record.out_of_date`](record.out_of_date.md), and outside CI
+`jadpo check` writes the record again.
 
-A record that can't be read at all, such as a file that isn't UTF-8 or a
-`jadpo.lock` with a line Jadpo can't read, is this error too, and it says what
-is wrong.
+A record that can't be read at all is this error too, and the message
+says what is wrong. Examples are a file that isn't UTF-8, and a
+`jadpo.lock` with a line Jadpo can't read.
 
 ## How to fix it
 

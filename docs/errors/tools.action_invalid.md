@@ -4,9 +4,9 @@ A `tools` declaration lists something that isn't an action or a query, lists one
 
 ## Why Jadpo refuses it
 
-A tool runs a named action, or a query, as a route does, and an agent calls
-it by that name. A function has no transaction or policy of its own, so it
-is called from an action rather than served; and a name served twice would
+A tool runs a named action, or a query, as a route does, and an agent
+calls it by that name. A function has no transaction or policy of its
+own, so call it from an action and serve that. A name served twice would
 leave an agent two tools it can't tell apart.
 
 ## What it looks like

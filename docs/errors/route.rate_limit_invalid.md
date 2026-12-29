@@ -4,9 +4,9 @@ A `rate_limit:` doesn't say how many requests over how long, or says it wrongly.
 
 ## Why Jadpo refuses it
 
-A rate limit is a promise about how many requests a route takes, so it has to
-say both how many and over how long, each in a form the runtime can count. A
-longer allowance than a day isn't a rate limit but a plan's limit, which is the
+A rate limit says how many requests a route takes and over how long, so
+it needs both, each in a form Jadpo can count. An allowance over more
+than a day is a plan's limit, not a rate limit, and that is the
 application's data.
 
 ## What it looks like
@@ -289,10 +289,10 @@ routes Memos {
 }
 ```
 
-The route then takes any number of requests, and `jadpo check` asks for a
-person's acceptance, `PolicyChange.rate_limit_removed`, once the change is
-compared with your default branch
-([Turning a limit off](../language/16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
+The route then takes any number of requests. Once the change is compared
+with your default branch, `jadpo check` asks for a person's acceptance,
+`PolicyChange.rate_limit_removed` ([Turning a limit
+off](../language/16-built-in-services.md#turning-a-limit-off-rate_limit-none)).
 
 ## Related
 

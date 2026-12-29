@@ -4,10 +4,10 @@ An `attempt` block has `invalid:` on something other than building a value.
 
 ## Why Jadpo refuses it
 
-`invalid:` catches the rules a value can break when it is built. A call's
-failures, a read's and a write's conditions are named and listed, and each
-needs saying what becomes of it, so a catch-all would hide a condition added
-later.
+`invalid:` catches the rules a value can break when it is built. What
+can go wrong with a call, a read or a write is different: each case has
+a name, and you say what becomes of each one. A catch-all would hide a
+case added later.
 
 ## What it looks like
 

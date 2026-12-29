@@ -8,10 +8,12 @@ Some fields need an extension: a `Vector` field needs pgvector, a
 geography needs PostGIS, and a time-series entity needs TimescaleDB. The
 first migration with such a column or table creates the extension.
 TimescaleDB must also be loaded when the server starts, through its
-`shared_preload_libraries`. `jadpo migrate apply`, and `jadpo dev` and `jadpo test`
-as they migrate, check that the server offers every extension a pending
-migration creates before they run anything, so a deploy never stops
-halfway through a migration for want of one.
+`shared_preload_libraries`.
+
+`jadpo migrate apply` checks that the server offers every extension a
+pending migration creates, before it runs anything. So do `jadpo dev`
+and `jadpo test` as they migrate. That way, a deploy never stops halfway
+through a migration because an extension is missing.
 
 Jadpo won't keep vectors or geometries any other way: a search or a
 distance worked out without the extension would behave differently from
@@ -87,13 +89,12 @@ error: `main` has no `vector` extension
 and ask you which fix you want, because the choice is yours to make: it
 decides which database server the app runs on.
 
-A server that offers the extension, reached as a role that isn't allowed
-to create it, gives the same error saying so. pgvector and PostGIS are
-not trusted extensions, so only a superuser, or a hosted service's own
-admin role, can create them. This output is copied from a real run too:
-the same command against Postgres.app's PostgreSQL 16, which has
-pgvector, as a role made with `CREATE ROLE app LOGIN` that owns the
-database:
+A server may offer the extension but not let this role create it, and
+the same error then says so. pgvector and PostGIS are not trusted
+extensions, so only a superuser, or a hosted service's own admin role,
+can create them. This output is copied from a real run too. It is the
+same command against Postgres.app's PostgreSQL 16, which has pgvector,
+as a role made with `CREATE ROLE app LOGIN` that owns the database:
 
 ```sh
 jadpo migrate apply

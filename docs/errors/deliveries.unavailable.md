@@ -5,11 +5,10 @@ The app's deliveries couldn't be read from their database, because it can't be r
 ## Why Jadpo refuses it
 
 `jadpo deliveries` lists and acts on the app's event deliveries and
-schedule runs, which Jadpo keeps in tables of their own in the app's
-database. Those tables come with the project's migrations. When the
-database can't be reached, or has no such table, there is nothing to
-list or act on, so the command stops before it reads or changes
-anything.
+schedule runs. Jadpo keeps these in tables of their own in the app's
+database, which come with the project's migrations. When the database
+can't be reached, or has no such table, there is nothing to list or act
+on, so the command stops before it reads or changes anything.
 
 Jadpo won't apply the migrations for you here or try another address.
 The database may be production's, and whether it is the right one only

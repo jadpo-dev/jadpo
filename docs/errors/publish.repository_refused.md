@@ -4,12 +4,12 @@ The package's repository isn't one the registry can fetch: a public git reposito
 
 ## Why Jadpo refuses it
 
-The registry never accepts an upload, and no publish token exists: it
+The registry never accepts an upload, and no publish token exists. It
 fetches each release itself, from a public git repository over HTTPS, so
 anyone can check the commit a release came from. `jadpo package publish`
-sends the address of `origin` and a tag and nothing else. An `ssh` address of
-a repository is sent as the same repository's `https://` address; anything
-else can't be turned into one.
+sends only the address of `origin` and a tag. When `origin` is a
+repository's `ssh` address, it sends the same repository's `https://`
+address. Anything else can't be turned into one.
 
 ## What it looks like
 
@@ -53,7 +53,7 @@ The registry can then fetch the tag itself.
 
 **If the repository was renamed or moved to another account**, its old
 address redirects to the new one, and the registry never follows a
-redirect: it checks who a version comes from by the address it was sent,
+redirect. It checks who a version comes from by the address it was sent,
 so a redirect could fetch another account's. Point `origin` at where the
 repository is now:
 

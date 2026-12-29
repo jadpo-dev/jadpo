@@ -4,10 +4,10 @@ The type a model is asked to answer as holds something a model's answer can't be
 
 ## Why Jadpo refuses it
 
-A model answers in text. Its answer is JSON decoded into the type you ask
-for, so a type holding bytes, a `File`, `PresentationText` or a reference
-to a record could never be filled in. Anything in the type, however deep,
-counts.
+A model answers in text. Its answer is JSON decoded into the type you
+ask for. So a type holding bytes, a `File`, `PresentationText` or a
+reference to a record could never be filled in, however deep in the type
+it is.
 
 ## What it looks like
 
