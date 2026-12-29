@@ -369,3 +369,23 @@ fn only_linuxs_sandbox_is_good_enough_to_serve() {
     let Some(sandbox) = sandbox() else { return };
     assert_eq!(sandbox.is_isolating(), cfg!(target_os = "linux"));
 }
+
+/// Each check has a folder of its own: one that ends doesn't delete what
+/// another is running in.
+#[test]
+fn checks_at_the_same_time_dont_disturb_each_other() {
+    if sandbox().is_none() {
+        return;
+    }
+    let start = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                start.wait();
+                for _ in 0..5 {
+                    Sandbox::detect().expect("the sandbox this machine has");
+                }
+            });
+        }
+    });
+}
