@@ -564,8 +564,19 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
-        Shows::Words { sections } => {
-            for section in sections {
+        Shows::Words { picture, sections } => {
+            if picture.is_some() {
+                say(
+                    format!("{key}.picture"),
+                    Kind::PageWords,
+                    &nothing,
+                    format!(
+                        "What the picture on the page `{page}` shows, for whoever can't see it."
+                    ),
+                );
+            }
+            for held in sections {
+                let section = &held.name;
                 let key = format!("{key}.sections.{section}");
                 say(
                     key.clone(),
@@ -579,6 +590,37 @@ fn general_words(
                     &nothing,
                     format!("The text of the section `{section}` of the page `{page}`."),
                 );
+                if held.picture.is_some() {
+                    say(
+                        format!("{key}.picture"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "What the picture in the section `{section}` of the page `{page}` shows, for whoever can't see it."
+                        ),
+                    );
+                }
+                if let Some((_, rows)) = &held.list {
+                    row_words(lookup, &key, page, rows, say);
+                    say(
+                        format!("{key}.none"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "What the section `{section}` of the page `{page}` says with nothing to list."
+                        ),
+                    );
+                }
+                for Link { name, .. } in &held.links {
+                    say(
+                        format!("{key}.links.{name}"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "The link `{name}` in the section `{section}` of the page `{page}`."
+                        ),
+                    );
+                }
             }
         }
         Shows::Record {

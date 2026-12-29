@@ -27,6 +27,13 @@ fn matter(db: &Database) -> Vec<File> {
         .collect()
 }
 
+/// The start of a PNG `width` by `height` pixels, as its record holds it.
+pub fn png(width: u8, height: u8) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0".to_vec();
+    bytes.extend([width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
+    jadpo_db::picture_text(&bytes)
+}
+
 pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
     // An email's and a document's templates, and a component's script and
     // template, are read as records, as the loader reads them.
@@ -34,6 +41,7 @@ pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project
         layout == Layout::Project
             && (jadpo_db::is_template(path)
                 || jadpo_db::is_component_file(path)
+                || jadpo_db::is_picture(path)
                 || path == jadpo_db::APP_CSS)
     };
     let templates: Vec<Record> = files

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
     Board, ButtonModel, JourneyModel, Link, Listing, Look, Opens, PageModel, People, Person,
-    Pressers, Shows, journeys_in, pages_in,
+    Picture, Pressers, Section, Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -21,11 +21,11 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked, PageChoices,
-    PageCounts, PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLeave, PageLeft,
-    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan,
-    PageRefusal, PageSegment, PageSite, PageSort, PageStage, PageStep, PageWords, SignInByEmail,
-    SignInPage,
+    AppPicture, Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked,
+    PageChoices, PageCounts, PageFact, PageField, PageFind, PageForm, PageFound, PageKept,
+    PageLeave, PageLeft, PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson,
+    PagePhoto, PagePicture, PagePlan, PageRefusal, PageSection, PageSegment, PageSite, PageSort,
+    PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -188,6 +188,49 @@ pub(crate) fn pages(
         pages.extend(page);
     }
     (pages, forms)
+}
+
+/// The app's own picture at `path`, as it is served.
+fn served(db: &dyn Db, project: Project, path: &str) -> Option<AppPicture> {
+    let bytes = jadpo_check::journeys::picture(db, project, path)?;
+    let drawing = jadpo_check::journeys::drawing(&bytes)?;
+    let (name, extension) = path.rsplit('/').next()?.rsplit_once('.')?;
+    let hash = blake3::hash(&bytes).to_hex();
+    Some(AppPicture {
+        path: format!("/_jadpo/{}-{}.{extension}", plainly(name), hash.get(..8)?),
+        media: drawing.media.to_string(),
+        width: drawing.width,
+        height: drawing.height,
+        bytes,
+    })
+}
+
+/// `name` with everything but letters, digits, `-` and `_` left out, so an
+/// address needs nothing of it escaped.
+fn plainly(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect()
+}
+
+/// Every picture of its own the app's pages show, each once.
+pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
+    let mut out: Vec<AppPicture> = Vec::new();
+    for (_, model) in general(db, project) {
+        let Shows::Words { picture, sections } = &model.shows else {
+            continue;
+        };
+        let shown = sections
+            .iter()
+            .filter_map(|section| section.picture.as_ref());
+        for picture in picture.iter().chain(shown) {
+            for path in std::iter::once(&picture.file).chain(&picture.phone) {
+                let held = served(db, project, path);
+                out.extend(held.filter(|held| !out.iter().any(|own| own.path == held.path)));
+            }
+        }
+    }
+    out
 }
 
 /// The number of the route `label` names.
@@ -907,6 +950,7 @@ impl Page<'_> {
             stages,
             description: None,
             sections: Vec::new(),
+            picture: None,
             people,
             api: self.api.clone(),
             record: self.record,
@@ -1134,12 +1178,15 @@ impl Page<'_> {
             }
             None => None,
         };
-        let sections = match &model.shows {
-            Shows::Words { sections } => sections
-                .iter()
-                .map(|section| self.words(&format!("{key}.sections.{section}")))
-                .collect::<Option<Vec<_>>>()?,
-            _ => Vec::new(),
+        let (picture, sections) = match &model.shows {
+            Shows::Words { picture, sections } => (
+                self.picture(&key, picture.as_ref())?,
+                sections
+                    .iter()
+                    .map(|section| self.section(&key, section))
+                    .collect::<Option<Vec<_>>>()?,
+            ),
+            _ => (None, Vec::new()),
         };
         let find = match model.find_by.is_empty() {
             true => None,
@@ -1177,6 +1224,7 @@ impl Page<'_> {
             only: Vec::new(),
             description: word("description"),
             sections,
+            picture,
             facts,
             photo,
             list,
@@ -1216,18 +1264,61 @@ impl Page<'_> {
                 }
                 None => None,
             },
-            links: model
-                .links
-                .iter()
-                .map(|link| {
-                    Some(PageLink {
-                        words: word(&format!("links.{}", link.name))?,
-                        to: jadpo_check::routes::path_text(&link.segments),
-                        primary: link.look.map(|look| look == Look::Primary),
-                        count: None,
-                    })
-                })
-                .collect::<Option<_>>()?,
+            links: self.links(&key, &model.links)?,
         })
+    }
+
+    /// The links worded under `key`.
+    fn links(&self, key: &str, links: &[Link]) -> Option<Vec<PageLink>> {
+        links
+            .iter()
+            .map(|link| {
+                Some(PageLink {
+                    words: self.entry(&format!("{key}.links.{}", link.name))?,
+                    to: jadpo_check::routes::path_text(&link.segments),
+                    primary: link.look.map(|look| look == Look::Primary),
+                    count: None,
+                })
+            })
+            .collect()
+    }
+
+    /// One part of the page of words `key` (area 22, "A front page").
+    fn section(&self, key: &str, section: &Section) -> Option<PageSection> {
+        let key = format!("{key}.sections.{}", section.name);
+        Some(PageSection {
+            words: self.words(&key)?,
+            picture: self.picture(&key, section.picture.as_ref())?,
+            list: match &section.list {
+                Some((load, rows)) => {
+                    let route = self.route(load)?;
+                    let output = self.table.routes.get(route as usize)?.output?;
+                    let none = Some(self.entry(&format!("{key}.none"))?);
+                    let list = self.list(&key, &rows.item, rows, output, none, None)?;
+                    Some((route, list))
+                }
+                None => None,
+            },
+            links: self.links(&key, &section.links)?,
+        })
+    }
+
+    fn picture(&self, key: &str, named: Option<&Picture>) -> Option<Option<PagePicture>> {
+        let Some(named) = named else {
+            return Some(None);
+        };
+        let find = |path: &String| {
+            let served = served(self.db, self.project, path)?.path;
+            let mut held = self.table.pictures.iter();
+            u32::try_from(held.position(|held| held.path == served)?).ok()
+        };
+        Some(Some(PagePicture {
+            file: find(&named.file)?,
+            phone: match &named.phone {
+                Some(phone) => Some(find(phone)?),
+                None => None,
+            },
+            words: self.entry(&format!("{key}.picture"))?,
+        }))
     }
 }

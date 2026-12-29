@@ -175,10 +175,13 @@ pub fn projects() -> Vec<(String, Vec<(String, String)>)> {
         // components").
         let component = (file.ends_with(".html") || file.ends_with(".js"))
             && file.split('/').nth(2) == Some("components");
+        // And the pictures its pages show (area 22, "A front page").
+        let picture = file.split('/').nth(2) == Some("pictures");
         if !file.ends_with(".jadpo")
             && !file.contains("/fixtures/files/")
             && !document
             && !component
+            && !picture
         {
             continue;
         }

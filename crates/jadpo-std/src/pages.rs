@@ -25,7 +25,10 @@ pub struct PagePlan {
     pub description: Option<TranslationEntry>,
     /// What such a page says after its own words, in order.
     #[serde(default)]
-    pub sections: Vec<PageWords>,
+    pub sections: Vec<PageSection>,
+    /// The app's own picture beside its first words.
+    #[serde(default)]
+    pub picture: Option<PagePicture>,
     /// The address of the `WEBSOCKET` route whose messages bring it up to
     /// date while it is open.
     pub refresh_on: Option<Vec<PageSegment>>,
@@ -67,6 +70,47 @@ pub struct PagePlan {
     pub component: Option<PageComponent>,
     /// The other pages it leads to.
     pub links: Vec<PageLink>,
+}
+
+/// One part of a page of words (area 22, "A front page").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSection {
+    pub words: PageWords,
+    pub picture: Option<PagePicture>,
+    /// The route whose records it shows, by its number, and what it shows
+    /// of them.
+    pub list: Option<(u32, PageList)>,
+    pub links: Vec<PageLink>,
+}
+
+/// A picture of the app's own on a page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePicture {
+    /// By its place in the table's pictures.
+    pub file: u32,
+    /// The one a narrow screen is shown in its place.
+    pub phone: Option<u32>,
+    /// What it shows, for whoever can't see it.
+    pub words: TranslationEntry,
+}
+
+/// A picture the app serves for its own pages.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AppPicture {
+    /// Where it is served: the start of its hash is in its name, so a
+    /// browser can keep it for good.
+    pub path: String,
+    /// `image/webp`.
+    pub media: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for AppPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({} bytes)", self.path, self.bytes.len())
+    }
 }
 
 /// How many there are of what a page lists (area 22, "How many there are").
@@ -424,7 +468,11 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 39] = [
+pub const LOOK_CLASSES: [&str; 43] = [
+    "front",
+    "picked",
+    "beside",
+    "picture",
     "found",
     "site",
     "home",

@@ -18,6 +18,7 @@ use jadpo_value::{Fault, Value};
 use super::component;
 use super::counts::counted;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::front;
 use super::kept::{self, Reads};
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
@@ -55,9 +56,17 @@ pub(super) async fn answer(
     let Some(load) = page.load else {
         let sites = Sites {
             counts: counted(app, executor, ctx, request, request_id, locale).await,
-            ..Sites::default()
+            ..Sites::new(ctx, app.table)
         };
-        let mut response = plain(app, reader, page, (sent, &sites), request_id);
+        // Nothing here is sent anywhere.
+        let mut listed = match sent {
+            true => None,
+            false => Some(front::listed(app, executor, ctx, request, request_id, page).await),
+        };
+        let mut response = plain(app, reader, page, (listed.as_ref(), &sites), request_id);
+        if response.fault.is_none() {
+            response.fault = listed.as_mut().and_then(|listed| listed.fault.take());
+        }
         response.route = label;
         return response;
     };
@@ -668,39 +677,18 @@ fn nothing(
     )
 }
 
-/// A page of words alone (area 22, "A page of words"): nothing is loaded,
-/// and it has nothing to press.
+/// A page of words alone (area 22, "Pages of words"): nothing on it is
+/// pressed.
 fn plain(
     app: &App<'_>,
     reader: Option<Reader<'_>>,
     page: &PagePlan,
-    (sent, sites): (bool, &Sites),
+    (listed, sites): (Option<&front::Listed>, &Sites),
     request_id: &str,
 ) -> Response {
-    let drawn = reader.filter(|_| !sent).and_then(|reader| {
-        let words = &page.stages.first()?.words;
-        let say = match &words.say {
-            Some(say) => reader.says(say)?,
-            None => String::new(),
-        };
-        let mut inside = paragraphs(&say);
-        let (buttons, links) = listing::link_parts(reader, page, false)?;
-        inside.push_str(&buttons);
-        for section in &page.sections {
-            let title = escape_html(&reader.says(&section.title)?);
-            inside.push_str(&format!("<section><h2>{title}</h2>"));
-            if let Some(say) = &section.say {
-                inside.push_str(&paragraphs(&reader.says(say)?));
-            }
-            inside.push_str("</section>");
-        }
-        inside.push_str(&links);
-        Some(Body {
-            about: about(reader, page, &Value::None, &say)?,
-            main: String::new(),
-            above: String::new(),
-            title: escape_html(&reader.says(&words.title)?),
-            inside,
+    let drawn = reader.zip(listed).and_then(|(reader, listed)| {
+        front::body(reader, page, listed, &|say| {
+            about(reader, page, &Value::None, say)
         })
     });
     let Some(drawn) = drawn else {
@@ -712,7 +700,8 @@ fn plain(
         ..Response::default()
     };
     // It says the same to everyone, so Back shows it without asking again,
-    // but for a number in its header that may have changed since.
+    // but for what its routes answer, which may have changed since.
+    let reads = page.sections.iter().any(|section| section.list.is_some());
     let counts = app.table.site.as_ref().is_some_and(|site| {
         let mut links = site.header.iter().chain(&site.footer);
         links.any(|link| link.count.is_some())
@@ -723,7 +712,11 @@ fn plain(
         response,
         &drawn,
         locale,
-        if counts { Cache::Never } else { Cache::Back },
+        if counts || reads {
+            Cache::Never
+        } else {
+            Cache::Back
+        },
         sites,
     )
 }
@@ -742,7 +735,7 @@ fn about(reader: Reader<'_>, page: &PagePlan, record: &Value, say: &str) -> Opti
 }
 
 /// `text`, a paragraph for each of its lines.
-fn paragraphs(text: &str) -> String {
+pub(super) fn paragraphs(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| format!("<p>{}</p>", escape_html(line)))

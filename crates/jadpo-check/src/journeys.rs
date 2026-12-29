@@ -13,6 +13,7 @@ mod button;
 pub mod components;
 mod every_page;
 mod form;
+mod front;
 mod general;
 mod kept;
 mod leave;
@@ -55,6 +56,7 @@ pub use button::{ButtonModel, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use every_page::{PLACES, Site, has_site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
+pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
 pub use general::{Count, Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
@@ -170,6 +172,7 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             path: file.path(db),
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let stages_span = tree::members(decl.member_list())
             .into_iter()
@@ -284,7 +287,13 @@ impl PageModel {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
             Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
             Shows::Drawn { item, .. } => (item.as_str(), [].as_slice(), None),
-            Shows::Words { .. } => return out,
+            Shows::Words { sections, .. } => {
+                for (_, rows) in sections.iter().filter_map(|section| section.list.as_ref()) {
+                    let facts = rows.facts.iter();
+                    out.extend(facts.map(|name| (rows.item.as_str(), name.as_str())));
+                }
+                return out;
+            }
             Shows::Board(board) => (
                 board.item.as_str(),
                 board.facts.as_slice(),
@@ -653,6 +662,8 @@ struct Reader<'a> {
     /// Every address read so far that a page leads to, the row that fills
     /// it when one does, and where that is written.
     leads: Vec<(Opens, Option<String>, Span)>,
+    /// The app's own pictures named so far, by path.
+    pictures: Vec<String>,
 }
 
 impl<'a> Reader<'a> {

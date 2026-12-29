@@ -52,6 +52,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
         path,
         out: Vec::new(),
         leads: Vec::new(),
+        pictures: Vec::new(),
     };
     let at = node_span(path, key.syntax());
     let (mut header, mut footer) = (Vec::new(), Vec::new());

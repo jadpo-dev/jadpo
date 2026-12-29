@@ -6,7 +6,8 @@ A page shows, searches by or does something the route it loads doesn't give or t
 
 A page shows only what its route returns, and is searched only by what its
 route takes. Something else would be a blank on the page, or a search that
-changes nothing.
+changes nothing. The app's own pictures are files in the domain's `pictures/`
+folder, so one that isn't there, or that no browser shows, is refused too.
 
 ## What it looks like
 

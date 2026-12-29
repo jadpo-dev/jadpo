@@ -70,7 +70,12 @@ routes V1Memos {
 fn write(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
-    fs::write(path, text).expect("write");
+    // A picture is held as text there, each letter one of its bytes.
+    let bytes = match path.parent().is_some_and(|dir| dir.ends_with("pictures")) {
+        true => jadpo_db::picture_bytes(text),
+        false => text.as_bytes().to_vec(),
+    };
+    fs::write(path, bytes).expect("write");
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {

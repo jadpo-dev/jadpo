@@ -146,6 +146,11 @@ pub(crate) fn report_data(root: &Path, report: &Report, json: &Value) -> Value {
     let mut omitted = Vec::new();
     let mut total = 0;
     for file in &files {
+        // A picture has no lines to show a change on.
+        if jadpo_db::is_picture(file) {
+            omitted.push(Value::from(file.as_str()));
+            continue;
+        }
         let now = std::fs::read_to_string(root.join(file)).ok();
         let was = before
             .get(file)

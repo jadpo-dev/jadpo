@@ -461,7 +461,7 @@ fn a_file_that_isnt_jadpo_and_that_nothing_uses_is_an_error() {
     assert_eq!(output.code, 1, "{}", output.stdout);
     assert!(
         output.stdout.contains(
-            "error: `notes.md` isn't used by any declaration\n --> domains/lodging/actions/notes.md\n  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `notes.md`.\n  next: Move it out of `domains/`, or delete it if nothing needs it (agent)\n  rule: layout.asset_unreferenced\n"
+            "error: `notes.md` isn't used by any declaration\n --> domains/lodging/actions/notes.md\n  reason: A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, a prompt's text and recordings beside it in `prompts/`, and a page's pictures in its domain's `pictures/`. Nothing uses `notes.md`.\n  next: Move it out of `domains/`, or delete it if nothing needs it (agent)\n  rule: layout.asset_unreferenced\n"
         ),
         "{}",
         output.stdout

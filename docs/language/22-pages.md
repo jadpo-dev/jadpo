@@ -1265,7 +1265,42 @@ translations {
             browse: "Find a recipe"
         }
     }
+    home: "Recipes that work the first time" {
+        say: "Sent in by cooks, and each tried twice before you see it."
+        picture: "A pot of soup on a stove, with bread beside it"
+        sections: {
+            newest: "Just added" {
+                each: "{name}"
+                none: "Nothing yet. Come back soon."
+                links: {
+                    all: "See them all"
+                }
+            }
+            cooks: "Who sends them" {
+                say: "People who cook every day, for families and for work."
+                picture: "Two people chopping onions"
+                links: {
+                    about: "How it began"
+                }
+            }
+        }
+        links: {
+            browse: "Find a recipe"
+        }
+    }
 }
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/stove.webp hidden
+RIFF----WEBPVP8L----/?A@@
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/stove_tall.webp hidden
+RIFF----WEBPVP8L----/?A@@.
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/onions.webp hidden
+RIFF----WEBPVP8L----/?A@@..
 ```
 
 ```jadpo check project=recipe-box file=domains/cooking/pages/see_recipes.jadpo
@@ -1437,51 +1472,6 @@ show_recipe: "{name}" {
 - **There is no picture on the card yet.** A picture's link ends after a few
   minutes, and a card is often drawn later.
 
-### A page of words
-
-A page with no `load:` shows words alone, such as who you are or how to send
-something back. `sections:` names its parts:
-
-```jadpo check project=recipe-box file=domains/cooking/pages/about.jadpo
-/// Who collects the recipes.
-page About {
-    path: /about
-    sections: [story, sending]
-    links: {
-        browse: {
-            goes_to: /recipes
-            button: Button.primary
-        }
-    }
-}
-```
-
-Its words are with the others. Each section has a heading, and the text under it:
-
-```jadpo fragment
-about: "About us" {
-    say: "Recipes cooks sent us, each tried twice."
-    sections: {
-        story: "How it began" {
-            say: "With a tin of cards.\nNobody could read the writing."
-        }
-        sending: "Sending us yours" {
-            say: "Write it as you would tell a friend."
-        }
-    }
-    links: {
-        browse: "Find a recipe"
-    }
-}
-```
-
-- **Anyone may open it,** since it shows nothing of anyone's.
-- **A new line in a text** (`\n`) starts a new paragraph.
-- **Links that look like buttons** come before the sections, and the rest after
-  them.
-- **Its address names no record.** `/help/{topic}` with nothing loaded would show
-  the same page for every topic, so it is an error.
-
 ### A header and footer
 
 A site has the same links at the top and the foot of every page. `site:` in
@@ -1503,7 +1493,7 @@ application {
 What the site and its links are called is in `shared/translations/`, since no one
 domain has every page:
 
-```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
+```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo
 translations {
     site: "The Recipe Box" {
         header: {
@@ -1721,6 +1711,163 @@ translations {
   `max_size:` small.
 - **A `photo:` that isn't a `File`** its route returns is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+## Pages of words
+<!-- topic: pages-of-words -->
+
+A page with no `load:` shows words alone, such as who you are or how to send
+something back. `sections:` names its parts:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/about.jadpo
+/// Who collects the recipes.
+page About {
+    path: /about
+    sections: [story, sending]
+    links: {
+        browse: {
+            goes_to: /recipes
+            button: Button.primary
+        }
+    }
+}
+```
+
+Its words are with the others. Each section has a heading, and the text under it:
+
+```jadpo fragment
+about: "About us" {
+    say: "Recipes cooks sent us, each tried twice."
+    sections: {
+        story: "How it began" {
+            say: "With a tin of cards.\nNobody could read the writing."
+        }
+        sending: "Sending us yours" {
+            say: "Write it as you would tell a friend."
+        }
+    }
+    links: {
+        browse: "Find a recipe"
+    }
+}
+```
+
+- **Anyone may open it,** since it shows nothing of anyone's.
+- **A new line in a text** (`\n`) starts a new paragraph.
+- **Links that look like buttons** come before the sections, and the rest after
+  them.
+- **Its address names no record.** `/help/{topic}` with nothing loaded would show
+  the same page for every topic, so it is an error.
+
+### A front page
+
+The first page of a site has to say what it is for, show it, and lead somewhere.
+A page of words does that with a picture beside its title, and with sections that
+have pictures, links and a few records of their own:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/home.jadpo migrate=initial
+/// The way in.
+page Home {
+    path: /
+    picture: {
+        file: "stove.webp"
+        phone: "stove_tall.webp"
+    }
+    links: {
+        browse: {
+            goes_to: /recipes
+            button: Button.primary
+        }
+    }
+    sections: {
+        newest: {
+            load: GET /api/recipes
+            each: {
+                goes_to: /recipes/{recipe_id}
+            }
+            links: {
+                all: /recipes
+            }
+        }
+        cooks: {
+            picture: "onions.webp"
+            links: {
+                about: /about
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `picture: {` | Makes the top of the page large, with the title, its text and its button on one side and a picture on the other. |
+| `file: "stove.webp"` | The picture, a file in the same domain's `pictures/` folder: `domains/cooking/pictures/stove.webp`. |
+| `phone: "stove_tall.webp"` | Another shown in its place on a narrow screen, such as a taller one. Without it, write `picture: "stove.webp"`. |
+| `sections: {` | Its parts, in order. A block says what else each has besides words. |
+| `load: GET /api/recipes` | Shows the records this route lists, as many as it returns. |
+| `each: {` | What each one opens, and its `photo:` and `show:`, as on [a page that lists records](#general-pages). |
+| `picture: "onions.webp"` | Puts a picture beside the section's words. |
+
+What a picture shows is said with the other words, for people who can't see it:
+
+```jadpo fragment
+home: "Recipes that work the first time" {
+    say: "Sent in by cooks, and each tried twice before you see it."
+    picture: "A pot of soup on a stove, with bread beside it"
+    sections: {
+        newest: "Just added" {
+            each: "{name}"
+            none: "Nothing yet. Come back soon."
+            links: {
+                all: "See them all"
+            }
+        }
+        cooks: "Who sends them" {
+            say: "People who cook every day, for families and for work."
+            picture: "Two people chopping onions"
+            links: {
+                about: "How it began"
+            }
+        }
+    }
+    links: {
+        browse: "Find a recipe"
+    }
+}
+```
+
+**Pictures**
+
+- **A picture is a PNG, JPEG or WebP file** of at most 1,000 KB. It is sent as it
+  is, to everyone who opens the page, so make it small first. 2,000 pixels wide is
+  enough.
+- **What is inside the file goes with it.** A photo from a phone can hold where it
+  was taken, so save a copy without that.
+- **Its address changes when the picture does,** so a browser keeps each one for
+  good and never shows an old one.
+- **They are part of what you deploy.** Cloudflare Workers limits how large that
+  is, so keep them few there.
+- **A picture no page shows** is
+  [`layout.asset_unreferenced`](../errors/layout.asset_unreferenced.md).
+- **These are the app's own.** A picture someone uploaded is a
+  [`photo:`](#photos).
+
+**Records in a section**
+
+- **The route decides how many.** For the newest six, give a route that returns
+  six. One that returns a `Page` shows its first.
+- **It needs nothing to be called,** so it has no placeholder and no input that
+  must be given.
+- **When the route refuses or fails, the section is left out** and the rest of the
+  page is shown. A fault is recorded as any other is.
+- **Each `load:` is a read of its own,** counted against the visitor's limit.
+- **Its rows have no buttons.** The page a row opens has them.
+- **A section has records or a picture,** not both.
+
+**How it looks.** On a phone everything is in one column, words before pictures.
+On a wider screen a section's picture is beside its words, on the other side each
+time, and records are three or four across. No size is written in the page:
+[your own CSS](#your-own-css) can change any of it.
 
 ## Buttons in a list
 <!-- topic: buttons-in-a-list -->
@@ -3990,6 +4137,8 @@ classes, which stay the same from release to release:
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.links` | A page's links to other pages |
+| `.front`, `.beside`, `.picked` | The large top of a front page, a section with a picture beside its words, and one that lists records |
+| `.picture` | One of the app's own pictures |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
@@ -4034,6 +4183,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
+| A front page: `picture:`, and sections with pictures, links and records | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
