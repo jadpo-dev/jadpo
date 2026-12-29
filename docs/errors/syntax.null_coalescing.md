@@ -4,10 +4,11 @@ A default for a missing value is written with `??` or `?:` instead of a `match`.
 
 ## Why Jadpo refuses it
 
-`??` gives a default for a missing value in JavaScript, TypeScript, C# and
-Swift, and `?:` in Kotlin. Jadpo reads a value that may be `none` with a
-`match` that handles both cases, so what happens when it's missing is written
-next to what happens when it's there, in the one form used everywhere.
+`??` gives a default for a missing value in JavaScript, TypeScript, C#
+and Swift, and `?:` in Kotlin. Jadpo reads a value that may be `none`
+with a `match` that handles both cases. What happens when it's missing
+is then written next to what happens when it's there, in the one form
+used everywhere.
 
 ## What it looks like
 

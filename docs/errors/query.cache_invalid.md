@@ -98,9 +98,12 @@ check failed: 1 error, 6 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-A `keep:` outside `1s` to `1d`, a setting other than `store:` and `keep:`,
-either of them left out, a `cache:` that holds no block, and a query whose
-records give a sensitive field or a `File` are this error too.
+The same error reports each of these:
+
+- a `keep:` outside `1s` to `1d`
+- a setting other than `store:` and `keep:`, or either of them left out
+- a `cache:` that holds no block
+- a query whose records give a sensitive field or a `File`
 
 ## How to fix it
 
@@ -178,9 +181,9 @@ type ProductCard = Output {
 A route that runs `products` now reads it from `cache`, and a change to a
 product clears it.
 
-A query whose records give a sensitive field or a `File` stays uncached;
-a route that needs a cache reads a query of its own that leaves the field
-out.
+A query whose records give a sensitive field or a `File` stays uncached.
+A route that needs a cache reads a query of its own, which leaves the
+field out.
 
 ## Related
 

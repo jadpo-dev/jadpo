@@ -4,16 +4,18 @@ A deployable reaches something its target can't run.
 
 ## Why Jadpo refuses it
 
-A deployable is held to what it reaches, from the routes of the APIs it
-serves and the background work it runs. Some of that can't work on its
-target: a Worker has no disk, runs no service beside the app and can't send
-mail on port 25, and only a Worker receives or publishes to a Cloudflare
-queue or counts in Cloudflare's rate-limiting binding. Catching it here means the app doesn't
-fail in production, the first time a request gets that far.
+A deployable's target has to support everything it reaches, from the
+routes of the APIs it serves to the background work it runs. Some things
+can't work on a Worker, which has no disk, runs no service beside the
+app and can't send mail on port 25. Others work only on a Worker:
+receiving from or publishing to a Cloudflare queue, and counting in
+Cloudflare's rate-limiting binding. Finding this at `jadpo check` means
+the app doesn't fail in production, the first time a request gets that
+far.
 
-A native deployable runs on the system `jadpo build` runs on, so a build
-stops there too when what it reaches needs another system: a Thread
-network's border router needs Linux.
+A native deployable runs on the system `jadpo build` runs on. So a build
+also stops when what the deployable reaches needs another system. A
+Thread network's border router, for example, needs Linux.
 
 Jadpo won't pick the replacement for you, since it decides where your data
 or your work lives. Each refusal names what to use instead.

@@ -4,13 +4,17 @@ A flag in `flags { }` isn't a `Bool` or an enum of plain variants, or its `defau
 
 ## Why Jadpo refuses it
 
-Each flag says three things: its `default:`, what everyone gets until it
-is changed; its `owner:`, who decides when it goes; and `expires:`, the
-date it should be gone by. Without the date, a flag stays in the code for
-good, both its branches kept and tested; without an owner, no one is
-asked when it is due. A flag is switched between a few values while the
-app runs, so its type is a `Bool` or an enum whose variants carry no
-data, which a test can set and a change can name.
+Each flag says three things:
+
+- `default:` is what everyone gets until it is changed.
+- `owner:` is who decides when it goes. Without one, no one is asked
+  when it is due.
+- `expires:` is the date it should be gone by. Without one, the flag
+  stays in the code for good, with both its branches kept and tested.
+
+A flag is switched between a few values while the app runs. So its type
+is a `Bool` or an enum whose variants carry no data, which a test can
+set and a change can name.
 
 ## What it looks like
 

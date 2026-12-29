@@ -63,9 +63,9 @@ package check failed: 1 failed, 7 passed
 the fix itself.
 
 For a later version, `jadpo package check` writes the new section above
-the released ones, such as `## 1.1.0` and ``- added type `OutwardCode` ``,
-and fails the same way until something is written beneath its list. A
-section already released passes.
+the released ones, such as `## 1.1.0` and
+``- added type `OutwardCode` ``. It fails the same way until you write
+something beneath that list. A section already released passes.
 
 ## How to fix it
 

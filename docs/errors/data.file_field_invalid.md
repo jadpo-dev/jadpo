@@ -4,12 +4,15 @@ A `File` field's store, size or types are missing or wrong.
 
 ## Why Jadpo refuses it
 
-A `File` field's column holds only a pointer to the file; the bytes live
-in a connection that provides `files`, so the field has to name one in
-`store:`. `max_size:` is the most bytes the field holds, which decides
-when an upload is refused and whether `store.read` may read the file
-whole, so there is no default. `types:`, when it is given, lists the kinds
-of file the field takes.
+A `File` field's column holds only a pointer to the file. Its settings
+say the rest:
+
+- `store:` names the connection that keeps the bytes, which has to
+  provide `files`.
+- `max_size:` is the most bytes the field holds. It decides when an
+  upload is refused and whether `store.read` may read the file whole, so
+  there is no default.
+- `types:` lists the kinds of file the field takes, when you give it.
 
 ## What it looks like
 

@@ -8,7 +8,7 @@ A type built on `Int` or `Decimal` holds a number and nothing else, so
 its name is the only place the unit is written. A value in kilograms
 passes for one in grams, a price in pounds for one in pence, and the
 number adds to any other. The standard types keep the unit with the
-number: a `Mass` converts between units exactly and shows itself in the
+number. A `Mass` converts between units exactly and shows itself in the
 one you ask for, and a `Money` knows its currency.
 
 Jadpo goes by the type's whole name, so it can be wrong: a name can be a

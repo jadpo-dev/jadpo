@@ -5,9 +5,9 @@ A sign-in method has a setting it doesn't take.
 ## Why Jadpo refuses it
 
 Each sign-in method takes only the settings the language gives it. The
-language itself sets the rest, such as a cookie's flags, its lifetime and
-the CSRF check, so a setting that looks as if it changes them would do
-nothing, and a person reading the code would think it had.
+language itself sets the rest, such as a cookie's flags, its lifetime
+and the CSRF check. A setting that looks as if it changes one of those
+would do nothing, and a person reading the code would think it had.
 
 ## What it looks like
 

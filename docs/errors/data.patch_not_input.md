@@ -4,10 +4,10 @@ A patch is given something other than an `Input`.
 
 ## Why Jadpo refuses it
 
-A patch changes only the fields a request supplied, which is something
-only an `Input` remembers: one field left out keeps its value, and one
-sent as `none` is cleared. A record or an object has every field, so there
-is no telling what should change.
+A patch changes only the fields a request supplied. A field left out
+keeps its value, and one sent as `none` is cleared. Only an `Input`
+remembers which fields were supplied. A record or an object has every
+field, so there is no telling what should change.
 
 ## What it looks like
 

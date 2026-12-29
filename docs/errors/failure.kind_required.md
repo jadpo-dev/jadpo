@@ -56,11 +56,19 @@ A client that gets `Missing` gets a 404, with the code `missing` and the
 message "Not found.".
 
 For another outcome, use the kind that fits it. You can declare seven:
-`invalid_value` (422) for a value that breaks a rule, `not_permitted`
-(403), `not_found` (404), `conflict` (409), `rejected` (422) for a
-business rule that refuses the operation, `rate_limited` (429) and
-`unavailable` (503). The runtime raises the others itself
-([Failure kinds](../language/04-failures.md#failure-kinds)).
+
+| Kind | Status | For |
+|---|---|---|
+| `invalid_value` | 422 | a value that breaks a rule |
+| `not_permitted` | 403 | a caller who isn't allowed |
+| `not_found` | 404 | a record that isn't there |
+| `conflict` | 409 | a clash with what is stored |
+| `rejected` | 422 | a business rule that refuses the operation |
+| `rate_limited` | 429 | too many requests |
+| `unavailable` | 503 | something the app depends on that isn't answering |
+
+Jadpo raises the others itself ([Failure
+kinds](../language/04-failures.md#failure-kinds)).
 
 ## Related
 

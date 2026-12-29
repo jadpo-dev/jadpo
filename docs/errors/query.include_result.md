@@ -4,11 +4,11 @@ A query's result type has no field of the right shape to hold what an include re
 
 ## Why Jadpo refuses it
 
-An include puts related records under a field of the result, by name, so the
-field has to exist and be the shape the reference gives: one record for a
-reference the record holds, and a list for records that point back at it. An
-entity itself holds only its own fields, so a result with an include is an
-`Output` type of its own.
+An include puts related records under a field of the result, by name. So
+the field has to exist, with the type the reference gives: one record
+for a reference the record holds, and a list for records that point back
+at it. An entity holds only its own fields, so a result with an include
+is an `Output` type of its own.
 
 ## What it looks like
 

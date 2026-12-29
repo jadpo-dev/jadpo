@@ -4,12 +4,13 @@ A file of a TypeScript client that `jadpo client ts` writes was changed by hand,
 
 ## Why Jadpo refuses it
 
-A client is written from its API, and `jadpo-client.json` beside it keeps
-each file's digest. The next `jadpo client ts` writes every file again, so
-a change made by hand would be lost without anyone seeing it go, and the
-client would no longer say what the API does. `jadpo check` in the API's
-app finds every client written from it in the same repository, and
-refuses one whose files aren't what the command wrote.
+A client is generated from its API, and `jadpo-client.json` beside it
+keeps a digest of each file. A change made by hand would leave the
+client no longer saying what the API does, and the next
+`jadpo client ts` would write over it without anyone noticing. So when
+you run `jadpo check` in the API's app, it finds every client written
+from it in the same repository, and refuses one whose files aren't what
+the command wrote.
 
 ## What it looks like
 
@@ -101,8 +102,9 @@ jadpo client ts . --api main --out web/api
 The client then says what the API does, the change included, and
 `jadpo check` passes.
 
-**If the change is how the frontend calls it**, such as adding a header or
-logging each call, put it in code of the frontend's own, beside the client:
+**If the change is about how the frontend calls the API**, such as
+adding a header or logging each call, put it in the frontend's own code,
+beside the client:
 
 ```sh
 git checkout web/api

@@ -4,12 +4,14 @@ A route's `settle:` isn't an answer query and a wait shorter than its deadline, 
 
 ## Why Jadpo refuses it
 
-`settle:` makes a route wait for the work its action set off, then answer with
-a named query. It holds `answer:`, a named query given `result` or its fields,
-and `within:`, shorter than the route's deadline, so the answer still has time
-to run. It goes only on a route of a method other than `GET` that runs an
-action and answers `.ok` or `.created`: anything else has no work to wait for,
-or no answer to send.
+`settle:` makes a route wait for the work its action set off, then
+answer with a named query. It holds two things: `answer:`, a named query
+given `result` or its fields, and `within:`, which is shorter than the
+route's deadline, so the answer still has time to run.
+
+It goes only on a route that runs an action, has a method other than
+`GET`, and answers `.ok` or `.created`. Any other route has no work to
+wait for, or no answer to send.
 
 ## What it looks like
 

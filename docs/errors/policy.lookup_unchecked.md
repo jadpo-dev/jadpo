@@ -10,14 +10,14 @@ has an account. So it runs only behind its action's own line under root
 `policy { actions: }`, which says who may look people up, checked as the
 action starts:
 
-- anyone signed in, or a role held across the whole application;
-- or a role held in a record, such as `WorkspaceRole.owner`, checked in
-  the record whose `id` the action is given as its one parameter of
-  that type.
+- anyone signed in, or a role held across the whole application
+- a role held in a record, such as `WorkspaceRole.owner`, checked in the
+  record whose `id` the action is given as its one parameter of that
+  type
 
-An action that isn't listed, a line naming `Access.public`, and a line
-naming only who a record the action hasn't found yet decides, such as
-`Todo.owner_id`, leave nothing to check before the lookup.
+Three things leave nothing to check before the lookup: an action that
+isn't listed, a line naming `Access.public`, and a line that depends on
+a record the action hasn't found yet, such as `Todo.owner_id`.
 
 ## What it looks like
 

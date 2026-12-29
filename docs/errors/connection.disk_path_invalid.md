@@ -4,14 +4,16 @@ A disk store's `path:` isn't an absolute folder outside the project.
 
 ## Why Jadpo refuses it
 
-A store of files on the server's own disk, `driver: Driver.disk`, keeps
-its files in the folder `path:` names, and those files are your users'
-data. Inside the project, among its source or in `build/`, git would
-commit them, `jadpo build` and `jadpo dev` could write over them, and
-every copy of the source would carry them. A relative path is refused
-too, since the folder it names depends on where the server starts, which
-is often the project's own folder. Only you know which folder on the
-server is kept for the app's data, so Jadpo doesn't choose one.
+`driver: Driver.disk` keeps files on the server's own disk, in the
+folder `path:` names, and those files are your users' data. If the
+folder were inside the project, among its source or in `build/`, git
+would commit the files. `jadpo build` and `jadpo dev` could write over
+them, and every copy of the source would carry them.
+
+A relative path is refused too. The folder it names depends on where the
+server starts, which is often the project's own folder. Only you know
+which folder on the server is kept for the app's data, so Jadpo doesn't
+choose one.
 
 ## What it looks like
 
@@ -74,10 +76,9 @@ error: `uploads`'s `path:` must name its folder without `.` or `..`
 check failed: 1 error, 1 file
 ```
 
-So is a folder inside the project's own, such as `build/files` under it,
-or a link that leads there: the headline is `` `uploads`'s `path:` is
-inside the project ``, and the label names the folder it is in, such as
-`` inside `build/` ``.
+A folder inside the project, such as `build/files` under it, or a link
+that leads there, is refused too. The headline is then
+`` `uploads`'s `path:` is inside the project ``, and the label names the folder it is in, such as `` inside `build/` ``.
 
 ## How to fix it
 

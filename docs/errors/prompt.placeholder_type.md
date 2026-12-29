@@ -4,17 +4,23 @@ A prompt's field is of a type a prompt can't send, such as bytes, a file, a secr
 
 ## Why Jadpo refuses it
 
-A prompt is text: its fields are written into the instructions or the
-request, as text or as JSON, and sent to a model. Bytes and files aren't
-text: images, audio and other bytes are sent by a provider package's own
-operations, and a `File` is only the store and key its bytes are kept
-under. A secret, such as an `ApiKey`, must never leave the app, and a
-model's provider is outside it. A value that may be `none` has no text
-to write, and a prompt's text has no conditions. A conversation is sent
-as the turns before the request, so a second one, or one written as a
-placeholder, has nowhere to go. Jadpo refuses each of these, however
-deep in an object the field sits, rather than send something other than
-what the reviewer reads.
+A prompt is text. Its fields are written into the instructions or the
+request, as text or as JSON, and sent to a model. These have no place in
+it:
+
+- **Bytes and files.** A provider package's own operations send images,
+  audio and other bytes. A `File` is only the store and key its bytes
+  are kept under.
+- **A secret**, such as an `ApiKey`, which must never leave the app. A
+  model's provider is outside it.
+- **A value that may be `none`**, which has no text to write. A prompt's
+  text has no conditions.
+- **A second conversation, or one written as a placeholder.** A
+  conversation is sent as the turns before the request, so either has
+  nowhere to go.
+
+Jadpo refuses each of these, however deep in an object the field sits,
+so that what is sent is what the reviewer reads.
 
 ## What it looks like
 

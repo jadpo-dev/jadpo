@@ -109,8 +109,8 @@ check failed: 1 error, 1 file
 ## How to fix it
 
 **If a deleted article should be hidden and kept**, give the lifecycle a
-`delete` transition that records when it happened, and leave out
-records it has set from `visible:`:
+`delete` transition that records when it happened. Then have `visible:`
+leave out the records where that time is set:
 
 ```jadpo fragment
     removed_at: Instant?

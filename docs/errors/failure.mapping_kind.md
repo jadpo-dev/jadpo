@@ -4,12 +4,16 @@ A condition is mapped to a failure of the wrong kind.
 
 ## Why Jadpo refuses it
 
-Each condition fixes the kind of failure it becomes, so a client's status
-always means the same thing: a value that breaks a type's rules is
-`invalid_value` (422), a read that finds nothing is `not_found` (404), and a
-write that clashes is `conflict` (409). A provider's code takes the kind of
-the package failure it stands for. Mapping one to another kind would answer
-the client with a status that says something that didn't happen.
+Each condition fixes the kind of failure it becomes, so a status always
+tells a client the same thing:
+
+- A value that breaks a type's rules is `invalid_value` (422).
+- A read that finds nothing is `not_found` (404).
+- A write that clashes is `conflict` (409).
+- A provider's code takes the kind of the package failure it stands for.
+
+Mapping one to another kind would answer the client with a status for
+something that didn't happen.
 
 ## What it looks like
 

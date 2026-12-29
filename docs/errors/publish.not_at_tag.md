@@ -4,11 +4,11 @@ What `jadpo package publish` would ask for isn't a pushed `v<version>` tag whose
 
 ## Why Jadpo refuses it
 
-A release is made from a tag in a git repository, and the registry fetches
-that tag itself. `jadpo package publish` holds the package to the publishing
-bar first, so that the registry holds no surprises, and that means nothing
-unless the bar runs on what the registry will fetch. So the checkout has to
-be the tag's commit with nothing changed, at the root of the repository, and
+A release is made from a tag in a git repository, and the registry
+fetches that tag itself. `jadpo package publish` runs the publishing
+checks here first, so that the registry holds no surprises. That works
+only if they run on what the registry will fetch. So the checkout has to
+be the tag's commit with nothing changed, at the root of the repository.
 `origin` has to have the same tag at the same commit.
 
 The tag is `v` and the version the committed `surface.jadpo_record` says.
@@ -29,9 +29,12 @@ error: `v2.1.0` isn't on `origin`
   help: https://jadpo.dev/docs/errors/publish.not_at_tag
 ```
 
-Other messages name the rest: no such tag, a checkout at another commit or
-with changes since the tag, a package below the repository's root, no
-`surface.jadpo_record` yet, and a tag that is another commit on `origin`.
+Each of these has a message of its own:
+
+- there is no such tag, or it is another commit on `origin`
+- the checkout is at another commit, or has changes since the tag
+- the package is below the repository's root
+- there is no `surface.jadpo_record` yet
 
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.

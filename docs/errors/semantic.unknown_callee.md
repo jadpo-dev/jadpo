@@ -5,10 +5,10 @@ A call names something the code can't reach by that name.
 ## Why Jadpo refuses it
 
 A call has to lead to one declaration: a function, action, query or
-fixture, a library's function, a standard-library operation or an entity's
-operation. A name that leads nowhere is most often a misspelling or
-something not written yet, and Jadpo reports it when you check rather than
-leave it to fail when the code runs.
+fixture, a library's function, a standard-library operation or an
+entity's operation. A name that leads nowhere is most often a
+misspelling or something not written yet. Jadpo reports it when you
+check, before the code can fail when it runs.
 
 ## What it looks like
 

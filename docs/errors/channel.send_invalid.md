@@ -4,13 +4,17 @@ Something other than an action sends to a channel, or a send, an `assert sent` o
 
 ## Why Jadpo refuses it
 
-A channel's message goes only once the action that sends it commits, and
-never for one that rolls back, so only an action sends: a function has no
-transaction for its send to wait on. A channel has one operation,
-`send`, given its key and then its message; `assert sent` names the
-channel and the key the message went to; and a test socket's
-`.received` lists what its route's channel sent it, so a route that
-subscribes to nothing has none.
+A channel's message goes out only once the action that sends it commits,
+and never if the action rolls back. So only an action can send: a
+function has no transaction for its send to wait on.
+
+The three ways to use a channel each have one form:
+
+- `send` is a channel's only operation, and takes its key and then its
+  message.
+- `assert sent` names the channel and the key the message went to.
+- A test socket's `.received` lists what its route's channel sent it, so
+  a route that subscribes to nothing has none.
 
 ## What it looks like
 

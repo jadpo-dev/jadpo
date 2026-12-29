@@ -8,12 +8,12 @@ Every release's digest is in a public, append-only log, so the registry
 can't give one app different code from another. `jadpo package add` and
 `update` take a release only when all of this holds:
 
-- the log's head extends the last head this project saw, kept in
-  `.jadpo/registry_head`;
-- the log proves the release is in that head, under its own name and
-  version;
-- the archive's files have the digest the log holds;
-- the package in those files is what the registry says it is.
+- The log's head extends the last head this project saw, kept in
+  `.jadpo/registry_head`.
+- The log proves the release is in that head, under its own name and
+  version.
+- The archive's files have the digest the log holds.
+- The package in those files is what the registry says it is.
 
 If any of these fails, the registry, or something between you and it, is
 answering differently from what it has told everyone else. Jadpo installs
@@ -35,10 +35,12 @@ error: The archive of `@acme/postcodes` 2.1.0 isn't the release the log holds
   help: https://jadpo.dev/docs/errors/install.not_proved
 ```
 
-Other messages say which check failed: `The registry's public log doesn't
-prove`, with a head that doesn't extend the one this project saw or a
-proof that doesn't hold; or `isn't what the registry says it is`, when the
-files name another package, publisher or version.
+Other messages say which check failed:
+
+- `The registry's public log doesn't prove`: the head doesn't extend the
+  one this project saw, or a proof doesn't hold.
+- `isn't what the registry says it is`: the files name another package,
+  publisher or version.
 
 `(human)` at the end of the `next:` line tells your coding agent to stop and ask you which fix you want, because the choice is yours to make: nothing an agent can change makes this right.
 
@@ -52,10 +54,10 @@ jadpo package add @acme/postcodes
 ```
 
 If the log then proves the release, it installs as usual. Don't delete
-`.jadpo/registry_head` to make the message go away: it is the record of what
-this project has already been told. If it stays, report it to Jadpo privately with
-this output, and keep the version you have installed:
-apps never go online to run a package they already hold.
+`.jadpo/registry_head` to make the message go away, because it is the
+record of what this project has already been told. If the message stays,
+report it to Jadpo privately with this output, and keep the version you
+have installed. Apps never go online to run a package they already hold.
 
 ## Related
 

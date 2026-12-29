@@ -4,11 +4,12 @@ An event or a batch names a tenant its action never reached under its caller's p
 
 ## Why Jadpo refuses it
 
-An event's subscribers run as the system within the tenant its field of the
-tenant's `id` type names, and a batch's run works within the one its saved
-values of that type name. That id must come from a record of the tenant the
-action read or wrote under its caller's policy. An id the caller passed could
-be any tenant's, and it would aim the system at a tenant they don't belong to.
+An event's subscribers run as the system within one tenant, which the
+event's field of the tenant's `id` type names. A batch's run works
+within the one its saved values of that type name. That id must come
+from a record of the tenant that the action read or wrote under its
+caller's policy. An id the caller passed could be any tenant's, and
+would aim the system at a tenant they don't belong to.
 
 Jadpo can't choose which tenant you meant, so the action has to reach the
 tenant first and name it from there.
@@ -366,8 +367,9 @@ action thank(chore_id: Chore.id, household_id: Household.id) fails ChoreNotFound
 }
 ```
 
-The chore was changed under the caller's grants, so its household is one they
-belong to, and a caller who isn't a member finds no chore and the action fails.
+The chore was changed under the caller's grants, so its household is one
+they belong to. A caller who isn't a member finds no chore, and the
+action fails.
 
 **If the action reaches nothing of the tenant yet**, read the tenant first:
 

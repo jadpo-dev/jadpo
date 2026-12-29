@@ -4,12 +4,14 @@ A `wire_name:` is outside a provider package, or repeats or empties a spelling.
 
 ## Why Jadpo refuses it
 
-`wire_name:` gives a provider package's field or enum variant its spelling
-on the wire, and a provider package's failure the provider's own text for
-it. Nothing else has a provider's spelling, so it is refused anywhere else.
-Within a provider package it is refused where it would say nothing or be
-ambiguous: empty, repeating the name or code it is written on, or sending
-two members of one type under one spelling.
+`wire_name:` gives a provider package's field or enum variant the
+spelling the provider uses for it. On the package's failure, it gives
+the provider's own text for that failure. Nothing else has a provider's
+spelling, so it is refused anywhere else.
+
+Inside a provider package it is refused when it says nothing or could
+mean two things. That is when it is empty, repeats the name or code it
+is written on, or sends two members of one type under one spelling.
 
 ## What it looks like
 

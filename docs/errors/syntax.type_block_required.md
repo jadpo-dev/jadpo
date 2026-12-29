@@ -5,8 +5,8 @@ A type is declared without a block after its base.
 ## Why Jadpo refuses it
 
 Every type is written `type Name = Base { ... }`, even when the block is
-empty. Without a block it reads like an alias, and Jadpo has no aliases:
-every type is a new type, which a value of its base can't be used as by
+empty. Without a block it reads like an alias, and Jadpo has no aliases.
+Every type is a new type, so a value of its base can't be used as one by
 accident.
 
 ## What it looks like

@@ -5,9 +5,9 @@ A setting is given the wrong kind of value, such as a bare `email` where `TextFo
 ## Why Jadpo refuses it
 
 A setting with a fixed set of options takes an enum value, written
-`Type.value`, so the checker knows which list the option comes from and a
-misspelling can't pass for a name. A setting for a quantity takes a number
-of the right kind.
+`Type.value`. The checker then knows which list the option comes from,
+and a misspelling can't pass for a name. A setting for a quantity takes
+a number of the right kind.
 
 ## What it looks like
 

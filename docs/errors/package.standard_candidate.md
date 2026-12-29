@@ -4,23 +4,28 @@ A provider package's field looks like a standard type the package doesn't use, o
 
 ## Why Jadpo refuses it
 
-A package's public types use the standard types, so an app reads an
-`Instant` rather than a number to convert, and the package decodes it at the
-edge. An imported description often says only `integer`, so the importer
-leaves a field as the provider types it. The field is flagged when it looks
-like a standard type the package doesn't use: a whole number named like a
-time may be an `Instant` sent as seconds, one named like an amount beside a
-currency `Money` in minor units, and a latitude beside a longitude a
-`Point`.
+A package's public types use the standard types. An app then reads an
+`Instant` rather than a number to convert, and the package decodes it as
+the answer arrives. An imported description often says only `integer`,
+so the importer leaves a field as the provider types it. Jadpo flags a
+field that looks like a standard type the package doesn't use:
 
-Text is read the same way: an email's `to` and `from`, or text named like
-an email address, a first name, a surname or a phone number, may be an
-`Email`, a `GivenName`, a `FamilyName` or a `PhoneNumber`, which are
+- a whole number named like a time, which may be an `Instant` sent as
+  seconds
+- one named like an amount beside a currency, which may be `Money` in
+  minor units
+- a latitude beside a longitude, which may be a `Point`
+
+Text is checked the same way. An email's `to` and `from`, or text named
+like an email address, a first name, a surname or a phone number, may be
+an `Email`, a `GivenName`, a `FamilyName` or a `PhoneNumber`, which are
 personal data. Free text a person writes, such as a subject, a body or a
-prompt, is marked `personal:`. A field that says how it is sent (`wire:`,
-`wire_parts:`, `decode:`) or is marked `personal:` is never flagged. Jadpo
-can't tell from a name alone what a field means, so you can decline it,
-with a reason.
+prompt, is marked `personal:`.
+
+A field is never flagged when it says how it is sent (`wire:`,
+`wire_parts:`, `decode:`) or is marked `personal:`. Jadpo can't tell
+from a name alone what a field means, so you can decline this error with
+a reason.
 
 ## What it looks like
 

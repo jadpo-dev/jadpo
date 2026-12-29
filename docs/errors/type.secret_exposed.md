@@ -4,18 +4,25 @@ A secret value, such as a password or an API key, is sent, stored, logged or rea
 
 ## Why Jadpo refuses it
 
-A secret value, a `Password`, `ApiKey`, `BearerToken`, `Jwt`,
-`TotpSecret`, `SecretText` or `OneTimeCode`, is something the app
-receives and checks, but never lets go of. It arrives in a request's
-`Input` and stays on the server. Everything written out of the program
-is somewhere it could be read again: a response is logged by proxies and
-kept by browsers, a failure's fields are logged, an event is kept in the
-outbox, and a database is copied into backups. So an `Output`, a
-failure, an event, an email, a message, a webhook's `reply:` and an
-entity each refuse one, however deep in lists or objects it sits, and
-so does any operation but the one made to take it, such as
-`hash.sha256` or `crypto.hash_password`. What leaves the server is
-something worked out from the secret, never the secret.
+A secret value is something the app receives and checks, but never lets
+go of. That is a `Password`, `ApiKey`, `BearerToken`, `Jwt`,
+`TotpSecret`, `SecretText` or `OneTimeCode`. It arrives in a request's
+`Input` and stays on the server.
+
+Everything written out of the program is somewhere it could be read
+again. A response is logged by proxies and kept by browsers, a failure's
+fields are logged, an event is kept in the outbox, and a database is
+copied into backups. So these refuse a secret, however deep in lists or
+objects it sits:
+
+- an `Output`, a failure, an event, an email or a message
+- a webhook's `reply:`
+- an entity
+- any operation but one made to take it, such as `hash.sha256` or
+  `crypto.hash_password`
+
+What leaves the server is something worked out from the secret, never
+the secret.
 
 ## What it looks like
 
@@ -144,8 +151,8 @@ function key_hash(partner_key: ApiKey) -> Hash {
 ```
 
 The database now holds only `key_hash(...)` of each key, so a copy of it
-lets no one call the app as a partner; a key a partner sends is
-recognised when its hash matches the one kept.
+lets no one call the app as a partner. When a partner sends a key, the
+app recognises it because its hash matches the one kept.
 
 ## Related
 

@@ -4,10 +4,10 @@ A field of a value that may be `none` is read with `?.` instead of a `match`.
 
 ## Why Jadpo refuses it
 
-`?.` reads a field of a value that may be missing in JavaScript, TypeScript,
-C#, Kotlin and Swift, and quietly gives nothing when it is. Jadpo reads a
-value that may be `none` with a `match` that handles both cases, so the
-missing case is something the code says rather than something it passes on.
+`?.` reads a field of a value that may be missing in JavaScript,
+TypeScript, C#, Kotlin and Swift, and quietly gives nothing when it is.
+Jadpo reads a value that may be `none` with a `match` that handles both
+cases, so the code always says what happens when it is missing.
 
 ## What it looks like
 

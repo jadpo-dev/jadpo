@@ -5,17 +5,22 @@ A new key would be written where a person could read it, by `jadpo config genera
 ## Why Jadpo refuses it
 
 Nobody needs to see a key, and losing or leaking one can't be undone. So
-`jadpo config generate` writes one only into a pipe, never to a terminal or
-inside a JSON document, where it would stay in scrollback or a coding agent's
-context. And `jadpo config set <field> --generate` won't replace a key already
-set: everything the old key sealed would be unreadable, for good. Nor will it
-replace a Thread network's dataset, which holds that network's key: the
-devices on the network would stay on it, out of the new one's reach.
-`jadpo thread dataset fetch` keeps to both: it writes a dataset over no other,
-and with `--stdout` only into a pipe. So does `jadpo matter fabric new`.
-`jadpo matter fabric rotate` does replace its setting, since every device
-answers the old one and the new, but not where the environment sets it and the
-new one would go unused.
+`jadpo config generate` writes a key only into a pipe. On a terminal or
+inside a JSON document, it would stay in the scrollback or a coding
+agent's context.
+
+`jadpo config set <field> --generate` won't replace a key that is
+already set, because everything the old key sealed would be unreadable,
+for good. It won't replace a Thread network's dataset either. The
+dataset holds that network's key, and the devices on the network would
+stay on the old one, out of the new one's reach.
+
+The Thread and Matter commands follow the same rules.
+`jadpo thread dataset fetch` and `jadpo matter fabric new` never write
+over a value that is set, and write to `--stdout` only into a pipe.
+`jadpo matter fabric rotate` does replace its setting, since every
+device answers both the old one and the new. It refuses only when the
+environment sets the value, because the new one would go unused.
 
 ## What it looks like
 
@@ -77,8 +82,8 @@ The app then reads both until nothing needs the old one
 ([Rotating the key](../language/15-personal-data.md#rotating-the-key)).
 
 **If you want a new Thread network** in place of the one a
-`Matter.ThreadDataset` setting holds, move its value somewhere safe, remove the
-line from `.env.local`, and run the command again:
+`Matter.ThreadDataset` setting holds, first move the old value somewhere
+safe. Then remove the line from `.env.local` and run the command again:
 
 ```sh
 jadpo config set home_thread_dataset --generate
@@ -86,9 +91,9 @@ jadpo config set home_thread_dataset --generate
 
 Pair each device again to move it to the new network.
 
-**If you want the dataset a border router has now**, after its network's key or
-channel changed, do the same with the old value, then fetch it with a new
-one-time code:
+**If you want the dataset a border router has now**, after its network's
+key or channel changed, move the old value and remove its line in the
+same way. Then fetch the dataset with a new one-time code:
 
 ```sh
 jadpo thread dataset fetch home_thread_dataset

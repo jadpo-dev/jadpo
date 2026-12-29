@@ -4,12 +4,12 @@ A message or failure has a field of a type its wording can't write.
 
 ## Why Jadpo refuses it
 
-A wording writes each field as a placeholder, so a field has to be
-something a translator's sentence can hold as it stands: text, a number, an
-amount of money, a percentage or a plural count, with one enum field
-allowed to choose the wording. Anything else, such as an `Instant`, has more
-than one way to be written. Jadpo won't pick one for you, because it depends
-on the language and on what the sentence means.
+A wording writes each field as a placeholder, so a translator's sentence
+has to be able to hold the field as it stands. That can be text, a
+number, an amount of money, a percentage or a plural count, and one enum
+field may choose the wording. Anything else, such as an `Instant`, has
+more than one way to be written. Jadpo won't pick one for you, because
+it depends on the language and on what the sentence means.
 
 ## What it looks like
 

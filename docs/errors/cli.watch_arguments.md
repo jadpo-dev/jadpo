@@ -35,10 +35,15 @@ the fix itself.
 ## How to fix it
 
 **If the kind or the name was mistyped**, use the one the error names.
-An action, query, subscriber or schedule is named `<domain>.<name>`, a
-route by its method and path as declared, a provider operation as the
-code calls it, `<connection>.<resource>.<operation>`, and a file by its
-path in the project:
+Each kind is named in its own way:
+
+- an action, query, subscriber or schedule as `<domain>.<name>`
+- a route by its method and path, as declared
+- a provider operation as the code calls it,
+  `<connection>.<resource>.<operation>`
+- a file by its path in the project
+
+For example:
 
 ```sh
 jadpo watch action planning.add_todo --once

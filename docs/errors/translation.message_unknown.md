@@ -84,8 +84,8 @@ next: jadpo fix  fixes this error for you, then checks again
 the fix itself.
 
 A library package's messages are called through the package,
-`postcodes.translations.<message>(...)`, so the same error tells you when a
-call has written a package as if it were a domain, or names something the
+`postcodes.translations.<message>(...)`. So the same error reports a
+call that names a package as if it were a domain, or names something the
 package doesn't offer.
 
 ## How to fix it

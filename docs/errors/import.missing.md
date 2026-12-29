@@ -5,9 +5,9 @@ A file uses a name declared elsewhere in the project without bringing it in on a
 ## Why Jadpo refuses it
 
 Each file says where its other names come from, on `use` lines at its
-top, so you or an agent can read where a name lives from the file
-itself, without searching the project. A name the file uses but doesn't
-import leaves that question open.
+top. You or an agent can then see where a name lives without searching
+the project. A name the file uses but doesn't import leaves that
+question open.
 
 The fix is never in doubt. Every name a file can import is unique where
 it can be imported, so only one `use` line brings it in.

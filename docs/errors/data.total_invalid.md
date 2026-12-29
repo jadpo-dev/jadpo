@@ -4,16 +4,20 @@ A field's `total:` isn't a count or a sum of another entity's records that refer
 
 ## Why Jadpo refuses it
 
-A total is kept by the database, in the same statement as each write to
-the records it counts, so it counts the records of another entity that
-refer to its own record, through a reference typed `<Entity>.id`, kept
-in the same database and domain. A condition on those records is
-written as a lifecycle's `when:` is, tests only their own stored fields,
-never the time, and is one SQL tests exactly as Jadpo does. A total is
-never set by any write, so it takes no setting a write would mean, and
-a total with a bound reads no field erasure, retention or a deleted
-reference clears, since clearing one could take it past its bound with
-nothing to refuse.
+The database keeps a total, in the same statement as each write to the
+records it counts. That limits what a total can be:
+
+- It counts the records of another entity that refer to its own record,
+  through a reference typed `<Entity>.id`. Both are in the same database
+  and domain.
+- A condition on those records is written like a lifecycle's `when:`. It
+  tests only their own stored fields, never the time, and only in ways
+  SQL tests exactly as Jadpo does.
+- No write ever sets a total, so it takes no setting that is about
+  writing it.
+- A total with a bound reads no field that erasure, retention or a
+  deleted reference clears. Clearing one could take the total past its
+  bound, with nothing to refuse it.
 
 Here a story counts its cheers through the cheer's reference to its
 reader, which doesn't name the story.

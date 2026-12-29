@@ -102,7 +102,7 @@ type Label = Text {}
 ```
 
 An empty label becomes "unnamed", and any other label is kept as it is.
-`_` is only for values whose cases can't be listed: on an enum, a `Bool`
+`_` is only for values whose cases can't be listed. On an enum, a `Bool`
 or a value that may be `none`, each case gets its own arm
 ([`type.match_wildcard_closed`](../errors/type.match_wildcard_closed.md)).
 

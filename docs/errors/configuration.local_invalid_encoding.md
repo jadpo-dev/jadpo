@@ -4,12 +4,11 @@ The `.env.local` file holds bytes that aren't UTF-8 text.
 
 ## Why Jadpo refuses it
 
-Jadpo reads `.env.local` as UTF-8 text, so the value the app gets is
-the value that was typed. A file saved in another encoding, such as
-Latin-1 or UTF-16 by an older editor, would decode to different
-characters, and a secret read that way is a wrong secret that fails
-later, somewhere far from its cause. Every command that reads the file
-stops instead.
+Jadpo reads `.env.local` as UTF-8 text, so the value the app gets is the
+value that was typed. A file saved in another encoding, such as Latin-1
+or UTF-16 by an older editor, would decode to different characters. A
+secret read that way is wrong, and it fails later, somewhere far from
+the cause. So every command that reads the file stops instead.
 
 Jadpo won't convert the file for you: doing so means guessing which
 encoding it was saved in, and the file holds values only you know.

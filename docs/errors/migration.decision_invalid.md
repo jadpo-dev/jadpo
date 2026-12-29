@@ -4,12 +4,12 @@ A migration's decision doesn't fit the change it is about.
 
 ## Why Jadpo refuses it
 
-`changes.jadpo` holds the decisions a migration needs. Each is read against
-what the migration changes: a value for a new required field has to be a
-value of that field's type, and retiring a field is written
-`FieldChange.retired`. A decision that doesn't fit would put a value in the
-database the entity doesn't allow, or do something other than the change
-needs.
+`changes.jadpo` holds the decisions a migration needs, and Jadpo checks
+each one against what the migration changes. A value for a new required
+field has to be a value of that field's type, and retiring a field is
+written `FieldChange.retired`. A decision that doesn't fit would put a
+value in the database the entity doesn't allow, or do something other
+than the change needs.
 
 ## What it looks like
 

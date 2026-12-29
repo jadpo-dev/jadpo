@@ -4,15 +4,20 @@ A provider package's operation holds something it can't, or lacks something it n
 
 ## Why Jadpo refuses it
 
-Each operation a provider package declares in `resources/` is read and
-checked, since calling it is compiled from what it says: its keys,
-`method:` and `path:`, its `input:` one of the package's object types, its
-`failures:` the package's own, no two read from a refusal the same way, and
-`output_at:` and `failed_when:` places in the answer, which an operation
-whose `output:` is `Bytes` doesn't have, since it reads its answer whole
-([An answer read whole](../language/11-integrations.md#an-answer-read-whole)).
-An operation that holds something it can't, or lacks something it needs,
-couldn't be called correctly.
+A call to an operation is compiled from what `resources/` says about it,
+so Jadpo checks all of it:
+
+- Its keys are ones an operation takes, and it has a `method:` and a
+  `path:`.
+- Its `input:` is one of the package's object types.
+- Its `failures:` are the package's own, and no two are read from a
+  refusal the same way.
+- `output_at:` and `failed_when:` name places in the answer. An
+  operation whose `output:` is `Bytes` has neither, since it reads its
+  answer whole ([An answer read
+  whole](../language/11-integrations.md#an-answer-read-whole)).
+
+An operation that breaks one of these couldn't be called correctly.
 
 ## What it looks like
 

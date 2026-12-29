@@ -4,11 +4,11 @@ A route's `status:` isn't a `SuccessStatus`.
 
 ## Why Jadpo refuses it
 
-A route says what success looks like with a `SuccessStatus`, one of `.ok`,
-`.created`, `.accepted` and `.no_content`. Failure statuses come from the kinds
-of the failures the route can produce, never from the route, so a route can't
-claim a status its failures don't give it. A bare number can't say which
-success it means, so Jadpo won't read it as one.
+A route says what success looks like with a `SuccessStatus`, one of
+`.ok`, `.created`, `.accepted` and `.no_content`. Failure statuses come
+from the kinds of the failures the route can produce, so a route can't
+claim one itself. A bare number can't say which success it means, so
+Jadpo won't read it as one.
 
 ## What it looks like
 

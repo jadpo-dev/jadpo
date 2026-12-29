@@ -4,16 +4,18 @@ A query's `group:` section isn't a block of fields and time buckets it can group
 
 ## Why Jadpo refuses it
 
-A group is worked out by the database, and two records fall in the same
-group exactly when their stored values are equal. That holds for a field
-built on `Bool`, `Int`, `Text`, `Uuid` or `CalendarDate`, or a plain enum,
-and for a year, month or day of a date field, and the start of an
-instant's span of a fixed length.
+The database works a group out, and two records fall in the same group
+exactly when their stored values are equal. That holds for:
 
-It doesn't hold for an instant, which has a day only in a time zone, or for
-a decimal, where `1.0` and `1.00` would land in one group and only one could
-be shown. An instant is grouped by spans of a fixed length instead, with
-`temporal.bucket`.
+- a field built on `Bool`, `Int`, `Text`, `Uuid` or `CalendarDate`, or a
+  plain enum
+- a year, month or day of a date field
+- the start of an instant's span of a fixed length
+
+It doesn't hold for an instant, which has a day only in a time zone.
+Group an instant by spans of a fixed length instead, with
+`temporal.bucket`. It doesn't hold for a decimal either, where `1.0` and
+`1.00` would land in one group and only one could be shown.
 
 ## What it looks like
 
@@ -203,7 +205,9 @@ check failed: 1 error, 1 file
 
 ## How to fix it
 
-**If it is a time bucket of a moment**, keep the day as a `CalendarDate` field, set by the action that saves the record, and group by a bucket of it:
+**If it is a time bucket of a moment**, keep the day as a `CalendarDate`
+field, set by the action that saves the record. Then group by a bucket
+of it:
 
 ```jadpo fragment
     lent_on: CalendarDate

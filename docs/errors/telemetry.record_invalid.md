@@ -5,11 +5,13 @@ A `telemetry.` call names a metric its domain doesn't declare, records it the wr
 ## Why Jadpo refuses it
 
 A metric is declared once, with its kind and the labels it is counted
-by, so every value sent of it means the same thing and the monitoring
-service can add them up. A call that names a metric no one declared, sets
-a counter, or leaves out a label would send values that don't fit the
-others. A label is an enum or a `Bool`, so the number of series stays
-bounded; a note's attribute is text, a number, a `Bool` or an enum.
+by. So every value sent for it means the same thing, and the monitoring
+service can add them up. A call that names a metric no one declared,
+sets a counter, or leaves out a label would send values that don't fit
+the others.
+
+A label is an enum or a `Bool`, which limits how many separate series
+there can be. A note's attribute is text, a number, a `Bool` or an enum.
 
 ## What it looks like
 

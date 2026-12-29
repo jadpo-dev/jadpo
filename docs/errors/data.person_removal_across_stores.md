@@ -4,12 +4,14 @@ Something other than erasure would remove a person another store refers to, and 
 
 ## Why Jadpo refuses it
 
-A reference to a person from another store isn't a foreign key. No database
-can apply it, so only erasing the person does, after their own commit. If the
-person's record went any other way, by a hard `delete`, a `retention:` or a
-`purge:`, their records in the other store would stay, holding an `id` no
-record has, and no later erasure could find them, because there is nobody left
-to erase.
+A reference to a person from another store isn't a foreign key, so no
+database can apply its rule. Only erasing the person does, after the
+person's own store commits.
+
+A hard `delete`, a `retention:` or a `purge:` would remove the person's
+record without that step. Their records in the other store would stay,
+holding an `id` no record has. No later erasure could find them, because
+there is nobody left to erase.
 
 Jadpo won't guess whether those records should go too or be kept, so it asks
 you to choose how the person goes.
@@ -229,9 +231,9 @@ action remove(id: User.id) fails UserNotFound -> Unit {
 `User.delete` now hides them, and a later erasure still finds them and their
 old notes.
 
-**If they must go on a schedule,** keep the other entity in the person's store,
-where the reference is a foreign key and says `on_delete:`, and a `retention:`
-or a `purge:` takes it into account:
+**If they must go on a schedule**, keep the other entity in the person's
+store. There the reference is a foreign key and says `on_delete:`, so a
+`retention:` or a `purge:` takes it into account:
 
 ```jadpo check project=e-person-removal-one-store file=domains/accounts/entities/old_note.jadpo
 use accounts/entities { User }

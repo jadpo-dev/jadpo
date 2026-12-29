@@ -5,9 +5,9 @@ Code outside a test calls `clock.advance`, which only a test may do.
 ## Why Jadpo refuses it
 
 Outside a test, the time is the operation's `clock.now`, fixed while it
-runs, and a later request or schedule run reads a later one, so code can
-rely on it. Only a test moves its clock, so that it never has to wait.
-Elsewhere, in a fixture or a seed too, the line is refused.
+runs, and a later request or schedule run reads a later one. Code can
+rely on that. Only a test moves its clock, so that it never has to wait.
+Anywhere else, a fixture or a seed included, the line is refused.
 
 ## What it looks like
 

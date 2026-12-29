@@ -4,34 +4,33 @@ An entity kept in Redis, or a write of one, uses what only a database keeps, suc
 
 ## Why Jadpo refuses it
 
-Redis keeps no tables, foreign keys or indexes of its own. Jadpo keeps
+Redis has no tables, foreign keys or indexes of its own. Jadpo keeps
 each record whole, by its `id`, with a key for each unique field's value
-and a set for each indexed field's, and expires it `expires_after:`
+and a set for each indexed field's. The record expires `expires_after:`
 after its last write. Anything that needs more is refused where it is
-written, naming the reason:
+written, and the error says why:
 
-- **A `lifecycle:`**: expiry takes its place.
+- **A `lifecycle:`**. Expiry takes its place.
 - **A unique rule or an index over several fields**, or an index with a
-  `kind:`: Jadpo keeps a key or a set for one field's values.
-- **A reference** other than a user field, the `id` of the principal's
-  user or service, and any `on_delete:`: a reference is a foreign key.
-  A reference to a person is refused too, since erasure finds a person's
+  `kind:`. Jadpo keeps a key or a set for one field's values.
+- **A reference**, which is a foreign key, and any `on_delete:`. A user
+  field, and the `id` of the principal's user or service, are allowed. A
+  reference to a person is refused too, since erasure finds a person's
   records by the references to them.
-- **A role, a tenant or a field's own `policy:`**: policy on a record in
-  Redis is applied to the record once it is read, by what it holds.
+- **A role, a tenant or a field's own `policy:`**. Policy on a record in
+  Redis is applied once the record is read, by what it holds.
 - **`retention:`, `audit:`, `search:`, `webhooks:` and `person: true`**,
-  and a `File` or sealed field: each keeps what it needs in a database.
-- **A supplied `id`** (`supplied: true`): a create that gives a taken id
-  is refused by a database's primary key, in the create's own statement,
-  and a record in Redis is written by its `id` with nothing to refuse it.
-- **In a write**, a value worked out from what is stored other than
-  whole numbers added and taken away, or a construction that refuses;
-  and an action that writes one and also emits an event, keeps a record
+  and a `File` or sealed field. Each keeps what it needs in a database.
+- **A supplied `id`** (`supplied: true`). A database's primary key
+  refuses a create that gives a taken `id`, and Redis has nothing to
+  refuse it with.
+- **In a write**, a value worked out from what is stored, other than
+  whole numbers added and taken away, or a construction that refuses.
+- **An action that writes one** and also emits an event, keeps a record
   of several changing calls, or starts a batch over a query of one.
 
-Jadpo won't choose between keeping the records in a database and doing
-without what Redis can't keep: the first makes them last, and the second
-changes what the app does.
+Jadpo won't choose for you. Keeping the records in a database makes them
+last, and doing without what Redis can't keep changes what the app does.
 
 ## What it looks like
 

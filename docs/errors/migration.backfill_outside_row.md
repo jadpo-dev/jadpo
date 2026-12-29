@@ -5,12 +5,15 @@ A migration's backfill reads something other than the record it fills.
 ## Why Jadpo refuses it
 
 A backfill runs once, on each record already stored, and has to give the
-same value whenever and wherever the migration runs. So it works from that
-record's own fields, constants and pure functions. Another entity's field,
-a setting each deployment sets for itself, and a field this same migration
-adds would each make the value depend on something else: which order the
-records were reached in, which deployment ran the migration, or a value no
-stored record has yet.
+same value whenever and wherever the migration runs. So it works from
+that record's own fields, constants and pure functions. Three things
+would make the value depend on something else:
+
+- another entity's field, because the order the records are reached in
+  could change it
+- a setting, because each deployment sets its own
+- a field this same migration adds, because no stored record has a value
+  for it yet
 
 ## What it looks like
 

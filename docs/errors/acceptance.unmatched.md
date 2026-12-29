@@ -5,11 +5,10 @@ An acceptance lists a change that this change doesn't make.
 ## Why Jadpo refuses it
 
 An acceptance allows exactly the changes a person read and agreed to. An
-entry that matches nothing would sit in the history as a decision about
-something that didn't happen, and if that change came along later, it
-could be mistaken for one a person had already agreed to. So each entry
-has to name a change this change makes, copied from `jadpo check`'s
-message.
+entry that matches nothing would record a decision about something that
+didn't happen. If that change came along later, it could look as though
+a person had already agreed to it. So each entry has to name a change
+this change makes, copied from `jadpo check`'s message.
 
 ## What it looks like
 
@@ -62,15 +61,20 @@ the fix itself.
 An entry for a change that an earlier acceptance already allowed is the
 same error, since it allows nothing new.
 
-The reason says which commit the change was compared with and why that
-one: the default branch a remote names, at its merge base with your
-branch; a local `main` when no remote names one; the previous commit on
-the default branch itself; or what `--before` names. A change you made
-before that commit isn't part of this change.
+The reason says which commit the change was compared with, and why that
+one. It is one of these:
 
-While other errors stand, the records whose source has errors aren't
-compared, and the reason names them: an entry for a change in them is
-reported until those errors are fixed. Fix them first, then check again.
+- the default branch a remote names, at its merge base with your branch
+- a local `main`, when no remote names a default branch
+- the previous commit, when you are on the default branch itself
+- the commit `--before` names
+
+A change you made before that commit isn't part of this change.
+
+While a file has other errors, Jadpo doesn't compare the records that
+come from it. An entry for a change in one of those records is reported
+until the errors are fixed, and the reason names the records. Fix the
+other errors first, then check again.
 
 ## How to fix it
 

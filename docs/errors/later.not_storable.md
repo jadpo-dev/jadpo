@@ -5,12 +5,12 @@ A value `later.run` saves with its run, an argument of `run:`'s action or its `k
 ## Why Jadpo refuses it
 
 A later run starts after the action that asked for it has finished, and
-carries on through a crash, a restart or a deploy, so the arguments of
-`run:`'s action, and `key:`, are saved with it as their types' JSON, as
-an entity's field holds a value. A value no entity field could hold has
-no saved form for the run to read back. An `Input` is the shape a
-request arrives in, which a record keeps as an `Object`, so a run can't
-save one.
+carries on through a crash, a restart or a deploy. So the arguments of
+`run:`'s action, and `key:`, are saved with it as their types' JSON, in
+the way an entity's field holds a value. A value no entity field could
+hold has no saved form for the run to read back. An `Input` is the shape
+a request arrives in, so a run can't save one. A record keeps that shape
+as an `Object`.
 
 ## What it looks like
 

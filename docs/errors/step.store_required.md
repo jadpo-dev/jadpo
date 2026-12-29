@@ -6,12 +6,14 @@ An action makes several changing calls but writes no database, and the app names
 
 A changing call, such as a provider operation with `changes: true` or a
 store's `put`, takes effect as soon as it is made. When an action makes
-several, Jadpo records each one before it goes out and its answer when it
-comes, so a retry replays the answered calls instead of sending them
-again. That record is kept in a database, beside the outbox of the one
-the action writes. An action that writes none has nowhere to keep it,
-and Jadpo won't choose a database for it: `events: { store: }` names
-the one.
+several, Jadpo records each one before it goes out and its answer when
+it comes. A retry then replays the answered calls instead of sending
+them again.
+
+That record is kept in the database the action writes, beside its
+outbox. An action that writes none has nowhere to keep it, and Jadpo
+won't choose a database for it. `events: { store: }` names the one to
+use.
 
 ## What it looks like
 

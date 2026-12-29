@@ -4,13 +4,18 @@ An email's template fails a check of the mail health score.
 
 ## Why Jadpo refuses it
 
-Mail filters judge a message by things in its template: a missing plain-text
-part, a link that isn't HTTPS or goes through a shortener, broken HTML,
-images with no text, a subject in capitals, or more than Gmail shows before
-it clips a mail at 102 KB. Jadpo runs those checks on a template as written
-wherever its text answers them. What a template writes from its fields is
-scored once it is rendered, in the dev inbox. The score is an early
-indication, so a mail can break a rule on purpose if you say why.
+Mail filters judge a message by things in its template, such as:
+
+- a missing plain-text part
+- a link that isn't HTTPS, or goes through a shortener
+- broken HTML, or images with no text
+- a subject in capitals
+- more than 102 KB, where Gmail clips a mail
+
+Jadpo checks a template for these as it is written, wherever its text
+can answer them. What a template writes from its fields is scored once
+it is rendered, in the dev inbox. The score is only an early indication,
+so a mail can break a rule on purpose if you say why.
 
 ## What it looks like
 

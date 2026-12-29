@@ -10,12 +10,13 @@ run a query or action gets every field it sends. If some of them may not
 read one of those fields, the output would show it to them.
 
 Who may read a value is proved from the grants alone, not from the data.
-And a field's value reaches a caller in more ways than an output: through
-a copy, a condition, a value or failure it decides, a record it finds, or
-what a write stores for others to read later. Jadpo checks each of these
-like an output, so a field's `policy:` can't be got round. Only a
-person can let people read what a field keeps from them: by changing its
-`policy:`, or by approving one copy of it in an acceptance.
+An output isn't the only way a field's value reaches a caller. It can go
+through a copy, a condition, a value or failure it decides, a record it
+finds, or what a write stores for others to read later. Jadpo checks
+each of these like an output, so a field's `policy:` can't be got round.
+
+Only a person can let people read what a field keeps from them, by
+changing its `policy:` or by approving one copy of it in an acceptance.
 
 ## What it looks like
 
@@ -245,10 +246,12 @@ error: `praised_notes` filters on `Note.appraisal`, which not every caller may r
 check failed: 1 error, 1 file
 ```
 
-A grant's `when:` shows the field it tests in the same way: who may read a
-note tells them whether it is a draft
-([An entry that holds only while the record says so](../language/09-policy.md#an-entry-that-holds-only-while-the-record-says-so)).
-So it tests only fields everyone the record's `read:` lets in may read:
+A grant's `when:` shows the field it tests in the same way. Here,
+whoever may read a note can tell from that whether it is a draft ([An
+entry that holds only while the record says
+so](../language/09-policy.md#an-entry-that-holds-only-while-the-record-says-so)).
+So a `when:` tests only fields that everyone the record's `read:` lets
+in may read:
 
 ```jadpo check project=e-grant-condition-unproved expect=policy.output_field_unproved
 type Handle = Text {
@@ -777,17 +780,22 @@ error: `publish_appraisal` stores `Note.appraisal` in `Note.summary`, which not 
 check failed: 1 error, 1 file
 ```
 
-A copy between fields the same callers read stays allowed. Here the
-reviewer's draft, which only the reviewer may read, becomes the
-appraisal, which only the reviewer may read too. A copy into a record
-that refers to the one it came from, or into one of the same tenant, is
-allowed in the same way when everyone who may read the field may read
-the value there. So is a copy into a new record whose user field the
-write sets from the caller, such as a duplicate of the caller's own
-todo: whoever that field lets in is the caller, who read the value
-([Copying a record the caller owns](../language/09-policy.md#copying-a-record-the-caller-owns)).
-A copy whose owner comes from the request is refused, and the error says
-to set the owner from the caller:
+Some copies stay allowed, because the same callers may read both places:
+
+- A copy between fields the same callers read. Here the reviewer's
+  draft, which only the reviewer may read, becomes the appraisal, which
+  only the reviewer may read too.
+- A copy into a record that refers to the one it came from, or into one
+  of the same tenant, when everyone who may read the field may read the
+  value there.
+- A copy into a new record whose user field the write sets from the
+  caller, such as a duplicate of the caller's own todo. That field lets
+  in only the caller, who read the value ([Copying a record the caller
+  owns](../language/09-policy.md#copying-a-record-the-caller-owns)). A
+  copy whose owner comes from the request is refused, and the error says
+  to set the owner from the caller.
+
+The first of these looks like this:
 
 ```jadpo check project=stored-field-same-readers
 type Handle = Text {
@@ -848,10 +856,10 @@ action finish_review(note_id: Note.id) fails NoteNotFound -> Note {
 ```
 
 A subscriber's action stores what its event carries, and the event
-carries what every `emit` of it put there. Here one of the two actions
-that share a note puts its appraisal, which only the reviewer may read,
-in the event, and the bulletin the subscriber posts is read by anyone
-signed in:
+carries what every `emit` of it put there. Here two actions share a
+note, and one of them puts its appraisal in the event, which only the
+reviewer may read. The subscriber then posts a bulletin that anyone
+signed in may read:
 
 ```jadpo check project=e-event-stored-unproved expect=policy.output_field_unproved
 type Handle = Text {
@@ -968,12 +976,15 @@ decision: 1 error only your user can clear
 check failed: 1 error, 1 file
 ```
 
-With only the summary, which anyone signed in may read, in the event, the
-bulletin may hold it. A value an event carries has left its record, which
-may change before the delivery. So it is proved as a value from any
-record of its entity, or from a record of the event's tenant when the
-event's tenant field came from that record, since the subscriber is
-limited to that tenant ([Subscribers](../language/12-jobs-and-events.md#subscribers)):
+With only the summary in the event, which anyone signed in may read, the
+bulletin may hold it.
+
+A value an event carries has left its record, which may change before
+the delivery. So Jadpo checks it as a value from any record of its
+entity. When the event's tenant field came from the same record, it
+checks it as one from a record of that tenant, since the subscriber is
+limited to that tenant
+([Subscribers](../language/12-jobs-and-events.md#subscribers)):
 
 ```jadpo check project=event-stored-allowed
 type Handle = Text {
@@ -1440,19 +1451,20 @@ decision: 1 error only your user can clear
 check failed: 1 error, 13 files
 ```
 
-The reason names the reader who may not read the source field and why:
-their role, as here, which no record or tenant changes; the tenant, when
-they hold the right role but nothing shows the copy stays in the source's
-tenant; or the record, when a reference of the target lets in someone
-else.
+The reason names the reader who may not read the source field, and why.
+It is one of these:
+
+- their role, as here, which no record or tenant changes
+- the tenant, when they hold the right role but nothing shows the copy
+  stays in the source's tenant
+- the record, when a reference of the target lets in someone else
 
 `(human)` at the end of the `next:` line tells your coding agent to stop and ask you which fix you want, because the choice is yours to make.
 
 A value passed to another action is checked where it is passed, against
-the record that action changes. `summarise` finds the note it changes by
-the `id` it is given, so it changes the note whose `id` it is passed, and
-`from.appraisal` came from another note, whose reviewer may not be this
-one's:
+the record that action changes. `summarise` changes the note whose `id`
+it is given. `from.appraisal` came from another note, whose reviewer may
+not be this one's:
 
 ```jadpo check project=e-output-field-passed expect=policy.output_field_unproved
 type Handle = Text {
@@ -1528,9 +1540,9 @@ error: `summarise_from` passes `Note.appraisal` to `summarise`, which stores it 
 check failed: 1 error, 1 file
 ```
 
-Passed beside the `id` of the note it was read from, the appraisal stays
-in that note, which only its reviewer may read, as a copy within one body
-does:
+Here the appraisal is passed beside the `id` of the note it was read
+from. It stays in that note, which only its reviewer may read, as a copy
+within one body does:
 
 ```jadpo check project=e-output-field-passed-same
 type Handle = Text {
@@ -2040,9 +2052,9 @@ macro's text stored in any other field is refused as before.
 
 **If the field only chose which record's `id` is stored**, it is a
 lookup, not a copy, and needs no acceptance. A viewer may read a
-ticket's `customer_id` but not a customer's `email`; matching the
+ticket's `customer_id` but not a customer's `email`. Matching the
 sender's address against `email` to choose that `id` shows a viewer only
-which existing customer was chosen, whose `id` they read anyway:
+which existing customer was chosen, and they read that `id` anyway:
 
 ```jadpo check project=e-lookup-not-copy file=app.jadpo hidden
 use desk/entities { User }
@@ -2229,15 +2241,21 @@ action ticket_from_email(
 }
 ```
 
-A field compared by `==`, `!=` or `text.equals_ignoring_case` with a
-value made only of the action's parameters, so that it chooses an
-existing record's `id`, is a lookup, as is which turn of a loop over
-those records chose it, when everyone who may run the action may read the
-field. Anything else is still a copy a person approves: choosing by what
-the field holds (`text.ends_with(c.email, "@vip.test")`), comparing it
-with a literal or a constant, storing the key where the readers may read
-it too (the sender's address in the ticket's `subject`), or storing the
-field's value itself ([What else shows a field](../language/09-policy.md#what-else-shows-a-field)).
+A comparison is a lookup when all of these hold:
+
+- It compares the field by `==`, `!=` or `text.equals_ignoring_case`.
+- The other value is made only of the action's parameters.
+- The result only chooses an existing record's `id`, or which turn of a
+  loop over those records chose it.
+- Everyone who may run the action may read the field.
+
+Anything else is still a copy a person approves ([What else shows a
+field](../language/09-policy.md#what-else-shows-a-field)). Examples are
+choosing by what the field holds
+(`text.ends_with(c.email, "@vip.test")`), comparing it with a literal or
+a constant, and storing the field's value itself. Storing the key where
+the readers may read it too, such as the sender's address in the
+ticket's `subject`, is another.
 
 **If the field only decides whether the action goes ahead**, it is a
 guard, one decision, not a copy into every field the action stores. Only
@@ -2431,12 +2449,12 @@ fields the action stores: an entry
 `"desk.Customer.blocked -> desk.CustomerBlocked": PolicyChange.field_copied`,
 the field and the failure, with their words as its reason.
 
-A value worked out from the field after the guard is still a copy, and
-so is one decided by an `if` that may `return`, which shows the caller a
+A value worked out from the field after the guard is still a copy. So is
+one decided by an `if` that may `return`, which shows the caller a
 different value. A guard on a secret, such as a `PasswordHash` checked
 with `crypto.verify_password`, lets nothing past it, and no acceptance
-allows its failure
-([What else shows a field](../language/09-policy.md#what-else-shows-a-field)).
+allows its failure ([What else shows a
+field](../language/09-policy.md#what-else-shows-a-field)).
 
 **If everyone who may read a note should read its appraisal**, remove the
 field's own `policy:`, so it follows `Note`'s grants:

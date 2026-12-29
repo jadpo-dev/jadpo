@@ -4,10 +4,11 @@ A route test's `request { }` doesn't fit its route, or something only a route te
 
 ## Why Jadpo refuses it
 
-A route test sends its request through the real HTTP boundary, so it has
-to be one the route could get: its method, its path, each placeholder in
-`params:` and, when the route takes one, its `input:`. A request that
-didn't fit would never reach the code it was meant to test.
+A route test sends its request through the same HTTP handling a real one
+goes through. So it has to be a request the route could get: its method,
+its path, each placeholder in `params:` and, when the route takes one,
+its `input:`. A request that didn't fit would never reach the code it
+was meant to test.
 
 ## What it looks like
 

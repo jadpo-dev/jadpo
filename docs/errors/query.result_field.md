@@ -4,11 +4,11 @@ The fields of a query's result type don't match what the query reads.
 
 ## Why Jadpo refuses it
 
-A query's result type says what each record it returns holds, and every
-field has to come from somewhere: a field of the entity with the same name,
-an include, or a group or aggregate. A field with no source, or a stored
-value that doesn't fit the field's type, couldn't be filled when the query
-runs.
+A query's result type says what each record it returns holds. Every
+field has to come from somewhere: a field of the entity with the same
+name, an include, or a group or aggregate. A field with no source
+couldn't be filled when the query runs. Nor could one whose type the
+stored value doesn't fit.
 
 An aggregate query fills its fields from its groups and aggregates only,
 since a field of the entity has no one value for a row of records.
@@ -350,13 +350,16 @@ query cards() -> List<BookCard> {
 
 Each card now comes back with its author.
 
-A field of a related record is always filled this way, as a nested
-record: `author: AuthorName` with an `Output` that picks `Author.name`,
-never a flat `author_name: Author.name`. A page's items are a result
-like any other, so a field is added to the items of a `Page<BookCard>`
-in the same way ([A field from a related record on a page's items](../language/06-reads-and-writes.md#a-field-from-a-related-record-on-a-pages-items),
-`jadpo help topic order-and-pages`). For such a flat field, `next:`
+A field of a related record always comes as a nested record:
+`author: AuthorName` with an `Output` that picks `Author.name`, never a
+flat `author_name: Author.name`. For a flat field like that, `next:`
 names the include and the field to write in its place.
+
+A page's items are a result like any other, so you add a field to the
+items of a `Page<BookCard>` in the same way ([A field from a related
+record on a page's
+items](../language/06-reads-and-writes.md#a-field-from-a-related-record-on-a-pages-items),
+`jadpo help topic order-and-pages`).
 
 **If a field's type doesn't fit**, pick the field, so it has the entity's own type:
 

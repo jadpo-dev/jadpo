@@ -5,7 +5,7 @@ Code outside an action calls `later.run` or `later.cancel`.
 ## Why Jadpo refuses it
 
 A later run is kept in the same transaction as the writes of the action
-that asks for it, so it starts only once that action commits, and never
+that asks for it. So it starts only once that action commits, and never
 if it rolls back. Replacing or cancelling one commits with the action's
 writes in the same way. Code outside an action, such as a function, has
 no transaction to keep the run in, so it may not ask for one or cancel

@@ -4,10 +4,10 @@ A loop is written in another language's form instead of `for item in items`.
 
 ## Why Jadpo refuses it
 
-A Jadpo loop is `for item in items {`, without brackets, over a list, so it
-always ends. `for (const item of items)` and its cousins say the same thing
-with more words, and a counting loop can run for as long as its condition
-holds, which is why it has no Jadpo form.
+A Jadpo loop is `for item in items {`, without brackets, over a list, so
+it always ends. `for (const item of items)` and similar forms say the
+same thing with more words. A counting loop can run for as long as its
+condition holds, which is why Jadpo has no form for one.
 
 ## What it looks like
 

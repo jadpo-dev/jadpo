@@ -12,13 +12,16 @@ can say who may reach them.
 
 A line naming a role held in a tenant, or the caller a tenant's record
 points at, would let a member of any one tenant list, pair or remove
-every tenant's devices. So in an app with a `tenant:`, the line of an
-action that reaches `home.devices`, itself or through an action it calls,
-names only callers that depend on no record: `Access.authenticated`, a
-role held across the whole application, `Access.public` or
-`Access.system`, as a listed query's line does. Leaving the action out of
-`actions:` doesn't let anyone in either: reaching the devices always needs
-a line ([`policy.effect_ungranted`](policy.effect_ungranted.md)).
+every tenant's devices. So in an app with a `tenant:`, the line names
+only callers that depend on no record, as a listed query's line does.
+Those are `Access.authenticated`, a role held across the whole
+application, `Access.public` and `Access.system`. This applies to any
+action that reaches `home.devices`, itself or through an action it
+calls.
+
+Leaving the action out of `actions:` doesn't let anyone in either,
+because reaching the devices always needs a line
+([`policy.effect_ungranted`](policy.effect_ungranted.md)).
 
 ## What it looks like
 
@@ -226,9 +229,9 @@ decides who may see, pair and remove every device on the fabric.
 Who should reach every device on the fabric?
 
 **If your own staff should**, list the action for a role held across the
-whole application, through a membership whose `scope:` is
-`MembershipScope.application`, such as the installers who pair a
-household's devices:
+whole application, such as the installers who pair a household's
+devices. The role comes through a membership whose `scope:` is
+`MembershipScope.application`:
 
 ```jadpo check project=e-policy-matter-devices-tenant-fixed file=config.jadpo hidden
 config {
@@ -454,12 +457,12 @@ An installer may then count and pair devices for any household, and a
 household's members may not.
 
 **If each household's members should reach their own devices**, keep
-which devices are a household's in a record that belongs to it, with each
-device's `Matter.Endpoint`, and let its grants say who may switch it. A
-command to an endpoint read from a record counts as an update of that
-record, so a household's members switch its lamps, and nobody else's,
-through the lamp's `update:` grant
-([Commands to a Matter device](../language/09-policy.md#commands-to-a-matter-device)):
+which devices are a household's in a record that belongs to it, with
+each device's `Matter.Endpoint`. Then let the record's grants say who
+may switch the device. A command to an endpoint read from a record
+counts as an update of that record. So the lamp's `update:` grant lets a
+household's members, and nobody else, switch its lamps ([Commands to a
+Matter device](../language/09-policy.md#commands-to-a-matter-device)):
 
 ```jadpo fragment
 entity Lamp {

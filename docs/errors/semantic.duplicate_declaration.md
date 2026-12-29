@@ -4,15 +4,16 @@ A name, or a test's sentence, is already taken where it is declared.
 
 ## Why Jadpo refuses it
 
-A name has to mean one thing, so that reading it, or calling it, can only
-lead to one declaration. Jadpo won't pick a new name for you, because it
-doesn't know what the two things are for; the error says what is taken,
-so whoever renames one can follow the names around it.
+A name has to mean one thing, so that reading it, or calling it, can
+only lead to one declaration. Jadpo won't pick a new name for you,
+because it doesn't know what the two things are for. The error says
+which names are taken, so whoever renames one can choose a name that
+fits beside them.
 
-If two declarations are written the same way, ignoring layout, comments
-and `public`, they are a copy: the error says to remove one and use the
-other, or to move it to `shared/` if two domains need it. If they differ,
-they are two things with one name, and one has to be renamed.
+Two declarations that are the same, apart from layout, comments and
+`public`, are copies. The error then says to remove one and use the
+other, or to move it to `shared/` if two domains need it. If they
+differ, they are two things with one name, and one has to be renamed.
 
 ## What it looks like
 

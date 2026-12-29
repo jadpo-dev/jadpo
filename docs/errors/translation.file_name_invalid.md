@@ -4,10 +4,10 @@ A language file is not named for a locale.
 
 ## Why Jadpo refuses it
 
-Jadpo reads which language a file words from the file's name, so a name
-that isn't a locale, such as `pt-BR` or `french`, leaves it with no language
-to check the wording against. A locale tag in a file name is written as
-`Locale` writes it, in lower case with `_` for `-`.
+Jadpo reads a file's language from the file's name. A name that isn't a
+locale, such as `pt-BR` or `french`, leaves it with no language to check
+the wording against. A locale tag in a file name is written as `Locale`
+writes it, in lower case with `_` for `-`.
 
 ## What it looks like
 

@@ -324,18 +324,21 @@ public type BindRequest = Object {
 }
 ```
 
-The cases this is for are binding to an LDAP or Active Directory server,
-checking a password against an old system while people move off it, and
-setting a person's first password at an identity provider. A signed-off
-password is written as itself into that one request. Everywhere Jadpo shows
-what was sent, the development call log and `jadpo calls` included, it
-still shows as `<redacted Password>`.
+There are three cases this is for:
+
+- binding to an LDAP or Active Directory server
+- checking a password against an old system while people move off it
+- setting a person's first password at an identity provider
+
+A signed-off password is written as itself into that one request.
+Everywhere Jadpo shows what was sent, the development call log and
+`jadpo calls` included, it still shows as `<redacted Password>`.
 
 The decline is `PolicyChange.password_sent_to_provider_declined` on the
 action, and `access.jadpo_record` lists it. A package's own code can't
-sign it off for the apps that install it, so the rule fires at the app's
-call: of an operation, or of a package's action that sends the password
-on.
+sign it off for the apps that install it. So the error appears at the
+app's own call, whether that is to an operation or to a package's action
+that sends the password on.
 
 ## Related
 

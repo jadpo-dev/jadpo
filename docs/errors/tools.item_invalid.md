@@ -157,9 +157,9 @@ the fix itself.
 
 ## How to fix it
 
-**If it describes a tool**, remove it, and put what it said in the action's
-`///` comment, which is the tool's description, or the declaration's, which
-describes the server:
+**If it describes a tool**, remove it. Put what it said in the action's
+`///` comment, which is the tool's description, or in the declaration's,
+which describes the server:
 
 ```jadpo check project=e-tools-item-invalid-fixed file=config.jadpo hidden
 config {

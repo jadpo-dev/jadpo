@@ -6,8 +6,8 @@ The code uses a name that nothing in the project or the standard library declare
 
 Every name in the code has to lead to a declaration: in the file, on a
 `use` line, or among the built-ins. A name that leads nowhere is most
-often a misspelling or a declaration not written yet, and Jadpo reports
-it when you check rather than leave it to fail when the code runs.
+often a misspelling or a declaration not written yet. Jadpo reports it
+when you check, before the code can fail when it runs.
 
 ## What it looks like
 

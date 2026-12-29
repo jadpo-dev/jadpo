@@ -5,12 +5,12 @@ A personal field is given as a metric's label or a note's attribute, which would
 ## Why Jadpo refuses it
 
 A metric's labels and a note's attributes are the only values from your
-app's data that telemetry sends, and they go to the monitoring service as
-they are, with nothing hashed. The people a personal field is about never
-agreed to it leaving the app that way, and a monitoring service keeps
-what it is sent for as long as it likes. So a field marked `personal:`,
-or a value of a type that is personal data whatever holds it, such as an
-`Email` or a `PersonName`, is never one.
+app's data that telemetry sends. They go to the monitoring service as
+they are, with nothing hashed. The people a personal field is about
+never agreed to it leaving the app that way, and a monitoring service
+keeps what it is sent for as long as it likes. So neither may hold a
+field marked `personal:`, or a value of a type that is always personal
+data, such as an `Email` or a `PersonName`.
 
 ## What it looks like
 

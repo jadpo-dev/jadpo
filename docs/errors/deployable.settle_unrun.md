@@ -4,12 +4,12 @@ A route waits for follow-on work its deployable doesn't run.
 
 ## Why Jadpo refuses it
 
-A route with `settle:` holds its answer until the subscribers of what its
-action emits have run. A deployable runs them only when its `runs:` lists
-`Trigger.subscribers`, so a route served anywhere else would wait out its
-whole `within:` on every request, for work the program can't do. Jadpo
-won't move the work for you, because that decides which program carries the
-load.
+A route with `settle:` holds its answer until the subscribers of what
+its action emits have run. A deployable runs them only when its `runs:`
+lists `Trigger.subscribers`. Served anywhere else, the route would wait
+out its whole `within:` on every request, for work the program can't do.
+Which program carries the load is your decision, so Jadpo won't move the
+work for you.
 
 ## What it looks like
 

@@ -4,10 +4,10 @@ Saving a value in `.env.local` failed, usually because the project's folder can'
 
 ## Why Jadpo refuses it
 
-`jadpo config set` saves a value by writing a new file only you can
-read beside `.env.local`, then putting it in the old one's place, so a
-half-written file never holds your secrets. When that can't be done,
-it stops and says why, and `.env.local` is as it was.
+To save a value, `jadpo config set` writes a new file beside
+`.env.local` that only you can read, then puts it in the old one's
+place. That way, a half-written file never holds your secrets. When it
+can't do that, it stops and says why, and `.env.local` stays as it was.
 
 Jadpo won't change the folder's permissions for you: who may write in
 it is a decision about your machine, not about the app.

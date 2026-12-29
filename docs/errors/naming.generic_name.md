@@ -70,10 +70,10 @@ check failed: 1 error, 2 files
 ```
 
 This project has no commit yet, so no one depends on the name and your
-coding agent can choose one. Once the project has a commit, the next step
-ends `(human)`, which tells your coding agent to stop and ask you which fix
-you want, because the choice is yours to make: a domain is a boundary other
-code is shaped around, so a new domain's name needs your
+coding agent can choose one. Once the project has a commit, the next
+step ends `(human)`, which tells your coding agent to stop and ask you
+which fix you want, because the choice is yours to make. A domain is a
+boundary other code is shaped around, so a new domain's name needs your
 [acceptance](../language/18-records-and-manifest.md#acceptances).
 
 ## How to fix it
