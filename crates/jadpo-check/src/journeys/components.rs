@@ -298,16 +298,23 @@ pub fn words(
 pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> Vec<Key> {
     let pages =
         super::models(db, project).filter_map(|page| Some((page.load.as_ref()?, &page.component)));
-    let journeys = project
-        .files(db)
-        .iter()
-        .flat_map(|file| super::journeys_in(db, project, *file))
-        .filter_map(|read| read.model.as_ref())
-        .map(|journey| (&journey.load, &journey.component));
+    let journeys = || {
+        let files = project.files(db).iter();
+        files
+            .flat_map(|file| super::journeys_in(db, project, *file))
+            .filter_map(|read| read.model.as_ref())
+    };
+    let forms = journeys().filter_map(|journey| journey.form.as_ref());
+    let questions = forms
+        .filter(|form| served(&form.on_submit))
+        .flat_map(super::FormModel::components)
+        .filter(|(_, from)| served(from))
+        .map(|(used, _)| used);
     pages
-        .chain(journeys)
+        .chain(journeys().map(|journey| (&journey.load, &journey.component)))
         .filter(|(load, _)| served(load))
         .filter_map(|(_, component)| component.as_ref())
+        .chain(questions)
         .filter(|used| used.calls.iter().all(|call| served(&call.route)))
         .filter_map(|used| {
             let read = find(db, project, &used.domain, &used.name)?;
@@ -396,7 +403,9 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             word_problems(db, project, &model.domain, read, &mut out);
         }
     }
-    let used: Vec<(&str, &str)> = project
+    // A form that can't be read may use any of its domain's.
+    let mut unread: Vec<&str> = Vec::new();
+    let mut used: Vec<(&str, &str)> = project
         .files(db)
         .iter()
         .flat_map(|file| {
@@ -412,10 +421,30 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .filter_map(move |used| Some((domain, used.as_deref()?)))
         })
         .collect();
+    for file in project.files(db) {
+        let Ownership::Domain(domain) = &location(db, project, *file).ownership else {
+            continue;
+        };
+        for read in super::journeys_in(db, project, *file) {
+            match &read.model {
+                Some(model) => used.extend(
+                    model
+                        .form
+                        .iter()
+                        .flat_map(super::FormModel::components)
+                        .map(|(used, _)| (domain.as_str(), used.name.as_str())),
+                ),
+                None => unread.push(domain),
+            }
+        }
+    }
     for read in reads(db, project) {
         let Some(model) = &read.model else {
             continue;
         };
+        if unread.contains(&model.domain.as_str()) {
+            continue;
+        }
         if !used.contains(&(model.domain.as_str(), model.name.as_str())) {
             out.push(
                 Diagnostic::new(

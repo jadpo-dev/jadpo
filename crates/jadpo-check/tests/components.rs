@@ -587,6 +587,25 @@ fn a_component_is_given_a_list_that_comes_a_page_at_a_time() {
 }
 
 #[test]
+fn a_page_gives_nothing_an_answer() {
+    let (_, script) = FILES
+        .iter()
+        .find(|(path, _)| path.ends_with("piles.js"))
+        .expect("the script");
+    let from = script
+        .lines()
+        .find(|line| line.starts_with("function start("))
+        .expect("its start");
+    let to = from.replacen("{ ", "{ answer, ", 1);
+    assert_eq!(
+        with(&[("domains/errands/components/piles.js", from, &to)]),
+        [
+            "domains/errands/pages/see_board.jadpo component.use_invalid: `Piles` gives an answer, and a page asks nothing"
+        ]
+    );
+}
+
+#[test]
 fn a_component_nothing_uses_is_said() {
     let found = with(&[(
         PAGE,

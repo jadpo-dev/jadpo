@@ -1066,3 +1066,34 @@ test('a refresh and a press wait for a call that is running', async () => {
     assert.deepEqual(log.slice(0, 5), ['GET', 'call', 'called', 'press', 'GET']);
   });
 });
+
+// A form's question, its choices beside the component that stands in for them.
+const question = (inside, chosen = '') => {
+  const choice = (id, more = '') => `<div class="choice"><input type="radio" id="q-${id}" name="slot_id" value="${id}"${id === chosen ? ' checked' : ''}${more}><label for="q-${id}">${id}</label></div>`;
+  const element = part(inside, { calls: [] }).replace('>', ' role="group" data-asks hidden>');
+  return `<style>fieldset:has(>[data-asks]:not([hidden]))>.choices{display:none}</style><form method="post" id="asks"><fieldset><legend>When?</legend><div class="choices">${choice('mon')}${choice('tue')}${choice('wed', ' disabled')}</div>${element}</fieldset><button name="_go" value="next">Continue</button></form>`;
+};
+const CHOICES = 'document.querySelector(".choices").checkVisibility()';
+
+test('a component that draws a question stands in for its choices, and gives one of them', async () => {
+  await using(HANDS, (_, response) => drawn(response, question('<button id="day">Tuesday</button>', 'mon')), async (tab) => {
+    await tab.sees('window.begun === 1');
+    assert.deepEqual(await tab.see(`[el.hidden, ${CHOICES}]`), [false, false]);
+    assert.equal(await tab.see('given.answer()'), 'mon');
+    assert.equal(await tab.see('given.answer("tue")'), true);
+    assert.equal(await tab.see('new FormData(document.getElementById("asks")).get("slot_id")'), 'tue');
+    // One that is gone, or never was, changes nothing.
+    assert.deepEqual(await tab.see('[given.answer("wed"), given.answer("sun"), given.answer()]'), [false, false, 'tue']);
+    // Its buttons don't send the form.
+    await tab.see('document.getElementById("day").click()');
+    await wait(100);
+    assert.equal(sends().length, 0);
+  });
+});
+
+test('choices stay when the component that draws them fails to begin', async () => {
+  await using("function start() { throw new Error('no begin'); }", (_, response) => drawn(response, question('')), async (tab) => {
+    await wait(200);
+    assert.deepEqual(await tab.see(`[document.querySelector("[data-asks]").hidden, ${CHOICES}]`), [true, true]);
+  }, { problems: 1 });
+});

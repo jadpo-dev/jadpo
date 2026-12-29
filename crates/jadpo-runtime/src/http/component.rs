@@ -63,6 +63,64 @@ pub(super) async fn element(
         value = field(&value, "items").ok_or(None)?.clone();
         data = data.get_mut("items").ok_or(None)?.take();
     }
+    drawn(
+        app,
+        executor,
+        ctx,
+        component,
+        (value, data),
+        reader,
+        Place::Page(csrf),
+    )
+    .await
+}
+
+/// The element of the component a form's question is drawn with (area 22,
+/// "Drawing a question yourself"), given its choices: `None` when there is
+/// nothing to choose. It is hidden until its script has begun, so what
+/// Jadpo draws is there for whoever has none.
+pub(super) async fn question(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    component: &PageComponent,
+    choices: (Vec<Value>, Vec<Json>),
+    reader: Reader<'_>,
+) -> Result<String, Option<Box<crate::Fault>>> {
+    let given = (Value::list(choices.0), Json::Array(choices.1));
+    drawn(
+        app,
+        executor,
+        ctx,
+        component,
+        given,
+        reader,
+        Place::Question,
+    )
+    .await
+}
+
+/// Where a component is drawn.
+enum Place<'a> {
+    /// On its page, with what keeps its calls to whoever opened that.
+    Page(Option<&'a str>),
+    /// Beside the choices of a form's question.
+    Question,
+}
+
+async fn drawn(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    component: &PageComponent,
+    (value, data): (Value, Json),
+    reader: Reader<'_>,
+    place: Place<'_>,
+) -> Result<String, Option<Box<crate::Fault>>> {
+    let (csrf, more) = match place {
+        Place::Page(csrf) => (csrf, ""),
+        Place::Question => (None, " role=\"group\" data-asks hidden"),
+    };
     let Reader { locale, plan, .. } = reader;
     let (name, _) = jadpo_std::LOCALES.get(locale as usize).ok_or(None)?;
     let mut args = vec![
@@ -85,7 +143,7 @@ pub(super) async fn element(
         .get(component.script as usize)
         .ok_or(None)?;
     Ok(format!(
-        "<div class=\"{}\" data-start=\"{}\" data-given=\"{}\">{html}</div>",
+        "<div class=\"{}\" data-start=\"{}\" data-given=\"{}\"{more}>{html}</div>",
         component.class,
         start.name,
         escape_html(&given.to_string()),

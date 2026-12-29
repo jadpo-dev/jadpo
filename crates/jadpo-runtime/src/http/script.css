@@ -9,3 +9,4 @@ html:has([data-shown]){scroll-padding-bottom:9rem}
 [data-kept] button[aria-disabled=true]{background:var(--panel);border-color:var(--line);color:var(--muted);cursor:default;transform:none}
 [tabindex="-1"]:focus{outline:0}
 }
+fieldset:has(>[data-asks]:not([hidden]))>.choices{display:none}

@@ -4,6 +4,7 @@
 
 use jadpo_std::email::escape_html;
 use jadpo_std::http::RouteTable;
+use jadpo_std::pages::Asks;
 
 use super::{KEY_IN_FLIGHT, Request, Response, look};
 
@@ -13,9 +14,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-9226de79.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-17a4582d.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-kibeeX6TF3yF7/x8Jis0QpANO7In0JokmhR+y1LajBY=";
+const SCRIPT_HASH: &str = "sha256-F6RYLZ3UhgzY9F8IvMPlhxdsNc7icYEhjkiAdrqCccM=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -88,24 +89,36 @@ pub(super) fn added(
             after: String::new(),
         };
     };
-    // The script of the app's own component on it (area 22, "An app's own
-    // components"), which Jadpo's begins.
-    let component = table
-        .pages
-        .iter()
-        .find(|page| page.name == name)
-        .and_then(|page| page.component.as_ref())
-        .and_then(|held| table.components.get(held.script as usize))
-        .map(|held| {
-            let hash = format!("sha256-{}", jadpo_value::encoding::to_base64(&held.hash));
-            (&held.path, hash)
+    // The scripts of the app's own components on it (area 22, "An app's own
+    // components"), which Jadpo's begins. A journey's form and its page have
+    // the same ones, so going from one to the other changes no policy.
+    let pages = table.pages.iter().filter(|page| page.name == name);
+    let forms = table.forms.iter().filter(|form| form.name == name);
+    let questions = forms
+        .flat_map(|form| form.steps.iter().flat_map(|step| &step.fields))
+        .filter_map(|asked| match &asked.asks {
+            Asks::Record(choices) => choices.component.as_deref(),
+            _ => None,
         });
-    let theirs = component
-        .as_ref()
-        .map_or_else(String::new, |(_, hash)| format!(" '{hash}'"));
-    let theirs_tag = component.as_ref().map_or_else(String::new, |(path, hash)| {
-        format!("<script src=\"{path}\" integrity=\"{hash}\" defer></script>")
-    });
+    let mut held: Vec<u32> = pages
+        .filter_map(|page| page.component.as_ref())
+        .chain(questions)
+        .map(|component| component.script)
+        .collect();
+    held.sort_unstable();
+    held.dedup();
+    let (mut theirs, mut theirs_tag) = (String::new(), String::new());
+    for script in held {
+        let Some(held) = table.components.get(script as usize) else {
+            continue;
+        };
+        let hash = format!("sha256-{}", jadpo_value::encoding::to_base64(&held.hash));
+        theirs.push_str(&format!(" '{hash}'"));
+        theirs_tag.push_str(&format!(
+            "<script src=\"{}\" integrity=\"{hash}\" defer></script>",
+            held.path
+        ));
+    }
     // Each script's own hash lets in that file and nothing else the site
     // serves, such as something a person uploaded.
     let policy = format!(

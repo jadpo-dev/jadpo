@@ -44,6 +44,9 @@ const BACK: &str = "back";
 const SEND: &str = "send";
 const CHANGE: &str = "change.";
 
+/// What ends a question asked as several choices.
+const FIELDSET_END: &str = "</fieldset>";
+
 /// What a form's own buttons are held in, side by side.
 pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
 
@@ -230,8 +233,10 @@ pub(super) struct Choice {
     cost: Option<Money>,
     /// What is said when that is too few.
     short: Option<String>,
-    /// What its route said of it, for the words that write that.
+    /// What its route said of it, for the words that write that, and as it
+    /// was sent for the script of a component that draws it.
     item: Value,
+    sent: serde_json::Value,
 }
 
 /// `answers` to `fields` as the route's input sends them. One left blank is
@@ -571,8 +576,9 @@ impl Reader<'_> {
                     .collect()
             }
         };
-        // A picture has no place in a closed list.
-        let pictured = options.iter().any(|(.., photo)| !photo.is_empty());
+        // A picture has no place in a closed list, nor has a component.
+        let pictured = options.iter().any(|(.., photo)| !photo.is_empty())
+            || matches!(asks, Asks::Record(choices) if choices.component.is_some());
         if !many && (any.is_some() || (options.len() > SHOWN && !pictured)) {
             let choose = match any {
                 Some(any) => any,
@@ -1243,6 +1249,10 @@ fn rows(
                 cost,
                 short,
                 item,
+                sent: match &choices.component {
+                    Some(_) => row.clone(),
+                    None => serde_json::Value::Null,
+                },
             })
         })
         .collect()
@@ -1282,6 +1292,8 @@ struct Drawing<'a> {
     alert: Option<String>,
     /// What is shown where the answers are checked, as it is now.
     agreed: Vec<Agreed>,
+    /// Each question a component of the app's own draws, as it drew it.
+    elements: Vec<(String, String)>,
     checked: bool,
     key: String,
     csrf: Option<&'a str>,
@@ -1406,6 +1418,7 @@ async fn stepped(
         wrong: Vec::new(),
         alert: None,
         agreed: Vec::new(),
+        elements: Vec::new(),
         checked: field(CHECKED).is_some(),
         key,
         csrf: identity::csrf_token(app.table, request),
@@ -1413,6 +1426,7 @@ async fn stepped(
         code: None,
     };
     let mut left = None;
+    let mut broken = None;
     if sent {
         let from = field(STEP).and_then(|step| {
             if step == CHECK {
@@ -1533,6 +1547,26 @@ async fn stepped(
         }
         left = None;
     };
+    if let At::Step(now) = drawing.at {
+        for asked in form.steps.get(now).iter().flat_map(|step| &step.fields) {
+            let Asks::Record(held) = &asked.asks else {
+                continue;
+            };
+            let listed = choices_of(&choices, &asked.name);
+            let Some(component) = held.component.as_deref().filter(|_| !listed.is_empty()) else {
+                continue;
+            };
+            let given = listed
+                .iter()
+                .map(|choice| (choice.item.clone(), choice.sent.clone()))
+                .unzip();
+            match super::component::question(app, executor, ctx, component, given, reader).await {
+                Ok(element) => drawing.elements.push((asked.name.clone(), element)),
+                // Jadpo's own choices are there, so the question still is.
+                Err(fault) => broken = broken.or(fault),
+            }
+        }
+    }
     let Some(body) = drawing.draw(reader, &choices) else {
         return refused(cant(request_id));
     };
@@ -1540,6 +1574,7 @@ async fn stepped(
         status: drawing.status,
         code: drawing.code,
         headers: rekeyed,
+        fault: broken,
         ..Response::default()
     };
     finish(
@@ -1838,7 +1873,17 @@ impl Drawing<'_> {
             ));
         }
         for asked in &step.fields {
-            out.push_str(&reader.control("", asked, self.answers, &self.wrong, listed)?);
+            let control = reader.control("", asked, self.answers, &self.wrong, listed)?;
+            let element = self.elements.iter().find(|(name, _)| *name == asked.name);
+            // Beside what it stands in for, under the same question.
+            match element.zip(control.strip_suffix(FIELDSET_END)) {
+                Some(((_, element), control)) => {
+                    out.push_str(control);
+                    out.push_str(element);
+                    out.push_str(FIELDSET_END);
+                }
+                None => out.push_str(&control),
+            }
         }
         // Pressing return presses the first button, so going on is first.
         out.push_str(BUTTONS);

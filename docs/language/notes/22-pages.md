@@ -143,6 +143,10 @@ For the owner to confirm:
 | Where a journey has one | On the journey, at every stage. A stage of its own would say the same component again at each stage that shows it, and what a component shows already depends on what it is given. |
 | How its script starts | `function start(...)`, not `export default`. An export needs a module, or the file rewritten, and what is served should be what was written. |
 
+- **A form's question keeps Jadpo's own choices underneath** the component that
+  draws it, rather than the component holding the answer. Forms work without a
+  script, and what checks and sends an answer stays in one place. To confirm:
+  `component:` beside `from:`, and `answer`.
 - **A call goes to the page, not to the route.** The page's plan says which
   route each name is, so a browser chooses among a page's own calls and nothing
   else. It also gets the check on where a form came from, which a route called

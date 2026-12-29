@@ -9,6 +9,7 @@ use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
+use super::components::uses::UseModel;
 use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
@@ -22,7 +23,7 @@ const ITEMS: [&str; 4] = ["on_submit", "steps", "agrees_to", "if_refused"];
 const STEP_ITEMS: [&str; 1] = ["fields"];
 
 /// What a field with choices holds.
-const CHOICE_ITEMS: [&str; 5] = ["from", "name", "price", "left", "photo"];
+const CHOICE_ITEMS: [&str; 6] = ["from", "name", "price", "left", "photo", "component"];
 
 /// What something agreed to holds.
 const AGREED_ITEMS: [&str; 2] = ["from", "name"];
@@ -74,6 +75,8 @@ pub struct Choices {
     pub left: Option<String>,
     /// The one that holds a picture of it.
     pub photo: Option<String>,
+    /// The app's own component they are drawn with.
+    pub component: Option<UseModel>,
 }
 
 /// The two fields of a basket's row: which record, and how many of it.
@@ -111,6 +114,16 @@ pub struct AgreedModel {
 pub struct StepModel {
     pub name: String,
     pub fields: Vec<FieldModel>,
+}
+
+impl FormModel {
+    /// The components its questions are drawn with, and the route each is
+    /// given the choices of.
+    pub fn components(&self) -> impl Iterator<Item = (&UseModel, &str)> {
+        let fields = self.steps.iter().flat_map(|step| &step.fields);
+        let choices = fields.filter_map(|field| field.choices.as_ref());
+        choices.filter_map(|held| Some((held.component.as_ref()?, held.from.as_str())))
+    }
 }
 
 /// What a page asks before there is a record.
@@ -476,9 +489,23 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
-            let Some((many, rows)) = self.several(&name, &field.declared, span) else {
+            let Some((many, rows)) = self.several(&name, &field.declared, span.clone()) else {
                 continue;
             };
+            if many
+                && choices
+                    .as_ref()
+                    .is_some_and(|held| held.component.is_some())
+            {
+                self.report(
+                    &rule::COMPONENT_USE_INVALID,
+                    format!("`{name}` takes several answers, and a component gives one"),
+                    (span, "more than one"),
+                    "`answer(id)` chooses one, in place of whichever was chosen before.",
+                    "Remove `component:`, so Jadpo draws the choices",
+                );
+                continue;
+            }
             out.push(FieldModel {
                 name,
                 many,
@@ -631,6 +658,20 @@ impl<'a> Reader<'a> {
             );
         }
         let photo = get("photo").and_then(|(_, member, key)| self.photo(member, key.clone(), item));
+        let component = match get("component") {
+            Some((_, _, key)) if answers.page.is_some() => {
+                self.report(
+                    &rule::COMPONENT_USE_INVALID,
+                    "A button's question can't have a component",
+                    (key.clone(), "not in a form"),
+                    "A component of the app's own draws a question of a journey's `form:`, which is a page of its own.",
+                    "Remove `component:`, or give the whole page one that makes the call itself",
+                );
+                None
+            }
+            Some((_, member, key)) => self.question(member, key.clone(), item),
+            None => None,
+        };
         if self.out.len() > before {
             return None;
         }
@@ -642,6 +683,7 @@ impl<'a> Reader<'a> {
             price,
             left,
             photo,
+            component,
         })
     }
 

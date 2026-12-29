@@ -630,12 +630,33 @@
         calls = made.then(() => {}, () => {}).then(() => { calling -= 1; });
         return made;
       }]);
-      return begin(el, {
+      const more = {
         data: given.data,
         settings: Object.freeze(given.settings),
         words: Object.freeze(Object.fromEntries(texts)),
         call: Object.freeze(Object.fromEntries(call)),
+      };
+      if (!el.hasAttribute('data-asks')) return begin(el, more);
+      // It stands in for the choices beside it, which hold the answer. They
+      // are looked for each time, since a newer page has its own.
+      const choices = () => [...el.parentElement.querySelectorAll(':scope > .choices input')];
+      more.answer = (id) => {
+        if (id === undefined) return choices().find((choice) => choice.checked)?.value ?? '';
+        const choice = choices().find((held) => held.value === String(id) && !held.disabled);
+        if (choice) choice.checked = true;
+        return Boolean(choice);
+      };
+      // None of its buttons is the form's.
+      el.addEventListener('click', (event) => {
+        if (event.target.closest?.('button')?.type === 'submit') event.preventDefault();
       });
+      el.hidden = false;
+      try {
+        return begin(el, more);
+      } catch (error) {
+        el.hidden = true;
+        throw error;
+      }
     });
   }
   // A refusal its script does nothing about is said, never passed over.

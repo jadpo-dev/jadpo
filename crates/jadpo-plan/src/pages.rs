@@ -673,6 +673,10 @@ impl Page<'_> {
                 None => None,
             },
             photo: self.photo(key, choices.photo.as_ref())?,
+            component: match &choices.component {
+                Some(used) => Some(Box::new(self.components.used(used, &|_| None)?)),
+                None => None,
+            },
             none: self.entry(&format!("{key}.none"))?,
         })
     }

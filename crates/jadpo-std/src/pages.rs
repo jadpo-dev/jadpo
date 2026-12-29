@@ -305,6 +305,9 @@ pub struct PageChoices {
     pub price: Option<String>,
     pub left: Option<PageLeft>,
     pub photo: Option<PagePhoto>,
+    /// The app's own component they are drawn with, beside Jadpo's.
+    #[serde(default)]
+    pub component: Option<Box<PageComponent>>,
     /// What is said when there is nothing to choose.
     pub none: TranslationEntry,
 }

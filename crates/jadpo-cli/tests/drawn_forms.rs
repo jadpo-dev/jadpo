@@ -822,3 +822,81 @@ fn a_button_asks_for_what_it_needs() {
     }
     assert_eq!(press("3").status, 303);
 }
+
+/// The form, its mechanic picked from cards of the app's own.
+fn with_cards() -> Vec<(&'static str, String)> {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    let journey = files
+        .iter_mut()
+        .find(|(path, _)| path.ends_with("follow_repair.jadpo"))
+        .expect("the journey");
+    let left = "                        left: MechanicView.places\n";
+    assert_eq!(journey.1.matches(left).count(), 1);
+    journey.1 = journey.1.replace(
+        left,
+        &format!("{left}                        component: MechanicCards\n"),
+    );
+    journey.1 = format!("use repairs/components {{ MechanicCards }}\n{}", journey.1);
+    for (path, text) in [
+        (
+            "domains/repairs/components/mechanic_cards.jadpo",
+            "use repairs/types { MechanicView }\n\n/// The mechanics, a card each.\ncomponent MechanicCards {\n    takes: [MechanicView]\n}\n",
+        ),
+        (
+            "domains/repairs/components/mechanic_cards.html",
+            "<ul>\n{{ for one in data }}\n<li><button type=\"button\" value=\"{{ one.id }}\">{{ one.name }}</button></li>\n{{ /for }}\n</ul>\n",
+        ),
+        (
+            "domains/repairs/components/mechanic_cards.js",
+            "function start(el, { answer }) {\n  el.addEventListener('click', (event) => answer(event.target.value));\n}\n",
+        ),
+    ] {
+        files.push((path, text.to_string()));
+    }
+    files
+}
+
+#[test]
+fn an_apps_own_component_draws_a_question() {
+    let files = with_cards();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(at, text)| (*at, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let opened = get_with(&root, "/repairs", &[]);
+    let first = at(&opened, 200, "What needs mending?");
+    assert!(!first.contains("data-asks hidden"), "{first}");
+    // Every step has the script, so going between them loads nothing more.
+    has(&first, &["/_jadpo/repairs-mechanic-cards-"]);
+    let second = at(
+        &sent(&root, &first, &BICYCLE, "next"),
+        200,
+        "Who should mend it?",
+    );
+    has(
+        &second,
+        &[
+            // Jadpo's own choices are there for whoever has no script.
+            "<legend>",
+            &format!("name=\"mechanic_id\" value=\"{SAM}\""),
+            "</div><div class=\"component-mechanic-cards\" data-start=\"repairs.mechanic_cards\"",
+            " role=\"group\" data-asks hidden>",
+            &format!("<button type=\"button\" value=\"{SAM}\">Sam &lt;Spanner&gt;</button>"),
+        ],
+    );
+    let html = at(
+        &sent(&root, &second, &[], "next"),
+        422,
+        "Who should mend it?",
+    );
+    has(&html, &["Choose one of these.", "data-asks hidden>"]);
+    at(
+        &sent(&root, &second, &[("mechanic_id", SAM)], "next"),
+        200,
+        "About you",
+    );
+}

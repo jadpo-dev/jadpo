@@ -260,7 +260,7 @@ journey FollowRepair {
 | `steps: {` | The form, a screen at a time, in this order. |
 | `fields: [bicycle, note]` | The answers this step asks for, each a field of the route's input. |
 | `from: GET /api/repairs/mechanics` | The route that lists the mechanics to choose from. |
-| `name: MechanicView.name` | What each choice is called: text, a number, money, a date, or an enum with words. `price:` and `left:` name the fields that say what one costs and how many are left, and `photo:` one that holds [a picture](#photos). |
+| `name: MechanicView.name` | What each choice is called: text, a number, money, a date, or an enum with words. `price:` and `left:` name the fields that say what one costs and how many are left, and `photo:` one that holds [a picture](#photos). `component:` draws them [your own way](#drawing-a-question-yourself). |
 | `if_refused: {` | What to do when the route refuses the answers. |
 | `back_to: mechanic_id` | Goes back to this answer, with the rest still filled in. |
 
@@ -3263,6 +3263,67 @@ and its limits all apply. Only the names the page lists can be called.
   date, a component whose HTML and data are the same as before is left as it is.
   Otherwise it is drawn again and `start` is called again.
 
+### Drawing a question yourself
+
+A form asks each question with a control of Jadpo's own. When a question needs
+something else, such as a week with its free mornings, a component can draw it.
+`component:` goes beside the question's `from:`:
+
+```jadpo fragment
+journey BookVisit {
+    ...
+    form: {
+        on_submit: POST /api/visits
+        steps: {
+            when: {
+                fields: {
+                    slot_id: {
+                        from: GET /api/slots
+                        name: SlotView.starts_at
+                        component: WeekOfSlots
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+The component is given everything `from:` lists, so it says `takes: [SlotView]`.
+Its script is also given `answer`, which chooses one:
+
+```js
+function start(el, { answer }) {
+  const mark = () => {
+    for (const slot of el.querySelectorAll('button')) {
+      slot.setAttribute('aria-pressed', String(slot.value === answer()));
+    }
+  };
+  el.addEventListener('click', (event) => {
+    const slot = event.target.closest('button');
+    if (slot && answer(slot.value)) mark();
+  });
+  mark();
+}
+```
+
+| Call | What it does |
+|---|---|
+| `answer(id)` | Chooses the one with that `id`, and returns `true`. For one that is gone or was never listed it returns `false` and changes nothing. |
+| `answer()` | Returns the `id` that is chosen now, or an empty text. |
+
+- **Jadpo's own choices are still on the page,** hidden once the script has
+  begun. Without a script, or when it fails to start, they are shown, so the
+  question can always be answered.
+- **The question, its hint and what is wrong with an answer** stay Jadpo's, above
+  the component.
+- **The form works as before.** Its steps, what the route refuses and going back
+  don't change, and the server checks the answer as it checks any other.
+- **It makes no calls,** since nothing is sent until the whole form is.
+- **It draws a question with one answer from a list,** in a journey's form. A
+  basket, several answers, something typed and a button's own questions stay
+  Jadpo's.
+
 ### Its looks
 
 `app.css` can style `.component-piles`, which the component is drawn in, and any
@@ -3724,6 +3785,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
 | Jadpo's script, on a page that needs it | Built. |
+| A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
 | Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
 

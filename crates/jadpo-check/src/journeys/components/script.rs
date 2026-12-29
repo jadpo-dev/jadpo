@@ -11,7 +11,7 @@
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 
 /// What `start` is given besides its element.
-const GIVEN: [&str; 4] = ["data", "words", "settings", "call"];
+const GIVEN: [&str; 5] = ["data", "words", "settings", "call", "answer"];
 
 /// Names a component never uses, wherever they are, and why.
 const REFUSED: [(&[&str], &str, &str); 4] = [
@@ -549,6 +549,9 @@ pub struct WordUse {
 pub struct ScriptRead {
     /// Whether `start` asks for the page's data.
     pub data: bool,
+    /// Whether it asks for `answer`, which gives a form's question its
+    /// answer.
+    pub answer: bool,
     pub words: Vec<WordUse>,
     /// Everything it writes between quotes, which may name a class.
     pub texts: Vec<String>,
@@ -578,6 +581,7 @@ pub fn read(path: &str, text: &str, calls: &[&str], settings: &[&str]) -> Script
     reader.refused();
     if let Some(given) = reader.start(text) {
         reader.out.data = given.contains(&"data");
+        reader.out.answer = given.contains(&"answer");
         for (name, listed) in [("call", calls), ("settings", settings)] {
             reader.listed(name, given.contains(&name), listed);
         }
@@ -839,7 +843,7 @@ impl Reader<'_> {
                     format!("`start` isn't given `{name}`"),
                 )
                 .at(at.clone(), "no such thing")
-                .reason("A component is given `data`, `words`, `settings` and `call`.");
+                .reason("A component is given `data`, `words`, `settings` and `call`, and one that draws a form's question `answer`.");
                 self.out.problems.push(match near {
                     Some(near) => problem
                         .next(format!("Use `{near}` instead of `{name}`"))

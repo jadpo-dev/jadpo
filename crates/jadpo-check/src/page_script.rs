@@ -33,7 +33,9 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
         .filter_map(|read| read.model.as_ref())
         .filter(|journey| {
             let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);
+            let mut forms = journey.form.iter();
             journey.component.is_some()
+                || forms.any(|form| form.components().next().is_some())
                 || journey.refresh_on.is_some()
                 || buttons.any(|held| held.keep_offline)
         })

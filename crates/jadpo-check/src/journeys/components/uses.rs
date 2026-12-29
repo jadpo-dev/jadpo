@@ -75,6 +75,15 @@ impl Reader<'_> {
         let model = self.named_component(member, at.clone())?;
         let before = self.out.len();
         self.supplied(&model, page, at.clone());
+        if self.asks_for_answer(&model) {
+            self.report(
+                &rule::COMPONENT_USE_INVALID,
+                format!("`{}` gives an answer, and a page asks nothing", model.name),
+                (at.clone(), "draws a form's question"),
+                "`answer` is given only to a component that draws one of a form's questions.",
+                "Put `component:` on the question in the form, or take `answer` out of the script",
+            );
+        }
         let items = self.items(block, "a page's `component:`", &ITEMS, &[]);
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
         let calls = self.used_calls(&model, get("calls"), page, at);
@@ -85,6 +94,65 @@ impl Reader<'_> {
             calls,
             settings,
         })
+    }
+
+    /// The component a form's question is drawn with (area 22, "Drawing a
+    /// question yourself"), given what it is chosen from: each an `item`.
+    pub(in crate::journeys) fn question(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        item: &str,
+    ) -> Option<UseModel> {
+        let (value, block) = written(member);
+        let at = value.as_ref().map_or(key, |value| self.span(value));
+        let model = self.named_component(member, at.clone())?;
+        let before = self.out.len();
+        let wanted = Ty::List(Box::new(Ty::Named(item.to_string())));
+        let takes = model.takes();
+        if takes != wanted {
+            self.report(
+                &rule::COMPONENT_USE_INVALID,
+                format!("`{}` takes `{takes}`, and is given `{wanted}`", model.name),
+                (at.clone(), "given something else"),
+                "A question's component is given everything its `from:` lists.",
+                format!("Write `takes: [{item}]` in the component, or name another"),
+            );
+        }
+        if let Some((call, _)) = model.calls.first() {
+            self.report(
+                &rule::COMPONENT_USE_INVALID,
+                format!(
+                    "`{}` calls `{call}`, and a form's question calls nothing",
+                    model.name
+                ),
+                (at.clone(), "makes calls"),
+                "Nothing is sent until the whole form is, so someone can still change their mind.",
+                "Remove the component's `calls:`, or name another",
+            );
+        }
+        if !self.asks_for_answer(&model) {
+            self.report(
+                &rule::COMPONENT_USE_INVALID,
+                format!("`{}` never gives the question an answer", model.name),
+                (at, "answers nothing"),
+                "It stands in place of the choices Jadpo draws, so without `answer` nobody could answer.",
+                "Add `answer` to what the script's `start` is given, and call `answer(id)` with the id of the one chosen",
+            );
+        }
+        let items = self.items(block, "a question's `component:`", &["settings"], &[]);
+        let settings = self.used_settings(&model, items.first());
+        (self.out.len() == before).then(|| UseModel {
+            domain: model.domain.clone(),
+            name: model.name.clone(),
+            calls: Vec::new(),
+            settings,
+        })
+    }
+
+    fn asks_for_answer(&self, model: &ComponentModel) -> bool {
+        super::find(self.db, self.project, &model.domain, &model.name)
+            .is_some_and(|read| read.uses.answer)
     }
 
     /// The component named, when its declaration reads.

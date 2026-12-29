@@ -285,6 +285,66 @@ fn a_whole_form_has_no_problems() {
     assert_eq!(with(&[]), Vec::<String>::new());
 }
 
+/// The problems when the mechanic is drawn by a component declared with
+/// `takes` and the script `script`.
+fn drawn_by(takes: &str, script: &str) -> Vec<String> {
+    let name = "name: MechanicView.name\n";
+    let page = format!(
+        "use repairs/components {{ MechanicCards }}\n{}",
+        PAGE.replace(
+            name,
+            &format!("{name}                        component: MechanicCards\n")
+        )
+    );
+    let component = format!(
+        "use repairs/types {{ MechanicView }}\n\n/// The mechanics, a card each.\ncomponent MechanicCards {{\n{takes}}}\n"
+    );
+    let mut files = FILES.to_vec();
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    for (path, text) in [
+        (
+            "domains/repairs/components/mechanic_cards.jadpo",
+            component.as_str(),
+        ),
+        (
+            "domains/repairs/components/mechanic_cards.html",
+            "<p></p>\n",
+        ),
+        ("domains/repairs/components/mechanic_cards.js", script),
+    ] {
+        files.push((path, text));
+    }
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+#[test]
+fn a_component_draws_what_a_question_is_chosen_from() {
+    let takes = "    takes: [MechanicView]\n";
+    let answers = "function start(el, { answer }) {\n  el.onclick = () => answer('1');\n}\n";
+    assert_eq!(drawn_by(takes, answers), Vec::<String>::new());
+    for (takes, script, message) in [
+        (
+            takes,
+            "function start(el) {\n  el.hidden = false;\n}\n",
+            "`MechanicCards` never gives the question an answer",
+        ),
+        (
+            "    takes: MechanicView\n",
+            answers,
+            "`MechanicCards` takes `MechanicView`, and is given `List<MechanicView>`",
+        ),
+    ] {
+        assert_eq!(
+            drawn_by(takes, script),
+            [format!("{JOURNEY} component.use_invalid: {message}")]
+        );
+    }
+}
+
 #[test]
 fn every_answer_the_route_needs_is_asked_for() {
     one(
