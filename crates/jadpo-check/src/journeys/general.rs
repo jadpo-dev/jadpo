@@ -23,13 +23,14 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 10] = [
+pub const ITEMS: [&str; 11] = [
     "path",
     "load",
     "refresh_on",
     "find_by",
     "rows",
     "each",
+    "photo",
     "show",
     "actions",
     "component",
@@ -57,6 +58,8 @@ pub struct Listing {
     pub item: String,
     /// The page each row opens.
     pub opens: Option<Opens>,
+    /// The field each has a picture in.
+    pub photo: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     /// What can be done with each.
@@ -69,6 +72,7 @@ pub enum Shows {
     /// One record, and what can be done with it.
     Record {
         output: String,
+        photo: Option<String>,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
         rows: Option<Listing>,
@@ -486,6 +490,7 @@ impl<'a> Reader<'a> {
                 };
                 Shows::Record {
                     output: output.clone(),
+                    photo: get("photo").and_then(|(member, key)| self.photo(member, key, output)),
                     facts,
                     buttons: get("actions")
                         .map(|(member, _)| self.buttons("", member, &page))
@@ -527,7 +532,7 @@ impl<'a> Reader<'a> {
         get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
         load: &str,
     ) {
-        for item in ["show", "actions", "rows"] {
+        for item in ["photo", "show", "actions", "rows"] {
             if let Some((_, span)) = get(item) {
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -535,7 +540,7 @@ impl<'a> Reader<'a> {
                     (span, "not for a list"),
                     "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
                     match item {
-                        "actions" => "Put `actions:` in `each:`".to_string(),
+                        "actions" | "photo" => format!("Put `{item}:` in `each:`"),
                         _ => format!("Remove `{item}:`, or put it on the page a row opens"),
                     },
                 );
@@ -657,6 +662,51 @@ impl<'a> Reader<'a> {
         found
     }
 
+    /// `photo: StyleView.picture`: the field of `of` that holds the picture
+    /// shown of it.
+    pub(super) fn photo(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let named = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
+                    .then(|| tree::name_ref_text(field))?
+            });
+        let files: Vec<String> = self
+            .lookup
+            .fields(of)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| {
+                matches!(
+                    self.lookup.structure(field.declared.strip_nullable()),
+                    Ty::Opaque(held, args) if args.is_empty() && held == jadpo_std::files::FILE
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        let found = files.iter().find(|file| named.as_ref() == Some(file));
+        if found.is_none() {
+            let all: Vec<String> = files.iter().map(|file| format!("`{of}.{file}`")).collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`photo:` isn't a file the page is given",
+                (span, "not a file its route returns"),
+                "A page shows a picture from a `File` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Pick a `File` field into `{of}`, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found.cloned()
+    }
+
     /// `rows: BasketView.lines`: the list the page's record holds, as its
     /// field and what each row is.
     pub(super) fn rows(
@@ -730,6 +780,7 @@ impl<'a> Reader<'a> {
             field,
             item: item.to_string(),
             opens: None,
+            photo: None,
             facts: Vec::new(),
             buttons: Vec::new(),
         };
@@ -739,11 +790,15 @@ impl<'a> Reader<'a> {
         for (what, entry, key) in self.items(
             member.block(),
             "a list's `each:`",
-            &["goes_to", "show", "actions"],
+            &["goes_to", "photo", "show", "actions"],
             &[],
         ) {
             if what == "goes_to" {
                 out.opens = self.opened(&entry, key, item);
+                continue;
+            }
+            if what == "photo" {
+                out.photo = self.photo(&entry, key, item);
                 continue;
             }
             if what == "show" {

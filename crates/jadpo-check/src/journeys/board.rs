@@ -15,13 +15,14 @@ use crate::tree;
 use crate::types::{Def, Ty, TypeView, transition_key};
 
 /// What a `board` holds.
-pub(super) const ITEMS: [&str; 12] = [
+pub(super) const ITEMS: [&str; 13] = [
     "path",
     "load",
     "refresh_on",
     "find_by",
     "count",
     "sort",
+    "photo",
     "show",
     "rows",
     "each",
@@ -45,6 +46,8 @@ pub struct Board {
     pub item: String,
     /// The page a card opens.
     pub opens: Option<Opens>,
+    /// The field each has a picture in.
+    pub photo: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     pub buttons: Vec<ButtonModel>,
@@ -112,6 +115,7 @@ impl Reader<'_> {
         Board {
             item: item.to_string(),
             opens: get("goes_to").and_then(|(member, key)| self.opened(member, key, item)),
+            photo: get("photo").and_then(|(member, key)| self.photo(member, key, item)),
             facts: get("show")
                 .map(|(member, _)| self.facts(member, item))
                 .unwrap_or_default(),

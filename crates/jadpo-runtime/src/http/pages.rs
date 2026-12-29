@@ -18,7 +18,8 @@ use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::kept::{self, Reads};
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
-use super::look::{FONT_PATH, LOOK, policy};
+use super::look::{FONT_PATH, LOOK, Sites, policy};
+use super::photo;
 use super::script::{Added, added};
 use super::trie::{Found, Methods, segments};
 use super::{
@@ -50,8 +51,10 @@ pub(super) async fn answer(
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let searched = Searched::of(page, request);
     let mut refused = None;
-    // The sites its buttons leave for.
-    let sites = leaving::sites(ctx, page);
+    let sites = Sites {
+        forms: leaving::sites(ctx, page),
+        ..Sites::new(ctx, app.table)
+    };
     if sent && page.component.is_some() && component::is_call(request, &form(request)) {
         let mut answered =
             component::call(app, executor, ctx, request, request_id, page, locale).await;
@@ -580,13 +583,13 @@ fn nothing(
     locales: Option<&LocalePlan>,
     page: &PagePlan,
     locale: u32,
-    (refused, sites): (Option<&Refusal>, &[String]),
+    (refused, sites): (Option<&Refusal>, &Sites),
     request_id: &str,
 ) -> Response {
     let drawn = locales
         .zip(page.nothing.as_ref())
         .and_then(|(plan, words)| {
-            let title = said(words, &Value::None, locale, plan).ok()?;
+            let title = Reader { app, locale, plan }.says(words)?;
             Some(Body {
                 main: String::new(),
                 above: String::new(),
@@ -863,8 +866,7 @@ pub(super) struct Shown<'a> {
     refused: Option<&'a Refusal>,
     /// What its buttons' answers are chosen from.
     listed: &'a Listed,
-    /// The sites its buttons leave for.
-    sites: &'a [String],
+    sites: &'a Sites,
     /// The same for the button just pressed, when some of its answers depend
     /// on others.
     offered: Option<&'a Listed>,
@@ -948,13 +950,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
     let answered = serde_json::from_slice(&response.body).ok();
     let fields: Vec<&PageField> = find.fields.iter().collect();
     let wrong = forms::about(reader, &fields, &[], &page.api, answered.as_ref());
-    let title = said(
-        &page.stages.first()?.words.title,
-        &Value::None,
-        reader.locale,
-        reader.plan,
-    )
-    .ok()?;
+    let title = reader.says(&page.stages.first()?.words.title)?;
     let above = match wrong.is_empty() {
         true => why(
             reader.app,
@@ -988,8 +984,8 @@ pub(super) enum Cache {
     Back,
 }
 
-/// `response` with `body` drawn as a page of the journey `name`, whose
-/// buttons leave for `sites`.
+/// `response` with `body` drawn as a page of the journey `name`, which
+/// reaches `sites`.
 pub(super) fn finish(
     table: &RouteTable,
     name: &str,
@@ -997,7 +993,7 @@ pub(super) fn finish(
     body: &Body,
     locale: u32,
     cache: Cache,
-    sites: &[String],
+    sites: &Sites,
 ) -> Response {
     let theme = table.theme.as_deref();
     let script = added(table, name, locale, policy(theme, sites), &response);
@@ -1123,14 +1119,17 @@ fn body(
     let (record, stage) = stage(app, page, answered)?;
     let reader = Reader { app, locale, plan };
     let words = stage.words_for(people, page.made_for);
-    let title = said(&words.title, &record, locale, plan).ok()?;
+    let title = reader.said(&words.title, &record)?;
     let say = match &words.say {
-        Some(entry) => said(entry, &record, locale, plan).ok()?,
+        Some(entry) => reader.said(entry, &record)?,
         None => String::new(),
     };
     let mut inside = String::new();
     if !say.is_empty() {
         inside = format!("<p>{}</p>", escape_html(&say));
+    }
+    if let Some(shown) = &page.photo {
+        inside.push_str(&photo::drawn(reader, shown, &record, false)?);
     }
     if let Some(find) = &page.find {
         inside.push_str(&listing::find(
@@ -1209,14 +1208,13 @@ fn press(
     record: &Value,
     row: Option<(&str, Vec<(String, String)>)>,
 ) -> Option<String> {
-    let Reader { locale, plan, .. } = reader;
     let name = &button.name;
     // What keeps its ids and its key apart from every other button's.
     let (own, row) = match row {
         Some((at, row)) => (format!("{name}-{at}"), row),
         None => (name.clone(), Vec::new()),
     };
-    let label = escape_html(&said(&button.words, record, locale, plan).ok()?);
+    let label = escape_html(&reader.said(&button.words, record)?);
     let look = if button.primary {
         "primary"
     } else {
@@ -1236,7 +1234,7 @@ fn press(
     if let Some(needs) = &button.needs
         && !met(needs, record)?
     {
-        let why = escape_html(&said(&needs.words, record, locale, plan).ok()?);
+        let why = escape_html(&reader.said(&needs.words, record)?);
         waits = format!("<p class=\"needs\" id=\"needs-{own}\">{why}</p>");
         held = format!(" disabled aria-describedby=\"needs-{own}\"");
     } else {
@@ -1398,21 +1396,6 @@ pub(super) fn field<'v>(record: &'v Value, name: &str) -> Option<&'v Value> {
         Value::Record(record) => record.get(name),
         _ => None,
     }
-}
-
-/// `entry`'s wording, its placeholders written from `record`.
-pub(super) fn said(
-    entry: &TranslationEntry,
-    record: &Value,
-    locale: u32,
-    plan: &LocalePlan,
-) -> Result<String, Fault> {
-    let args = entry
-        .params
-        .iter()
-        .map(|param| field(record, &param.name).cloned().ok_or(Fault::Shape))
-        .collect::<Result<Vec<Value>, Fault>>()?;
-    translated(entry, &args, locale, plan)
 }
 
 pub(super) fn translated(

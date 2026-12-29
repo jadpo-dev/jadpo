@@ -23,8 +23,8 @@ use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep,
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
     PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageList, PageNeed,
-    PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep,
-    PageWords, SignInByEmail, SignInPage,
+    PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSort, PageStage,
+    PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -189,6 +189,40 @@ fn number(table: &RouteTable, label: &str) -> Option<u32> {
         .iter()
         .position(|route| route.label() == label)?;
     u32::try_from(at).ok()
+}
+
+/// The words for each enum a route returns, which a page may write.
+pub(crate) fn enums(
+    db: &dyn Db,
+    project: Project,
+    table: &RouteTable,
+) -> Vec<(String, TranslationEntry)> {
+    let mut out: Vec<(String, TranslationEntry)> = table
+        .codecs
+        .iter()
+        .filter_map(|codec| {
+            let Codec::Enum { ty, .. } = codec else {
+                return None;
+            };
+            let words = jadpo_check::translations::enum_words(db, project, ty)?;
+            Some((ty.clone(), words.clone()))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out
+}
+
+/// The stores the app's records keep files in, in name order.
+pub(crate) fn files(db: &dyn Db, project: Project) -> Vec<String> {
+    let model = jadpo_check::data::data_model(db, project);
+    let fields = model.entities.iter().flat_map(|entity| &entity.fields);
+    let mut out: Vec<String> = fields
+        .filter_map(|field| Some(field.file.as_ref()?.store.clone()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// What each browser holds for the pages `table` serves (area 22, "Kept
@@ -602,6 +636,7 @@ impl Page<'_> {
                 }),
                 None => None,
             },
+            photo: self.photo(key, choices.photo.as_ref())?,
             none: self.entry(&format!("{key}.none"))?,
         })
     }
@@ -808,6 +843,7 @@ impl Page<'_> {
             made_for,
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
+            photo: self.photo(&key, model.photo.as_ref())?,
             list: None,
             board: None,
             nothing: None,
@@ -818,6 +854,19 @@ impl Page<'_> {
             find: None,
             links: Vec::new(),
         })
+    }
+
+    /// The picture in the field `named`, when there is one, worded under
+    /// `key`; `None` when it has no words.
+    #[allow(clippy::option_option)]
+    fn photo(&self, key: &str, named: Option<&String>) -> Option<Option<PagePhoto>> {
+        let Some(field) = named else {
+            return Some(None);
+        };
+        Some(Some(PagePhoto {
+            field: field.clone(),
+            words: self.entry(&format!("{key}.photo"))?,
+        }))
     }
 
     /// The fields `names` of `output`, worded under `key`.
@@ -867,6 +916,7 @@ impl Page<'_> {
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
+            photo: self.photo(key, board.photo.as_ref())?,
             facts: self.facts(key, &board.item, &board.facts)?,
             buttons: self.pressed(key, &board.buttons),
             rows: match &board.rows {
@@ -944,6 +994,7 @@ impl Page<'_> {
             each: self.words(&each)?,
             none,
             opens: rows.opens.as_ref().map(opened),
+            photo: self.photo(&each, rows.photo.as_ref())?,
             facts: self.facts(&each, &rows.item, &rows.facts)?,
             buttons: self.pressed(&each, &rows.buttons),
             more: match after {
@@ -961,13 +1012,16 @@ impl Page<'_> {
         let word = |name: &str| self.entry(&format!("{key}.{name}"));
         let load = self.table.routes.get(self.load as usize)?.output;
         let mut board = None;
+        let mut photo = None;
         let (facts, buttons, list) = match &model.shows {
             Shows::Record {
                 output,
+                photo: held,
                 facts,
                 buttons,
                 rows,
             } => {
+                photo = self.photo(&key, held.as_ref())?;
                 let list = match rows {
                     Some(rows) => {
                         Some(self.list(&key, output, rows, load?, Some(word("none")?), None)?)
@@ -1046,6 +1100,7 @@ impl Page<'_> {
             made_for: None,
             only: Vec::new(),
             facts,
+            photo,
             list,
             board,
             nothing: match model.keeps {

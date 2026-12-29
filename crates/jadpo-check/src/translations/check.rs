@@ -29,6 +29,10 @@ pub struct Analysis {
     /// What the scope's journeys say (area 22), by the member's dotted key,
     /// each with the fields of its route's answer that a wording writes.
     pub pages: Vec<TranslationEntry>,
+    /// The fields a page's wording writes, each with its type's name and
+    /// where: what one that is an enum is called may be another scope's to
+    /// say.
+    pub written: Vec<(String, String, Span)>,
     /// The wording of each failure, in each supported locale that gave it
     /// cleanly, for the export client apps read.
     pub failures: Vec<FailureWords>,
@@ -74,13 +78,15 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         features: None,
         package_code: None,
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &files {
         ctx.file(file);
     }
     ctx.completeness(&files);
-    out.problems.extend(ctx.problems);
+    out.problems.append(&mut ctx.problems);
+    out.written.append(&mut ctx.written);
     for subject in &subjects.list {
         let wordings = ctx.found.remove(&subject.key).unwrap_or_default();
         let worded = !wordings.is_empty();
@@ -157,6 +163,8 @@ pub(super) struct Ctx<'a> {
     pub(super) package_code: Option<&'a str>,
     /// The wording each subject got, complete and clean, in each locale.
     pub(super) found: BTreeMap<String, Vec<(u32, Wording)>>,
+    /// What becomes [`Analysis::written`].
+    pub(super) written: Vec<(String, String, Span)>,
     pub(super) problems: Vec<Diagnostic>,
 }
 
@@ -778,6 +786,11 @@ impl Ctx<'_> {
         for field in uses {
             used.push(field.name.clone());
             if let Some((_, kind)) = allowed.iter().find(|(name, _)| *name == field.name) {
+                if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+                    let of = subject.type_name.clone();
+                    let at = written.range(field.start, field.end);
+                    self.written.push((of, field.name.clone(), at));
+                }
                 // An amount of money and a percentage are each written with
                 // its style, and nothing else is (area 19, "`Money` and the operator table").
                 if jadpo_std::translation::Style::of(*kind) != field.style {

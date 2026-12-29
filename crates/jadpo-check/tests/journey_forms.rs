@@ -337,6 +337,15 @@ fn another_records_id_is_chosen_never_typed() {
 }
 
 #[test]
+fn a_choice_is_named_by_something_to_read() {
+    one(
+        &[("name: MechanicView.name", "name: MechanicView.id")],
+        "journey.form_invalid",
+        "`MechanicView.id` can't name a choice",
+    );
+}
+
+#[test]
 fn choices_come_from_a_route_that_lists_them() {
     one(
         &[(

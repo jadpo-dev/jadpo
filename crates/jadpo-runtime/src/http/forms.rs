@@ -13,10 +13,12 @@ use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Money, Rounding, Value, money};
 
+use super::look::Sites;
 use super::pages::{
     Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
-    said, tag, translated, why,
+    tag, translated, why,
 };
+use super::photo;
 use super::trie::Found;
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Request, Response,
@@ -221,6 +223,8 @@ pub(super) struct Choice {
     left: Option<String>,
     /// None are left.
     gone: bool,
+    /// Its picture, drawn; empty when its list shows none.
+    photo: String,
     /// How many are, and what each costs, to work out a basket by.
     many: Option<i64>,
     cost: Option<Money>,
@@ -315,7 +319,20 @@ impl Reader<'_> {
     }
 
     pub fn says(&self, entry: &TranslationEntry) -> Option<String> {
-        said(entry, &Value::None, self.locale, self.plan).ok()
+        self.said(entry, &Value::None)
+    }
+
+    /// `entry`'s wording, its placeholders written from `record`.
+    pub fn said(&self, entry: &TranslationEntry, record: &Value) -> Option<String> {
+        let args = entry
+            .params
+            .iter()
+            .map(|param| match field(record, &param.name)? {
+                value @ Value::Variant(_) => Some(Value::text(&self.shows(value)?)),
+                value => Some(value.clone()),
+            })
+            .collect::<Option<Vec<Value>>>()?;
+        translated(entry, &args, self.locale, self.plan).ok()
     }
 
     /// `value` as this reader is shown it.
@@ -329,6 +346,11 @@ impl Reader<'_> {
                 &jadpo_value::standard::MoneyOptions::default(),
             )
             .ok(),
+            Value::Variant(at) => {
+                let words = self.app.table.enums.iter();
+                let (_, words) = words.into_iter().find(|(ty, _)| **ty == *at.ty)?;
+                called(words, &at.name, self.locale, self.plan)
+            }
             value => jadpo_value::present::client_field(value, tag).ok()?,
         }
     }
@@ -511,14 +533,14 @@ impl Reader<'_> {
             Asks::Whole { .. } => return Some(typed("type=\"text\" inputmode=\"numeric\"")),
             Asks::Decimal => return Some(typed("type=\"text\" inputmode=\"decimal\"")),
             Asks::Flag => vec![
-                ("yes", escape_html(&self.own("page_yes", &[])?), false),
-                ("no", escape_html(&self.own("page_no", &[])?), false),
+                ("yes", escape_html(&self.own("page_yes", &[])?), false, ""),
+                ("no", escape_html(&self.own("page_no", &[])?), false, ""),
             ],
             Asks::Value { values, words } => values
                 .iter()
                 .map(|value| {
                     let called = called(words, value, self.locale, self.plan)?;
-                    Some((value.as_str(), escape_html(&called), false))
+                    Some((value.as_str(), escape_html(&called), false, ""))
                 })
                 .collect::<Option<_>>()?,
             Asks::Record(choices) => {
@@ -539,12 +561,19 @@ impl Reader<'_> {
                                 words.push_str(&format!(" <span class=\"{class}\">{text}</span>"));
                             }
                         }
-                        (choice.id.as_str(), words, choice.gone)
+                        (
+                            choice.id.as_str(),
+                            words,
+                            choice.gone,
+                            choice.photo.as_str(),
+                        )
                     })
                     .collect()
             }
         };
-        if !many && (any.is_some() || options.len() > SHOWN) {
+        // A picture has no place in a closed list.
+        let pictured = options.iter().any(|(.., photo)| !photo.is_empty());
+        if !many && (any.is_some() || (options.len() > SHOWN && !pictured)) {
             let choose = match any {
                 Some(any) => any,
                 None => self.own("page_choose", &[])?,
@@ -553,7 +582,7 @@ impl Reader<'_> {
             let mut out = format!(
                 "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<select id=\"{id}\" name=\"{name}\"{more}><option value=\"\">{choose}</option>"
             );
-            for (value, words, gone) in options {
+            for (value, words, gone, _) in options {
                 let words = plain(&words);
                 let picked = if value == answer { " selected" } else { "" };
                 let held = if gone { " disabled" } else { "" };
@@ -568,21 +597,21 @@ impl Reader<'_> {
         let mut out = format!(
             "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices\">"
         );
-        for (at, (value, words, gone)) in options.into_iter().enumerate() {
+        for (at, (value, words, gone, photo)) in options.into_iter().enumerate() {
             let held = if gone { " disabled" } else { "" };
             if many {
                 let ticked = answers.picked(name).any(|(held, _)| held == value);
                 let picked = if ticked && !gone { " checked" } else { "" };
                 let value = escape_html(value);
                 out.push_str(&format!(
-                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" name=\"{name}.{value}\" value=\"1\"{picked}{held}><label for=\"{id}-{at}\">{words}</label></div>"
+                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" name=\"{name}.{value}\" value=\"1\"{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
                 ));
                 continue;
             }
             let picked = if value == answer { " checked" } else { "" };
             let value = escape_html(value);
             out.push_str(&format!(
-                "<div class=\"choice\"><input type=\"radio\" id=\"{id}-{at}\" name=\"{name}\" value=\"{value}\"{picked}{held}><label for=\"{id}-{at}\">{words}</label></div>"
+                "<div class=\"choice\"><input type=\"radio\" id=\"{id}-{at}\" name=\"{name}\" value=\"{value}\"{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
             ));
         }
         out.push_str("</div></fieldset>");
@@ -602,7 +631,11 @@ impl Reader<'_> {
         let mut lines = String::new();
         let mut rest = String::new();
         for (at, choice) in choices.iter().enumerate() {
-            let mut words = format!("<span class=\"name\">{}</span>", escape_html(&choice.name));
+            let mut words = format!(
+                "{}<span class=\"name\">{}</span>",
+                choice.photo,
+                escape_html(&choice.name)
+            );
             if let Some(price) = &choice.price {
                 words.push_str(&format!(
                     " <span class=\"price\">{}</span>",
@@ -623,7 +656,7 @@ impl Reader<'_> {
             }
             // Each button names what it is about, for whoever hears it alone.
             let press = |go: &str, look: &str, says: &TranslationEntry| {
-                let says = said(says, &choice.item, self.locale, self.plan).ok()?;
+                let says = self.said(says, &choice.item)?;
                 let called = match says.contains(&choice.name) {
                     true => None,
                     false => Some(format!("{says}: {}", choice.name)),
@@ -636,7 +669,7 @@ impl Reader<'_> {
                 ))
             };
             if !count.is_empty() {
-                let how = said(&basket.counted, &choice.item, self.locale, self.plan).ok()?;
+                let how = self.said(&basket.counted, &choice.item)?;
                 lines.push_str(&format!(
                     "<li class=\"line\">{words}<div class=\"count\"><label for=\"{id}-{at}\" aria-label=\"{}\">{}</label><input id=\"{id}-{at}\" name=\"{}\" type=\"text\" inputmode=\"numeric\" autocomplete=\"off\" value=\"{}\">{}</div></li>",
                     escape_html(&format!("{how}: {}", choice.name)),
@@ -1182,14 +1215,14 @@ fn rows(
                 None => None,
             };
             let short = match short {
-                Some(words) => Some(said(words, &item, reader.locale, reader.plan).ok()?),
+                Some(words) => Some(reader.said(words, &item)?),
                 None => None,
             };
             let (left, gone) = match &choices.left {
                 Some(left) => {
                     let gone = matches!(field(&item, &left.field)?, Value::Int(n) if *n <= 0);
                     let words = if gone { &left.none } else { &left.some };
-                    let words = said(words, &item, reader.locale, reader.plan).ok()?;
+                    let words = reader.said(words, &item)?;
                     (Some(words), gone)
                 }
                 None => (None, false),
@@ -1202,6 +1235,10 @@ fn rows(
                 price,
                 left,
                 gone,
+                photo: match &choices.photo {
+                    Some(photo) => photo::drawn(reader, photo, &item, true)?,
+                    None => String::new(),
+                },
                 many,
                 cost,
                 short,
@@ -1282,6 +1319,7 @@ async fn stepped(
 ) -> Response {
     let locales = executor.plan().locales;
     let locale = super::pages::locale(locales, request);
+    let sites = Sites::new(ctx, app.table);
     // A refusal that no step can put right is a page of its own.
     let refused = |refused: Response| {
         let json = serde_json::from_slice(&refused.body).ok();
@@ -1293,7 +1331,7 @@ async fn stepped(
             &body,
             locale,
             Cache::Never,
-            &[],
+            &sites,
         )
     };
     let Some(plan) = locales else {
@@ -1511,7 +1549,7 @@ async fn stepped(
         &body,
         locale,
         Cache::Back,
-        &[],
+        &Sites::new(ctx, app.table),
     )
 }
 

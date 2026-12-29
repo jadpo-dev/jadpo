@@ -24,7 +24,7 @@ mod language;
 pub(crate) mod moving;
 pub mod outstanding;
 pub mod packages;
-mod pages;
+pub(crate) mod pages;
 pub mod sources;
 
 use jadpo_db::{Db, Project, Symbol};
@@ -46,6 +46,40 @@ pub const TRANSLATIONS: &str = "translations";
 pub use language::{Body, LanguageFile, Member, Variant, language_file};
 
 pub use check::analyse;
+
+/// The enums the wordings write whose values have no words of their own.
+fn unworded(
+    db: &dyn Db,
+    project: Project,
+    written: &[(String, String, jadpo_diag::Span)],
+) -> Vec<Diagnostic> {
+    let lookup = crate::lookups::Lookup::new(db, project);
+    written
+        .iter()
+        .filter_map(|(of, field, at)| {
+            let ty = crate::journeys::asked_type(&lookup, of, field)?;
+            let crate::types::Ty::Named(name) = ty else {
+                return None;
+            };
+            (pages::plain(&lookup, &name) && enum_words(db, project, &name).is_none())
+                .then(|| no_words(&name, at.clone(), "written here"))
+        })
+        .collect()
+}
+
+/// `name`'s values are shown to people, and no language file words them.
+pub fn no_words(name: &str, at: jadpo_diag::Span, label: impl Into<String>) -> Diagnostic {
+    Diagnostic::new(
+        &rule::JOURNEY_FORM_INVALID,
+        format!("The values of `{name}` have no words"),
+    )
+    .at(at, label.into())
+    .reason("People see what the language files call each value, never its name in the code.")
+    .next(format!(
+        "Word each value under `{}: {{ }}` in the language files of its domain",
+        jadpo_db::to_snake(name.rsplit('.').next().unwrap_or(name))
+    ))
+}
 
 /// The problems in the project's translations.
 #[salsa::tracked(returns(ref))]
@@ -101,12 +135,9 @@ pub fn translation_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             .cloned(),
     );
     for scope in &scopes {
-        out.extend(
-            analyse(db, project, Name::new(db, scope.clone()))
-                .problems
-                .iter()
-                .cloned(),
-        );
+        let found = analyse(db, project, Name::new(db, scope.clone()));
+        out.extend(found.problems.iter().cloned());
+        out.extend(unworded(db, project, &found.written));
         out.extend(
             sources::standings(db, project, Name::new(db, scope.clone()))
                 .problems

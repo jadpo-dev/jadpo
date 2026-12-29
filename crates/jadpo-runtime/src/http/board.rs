@@ -12,6 +12,7 @@ use jadpo_value::{Value, order};
 use super::forms::Reader;
 use super::listing;
 use super::pages::{Row, Shown, called, field, row_buttons};
+use super::photo;
 
 /// The cards of `board`, whose route `answered`.
 pub(super) fn drawn(
@@ -71,6 +72,9 @@ pub(super) fn drawn(
                 sent,
             };
             out.push_str("<li>");
+            if let Some(photo) = &board.photo {
+                out.push_str(&photo::drawn(reader, photo, item, true)?);
+            }
             out.push_str(&listing::name(
                 reader,
                 &board.card,

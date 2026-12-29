@@ -372,6 +372,7 @@ fn analyse(db: &dyn Db, project: Project) -> Analysis {
         features: Some(on),
         package_code: None,
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &files {

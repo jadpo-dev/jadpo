@@ -155,6 +155,15 @@ For the owner to confirm:
 - **Classes in the script are read loosely:** any word in quotes counts. Refusing
   a class that is real is worse than missing one that is misspelt.
 
+## Photos
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a page shows a picture | `photo:`, naming a `File` field as `rows:` names a list. In `show:` it would sit among named facts, and have no place for what it shows. |
+| Whether what it shows must be worded | Yes, always. A picture nobody describes is lost on whoever can't see it, and is the most common fault on the web. |
+| When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
+| Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

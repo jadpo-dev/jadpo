@@ -13,9 +13,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-490cf2f3.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-9226de79.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-SQzy87VG1pEW/D+spkJIVXJpjfzHsjeRFYywJAfaEIo=";
+const SCRIPT_HASH: &str = "sha256-kibeeX6TF3yF7/x8Jis0QpANO7In0JokmhR+y1LajBY=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -186,7 +186,13 @@ mod tests {
     }
 
     fn on(table: &RouteTable, name: &str, response: &Response) -> Added {
-        added(table, name, 3, look::policy(None, &[]), response)
+        added(
+            table,
+            name,
+            3,
+            look::policy(None, &look::Sites::default()),
+            response,
+        )
     }
 
     #[test]
@@ -222,7 +228,7 @@ mod tests {
             (table(), "PlaceOrder", 4),
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
-            let policy = look::policy(None, &[]);
+            let policy = look::policy(None, &look::Sites::default());
             let left = added(&table, name, locale, policy.clone(), &Response::default());
             assert_eq!(left.policy, policy);
             assert!(left.headers.is_empty() && left.style.is_empty() && left.after.is_empty());
@@ -253,7 +259,7 @@ mod tests {
             &table(),
             "PlaceOrder",
             3,
-            look::policy(Some("h1{margin:0}"), &[]),
+            look::policy(Some("h1{margin:0}"), &look::Sites::default()),
             &Response::default(),
         );
         assert_ne!(themed.headers, page.headers);

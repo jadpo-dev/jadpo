@@ -22,7 +22,7 @@ const ITEMS: [&str; 4] = ["on_submit", "steps", "agrees_to", "if_refused"];
 const STEP_ITEMS: [&str; 1] = ["fields"];
 
 /// What a field with choices holds.
-const CHOICE_ITEMS: [&str; 4] = ["from", "name", "price", "left"];
+const CHOICE_ITEMS: [&str; 5] = ["from", "name", "price", "left", "photo"];
 
 /// What something agreed to holds.
 const AGREED_ITEMS: [&str; 2] = ["from", "name"];
@@ -72,6 +72,8 @@ pub struct Choices {
     pub name: String,
     pub price: Option<String>,
     pub left: Option<String>,
+    /// The one that holds a picture of it.
+    pub photo: Option<String>,
 }
 
 /// The two fields of a basket's row: which record, and how many of it.
@@ -607,6 +609,28 @@ impl<'a> Reader<'a> {
             self.shown(member, key.clone(), item_name, item)
         };
         let (name, price, left) = (shown("name"), shown("price"), shown("left"));
+        if let Some(name) = &name
+            && let Some(field) = self
+                .lookup
+                .fields(item)
+                .and_then(|fields| fields.iter().find(|held| held.name == *name))
+            && (matches!(field.declared, Ty::Nullable(_))
+                || !super::general::shown(self.lookup, &field.declared))
+        {
+            let ty = field.declared.to_string();
+            let (_, member, key) = get("name")?;
+            let span = member
+                .value()
+                .map_or_else(|| key.clone(), |value| self.span(&value));
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{item}.{name}` can't name a choice"),
+                (span, &format!("a `{ty}`")),
+                "Each choice is known by its name, so every one has a name, which is text, a number, money, a date or an enum with words.",
+                "Name a field of one of those types",
+            );
+        }
+        let photo = get("photo").and_then(|(_, member, key)| self.photo(member, key.clone(), item));
         if self.out.len() > before {
             return None;
         }
@@ -617,6 +641,7 @@ impl<'a> Reader<'a> {
             name: name?,
             price,
             left,
+            photo,
         })
     }
 

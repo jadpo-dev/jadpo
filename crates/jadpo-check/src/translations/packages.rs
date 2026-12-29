@@ -98,6 +98,7 @@ pub fn analyse_package<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>)
         features: None,
         package_code: None,
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &files {
@@ -126,6 +127,7 @@ pub fn analyse_package<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>)
         features: None,
         package_code: Some(&home.through),
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &roots {

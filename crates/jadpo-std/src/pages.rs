@@ -39,6 +39,8 @@ pub struct PagePlan {
     pub only: Vec<u32>,
     /// The fields shown at every stage, each beside its name.
     pub facts: Vec<PageFact>,
+    /// The picture shown at every stage.
+    pub photo: Option<PagePhoto>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
     /// The cards of a board.
@@ -51,6 +53,15 @@ pub struct PagePlan {
     pub component: Option<PageComponent>,
     /// The other pages it leads to: what each link says, and its address.
     pub links: Vec<(TranslationEntry, String)>,
+}
+
+/// The picture a page shows of a record (area 22, "Photos").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePhoto {
+    /// The field that holds the file.
+    pub field: String,
+    /// What it shows, for whoever can't see it.
+    pub words: TranslationEntry,
 }
 
 /// One field of a page's record, shown beside its name.
@@ -75,6 +86,7 @@ pub struct PageList {
     pub none: Option<TranslationEntry>,
     /// The page a row opens.
     pub opens: Option<PageOpens>,
+    pub photo: Option<PagePhoto>,
     /// The fields each shows beside their names.
     pub facts: Vec<PageFact>,
     /// What can be done with each.
@@ -94,6 +106,7 @@ pub struct PageBoard {
     /// What is said when there are none.
     pub none: TranslationEntry,
     pub opens: Option<PageOpens>,
+    pub photo: Option<PagePhoto>,
     pub facts: Vec<PageFact>,
     pub buttons: Vec<PageButton>,
     /// The list each card holds.
@@ -262,6 +275,7 @@ pub struct PageChoices {
     pub name: String,
     pub price: Option<String>,
     pub left: Option<PageLeft>,
+    pub photo: Option<PagePhoto>,
     /// What is said when there is nothing to choose.
     pub none: TranslationEntry,
 }
@@ -332,7 +346,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 33] = [
+pub const LOOK_CLASSES: [&str; 34] = [
     "basket",
     "board",
     "counts",
@@ -358,6 +372,7 @@ pub const LOOK_CLASSES: [&str; 33] = [
     "link",
     "needs",
     "none",
+    "photo",
     "price",
     "primary",
     "quiet",

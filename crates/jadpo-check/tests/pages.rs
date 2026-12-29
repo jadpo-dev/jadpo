@@ -349,3 +349,102 @@ fn a_button_opens_a_page_the_app_has() {
         )]
     );
 }
+
+/// The recipes, each with a picture, shown in the list and on its own page.
+const PICTURED: [(&str, &str, &str); 7] = [
+    (
+        "app.jadpo",
+        "    apis: {",
+        "    connections: {\n        pictures: {\n            driver: Driver.disk\n            path: \"/var/lib/recipes\"\n        }\n    }\n    apis: {",
+    ),
+    (
+        "domains/cooking/entities/recipe.jadpo",
+        "    name: Text\n",
+        "    name: Text\n    picture: File? {\n        store: pictures\n        max_size: 5mb\n    }\n",
+    ),
+    (
+        "domains/cooking/types/recipe_row.jadpo",
+        "Recipe.name]",
+        "Recipe.name, Recipe.picture]",
+    ),
+    (
+        "domains/cooking/types/recipe_view.jadpo",
+        "[Recipe.name,",
+        "[Recipe.name, Recipe.picture,",
+    ),
+    (
+        LIST,
+        "        goes_to: /recipes/{recipe_id}\n",
+        "        goes_to: /recipes/{recipe_id}\n        photo: RecipeRow.picture\n",
+    ),
+    (LIST, "/// ", "use cooking/types { RecipeRow }\n\n/// "),
+    (
+        RECORD,
+        "/// One recipe.\npage ShowRecipe {\n",
+        "use cooking/types { RecipeView }\n\n/// One recipe.\npage ShowRecipe {\n    photo: RecipeView.picture\n",
+    ),
+];
+
+#[test]
+fn a_photo_is_a_file_its_route_returns_and_is_put_into_words() {
+    let told = |more: &[(&str, &str, &str)]| {
+        let mut all = PICTURED.to_vec();
+        all.extend_from_slice(more);
+        with(&all)
+    };
+    // What each shows has to be said.
+    let found = told(&[]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for key in ["see_recipes.each.photo", "show_recipe.photo"] {
+        assert!(
+            found
+                .iter()
+                .any(|told| told.contains(&format!("translation.wording_missing: `{key}` has no"))),
+            "{key}: {found:#?}"
+        );
+    }
+    for (path, from, to) in [
+        (LIST, "photo: RecipeRow.picture", "photo: RecipeRow.name"),
+        (RECORD, "photo: RecipeView.picture", "photo: picture"),
+    ] {
+        let found = told(&[(path, from, to)]);
+        assert!(
+            found.contains(&format!(
+                "{path} page.part_invalid: `photo:` isn't a file the page is given"
+            )),
+            "{found:#?}"
+        );
+    }
+    let found = told(&[(
+        LIST,
+        "    each: {",
+        "    photo: RecipeRow.picture\n    each: {",
+    )]);
+    assert!(
+        found.iter().any(|told| told
+            .contains("`photo:` is about one record, and `GET /api/recipes` returns a list")),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn a_wording_writes_an_enum_as_the_language_files_call_it() {
+    let written = (
+        WORDS,
+        "show_recipe: \"{name}\"",
+        "show_recipe: \"{name}, {course}\"",
+    );
+    assert_eq!(with(&[written]), Vec::<String>::new());
+    let unworded = (
+        WORDS,
+        "    course: {\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n",
+        "",
+    );
+    let found = with(&[written, unworded]);
+    let told = format!("{WORDS} journey.form_invalid: The values of `Course` have no words");
+    assert_eq!(
+        found.iter().filter(|held| **held == told).count(),
+        1,
+        "{found:#?}"
+    );
+}

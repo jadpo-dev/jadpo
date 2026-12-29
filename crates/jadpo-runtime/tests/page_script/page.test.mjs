@@ -196,6 +196,29 @@ test('refreshing keeps what someone was doing and takes the rest', async () => {
   });
 });
 
+test('a picture already shown isn’t loaded again, and takes its newer words', async () => {
+  const dot = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+  let turn = 1;
+  const img = (file, words) => `<img class="photo" src="/dot.gif?${turn}" alt="${words} ${turn}" data-file="${file}">`;
+  const draws = (request, response) => {
+    if (request.url.startsWith('/dot.gif')) {
+      response.writeHead(200, { 'content-type': 'image/gif' });
+      return response.end(Buffer.from(dot.split(',')[1], 'base64'));
+    }
+    return drawn(response, turn === 1 ? img('aa', 'A boat') + img('aa', 'A boat') : img('aa', 'A boat') + img('bb', 'A pier'));
+  };
+  await on(draws, async (tab) => {
+    await tab.sees('[...document.images].every((img) => img.naturalWidth)');
+    turn = 2;
+    await tab.see('window.first = document.images[0]; jadpo.refresh()');
+    assert.equal(await tab.see('document.images.length'), 2);
+    assert.equal(await tab.see('document.images[0] === window.first'), true);
+    assert.equal(await tab.see('document.images[0].alt'), 'A boat 2');
+    assert.equal(await tab.see('document.images[1].alt'), 'A pier 2');
+    await tab.sees('document.images[1].naturalWidth === 1');
+  });
+});
+
 test('text marked on the page stays marked, and nothing takes the focus', async () => {
   let extra = '';
   await on((_, response) => drawn(response, `<p id="p">Some <b>marked</b> words</p>${extra}`), async (tab) => {

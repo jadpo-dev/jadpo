@@ -2789,6 +2789,14 @@ pub struct RouteTable {
     /// chunk PG8).
     #[serde(default)]
     pub script: Option<crate::page_script::PageScript>,
+    /// The stores of files its records' files are kept in, in name order: a
+    /// page may show a picture from any that has an address of its own.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// What the language files call each enum its pages may write, by the
+    /// enum's name.
+    #[serde(default)]
+    pub enums: Vec<(String, crate::translation::TranslationEntry)>,
     /// The scripts of the components its pages use (area 22, "An app's own
     /// components"; chunk PG8).
     #[serde(default)]

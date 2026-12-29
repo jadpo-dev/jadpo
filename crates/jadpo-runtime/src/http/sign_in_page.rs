@@ -12,6 +12,7 @@ use jadpo_std::pages::{SIGN_IN, SignInPage};
 use serde_json::{Value as Json, json};
 
 use super::forms::{BUTTONS, Reader, call, hidden};
+use super::look::Sites;
 use super::pages::{
     Body, Cache, ELSEWHERE, alert, finish, form as sent_form, locale, message, why,
 };
@@ -166,7 +167,7 @@ pub(super) async fn answer(
         &body,
         locale,
         Cache::Never,
-        &[],
+        &Sites::default(),
     );
     response.route = Some(Arc::from(label));
     response

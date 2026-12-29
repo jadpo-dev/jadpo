@@ -19,7 +19,7 @@ use jadpo_value::{Fault, Value};
 use serde_json::{Map, Value as Json, json};
 
 use super::forms::Reader;
-use super::look::policy;
+use super::look::{Sites, policy};
 use super::pages::{CSRF, ELSEWHERE, KEY, asked, field, form, translated, why};
 use super::script::added;
 use super::trie::segments;
@@ -213,7 +213,13 @@ pub(super) async fn call(
         }
     }
     let theme = app.table.theme.as_deref();
-    let script = added(app.table, &page.name, locale, policy(theme, &[]), &response);
+    let script = added(
+        app.table,
+        &page.name,
+        locale,
+        policy(theme, &Sites::default()),
+        &response,
+    );
     // A raw answer or a redirect is the route's own, and no script's.
     response.headers.retain(|(name, _)| {
         ["set-cookie", "retry-after"]

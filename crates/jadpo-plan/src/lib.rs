@@ -1415,6 +1415,8 @@ impl Plan {
         routes.form_words = pages::form_words(db, project, &routes);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {
             routes.keeps = pages::keeps(db, project, &routes);
+            routes.files = pages::files(db, project);
+            routes.enums = pages::enums(db, project, &routes);
             routes.script = page_script::script(db, project, &routes.pages);
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),

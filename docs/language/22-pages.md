@@ -260,7 +260,7 @@ journey FollowRepair {
 | `steps: {` | The form, a screen at a time, in this order. |
 | `fields: [bicycle, note]` | The answers this step asks for, each a field of the route's input. |
 | `from: GET /api/repairs/mechanics` | The route that lists the mechanics to choose from. |
-| `name: MechanicView.name` | What each choice is called. `price:` and `left:` name the fields that say what one costs and how many are left. |
+| `name: MechanicView.name` | What each choice is called: text, a number, money, a date, or an enum with words. `price:` and `left:` name the fields that say what one costs and how many are left, and `photo:` one that holds [a picture](#photos). |
 | `if_refused: {` | What to do when the route refuses the answers. |
 | `back_to: mechanic_id` | Goes back to this answer, with the rest still filled in. |
 
@@ -939,6 +939,7 @@ form: {
 | `none:` | What a choice says when there is nothing to choose, or a basket when it is empty. | yes, with `from:` |
 | `add:`, `count:`, `remove:` | A basket's buttons, and what the number of one is called. | yes, in a basket |
 | `total:` | What the price of them all is called. | yes, in a basket with `price:` |
+| `photo:` | What a choice's picture shows. | yes, with `photo:` |
 | `left: { some: none: short: }` | How many are left, that none are, and in a basket, that too few are. | yes, with `left:` |
 | `agrees_to:` | What each thing they agree to is called, by its field: `agrees_to: { cost: "To pay" }`. | yes, with `agrees_to:` |
 | `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
@@ -993,7 +994,8 @@ Each can have a `say:` of its own.
 - **A wording may write what the route returns.** `{field}` is a field of the
   route's output that is text, a number, an amount of money or a percentage
   ([Messages](10-configuration-and-time.md#messages) says how each is
-  written).
+  written), or an enum, which is written as the language files call its value:
+  `Remove {name}, {colour}`. One that may be missing can't be written.
 - **They are translations like any other.** A translation made from words
   that have since changed is found, and
   [a translation service](10-configuration-and-time.md#exchanging-translations-with-a-service)
@@ -1259,6 +1261,150 @@ show_recipe: "{name}" {
   their words are under `show:` beside `stages:`.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+### Photos
+
+`photo:` shows a picture of a record, from a `File` field of what the page's
+route returns. Here is a gallery's wall. A connection in `app.jadpo` says where
+the pictures are kept ([Files](16-built-in-services.md#files)):
+
+```jadpo check project=print-gallery file=app.jadpo
+application {
+    connections: {
+        pictures: {
+            driver: Driver.disk
+            path: "/var/lib/gallery/pictures"
+        }
+    }
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+A print has one, and takes only the types a browser shows:
+
+```jadpo check project=print-gallery file=domains/gallery/entities/print.jadpo migrate=initial
+/// A print on the wall.
+entity Print {
+    id: Uuid
+    title: Text
+    artist: Text
+    picture: File? {
+        store: pictures
+        max_size: 5mb
+        types: [FileType.png, FileType.jpeg, FileType.webp]
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+What the route returns holds it, as it would for a client app:
+
+```jadpo check project=print-gallery file=domains/gallery/types/print_view.jadpo
+use gallery/entities { Print }
+
+/// A print, as its pages show it.
+type PrintView = Output {
+    pick: [Print.id, Print.title, Print.artist, Print.picture]
+}
+```
+
+```jadpo check project=print-gallery file=domains/gallery/queries/all_prints.jadpo
+use gallery/entities { Print }
+use gallery/types { PrintView }
+
+/// Every print.
+query all_prints() -> List<PrintView> {
+    from: Print
+    order: [Print.title asc]
+    limit: 100
+}
+```
+
+```jadpo check project=print-gallery file=domains/gallery/routes/api_prints.jadpo
+use gallery/types { PrintView }
+use gallery/queries { all_prints }
+
+/// Prints.
+routes ApiPrints {
+    prefix: /api/prints
+
+    /// All of them.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<PrintView>
+        run: all_prints()
+    }
+}
+```
+
+The page names that field, and shows a picture beside each row:
+
+```jadpo check project=print-gallery file=domains/gallery/pages/see_prints.jadpo
+use gallery/types { PrintView }
+
+/// Every print on the wall.
+page SeePrints {
+    path: /prints
+    load: GET /api/prints
+    each: {
+        photo: PrintView.picture
+    }
+}
+```
+
+Its words say what the picture shows, for someone who can't see it. They are
+required, and can use the record's fields:
+
+```jadpo check project=print-gallery file=domains/gallery/translations/en_gb.jadpo migrate=initial
+translations {
+    see_prints: "On the wall" {
+        each: "{title}" {
+            say: "By {artist}"
+            photo: "{title}, a print by {artist}"
+        }
+        none: "The wall is bare"
+    }
+}
+```
+
+`photo:` can be written in five places:
+
+| Where | What it shows | Its words |
+|---|---|---|
+| a `page` about one record | The picture under the title. | `photo:` in the page's |
+| a `journey` | The same, at every stage. | `photo:`, beside `stages:` |
+| `each:` | A small one beside each row. | `photo:` in `each:` |
+| a `board` | One on each card. | `photo:` in the board's |
+| a field's choices, beside `name:` | A small one beside each choice. Choices with pictures are always laid out in full, never in a closed list. | `photo:` in the field's |
+
+- **A record with no picture** leaves an empty place in a list, so its rows stay
+  lined up, and nothing on its own page.
+- **Only PNG, JPEG and WebP pictures are shown.** A file of any other type is
+  treated as no picture.
+- **Whoever may read the field sees it.** The page uses the signed link its
+  route returned, so the route's checks decide, and the link stops working after
+  five minutes ([Downloading](16-built-in-services.md#downloading)). A picture is
+  loaded with the page rather than when someone scrolls to it, as its link may
+  have ended by then.
+- **From a store with its own address,** such as an S3 bucket, the browser loads
+  the picture straight from there. The page's security policy lets in the app's
+  own stores and no other site.
+- **The whole file is sent.** Jadpo doesn't make a smaller copy yet, so keep
+  `max_size:` small.
+- **A `photo:` that isn't a `File`** its route returns is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
 
 ### Buttons in a list
 
@@ -3405,6 +3551,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page | Not built yet. |
+| A picture of a record, `photo:` | Built, and drawn. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |

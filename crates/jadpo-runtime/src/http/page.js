@@ -249,6 +249,15 @@
       next.prepend(refused);
     }
 
+    // A picture already here isn't loaded again: only its link is new.
+    const pictures = [...old.querySelectorAll('img[data-file]')].filter((img) => !holding(img));
+    for (const img of next.querySelectorAll('img[data-file]')) {
+      const at = pictures.findIndex((mine) => mine.dataset.file === img.dataset.file && mine.naturalWidth);
+      if (at < 0) continue;
+      const [mine] = pictures.splice(at, 1);
+      mine.alt = img.alt;
+      img.replaceWith(mine);
+    }
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     old.replaceWith(next);
     document.title = title;

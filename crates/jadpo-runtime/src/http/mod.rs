@@ -77,6 +77,7 @@ mod mcp;
 pub mod oauth_provider;
 mod pages;
 pub(crate) mod passkeys;
+mod photo;
 pub mod privacy;
 pub mod privacy_steps;
 pub(crate) mod provider_sign_in;

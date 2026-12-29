@@ -33,7 +33,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 9] = [
+pub const ITEMS: [&str; 10] = [
     "path",
     "load",
     "refresh_on",
@@ -41,6 +41,7 @@ pub const ITEMS: [&str; 9] = [
     "made_for",
     "form",
     "component",
+    "photo",
     "show",
     "stages",
 ];
@@ -106,6 +107,8 @@ pub struct JourneyModel {
     /// The app's own component it is drawn with at every stage, given what
     /// it loads.
     pub component: Option<components::uses::UseModel>,
+    /// The field its record has a picture in, shown at every stage.
+    pub photo: Option<String>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
     /// The entity it follows, and the field that holds the stage.
@@ -473,34 +476,26 @@ fn unworded(
 ) -> Vec<Diagnostic> {
     let lookup = Lookup::new(db, project);
     let mut out: Vec<Diagnostic> = Vec::new();
+    // Each choice is known by its name.
+    let named = asked.iter().filter_map(|(_, field)| {
+        let choices = field.choices.as_ref()?;
+        Some((choices.item.as_str(), choices.name.as_str(), "shows"))
+    });
+    let shown = facts.into_iter().map(|(of, name)| (of, name, "shows"));
+    let shown: Vec<_> = named.chain(shown).collect();
     let asked = asked
         .into_iter()
         .map(|(input, field)| (input, field.name.as_str(), "asks for"));
-    let shown = facts.into_iter().map(|(of, name)| (of, name, "shows"));
     for (of, field, does) in asked.chain(shown) {
-        let Some(name) = asked_type(&lookup, of, field) else {
+        let Some(Ty::Named(name)) = asked_type(&lookup, of, field) else {
             continue;
         };
-        let Ty::Named(name) = name else { continue };
-        let plain = matches!(lookup.def(&name), Some(crate::types::Def::Enum { variants })
-            if variants.iter().all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty)));
-        if !plain || crate::translations::enum_words(db, project, &name).is_some() {
-            continue;
+        if crate::translations::pages::plain(&lookup, &name)
+            && crate::translations::enum_words(db, project, &name).is_none()
+        {
+            let label = format!("`{page}` {does} `{field}`");
+            out.push(crate::translations::no_words(&name, at.clone(), label));
         }
-        out.push(
-            Diagnostic::new(
-                &rule::JOURNEY_FORM_INVALID,
-                format!("The values of `{name}` have no words"),
-            )
-            .at(at.clone(), format!("`{page}` {does} `{field}`"))
-            .reason(
-                "People see what the language files call each value, never its name in the code.",
-            )
-            .next(format!(
-                "Word each value under `{}: {{ }}` in the language files of its domain",
-                jadpo_db::to_snake(name.rsplit('.').next().unwrap_or(&name))
-            )),
-        );
     }
     out
 }
@@ -871,6 +866,8 @@ impl<'a> Reader<'a> {
                     Some((_, member, _)) => self.facts(member, &output),
                     None => Vec::new(),
                 };
+                let photo = item("photo")
+                    .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
                 let Followed {
                     entity,
                     field,
@@ -885,6 +882,7 @@ impl<'a> Reader<'a> {
                     output,
                     form,
                     component,
+                    photo,
                     facts,
                     entity,
                     field,

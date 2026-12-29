@@ -12,7 +12,8 @@ use jadpo_value::Value;
 use jadpo_value::json::Path;
 
 use super::forms::{Answers, Listed, Reader, Wrong};
-use super::pages::{Row, Shown, called, field, row_buttons, said};
+use super::pages::{Row, Shown, called, field, row_buttons};
+use super::photo;
 use super::{Request, percent_encode};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -207,6 +208,9 @@ pub(super) fn rows(
                 sent,
             };
             out.push_str("<li>");
+            if let Some(photo) = &list.photo {
+                out.push_str(&photo::drawn(reader, photo, &item, true)?);
+            }
             out.push_str(&name(reader, &list.each, list.opens.as_ref(), row, "span")?);
             out.push_str(&facts(reader, &list.facts, &item)?);
             out.push_str(&row_buttons(reader, shown, &list.buttons, row, card)?);
@@ -233,7 +237,7 @@ pub(super) fn name(
     row: Row<'_>,
     element: &str,
 ) -> Option<String> {
-    let words = |entry| said(entry, row.item, reader.locale, reader.plan).ok();
+    let words = |entry| reader.said(entry, row.item);
     let title = escape_html(&words(&each.title)?);
     let mut out = match opens {
         Some(opens) => {

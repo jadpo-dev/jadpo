@@ -9,7 +9,10 @@
 
 use std::sync::LazyLock;
 
+use jadpo_std::http::RouteTable;
+
 use super::{Request, Response};
+use crate::Ctx;
 
 /// How every page looks. It is sent inside the page, since a file of its own
 /// would cost a first visit another trip to the server, and it is all in one
@@ -19,16 +22,48 @@ pub(super) const LOOK: &str = include_str!("look.css");
 /// Nothing runs and nothing loads from elsewhere: a page is its HTML, its
 /// typeface and its look, with the app's `theme` when it has one. Each is
 /// named by its hash, so that no other style is let in. A form is sent to
-/// this site, and on to `sites`, those its buttons leave for. A page with a
+/// this site, and on to those of `sites` its buttons leave for. A page with a
 /// script has more ([`super::script`]).
-pub(super) fn policy(theme: Option<&str>, sites: &[String]) -> String {
+pub(super) fn policy(theme: Option<&str>, sites: &Sites) -> String {
     static OWN: LazyLock<String> = LazyLock::new(|| hash(LOOK));
     let theme = theme.map_or_else(String::new, |theme| format!(" {}", hash(theme)));
-    let sites: String = sites.iter().map(|site| format!(" {site}")).collect();
+    let all =
+        |sites: &[String]| -> String { sites.iter().map(|site| format!(" {site}")).collect() };
+    let (forms, photos) = (all(&sites.forms), all(&sites.photos));
     format!(
-        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'; form-action 'self'{sites}; base-uri 'none'; frame-ancestors 'none'",
+        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'{photos}; form-action 'self'{forms}; base-uri 'none'; frame-ancestors 'none'",
         *OWN
     )
+}
+
+/// The other sites a page's browser may reach.
+#[derive(Default)]
+pub(super) struct Sites {
+    /// Those its buttons leave for.
+    pub forms: Vec<String>,
+    /// Those its pictures come from: the app's own stores of files that
+    /// have addresses of their own.
+    pub photos: Vec<String>,
+}
+
+impl Sites {
+    /// Those of a page none of whose buttons leave. Every store is let in,
+    /// not only those of the pictures shown: a page that brings itself up
+    /// to date is held to the policy it was opened with.
+    pub fn new(ctx: &Ctx<'_>, table: &RouteTable) -> Sites {
+        let host = ctx.host();
+        let mut photos: Vec<String> = Vec::new();
+        for store in &table.files {
+            let site = host
+                .capability(store)
+                .and_then(|held| held.direct(store)?.site());
+            photos.extend(site.filter(|site| !photos.contains(site)));
+        }
+        Sites {
+            forms: Vec::new(),
+            photos,
+        }
+    }
 }
 
 pub(super) fn hash(style: &str) -> String {

@@ -14,6 +14,7 @@ use crate::deployable::{apply, migrations};
 use crate::drawn_choices;
 use crate::drawn_lists;
 use crate::drawn_people::{PAGE, built, built_from, changed, reads_as_on_every_host};
+use crate::drawn_photos;
 use crate::drawn_sign_in;
 use crate::page_reports;
 use crate::page_script;
@@ -168,6 +169,55 @@ fn workerd_draws_a_component() {
     let sql = |sql: &str| changed(&database.native, sql);
     components::a_board_is_drawn_and_its_errands_are_moved("http://kiosk", send, &sql);
     components::a_journey_and_a_long_list_have_components("http://kiosk", send, &sql);
+}
+
+/// A picture of each record, from a store with an address of its own
+/// (`drawn_photos.rs`).
+#[test]
+fn workerd_shows_pictures() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = built_from("workers/photos", &drawn_photos::files(true, Some("wasm")));
+    if !root.join("migrations").exists() {
+        jadpo(&root, &["migrate", "new", "initial"]);
+    }
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/gallery");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    let database = Database::on_tcp();
+    apply(&database.native, &migrations(&root));
+    let s3 = crate::support::fake_s3::FakeS3::start(
+        drawn_photos::BUCKET,
+        drawn_photos::KEY_ID,
+        drawn_photos::SECRET,
+    );
+    let host = s3.address();
+    let [at, key_id, secret] = drawn_photos::settings(&host);
+    let worker = Workerd::start(
+        &out,
+        &wrangler,
+        &[
+            ("DATABASE_URL", database.worker.as_str()),
+            at,
+            key_id,
+            secret,
+        ],
+    );
+    let send: components::Send<'_> = &|method, path, headers, body| {
+        let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
+        sent.extend(headers);
+        let (status, _, bytes) = worker.exchange(method, path, &sent, body);
+        // As it came, since a hash in it is told apart by its case.
+        let head = worker.last_head.lock().expect("the last head").clone();
+        (status, head, String::from_utf8(bytes).expect("text"))
+    };
+    let sql = |sql: &str| changed(&database.native, sql);
+    drawn_photos::each_page_shows_its_picture(send, &sql, Some(&host));
 }
 
 /// Signing in from a page (chunk PG6b): an expense claim goes from its form

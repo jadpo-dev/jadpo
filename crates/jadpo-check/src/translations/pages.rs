@@ -32,7 +32,7 @@ use crate::journeys::{
     components_in, journeys_in, pages_in,
 };
 use crate::lookups::{Lookup, Name, file_at};
-use crate::types::TypeView;
+use crate::types::{Def, Ty, TypeView};
 
 /// The block that holds what a journey says at each stage.
 const STAGES: &str = "stages";
@@ -163,6 +163,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         }
         fact_words(&key, &symbol.name, &model.facts, &mut say);
         let shown = written(&lookup, &model.output);
+        photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         for stage in &model.stages {
             let buttons = &stage.buttons;
             let next = &stage.next;
@@ -257,6 +258,24 @@ fn sayer<'a>(
             builtin: None,
             description: Some(what),
         });
+    }
+}
+
+/// What the picture of a record shows, for whoever can't see it.
+fn photo_words(
+    key: &str,
+    page: &str,
+    photo: Option<&String>,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if photo.is_some() {
+        say(
+            format!("{key}.photo"),
+            Kind::PageWords,
+            about,
+            format!("What the photo on the page `{page}` shows, for whoever can't see it."),
+        );
     }
 }
 
@@ -364,6 +383,7 @@ fn general_words(
             &row,
             format!("The text under each row of the page `{page}`."),
         );
+        photo_words(&format!("{key}.each"), page, rows.photo.as_ref(), &row, say);
         fact_words(&format!("{key}.each"), page, &rows.facts, say);
         presses(&format!("{key}.each"), &rows.buttons, &row, say);
     }
@@ -405,7 +425,13 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
-        Shows::Record { facts, buttons, .. } => {
+        Shows::Record {
+            photo,
+            facts,
+            buttons,
+            ..
+        } => {
+            photo_words(key, page, photo.as_ref(), &about, say);
             fact_words(key, page, facts, say);
             presses(key, buttons, &about, say);
         }
@@ -445,6 +471,7 @@ fn board_words(
         card,
         format!("The text under the name of each card of the board `{page}`."),
     );
+    photo_words(key, page, board.photo.as_ref(), card, say);
     fact_words(key, page, &board.facts, say);
     if board.count.is_some() {
         say(
@@ -506,6 +533,25 @@ struct Shown {
     fields: Vec<(String, ParamKind)>,
 }
 
+/// Whether no value of the enum called `name` holds more than its name.
+pub fn plain(lookup: &Lookup<'_>, name: &str) -> bool {
+    matches!(lookup.def(name), Some(Def::Enum { variants })
+        if variants.iter().all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty)))
+}
+
+/// Whether a value of this type is always one of a [`plain`] enum's: `false`
+/// for one that may be missing.
+fn always_worded(lookup: &Lookup<'_>, ty: &Ty) -> bool {
+    let mut ty = ty.clone();
+    while let Ty::Field(host, path) = &ty {
+        let Some(field) = lookup.field(host, path) else {
+            return false;
+        };
+        ty = field.declared.clone();
+    }
+    matches!(&ty, Ty::Named(name) if plain(lookup, name))
+}
+
 /// The fields of an output that a wording can write.
 fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
     let fields = lookup
@@ -517,6 +563,11 @@ fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
                 kind
                 @ (ParamKind::Text | ParamKind::Number | ParamKind::Money | ParamKind::Percent),
             ) => Some((field.name.clone(), kind)),
+            // An enum, one picked from a record too, is written as the
+            // language files call its value.
+            Class::Enum(_) | Class::Unsupported if always_worded(lookup, &field.declared) => {
+                Some((field.name.clone(), ParamKind::Text))
+            }
             _ => None,
         })
         .collect();
@@ -580,6 +631,9 @@ fn field_words(
                 &nothing,
                 "What is said when there is nothing to choose",
             );
+        }
+        if choices.photo.is_some() {
+            more("photo", &item, "What the photo of one shows");
         }
         if choices.left.is_some() {
             more("left.some", &item, "How many are left");

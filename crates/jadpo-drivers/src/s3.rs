@@ -1048,6 +1048,10 @@ fn xml_escape(text: &str) -> String {
 }
 
 impl DirectFiles for S3Store {
+    fn site(&self) -> Option<String> {
+        jadpo_runtime::http::signed::origin_of(&self.host)
+    }
+
     fn download(
         &self,
         key: &str,
