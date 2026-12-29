@@ -25,6 +25,7 @@ mod boards;
 mod bodies;
 mod bot_check;
 mod bulk_mail;
+mod button_choices;
 mod calendar;
 mod calendar_events;
 mod call_order;
