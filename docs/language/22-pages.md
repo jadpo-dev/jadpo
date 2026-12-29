@@ -3672,6 +3672,10 @@ own sign-in page.
 - **The email's link** opens a page with one button, "Sign in". Opening the
   link doesn't sign anyone in, because some mail services open every link to
   check it.
+- **Someone who comes from another site,** such as a payment site, stays signed
+  in. The browser doesn't say who they are on that first visit, so Jadpo opens
+  the page again by itself. A browser that doesn't do that shows a "Continue"
+  link.
 - **It only goes back to this site.** An address on another site is ignored,
   and they go to `/`.
 - **It never says whether an address has an account.** The page says the same

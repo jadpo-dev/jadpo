@@ -469,6 +469,8 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
     let cross = [("sec-fetch-site", "cross-site")];
     let first = dev.send("GET", "/loans", &cross, "");
     assert_eq!(first.header("refresh"), Some("0;url=/loans"), "{first:?}");
+    let link = "<a class=\"link\" href=\"/loans\">Continue</a>";
+    assert!(first.body().contains(link), "{}", first.body());
     let form = dev.send("GET", "/loans", &[("cookie", &session)], "");
     assert_eq!(form.status, 200, "{form:?}");
 

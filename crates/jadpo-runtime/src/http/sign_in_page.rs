@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use jadpo_std::LocalePlan;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::site_path;
 use jadpo_std::pages::{SIGN_IN, SignInPage};
@@ -44,7 +45,12 @@ const ERRORS: [&str; 5] = [
 
 /// What a page answers in place of `refused`, its route's 401: a redirect
 /// here.
-pub(super) fn instead(app: &App<'_>, request: &Request, refused: &Response) -> Option<Response> {
+pub(super) fn instead(
+    app: &App<'_>,
+    locales: Option<&LocalePlan>,
+    request: &Request,
+    refused: &Response,
+) -> Option<Response> {
     app.table.sign_in.as_ref()?;
     if refused.status != 401 {
         return None;
@@ -54,10 +60,6 @@ pub(super) fn instead(app: &App<'_>, request: &Request, refused: &Response) -> O
     if !query.is_empty() {
         back = format!("{back}?{query}");
     }
-    let mut headers = vec![
-        ("cache-control".to_string(), "no-store".to_string()),
-        ("referrer-policy".to_string(), "same-origin".to_string()),
-    ];
     // The session's cookie is `SameSite=Strict`, so a browser leaves it out
     // when a link on another site, or a provider, opens the page. Opened
     // again from here, the page is sent it.
@@ -70,14 +72,32 @@ pub(super) fn instead(app: &App<'_>, request: &Request, refused: &Response) -> O
             again.push(if again.contains('?') { '&' } else { '?' });
             again.push_str(&format!("{ERROR}={error}"));
         }
-        headers.push(("refresh".to_string(), format!("0;url={again}")));
-        headers.push(("vary".to_string(), "sec-fetch-site".to_string()));
-        return Some(Response {
-            status: 401,
-            code: refused.code.clone(),
-            headers,
-            ..Response::default()
-        });
+        // Chrome shows a page of its own in place of an error with nothing
+        // in it, and never opens this one again, so there is a link too.
+        let locale = locale(locales, request);
+        let on = locales
+            .and_then(|plan| Reader { app, locale, plan }.own("page_continue", &[]))
+            .unwrap_or_else(|| again.clone());
+        let mut response = finish(
+            app.table,
+            "SignIn",
+            Response {
+                status: 401,
+                code: refused.code.clone(),
+                ..Response::default()
+            },
+            &leading(&again, &on),
+            locale,
+            Cache::Never,
+            &Sites::default(),
+        );
+        let more = [
+            ("refresh", format!("0;url={again}")),
+            ("vary", "sec-fetch-site".to_string()),
+        ];
+        let more = more.map(|(name, value)| (name.to_string(), value));
+        response.headers.extend(more);
+        return Some(response);
     }
     let mut to = format!("/{SIGN_IN}");
     if site_path(&back) {
@@ -87,12 +107,34 @@ pub(super) fn instead(app: &App<'_>, request: &Request, refused: &Response) -> O
         to.push(if to.contains('?') { '&' } else { '?' });
         to.push_str(&format!("{ERROR}={error}"));
     }
-    headers.push(("location".to_string(), to));
+    let headers = [
+        ("cache-control", "no-store".to_string()),
+        ("referrer-policy", "same-origin".to_string()),
+        ("location", to),
+    ];
     Some(Response {
         status: 303,
-        headers,
+        headers: headers
+            .map(|(name, value)| (name.to_string(), value))
+            .into(),
         ..Response::default()
     })
+}
+
+/// A page that only leads to `address`, for a browser that doesn't go there
+/// by itself.
+fn leading(address: &str, words: &str) -> Body {
+    let words = escape_html(words);
+    Body {
+        about: String::new(),
+        main: String::new(),
+        above: String::new(),
+        inside: format!(
+            "<p><a class=\"link\" href=\"{}\">{words}</a></p>",
+            escape_html(address)
+        ),
+        title: words,
+    }
 }
 
 /// `query` without what a provider's callback added, and that.
@@ -268,17 +310,7 @@ impl At<'_> {
             let body = self
                 .reader
                 .own("page_sign_in_with", &[("provider", name)])
-                .map(|with| Body {
-                    about: String::new(),
-                    main: String::new(),
-                    above: String::new(),
-                    inside: format!(
-                        "<p><a class=\"link\" href=\"{}\">{}</a></p>",
-                        escape_html(address),
-                        escape_html(&with)
-                    ),
-                    title: escape_html(&with),
-                });
+                .map(|with| leading(address, &with));
             return Sent::Draw(Box::new(answered), body);
         }
         let (Some(email), Some(address)) = (&self.page.email, field(ADDRESS)) else {
