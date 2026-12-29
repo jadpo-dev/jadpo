@@ -79,6 +79,71 @@ fn a_whole_journey_has_no_problems() {
     assert_eq!(every(JOURNEY, &[]), Vec::<String>::new());
 }
 
+/// The problems in the journey and its words once it holds `items`, its
+/// route returns the order's lines, and `words` are in the English file.
+fn listing(items: &str, words: &str) -> Vec<String> {
+    let journey = JOURNEY
+        .replace("{ Order }\n", "{ Order }\nuse orders/types { OrderView }\n")
+        .replace("    stages:", &format!("{items}\n    stages:"));
+    let mut files = vec![APP, (PATH, &journey)];
+    files.push((
+        "domains/orders/types/line_view.jadpo",
+        "/// One thing in an order.\ntype LineView = Output {\n    title: Text\n    how_many: Int\n}\n",
+    ));
+    let edited: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let text = text
+                .replace(
+                    "use orders/types { OrderStage }\n\n/// An order as",
+                    "use orders/types { LineView, OrderStage }\n\n/// An order as",
+                )
+                .replace(
+                    "    paid: Bool\n}\n",
+                    "    paid: Bool\n    lines: List<LineView>\n}\n",
+                )
+                .replace("place_order: {\n", &format!("place_order: {{\n{words}"));
+            (*path, text)
+        })
+        .collect();
+    files.extend(edited.iter().map(|(path, text)| (*path, text.as_str())));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| problem.starts_with(PATH) || problem.contains("translation"));
+    found
+}
+
+#[test]
+fn a_journey_lists_what_its_record_holds() {
+    let rows = "    rows: OrderView.lines\n    each: {\n        show: [how_many]\n    }\n";
+    let words = "        each: \"{title}\" {\n            show: {\n                how_many: \"How many\"\n            }\n        }\n        none: \"Nothing in it\"\n";
+    assert_eq!(listing(rows, words), Vec::<String>::new());
+    let unsaid = listing(rows, "").join("\n");
+    for word in ["each", "each.show.how_many", "none"] {
+        assert!(unsaid.contains(&format!("place_order.{word}`")), "{unsaid}");
+    }
+    let found = listing("    each: {\n        show: [how_many]\n    }\n", "").join("\n");
+    assert!(
+        found.contains(
+            "journey.item_invalid: `each:` is about a list's rows, and this journey has no `rows:`"
+        ),
+        "{found}"
+    );
+    one(
+        &listing("    rows: OrderView.paid\n", ""),
+        "page.part_invalid",
+        "`rows:` isn't a list the page is given",
+    );
+    let lost = "    rows: OrderView.lines\n    each: {\n        goes_to: /titles/{title}\n    }\n";
+    one(
+        &listing(
+            lost,
+            "        each: \"{title}\"\n        none: \"Nothing in it\"\n",
+        ),
+        "page.link_invalid",
+        "No page of the app is at `/titles/{title}`",
+    );
+}
+
 #[test]
 fn every_stage_is_covered() {
     one(

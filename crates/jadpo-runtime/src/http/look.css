@@ -54,7 +54,9 @@ input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outlin
 .facts>div{display:grid;grid-template-columns:1fr 2fr;column-gap:1rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
 .facts dt{color:var(--muted)}
 .facts dd{min-width:0}
-.find+.none{margin-top:1.5rem}
+.find+.none,*+[class^=component-]{margin-top:1.5rem}
+[class^=component-] a{color:var(--mark);text-decoration-thickness:1px;text-underline-offset:3px}
+[class^=component-] a:hover{text-decoration-thickness:2px}
 .find{display:flex;flex-wrap:wrap;align-items:flex-end;gap:1rem}
 .find .field{flex:1 1 12rem;margin:0}
 .find .field select,.find .field input{width:100%;max-width:none}
@@ -124,16 +126,17 @@ main:has(.board,.counts){max-width:72rem}
 .buttons form{margin:0}
 .buttons form:has(.field){flex-basis:100%}
 .primary,.secondary,.quiet{min-height:3rem;padding:.5rem 1.25rem;border:1px solid transparent;border-radius:var(--corner);font-weight:600;cursor:pointer;transition:background-color .12s,transform .12s}
-.primary{background:var(--brand);color:var(--on-brand)}
+a:is(.primary,.secondary){display:inline-block;padding-block:.6875rem;color:var(--text);line-height:1.5;text-align:center;text-decoration:none}
+.primary,a.primary{background:var(--brand);color:var(--on-brand)}
 .primary:hover{background:var(--brand-hover)}
 .secondary{background:var(--second)}
 .secondary:hover{background:var(--second-hover)}
 .quiet{background:none;font-weight:500}
 .quiet:hover{background:var(--panel)}
-.buttons button:active{transform:scale(.98)}
+.buttons :is(button,a):active{transform:scale(.98)}
 .buttons button:disabled{background:var(--panel);border-color:var(--line);color:var(--muted);cursor:default;transform:none}
 .needs{max-width:20rem;margin-top:.5rem;font-size:.875rem;line-height:1.4286;color:var(--muted)}
-button:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+button:focus-visible,a:is(.primary,.secondary):focus-visible,[class^=component-] a:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 @media(max-width:40rem){main{padding:2rem 1.25rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 }

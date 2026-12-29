@@ -13,7 +13,7 @@ use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, Decl, Expr};
 
 use super::board::{self, Board};
-use super::button::{self, ButtonModel};
+use super::button::{self, ButtonModel, Look};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
 use super::{LOAD, Reader, form_address, journeys_in, params};
@@ -39,6 +39,15 @@ pub const ITEMS: [&str; 11] = [
 
 /// What a page will hold, each a later chunk's.
 const LATER: [&str; 3] = ["only", "supported_platforms", "platform_overrides"];
+
+/// A link at the foot of a page, to another of the app's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Link {
+    pub name: String,
+    pub segments: Vec<Segment>,
+    /// The button it looks like, when it looks like one.
+    pub look: Option<Look>,
+}
 
 /// Where a page leads: another page's address, and the field that gives
 /// each of its placeholders.
@@ -110,7 +119,7 @@ pub struct PageModel {
     /// The app's own component it is drawn with, given what it loads.
     pub component: Option<UseModel>,
     /// Each link by name, and the address it opens.
-    pub links: Vec<(String, Vec<Segment>)>,
+    pub links: Vec<Link>,
 }
 
 /// One page read from its file.
@@ -200,12 +209,15 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     let same = |a: &[Segment], b: &[Segment]| path_text(a) == path_text(b);
     let groups = crate::routes::groups(db, project);
-    for read in project
-        .files(db)
-        .iter()
-        .flat_map(|file| pages_in(db, project, *file))
-    {
-        for (opens, item, span) in &read.leads {
+    let leads = project.files(db).iter().flat_map(|file| {
+        let journeys = journeys_in(db, project, *file).iter();
+        let pages = pages_in(db, project, *file).iter();
+        journeys
+            .map(|read| &read.leads)
+            .chain(pages.map(|read| &read.leads))
+    });
+    for leads in leads {
+        for (opens, item, span) in leads {
             let Some((_, load)) = known
                 .iter()
                 .find(|(segments, _)| same(segments, &opens.segments))
@@ -852,15 +864,16 @@ impl<'a> Reader<'a> {
     }
 
     /// `links: { book: /repairs }`: other pages, whose address is always
-    /// the same.
-    fn links(&mut self, member: &ast::Member) -> Vec<(String, Vec<Segment>)> {
-        let mut out: Vec<(String, Vec<Segment>)> = Vec::new();
+    /// the same. One that looks like a button is written
+    /// `book: { goes_to: /repairs button: Button.primary }`.
+    fn links(&mut self, member: &ast::Member) -> Vec<Link> {
+        let mut out: Vec<Link> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
                 continue;
             };
             let key = self.span(&name);
-            if out.iter().any(|(held, _)| *held == text) {
+            if out.iter().any(|held| held.name == text) {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
                     format!("`{text}` is given twice"),
@@ -870,7 +883,21 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
-            let Some((segments, span)) = self.leads_to(&text, &entry, key) else {
+            let (mut look, mut goes_to) = (None, None);
+            if entry.block().is_some() {
+                let held = self.items(entry.block(), "a link", &["goes_to", "button"], &[]);
+                for (what, member, key) in held {
+                    match what {
+                        "goes_to" => goes_to = Some((member, key)),
+                        _ => look = self.look(&member, key),
+                    }
+                }
+            }
+            let (named, entry, key) = match goes_to {
+                Some((member, key)) => ("goes_to", member, key),
+                None => (text.as_str(), entry, key),
+            };
+            let Some((segments, span)) = self.leads_to(named, &entry, key) else {
                 continue;
             };
             if let Some(needs) = params(&segments).first() {
@@ -891,7 +918,11 @@ impl<'a> Reader<'a> {
                 None,
                 span,
             ));
-            out.push((text, segments));
+            out.push(Link {
+                name: text,
+                segments,
+                look,
+            });
         }
         out
     }

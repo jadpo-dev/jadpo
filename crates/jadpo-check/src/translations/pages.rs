@@ -28,8 +28,8 @@ use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
-    Board, ButtonModel, FieldModel, FormModel, PageModel, Shows, asked_type, components,
-    components_in, journeys_in, pages_in,
+    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PageModel, Shows, asked_type,
+    components, components_in, journeys_in, pages_in,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -164,6 +164,21 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         fact_words(&key, &symbol.name, &model.facts, &mut say);
         let shown = written(&lookup, &model.output);
         photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
+        if let Some(rows) = &model.rows {
+            row_words(&lookup, &key, &symbol.name, rows, &mut say);
+            say(
+                format!("{key}.none"),
+                Kind::PageWords,
+                &Shown {
+                    of: symbol.name.clone(),
+                    fields: Vec::new(),
+                },
+                format!(
+                    "What the page `{}` says when its list is empty.",
+                    symbol.name
+                ),
+            );
+        }
         for stage in &model.stages {
             let buttons = &stage.buttons;
             let next = &stage.next;
@@ -300,6 +315,35 @@ fn fact_words(
     }
 }
 
+/// What each row of a list says, under `each` in `key`.
+fn row_words(
+    lookup: &Lookup<'_>,
+    key: &str,
+    page: &str,
+    rows: &Listing,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let key = format!("{key}.each");
+    let row = written(lookup, &rows.item);
+    say(
+        key.clone(),
+        Kind::PageWords,
+        &row,
+        format!("What each row of the page `{page}` is called."),
+    );
+    say(
+        format!("{key}.{SAY}"),
+        Kind::PageText,
+        &row,
+        format!("The text under each row of the page `{page}`."),
+    );
+    photo_words(&key, page, rows.photo.as_ref(), &row, say);
+    fact_words(&key, page, &rows.facts, say);
+    for button in &rows.buttons {
+        button_words(lookup, &key, page, button, &row, say);
+    }
+}
+
 /// What a general page says (area 22, "General pages").
 fn general_words(
     lookup: &Lookup<'_>,
@@ -370,22 +414,7 @@ fn general_words(
         }
     };
     if let Some(rows) = model.rows() {
-        let row = written(lookup, &rows.item);
-        say(
-            format!("{key}.each"),
-            Kind::PageWords,
-            &row,
-            format!("What each row of the page `{page}` is called."),
-        );
-        say(
-            format!("{key}.each.{SAY}"),
-            Kind::PageText,
-            &row,
-            format!("The text under each row of the page `{page}`."),
-        );
-        photo_words(&format!("{key}.each"), page, rows.photo.as_ref(), &row, say);
-        fact_words(&format!("{key}.each"), page, &rows.facts, say);
-        presses(&format!("{key}.each"), &rows.buttons, &row, say);
+        row_words(lookup, key, page, rows, say);
     }
     if model.rows().is_some() || matches!(model.shows, Shows::Board(_)) {
         say(
@@ -436,7 +465,7 @@ fn general_words(
             presses(key, buttons, &about, say);
         }
     }
-    for (name, _) in &model.links {
+    for Link { name, .. } in &model.links {
         say(
             format!("{key}.links.{name}"),
             Kind::PageWords,

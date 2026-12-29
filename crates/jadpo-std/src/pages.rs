@@ -51,8 +51,18 @@ pub struct PagePlan {
     pub find: Option<PageFind>,
     /// The app's own component it is drawn with.
     pub component: Option<PageComponent>,
-    /// The other pages it leads to: what each link says, and its address.
-    pub links: Vec<(TranslationEntry, String)>,
+    /// The other pages it leads to.
+    pub links: Vec<PageLink>,
+}
+
+/// One of the other pages a page leads to.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLink {
+    pub words: TranslationEntry,
+    /// The other page's address.
+    pub to: String,
+    /// Whether it looks like a button, and like the one most people want.
+    pub primary: Option<bool>,
 }
 
 /// The picture a page shows of a record (area 22, "Photos").

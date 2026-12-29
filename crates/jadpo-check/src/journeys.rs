@@ -33,7 +33,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 10] = [
+pub const ITEMS: [&str; 12] = [
     "path",
     "load",
     "refresh_on",
@@ -43,6 +43,8 @@ pub const ITEMS: [&str; 10] = [
     "component",
     "photo",
     "show",
+    "rows",
+    "each",
     "stages",
 ];
 
@@ -51,7 +53,7 @@ pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
-pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use general::{Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
 
@@ -111,6 +113,8 @@ pub struct JourneyModel {
     pub photo: Option<String>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
+    /// The list it shows at every stage, a field of its record.
+    pub rows: Option<Listing>,
     /// The entity it follows, and the field that holds the stage.
     pub entity: String,
     pub field: String,
@@ -130,6 +134,8 @@ pub struct JourneyRead {
     pub address: Option<(Vec<Segment>, Span)>,
     /// Where its stages are, or its name when it has none.
     pub stages_span: Span,
+    /// Every address it leads to and where that is written.
+    pub leads: Vec<(Opens, Option<String>, Span)>,
     /// The component its `component:` names.
     pub uses: Option<String>,
     pub problems: Vec<Diagnostic>,
@@ -179,6 +185,7 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             model: model.filter(|_| reader.out.is_empty()).map(Arc::new),
             address,
             stages_span,
+            leads: reader.leads,
             uses,
             problems: reader.out,
         });
@@ -753,6 +760,41 @@ impl<'a> Reader<'a> {
         found
     }
 
+    /// The list a journey shows at every stage.
+    fn record_rows(
+        &mut self,
+        rows: Option<&(&'static str, ast::Member, Span)>,
+        each: Option<&(&'static str, ast::Member, Span)>,
+        output: &str,
+        segments: &[Segment],
+    ) -> Option<Listing> {
+        let Some((_, member, key)) = rows else {
+            if let Some((_, _, span)) = each {
+                self.report(
+                    &rule::JOURNEY_ITEM_INVALID,
+                    "`each:` is about a list's rows, and this journey has no `rows:`",
+                    (span.clone(), "no rows"),
+                    "`each:` says what a row of a list shows, and what it opens.",
+                    format!("Add `rows: {output}.<field>` to list what one of its fields holds"),
+                );
+            }
+            return None;
+        };
+        let (field, item) = self.rows(member, key.clone(), output)?;
+        let given = each.map(|(_, member, span)| (member, span.clone()));
+        let listing = self.each(given, Some(field), &item, segments, None);
+        if let Some((_, _, span)) = each.filter(|_| !listing.buttons.is_empty()) {
+            self.report(
+                &rule::JOURNEY_ITEM_INVALID,
+                "A row of a journey has no buttons",
+                (span.clone(), "`actions:` in it"),
+                "What can be done on a journey depends on the stage its record is at, so each stage says it.",
+                "Put the buttons under a stage's `actions:`, or on a page of their own with `rows:`",
+            );
+        }
+        Some(listing)
+    }
+
     #[allow(clippy::type_complexity)]
     fn journey(
         &mut self,
@@ -868,6 +910,7 @@ impl<'a> Reader<'a> {
                 };
                 let photo = item("photo")
                     .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
+                let rows = self.record_rows(item("rows"), item("each"), &output, segments);
                 let Followed {
                     entity,
                     field,
@@ -884,6 +927,7 @@ impl<'a> Reader<'a> {
                     component,
                     photo,
                     facts,
+                    rows,
                     entity,
                     field,
                     stages,

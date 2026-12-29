@@ -31,6 +31,8 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
 | A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |
+| What a journey's record holds | `rows:` and `each:`, as on a general page, so an order's page lists what was bought. Its `each:` presses nothing: what can be done at a stage is under that stage. To confirm. |
+| A link that looks like a button | `button:` on a link, with the looks a button has, for the one place most people go next. Without it, a link is an ordinary link. To confirm. |
 
 ## Drawing
 

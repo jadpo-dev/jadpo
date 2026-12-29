@@ -331,20 +331,28 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
     })
 }
 
-/// The app's other pages this one leads to.
-pub(super) fn links(reader: Reader<'_>, page: &PagePlan) -> Option<String> {
-    if page.links.is_empty() {
-        return Some(String::new());
+/// The other pages `page` leads to: those that look like buttons first,
+/// unless it is `empty`, when there is nothing yet to go on with.
+pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<String> {
+    let (mut buttons, mut links) = (String::new(), String::new());
+    for link in &page.links {
+        let to = escape_html(&link.to);
+        let words = escape_html(&reader.says(&link.words)?);
+        match link.primary.filter(|_| !empty) {
+            Some(primary) => {
+                let look = if primary { "primary" } else { "secondary" };
+                buttons.push_str(&format!("<a class=\"{look}\" href=\"{to}\">{words}</a>"));
+            }
+            None => links.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>")),
+        }
     }
-    let mut out = "<ul class=\"links\">".to_string();
-    for (words, path) in &page.links {
-        out.push_str(&format!(
-            "<li><a href=\"{}\">{}</a></li>",
-            escape_html(path),
-            escape_html(&reader.says(words)?)
-        ));
+    let mut out = String::new();
+    if !buttons.is_empty() {
+        out = format!("<div class=\"buttons\">{buttons}</div>");
     }
-    out.push_str("</ul>");
+    if !links.is_empty() {
+        out.push_str(&format!("<ul class=\"links\">{links}</ul>"));
+    }
     Some(out)
 }
 

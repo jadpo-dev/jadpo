@@ -594,7 +594,7 @@ fn nothing(
                 main: String::new(),
                 above: String::new(),
                 title: escape_html(&title),
-                inside: listing::links(Reader { app, locale, plan }, page)?,
+                inside: listing::links(Reader { app, locale, plan }, page, true)?,
             })
         });
     let Some(mut drawn) = drawn else {
@@ -1168,7 +1168,7 @@ fn body(
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
     }
-    inside.push_str(&listing::links(reader, page)?);
+    inside.push_str(&listing::links(reader, page, false)?);
     Some(Body {
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
         above: String::new(),

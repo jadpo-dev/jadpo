@@ -807,7 +807,7 @@ impl Reader<'_> {
     }
 
     /// `button: Button.secondary`.
-    fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
+    pub(super) fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
         let value = member.value();
         let written = value
             .as_ref()

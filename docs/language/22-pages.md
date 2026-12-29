@@ -1259,6 +1259,16 @@ show_recipe: "{name}" {
   its own. Their words are under `actions:` in the page's.
 - **A journey can `show:` fields too.** They are the same at every stage, and
   their words are under `show:` beside `stages:`.
+- **A journey can list what its record holds,** such as what is in an order,
+  with the `rows:` and `each:` of [a page](#buttons-in-a-list). The list is the
+  same at every stage, above what `show:` lists, and its words are under `each:`
+  and `none:` beside `stages:`. Its rows have no buttons, since what can be done
+  depends on the stage.
+- **A link can look like a button.** Write it as
+  `check_out: { goes_to: /orders button: Button.primary }`, with
+  `Button.secondary` for one that matters less. It comes before the page's other
+  links. On a page with nothing to show, such as an empty basket, it is an
+  ordinary link.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
 
@@ -1793,12 +1803,13 @@ type HamperView = Output {
 
 ```jadpo check project=picnic-hampers file=domains/picnic/types/delivery_view.jadpo hidden
 use picnic/entities { Delivery }
-use picnic/types { Stage }
+use picnic/types { PotView, Stage }
 
 /// A delivery.
 type DeliveryView = Output {
     id: Delivery.id
     stage: Stage
+    pots: List<PotView>
 }
 ```
 
@@ -1894,6 +1905,7 @@ action send_hamper(hamper_id: Hamper.id, input: SendInput) fails HamperSent -> D
     return DeliveryView {
         id: Delivery.id(Uuid("00000000-0000-4000-8000-0000000000c1"))
         stage: Stage.packing
+        pots: []
     }
 }
 ```
@@ -1907,6 +1919,7 @@ action show_delivery(delivery_id: Delivery.id) -> DeliveryView {
     return DeliveryView {
         id: delivery_id
         stage: Stage.packing
+        pots: []
     }
 }
 ```
@@ -2002,6 +2015,8 @@ translations {
         }
     }
     have_hamper_delivered: {
+        each: "{name}"
+        none: "Nothing in it"
         form: {
             steps: {
                 where_to: "Where to?" {
@@ -2026,6 +2041,7 @@ translations {
 
 ```jadpo check project=picnic-hampers file=domains/picnic/journeys/have_hamper_delivered.jadpo hidden
 use picnic/entities { Delivery }
+use picnic/types { DeliveryView }
 
 /// Sends a hamper to someone.
 journey HaveHamperDelivered {
@@ -2040,6 +2056,8 @@ journey HaveHamperDelivered {
             }
         }
     }
+
+    rows: DeliveryView.pots
 
     stages: Delivery.stage {
         packing: {
@@ -2086,10 +2104,15 @@ page SeeHamper {
     rows: HamperView.pots
     links: {
         pots: /
-        send: /deliveries
+        send: {
+            goes_to: /deliveries
+            button: Button.primary
+        }
     }
 }
 ```
+
+`send` is what most people do next, so it looks like a button.
 
 While a browser keeps nothing, `/hamper` shows the page's `none:` words as its
 title, with its links, so a page that loads something kept always has them.

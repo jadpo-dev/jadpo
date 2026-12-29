@@ -22,9 +22,9 @@ use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
-    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageList, PageNeed,
-    PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSort, PageStage,
-    PageStep, PageWords, SignInByEmail, SignInPage,
+    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageLink, PageList,
+    PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSort,
+    PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -844,7 +844,14 @@ impl Page<'_> {
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
             photo: self.photo(&key, model.photo.as_ref())?,
-            list: None,
+            list: match &model.rows {
+                Some(rows) => {
+                    let held = self.table.routes.get(self.load as usize)?.output?;
+                    let none = self.entry(&format!("{key}.none"))?;
+                    Some(self.list(&key, &model.output, rows, held, Some(none), None)?)
+                }
+                None => None,
+            },
             board: None,
             nothing: None,
             component: match &model.component {
@@ -1112,9 +1119,12 @@ impl Page<'_> {
             links: model
                 .links
                 .iter()
-                .map(|(name, segments)| {
-                    let path = jadpo_check::routes::path_text(segments);
-                    Some((word(&format!("links.{name}"))?, path))
+                .map(|link| {
+                    Some(PageLink {
+                        words: word(&format!("links.{}", link.name))?,
+                        to: jadpo_check::routes::path_text(&link.segments),
+                        primary: link.look.map(|look| look == Look::Primary),
+                    })
                 })
                 .collect::<Option<_>>()?,
         })

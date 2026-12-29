@@ -141,6 +141,28 @@ fn a_page_leads_only_to_pages_there_are() {
 }
 
 #[test]
+fn a_link_may_look_like_a_button() {
+    let link =
+        "all: {\n            goes_to: /recipes\n            button: Button.primary\n        }\n";
+    let found = with(&[(RECORD, "all: /recipes\n", link)]);
+    assert_eq!(found, Vec::<String>::new());
+    one(
+        RECORD,
+        "all: /recipes\n",
+        &link.replace("primary", "red"),
+        "journey.button_invalid",
+        "`button:` doesn't say how it looks",
+    );
+    one(
+        RECORD,
+        "all: /recipes\n",
+        "all: {\n            button: Button.primary\n        }\n",
+        "page.link_invalid",
+        "`all:` doesn't say which page",
+    );
+}
+
+#[test]
 fn a_row_fills_in_the_address_it_opens() {
     let found = with(&[(
         "domains/cooking/types/recipe_row.jadpo",
