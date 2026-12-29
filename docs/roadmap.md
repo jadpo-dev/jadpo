@@ -161,19 +161,6 @@ Developers won't touch Jadpo if it's slower.
   more instructions, so it isn't used. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
-- [ ] **9.8 A native server's total of database connections:** `opus · high`
-  **needs a maintainer**: each worker keeps up to 10 connections (`MAX_OPEN`)
-  to each PostgreSQL store, and there is a worker a core, so on 12 cores a
-  server opens up to 120 and keeps 96 idle, against PostgreSQL's default
-  `max_connections` of 100. Against that default, at 256 HTTP connections
-  0.86% of requests answered 503 (1,516 of 177,000, "too many clients"); at
-  64 there were 64 backends and no errors. To be decided: the server's total,
-  and whether `app.jadpo` can set it. Recommended: 80, shared out among the
-  workers, which changes nothing on 8 cores or fewer; its cost is that a
-  server far from its database serves fewer requests at once (6 a worker on
-  12 cores, not 10). A total per server doesn't protect the database from
-  several servers, which together can still pass its limit. Done when a
-  server under load stays within its total, measured.
 - [ ] **9.9 Many database connections opened at the same moment:**
   `opus · high` PostgreSQL's machine queues new connections, and resets those
   that come while the queue is full; a request that needed one answers 503
