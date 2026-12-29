@@ -350,7 +350,8 @@ test('text with nowhere to go in the newer page isn’t lost without asking', as
 test('half a date is kept', async () => {
   let turn = 1;
   await on((_, response) => drawn(response, `<p>${turn}</p><input type="date" id="day">`), async (tab) => {
-    await tab.click('#day');
+    // A click opens the date picker in some browsers.
+    await tab.see('day.focus()');
     await tab.key('1', 'Digit1', 49, '1');
     assert.equal(await tab.see('day.validity.badInput'), true);
     turn = 2;
@@ -797,6 +798,8 @@ test('a kept press outlives the page being loaded again, and one that is refused
     held.away = true;
     await tab.click('#a');
     await tab.sees(HELD('a'));
+    // The first try has gone, so it can't be answered once this is back.
+    await until(() => asked.some(({ method }) => method === 'POST'), 'the first try');
     // Held back from sending while the page loads.
     held.away = false;
     held.refuses = true;
