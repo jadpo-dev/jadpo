@@ -602,6 +602,8 @@ fn decl(p: &mut Parser<'_>) {
             }
             Some(_) => {
                 let translations = p.at_word("translations");
+                // `keeps:` names a route too (area 22).
+                p.in_page = p.at_word("application");
                 p.bump(IDENT);
                 member_list(
                     p,
@@ -611,6 +613,7 @@ fn decl(p: &mut Parser<'_>) {
                         Members::Declaration
                     },
                 );
+                p.in_page = false;
                 m.complete(p, SINGLETON_DECL);
             }
             None if habits::function_keyword_at(p, 0).is_some() => {

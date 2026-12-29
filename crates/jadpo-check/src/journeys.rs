@@ -11,6 +11,7 @@
 mod button;
 mod form;
 mod general;
+mod kept;
 mod people;
 
 use std::sync::Arc;
@@ -31,6 +32,7 @@ use crate::types::{Const, Def, Ty, TypeView};
 /// What a `journey` holds.
 pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show", "stages"];
 
+pub use self::kept::{KeptModel, kept_records};
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
@@ -133,6 +135,7 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             lookup: &lookup,
             path: file.path(db),
             out: Vec::new(),
+            leads: Vec::new(),
         };
         let stages_span = tree::members(decl.member_list())
             .into_iter()
@@ -550,6 +553,9 @@ struct Reader<'a> {
     lookup: &'a Lookup<'a>,
     path: &'a str,
     out: Vec<Diagnostic>,
+    /// Every address read so far that a page leads to, the row that fills
+    /// it when one does, and where that is written.
+    leads: Vec<(Opens, Option<String>, Span)>,
 }
 
 impl<'a> Reader<'a> {

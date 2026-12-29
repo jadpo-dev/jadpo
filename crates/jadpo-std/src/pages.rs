@@ -37,6 +37,8 @@ pub struct PagePlan {
     pub facts: Vec<PageFact>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
+    /// Its title while the browser keeps nothing for it to show.
+    pub nothing: Option<TranslationEntry>,
     /// What it is searched by.
     pub find: Option<PageFind>,
     /// The other pages it leads to: what each link says, and its address.
@@ -350,6 +352,21 @@ pub struct PageButton {
     /// The field of its row that gives each placeholder of the route which
     /// the page's own address doesn't.
     pub from: Vec<(String, String)>,
+    /// The page it opens once it has worked, its placeholders the page's
+    /// own; `None` for the same page again.
+    pub goes_to: Option<Vec<PageSegment>>,
+}
+
+/// Something each browser holds between visits, with nobody signed in.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageKept {
+    /// The placeholder it fills.
+    pub name: String,
+    /// The route that makes one, by its number.
+    pub made_by: u32,
+    pub seconds: u64,
+    /// The code of each failure after which it is let go of.
+    pub renewed_on: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -23,7 +23,14 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 5] = ["on_press", "button", "fields", "needs", "if_refused"];
+const ITEMS: [&str; 6] = [
+    "on_press",
+    "button",
+    "fields",
+    "needs",
+    "if_refused",
+    "goes_to",
+];
 
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
 /// app may still have a `Button` of its own.
@@ -65,6 +72,8 @@ pub struct ButtonModel {
     /// Each placeholder of the route that the button's row fills, and the
     /// field that does.
     pub from: Vec<(String, String)>,
+    /// The page it opens once it has worked, when that isn't its own again.
+    pub goes_to: Option<Vec<Segment>>,
 }
 
 /// What the action called `name` does to records, itself or through the
@@ -204,10 +213,11 @@ impl Reader<'_> {
             .map_or_else(|| key.clone(), |value| self.span(&value));
         let (label, route) = self.route(press, key.clone(), &ON_PRESS)?;
         let has = params(page.segments);
+        let kept = super::kept_records(self.db, self.project);
         let mut from = Vec::new();
         let mut unfilled = None;
         for name in params(&route.segments) {
-            if has.contains(&name) {
+            if has.contains(&name) || kept.fills(route, name) {
                 continue;
             }
             match self.filled(page.output, name).filter(|_| page.row) {
@@ -230,8 +240,8 @@ impl Reader<'_> {
                 &rule::JOURNEY_ROUTE_INVALID,
                 format!("Nothing gives `on_press:` its `{{{missing}}}`"),
                 (press_at, "needs a value"),
-                "What a button's route needs in its path comes from the page's own address.",
-                format!("Put `{{{missing}}}` in the page's `path:`, or name another route"),
+                "What a button's route needs in its path comes from the page's own address, or from what the browser keeps.",
+                format!("Put `{{{missing}}}` in the page's `path:` or in `keeps:` in `application {{ }}`, or name another route"),
             );
             return None;
         }
@@ -280,6 +290,8 @@ impl Reader<'_> {
             Some((_, member, key)) => self.look(member, key.clone())?,
             None => Look::Primary,
         };
+        let goes_to = get("goes_to")
+            .and_then(|(_, member, key)| self.goes_to(&name, member, key.clone(), page));
         if self.out.len() > before {
             return None;
         }
@@ -291,7 +303,49 @@ impl Reader<'_> {
             needs,
             refused,
             from,
+            goes_to,
         })
+    }
+
+    /// `goes_to: /basket`: the page a button opens once it has worked.
+    fn goes_to(
+        &mut self,
+        name: &str,
+        member: &ast::Member,
+        key: Span,
+        page: &Page<'_>,
+    ) -> Option<Vec<Segment>> {
+        if page.moving.is_some() {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` leaves a journey's page"),
+                (key, "stays on its page"),
+                "A journey's page shows the stage its record is at once a button is pressed.",
+                "Remove `goes_to:`",
+            );
+            return None;
+        }
+        let (segments, span) = self.leads_to("goes_to", member, key)?;
+        let has = params(page.segments);
+        if let Some(missing) = params(&segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `goes_to:` its `{{{missing}}}`"),
+                (span, "needs a value"),
+                "Where a button goes is filled in from the page's own address.",
+                "Go to a page whose `path:` has no other placeholder",
+            );
+            return None;
+        }
+        let opens = super::Opens {
+            segments: segments.clone(),
+            from: Vec::new(),
+        };
+        self.leads.push((opens, None, span));
+        Some(segments)
     }
 
     /// Whether `item.field` is the kind of value the route's `{name}` is.
@@ -530,8 +584,10 @@ impl Reader<'_> {
         if self.out.len() > before {
             return out;
         }
+        let kept = super::kept_records(self.db, self.project);
         let left: Vec<String> = put_right(self.db, self.project, &route.fails)
             .into_iter()
+            .filter(|failure| !kept.renews(route, failure))
             .filter(|failure| !out.iter().any(|(held, _)| held == failure))
             .filter(|failure| {
                 !moves.is_some_and(|moves| {

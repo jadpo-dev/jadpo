@@ -527,6 +527,7 @@ the page that covers each:
 | `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
 | `bot_check:` | The connection bot checks are made through, and whether a request passes while its provider is down | [Bot protection](16-built-in-services.md#bot-protection) |
 | `theme:` | The brand colour of the app's pages | [Your brand colour](22-pages.md#your-brand-colour) |
+| `keeps:` | What each browser holds between visits | [Kept between visits](22-pages.md#kept-between-visits) |
 
 `documents:` ([Documents](16-built-in-services.md#documents)) names the
 document layout and the connection that makes PDFs.

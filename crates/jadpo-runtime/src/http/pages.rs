@@ -14,6 +14,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::kept::{self, Reads};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, policy};
 use super::trie::{Found, Methods, segments};
@@ -49,18 +50,22 @@ pub(super) async fn answer(
     if sent {
         match pressed(app, executor, ctx, request, request_id, page, reader).await {
             Ok(mut answered) => {
-                // The same rows again, as they were searched.
-                let to = answered.headers.iter_mut();
-                for (_, to) in to.filter(|(name, _)| name == "location") {
-                    to.push_str(&searched.address(page));
-                }
                 answered.route = label;
                 return answered;
             }
             Err(why) => refused = Some(why),
         }
     }
-    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request, &[]) else {
+    let given = match kept::reads(app.table, &page.segments, page.load, request) {
+        Reads::With(given) => given,
+        Reads::Nothing => {
+            let mut response = nothing(app, locales, page, locale, refused.as_deref(), request_id);
+            response.route = label;
+            return response;
+        }
+    };
+    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request, &given)
+    else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
     asked.query = searched.query(page);
@@ -73,6 +78,12 @@ pub(super) async fn answer(
     let people = ctx
         .take_page()
         .map_or_else(Vec::new, |reader| reader.people);
+    if let Some(over) = kept::over(app.table, &page.segments, page.load, &[], &response) {
+        let mut response = nothing(app, locales, page, locale, refused.as_deref(), request_id);
+        response.headers.extend(over);
+        response.route = label;
+        return response;
+    }
     // What the buttons it draws are chosen from.
     let mut listed = Vec::new();
     if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
@@ -107,6 +118,12 @@ pub(super) async fn answer(
         refused: refused.as_deref(),
     };
     let mut response = drawn(app, locales, &shown, locale, response);
+    // What was made to press it is kept, whatever the press came to.
+    let set = refused.iter().flat_map(|refused| &refused.response.headers);
+    response.headers.extend(
+        set.filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+            .cloned(),
+    );
     response.route = label;
     response
 }
@@ -169,10 +186,9 @@ async fn pressed(
                 .iter()
                 .map(|(param, _)| Some((param.clone(), field(&format!("{ROW}{param}"))?.into())))
                 .collect::<Option<Vec<(String, String)>>>()?;
-            let call = asked(app.table, &page.segments, button.route, request, &row)?;
-            Some((Pressed::new(stage, name, row), button, call))
+            Some((Pressed::new(stage, name, row), button))
         });
-    let Some((press, button, (mut call, found))) = pressed else {
+    let Some((press, button)) = pressed else {
         return Err(Refusal::of(runtime_failure(
             INVALID_REQUEST,
             request_id,
@@ -186,6 +202,7 @@ async fn pressed(
         .get(button.route as usize)
         .filter(|route| route.method != HttpMethod::Delete)
         .and_then(|route| route.input.as_ref());
+    let mut body = Vec::new();
     if let Some(input) = input {
         let wrong = reader
             .and_then(|reader| reader.problems(input.codec, &button.fields, &answers))
@@ -201,20 +218,24 @@ async fn pressed(
                 wrong,
             }));
         }
-        call.headers
-            .push(("content-type".into(), "application/json".into()));
-        let body = forms::body(app, button.fields.iter(), &answers);
-        call.body = serde_json::Value::Object(body).to_string().into_bytes();
+        body = serde_json::Value::Object(forms::body(app, button.fields.iter(), &answers))
+            .to_string()
+            .into_bytes();
     }
-    for (name, field) in [
-        (super::idempotency::HEADER, field(KEY)),
-        (CSRF_HEADER, field(CSRF)),
-    ] {
-        call.headers
-            .extend(field.map(|value| (name.to_string(), value.to_string())));
-    }
-    let answered =
-        crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
+    let calling = Calling {
+        address: &page.segments,
+        number: button.route,
+        row: &press.row,
+        body: input.map(|_| body),
+        key: field(KEY),
+        csrf: field(CSRF),
+    };
+    let (mut answered, cookies) =
+        match called_with_kept(app, executor, ctx, request, request_id, &calling).await {
+            Ok(answered) => answered,
+            Err(refused) => return Err(Refusal::of(*refused)),
+        };
+    answered.headers.extend(cookies);
     if answered.status >= 400 {
         let json = serde_json::from_slice(&answered.body).ok();
         let fields: Vec<&PageField> = button.fields.iter().collect();
@@ -228,8 +249,12 @@ async fn pressed(
             wrong,
         }));
     }
+    let to = match &button.goes_to {
+        Some(to) => filled(to, page, request),
+        None => own_path(&request.path) + &Searched::of(page, request).address(page),
+    };
     let mut headers = vec![
-        ("location".to_string(), own_path(&request.path)),
+        ("location".to_string(), to),
         ("cache-control".to_string(), "no-store".to_string()),
     ];
     headers.extend(
@@ -243,6 +268,137 @@ async fn pressed(
         headers,
         ..Response::default()
     })
+}
+
+/// The address `to`, whose placeholders are those of `page`'s own.
+fn filled(to: &[PageSegment], page: &PagePlan, request: &Request) -> String {
+    let sent: Vec<&str> = segments(&request.path).collect();
+    let parts: Vec<&str> = to
+        .iter()
+        .filter_map(|segment| match segment {
+            PageSegment::Fixed(text) => Some(text.as_str()),
+            PageSegment::Param(_) => {
+                let at = page.segments.iter().position(|own| own == segment)?;
+                sent.get(at).copied()
+            }
+        })
+        .collect();
+    own_path(&parts.join("/"))
+}
+
+/// A call of a route by a press, with nothing yet of what the browser
+/// keeps.
+pub(super) struct Calling<'a> {
+    pub address: &'a [PageSegment],
+    pub number: u32,
+    pub row: &'a [(String, String)],
+    /// Its input as JSON, when it takes one.
+    pub body: Option<Vec<u8>>,
+    pub key: Option<&'a str>,
+    pub csrf: Option<&'a str>,
+}
+
+/// What the route answers, given what the browser keeps, and the cookies
+/// that keep it. One that is of no more use is made anew, once.
+pub(super) async fn called_with_kept(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    calling: &Calling<'_>,
+) -> Result<(Response, Vec<(String, String)>), Box<Response>> {
+    let mut anew = false;
+    loop {
+        // A second try is another request, so it has a key of its own.
+        let key = calling.key.map(|key| match anew {
+            true => format!("{key}-anew"),
+            false => key.to_string(),
+        });
+        let press = kept::Press {
+            address: calling.address,
+            number: calling.number,
+            row: calling.row,
+            key: key.as_deref(),
+            csrf: calling.csrf,
+        };
+        let given = kept::filled(app, executor, ctx, request, request_id, press, anew).await?;
+        let values = [calling.row, &given.values].concat();
+        let Some((mut call, found)) =
+            asked(app.table, calling.address, calling.number, request, &values)
+        else {
+            return Err(Box::new(runtime_failure(INVALID_REQUEST, request_id, None)));
+        };
+        if let Some(body) = &calling.body {
+            call.headers
+                .push(("content-type".into(), "application/json".into()));
+            call.body.clone_from(body);
+        }
+        for (name, value) in [
+            (super::idempotency::HEADER, key.as_deref()),
+            (CSRF_HEADER, calling.csrf),
+        ] {
+            call.headers
+                .extend(value.map(|value| (name.to_string(), value.to_string())));
+        }
+        let answered =
+            crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
+        let over = kept::over(
+            app.table,
+            calling.address,
+            calling.number,
+            calling.row,
+            &answered,
+        );
+        if over.is_none() || anew {
+            return Ok((answered, given.headers));
+        }
+        anew = true;
+    }
+}
+
+/// A page whose browser keeps nothing for it to show: its `none` words,
+/// under why a press was refused when one was, and its links.
+fn nothing(
+    app: &App<'_>,
+    locales: Option<&LocalePlan>,
+    page: &PagePlan,
+    locale: u32,
+    refused: Option<&Refusal>,
+    request_id: &str,
+) -> Response {
+    let drawn = locales
+        .zip(page.nothing.as_ref())
+        .and_then(|(plan, words)| {
+            let title = said(words, &Value::None, locale, plan).ok()?;
+            Some(Body {
+                above: String::new(),
+                title: escape_html(&title),
+                inside: listing::links(Reader { app, locale, plan }, page)?,
+            })
+        });
+    let Some(mut drawn) = drawn else {
+        return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
+    };
+    let mut response = Response {
+        status: 200,
+        ..Response::default()
+    };
+    if let Some(refused) = refused {
+        let sent = &refused.response;
+        response.status = sent.status;
+        response.code.clone_from(&sent.code);
+        let json = serde_json::from_slice(&sent.body).ok();
+        drawn.above = alert(&why(app, &page.api, json.as_ref(), locale, locales));
+    }
+    finish(
+        app.table,
+        &page.name,
+        response,
+        &drawn,
+        locale,
+        Cache::Never,
+    )
 }
 
 /// One button of a page: its stage, its name, and what its row filled in.

@@ -1,0 +1,413 @@
+//! What a browser keeps between visits with nobody signed in (area 22,
+//! "Kept between visits"; chunk PG10): a hamper made by the first press
+//! that needs one, shown, sent, and let go of once it is no use. The
+//! routes here read no store, so each hamper's id says what it is.
+
+use std::path::Path;
+
+use jadpo_runtime::http::Response;
+
+use crate::drawn_forms::{at, filled, has};
+use crate::served_openapi::{get_with, posted_with, project};
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "use picnic/failures { HamperSent }\n\napplication {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n    keeps: {\n        hamper_id: {\n            made_by: POST /api/picnic/hampers\n            lasts: 30d\n            renewed_on: [HamperSent]\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+    ),
+    (
+        "domains/picnic/types/stage.jadpo",
+        "/// Where a delivery is.\ntype Stage = Enum {\n    packing\n    delivered\n}\n",
+    ),
+    (
+        "domains/picnic/entities/hamper.jadpo",
+        "/// What someone is choosing.\nentity Hamper {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/entities/pot.jadpo",
+        "/// Something in a pot.\nentity Pot {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/entities/delivery.jadpo",
+        "use picnic/types { Stage }\n\n/// A hamper on its way.\nentity Delivery {\n    id: Uuid\n    stage: Stage\n\n    lifecycle: {\n        initial: {\n            stage: Stage.packing\n        }\n        transitions: {\n            deliver: {\n                when: stage == Stage.packing\n                set: {\n                    stage: Stage.delivered\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/failures/hamper_sent.jadpo",
+        "/// It has gone already.\ntype HamperSent = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/picnic/failures/pot_gone.jadpo",
+        "/// There are none left.\ntype PotGone = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/picnic/types/pot_view.jadpo",
+        "use picnic/entities { Pot }\n\n/// A pot.\ntype PotView = Output {\n    id: Pot.id\n    name: Text\n}\n",
+    ),
+    (
+        "domains/picnic/types/hamper_made.jadpo",
+        "use picnic/entities { Hamper }\n\n/// A new hamper.\ntype HamperMade = Output {\n    id: Hamper.id\n}\n",
+    ),
+    (
+        "domains/picnic/types/hamper_view.jadpo",
+        "use picnic/entities { Hamper }\nuse picnic/types { PotView }\n\n/// A hamper.\ntype HamperView = Output {\n    id: Hamper.id\n    pots: List<PotView>\n    pot_count: Int\n}\n",
+    ),
+    (
+        "domains/picnic/types/delivery_view.jadpo",
+        "use picnic/entities { Delivery }\nuse picnic/types { Stage }\n\n/// A delivery.\ntype DeliveryView = Output {\n    id: Delivery.id\n    stage: Stage\n}\n",
+    ),
+    (
+        "domains/picnic/types/send_input.jadpo",
+        "/// Where it goes.\ntype SendInput = Input {\n    street: Text {\n        min_length: 1\n        max_length: 80\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/actions/list_pots.jadpo",
+        r#"use picnic/entities { Pot }
+use picnic/types { PotView }
+
+/// Every pot.
+action list_pots() -> List<PotView> {
+    return [
+        PotView {
+            id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+            name: "Chutney"
+        },
+        PotView {
+            id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a2"))
+            name: "Honey"
+        }
+    ]
+}
+"#,
+    ),
+    (
+        "domains/picnic/actions/start_hamper.jadpo",
+        r#"use picnic/entities { Hamper }
+use picnic/types { HamperMade }
+
+/// Makes an empty hamper.
+action start_hamper() -> HamperMade {
+    return HamperMade {
+        id: Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b1"))
+    }
+}
+"#,
+    ),
+    (
+        "domains/picnic/actions/show_hamper.jadpo",
+        r#"use picnic/entities { Hamper, Pot }
+use picnic/failures { HamperSent }
+use picnic/types { HamperView, PotView }
+
+/// One hamper.
+action show_hamper(hamper_id: Hamper.id) fails HamperSent -> HamperView {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    return HamperView {
+        id: hamper_id
+        pots: [
+            PotView {
+                id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+                name: "Chutney"
+            }
+        ]
+        pot_count: 1
+    }
+}
+"#,
+    ),
+    (
+        "domains/picnic/actions/add_pot.jadpo",
+        r#"use picnic/entities { Hamper, Pot }
+use picnic/failures { HamperSent, PotGone }
+
+/// Puts a pot in.
+action add_pot(hamper_id: Hamper.id, pot_id: Pot.id) fails HamperSent, PotGone -> Unit {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    if (pot_id == Pot.id(Uuid("00000000-0000-4000-8000-0000000000a2"))) {
+        reject PotGone
+    }
+}
+"#,
+    ),
+    (
+        "domains/picnic/actions/send_hamper.jadpo",
+        r#"use picnic/entities { Delivery, Hamper }
+use picnic/failures { HamperSent }
+use picnic/types { DeliveryView, SendInput, Stage }
+
+/// Sends a hamper somewhere.
+action send_hamper(hamper_id: Hamper.id, input: SendInput) fails HamperSent -> DeliveryView {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    return DeliveryView {
+        id: Delivery.id(Uuid("00000000-0000-4000-8000-0000000000c1"))
+        stage: Stage.packing
+    }
+}
+"#,
+    ),
+    (
+        "domains/picnic/actions/show_delivery.jadpo",
+        "use picnic/entities { Delivery }\nuse picnic/types { DeliveryView, Stage }\n\n/// One delivery.\naction show_delivery(delivery_id: Delivery.id) -> DeliveryView {\n    return DeliveryView {\n        id: delivery_id\n        stage: Stage.packing\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/routes/api_picnic.jadpo",
+        r"use picnic/actions { add_pot, list_pots, send_hamper, show_delivery, show_hamper, start_hamper }
+use picnic/entities { Delivery, Hamper, Pot }
+use picnic/types { DeliveryView, HamperMade, HamperView, PotView, SendInput }
+
+/// Hampers and what goes in them.
+routes ApiPicnic {
+    prefix: /api/picnic
+
+    /// What there is.
+    GET /pots {
+        authentication: RouteAuthentication.none
+        output: List<PotView>
+        run: list_pots()
+    }
+
+    /// A new hamper.
+    POST /hampers {
+        authentication: RouteAuthentication.none
+        output: HamperMade
+        run: start_hamper()
+    }
+
+    /// One hamper.
+    GET /hampers/{hamper_id: Hamper.id} {
+        authentication: RouteAuthentication.none
+        output: HamperView
+        run: show_hamper(hamper_id)
+    }
+
+    /// Puts a pot in it.
+    POST /hampers/{hamper_id: Hamper.id}/pots/{pot_id: Pot.id} {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: add_pot(hamper_id, pot_id)
+    }
+
+    /// Sends it.
+    POST /hampers/{hamper_id: Hamper.id}/send {
+        authentication: RouteAuthentication.none
+        input: SendInput
+        output: DeliveryView
+        run: send_hamper(hamper_id, input)
+    }
+
+    /// One delivery.
+    GET /deliveries/{delivery_id: Delivery.id} {
+        authentication: RouteAuthentication.none
+        output: DeliveryView
+        run: show_delivery(delivery_id)
+    }
+}
+",
+    ),
+    (
+        "domains/picnic/pages/see_pots.jadpo",
+        "/// Every pot.\npage SeePots {\n    path: /\n    load: GET /api/picnic/pots\n    each: {\n        actions: {\n            add: {\n                on_press: POST /api/picnic/hampers/{hamper_id}/pots/{pot_id}\n                if_refused: {\n                    PotGone: {}\n                }\n                goes_to: /hamper\n            }\n        }\n    }\n    links: {\n        hamper: /hamper\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/pages/see_hamper.jadpo",
+        "use picnic/types { HamperView }\n\n/// What someone has chosen.\npage SeeHamper {\n    path: /hamper\n    load: GET /api/picnic/hampers/{hamper_id}\n    rows: HamperView.pots\n    links: {\n        pots: /\n        send: /deliveries\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/journeys/have_hamper_delivered.jadpo",
+        "use picnic/entities { Delivery }\n\n/// Sends a hamper to someone.\njourney HaveHamperDelivered {\n    path: /deliveries/{delivery_id}\n    load: GET /api/picnic/deliveries/{delivery_id}\n\n    form: {\n        on_submit: POST /api/picnic/hampers/{hamper_id}/send\n        steps: {\n            where_to: {\n                fields: [street]\n            }\n        }\n    }\n\n    stages: Delivery.stage {\n        packing: {\n            waits_for: {\n                shop: 1d\n            }\n        }\n        delivered: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/translations/en_gb.jadpo",
+        r#"translations {
+    see_pots: "Pots" {
+        each: "{name}" {
+            actions: {
+                add: "Add {name}"
+            }
+        }
+        none: "No pots today."
+        links: {
+            hamper: "Your hamper"
+        }
+    }
+    see_hamper: "Your hamper has {pot_count} in it" {
+        each: "{name}"
+        none: "Your hamper is empty"
+        links: {
+            pots: "More pots"
+            send: "Send it"
+        }
+    }
+    have_hamper_delivered: {
+        form: {
+            steps: {
+                where_to: "Where to?" {
+                    fields: {
+                        street: "Street"
+                    }
+                }
+            }
+            check: "Is that right?" {
+                send: "Send it"
+            }
+        }
+        stages: {
+            packing: "We're packing it"
+            delivered: "It's there"
+        }
+    }
+    hamper_sent: "That hamper has gone."
+    pot_gone: "There are none of those left."
+}
+"#,
+    ),
+    (
+        "policy.jadpo",
+        "use picnic\n\npolicy {\n    actions: {\n        picnic.add_pot: [Access.public]\n        picnic.list_pots: [Access.public]\n        picnic.send_hamper: [Access.public]\n        picnic.show_delivery: [Access.public]\n        picnic.show_hamper: [Access.public]\n        picnic.start_hamper: [Access.public]\n    }\n}\n",
+    ),
+];
+
+const MADE: &str = "00000000-0000-4000-8000-0000000000b1";
+const SENT: &str = "00000000-0000-4000-8000-0000000000b9";
+
+fn opened(root: &Path, path: &str, cookie: &str) -> Response {
+    get_with(root, path, &[("host", "picnic.test"), ("cookie", cookie)])
+}
+
+fn posted(root: &Path, path: &str, cookie: &str, fields: &[(String, String)]) -> Response {
+    let headers = [
+        ("host", "picnic.test"),
+        ("origin", "http://picnic.test"),
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("cookie", cookie),
+    ];
+    posted_with(root, path, &headers, &encoded(fields))
+}
+
+fn encoded(fields: &[(String, String)]) -> String {
+    let pairs: Vec<String> = fields
+        .iter()
+        .map(|(name, value)| format!("{name}={}", value.replace(':', "%3A").replace(' ', "+")))
+        .collect();
+    pairs.join("&")
+}
+
+fn header<'r>(response: &'r Response, name: &str) -> Vec<&'r str> {
+    response
+        .headers
+        .iter()
+        .filter(|(held, _)| held == name)
+        .map(|(_, value)| value.as_str())
+        .collect()
+}
+
+/// Presses the button of the row about `name` on the list of pots.
+fn add(root: &Path, name: &str, cookie: &str) -> Response {
+    let html = at(&opened(root, "/", cookie), 200, "Pots");
+    let row = html
+        .split("<li>")
+        .find(|row| row.contains(&format!(">Add {name}</button>")))
+        .unwrap_or_else(|| panic!("no {name}: {html}"));
+    let mut fields = filled(row);
+    fields.push(("_press".to_string(), "each.add".to_string()));
+    posted(root, "/", cookie, &fields)
+}
+
+#[test]
+fn a_browser_keeps_what_its_first_press_made() {
+    let (_dir, root) = project(FILES);
+    // Nothing is made, or kept, by looking.
+    let empty = opened(&root, "/hamper", "");
+    assert!(header(&empty, "set-cookie").is_empty());
+    let html = at(&empty, 200, "Your hamper is empty");
+    has(&html, &["<a href=\"/\">More pots</a>"]);
+
+    let first = add(&root, "Chutney", "");
+    assert_eq!(
+        first.status,
+        303,
+        "{}",
+        String::from_utf8_lossy(&first.body)
+    );
+    assert_eq!(header(&first, "location"), ["/hamper"]);
+    let kept = format!(
+        "jadpo_kept_hamper_id={MADE}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"
+    );
+    assert_eq!(header(&first, "set-cookie"), [kept.as_str()]);
+
+    let cookie = format!("jadpo_kept_hamper_id={MADE}");
+    at(
+        &opened(&root, "/hamper", &cookie),
+        200,
+        "Your hamper has 1 in it",
+    );
+
+    // What was made for a press that was refused is kept all the same.
+    let refused = add(&root, "Honey", "");
+    has(
+        &at(&refused, 409, "Pots"),
+        &["There are none of those left."],
+    );
+    assert_eq!(header(&refused, "set-cookie"), [kept.as_str()]);
+}
+
+#[test]
+fn what_is_no_more_use_is_let_go_of() {
+    let (_dir, root) = project(FILES);
+    let old = format!("jadpo_kept_hamper_id={SENT}");
+    let gone = opened(&root, "/hamper", &old);
+    at(&gone, 200, "Your hamper is empty");
+    assert!(
+        header(&gone, "set-cookie")[0].starts_with("jadpo_kept_hamper_id=; Path=/; Max-Age=0;"),
+        "{:?}",
+        gone.headers
+    );
+    // A press that needs one makes another, and does what it says.
+    let again = add(&root, "Chutney", &old);
+    assert_eq!(
+        again.status,
+        303,
+        "{}",
+        String::from_utf8_lossy(&again.body)
+    );
+    assert!(header(&again, "set-cookie")[0].contains(MADE));
+
+    // One that can't be an id reaches no other route.
+    for made_up in ["..", "a/../../pots", "%2E%2E"] {
+        let cookie = format!("jadpo_kept_hamper_id={made_up}");
+        let answered = opened(&root, "/hamper", &cookie);
+        assert!(
+            (400..500).contains(&answered.status),
+            "{made_up}: {}",
+            answered.status
+        );
+    }
+}
+
+#[test]
+fn a_form_is_sent_with_what_is_kept() {
+    let (_dir, root) = project(FILES);
+    let cookie = format!("jadpo_kept_hamper_id={MADE}");
+    let go = |html: &str, street: Option<&str>, go: &str| {
+        let mut fields = filled(html);
+        if let Some(street) = street {
+            fields.retain(|(name, _)| name != "street");
+            fields.push(("street".to_string(), street.to_string()));
+        }
+        fields.push(("_go".to_string(), go.to_string()));
+        posted(&root, "/deliveries", &cookie, &fields)
+    };
+    let html = at(&opened(&root, "/deliveries", &cookie), 200, "Where to?");
+    let html = at(&go(&html, Some("Mill Lane"), "next"), 200, "Is that right?");
+    let sent = go(&html, None, "send");
+    assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
+    assert_eq!(
+        header(&sent, "location"),
+        ["/deliveries/00000000-0000-4000-8000-0000000000c1"]
+    );
+}

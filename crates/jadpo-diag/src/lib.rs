@@ -968,6 +968,8 @@ rules! {
         "A provider package's field or failure says how it is sent in a way it can't";
     PACKAGE_WIRE_NAME_INVALID: "package.wire_name_invalid", area 11, Error, Agent,
         "A `wire_name:` is outside a provider package, or repeats or empties a spelling";
+    PAGE_KEPT_INVALID: "page.kept_invalid", area 22, Error, Agent,
+        "What `keeps:` has each browser hold between visits can't be made, kept or used as written";
     PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
         "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,

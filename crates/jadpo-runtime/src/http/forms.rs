@@ -4,7 +4,7 @@
 //! to the page and comes back with the next step, so a form left half done
 //! leaves nothing behind.
 
-use jadpo_std::http::{CSRF_HEADER, Codec, CodecId};
+use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{Asks, PageBasket, PageChoices, PageField, PageForm, PageStep};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
@@ -1040,6 +1040,12 @@ async fn stepped(
             if answered.status < 500 && answered.status != 429 && !running {
                 drawing.key = new_key(ctx).unwrap_or(drawing.key);
             }
+            // What was made to send it with is kept, whatever came of it.
+            let set = answered.headers.iter();
+            rekeyed.extend(
+                set.filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+                    .cloned(),
+            );
             drawing.checked = true;
             drawing.refuse(reader, &answered);
         } else {
@@ -1425,21 +1431,28 @@ async fn submit<'s>(
     drawing: &Drawing<'_>,
     field: &impl Fn(&str) -> Option<&'s str>,
 ) -> Response {
-    let Some((mut call, found)) = call(app, drawing.form.submit, request) else {
-        return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
-    };
     let fields = drawing.form.steps.iter().flat_map(|step| &step.fields);
-    call.body = serde_json::Value::Object(body(app, fields, drawing.answers))
-        .to_string()
-        .into_bytes();
-    call.headers
-        .push(("content-type".into(), "application/json".into()));
-    call.headers
-        .push((super::idempotency::HEADER.into(), drawing.key.clone()));
-    if let Some(csrf) = field(CSRF) {
-        call.headers.push((CSRF_HEADER.into(), csrf.into()));
-    }
-    crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await
+    let calling = super::pages::Calling {
+        address: &[],
+        number: drawing.form.submit,
+        row: &[],
+        body: Some(
+            serde_json::Value::Object(body(app, fields, drawing.answers))
+                .to_string()
+                .into_bytes(),
+        ),
+        key: Some(&drawing.key),
+        csrf: field(CSRF),
+    };
+    super::pages::called_with_kept(app, executor, ctx, request, request_id, &calling)
+        .await
+        .map_or_else(
+            |refused| *refused,
+            |(mut answered, cookies)| {
+                answered.headers.extend(cookies);
+                answered
+            },
+        )
 }
 
 /// The address of the page of what the route made, from its answer.

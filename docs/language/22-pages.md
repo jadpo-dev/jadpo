@@ -1021,6 +1021,485 @@ pack_for_outing: "Packing for {whereabouts}" {
 - **Say which row it is for.** Someone who hears a page read out goes from
   button to button, and "Pack" ten times tells them nothing.
 
+## Kept between visits
+<!-- topic: kept-between-visits -->
+
+A shop's visitor fills a basket long before they sign in, and expects it to
+be there tomorrow. `keeps:` in `app.jadpo` has each browser hold the `id` of
+a record of its own:
+
+```jadpo fragment
+application {
+    ...
+    keeps: {
+        hamper_id: {
+            made_by: POST /api/picnic/hampers
+            lasts: 30d
+            renewed_on: [HamperSent]
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `hamper_id: {` | The placeholder it fills, as the app's routes name it: `/api/picnic/hampers/{hamper_id}`. |
+| `made_by: POST /api/picnic/hampers` | The route that makes one. It takes nothing, needs nobody signed in, and returns the new record's `id`. |
+| `lasts: 30d` | How long after it was last used the browser forgets it: an hour to 400 days. |
+| `renewed_on: [HamperSent]` | The failures that mean this one is finished with. It can be left out. |
+
+Any page's `load:`, `on_press:` or `on_submit:` may then name a route that
+needs `{hamper_id}`. This page adds a pot to the visitor's hamper, then shows
+it to them:
+
+```jadpo check project=picnic-hampers file=app.jadpo hidden
+use picnic/failures { HamperSent }
+
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+    keeps: {
+        hamper_id: {
+            made_by: POST /api/picnic/hampers
+            lasts: 30d
+            renewed_on: [HamperSent]
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/stage.jadpo hidden
+/// Where a delivery is.
+type Stage = Enum {
+    packing
+    delivered
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/entities/hamper.jadpo hidden
+/// What someone is choosing.
+entity Hamper {
+    id: Uuid
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/entities/pot.jadpo hidden
+/// Something in a pot.
+entity Pot {
+    id: Uuid
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/entities/delivery.jadpo hidden
+use picnic/types { Stage }
+
+/// A hamper on its way.
+entity Delivery {
+    id: Uuid
+    stage: Stage
+
+    lifecycle: {
+        initial: {
+            stage: Stage.packing
+        }
+        transitions: {
+            deliver: {
+                when: stage == Stage.packing
+                set: {
+                    stage: Stage.delivered
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/failures/hamper_sent.jadpo hidden
+/// It has gone already.
+type HamperSent = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/failures/pot_gone.jadpo hidden
+/// There are none left.
+type PotGone = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/pot_view.jadpo hidden
+use picnic/entities { Pot }
+
+/// A pot.
+type PotView = Output {
+    id: Pot.id
+    name: Text
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/hamper_made.jadpo hidden
+use picnic/entities { Hamper }
+
+/// A new hamper.
+type HamperMade = Output {
+    id: Hamper.id
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/hamper_view.jadpo hidden
+use picnic/entities { Hamper }
+use picnic/types { PotView }
+
+/// A hamper.
+type HamperView = Output {
+    id: Hamper.id
+    pots: List<PotView>
+    pot_count: Int
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/delivery_view.jadpo hidden
+use picnic/entities { Delivery }
+use picnic/types { Stage }
+
+/// A delivery.
+type DeliveryView = Output {
+    id: Delivery.id
+    stage: Stage
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/types/send_input.jadpo hidden
+/// Where it goes.
+type SendInput = Input {
+    street: Text {
+        min_length: 1
+        max_length: 80
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/list_pots.jadpo hidden
+use picnic/entities { Pot }
+use picnic/types { PotView }
+
+/// Every pot.
+action list_pots() -> List<PotView> {
+    return [
+        PotView {
+            id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+            name: "Chutney"
+        },
+        PotView {
+            id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a2"))
+            name: "Honey"
+        }
+    ]
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/start_hamper.jadpo hidden
+use picnic/entities { Hamper }
+use picnic/types { HamperMade }
+
+/// Makes an empty hamper.
+action start_hamper() -> HamperMade {
+    return HamperMade {
+        id: Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b1"))
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/show_hamper.jadpo hidden
+use picnic/entities { Hamper, Pot }
+use picnic/types { HamperView, PotView }
+use picnic/failures { HamperSent }
+
+/// One hamper.
+action show_hamper(hamper_id: Hamper.id) fails HamperSent -> HamperView {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    return HamperView {
+        id: hamper_id
+        pots: [
+            PotView {
+                id: Pot.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+                name: "Chutney"
+            }
+        ]
+        pot_count: 1
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/add_pot.jadpo hidden
+use picnic/entities { Hamper, Pot }
+use picnic/failures { HamperSent, PotGone }
+
+/// Puts a pot in.
+action add_pot(hamper_id: Hamper.id, pot_id: Pot.id) fails HamperSent, PotGone -> Unit {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    if (pot_id == Pot.id(Uuid("00000000-0000-4000-8000-0000000000a2"))) {
+        reject PotGone
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/send_hamper.jadpo hidden
+use picnic/entities { Delivery, Hamper }
+use picnic/types { DeliveryView, SendInput, Stage }
+use picnic/failures { HamperSent }
+
+/// Sends a hamper somewhere.
+action send_hamper(hamper_id: Hamper.id, input: SendInput) fails HamperSent -> DeliveryView {
+    if (hamper_id == Hamper.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject HamperSent
+    }
+    return DeliveryView {
+        id: Delivery.id(Uuid("00000000-0000-4000-8000-0000000000c1"))
+        stage: Stage.packing
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/actions/show_delivery.jadpo hidden
+use picnic/entities { Delivery }
+use picnic/types { DeliveryView, Stage }
+
+/// One delivery.
+action show_delivery(delivery_id: Delivery.id) -> DeliveryView {
+    return DeliveryView {
+        id: delivery_id
+        stage: Stage.packing
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=policy.jadpo hidden
+use picnic
+
+policy {
+    actions: {
+        picnic.add_pot: [Access.public]
+        picnic.list_pots: [Access.public]
+        picnic.send_hamper: [Access.public]
+        picnic.show_delivery: [Access.public]
+        picnic.show_hamper: [Access.public]
+        picnic.start_hamper: [Access.public]
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/routes/api_picnic.jadpo hidden
+use picnic/entities { Delivery, Hamper, Pot }
+use picnic/types { DeliveryView, HamperMade, HamperView, PotView, SendInput }
+use picnic/actions { add_pot, list_pots, send_hamper, show_delivery, show_hamper, start_hamper }
+
+/// Hampers and what goes in them.
+routes ApiPicnic {
+    prefix: /api/picnic
+
+    /// What there is.
+    GET /pots {
+        authentication: RouteAuthentication.none
+        output: List<PotView>
+        run: list_pots()
+    }
+
+    /// A new hamper.
+    POST /hampers {
+        authentication: RouteAuthentication.none
+        output: HamperMade
+        run: start_hamper()
+    }
+
+    /// One hamper.
+    GET /hampers/{hamper_id: Hamper.id} {
+        authentication: RouteAuthentication.none
+        output: HamperView
+        run: show_hamper(hamper_id)
+    }
+
+    /// Puts a pot in it.
+    POST /hampers/{hamper_id: Hamper.id}/pots/{pot_id: Pot.id} {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: add_pot(hamper_id, pot_id)
+    }
+
+    /// Sends it.
+    POST /hampers/{hamper_id: Hamper.id}/send {
+        authentication: RouteAuthentication.none
+        input: SendInput
+        output: DeliveryView
+        run: send_hamper(hamper_id, input)
+    }
+
+    /// One delivery.
+    GET /deliveries/{delivery_id: Delivery.id} {
+        authentication: RouteAuthentication.none
+        output: DeliveryView
+        run: show_delivery(delivery_id)
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/translations/en_gb.jadpo hidden
+translations {
+    see_pots: "Pots" {
+        each: "{name}" {
+            actions: {
+                add: "Add {name}"
+            }
+        }
+        none: "No pots today."
+        links: {
+            hamper: "Your hamper"
+        }
+    }
+    see_hamper: "Your hamper has {pot_count} in it" {
+        each: "{name}"
+        none: "Your hamper is empty"
+        links: {
+            pots: "More pots"
+            send: "Send it"
+        }
+    }
+    have_hamper_delivered: {
+        form: {
+            steps: {
+                where_to: "Where to?" {
+                    fields: {
+                        street: "Street"
+                    }
+                }
+            }
+            check: "Is that right?" {
+                send: "Send it"
+            }
+        }
+        stages: {
+            packing: "We're packing it"
+            delivered: "It's there"
+        }
+    }
+    hamper_sent: "That hamper has gone."
+    pot_gone: "There are none of those left."
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/journeys/have_hamper_delivered.jadpo hidden
+use picnic/entities { Delivery }
+
+/// Sends a hamper to someone.
+journey HaveHamperDelivered {
+    path: /deliveries/{delivery_id}
+    load: GET /api/picnic/deliveries/{delivery_id}
+
+    form: {
+        on_submit: POST /api/picnic/hampers/{hamper_id}/send
+        steps: {
+            where_to: {
+                fields: [street]
+            }
+        }
+    }
+
+    stages: Delivery.stage {
+        packing: {
+            waits_for: {
+                shop: 1d
+            }
+        }
+        delivered: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/pages/see_pots.jadpo
+/// Every pot.
+page SeePots {
+    path: /
+    load: GET /api/picnic/pots
+    each: {
+        actions: {
+            add: {
+                on_press: POST /api/picnic/hampers/{hamper_id}/pots/{pot_id}
+                if_refused: {
+                    PotGone: {}
+                }
+                goes_to: /hamper
+            }
+        }
+    }
+    links: {
+        hamper: /hamper
+    }
+}
+```
+
+```jadpo check project=picnic-hampers file=domains/picnic/pages/see_hamper.jadpo migrate=initial
+use picnic/types { HamperView }
+
+/// What someone has chosen.
+page SeeHamper {
+    path: /hamper
+    load: GET /api/picnic/hampers/{hamper_id}
+    rows: HamperView.pots
+    links: {
+        pots: /
+        send: /deliveries
+    }
+}
+```
+
+While a browser keeps nothing, `/hamper` shows the page's `none:` words as its
+title, with its links, so a page that loads something kept always has them.
+
+- **Looking makes nothing.** The record is made by the first press that needs
+  one, so a visitor who only looks, or a search engine, leaves no empty
+  records behind.
+- **When one is finished with,** a press makes a new one and is tried once more,
+  and a page shows its `none:` words. That happens after a failure in
+  `renewed_on:`, and after the record's own not-found failure whether it is
+  listed or not. The new one is empty, so a route that buys or sends one
+  refuses an empty one.
+- **It is a cookie** that no script can read, sent only to this site. It holds
+  the `id` and nothing else.
+- **It isn't a sign-in.** Anyone who has the `id` can use it wherever the app's
+  routes let anybody in. Give the record a `Uuid`, which nobody can guess, and
+  keep names, addresses and payments on a record with an owner.
+
+`goes_to: /hamper` on a button opens another page once the press has worked. Its
+placeholders come from the page's own address. A journey's button can't have
+one: its page shows the record's next stage.
+
 ## Drawing pages
 <!-- topic: drawing-pages -->
 
@@ -1129,8 +1608,8 @@ Seven choices or fewer are all shown, and more are a list that opens. When
   under `jadpo: { }`
   ([Jadpo's and packages' text](10-configuration-and-time.md#jadpos-and-packages-text)).
 
-A form that asks for anything else, a list or a basket among them, isn't drawn
-yet, nor is a button that does: the page is drawn without it.
+A form that asks for anything else isn't drawn yet, nor is a button that does:
+the page is drawn without it.
 
 ## Signing in from a page
 <!-- topic: signing-in-from-a-page -->
@@ -1325,7 +1804,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page | Not built yet. |
-| A basket kept between visits, and choices that depend on an earlier answer | Not built yet. |
+| Something kept between visits, `keeps:` | Built, and drawn. |
+| `goes_to:` on a general page's button | Built, and drawn. |
+| Choices that depend on an earlier answer, and a price that changes before paying | Not built yet. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
@@ -1350,6 +1831,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.stage_missing`](../errors/journey.stage_missing.md)
 - [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
 - [`journey.stages_invalid`](../errors/journey.stages_invalid.md)
+- [`page.kept_invalid`](../errors/page.kept_invalid.md)
 - [`page.link_invalid`](../errors/page.link_invalid.md)
 - [`page.part_invalid`](../errors/page.part_invalid.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)

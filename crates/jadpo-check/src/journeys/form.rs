@@ -144,13 +144,17 @@ impl<'a> Reader<'a> {
             .value()
             .map_or_else(|| submit_key.clone(), |value| self.span(&value));
         let (label, route) = self.route(&submit, submit_key, &ON_SUBMIT)?;
-        if let Some(needs) = params(&route.segments).first() {
+        let kept = super::kept_records(self.db, self.project);
+        if let Some(needs) = params(&route.segments)
+            .into_iter()
+            .find(|name| !kept.fills(route, name))
+        {
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
                 format!("Nothing gives `on_submit:` its `{{{needs}}}`"),
                 (submit_at, "needs a value"),
-                "A form is filled in before there is a record, so its route's path can't need one.",
-                "Name the route that makes the record",
+                "A form is filled in before there is a record, so its route's path can only need what the browser keeps.",
+                format!("Name the route that makes the record, or add `{needs}` to `keeps:` in `application {{ }}`"),
             );
             return None;
         }
@@ -657,9 +661,11 @@ impl<'a> Reader<'a> {
         if self.out.len() > before {
             return out;
         }
+        let kept = super::kept_records(self.db, self.project);
         let missing: Vec<String> = route
             .fails
             .iter()
+            .filter(|failure| !kept.renews(route, failure))
             .filter(|failure| !out.iter().any(|(held, _)| held == *failure))
             .filter(|failure| kind_is(self.db, self.project, failure, &PUT_RIGHT))
             .map(|failure| format!("`{failure}`"))

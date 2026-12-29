@@ -338,6 +338,14 @@ fn general_words(
             format!("What the page `{page}` says when its list is empty."),
         );
     }
+    if model.keeps && model.rows().is_none() {
+        say(
+            format!("{key}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("The title of the page `{page}` while there is nothing to show."),
+        );
+    }
     match &model.shows {
         Shows::List { after, .. } => {
             if after.is_some() {

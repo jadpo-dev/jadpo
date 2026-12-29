@@ -22,8 +22,8 @@ use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageBasket, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm,
-    PageLeft, PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment,
-    PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    PageKept, PageLeft, PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal,
+    PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -181,6 +181,28 @@ fn number(table: &RouteTable, label: &str) -> Option<u32> {
         .iter()
         .position(|route| route.label() == label)?;
     u32::try_from(at).ok()
+}
+
+/// What each browser holds for the pages `table` serves (area 22, "Kept
+/// between visits").
+pub(crate) fn keeps(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<PageKept> {
+    let code = |name: &String| {
+        jadpo_check::lookups::failure_info(db, project, Name::new(db, name.clone()))
+            .as_ref()
+            .map_or_else(|| jadpo_db::to_snake(name), |info| info.code.clone())
+    };
+    jadpo_check::journeys::kept_records(db, project)
+        .items
+        .iter()
+        .filter_map(|kept| {
+            Some(PageKept {
+                name: kept.name.clone(),
+                made_by: number(table, &kept.made_by)?,
+                seconds: kept.seconds,
+                renewed_on: kept.renewed_on.iter().map(code).collect(),
+            })
+        })
+        .collect()
 }
 
 /// The page that signs people in, when one of `pages` or `forms` may ask
@@ -653,6 +675,7 @@ impl Page<'_> {
             },
             words: self.entry(&key)?,
             from: button.from.clone(),
+            goes_to: button.goes_to.as_deref().map(address),
         })
     }
 
@@ -731,6 +754,7 @@ impl Page<'_> {
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
             list: None,
+            nothing: None,
             find: None,
             links: Vec::new(),
         })
@@ -872,6 +896,10 @@ impl Page<'_> {
             only: Vec::new(),
             facts,
             list,
+            nothing: match model.keeps {
+                true => Some(word("none")?),
+                false => None,
+            },
             find,
             links: model
                 .links

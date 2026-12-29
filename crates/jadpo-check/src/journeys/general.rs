@@ -84,6 +84,9 @@ pub struct PageModel {
     pub input: Option<String>,
     /// The answers it is searched by: fields of the route's input.
     pub find_by: Vec<FieldModel>,
+    /// Whether what it shows is something the browser keeps, which it may
+    /// have none of yet.
+    pub keeps: bool,
     pub shows: Shows,
     /// Each link by name, and the address it opens.
     pub links: Vec<(String, Vec<Segment>)>,
@@ -126,9 +129,11 @@ pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
             lookup: &lookup,
             path: file.path(db),
             out: Vec::new(),
+            leads: Vec::new(),
         };
         let mut read = reader.general(&decl, &item.name);
         read.model = read.model.filter(|_| reader.out.is_empty());
+        read.leads = reader.leads;
         read.problems = reader.out;
         out.push(read);
     }
@@ -303,7 +308,7 @@ impl<'a> Reader<'a> {
         }
         read.address = get("path").and_then(|(member, _)| self.address(member));
         let links = match get("links") {
-            Some((member, _)) => self.links(member, &mut read.leads),
+            Some((member, _)) => self.links(member),
             None => Vec::new(),
         };
         let Some((member, key)) = get("load") else {
@@ -321,16 +326,26 @@ impl<'a> Reader<'a> {
             .as_ref()
             .map(|(segments, _)| params(segments))
             .unwrap_or_default();
-        if let Some(missing) = params(&route.segments)
-            .into_iter()
-            .find(|name| read.address.is_some() && !has.contains(name))
-        {
+        let kept = super::kept_records(self.db, self.project);
+        let mut keeps = false;
+        let mut missing = None;
+        for name in params(&route.segments) {
+            if has.contains(&name) {
+                continue;
+            }
+            if kept.fills(route, name) {
+                keeps = true;
+            } else {
+                missing = missing.or(Some(name));
+            }
+        }
+        if let Some(missing) = missing.filter(|_| read.address.is_some()) {
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
                 format!("Nothing gives `load:` its `{{{missing}}}`"),
                 (load_at, "needs a value"),
-                "What a route needs in its path comes from the page's own address.",
-                format!("Put `{{{missing}}}` in the page's `path:`"),
+                "What a route needs in its path comes from the page's own address, or from what the browser keeps.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or in `keeps:` in `application {{ }}`"),
             );
             return read;
         }
@@ -368,16 +383,14 @@ impl<'a> Reader<'a> {
                     false => None,
                 };
                 Shows::List {
-                    rows: self.each(get("each"), None, item, &path, &mut read.leads),
+                    rows: self.each(get("each"), None, item, &path),
                     after,
                 }
             }
             (None, Some(Ty::Named(output))) => {
                 let rows = get("rows")
                     .and_then(|(member, key)| self.rows(member, key, output))
-                    .map(|(field, item)| {
-                        self.each(get("each"), Some(field), &item, &path, &mut read.leads)
-                    });
+                    .map(|(field, item)| self.each(get("each"), Some(field), &item, &path));
                 if let Some((_, span)) = get("each")
                     && get("rows").is_none()
                 {
@@ -426,6 +439,7 @@ impl<'a> Reader<'a> {
                 load,
                 input: route.input.clone(),
                 find_by,
+                keeps,
                 shows,
                 links,
             }));
@@ -608,7 +622,6 @@ impl<'a> Reader<'a> {
         field: Option<String>,
         item: &str,
         path: &[Segment],
-        leads: &mut Vec<(Opens, Option<String>, Span)>,
     ) -> Listing {
         let mut out = Listing {
             field,
@@ -626,7 +639,7 @@ impl<'a> Reader<'a> {
             &[],
         ) {
             if what == "goes_to" {
-                out.opens = self.opened(&entry, key, item, leads);
+                out.opens = self.opened(&entry, key, item);
                 continue;
             }
             let page = button::Page {
@@ -640,13 +653,7 @@ impl<'a> Reader<'a> {
         out
     }
 
-    fn opened(
-        &mut self,
-        member: &ast::Member,
-        key: Span,
-        item: &str,
-        leads: &mut Vec<(Opens, Option<String>, Span)>,
-    ) -> Option<Opens> {
+    fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
         let (segments, span) = self.leads_to("goes_to", member, key)?;
         let mut from = Vec::new();
         for name in params(&segments) {
@@ -663,7 +670,8 @@ impl<'a> Reader<'a> {
             from.push((name.to_string(), found));
         }
         let opens = Opens { segments, from };
-        leads.push((opens.clone(), Some(item.to_string()), span));
+        self.leads
+            .push((opens.clone(), Some(item.to_string()), span));
         Some(opens)
     }
 
@@ -679,11 +687,7 @@ impl<'a> Reader<'a> {
 
     /// `links: { book: /repairs }`: other pages, whose address is always
     /// the same.
-    fn links(
-        &mut self,
-        member: &ast::Member,
-        leads: &mut Vec<(Opens, Option<String>, Span)>,
-    ) -> Vec<(String, Vec<Segment>)> {
+    fn links(&mut self, member: &ast::Member) -> Vec<(String, Vec<Segment>)> {
         let mut out: Vec<(String, Vec<Segment>)> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
@@ -713,7 +717,7 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
-            leads.push((
+            self.leads.push((
                 Opens {
                     segments: segments.clone(),
                     from: Vec::new(),
@@ -726,7 +730,7 @@ impl<'a> Reader<'a> {
         out
     }
 
-    fn leads_to(
+    pub(super) fn leads_to(
         &mut self,
         item: &str,
         member: &ast::Member,

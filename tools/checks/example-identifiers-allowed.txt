@@ -875,3 +875,6 @@ larger
 page_link
 # A form's answer that says how many of each (area 22)
 basket
+# `renewed_on:` in `keeps:`, and what a browser keeps between visits (area 22)
+renewed
+visits

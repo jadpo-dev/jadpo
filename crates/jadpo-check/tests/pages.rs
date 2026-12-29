@@ -53,6 +53,8 @@ const FILES: [(&str, &str); 11] = [
     ),
 ];
 
+const ACTION: &str = "domains/cooking/actions/cook.jadpo";
+const ROUTES: &str = "domains/cooking/routes/api_recipes.jadpo";
 const LIST: &str = "domains/cooking/pages/see_recipes.jadpo";
 const RECORD: &str = "domains/cooking/pages/show_recipe.jadpo";
 const WORDS: &str = "domains/cooking/translations/en_gb.jadpo";
@@ -180,8 +182,6 @@ fn each_part_suits_what_the_route_returns() {
 
 #[test]
 fn a_rows_button_is_about_that_row() {
-    const ACTION: &str = "domains/cooking/actions/cook.jadpo";
-    const ROUTES: &str = "domains/cooking/routes/api_recipes.jadpo";
     let route = "\n    /// One.\n    GET /{recipe_id: Recipe.id} {\n";
     // A row with a button whose route's path names `ty` as `param`.
     let found = |param: &str, ty: &str, uses: &str| {
@@ -239,5 +239,49 @@ fn a_records_rows_are_a_list_of_its_own() {
         "    find_by: [course]\n    actions: {}\n",
         "page.part_invalid",
         "`actions:` is about one record, and `GET /api/recipes` returns a list",
+    );
+}
+
+#[test]
+fn a_button_opens_a_page_the_app_has() {
+    let ends = |to: &str| {
+        with(&[
+            (
+                ACTION,
+                "/// Counts a meal.\naction cook()",
+                "use cooking/entities { Recipe }\n\n/// Counts a meal.\naction cook(recipe_id: Recipe.id)",
+            ),
+            (
+                ROUTES,
+                "use cooking/entities",
+                "use cooking/actions { cook }\nuse cooking/entities",
+            ),
+            (
+                ROUTES,
+                "    /// One.\n",
+                "    /// Cooks it.\n    POST /{recipe_id: Recipe.id}/cook {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: cook(recipe_id)\n    }\n\n    /// One.\n",
+            ),
+            (
+                LIST,
+                "        goes_to: /recipes/{recipe_id}\n",
+                &format!(
+                    "        goes_to: /recipes/{{recipe_id}}\n        actions: {{\n            cook: {{\n                on_press: POST /api/recipes/{{recipe_id}}/cook\n                goes_to: {to}\n            }}\n        }}\n"
+                ),
+            ),
+        ])
+    };
+    let of = |found: Vec<String>| -> Vec<String> {
+        found
+            .into_iter()
+            .filter(|line| line.contains("page.link_invalid"))
+            .collect()
+    };
+    assert!(of(ends("/recipes")).is_empty(), "{:?}", ends("/recipes"));
+    assert_eq!(of(ends("/nowhere")).len(), 1, "{:?}", ends("/nowhere"));
+    assert_eq!(
+        of(ends("/recipes/{recipe_id}")),
+        [format!(
+            "{LIST} page.link_invalid: Nothing gives `goes_to:` its `{{recipe_id}}`"
+        )]
     );
 }
