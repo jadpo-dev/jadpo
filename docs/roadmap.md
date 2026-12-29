@@ -140,12 +140,6 @@ Developers won't touch Jadpo if it's slower.
   first needed, or the plan as static data, weighed against the module's
   size. Done when cold start with no added delay falls, measured against the
   reference.
-- [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
-  every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
-  node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
-  `Graph::children` is O(n), and the LSP checks synchronously. Done when an
-  edit to one file in the golden todo re-checks in a fraction of a full check,
-  measured.
 - [ ] **9.5b What a save does besides the check:** `opus · high` a comment
   added in the golden todo costs `jadpo dev` 34 million instructions to
   check and 150 million on work it does afresh each time, and in helpdesk 89
