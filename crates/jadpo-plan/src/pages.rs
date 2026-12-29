@@ -230,7 +230,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
     let counted = |place: &str, link: &Link| {
         let count = link.count.as_ref()?;
         let route = number(table, &count.from)?;
-        Some(PageCount {
+        Some(PageLinkCount {
             route,
             output: table.routes.get(route as usize)?.output?,
             shows: count.shows.clone(),

@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::components::Send;
+use crate::drawn_forms::{escaped, filled};
 use crate::support::cli::Jadpo;
 
 const FILES: &[(&str, &str)] = &[
@@ -590,7 +591,12 @@ pub(crate) const SECRET: &str = "gallery-secret";
 
 /// Hangs a print and opens every page that shows its picture. `site` is
 /// that of the store its picture is kept in, when that has its own.
-pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), site: Option<&str>) {
+pub(crate) fn each_page_shows_its_picture(
+    origin: &str,
+    send: Send<'_>,
+    sql: &dyn Fn(&str),
+    site: Option<&str>,
+) {
     let (status, _, hung) = send(
         "POST",
         "/api/prints",
@@ -673,7 +679,10 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
     let found = pictures(&html);
     assert_eq!(found.len(), 3, "{html}");
     assert!(found[0].1.ends_with(", a print by Una"), "{html}");
-    assert!(html.contains("<div data-follows=\"print_id\"><img "), "{html}");
+    assert!(
+        html.contains("<div data-follows=\"print_id\"><img "),
+        "{html}"
+    );
     assert!(html.contains("/_jadpo/page-"), "{html}");
     assert_eq!(html.matches("type=\"radio\"").count(), 2, "{html}");
     // Its choices are named by an enum, as the language files call it.
@@ -685,14 +694,14 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
         let mut fields = filled(&get(page));
         fields.retain(|(name, _)| name != "print_id" && name != "_press");
         fields.push(("print_id".into(), id.into()));
-        fields.push(("_press".into(), "page.visit".into()));
+        fields.push(("_press".into(), ".visit".into()));
         let body: Vec<String> = fields
             .iter()
             .map(|(name, value)| format!("{name}={}", escaped(value)))
             .collect();
         let headers = [
             ("content-type", "application/x-www-form-urlencoded"),
-            ("sec-fetch-site", "same-origin"),
+            ("origin", origin),
         ];
         let (status, _, html) = send("POST", page, &headers, &body.join("&"));
         assert_eq!(status, 422, "{html}");
@@ -705,7 +714,10 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
     assert!(chosen(&page, BARE)[0].1.ends_with(", a print by Una"));
     // A page with none of its own shows the one chosen.
     let html = get(&bare);
-    assert!(html.contains("<div data-follows=\"print_id\"><template></template></div>"), "{html}");
+    assert!(
+        html.contains("<div data-follows=\"print_id\"><template></template></div>"),
+        "{html}"
+    );
     let found = chosen(&bare, &id);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].1.starts_with("The print Kelp"), "{found:?}");
@@ -735,7 +747,12 @@ fn jadpo_dev_shows_a_picture() {
         let reply = dev.send(method, path, headers, body);
         (reply.status, reply.head(), reply.body().to_string())
     };
-    each_page_shows_its_picture(send, &|sql| crate::drawn_people::changed(&url, sql), None);
+    each_page_shows_its_picture(
+        "http://localhost",
+        send,
+        &|sql| crate::drawn_people::changed(&url, sql),
+        None,
+    );
     pictures_leave_a_visitor_their_requests(send);
 }
 

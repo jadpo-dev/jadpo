@@ -1754,6 +1754,7 @@ fn a_deployable_shows_pictures() {
     let send: super::components::Send<'_> =
         &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
     super::drawn_photos::each_page_shows_its_picture(
+        &format!("http://{address}"),
         send,
         &|sql| super::drawn_people::changed(&url, sql),
         Some(&host),

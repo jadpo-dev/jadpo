@@ -217,7 +217,7 @@ fn workerd_shows_pictures() {
         (status, head, String::from_utf8(bytes).expect("text"))
     };
     let sql = |sql: &str| changed(&database.native, sql);
-    drawn_photos::each_page_shows_its_picture(send, &sql, Some(&host));
+    drawn_photos::each_page_shows_its_picture("http://kiosk", send, &sql, Some(&host));
 }
 
 /// Signing in from a page (chunk PG6b): an expense claim goes from its form

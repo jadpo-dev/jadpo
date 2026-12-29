@@ -516,7 +516,12 @@ fn a_form_is_sent_with_what_is_kept() {
 fn with_a_count(pots: u32) -> Vec<(&'static str, String)> {
     let mut files: Vec<(&str, String)> = FILES
         .iter()
-        .map(|(path, text)| (*path, text.replace("pot_count: 1\n", &format!("pot_count: {pots}\n"))))
+        .map(|(path, text)| {
+            (
+                *path,
+                text.replace("pot_count: 1\n", &format!("pot_count: {pots}\n")),
+            )
+        })
         .collect();
     files[0].1 = files[0]
         .1
@@ -574,10 +579,17 @@ fn a_link_on_every_page_says_how_many_there_are() {
         }
         // The number may have changed by the time someone comes back.
         let kept = header(&shown, "cache-control");
-        assert!(kept == ["no-store"] || path == "/deliveries", "{path} {kept:?}");
+        assert!(
+            kept == ["no-store"] || path == "/deliveries",
+            "{path} {kept:?}"
+        );
     }
     has(
-        &at(&opened(&root, "/hamper", &mine), 200, "Your hamper has 3 in it"),
+        &at(
+            &opened(&root, "/hamper", &mine),
+            200,
+            "Your hamper has 3 in it",
+        ),
         &counted,
     );
     has(

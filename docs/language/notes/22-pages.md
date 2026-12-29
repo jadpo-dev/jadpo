@@ -170,6 +170,8 @@ For the owner to confirm:
 | How a page shows a picture | `photo:`, naming a `File` field as `rows:` names a list. In `show:` it would sit among named facts, and have no place for what it shows. |
 | Whether what it shows must be worded | Yes, always. A picture nobody describes is lost on whoever can't see it, and is the most common fault on the web. |
 | When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
+| How a page's photo changes with a choice | `follows:` in the photo, naming the answer. Written rather than assumed, since a choice's picture isn't always of the same thing: the paper a present is wrapped in, say. Waiting for Richard to confirm the name. |
+| Whether the address changes with the choice, so a link opens it chosen | Not yet. |
 | Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
 
 ## What a page is about
@@ -195,7 +197,9 @@ For the owner to confirm:
 | Where their words are | `shared/translations/`, under `site`. A domain's file would make one domain the owner of every page. |
 | What a phone shows | The same links, on more lines. A button that opens a menu hides where someone can go, and needs a script. |
 | Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
-| Something in the header that changes, such as how many are in a basket | Not yet. Every page would then load it, so it needs a route of its own and a way to fail without taking the page with it. |
+| Something in the header that changes, such as how many are in a basket | `count:` on the link, with `from:` and `name:` as what someone agrees to has. When its route refuses or fails, the link says its plain words and the page is still drawn. Waiting for Richard to confirm the name. |
+| What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
+| What it costs | One more read on every page, counted against the visitor's limit as any other. |
 
 ## Related areas
 

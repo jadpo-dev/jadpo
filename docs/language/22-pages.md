@@ -1429,6 +1429,58 @@ translations {
   open, so nothing is hidden and no script is needed.
 - **Both parts are optional.** `site: {}` gives every page the name alone.
 
+A link can say how many there are of what it leads to, such as the things in
+someone's basket. The number comes from one of the app's own `GET` routes:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            basket: {
+                goes_to: /basket
+                count: {
+                    from: GET /api/baskets/{basket_id}
+                    name: BasketView.thing_count
+                }
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `goes_to: /basket` | The page the link opens, as `basket: /basket` alone would say. |
+| `from: GET /api/baskets/{basket_id}` | The route that says how many. `{basket_id}` is what this browser [keeps](#kept-between-visits). |
+| `name: BasketView.thing_count` | The field of what it returns that holds the number, an `Int`. |
+
+The link then has words for both, with and without a number:
+
+```jadpo fragment
+translations {
+    site: "The Coat Shop" {
+        header: {
+            basket: "Basket" {
+                count: "Basket ({thing_count})"
+            }
+        }
+    }
+}
+```
+
+- **With none, it says its plain words,** "Basket". It does the same while the
+  browser keeps no basket, and when the route refuses or fails, so no page is
+  lost for want of a number.
+- **Looking makes nothing.** A visitor who has added nothing still has no basket.
+- **Every page asks the route once more,** a form's steps, signing in and a page
+  of words among them. Each counts among the requests a visitor may make in a
+  minute, so name a route that answers quickly.
+- **It is as new as the page.** A page that [brings itself up to
+  date](#pages-that-update-by-themselves) brings the number up to date with it.
+- **Its route needs nothing from the page.** Its placeholders can only be what
+  the browser keeps, as every page has the same link. Anything else is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
+
 ### Photos
 
 `photo:` shows a picture of a record, from a `File` field of what the page's
@@ -1799,6 +1851,50 @@ page ChooseCoat {
 - **An answer can be changed.** With another colour, a size it doesn't come in
   has to be chosen again. One it does come in stays chosen.
 - **An answer comes before what depends on it** in `fields:`.
+
+The coat's photo can change to the colour someone chooses. Give each colour a
+`photo:`, and have the page's own follow that answer:
+
+```jadpo fragment
+page ChooseCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    photo: CoatView.photo {
+        follows: dye_id
+    }
+    actions: {
+        add: {
+            on_press: POST /api/totes/{tote_id}/lines
+            fields: {
+                dye_id: {
+                    from: GET /api/coats/{coat_id}/dyes
+                    name: DyeView.name
+                    photo: DyeView.photo
+                }
+                ...
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `photo: CoatView.photo {` | The coat's own [photo](#photos), shown until a colour is chosen. |
+| `follows: dye_id` | Shows the photo of the colour they chose in its place. |
+| `photo: DyeView.photo` | The photo of each colour, also shown small beside its name. |
+
+- **It changes as soon as they choose,** by [Jadpo's
+  script](#pages-with-a-script). With no JavaScript, it changes when they press
+  Continue.
+- **A colour with no photo** shows the coat's own.
+- **The colour's words describe it,** for someone who can't see it: those of
+  `photo:` under `dye_id`.
+- **The page's address stays the same,** so a link to the page opens it with
+  nothing chosen.
+- **Only a page about one record** has a photo that follows a choice. Naming an
+  answer the page doesn't ask for, or one whose choices have no `photo:`, is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -3624,8 +3720,9 @@ says what is in one and how to replay it.
 Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
-with [`refresh_on:`](#pages-that-update-by-themselves), or with a
-button that has [`keep_offline: true`](#pressing-with-no-connection).
+with [`refresh_on:`](#pages-that-update-by-themselves), with a
+button that has [`keep_offline: true`](#pressing-with-no-connection), or with a
+[photo that follows a choice](#choosing-before-a-press).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
 each button is still an ordinary form and each link an ordinary link.
@@ -3635,7 +3732,7 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 9 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 10 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | The component's script, `/_jadpo/<domain>-<name>-<hash>.js` | Kept the same way. Its comments are sent too. |
 | `script-src` in its policy, with each file's hash | Those files run and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
@@ -3824,10 +3921,12 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page | Not built yet. |
 | A picture of a record, `photo:` | Built, and drawn. |
+| A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
+| How many a link in them leads to, `count:` | Built, and drawn. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |

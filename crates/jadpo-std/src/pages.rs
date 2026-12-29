@@ -86,12 +86,12 @@ pub struct PageLink {
     /// Whether it looks like a button, and like the one most people want.
     pub primary: Option<bool>,
     /// How many there are of what it leads to.
-    pub count: Option<PageCount>,
+    pub count: Option<PageLinkCount>,
 }
 
 /// How many there are of what a link on every page leads to.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PageCount {
+pub struct PageLinkCount {
     /// The route that says it, the type that returns and its field that
     /// holds the number.
     pub route: u32,

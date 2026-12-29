@@ -921,15 +921,13 @@ impl<'a> Reader<'a> {
     /// The field of `of` that `value` names, which holds a file.
     fn photo_of(&mut self, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
         let span = value.map_or(key, |value| self.span(value));
-        let named = value
-            .and_then(tree::dotted)
-            .and_then(|(first, rest)| {
-                let [field] = rest.as_slice() else {
-                    return None;
-                };
-                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
-                    .then(|| tree::name_ref_text(field))?
-            });
+        let named = value.and_then(tree::dotted).and_then(|(first, rest)| {
+            let [field] = rest.as_slice() else {
+                return None;
+            };
+            (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
+                .then(|| tree::name_ref_text(field))?
+        });
         let files: Vec<String> = self
             .lookup
             .fields(of)
