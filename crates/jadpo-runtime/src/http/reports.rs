@@ -683,15 +683,24 @@ fn answers(
                 return Some(json!({ "name": field.name, "value": text }));
             };
             let personal = ty.is_some_and(|ty| app.table.personal.field(ty, &field.name));
-            let kind = match &field.asks {
+            // Each one ticked is sent as an answer of its own.
+            let asks = match &field.asks {
+                Asks::Several(of) => of,
+                asks => asks,
+            };
+            let kind = match asks {
                 Asks::Text | Asks::Email | Asks::Url => Some(Kind::Text),
                 Asks::Date => Some(Kind::Date),
                 Asks::Whole { .. } | Asks::Decimal => Some(Kind::Number),
                 Asks::Flag if matches!(text.as_str(), "yes" | "no") => None,
                 Asks::Value { values, .. } if values.contains(text) => None,
-                Asks::Record(_) if is_id(text) => None,
+                Asks::Record(_) | Asks::Basket(_) if is_id(text) => None,
                 // One no choice of the page's sends.
-                Asks::Flag | Asks::Value { .. } | Asks::Record(_) => Some(Kind::Text),
+                Asks::Flag
+                | Asks::Value { .. }
+                | Asks::Record(_)
+                | Asks::Several(_)
+                | Asks::Basket(_) => Some(Kind::Text),
             };
             if let Some(held) = asked.get(field.name.as_str()) {
                 standins.number_met(text, held);
