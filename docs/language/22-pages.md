@@ -584,7 +584,7 @@ actions: {
     cancel: {
         on_press: POST /api/orders/{order_id}/cancel
         button: Button.destructive
-        dialog: Dialog.middle
+        dialog: Dialog.center
     }
     change: {
         on_press: POST /api/orders/{order_id}/change
@@ -598,7 +598,7 @@ actions: {
 | Line | What it does |
 |---|---|
 | `button: Button.destructive` | Draws the button in red, for one that deletes or cancels. |
-| `dialog: Dialog.middle` | Asks in the middle of the page, for a short question such as "Cancel this order?" |
+| `dialog: Dialog.center` | Asks in the middle of the page, for a short question such as "Cancel this order?" |
 | `dialog: Dialog.side` | Asks in a panel at the side, for a longer form that leaves the page in sight. |
 
 On a phone both come up from the bottom. Their words are the button's:

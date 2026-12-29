@@ -94,7 +94,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/pages/ask_first.jadpo",
-        "/// One recipe, whose buttons ask before they do anything.\npage AskFirst {\n    path: /careful/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n            button: Button.destructive\n            dialog: Dialog.middle\n        }\n        time: {\n            on_press: POST /api/picks/{recipe_id}/time\n            button: Button.secondary\n            dialog: Dialog.side\n            fields: [minutes, course]\n        }\n    }\n}\n",
+        "/// One recipe, whose buttons ask before they do anything.\npage AskFirst {\n    path: /careful/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n            button: Button.destructive\n            dialog: Dialog.center\n        }\n        time: {\n            on_press: POST /api/picks/{recipe_id}/time\n            button: Button.secondary\n            dialog: Dialog.side\n            fields: [minutes, course]\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/see_picks.jadpo",

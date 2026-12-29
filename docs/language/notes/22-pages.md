@@ -203,7 +203,7 @@ For the owner to confirm:
 
 | Question | Recommendation, to confirm |
 |---|---|
-| How a dialog is written | `dialog: Dialog.middle` or `Dialog.side` on the button that opens it. A dialog of its own would be a second thing to name, and what it holds is always what its button does. |
+| How a dialog is written | `dialog: Dialog.center` or `Dialog.side` on the button that opens it. A dialog of its own would be a second thing to name, and what it holds is always what its button does. |
 | How a red button is written | `button: Button.destructive`, the name most sets of components use. |
 | Whether a red button always asks first | No. Whoever writes it knows whether the press can be undone, and a question asked every time stops being read. |
 | Whether a press outside closes one | Yes. What was typed is kept, so nothing is lost. |

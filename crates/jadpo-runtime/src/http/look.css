@@ -195,14 +195,17 @@ a:is(.primary,.secondary){display:inline-block;padding-block:.6875rem;color:var(
 .dialog::backdrop{background:#0006;transition:opacity .16s}
 .dialog h2{font-size:1.25rem;line-height:1.4;font-weight:600;letter-spacing:-.01em;text-wrap:balance}
 .dialog h2~p{margin-top:.5rem;color:var(--muted);text-wrap:pretty}
+.dialog .field{margin-top:1.25rem}
+.rows :is(.refused,.wrong){color:var(--error)}
 .dialog .refused{margin-bottom:1rem}
 .dialog .buttons{justify-content:flex-end}
 .side{width:min(28rem,100%);height:100dvh;max-height:none;margin:0 0 0 auto;border-radius:0}
-.side form{display:flex;flex-direction:column;min-height:100%}
+.side[open],.side form{display:flex;flex-direction:column}
+.side[open] form{flex:1 0 auto}
 .side .buttons{margin-top:auto;padding-top:1.5rem}
 html:has(.dialog[open]){overflow:hidden}
 @starting-style{.dialog[open],.dialog[open]::backdrop{opacity:0}.dialog[open]{translate:0 .5rem}.side[open]{translate:2rem 0}[dir=rtl] .side[open]{translate:-2rem 0}}
-@media(max-width:40rem){.dialog{width:100%;height:auto;max-height:calc(100dvh - 2rem);margin:auto 0 0;padding:1.25rem 1.25rem max(1.25rem,env(safe-area-inset-bottom));border-radius:calc(var(--corner)*2) calc(var(--corner)*2) 0 0}.dialog .buttons{flex-direction:column-reverse;align-items:stretch}@starting-style{.dialog[open]{translate:0 2rem}}}
+@media(max-width:40rem){.dialog{width:100%;height:fit-content;max-height:calc(100dvh - 2rem);margin:auto 0 0;padding:1.25rem 1.25rem max(1.25rem,env(safe-area-inset-bottom));border-radius:calc(var(--corner)*2) calc(var(--corner)*2) 0 0}.dialog .buttons{flex-direction:column-reverse;align-items:stretch}@starting-style{.dialog[open]{translate:0 2rem}}}
 .dialog[data-again],.dialog[data-again]::backdrop{transition:none}
 .needs{max-width:20rem;margin-top:.5rem;font-size:.875rem;line-height:1.4286;color:var(--muted)}
 button:focus-visible,a:is(.primary,.secondary):focus-visible,[class^=component-] a:focus-visible{outline:3px solid var(--text);outline-offset:2px}

@@ -85,13 +85,13 @@ impl Look {
 /// from the bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DialogPlace {
-    Middle,
+    Center,
     Side,
 }
 
 impl DialogPlace {
     const NAMES: [(&'static str, DialogPlace); 2] =
-        [("middle", DialogPlace::Middle), ("side", DialogPlace::Side)];
+        [("center", DialogPlace::Center), ("side", DialogPlace::Side)];
 }
 
 /// One button at a stage.
@@ -858,11 +858,11 @@ impl Reader<'_> {
         self.one_of(
             member,
             key,
-            (PLACES, &DialogPlace::NAMES, "middle"),
+            (PLACES, &DialogPlace::NAMES, "center"),
             |(report, span)| {
                 report
                     .at(span, "not a place for a dialog")
-                    .reason("A dialog is `Dialog.middle`, for a short question, or `Dialog.side`, for a longer form. On a phone both come up from the bottom.")
+                    .reason("A dialog is `Dialog.center`, for a short question, or `Dialog.side`, for a longer form. On a phone both come up from the bottom.")
             },
         )
     }
