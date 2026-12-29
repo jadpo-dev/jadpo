@@ -1042,10 +1042,13 @@ pub fn serve_unwatched_to(
     if let Some(why) = unwatched {
         report_unwatched(&mut out, why);
     }
+    // The project, kept for the session: each save sets what it changed
+    // and checks what that reaches (chunk 9.5).
+    let mut kept = None;
     // The first version that checks cleanly; until then, what's wrong.
     let mut poller = Poller::new(&root, true).watching(crate::local::FILE);
     let first = loop {
-        match prepare(&root, env, !args.no_run) {
+        match prepare_kept(&mut kept, &root, env, !args.no_run) {
             Ok(ready) => break ready,
             Err((problems, sources)) => {
                 report_errors(&mut out, &root, &args.cwd, &problems, &sources, false);
@@ -1066,7 +1069,15 @@ pub fn serve_unwatched_to(
             None,
             None,
         );
-        return watch_only(&mut out, &root, &args.cwd, env, &mut poller, stop);
+        return watch_only(
+            &mut out,
+            &root,
+            &args.cwd,
+            env,
+            &mut poller,
+            &mut kept,
+            stop,
+        );
     }
     // Every request is answered under the system clock, so without one
     // the server doesn't start, rather than serve as though it were 1970
@@ -1565,7 +1576,7 @@ pub fn serve_unwatched_to(
                 )
             })
             .collect();
-        match prepare(&root, env, true) {
+        match prepare_kept(&mut kept, &root, env, true) {
             Err((problems, sources)) => {
                 rule_line(&mut out, &time, &saved, "not reloaded");
                 report_errors(&mut out, &root, &args.cwd, &problems, &sources, true);
@@ -1694,6 +1705,7 @@ fn watch_only(
     cwd: &Path,
     env: &Environment,
     poller: &mut Poller,
+    kept: &mut Option<jadpo_db::Loaded>,
     stop: &dyn Fn() -> bool,
 ) -> u8 {
     while let Some(edits) = poller.wait(stop) {
@@ -1702,7 +1714,7 @@ fn watch_only(
             .iter()
             .map(|edit| format!("saved {}", edit.path))
             .collect();
-        match prepare(root, env, false) {
+        match prepare_kept(kept, root, env, false) {
             Ok(_) => rule_line(out, &time, &saved, "checked"),
             Err((problems, sources)) => {
                 rule_line(out, &time, &saved, "errors");
@@ -1870,6 +1882,22 @@ pub(crate) fn prepare_for_calls(
     prepare_built(root, env, true, &|_| false, true)
 }
 
+/// [`prepare`] for a session that keeps the project between saves: loaded
+/// the first time and brought up to date with the disk after, which gives
+/// what loading it again would (docs/compiler-runtime.md §2.4).
+fn prepare_kept(
+    kept: &mut Option<jadpo_db::Loaded>,
+    root: &Path,
+    env: &Environment,
+    run: bool,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    if let Some(loaded) = kept {
+        loaded.catch_up(root);
+    }
+    let loaded = kept.get_or_insert_with(|| jadpo_db::load(root));
+    prepare_loaded(loaded, root, env, run, &|_| false, false)
+}
+
 fn prepare_built(
     root: &Path,
     env: &Environment,
@@ -1877,7 +1905,17 @@ fn prepare_built(
     allowed: &dyn Fn(&Diagnostic) -> bool,
     calls: bool,
 ) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
-    let loaded = jadpo_db::load(root);
+    prepare_loaded(&jadpo_db::load(root), root, env, run, allowed, calls)
+}
+
+fn prepare_loaded(
+    loaded: &jadpo_db::Loaded,
+    root: &Path,
+    env: &Environment,
+    run: bool,
+    allowed: &dyn Fn(&Diagnostic) -> bool,
+    calls: bool,
+) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
     let (db, project) = (&loaded.db, loaded.project);
     let diagnostics = jadpo_check::check(db, project);
     let errors = diagnostics.len();
