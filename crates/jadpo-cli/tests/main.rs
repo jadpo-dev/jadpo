@@ -108,6 +108,7 @@ mod disk_files;
 mod documents;
 mod documents_pdf;
 mod domain;
+mod drawn_answers;
 mod drawn_baskets;
 mod drawn_board;
 mod drawn_choices;

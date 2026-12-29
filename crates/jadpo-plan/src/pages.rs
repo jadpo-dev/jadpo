@@ -675,6 +675,14 @@ impl Page<'_> {
                     label: self.entry(&key)?,
                     hint: self.entry(&format!("{key}.hint")),
                     starts_as: field.starts_as.clone(),
+                    default: field.default.clone(),
+                    limits: field.limits,
+                    most: field.most,
+                    shown_as: field.shown_as,
+                    open: field.open,
+                    digits: field.digits,
+                    low: field.up_to.is_some(),
+                    from: field.from.clone(),
                     asks: match &field.choices {
                         choices if field.many => {
                             self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?
@@ -764,6 +772,9 @@ impl Page<'_> {
                 },
                 _ => return None,
             },
+            Codec::Standard { ty } if ty == "LocalTime" => Asks::Time,
+            Codec::Standard { ty } if ty == "LocalDateTime" => Asks::Moment,
+            Codec::Object { .. } if ty.strip_nullable().to_string() == "DateRange" => Asks::Dates,
             Codec::Enum { variants, .. } => {
                 let Ty::Named(name) = ty else { return None };
                 Asks::Value {

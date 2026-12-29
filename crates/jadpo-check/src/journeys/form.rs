@@ -7,6 +7,7 @@
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
+use jadpo_std::pages::Control;
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
 use super::button::Page;
@@ -16,7 +17,7 @@ use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
-use crate::types::{FieldDef, FieldsBase, Prim, Ty, TypeView};
+use crate::types::{Const, FieldDef, FieldsBase, Num, Prim, Rules, Ty, TypeView};
 
 /// What a `form:` holds.
 const ITEMS: [&str; 5] = ["on_submit", "steps", "check", "agrees_to", "if_refused"];
@@ -38,6 +39,26 @@ const CHOICE_ITEMS: [&str; 7] = [
 /// What a field a button asks for holds, chosen or not: what it is answered
 /// with to begin with.
 const STARTS_AS: &str = "starts_as";
+
+/// What it is answered with, `Control.slider`, where its type can't say.
+const SHOWN_AS: &str = "shown_as";
+
+/// The answer that is the high end of the range this is the low end of.
+const UP_TO: &str = "up_to";
+
+/// What the two ends of a range may be, each of them or built on it.
+const ENDS: [&str; 5] = [
+    "Int",
+    "Decimal",
+    "CalendarDate",
+    "LocalTime",
+    "LocalDateTime",
+];
+
+/// The most stars there may be to choose from, and the shortest and the
+/// longest a code may be to have a box for each character.
+const STARS: i64 = 10;
+const BOXES: std::ops::RangeInclusive<u64> = 3..=12;
 
 /// What something agreed to holds.
 const AGREED_ITEMS: [&str; 2] = ["from", "name"];
@@ -82,6 +103,16 @@ const CHECKED: Named = Named {
     example: "GET",
     reason: "What someone looks over is what one of the app's `GET` routes returns, such as what is in their basket.",
 };
+
+/// The `default:` of `field` as a page sends an answer.
+fn sent(field: &FieldDef) -> Option<String> {
+    match field.default.as_ref()? {
+        Const::Bool(true) => Some("yes".to_string()),
+        Const::Bool(false) => Some("no".to_string()),
+        Const::Number { value, .. } => Some(value.to_string()),
+        _ => None,
+    }
+}
 
 /// What a form lists beside the answers as they are looked over (area 22,
 /// "Showing what they are about to send").
@@ -134,6 +165,21 @@ pub struct FieldModel {
     pub choices: Option<Choices>,
     /// The field of what the button is on that it starts as.
     pub starts_as: Option<String>,
+    /// What it is when nobody answers, its `default:`, as a page sends it.
+    pub default: Option<String>,
+    /// The least and the most a whole number may be, when it has both.
+    pub limits: Option<(i64, i64)>,
+    /// The most characters text may have.
+    pub most: Option<u64>,
+    pub shown_as: Option<Control>,
+    /// Whether leaving it at `default` is leaving it unanswered.
+    pub open: bool,
+    /// Whether all it takes is digits.
+    pub digits: bool,
+    /// The high end of the range this is the low end of, and the low end
+    /// of the one it is the high end of.
+    pub up_to: Option<String>,
+    pub from: Option<String>,
 }
 
 /// A field of the form's input that nobody fills in: what a route returns
@@ -462,6 +508,7 @@ impl<'a> Reader<'a> {
             }
         }
         let mut out = Vec::new();
+        let mut ends: Vec<(usize, Span)> = Vec::new();
         // The answers a choice's list may depend on: those to earlier steps,
         // or those a button asks for first, as it asks a bit at a time.
         let steps = asked.len();
@@ -518,10 +565,17 @@ impl<'a> Reader<'a> {
                 }
                 None => None,
             };
-            let only_starts = |block: &ast::MemberList| {
-                let held = block.member_items().count();
-                held == usize::from(starts_as.is_some())
+            let said = |item: &str| {
+                let mut members = tree::members(block.clone()).into_iter();
+                let (key, member) =
+                    members.find(|(name, _)| tree::name_text(name).as_deref() == Some(item))?;
+                Some((self.span(&key), member))
             };
+            let (shown, up_to) = (said(SHOWN_AS), said(UP_TO));
+            let own = usize::from(starts_as.is_some())
+                + usize::from(shown.is_some())
+                + usize::from(up_to.is_some());
+            let only_own = |block: &ast::MemberList| block.member_items().count() == own;
             let choices = match (block, self.chosen(&field.declared)) {
                 (Some(block), true) => match self.choices(
                     block,
@@ -537,7 +591,7 @@ impl<'a> Reader<'a> {
                     None => continue,
                 },
                 // `{}`, beside others that have choices.
-                (Some(block), false) if only_starts(&block) => None,
+                (Some(block), false) if only_own(&block) => None,
                 (Some(_), false) => {
                     self.report(
                         &rule::JOURNEY_FORM_INVALID,
@@ -589,7 +643,32 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
+            let (default, limits, most) = (sent(field), self.limits(field), self.most(field));
+            let shown_as = match shown {
+                Some((key, member)) => match self.shown_as(&member, key, field) {
+                    Some(found) => Some(found),
+                    None => continue,
+                },
+                None => None,
+            };
+            let up_to = up_to.map(|(key, member)| {
+                let value = member.value();
+                let at = value.as_ref().map_or(key, |value| self.span(value));
+                let named = value.map(|value| tree::written(value.syntax()));
+                (named.unwrap_or_default(), at)
+            });
+            if let Some((_, at)) = &up_to {
+                ends.push((out.len(), at.clone()));
+            }
             out.push(FieldModel {
+                default,
+                limits,
+                most,
+                shown_as,
+                open: false,
+                digits: self.digits(field),
+                up_to: up_to.map(|(named, _)| named),
+                from: None,
                 name,
                 many,
                 rows,
@@ -597,7 +676,193 @@ impl<'a> Reader<'a> {
                 starts_as,
             });
         }
+        for (low, at) in ends {
+            self.range(&mut out, low, at, fields);
+        }
+        self.resting(&mut out, fields, asked);
         out
+    }
+
+    /// `shown_as: Control.slider`; `None` once it is said why `field` can't
+    /// be answered with that.
+    fn shown_as(&mut self, member: &ast::Member, key: Span, field: &FieldDef) -> Option<Control> {
+        let value = member.value();
+        let at = value.as_ref().map_or(key, |value| self.span(value));
+        let written = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [variant] = rest.as_slice() else {
+                    return None;
+                };
+                Some((tree::name_ref_text(&first)?, tree::name_ref_text(variant)?))
+            });
+        let found = written.as_ref().and_then(|(first, variant)| {
+            let mut names = Control::NAMES.iter();
+            (first == Control::NAME).then(|| names.find(|(name, _)| name == variant))?
+        });
+        let Some((name, control)) = found else {
+            let near = written
+                .and_then(|(_, variant)| {
+                    nearest(&variant, Control::NAMES.iter().map(|(name, _)| *name))
+                })
+                .unwrap_or("slider");
+            self.out.push(
+                Diagnostic::new(
+                    &rule::JOURNEY_FORM_INVALID,
+                    "`shown_as:` doesn't say what the answer is given with",
+                )
+                .at(at.clone(), "not a `Control`")
+                .reason("Jadpo picks what suits an answer's type. `Control.slider`, `Control.stars` and `Control.code` are for where the type can't say.")
+                .next(format!("Write `shown_as: Control.{near}`, or remove it"))
+                .edit(at, format!("Control.{near}")),
+            );
+            return None;
+        };
+        let (suits, reason, next) = match control {
+            Control::Slider => (
+                self.limits(field).is_some_and(|(min, max)| min < max),
+                "A slider goes from the least a whole number may be to the most, so its type has both.",
+                "Give it a `min:` and a `max:`",
+            ),
+            Control::Stars => (
+                self.limits(field)
+                    .is_some_and(|(min, max)| min == 1 && (2..=STARS).contains(&max)),
+                "Stars are counted from one, so there is a star for each whole number from 1 to the most there may be, which is 10 or less.",
+                "Give it `min: 1` and a `max:` from 2 to 10",
+            ),
+            Control::Code => (
+                self.rule(field, |rules| rules.min_length)
+                    .zip(self.most(field))
+                    .is_some_and(|(min, max)| min == max && BOXES.contains(&max)),
+                "A code has a box for each character, so how many it has is always the same.",
+                "Give it a `min_length:` and a `max_length:` that are the same, from 3 to 12",
+            ),
+        };
+        if !suits {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{}` can't be shown as `Control.{name}`", field.name),
+                (at, "not for this type"),
+                reason,
+                format!("{next}, or remove `shown_as:`"),
+            );
+            return None;
+        }
+        Some(*control)
+    }
+
+    /// Joins the answer at `low` to the one its `up_to:` names, the two ends
+    /// of one range.
+    fn range(&mut self, out: &mut [FieldModel], low: usize, at: Span, fields: &[FieldDef]) {
+        const REASON: &str = "A range is drawn as one question, its low end and then its high end, and nobody gets past it with the two the wrong way round.";
+        let Some((first, rest)) = out.get_mut(low..).and_then(|out| out.split_first_mut()) else {
+            return;
+        };
+        let named = first.up_to.clone().unwrap_or_default();
+        let next = rest.first_mut().filter(|next| next.name == named);
+        let Some(next) = next else {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{}` doesn't go up to the answer after it", first.name),
+                (at, "not the next answer"),
+                REASON,
+                format!(
+                    "Ask for the high end right after `{}`, and name it here",
+                    first.name
+                ),
+            );
+            return;
+        };
+        let ty = |name: &str| {
+            let field = fields.iter().find(|field| field.name == *name)?;
+            let built_on = self.lookup.structure(&field.declared).to_string();
+            ENDS.contains(&built_on.as_str()).then_some(built_on)
+        };
+        let same = ty(&first.name).is_some() && ty(&first.name) == ty(&next.name);
+        if !same || first.shown_as != next.shown_as || next.up_to.is_some() {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{}` and `{named}` aren't the two ends of a range", first.name),
+                (at, "another kind of answer"),
+                REASON,
+                "Use two numbers, two dates or two times, both shown the same way, or remove `up_to:`",
+            );
+            return;
+        }
+        next.from = Some(first.name.clone());
+    }
+
+    /// Where each slider is to begin with, as it is always somewhere. The
+    /// ends of a range begin at its ends, which is no answer to one that can
+    /// be left out.
+    fn resting(&mut self, out: &mut [FieldModel], fields: &[FieldDef], asked: &Asked) {
+        for held in out {
+            let slides = held.shown_as == Some(Control::Slider) && held.default.is_none();
+            let Some((min, max)) = held.limits.filter(|_| slides) else {
+                continue;
+            };
+            let high = held.from.is_some();
+            held.default = Some(if high { max } else { min }.to_string());
+            let field = fields.iter().find(|field| field.name == held.name);
+            if !field.is_some_and(|field| !required(field)) {
+                continue;
+            }
+            held.open = high || held.up_to.is_some();
+            let at = asked.iter().find(|(name, _)| *name == held.name);
+            if let Some((_, at)) = at.filter(|_| !held.open) {
+                self.report(
+                    &rule::JOURNEY_FORM_INVALID,
+                    format!("Nobody could leave `{}` out", held.name),
+                    (at.clone(), "a slider is always somewhere"),
+                    "What a slider is at is its answer, so one that can be left out has to say what it is then. The two ends of a range need no saying.",
+                    format!("Give `{}` a `default:`, or remove `shown_as:`", held.name),
+                );
+            }
+        }
+    }
+
+    /// Whether all that text may hold is digits, by its `pattern:`.
+    fn digits(&self, field: &FieldDef) -> bool {
+        self.rule(field, |rules| rules.pattern.clone())
+            .is_some_and(|pattern| {
+                let own = pattern.trim_start_matches('^').trim_end_matches('$');
+                let rest = own.strip_prefix("[0-9]").or(own.strip_prefix("\\d"));
+                rest.is_some_and(|rest| {
+                    let counted = rest
+                        .strip_prefix('{')
+                        .and_then(|rest| rest.strip_suffix('}'));
+                    matches!(rest, "" | "+" | "*")
+                        || counted.is_some_and(|count| {
+                            count
+                                .bytes()
+                                .all(|byte| byte.is_ascii_digit() || byte == b',')
+                        })
+                })
+            })
+    }
+
+    /// The first of the rules `field` is held to that `of` finds something
+    /// in: its own, then its type's.
+    fn rule<T>(&self, field: &FieldDef, of: impl Fn(&Rules) -> Option<T>) -> Option<T> {
+        let chain = self.lookup.rule_chain(field.declared.strip_nullable());
+        of(&field.rules).or_else(|| chain.iter().find_map(|(_, rules)| of(rules)))
+    }
+
+    /// The least and the most a whole number may be, when it has both.
+    fn limits(&self, field: &FieldDef) -> Option<(i64, i64)> {
+        let whole = self.lookup.representation(&field.declared) == Some(Prim::Int);
+        let limit = |of: fn(&Rules) -> Option<Num>| {
+            let held = self.rule(field, of).filter(|held| held.scale == 0)?;
+            i64::try_from(held.mantissa).ok()
+        };
+        whole.then_some(())?;
+        limit(|rules| rules.min).zip(limit(|rules| rules.max))
+    }
+
+    /// The most characters text may have.
+    fn most(&self, field: &FieldDef) -> Option<u64> {
+        self.rule(field, |rules| rules.max_length)
     }
 
     /// `starts_as: LineView.how_many`: the field of the record or the row a

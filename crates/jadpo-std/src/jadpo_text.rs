@@ -366,7 +366,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 113] = [
+pub static MESSAGES: [Message; 120] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -945,6 +945,55 @@ pub static MESSAGES: [Message; 113] = [
         &[("limit", ParamKind::Text)],
         "An answer is a number under the least it may be.",
         "Enter {limit} or more.",
+    ),
+    message(
+        "page_characters_left",
+        Feature::Forms,
+        &[("count", ParamKind::Text)],
+        "Under a long answer as it is typed: how many more characters it may have, less than none once it has too many.",
+        "Characters left: {count}",
+    ),
+    message(
+        "page_no_match",
+        Feature::Forms,
+        &[],
+        "Under a long list to choose from, when what was typed is in none of it.",
+        "Nothing matches that.",
+    ),
+    message(
+        "page_answer_too_early",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "The end of a range of dates or times is before its start.",
+        "Enter {limit} or later.",
+    ),
+    message(
+        "page_stars",
+        Feature::Forms,
+        &[("count", ParamKind::Text), ("limit", ParamKind::Text)],
+        "What each star someone can choose is called, and the answer when it is read over.",
+        "{count} out of {limit}",
+    ),
+    message(
+        "page_answer_time",
+        Feature::Forms,
+        &[],
+        "An answer that should be a time of day isn't one.",
+        "Enter a real time.",
+    ),
+    message(
+        "page_from",
+        Feature::Forms,
+        &[],
+        "Above the first day of a range of dates.",
+        "From",
+    ),
+    message(
+        "page_to",
+        Feature::Forms,
+        &[],
+        "Above the last day of a range of dates.",
+        "To",
     ),
     message(
         "page_answer_invalid",

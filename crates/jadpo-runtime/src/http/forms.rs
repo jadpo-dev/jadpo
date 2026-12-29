@@ -6,14 +6,15 @@
 
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm, PageSegment,
-    PageStep,
+    Asks, Control, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm,
+    PageSegment, PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Money, Rounding, Value, money};
 
+use super::fields;
 use super::look::Sites;
 use super::pages::{
     Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
@@ -57,8 +58,6 @@ const SHOWN: usize = 7;
 /// and there may be this many of those.
 const BRIEF: usize = 12;
 const BRIEF_SHOWN: usize = 16;
-/// Text that may be longer than this is written in a box of several lines.
-const ONE_LINE: u64 = 200;
 
 /// Whose words a page is drawn in.
 #[derive(Clone, Copy)]
@@ -82,9 +81,23 @@ impl Answers {
                     if several(asked) {
                         return picks(sent, &asked.name);
                     }
+                    if matches!(asked.asks, Asks::Dates) {
+                        let ends = fields::ENDS.map(|end| format!("{}.{end}", asked.name));
+                        let given = |end: String| {
+                            let (_, value) = sent.iter().find(|(name, _)| *name == end)?;
+                            Some((end, value.clone()))
+                        };
+                        return ends.into_iter().filter_map(given).collect();
+                    }
                     sent.iter()
                         .find(|(name, _)| *name == asked.name)
                         .map(|(name, value)| (name.clone(), value.replace("\r\n", "\n")))
+                        .map(|(name, value)| match asked.shown_as {
+                            // As it may be read out, or pasted from.
+                            Some(Control::Code) => (name, value.split_whitespace().collect()),
+                            _ => (name, value),
+                        })
+                        .filter(|(_, value)| !(asked.open && asked.default.as_ref() == Some(value)))
                         .into_iter()
                         .collect()
                 })
@@ -105,6 +118,10 @@ impl Answers {
                 Some(serde_json::Value::Array(all)) => {
                     let ticked = all.iter().map(|one| format!("{name}.{}", text(one)));
                     out.extend(ticked.map(|name| (name, "1".to_string())));
+                }
+                Some(serde_json::Value::Object(ends)) => {
+                    let ends = ends.iter();
+                    out.extend(ends.map(|(end, held)| (format!("{name}.{end}"), text(held))));
                 }
                 Some(serde_json::Value::Bool(held)) => {
                     let held = if *held { "yes" } else { "no" };
@@ -169,7 +186,7 @@ impl Answers {
     fn all<'a>(&'a self, asked: &'a PageField) -> impl Iterator<Item = &'a (String, String)> {
         self.0.iter().filter(|(held, _)| {
             held.strip_prefix(asked.name.as_str())
-                .is_some_and(|rest| rest.is_empty() || (several(asked) && rest.starts_with('.')))
+                .is_some_and(|rest| rest.is_empty() || (parted(asked) && rest.starts_with('.')))
         })
     }
 }
@@ -291,6 +308,17 @@ pub(super) fn body<'f>(
             if several(asked) {
                 return chosen(app, asked, answers).map(|value| (asked.name.clone(), value));
             }
+            if matches!(asked.asks, Asks::Dates) {
+                let given = |(name, value): (&str, &str)| {
+                    let value = value.trim();
+                    (!value.is_empty()).then(|| (name.to_string(), value.into()))
+                };
+                let ends: serde_json::Map<_, _> =
+                    answers.picked(&asked.name).filter_map(given).collect();
+                if !ends.is_empty() {
+                    return Some((asked.name.clone(), ends.into()));
+                }
+            }
             let answer = answers.get(&asked.name);
             let value = if answer.is_empty() {
                 let nullable = matches!(
@@ -306,6 +334,11 @@ pub(super) fn body<'f>(
                         Ok(number) => number.into(),
                         Err(_) => text.into(),
                     },
+                    // A browser leaves out the seconds of a time when they
+                    // are none.
+                    (Asks::Time | Asks::Moment, text) if text.matches(':').count() == 1 => {
+                        format!("{text}:00").into()
+                    }
                     (_, text) => text.into(),
                 }
             };
@@ -400,6 +433,9 @@ impl Reader<'_> {
                 &jadpo_value::standard::MoneyOptions::default(),
             )
             .ok(),
+            Value::Record(held) if matches!(&*held.ty, "LocalTime" | "LocalDateTime") => {
+                jadpo_value::present::local_field(value, tag).ok()
+            }
             Value::Variant(at) => {
                 let words = self.app.table.enums.iter();
                 let (_, words) = words.into_iter().find(|(ty, _)| **ty == *at.ty)?;
@@ -458,11 +494,40 @@ impl Reader<'_> {
             (Asks::Whole { .. } | Asks::Decimal, "type" | "format" | "malformed") => {
                 "page_answer_number"
             }
-            (Asks::Date, _) => "page_answer_date",
+            (Asks::Date | Asks::Dates | Asks::Moment, _) => "page_answer_date",
+            (Asks::Time, _) => "page_answer_time",
             (Asks::Email, "type" | "format") => "page_answer_email",
             _ => "page_answer_invalid",
         };
         self.own(key, &[])
+    }
+
+    /// What someone is told of the end of a range that is before its start.
+    fn too_early(&self, asked: &PageField, start: &str) -> Option<String> {
+        let key = match &asked.asks {
+            Asks::Whole { .. } | Asks::Decimal => "page_answer_too_small",
+            _ => "page_answer_too_early",
+        };
+        self.own(key, &[("limit", start)])
+    }
+
+    /// The date `sent`, as this reader is shown it.
+    fn day(&self, sent: &str) -> Option<String> {
+        self.shows(&jadpo_value::standard::builtin_text(
+            jadpo_std::Builtin::CalendarDate,
+            sent,
+        )?)
+    }
+
+    /// `answer` to `asked`, one value, as this reader is shown it.
+    fn reads(&self, asked: &PageField, answer: &str) -> Option<String> {
+        let only = Answers(vec![(asked.name.clone(), answer.to_string())]);
+        let json = body(self.app, std::iter::once(asked), &only).remove(&asked.name)?;
+        let value = self
+            .app
+            .codecs
+            .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
+        self.shows(&value)
     }
 
     /// What is wrong with `answers` to `fields`, by the rules of the input
@@ -485,9 +550,26 @@ impl Reader<'_> {
                 .iter()
                 .find(|problem| of(&problem.field) == asked.name)
             else {
+                // Nothing is before a start that is wrong itself.
+                if let Some(low) = fields::backwards(asked, answers)
+                    && let Some(start) = self.reads(asked, low)
+                {
+                    out.push((asked.name.clone(), self.too_early(asked, &start)?));
+                }
                 continue;
             };
-            out.push((asked.name.clone(), self.wrong(asked, &problem.rule)?));
+            let told = match problem.rule.as_str() {
+                "start_not_after_end" => {
+                    let start = answers.get(&format!("{}.{}", asked.name, fields::ENDS[0]));
+                    self.too_early(asked, &self.day(start)?)?
+                }
+                // One day of the two.
+                "required" if answers.picked(&asked.name).any(|(_, day)| !day.is_empty()) => {
+                    self.wrong(asked, "type")?
+                }
+                rule => self.wrong(asked, rule)?,
+            };
+            out.push((asked.name.clone(), told));
         }
         Some(out)
     }
@@ -505,8 +587,28 @@ impl Reader<'_> {
         self.picked(at, asked, answers, wrong, listed, In::Form)
     }
 
-    /// The same, drawn as what it is `within` asks for it.
+    /// The same, drawn as what it is `within` asks for it. The two ends of a
+    /// range are drawn one after the other, in one place.
     pub fn picked(
+        &self,
+        at: &str,
+        asked: &PageField,
+        answers: &Answers,
+        wrong: &[Wrong],
+        listed: &Listed,
+        within: In,
+    ) -> Option<String> {
+        let drawn = self.drawn(at, asked, answers, wrong, listed, within)?;
+        let open = if asked.low {
+            "<div class=\"range\">"
+        } else {
+            ""
+        };
+        let close = asked.from.as_ref().map_or("", |_| "</div>");
+        Some(format!("{open}{drawn}{close}"))
+    }
+
+    fn drawn(
         &self,
         at: &str,
         asked: &PageField,
@@ -537,12 +639,16 @@ impl Reader<'_> {
             ));
             described.push(format!("{id}-wrong"));
         }
-        let mut more = String::new();
-        if !described.is_empty() {
-            more = format!(" aria-describedby=\"{}\"", described.join(" "));
-        }
-        if told.is_some() {
-            more.push_str(" aria-invalid=\"true\"");
+        let more = pointing(&described, told.is_some());
+        let around = fields::Around {
+            id: &id,
+            label: &label,
+            about: &about,
+            more: &more,
+            search,
+        };
+        if let Some(control) = fields::control(*self, asked, answers, &around) {
+            return control;
         }
         let answer = answers.get(name);
         let value = escape_html(answer);
@@ -564,13 +670,19 @@ impl Reader<'_> {
                 ));
             }
             Asks::Text => {
-                let long = self
-                    .rule(asked.codec, |rules| rules.max_length)
-                    .is_some_and(|most| most > ONE_LINE);
+                let long = fields::long(asked).is_some();
                 if long || answer.contains('\n') {
+                    let room = fields::room(*self, asked, &id)?;
+                    let (counted, more) = match room.is_empty() {
+                        true => ("", more),
+                        false => {
+                            described.push(format!("{id}-most"));
+                            (" data-counted", pointing(&described, told.is_some()))
+                        }
+                    };
                     // A browser drops one line's end after the tag.
                     return Some(format!(
-                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{more}>\n{value}</textarea></div>"
+                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{counted}{more}>\n{value}</textarea>{room}</div>"
                     ));
                 }
                 return Some(typed("type=\"text\""));
@@ -587,6 +699,9 @@ impl Reader<'_> {
                 ));
             }
             Asks::Date => return Some(typed("type=\"date\"")),
+            Asks::Time => return Some(typed("type=\"time\"")),
+            Asks::Moment => return Some(typed("type=\"datetime-local\"")),
+            Asks::Dates => return fields::dates(*self, asked, answers, &around),
             Asks::Whole { .. } => return Some(typed("type=\"text\" inputmode=\"numeric\"")),
             Asks::Decimal => return Some(typed("type=\"text\" inputmode=\"decimal\"")),
             Asks::Flag => vec![
@@ -644,8 +759,15 @@ impl Reader<'_> {
                 None => self.own("page_choose", &[])?,
             };
             let choose = escape_html(&choose);
+            let nothing = match options.len() > fields::SEARCHED {
+                true => format!(
+                    " data-search=\"{}\"",
+                    escape_html(&self.own("page_no_match", &[])?)
+                ),
+                false => String::new(),
+            };
             let mut out = format!(
-                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<select id=\"{id}\" name=\"{name}\"{more}><option value=\"\">{choose}</option>"
+                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<div class=\"combo\"><select id=\"{id}\" name=\"{name}\"{nothing}{more}><option value=\"\">{choose}</option>"
             );
             for (value, words, gone, _) in options {
                 let words = plain(&words);
@@ -656,7 +778,7 @@ impl Reader<'_> {
                     "<option value=\"{value}\"{picked}{held}>{words}</option>"
                 ));
             }
-            out.push_str("</select></div>");
+            out.push_str("</select></div></div>");
             return Some(out);
         }
         let look = if brief { " brief" } else { "" };
@@ -830,6 +952,15 @@ impl Reader<'_> {
                 }
                 return Some(lines.join("\n"));
             }
+            Asks::Dates => {
+                let ends = answers
+                    .picked(&asked.name)
+                    .filter(|(_, day)| !day.is_empty());
+                let days = ends
+                    .map(|(_, day)| self.day(day))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(days.join(" – "));
+            }
             _ => {}
         }
         let answer = answers.get(&asked.name);
@@ -837,6 +968,10 @@ impl Reader<'_> {
             return Some(String::new());
         }
         match &asked.asks {
+            Asks::Whole { .. } if asked.shown_as == Some(Control::Stars) => {
+                let (_, most) = asked.limits?;
+                fields::stars(*self, answer.parse().ok()?, most)
+            }
             Asks::Flag if answer == "yes" => self.own("page_yes", &[]),
             Asks::Flag => self.own("page_no", &[]),
             Asks::Value { words, .. } => called(words, answer, self.locale, self.plan),
@@ -844,19 +979,30 @@ impl Reader<'_> {
                 .iter()
                 .find(|choice| choice.id == answer)
                 .map(|choice| choice.name.clone()),
-            Asks::Date | Asks::Whole { .. } | Asks::Decimal => {
-                let json = body(self.app, std::iter::once(asked), answers).remove(&asked.name)?;
-                let value =
-                    self.app
-                        .codecs
-                        .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
-                self.shows(&value)
+            Asks::Date | Asks::Time | Asks::Moment | Asks::Whole { .. } | Asks::Decimal => {
+                self.reads(asked, answer)
             }
-            Asks::Text | Asks::Email | Asks::Url | Asks::Several(_) | Asks::Basket(_) => {
-                Some(answer.to_string())
-            }
+            Asks::Text
+            | Asks::Email
+            | Asks::Url
+            | Asks::Dates
+            | Asks::Several(_)
+            | Asks::Basket(_) => Some(answer.to_string()),
         }
     }
+}
+
+/// The attributes that point what is answered with to what is said about
+/// it, and say that it is wrong.
+fn pointing(described: &[String], wrong: bool) -> String {
+    let mut out = String::new();
+    if !described.is_empty() {
+        out = format!(" aria-describedby=\"{}\"", described.join(" "));
+    }
+    if wrong {
+        out.push_str(" aria-invalid=\"true\"");
+    }
+    out
 }
 
 /// `words` without the tags this module put in it: an option holds only
@@ -873,6 +1019,12 @@ fn plain(words: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `asked` is answered in parts, each sent as its name, a dot and
+/// the part's.
+fn parted(asked: &PageField) -> bool {
+    several(asked) || matches!(asked.asks, Asks::Dates)
 }
 
 /// The field of the input a problem is about: `address` for

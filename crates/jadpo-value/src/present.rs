@@ -174,6 +174,29 @@ pub fn client_field(value: &Value, tag: &str) -> Result<Option<String>, Fault> {
     .map(Some)
 }
 
+/// A `LocalTime` or a `LocalDateTime` as a page that Jadpo draws shows it
+/// to a reader of `tag`: with its seconds only when it has some.
+pub fn local_field(value: &Value, tag: &str) -> Result<String, Fault> {
+    let moment = moment_of(value, &Value::None)?;
+    let dated = matches!(value, Value::Record(record) if &*record.ty == "LocalDateTime");
+    let mut parts = Vec::new();
+    if dated {
+        parts.extend([
+            (Component::Day, ComponentStyle::Numeric),
+            (Component::Month, ComponentStyle::Long),
+            (Component::Year, ComponentStyle::Numeric),
+        ]);
+    }
+    parts.extend([
+        (Component::Hour, ComponentStyle::Numeric),
+        (Component::Minute, ComponentStyle::TwoDigit),
+    ]);
+    if moment.clock % 60_000 != 0 {
+        parts.push((Component::Second, ComponentStyle::TwoDigit));
+    }
+    format(moment, tag, &TimeFormatSpec::Components(parts))
+}
+
 /// A `Locale` value's BCP 47 tag.
 pub(crate) fn tag_of(locale: &Value) -> Result<&'static str, Fault> {
     match locale {

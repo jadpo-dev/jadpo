@@ -617,21 +617,42 @@ fn page(
 /// a date by, or is searched by, with the limits each is asked with.
 type Asked<'a> = BTreeMap<&'a str, Vec<Held>>;
 
-fn asked<'a>(app: &App<'a>) -> Asked<'a> {
+/// Every answer the pages and the forms of the app ask for.
+fn every<'a>(app: &App<'a>) -> impl Iterator<Item = &'a PageField> {
     let pages = app.table.pages.iter().flat_map(|page| {
         let buttons = page.stages.iter().flat_map(|stage| &stage.buttons);
         let searched = page.find.iter().flat_map(|find| &find.fields);
         buttons.flat_map(|button| &button.fields).chain(searched)
     });
     let forms = app.table.forms.iter();
-    let forms = forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields));
+    pages.chain(forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields)))
+}
+
+fn asked<'a>(app: &App<'a>) -> Asked<'a> {
     let mut asked = Asked::new();
-    for field in pages.chain(forms) {
+    for field in every(app) {
         if matches!(field.asks, Asks::Whole { .. } | Asks::Decimal | Asks::Date) {
             asked
                 .entry(field.name.as_str())
                 .or_default()
                 .push(Held::of(rules(app, field.codec)));
+        }
+    }
+    // Those of a time or a date range are its parts.
+    let parts = |asks: &Asks| -> &'static [&'static str] {
+        match asks {
+            Asks::Time => &["hour", "minute", "second"],
+            Asks::Moment => &["date", "hour", "minute", "second"],
+            Asks::Dates => &["start", "end"],
+            _ => &[],
+        }
+    };
+    for field in every(app) {
+        for part in parts(&field.asks) {
+            asked
+                .entry(part)
+                .or_default()
+                .push(Held::of(std::iter::empty()));
         }
     }
     // What a component's script sends was typed or chosen there too.
@@ -761,6 +782,7 @@ fn answers(
             let kind = match asks {
                 Asks::Text | Asks::Email | Asks::Url => Some(Kind::Text),
                 Asks::Date => Some(Kind::Date),
+                Asks::Time | Asks::Moment | Asks::Dates => Some(Kind::Text),
                 Asks::Whole { .. } | Asks::Decimal => Some(Kind::Number),
                 Asks::Flag if matches!(text.as_str(), "yes" | "no") => None,
                 Asks::Value { values, .. } if values.contains(text) => None,

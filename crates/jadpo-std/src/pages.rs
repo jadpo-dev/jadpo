@@ -422,6 +422,51 @@ pub struct PageField {
     /// The field of what a button is on that this starts as.
     pub starts_as: Option<String>,
     pub asks: Asks,
+    /// What it is when nobody answers, its `default:`, as a page sends it.
+    #[serde(default)]
+    pub default: Option<String>,
+    /// The least and the most a whole number may be, when it has both.
+    #[serde(default)]
+    pub limits: Option<(i64, i64)>,
+    /// The most characters text may have.
+    #[serde(default)]
+    pub most: Option<u64>,
+    #[serde(default)]
+    pub shown_as: Option<Control>,
+    /// Whether leaving it at `default` is leaving it unanswered, as a
+    /// slider that is always somewhere has no other way to be.
+    #[serde(default)]
+    pub open: bool,
+    /// Whether all it takes is digits.
+    #[serde(default)]
+    pub digits: bool,
+    /// The low end of a range, whose high end is the next answer; and, of
+    /// that one, the name of the low end.
+    #[serde(default)]
+    pub low: bool,
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// What an answer is given with, where its type alone can't say:
+/// `Control.slider`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Control {
+    /// A whole number, by where it is between two others.
+    Slider,
+    /// A whole number from 1, by how many stars.
+    Stars,
+    /// Text of one length, a box for each character.
+    Code,
+}
+
+impl Control {
+    pub const NAME: &'static str = "Control";
+    pub const NAMES: [(&'static str, Control); 3] = [
+        ("slider", Control::Slider),
+        ("stars", Control::Stars),
+        ("code", Control::Code),
+    ];
 }
 
 /// How an answer is given.
@@ -431,6 +476,11 @@ pub enum Asks {
     Email,
     Url,
     Date,
+    /// A time of day; a date and a time of day; and a date range's first and
+    /// last day, each sent under a name of its own.
+    Time,
+    Moment,
+    Dates,
     /// A whole number, sent as JSON's own when `number`, as text otherwise.
     Whole {
         number: bool,
@@ -556,7 +606,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 60] = [
+pub const LOOK_CLASSES: [&str; 72] = [
     "breadcrumbs",
     "languages",
     "search",
@@ -564,6 +614,18 @@ pub const LOOK_CLASSES: [&str; 60] = [
     "skip",
     "done",
     "notice",
+    "range",
+    "slide",
+    "over",
+    "ends",
+    "stars",
+    "code",
+    "combo",
+    "at",
+    "switch",
+    "stepper",
+    "minus",
+    "plus",
     "front",
     "picked",
     "beside",
