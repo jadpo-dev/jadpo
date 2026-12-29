@@ -134,6 +134,9 @@ struct Answers<'f> {
     input: &'f str,
     fields: &'f [FieldDef],
     before: &'f [(String, Span)],
+    /// The address of the page a button is on; none for a form, which has
+    /// steps instead.
+    page: Option<&'f [Segment]>,
 }
 
 impl<'a> Reader<'a> {
@@ -328,7 +331,7 @@ impl<'a> Reader<'a> {
             let items = self.items(step.block(), "a step", &STEP_ITEMS, &[]);
             let found = items
                 .first()
-                .map(|(_, member, _)| self.fields(member, input, fields, &mut asked))
+                .map(|(_, member, _)| self.fields(member, input, fields, &mut asked, None))
                 .unwrap_or_default();
             if found.is_empty() && self.out.len() == before {
                 self.report(
@@ -373,6 +376,7 @@ impl<'a> Reader<'a> {
         input: &str,
         fields: &[FieldDef],
         asked: &mut Asked,
+        page: Option<&[Segment]>,
     ) -> Vec<FieldModel> {
         // Each name as written, with its block when it has one.
         let mut named: Vec<(String, Span, Option<ast::MemberList>)> = Vec::new();
@@ -390,8 +394,9 @@ impl<'a> Reader<'a> {
             }
         }
         let mut out = Vec::new();
-        // The answers to earlier steps, which a choice's list may depend on.
-        let earlier = asked.len();
+        // The answers a choice's list may depend on: those to earlier steps,
+        // or those a button asks for first, as it asks a bit at a time.
+        let steps = asked.len();
         for (name, span, block) in named {
             let Some(field) = fields
                 .iter()
@@ -429,6 +434,7 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
+            let earlier = page.map_or(steps, |_| asked.len());
             asked.push((name.clone(), span.clone()));
             let choices = match (block, self.chosen(&field.declared)) {
                 (Some(block), true) => match self.choices(
@@ -438,11 +444,14 @@ impl<'a> Reader<'a> {
                         input,
                         fields,
                         before: &asked[..earlier],
+                        page,
                     },
                 ) {
                     Some(choices) => Some(choices),
                     None => continue,
                 },
+                // `{}`, beside others that have choices.
+                (Some(block), false) if block.member_items().next().is_none() => None,
                 (Some(_), false) => {
                     self.report(
                         &rule::JOURNEY_FORM_INVALID,
@@ -625,6 +634,12 @@ impl<'a> Reader<'a> {
             let Segment::Param { name, ty } = segment else {
                 continue;
             };
+            if answers
+                .page
+                .is_some_and(|page| params(page).contains(&name.as_str()))
+            {
+                continue;
+            }
             let field = answers
                 .fields
                 .iter()
@@ -653,6 +668,18 @@ impl<'a> Reader<'a> {
                     continue;
                 }
                 _ if kept.fills(route, name) => continue,
+                Some(_) if answers.page.is_some() => (
+                    "not answered yet",
+                    "What a choice offers can depend only on what the button asks for before it.",
+                    format!("Ask for `{name}` first in the button's `fields:`"),
+                ),
+                None if answers.page.is_some() => (
+                    "needs a value",
+                    "What a button's choice needs comes from the page's own address, an earlier answer, or what the browser keeps.",
+                    format!(
+                        "Ask for `{name}` first in the button's `fields:`, or put `{{{name}}}` in the page's `path:`"
+                    ),
+                ),
                 Some(_) => (
                     "not answered yet",
                     "A step is drawn whole, so what it offers can depend only on the answers to the steps before it.",
@@ -728,6 +755,7 @@ impl<'a> Reader<'a> {
                 input,
                 fields,
                 before: asked,
+                page: None,
             };
             out.extend(self.agrees(text, entry.block(), span, field, &answers));
         }
