@@ -33,13 +33,14 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 8] = [
+pub const ITEMS: [&str; 9] = [
     "path",
     "load",
     "refresh_on",
     "only",
     "made_for",
     "form",
+    "component",
     "show",
     "stages",
 ];
@@ -102,6 +103,9 @@ pub struct JourneyModel {
     pub output: String,
     /// What it asks before there is a record, when it asks anything.
     pub form: Option<FormModel>,
+    /// The app's own component it is drawn with at every stage, given what
+    /// it loads.
+    pub component: Option<components::uses::UseModel>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
     /// The entity it follows, and the field that holds the stage.
@@ -123,6 +127,8 @@ pub struct JourneyRead {
     pub address: Option<(Vec<Segment>, Span)>,
     /// Where its stages are, or its name when it has none.
     pub stages_span: Span,
+    /// The component its `component:` names.
+    pub uses: Option<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -160,12 +166,17 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             .map(|(key, _)| node_span(file.path(db), key.syntax()))
             .or_else(|| Some(node_span(file.path(db), decl.name()?.syntax())))
             .unwrap_or_else(|| node_span(file.path(db), decl.syntax()));
+        let uses = tree::members(decl.member_list())
+            .into_iter()
+            .find(|(key, _)| tree::name_text(key).as_deref() == Some("component"))
+            .and_then(|(_, member)| components::uses::used(&member));
         let (address, model) = reader.journey(&decl, &item.name);
         out.push(JourneyRead {
             name: item.name.clone(),
             model: model.filter(|_| reader.out.is_empty()).map(Arc::new),
             address,
             stages_span,
+            uses,
             problems: reader.out,
         });
     }
@@ -260,7 +271,7 @@ impl PageModel {
         let (own, facts, count) = match &self.shows {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
             Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
-            Shows::Drawn { item } => (item.as_str(), [].as_slice(), None),
+            Shows::Drawn { item, .. } => (item.as_str(), [].as_slice(), None),
             Shows::Board(board) => (
                 board.item.as_str(),
                 board.facts.as_slice(),
@@ -819,6 +830,15 @@ impl<'a> Reader<'a> {
         };
         let model = match (&address, route, followed) {
             (Some((segments, _)), Some((load, output)), Some(followed)) => {
+                let item = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+                let component = item("component").and_then(|(_, member, span)| {
+                    let route = crate::routes::groups(self.db, self.project)
+                        .routes()
+                        .find(|(_, route)| route.label() == load)?
+                        .1;
+                    let page = components::uses::Page { segments, route };
+                    self.uses(member, span.clone(), &page)
+                });
                 let page = button::Page {
                     segments,
                     load: Some(&load),
@@ -864,6 +884,7 @@ impl<'a> Reader<'a> {
                     refresh_on,
                     output,
                     form,
+                    component,
                     facts,
                     entity,
                     field,
@@ -872,7 +893,6 @@ impl<'a> Reader<'a> {
                 };
                 // What is wrong already would only be said again.
                 if self.out.is_empty() {
-                    let item = |item: &str| items.iter().find(|(held, _, _)| *held == item);
                     let written = people::Written {
                         at: at.clone(),
                         only: item("only"),

@@ -76,10 +76,62 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// A journey with a component, beside the board.
+const TROLLEY: &[(&str, &str)] = &[
+    (
+        "domains/errands/types/trolley_stage.jadpo",
+        "/// Where a trolley is.\ntype TrolleyStage = Enum {\n    out\n    back\n}\n",
+    ),
+    (
+        "domains/errands/entities/trolley.jadpo",
+        "use errands/types { TrolleyStage }\n\n/// A trolley someone took out.\nentity Trolley {\n    id: Uuid\n    spot: Text\n    stage: TrolleyStage\n\n    lifecycle: {\n        initial: {\n            stage: TrolleyStage.out\n        }\n        transitions: {\n            hand_in: {\n                when: stage == TrolleyStage.out\n                set: {\n                    stage: TrolleyStage.back\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/types/trolley_view.jadpo",
+        "use errands/entities { Trolley }\n\n/// A trolley, as its page shows it.\ntype TrolleyView = Output {\n    pick: [Trolley.spot, Trolley.stage]\n}\n",
+    ),
+    (
+        "domains/errands/types/park_trolley.jadpo",
+        "/// Where a trolley was left.\ntype ParkTrolley = Input {\n    spot: Text\n}\n",
+    ),
+    (
+        "domains/errands/queries/trolley_by_id.jadpo",
+        "use errands/entities { Trolley, TrolleyNotFound }\nuse errands/types { TrolleyView }\n\n/// One trolley.\nquery trolley_by_id(trolley_id: Trolley.id) fails TrolleyNotFound -> TrolleyView {\n    from: Trolley\n    where: Trolley.id == trolley_id\n    missing: TrolleyNotFound\n}\n",
+    ),
+    (
+        "domains/errands/actions/park_trolley_at.jadpo",
+        "use errands/entities { Trolley, TrolleyNotFound }\nuse errands/types { ParkTrolley }\n\n/// Says where a trolley was left.\naction park_trolley_at(\n    trolley_id: Trolley.id,\n    input: ParkTrolley\n) fails TrolleyNotFound -> Unit {\n    attempt Trolley.update(trolley_id) {\n        set: {\n            spot: input.spot\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/routes/api_trolleys.jadpo",
+        "use errands/entities { Trolley }\nuse errands/types { ParkTrolley, TrolleyView }\nuse errands/queries { trolley_by_id }\nuse errands/actions { park_trolley_at }\n\n/// Trolleys.\nroutes ApiTrolleys {\n    prefix: /api/trolleys\n\n    /// One of them.\n    GET /{trolley_id: Trolley.id} {\n        authentication: RouteAuthentication.none\n        output: TrolleyView\n        run: trolley_by_id(trolley_id)\n    }\n\n    /// Says where it was left.\n    POST /{trolley_id: Trolley.id}/spot {\n        authentication: RouteAuthentication.none\n        input: ParkTrolley\n        status: SuccessStatus.no_content\n        run: park_trolley_at(trolley_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.jadpo",
+        "use errands/types { TrolleyView }\n\n/// Where a trolley is.\ncomponent TrolleyMap {\n    takes: TrolleyView\n    calls: {\n        park: [spot]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/journeys/follow_trolley.jadpo",
+        "use errands/components { TrolleyMap }\nuse errands/entities { Trolley }\n\n/// Someone takes a trolley and brings it back.\njourney FollowTrolley {\n    path: /trolleys/{trolley_id}\n    load: GET /api/trolleys/{trolley_id}\n    component: TrolleyMap {\n        calls: {\n            park: POST /api/trolleys/{trolley_id}/spot\n        }\n    }\n\n    stages: Trolley.stage {\n        out: {\n            waits_for: {\n                you: 1h\n            }\n        }\n        back: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.html",
+        "<p class=\"spot\">{{ data.spot }}</p>\n<p>{{ words.help_text }}</p>\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.js",
+        "function start(el, { data, call }) {\n  el.addEventListener('click', () => call.park({ spot: `${data.spot}, by the door` }));\n}\n",
+    ),
+];
+
 /// The project's problems, once `(file, from, to)` is changed, or a file
 /// left out when `to` is all there is and empty.
 fn with(changes: &[(&str, &str, &str)]) -> Vec<String> {
-    let mut files: Vec<(String, String)> = FILES
+    changed(FILES, changes)
+}
+
+fn changed(files: &[(&str, &str)], changes: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut files: Vec<(String, String)> = files
         .iter()
         .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
         .collect();
@@ -442,6 +494,96 @@ fn a_page_and_its_component_agree() {
             [format!("{PAGE} component.use_invalid: {message}")]
         );
     }
+}
+
+/// The board and the journey, once the words of both are there and
+/// `changes` are made.
+fn trolley(changes: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut all = vec![(
+        "domains/errands/translations/en_gb.jadpo",
+        "translations {\n",
+        "translations {\n    follow_trolley: {\n        stages: {\n            out: \"Your trolley\"\n            back: \"Thanks\"\n        }\n    }\n    trolley_map: {\n        help_text: \"Bring it back.\"\n    }\n    trolley_not_found: \"That trolley isn't there.\"\n",
+    )];
+    all.extend_from_slice(changes);
+    changed(&[FILES, TROLLEY].concat(), &all)
+}
+
+#[test]
+fn a_journey_s_page_has_a_component() {
+    const JOURNEY: &str = "domains/errands/journeys/follow_trolley.jadpo";
+    assert_eq!(trolley(&[]), Vec::<String>::new());
+    // It is held to its page as on any other, and is used by it.
+    assert_eq!(
+        trolley(&[(JOURNEY, "park: POST", "leave: POST")]),
+        [format!(
+            "{JOURNEY} component.use_invalid: `TrolleyMap` has no `leave` in its `calls:`"
+        )]
+    );
+    assert_eq!(
+        trolley(&[(
+            "domains/errands/components/trolley_map.jadpo",
+            "takes: TrolleyView",
+            "takes: [TrolleyView]"
+        )])
+        .into_iter()
+        .filter(|said| said.starts_with(JOURNEY))
+        .collect::<Vec<_>>(),
+        [format!(
+            "{JOURNEY} component.use_invalid: `TrolleyMap` takes `List<TrolleyView>`, and `GET /api/trolleys/{{trolley_id}}` returns `TrolleyView`"
+        )]
+    );
+}
+
+#[test]
+fn a_component_is_given_a_list_that_comes_a_page_at_a_time() {
+    const QUERY: &str = "domains/errands/queries/see_piles.jadpo";
+    const ROUTE: &str = "domains/errands/routes/api_piles.jadpo";
+    const WORDS: &str = "domains/errands/translations/en_gb.jadpo";
+    let input = "/// Which piles to show.\ntype FindPiles = Input {\n    page_size: PageSize {\n        default: 2\n    }\n    after: PageCursor {\n        optional: true\n    }\n}\n";
+    let files = [FILES, &[("domains/errands/types/find_piles.jadpo", input)]].concat();
+    let paged = [
+        (
+            QUERY,
+            "use errands/types { PileView }",
+            "use errands/types { FindPiles, PileView }",
+        ),
+        (
+            QUERY,
+            "see_piles() -> List<PileView>",
+            "see_piles(input: FindPiles) -> Page<PileView>",
+        ),
+        (
+            QUERY,
+            "    limit: 20\n",
+            "    page: {\n        size: input.page_size\n        after: input.after\n    }\n",
+        ),
+        (
+            ROUTE,
+            "use errands/types { PileView }",
+            "use errands/types { FindPiles, PileView }",
+        ),
+        (
+            ROUTE,
+            "        output: List<PileView>\n        run: see_piles()",
+            "        input: FindPiles\n        output: Page<PileView>\n        run: see_piles(input)",
+        ),
+    ];
+    // The page links to the rest, so its words name that link.
+    assert_eq!(
+        changed(&files, &paged),
+        [format!(
+            "{WORDS} translation.wording_missing: `see_board.more` has no wording in `{WORDS}`"
+        )]
+    );
+    let words = (
+        WORDS,
+        "see_board: \"The board\"\n",
+        "see_board: \"The board\" {\n        more: \"More piles\"\n    }\n",
+    );
+    assert_eq!(
+        changed(&files, &[&paged[..], &[words]].concat()),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

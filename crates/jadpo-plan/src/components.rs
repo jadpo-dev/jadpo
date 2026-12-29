@@ -102,6 +102,7 @@ impl<'a> Components<'a> {
                     (name.clone(), value)
                 })
                 .collect(),
+            more: None,
             calls,
             script: self.script(used, read)?,
         })

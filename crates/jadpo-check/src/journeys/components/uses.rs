@@ -144,26 +144,20 @@ impl Reader<'_> {
             return;
         }
         let label = page.route.label();
+        // The page links to the rest itself, as it does under a list.
         let paged = matches!(
             &page.route.output,
             Some(Ty::Opaque(name, args))
                 if name == "Page" && model.many && args.first() == Some(&Ty::Named(model.item.clone()))
         );
+        if paged {
+            return;
+        }
         let returns = page
             .route
             .output
             .as_ref()
             .map_or("nothing".to_string(), |ty| format!("`{ty}`"));
-        let (reason, next) = match paged {
-            true => (
-                "A `Page` is only the first rows of a list, and a component has no way to ask for the rest or to say there are more.",
-                format!("Load a route that returns `{takes}`"),
-            ),
-            false => (
-                "The component's template and script are checked against what it takes, so the page has to give it exactly that.",
-                format!("Load a route that returns `{takes}`, or change the component's `takes:`"),
-            ),
-        };
         self.report(
             &rule::COMPONENT_USE_INVALID,
             format!(
@@ -171,8 +165,8 @@ impl Reader<'_> {
                 model.name
             ),
             (at, "given something else"),
-            reason,
-            next,
+            "The component's template and script are checked against what it takes, so the page has to give it exactly that.",
+            format!("Load a route that returns `{takes}`, or change the component's `takes:`"),
         );
     }
 

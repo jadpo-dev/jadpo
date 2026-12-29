@@ -435,12 +435,10 @@ them to be built without waiting for a look at each (2026-12-28).
 - [ ] **PG9 Boards** `opus · xhigh`: `board`, pages that update by themselves
   and presses kept offline are built. Left: a lifecycle move that no page or
   board offers is found here, since until then the staff half of an app has
-  nowhere to offer its moves. A general page's `only:` comes with them, and so does
-  [a component](language/22-pages.md#an-apps-own-components) on a journey's page
-  or of a `Page`. Names to confirm.
+  nowhere to offer its moves. A general page's `only:` comes with them. Names to
+  confirm.
   Rows: area 22, "`only:` on a general page"; "Finding a lifecycle move that no
-  page offers"; "A component on a journey's page, or of a route that returns a
-  `Page`".
+  page offers".
 
 ## Without a chunk yet
 

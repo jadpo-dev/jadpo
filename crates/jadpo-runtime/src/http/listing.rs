@@ -33,6 +33,7 @@ impl Searched {
         let fields = page.find.iter().flat_map(|find| &find.fields);
         let more = page.list.as_ref().and_then(|list| list.more.as_ref());
         let more = more.or_else(|| page.board.as_ref()?.more.as_ref());
+        let more = more.or_else(|| page.component.as_ref()?.more.as_ref());
         let of = |name: &str| {
             let held = sent.iter().find(|(held, _)| held == name)?;
             Some(held.1.clone())

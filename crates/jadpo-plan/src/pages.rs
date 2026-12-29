@@ -811,7 +811,10 @@ impl Page<'_> {
             list: None,
             board: None,
             nothing: None,
-            component: None,
+            component: match &model.component {
+                Some(used) => Some(self.components.used(used, &|label| self.route(label))?),
+                None => None,
+            },
             find: None,
             links: Vec::new(),
         })
@@ -996,7 +999,16 @@ impl Page<'_> {
             }
         };
         let component = match &model.component {
-            Some(used) => Some(self.components.used(used, &|label| self.route(label))?),
+            Some(used) => {
+                let mut held = self.components.used(used, &|label| self.route(label))?;
+                if let Shows::Drawn {
+                    after: Some(after), ..
+                } = &model.shows
+                {
+                    held.more = Some((after.clone(), word("more")?));
+                }
+                Some(held)
+            }
             None => None,
         };
         let find = match model.find_by.is_empty() {

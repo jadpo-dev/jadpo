@@ -22,6 +22,9 @@ pub struct PageComponent {
     /// is a function there.
     pub words: Vec<(String, TranslationEntry)>,
     pub settings: Vec<(String, Setting)>,
+    /// For a route that returns a `Page`: what asks it for the items after
+    /// those shown, and what the link to them is called.
+    pub more: Option<(String, TranslationEntry)>,
     pub calls: Vec<PageCall>,
 }
 

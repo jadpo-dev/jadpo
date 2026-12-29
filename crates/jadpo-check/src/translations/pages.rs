@@ -384,9 +384,9 @@ fn general_words(
         );
     }
     let after = match &model.shows {
-        Shows::List { after, .. } => after.as_ref(),
+        Shows::List { after, .. } | Shows::Drawn { after, .. } => after.as_ref(),
         Shows::Board(board) => board.after.as_ref(),
-        Shows::Record { .. } | Shows::Drawn { .. } => None,
+        Shows::Record { .. } => None,
     };
     if after.is_some() {
         say(

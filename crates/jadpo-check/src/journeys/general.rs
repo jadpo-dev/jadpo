@@ -81,8 +81,9 @@ pub enum Shows {
     },
     /// A board's cards.
     Board(Board),
-    /// A list its component draws: what each item is.
-    Drawn { item: String },
+    /// A list its component draws: what each item is, and what asks for the
+    /// items after those shown.
+    Drawn { item: String, after: Option<String> },
 }
 
 /// One page, without positions.
@@ -435,9 +436,15 @@ impl<'a> Reader<'a> {
                 );
                 return read;
             }
-            (Some((Ty::Named(item), _)), _) if component.is_some() => {
+            (Some((Ty::Named(item), paged)), _) if component.is_some() => {
                 self.about_one(&get, &load);
-                Shows::Drawn { item: item.clone() }
+                Shows::Drawn {
+                    item: item.clone(),
+                    after: match paged {
+                        true => self.after(route, load_at),
+                        false => None,
+                    },
+                }
             }
             (Some((Ty::Named(item), paged)), _) => {
                 self.about_one(&get, &load);

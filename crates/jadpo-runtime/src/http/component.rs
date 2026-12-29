@@ -20,7 +20,7 @@ use serde_json::{Map, Value as Json, json};
 
 use super::forms::Reader;
 use super::look::policy;
-use super::pages::{CSRF, ELSEWHERE, KEY, asked, form, translated, why};
+use super::pages::{CSRF, ELSEWHERE, KEY, asked, field, form, translated, why};
 use super::script::added;
 use super::trie::segments;
 use super::{
@@ -47,17 +47,22 @@ pub(super) async fn element(
     csrf: Option<&str>,
 ) -> Result<String, Option<Box<crate::Fault>>> {
     let component = page.component.as_ref().ok_or(None)?;
-    let data: Json = serde_json::from_slice(answered).map_err(|_| None)?;
+    let mut data: Json = serde_json::from_slice(answered).map_err(|_| None)?;
     let output = app
         .table
         .routes
         .get(page.load as usize)
         .and_then(|route| route.output)
         .ok_or(None)?;
-    let value = app
+    let mut value = app
         .codecs
         .read(output, &data, &Path::default(), &mut Vec::new())
         .ok_or(None)?;
+    // It is given the items of a `Page`, and the page links to the rest.
+    if component.more.is_some() {
+        value = field(&value, "items").ok_or(None)?.clone();
+        data = data.get_mut("items").ok_or(None)?.take();
+    }
     let Reader { locale, plan, .. } = reader;
     let (name, _) = jadpo_std::LOCALES.get(locale as usize).ok_or(None)?;
     let mut args = vec![

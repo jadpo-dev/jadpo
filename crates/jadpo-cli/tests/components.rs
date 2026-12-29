@@ -52,7 +52,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/routes/api_piles.jadpo",
-        "use errands/types { PileView }\nuse errands/queries { see_piles }\n\n/// The board.\nroutes ApiPiles {\n    prefix: /api/piles\n\n    /// Its piles.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<PileView>\n        run: see_piles()\n    }\n}\n",
+        "use errands/types { FindPiles, PileView }\nuse errands/queries { see_piles, piles_by_title }\n\n/// The board.\nroutes ApiPiles {\n    prefix: /api/piles\n\n    /// Its piles.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<PileView>\n        run: see_piles()\n    }\n\n    /// A few of them.\n    GET /some {\n        authentication: RouteAuthentication.none\n        input: FindPiles\n        output: Page<PileView>\n        run: piles_by_title(input)\n    }\n}\n",
     ),
     (
         "domains/errands/routes/api_errands.jadpo",
@@ -75,8 +75,64 @@ const FILES: &[(&str, &str)] = &[
         "use errands/components { Piles }\n\n/// Everything to be done.\npage SeeBoard {\n    path: /board\n    load: GET /api/piles\n    component: Piles {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n        settings: {\n            piles_on_screen: 4\n        }\n    }\n}\n",
     ),
     (
+        "domains/errands/types/trolley_stage.jadpo",
+        "/// Where a trolley is.\ntype TrolleyStage = Enum {\n    out\n    back\n}\n",
+    ),
+    (
+        "domains/errands/entities/trolley.jadpo",
+        "use errands/types { TrolleyStage }\n\n/// A trolley someone took out.\nentity Trolley {\n    id: Uuid\n    spot: Text\n    stage: TrolleyStage\n\n    lifecycle: {\n        initial: {\n            stage: TrolleyStage.out\n        }\n        transitions: {\n            hand_in: {\n                when: stage == TrolleyStage.out\n                set: {\n                    stage: TrolleyStage.back\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/types/trolley_view.jadpo",
+        "use errands/entities { Trolley }\n\n/// A trolley, as its page shows it.\ntype TrolleyView = Output {\n    pick: [Trolley.spot, Trolley.stage]\n}\n",
+    ),
+    (
+        "domains/errands/types/park_trolley.jadpo",
+        "/// Where a trolley was left.\ntype ParkTrolley = Input {\n    spot: Text\n}\n",
+    ),
+    (
+        "domains/errands/types/find_piles.jadpo",
+        "/// Which piles to show.\ntype FindPiles = Input {\n    page_size: PageSize {\n        default: 2\n    }\n    after: PageCursor {\n        optional: true\n    }\n}\n",
+    ),
+    (
+        "domains/errands/queries/trolley_by_id.jadpo",
+        "use errands/entities { Trolley, TrolleyNotFound }\nuse errands/types { TrolleyView }\n\n/// One trolley.\nquery trolley_by_id(trolley_id: Trolley.id) fails TrolleyNotFound -> TrolleyView {\n    from: Trolley\n    where: Trolley.id == trolley_id\n    missing: TrolleyNotFound\n}\n",
+    ),
+    (
+        "domains/errands/queries/piles_by_title.jadpo",
+        "use errands/entities { Errand, Pile }\nuse errands/types { FindPiles, PileView }\n\n/// Some of the piles, and what is in each.\nquery piles_by_title(input: FindPiles) -> Page<PileView> {\n    from: Pile\n    order: [Pile.title asc]\n    include: {\n        errands: {\n            via: Errand.pile_id\n            order: [Errand.title asc]\n            limit: 100\n        }\n    }\n    page: {\n        size: input.page_size\n        after: input.after\n    }\n}\n",
+    ),
+    (
+        "domains/errands/actions/park_trolley_at.jadpo",
+        "use errands/entities { Trolley, TrolleyNotFound }\nuse errands/types { ParkTrolley }\n\n/// Says where a trolley was left.\naction park_trolley_at(\n    trolley_id: Trolley.id,\n    input: ParkTrolley\n) fails TrolleyNotFound -> Unit {\n    attempt Trolley.update(trolley_id) {\n        set: {\n            spot: input.spot\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/routes/api_trolleys.jadpo",
+        "use errands/entities { Trolley }\nuse errands/types { ParkTrolley, TrolleyView }\nuse errands/queries { trolley_by_id }\nuse errands/actions { park_trolley_at }\n\n/// Trolleys.\nroutes ApiTrolleys {\n    prefix: /api/trolleys\n\n    /// One of them.\n    GET /{trolley_id: Trolley.id} {\n        authentication: RouteAuthentication.none\n        output: TrolleyView\n        run: trolley_by_id(trolley_id)\n    }\n\n    /// Says where it was left.\n    POST /{trolley_id: Trolley.id}/spot {\n        authentication: RouteAuthentication.none\n        input: ParkTrolley\n        status: SuccessStatus.no_content\n        run: park_trolley_at(trolley_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.jadpo",
+        "use errands/types { TrolleyView }\n\n/// Where a trolley is.\ncomponent TrolleyMap {\n    takes: TrolleyView\n    calls: {\n        park: [spot]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.html",
+        "<p class=\"spot\">{{ data.spot }}</p>\n<p>{{ words.help_text }}</p>\n",
+    ),
+    (
+        "domains/errands/components/trolley_map.js",
+        "function start(el, { data, call }) {\n  el.addEventListener('click', () => call.park({ spot: `${data.spot}, by the door` }));\n}\n",
+    ),
+    (
+        "domains/errands/journeys/follow_trolley.jadpo",
+        "use errands/components { TrolleyMap }\nuse errands/entities { Trolley }\n\n/// Someone takes a trolley and brings it back.\njourney FollowTrolley {\n    path: /trolleys/{trolley_id}\n    load: GET /api/trolleys/{trolley_id}\n    component: TrolleyMap {\n        calls: {\n            park: POST /api/trolleys/{trolley_id}/spot\n        }\n    }\n\n    stages: Trolley.stage {\n        out: {\n            waits_for: {\n                you: 1h\n            }\n        }\n        back: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/pages/see_some_piles.jadpo",
+        "use errands/components { Piles }\n\n/// The piles, a few at a time.\npage SeeSomePiles {\n    path: /piles\n    load: GET /api/piles/some\n    component: Piles {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n    }\n}\n",
+    ),
+    (
         "domains/errands/translations/en_gb.jadpo",
-        "translations {\n    see_board: \"The board\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
+        "translations {\n    see_board: \"The board\"\n    see_some_piles: \"Some piles\" {\n        more: \"More piles\"\n    }\n    follow_trolley: {\n        stages: {\n            out: \"Your trolley\"\n            back: \"Thanks for bringing it back\"\n        }\n    }\n    trolley_map: {\n        help_text: \"Bring it back when you can.\"\n    }\n    trolley_not_found: \"That trolley isn't there.\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
     ),
     (
         "app.css",
@@ -367,6 +423,74 @@ pub(crate) fn a_call_too_large_is_answered_as_one(origin: &str, send: Send<'_>) 
     assert!(body.starts_with('{'), "{start}");
 }
 
+/// A component on a journey's page, at each stage, and one given a list that
+/// comes a page at a time.
+pub(crate) fn a_journey_and_a_long_list_have_components(
+    origin: &str,
+    send: Send<'_>,
+    sql: &dyn Fn(&str),
+) {
+    let trolley = "00000000-0000-4000-8000-0000000000c1";
+    sql(&format!(
+        "INSERT INTO trolley (id, spot, stage) VALUES ('{trolley}', 'Shed <2>', 'out');"
+    ));
+    let get = |path: &str| send("GET", path, &[], "");
+    let page = format!("/trolleys/{trolley}");
+    let (status, _, html) = get(&page);
+    assert_eq!(status, 200, "{html}");
+    assert!(html.contains("<h1>Your trolley</h1>"), "{html}");
+    let (_, drawn) = html
+        .split_once("<div class=\"component-trolley-map\" ")
+        .expect("drawn");
+    assert!(
+        drawn.contains("<p class=\"spot\">Shed &lt;2&gt;</p>"),
+        "{html}"
+    );
+    assert!(drawn.contains("Bring it back when you can."), "{html}");
+    assert_eq!(html.matches("<script src=\"").count(), 2, "{html}");
+
+    // Its call goes to the journey's address, which gives the route its id.
+    let form = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("accept", "application/json"),
+        ("origin", origin),
+    ];
+    let park = |call: &str| {
+        let sent = format!("_call={call}&_sent=%7B%22spot%22%3A%22Yard%22%7D");
+        send("POST", &page, &form, &sent)
+    };
+    assert_eq!(park("lose").0, 400);
+    let (status, _, body) = park("park");
+    assert_eq!(status, 204, "{body}");
+    sql(&format!(
+        "UPDATE trolley SET stage = 'back' WHERE id = '{trolley}';"
+    ));
+    let (_, _, html) = get(&page);
+    assert!(
+        html.contains("<h1>Thanks for bringing it back</h1>")
+            && html.contains("<p class=\"spot\">Yard</p>"),
+        "{html}"
+    );
+    // A page that can't be read draws no component.
+    let (status, _, html) = get("/trolleys/00000000-0000-4000-8000-0000000000c9");
+    assert_eq!(status, 404, "{html}");
+    assert!(!html.contains("component-trolley-map"), "{html}");
+
+    // Two piles, a link to the third, and none after that.
+    let (status, _, html) = get("/piles");
+    assert_eq!(status, 200, "{html}");
+    assert_eq!(html.matches(" data-pile=\"").count(), 2, "{html}");
+    let (before, rest) = html.split_once(">More piles</a>").expect("a link");
+    assert!(before.contains("class=\"component-piles\""), "{html}");
+    assert!(!rest.contains("data-pile"), "{html}");
+    let (_, next) = before.rsplit_once("href=\"").expect("its address");
+    let next = next.split_once('"').expect("its end").0;
+    let (status, _, html) = get(&format!("/piles{}", unescaped(next)));
+    assert_eq!(status, 200, "{html}");
+    assert_eq!(html.matches(" data-pile=\"").count(), 1, "{html}");
+    assert!(!html.contains("More piles"), "{html}");
+}
+
 #[test]
 fn jadpo_dev_draws_a_component_and_answers_its_calls() {
     if !jadpo_test::live() {
@@ -390,4 +514,7 @@ fn jadpo_dev_draws_a_component_and_answers_its_calls() {
         crate::drawn_people::changed(&url, sql)
     });
     a_call_too_large_is_answered_as_one("http://localhost", send);
+    a_journey_and_a_long_list_have_components("http://localhost", send, &|sql| {
+        crate::drawn_people::changed(&url, sql)
+    });
 }

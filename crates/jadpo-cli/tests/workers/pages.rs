@@ -157,18 +157,17 @@ fn workerd_draws_a_component() {
         &wrangler,
         &[("DATABASE_URL", database.worker.as_str())],
     );
-    components::a_board_is_drawn_and_its_errands_are_moved(
-        "http://kiosk",
-        &|method, path, headers, body| {
-            let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
-            sent.extend(headers);
-            let (status, _, bytes) = worker.exchange(method, path, &sent, body);
-            // As it came, since a hash in it is told apart by its case.
-            let head = worker.last_head.lock().expect("the last head").clone();
-            (status, head, String::from_utf8(bytes).expect("text"))
-        },
-        &|sql| changed(&database.native, sql),
-    );
+    let send: components::Send<'_> = &|method, path, headers, body| {
+        let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
+        sent.extend(headers);
+        let (status, _, bytes) = worker.exchange(method, path, &sent, body);
+        // As it came, since a hash in it is told apart by its case.
+        let head = worker.last_head.lock().expect("the last head").clone();
+        (status, head, String::from_utf8(bytes).expect("text"))
+    };
+    let sql = |sql: &str| changed(&database.native, sql);
+    components::a_board_is_drawn_and_its_errands_are_moved("http://kiosk", send, &sql);
+    components::a_journey_and_a_long_list_have_components("http://kiosk", send, &sql);
 }
 
 /// Signing in from a page (chunk PG6b): an expense claim goes from its form

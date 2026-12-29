@@ -1701,6 +1701,9 @@ fn a_deployable_draws_a_component() {
         super::drawn_people::changed(&url, sql);
     });
     super::components::a_call_too_large_is_answered_as_one(&origin, send);
+    super::components::a_journey_and_a_long_list_have_components(&origin, send, &|sql| {
+        super::drawn_people::changed(&url, sql);
+    });
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

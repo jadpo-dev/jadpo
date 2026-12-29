@@ -2883,6 +2883,44 @@ in the page's own address needn't be sent.
 A page about one record can have a component too, beside its `show:` and
 `actions:`.
 
+A route may return a `Page` of what a component takes in `[ ]`. The component is
+given the items of one page, and Jadpo draws the link to the rest under it, which
+the language files call `more:`, as it does [under a list](#general-pages).
+
+### On a journey's page
+
+A [journey](#journeys) has a component the same way. This one draws a map of
+where a parcel has been:
+
+```jadpo fragment
+journey FollowParcel {
+    path: /parcels/{parcel_id}
+    load: GET /api/parcels/{parcel_id}
+    component: ParcelMap {
+        calls: {
+            leave_at: POST /api/parcels/{parcel_id}/safe_place
+        }
+    }
+
+    stages: Parcel.stage {
+        on_its_way: {
+            waits_for: {
+                courier: 2d
+            }
+        }
+        delivered: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+It is drawn at every stage, under the stage's title and `say:` and above what
+`show:` lists and the stage's buttons. To draw something at some stages only,
+give the component a `Bool` that says so in what the route returns.
+
+A journey's form doesn't draw it, since there is nothing to show yet.
+
 ### Its words
 
 A component holds no words. They are in the domain's language files, under its
@@ -3379,8 +3417,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
 | Jadpo's script, on a page that needs it | Built. |
-| An app's own components, on a general page | Built, in `jadpo dev`, native deployables and Workers. |
-| A component on a journey's page, or of a route that returns a `Page` | Not built yet. |
+| An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
 | Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
 
 ### Errors

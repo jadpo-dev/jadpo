@@ -1149,8 +1149,17 @@ fn body(
         let answered = serde_json::from_slice(answered).ok()?;
         inside.push_str(&super::board::drawn(reader, shown, board, &answered)?);
     }
-    if page.component.is_some() {
+    if let Some(component) = &page.component {
         inside.push_str(shown.element.as_deref()?);
+        if component.more.is_some() {
+            let answered = serde_json::from_slice(answered).ok()?;
+            inside.push_str(&listing::more(
+                reader,
+                shown,
+                component.more.as_ref(),
+                &answered,
+            )?);
+        }
     }
     inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();

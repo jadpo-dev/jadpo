@@ -296,9 +296,17 @@ pub fn words(
 /// The key of the template of each component on a page whose routes are all
 /// `served`.
 pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> Vec<Key> {
-    super::models(db, project)
-        .filter(|page| served(&page.load))
-        .filter_map(|page| page.component.as_ref())
+    let pages = super::models(db, project).map(|page| (&page.load, &page.component));
+    let journeys = project
+        .files(db)
+        .iter()
+        .flat_map(|file| super::journeys_in(db, project, *file))
+        .filter_map(|read| read.model.as_ref())
+        .map(|journey| (&journey.load, &journey.component));
+    pages
+        .chain(journeys)
+        .filter(|(load, _)| served(load))
+        .filter_map(|(_, component)| component.as_ref())
         .filter(|used| used.calls.iter().all(|call| served(&call.route)))
         .filter_map(|used| {
             let read = find(db, project, &used.domain, &used.name)?;
@@ -395,9 +403,12 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 Ownership::Domain(domain) => domain.as_str(),
                 _ => "",
             };
-            super::pages_in(db, project, *file)
-                .iter()
-                .filter_map(move |page| Some((domain, page.uses.as_deref()?)))
+            let pages = super::pages_in(db, project, *file).iter();
+            let journeys = super::journeys_in(db, project, *file).iter();
+            pages
+                .map(|page| &page.uses)
+                .chain(journeys.map(|journey| &journey.uses))
+                .filter_map(move |used| Some((domain, used.as_deref()?)))
         })
         .collect();
     for read in reads(db, project) {
