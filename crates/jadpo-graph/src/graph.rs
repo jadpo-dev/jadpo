@@ -32,6 +32,8 @@ pub struct Graph {
     edges: Vec<Edge>,
     /// The same edges sorted by `to`, kind, then `from`.
     incoming: Vec<Edge>,
+    /// Each node whose parent is a node, as `(parent, child)`, sorted.
+    children: Vec<(NodeId, NodeId)>,
 }
 
 impl Graph {
@@ -143,9 +145,11 @@ impl Graph {
 
     /// The nodes whose parent is `parent`, in key order.
     pub fn children(&self, parent: NodeId) -> impl Iterator<Item = NodeId> + '_ {
-        let key = &self.node(parent).key;
-        self.ids()
-            .filter(move |&id| self.node(id).parent.as_ref() == Some(key))
+        let start = self.children.partition_point(|&(of, _)| of < parent);
+        self.children[start..]
+            .iter()
+            .take_while(move |&&(of, _)| of == parent)
+            .map(|&(_, child)| child)
     }
 
     /// The fields of a type, entity, variant or failure, in the order they
@@ -215,10 +219,17 @@ impl Builder {
         edges.dedup();
         let mut incoming = edges.clone();
         incoming.sort_by_key(|e| (e.to, e.kind, e.from));
+        let mut children: Vec<(NodeId, NodeId)> = nodes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, node)| Some((find(node.parent.as_ref()?)?, NodeId(i as u32))))
+            .collect();
+        children.sort_unstable();
         Graph {
             nodes,
             edges,
             incoming,
+            children,
         }
     }
 }
