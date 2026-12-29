@@ -32,7 +32,7 @@ use super::{
     Request, Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode,
     placeholders, runtime_failure,
 };
-use super::{photo, price};
+use super::{chart, photo, price, timeline};
 use crate::ctx::PageReader;
 use crate::{Ctx, Executor};
 
@@ -1372,6 +1372,9 @@ fn body(
             let words = escape_html(&reader.said(&counts.words, found)?);
             inside.push_str(&format!("<p class=\"found\">{words}</p>"));
         }
+        if let (Some(chart), Some(list)) = (&page.chart, &page.list) {
+            inside.push_str(&chart::of(reader, chart, list, &sent)?);
+        }
         inside.push_str(&listing::sorts(reader, shown)?);
     }
     if let Some(list) = &page.list {
@@ -1422,6 +1425,9 @@ fn body(
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
     }
     inside.push_str(&texts_said);
+    if let Some(timeline) = &page.timeline {
+        inside.push_str(&timeline::drawn(reader, timeline, &record)?);
+    }
     inside.push_str(&listing::links(reader, page, false)?);
     Some(Body {
         about: about(reader, page, &record, &say)?,

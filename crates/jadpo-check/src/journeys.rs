@@ -18,6 +18,7 @@ mod general;
 mod kept;
 mod leave;
 mod people;
+mod records;
 
 use std::sync::Arc;
 
@@ -35,7 +36,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 12] = [
+pub const ITEMS: [&str; 13] = [
     "path",
     "load",
     "refresh_on",
@@ -45,6 +46,7 @@ pub const ITEMS: [&str; 12] = [
     "component",
     "photo",
     "show",
+    "timeline",
     "rows",
     "each",
     "stages",
@@ -63,6 +65,7 @@ pub use general::{
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
+pub use records::{Chart, Timeline};
 
 /// What a journey will hold, each a later chunk's.
 const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
@@ -120,6 +123,8 @@ pub struct JourneyModel {
     pub photo: Option<String>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
+    /// The stages its record has been through, shown at every stage.
+    pub timeline: Option<Timeline>,
     /// The list it shows at every stage, a field of its record.
     pub rows: Option<Listing>,
     /// The entity it follows, and the field that holds the stage.
@@ -963,6 +968,8 @@ impl<'a> Reader<'a> {
                 };
                 let photo = item("photo")
                     .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
+                let timeline = item("timeline")
+                    .and_then(|(_, member, key)| self.timeline(member, key.clone(), &output));
                 let rows = self.record_rows(item("rows"), item("each"), &output, segments);
                 let Followed {
                     entity,
@@ -980,6 +987,7 @@ impl<'a> Reader<'a> {
                     component,
                     photo,
                     facts,
+                    timeline,
                     rows,
                     entity,
                     field,

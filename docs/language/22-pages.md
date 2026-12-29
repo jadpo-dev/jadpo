@@ -1522,6 +1522,7 @@ show_recipe: "{name}" {
 | `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
 | `none:` | What an empty list says. | yes, for a list |
 | `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
+| `timeline:`, and `chart:` with `across:` and `up:` | What [each of them](#showing-records) is called. | yes, with either |
 | `show:`, and a field's `hint:` | What each field shown is called, and [what explains it](#explaining-what-is-shown). | yes, with `show:`; `hint:` is optional |
 | `links:` | What each link says. | yes, with `links:` |
 
@@ -2050,6 +2051,339 @@ words need nothing more.
 
 Use them when people come for one part of several. Leave short pages open: a
 heading that has to be pressed hides what is under it.
+
+## Showing records
+<!-- topic: showing-records -->
+
+A list, a stage and a set of numbers each have a look that suits them. Most of
+it follows from what a page already says, and a timeline and a chart are asked
+for. Here a ferry company has a page of its voyages:
+
+```jadpo check project=ferry file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=ferry file=policy.jadpo hidden
+use sailings
+
+policy {
+    actions: {
+        sailings.list_voyages: [Access.public]
+        sailings.show_voyage: [Access.public]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_stage.jadpo hidden
+/// Where a voyage is.
+type VoyageStage = Enum {
+    boarding
+    docked
+    cancelled
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/entities/voyage.jadpo hidden
+use sailings/types { VoyageStage }
+
+/// One voyage.
+entity Voyage {
+    id: Uuid
+    stage: VoyageStage
+
+    lifecycle: {
+        initial: {
+            stage: VoyageStage.boarding
+        }
+        transitions: {
+            arrive: {
+                when: stage == VoyageStage.boarding
+                set: {
+                    stage: VoyageStage.docked
+                }
+            }
+            cancel: {
+                when: stage == VoyageStage.boarding
+                set: {
+                    stage: VoyageStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_row.jadpo hidden
+use sailings/entities { Voyage }
+use sailings/types { VoyageStage }
+
+/// A voyage in the list.
+type VoyageRow = Output {
+    id: Voyage.id
+    port_name: Text
+    stage: VoyageStage
+    leaves_on: CalendarDate
+    cars: Int
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/stage_came.jadpo hidden
+use sailings/types { VoyageStage }
+
+/// When a voyage reached a stage.
+type StageCame = Output {
+    stage: VoyageStage
+    came_at: Instant
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_view.jadpo hidden
+use sailings/types { StageCame, VoyageStage }
+
+/// One voyage.
+type VoyageView = Output {
+    port_name: Text
+    stage: VoyageStage
+    stages_so_far: List<StageCame>
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/actions/list_voyages.jadpo hidden
+use sailings/types { VoyageRow }
+
+/// Every voyage.
+action list_voyages() -> List<VoyageRow> {
+    return []
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/actions/show_voyage.jadpo hidden
+use sailings/entities { Voyage }
+use sailings/types { StageCame, VoyageStage, VoyageView }
+
+/// One voyage.
+action show_voyage(voyage_id: Voyage.id) -> VoyageView {
+    return VoyageView {
+        port_name: "Oban"
+        stage: VoyageStage.boarding
+        stages_so_far: [
+            StageCame {
+                stage: VoyageStage.boarding
+                came_at: Instant("2026-05-12T10:05:00Z")
+            }
+        ]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden migrate=initial
+use sailings/entities { Voyage }
+use sailings/types { VoyageRow, VoyageView }
+use sailings/actions { list_voyages, show_voyage }
+
+/// Voyages.
+routes ApiVoyages {
+    prefix: /api/voyages
+
+    /// Every one.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<VoyageRow>
+        run: list_voyages()
+    }
+
+    /// One.
+    GET /{voyage_id: Voyage.id} {
+        authentication: RouteAuthentication.none
+        output: VoyageView
+        run: show_voyage(voyage_id)
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/translations/en_gb.jadpo hidden
+translations {
+    voyage_stage: {
+        boarding: "Boarding"
+        docked: "Docked"
+        cancelled: "Cancelled"
+    }
+    see_voyages: "Voyages" {
+        sort: "Sort by" {
+            soonest: "Soonest"
+            latest: "Latest"
+            fullest: "Fullest"
+        }
+        chart: "Cars carried each day" {
+            across: "Day"
+            up: "Cars"
+        }
+        each: "{port_name}" {
+            show: {
+                stage: "Stage"
+                leaves_on: "Leaves on"
+                cars: "Cars"
+            }
+        }
+        none: "No voyages yet."
+    }
+    sail_across: {
+        timeline: "What has happened"
+        stages: {
+            boarding: "Boarding for {port_name}"
+            docked: "Docked in {port_name}"
+            cancelled: "This voyage is cancelled"
+        }
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/pages/see_voyages.jadpo
+use sailings/types { VoyageRow }
+
+/// Every voyage.
+page SeeVoyages {
+    path: /voyages
+    load: GET /api/voyages
+    sort: {
+        soonest: [VoyageRow.leaves_on asc]
+        latest: [VoyageRow.leaves_on desc]
+        fullest: [VoyageRow.cars desc]
+    }
+    chart: {
+        across: VoyageRow.leaves_on
+        up: VoyageRow.cars
+    }
+    each: {
+        goes_to: /voyages/{voyage_id}
+        show: [stage, leaves_on, cars]
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `show: [stage, leaves_on, cars]` | Shows three facts of each row, so the list is [a table](#a-list-as-a-table) where there is room. |
+| `stage` in it | Is an enum, so it is [a tag](#tags). |
+| `soonest:` and `latest:` | Let the heading "Leaves on" sort the table, one way and then the other. |
+| `chart:` | Draws [a chart](#charts) of the same rows, above them. |
+
+### A list as a table
+
+A list whose `show:` names two fields or more is a table on a wide screen, and
+rows on a phone. There is nothing to write for it.
+
+- **Its columns are what `show:` lists,** in that order, after what each row is
+  called. Numbers and money line up on the right.
+- **A heading sorts the table** when one of the page's `sort:` orders is by its
+  field. Pressing it again turns the order round, when the page has both ways.
+  An order by a field with no column stays above the table, and on a phone they
+  all do.
+- **It follows the room it has, not the screen,** so a list in a narrow part of
+  a page stays as rows.
+- **The lists on a [front page](#pages-of-words), on a [board's](#boards) cards
+  and in a form's check** stay as they are.
+
+### Tags
+
+An enum that `show:` names is drawn as a tag. The tag always says the value's
+name, so its colour is never the only sign.
+
+A stage of a [journey](#journeys) takes its colour from what the journey says of
+it: `ends: Ending.goal` is green, `ends: Ending.stopped` is red, and
+`waits_for:` is amber. An enum that is no journey's stage is grey, since Jadpo
+can't tell what its values mean. So is a stage that two journeys say different
+things of.
+
+### A person's picture
+
+When a row or a page is about someone who can sign in, its
+[`photo:`](#photos-and-prices) is a circle. Someone with no picture has their
+initials there instead. Jadpo tells by the `id` of what the route returns: it is
+the id of the entity that `principal { user: }` names.
+
+The initials come from the fields that the photo's own words write, so
+`photo: "Picture of {name}"` gives "AL" for Ann Lee.
+
+### A timeline
+
+`timeline:` shows the stages a record has been through, each with when it was.
+A journey can have one, and so can a page about one record:
+
+```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo
+use sailings/entities { Voyage }
+use sailings/types { VoyageView }
+
+/// Someone sails.
+journey SailAcross {
+    path: /voyages/{voyage_id}
+    load: GET /api/voyages/{voyage_id}
+    timeline: VoyageView.stages_so_far
+
+    stages: Voyage.stage {
+        boarding: {
+            waits_for: {
+                crew: 1h
+            }
+        }
+        docked: {
+            ends: Ending.goal
+        }
+        cancelled: {
+            ends: Ending.stopped
+        }
+    }
+}
+```
+
+It names a field that is a `List` of an `Output`. Each of those has one enum,
+the stage, and one `Instant` or `CalendarDate`, when it was. Anything else is
+[`page.part_invalid`](../errors/page.part_invalid.md).
+
+- **The oldest is first,** in whatever order the route lists them. The last is
+  marked as where the record is now.
+- **The app keeps the list.** Jadpo doesn't record when a stage changed, so
+  write it down in the action that changes it.
+- **Its words are the heading over it,** `timeline: "What has happened"`, beside
+  `stages:` or in the page's own. The stages have their enum's names.
+
+### Charts
+
+`chart:` draws a number from every row a page lists, `up:`, against what each is
+of, `across:`.
+
+- **A date or a time makes a line,** in the order of time and spaced by it.
+  Anything else makes a bar for each row, in the order of the list.
+- **`up:` is a whole number, a `Decimal`, `Money` or a `Duration`.** Nought is
+  always on the chart, so no difference looks larger than it is. A row with
+  nothing in either field is left out.
+- **It is of what the page shows,** so a [search](#general-pages) changes it.
+- **It needs all the rows.** A route that returns a `Page` gives some at a time,
+  so a page of one can't have a chart.
+- **Amounts in different currencies aren't drawn,** since no one scale fits them.
+  The list still has them.
+- **A screen reader is given a table,** with the same numbers. The chart needs no
+  JavaScript.
+
+| Words | What they are |
+|---|---|
+| `chart:` | What the chart is of. |
+| `across:` and `up:` under it | What each number is of, and what the numbers are. |
 
 ## Buttons in a list
 <!-- topic: buttons-in-a-list -->
@@ -4896,6 +5230,10 @@ classes, which stay the same from release to release:
 | `.picture` | One of the app's own pictures |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
+| `.records` | A list drawn as a table |
+| `.tag` | An enum's value |
+| `.person` | A `.photo` of someone, or their initials |
+| `.timeline`, `.chart` | The stages a record has been through, and a chart |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
 
 **What `jadpo check` refuses:**
@@ -4939,6 +5277,11 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A menu for a row with more than two buttons | Built, and drawn. |
 | What explains a field a page shows, `hint:` | Built, and drawn. |
 | How many a list has, `found:` | Built, and drawn. |
+| A list with several facts as a table, sorted by its headings | Built, and drawn. |
+| Stages and other enums as tags | Built, and drawn. |
+| A person's picture in a circle, or their initials | Built, and drawn. |
+| The stages a record has been through, `timeline:` | Built, and drawn. |
+| A chart of a list's numbers, `chart:` | Built, and drawn. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
 | Several photos of a record, `more:` | Built, and drawn. |

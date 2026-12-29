@@ -24,7 +24,7 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
 /// dialog, which an older browser can't open by itself, and those drawn with
 /// a component of the app's own, to begin its script and make its calls, and
 /// those whose photo follows a choice, to change it at once, and those that
-/// show a time, to write it in its reader's own time zone.
+/// show a time or a timeline, to write it in its reader's own time zone.
 fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     let lookup = Lookup::new(db, project);
     let timed = |(item, shown): (&str, &str)| {
@@ -48,6 +48,11 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
                 || page.refresh_on.is_some()
                 || page.buttons().any(helps)
                 || page.facts().into_iter().any(timed)
+                || page.timeline.is_some()
+                || page
+                    .chart
+                    .as_ref()
+                    .is_some_and(|chart| timed((&chart.item, &chart.across)))
                 || match &page.shows {
                     Shows::Words { sections, .. } => sections
                         .iter()
@@ -71,6 +76,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
                         || form.check.as_ref().is_some_and(|check| listed(&check.rows))
                 })
                 || of(&journey.output, &journey.facts)
+                || journey.timeline.is_some()
                 || journey.rows.as_ref().is_some_and(listed)
                 || journey.refresh_on.is_some()
                 || buttons.any(helps)

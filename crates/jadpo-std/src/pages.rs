@@ -54,6 +54,12 @@ pub struct PagePlan {
     pub only: Vec<u32>,
     /// The fields shown at every stage, each beside its name.
     pub facts: Vec<PageFact>,
+    /// The stages its record has been through, shown at every stage.
+    #[serde(default)]
+    pub timeline: Option<PageTimeline>,
+    /// A chart of the rows it lists.
+    #[serde(default)]
+    pub chart: Option<PageChart>,
     /// The picture shown at every stage.
     pub photo: Option<PagePhoto>,
     /// What its record costs.
@@ -224,6 +230,10 @@ pub struct PagePhoto {
     /// The pictures after it.
     #[serde(default)]
     pub more: Option<Box<PagePhotos>>,
+    /// Whether it is of someone who uses the app, whose initials stand in
+    /// for one they don't have.
+    #[serde(default)]
+    pub person: bool,
 }
 
 /// The rest of a record's pictures (area 22, "Several photos").
@@ -255,6 +265,46 @@ pub struct PageFact {
     /// Whether it is text, which a page may have a layout for.
     #[serde(default)]
     pub text: bool,
+    /// For a stage, what each value it can have means for its record.
+    #[serde(default)]
+    pub tones: Vec<(String, PageTone)>,
+}
+
+/// What a stage means for its record, as its journey says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageTone {
+    /// Somebody has something to do.
+    Waits,
+    /// It ended as the person hoped.
+    Goal,
+    /// It ended another way.
+    Stopped,
+}
+
+/// The stages a page's record has been through (area 22, "Showing
+/// records").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageTimeline {
+    /// The record's field that lists them.
+    pub field: String,
+    /// The fields of each that hold the stage and when it was.
+    pub stage: String,
+    pub at: String,
+    /// The heading over them.
+    pub words: TranslationEntry,
+    pub tones: Vec<(String, PageTone)>,
+}
+
+/// A chart of the rows a page lists.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageChart {
+    /// The fields of each row it goes along, and that hold its numbers.
+    pub across: String,
+    pub up: String,
+    /// What it is of, and what each of those is called.
+    pub words: TranslationEntry,
+    pub across_words: TranslationEntry,
+    pub up_words: TranslationEntry,
 }
 
 /// How a page lays out what it says at length.
@@ -606,7 +656,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 72] = [
+pub const LOOK_CLASSES: [&str; 77] = [
     "breadcrumbs",
     "languages",
     "search",
@@ -626,6 +676,11 @@ pub const LOOK_CLASSES: [&str; 72] = [
     "stepper",
     "minus",
     "plus",
+    "records",
+    "tag",
+    "person",
+    "timeline",
+    "chart",
     "front",
     "picked",
     "beside",

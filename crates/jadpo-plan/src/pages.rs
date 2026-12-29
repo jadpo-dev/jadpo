@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    Board, ButtonModel, DialogPlace, JourneyModel, Layout, Link, Listing, Look, Opens, PageModel,
-    People, Person, Picture, Pressers, Price, Section, Shows, Viewer, journeys_in, pages_in,
+    Board, ButtonModel, DialogPlace, JourneyModel, Layout, Link, Listing, Look, Next, Opens,
+    PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
+    journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -18,17 +19,19 @@ use jadpo_check::translations::failures::texts;
 use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
-use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
+use jadpo_std::http::{
+    Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable, Run,
+};
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton,
-    PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind, PageForm,
-    PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount, PageList,
-    PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan, PagePrice,
-    PageRefusal, PageSearch, PageSection, PageSegment, PageSite, PageSort, PageStage, PageStep,
-    PageWords, SignInByEmail, SignInPage,
+    PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind,
+    PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount,
+    PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan,
+    PagePrice, PageRefusal, PageSearch, PageSection, PageSegment, PageSite, PageSort, PageStage,
+    PageStep, PageTimeline, PageTone, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
-use jadpo_std::{AuthenticationMethod, Builtin};
+use jadpo_std::{AuthenticationMethod, Builtin, Ending};
 
 use crate::components::Components;
 use crate::types::Types;
@@ -822,7 +825,7 @@ impl Page<'_> {
                 }),
                 None => None,
             },
-            photo: self.photo(key, choices.photo.as_ref())?,
+            photo: self.photo(key, &choices.item, choices.photo.as_ref())?,
             component: match &choices.component {
                 Some(used) => Some(Box::new(self.components.used(used, &|_| None)?)),
                 None => None,
@@ -1063,7 +1066,9 @@ impl Page<'_> {
             made_for,
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
-            photo: self.photo(&key, model.photo.as_ref())?,
+            timeline: self.timeline(&key, model.timeline.as_ref())?,
+            chart: None,
+            photo: self.photo(&key, &model.output, model.photo.as_ref())?,
             price: None,
             list: match &model.rows {
                 Some(rows) => {
@@ -1086,10 +1091,10 @@ impl Page<'_> {
         })
     }
 
-    /// The picture in the field `named`, when there is one, worded under
-    /// `key`; `None` when it has no words.
+    /// The picture `output` has in the field `named`, when there is one,
+    /// worded under `key`; `None` when it has no words.
     #[allow(clippy::option_option)]
-    fn photo(&self, key: &str, named: Option<&String>) -> Option<Option<PagePhoto>> {
+    fn photo(&self, key: &str, output: &str, named: Option<&String>) -> Option<Option<PagePhoto>> {
         let Some(field) = named else {
             return Some(None);
         };
@@ -1098,6 +1103,74 @@ impl Page<'_> {
             words: self.entry(&format!("{key}.photo"))?,
             follows: None,
             more: None,
+            person: self.is_user(output),
+        }))
+    }
+
+    /// Whether each `output` is of someone who can sign in: its `id` is
+    /// theirs.
+    fn is_user(&self, output: &str) -> bool {
+        let lookup = Lookup::new(self.db, self.project);
+        let fields = lookup.fields(output).unwrap_or_default();
+        let Some(Ty::Field(entity, named)) = fields
+            .iter()
+            .find(|field| field.name == "id")
+            .map(|field| &field.declared)
+        else {
+            return false;
+        };
+        let callers = &jadpo_check::identity::identity(self.db, self.project).variants;
+        *named == ["id"]
+            && callers
+                .iter()
+                .any(|caller| caller.kind == PrincipalKind::User && caller.entity == *entity)
+    }
+
+    /// What each value of the enum `ty` means for a record that is at it, as
+    /// the journeys that follow it say; nothing for one that is no stage, and
+    /// no word of a value two of them say differently.
+    fn tones(&self, ty: &str) -> Vec<(String, PageTone)> {
+        let lookup = Lookup::new(self.db, self.project);
+        let mut out: Vec<(String, Option<PageTone>)> = Vec::new();
+        for (_, journey) in journeys(self.db, self.project) {
+            let of = jadpo_check::journeys::asked_type(&lookup, &journey.entity, &journey.field);
+            if !matches!(of, Some(Ty::Named(held)) if held == ty) {
+                continue;
+            }
+            for stage in &journey.stages {
+                let tone = match &stage.next {
+                    Next::Waits(_) => PageTone::Waits,
+                    Next::Ends(Ending::Goal) => PageTone::Goal,
+                    Next::Ends(Ending::Stopped) => PageTone::Stopped,
+                };
+                match out.iter_mut().find(|(name, _)| *name == stage.name) {
+                    Some((_, held)) if *held != Some(tone) => *held = None,
+                    Some(_) => {}
+                    None => out.push((stage.name.clone(), Some(tone))),
+                }
+            }
+        }
+        out.into_iter()
+            .filter_map(|(name, tone)| Some((name, tone?)))
+            .collect()
+    }
+
+    /// The stages a record has been through, worded under `key`; `None` when
+    /// they have no words.
+    #[allow(clippy::option_option)]
+    fn timeline(&self, key: &str, timeline: Option<&Timeline>) -> Option<Option<PageTimeline>> {
+        let Some(held) = timeline else {
+            return Some(None);
+        };
+        let lookup = Lookup::new(self.db, self.project);
+        let ty = jadpo_check::journeys::asked_type(&lookup, &held.item, &held.stage)?;
+        let Ty::Named(ty) = &ty else { return None };
+        Some(Some(PageTimeline {
+            field: held.field.clone(),
+            stage: held.stage.clone(),
+            at: held.at.clone(),
+            words: self.entry(&format!("{key}.timeline"))?,
+            tones: self.tones(ty),
         }))
     }
 
@@ -1136,6 +1209,10 @@ impl Page<'_> {
                     },
                     hint: self.entry(&format!("{key}.show.{name}.hint")),
                     text: jadpo_check::journeys::is_text(&lookup, output, name),
+                    tones: match &ty {
+                        Ty::Named(ty) => self.tones(ty),
+                        _ => Vec::new(),
+                    },
                 })
             })
             .collect()
@@ -1166,7 +1243,7 @@ impl Page<'_> {
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
-            photo: self.photo(key, board.photo.as_ref())?,
+            photo: self.photo(key, &board.item, board.photo.as_ref())?,
             facts: self.facts(key, &board.item, &board.facts)?,
             buttons: self.pressed(key, &board.buttons),
             rows: match &board.rows {
@@ -1226,7 +1303,7 @@ impl Page<'_> {
             each: self.words(&each)?,
             none,
             opens: rows.opens.as_ref().map(opened),
-            photo: self.photo(&each, rows.photo.as_ref())?,
+            photo: self.photo(&each, &rows.item, rows.photo.as_ref())?,
             price: self.price(&each, rows.price.as_ref())?,
             facts: self.facts(&each, &rows.item, &rows.facts)?,
             buttons: self.pressed(&each, &rows.buttons),
@@ -1261,7 +1338,7 @@ impl Page<'_> {
                 buttons,
                 rows,
             } => {
-                photo = self.photo(&key, held.as_ref())?;
+                photo = self.photo(&key, output, held.as_ref())?;
                 if let Some(photo) = &mut photo {
                     photo.follows.clone_from(follows);
                     if let Some(more) = more {
@@ -1272,6 +1349,7 @@ impl Page<'_> {
                                 words: word("photo.more")?,
                                 follows: None,
                                 more: None,
+                                person: false,
                             },
                         }));
                     }
@@ -1372,6 +1450,17 @@ impl Page<'_> {
             }),
             picture,
             facts,
+            timeline: self.timeline(&key, model.timeline.as_ref())?,
+            chart: match &model.chart {
+                Some(chart) => Some(PageChart {
+                    across: chart.across.clone(),
+                    up: chart.up.clone(),
+                    words: word("chart")?,
+                    across_words: word("chart.across")?,
+                    up_words: word("chart.up")?,
+                }),
+                None => None,
+            },
             photo,
             price,
             list,

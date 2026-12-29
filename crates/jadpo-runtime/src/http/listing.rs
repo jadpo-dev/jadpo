@@ -10,7 +10,7 @@ use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
     Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageLink, PageList, PageOpens,
-    PagePlan, PageSegment, PageSort, PageWords,
+    PagePlan, PageSegment, PageSort, PageTone, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
@@ -19,7 +19,7 @@ use jadpo_value::{Value, order as value_order};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
 use super::{App, Request, Response, percent_encode};
-use super::{photo, price};
+use super::{photo, price, table};
 use crate::{Ctx, Executor};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -295,6 +295,10 @@ pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
     };
     let searched = shown.searched;
     let by = order(page, searched)?;
+    let headed = |field: &str| {
+        let list = page.list.as_ref().filter(|list| table::is_one(list));
+        list.is_some_and(|list| list.facts.iter().any(|fact| fact.field == field))
+    };
     let mut out = format!(
         "<p class=\"sorts\"><span>{}</span>",
         escape_html(&reader.says(label)?)
@@ -302,7 +306,13 @@ pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
     for held in orders {
         let to = searched.board(page, searched.only.as_deref(), Some(&held.name));
         out.push_str(&format!(
-            " <a href=\"{}\"{}>{}</a>",
+            " <a{} href=\"{}\"{}>{}</a>",
+            // A table's own heading sorts by it, where there is room for one.
+            if headed(&held.field) {
+                " data-headed"
+            } else {
+                ""
+            },
             escape_html(&to),
             current(held.name == by.name),
             escape_html(&reader.says(&held.words)?)
@@ -310,6 +320,27 @@ pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
     }
     out.push_str("</p>");
     Some(out)
+}
+
+/// Whether the page is in the order of `named`, as its heading says it, and
+/// what its heading leads to: the first order by it, or the other way round
+/// when the page has both. `None` when no order is by it.
+pub(super) fn heading(shown: &Shown<'_>, named: &str) -> Option<(&'static str, String)> {
+    let (page, searched) = (shown.page, shown.searched);
+    let (_, orders) = page.sort.as_ref()?;
+    let by = order(page, searched).filter(|by| by.field == named);
+    let mut ways = orders.iter().filter(|held| held.field == named);
+    let to = match by {
+        Some(by) => ways.find(|held| held.desc != by.desc).unwrap_or(by),
+        None => ways.next()?,
+    };
+    let sorted = match by {
+        None => "",
+        Some(by) if by.desc => " aria-sort=\"descending\"",
+        Some(_) => " aria-sort=\"ascending\"",
+    };
+    let to = searched.board(page, searched.only.as_deref(), Some(&to.name));
+    Some((sorted, to))
 }
 
 /// Says that a link leads to what is shown already.
@@ -342,9 +373,23 @@ pub(super) fn rows(
     card: Option<Row<'_>>,
 ) -> Option<String> {
     let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
-    let mut out = laid(reader, list, answered, card, &pressed)?;
+    let mut out = match card {
+        None if table::is_one(list) => table::drawn(reader, shown, list, answered, &pressed)?,
+        _ => laid(reader, list, answered, card, &pressed)?,
+    };
     out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
     Some(out)
+}
+
+/// What `answered` holds for `list`.
+pub(super) fn held<'a>(
+    list: &PageList,
+    answered: &'a serde_json::Value,
+) -> Option<&'a Vec<serde_json::Value>> {
+    match &list.field {
+        Some(field) => answered.get(field)?.as_array(),
+        None => items(answered),
+    }
 }
 
 /// The rows of `list`, each with what `pressed` gives it, or what is said
@@ -356,10 +401,7 @@ pub(super) fn laid(
     card: Option<Row<'_>>,
     pressed: &dyn Fn(Row<'_>) -> Option<String>,
 ) -> Option<String> {
-    let rows = match &list.field {
-        Some(field) => answered.get(field)?.as_array()?,
-        None => items(answered)?,
-    };
+    let rows = held(list, answered)?;
     let mut out = String::new();
     if let (true, Some(words)) = (rows.is_empty(), &list.none) {
         out.push_str(&none(reader, words)?);
@@ -494,32 +536,65 @@ fn explained(field: &str, label: &str, hint: &str) -> String {
 pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> Option<String> {
     let mut out = String::new();
     for fact in facts {
-        let value = match field(record, &fact.field)? {
-            Value::None => continue,
-            Value::Bool(true) => reader.own("page_yes", &[])?,
-            Value::Bool(false) => reader.own("page_no", &[])?,
-            Value::Variant(at) => {
-                called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?
-            }
-            value => reader.shows(value)?,
+        let Some(value) = value(reader, fact, record)? else {
+            continue;
         };
         let mut label = escape_html(&reader.says(&fact.label)?);
         if let Some(hint) = &fact.hint {
             label = explained(&fact.field, &label, &escape_html(&reader.says(hint)?));
         }
-        let mut value = escape_html(&value);
-        // The page's script writes a moment in its reader's own time zone,
-        // which no server is told.
-        if let Value::Instant(at) = field(record, &fact.field)? {
-            let at = jadpo_std::format_instant(*at);
-            value = format!("<time data-local datetime=\"{at}\">{value}</time>");
-        }
-        out.push_str(&format!("<div><dt>{label}</dt><dd>{value}</dd></div>",));
+        out.push_str(&format!("<div><dt>{label}</dt><dd>{value}</dd></div>"));
     }
     Some(match out.is_empty() {
         true => out,
         false => format!("<dl class=\"facts\">{out}</dl>"),
     })
+}
+
+/// What `record` holds for `fact`, as its reader is shown it, escaped; the
+/// inner `None` when that is nothing.
+#[allow(clippy::option_option)]
+pub(super) fn value(reader: Reader<'_>, fact: &PageFact, record: &Value) -> Option<Option<String>> {
+    let held = field(record, &fact.field)?;
+    let said = match held {
+        // Its words are always there, so its colour is never the only sign.
+        Value::Variant(at) => {
+            let said = called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?;
+            return Some(Some(tag(&fact.tones, &at.name, &escape_html(&said))));
+        }
+        Value::None => return Some(None),
+        Value::Bool(true) => reader.own("page_yes", &[])?,
+        Value::Bool(false) => reader.own("page_no", &[])?,
+        value => reader.shows(value)?,
+    };
+    let said = escape_html(&said);
+    Some(Some(match held {
+        Value::Instant(at) => local(*at, &said),
+        _ => said,
+    }))
+}
+
+/// `said`, what `value` is called, as a tag: coloured by what it means for
+/// its record when it is a stage, and grey when it isn't.
+fn tag(tones: &[(String, PageTone)], value: &str, said: &str) -> String {
+    format!("<span class=\"tag\"{}>{said}</span>", tone(tones, value))
+}
+
+/// The attribute the look colours `value` by.
+pub(super) fn tone(tones: &[(String, PageTone)], value: &str) -> &'static str {
+    match tones.iter().find(|(held, _)| held == value) {
+        Some((_, PageTone::Waits)) => " data-tone=\"waits\"",
+        Some((_, PageTone::Goal)) => " data-tone=\"goal\"",
+        Some((_, PageTone::Stopped)) => " data-tone=\"stopped\"",
+        None => "",
+    }
+}
+
+/// The moment `at`, `said` already. The page's script writes it in its
+/// reader's own time zone, which no server is told.
+pub(super) fn local(at: i64, said: &str) -> String {
+    let at = jadpo_std::format_instant(at);
+    format!("<time data-local datetime=\"{at}\">{said}</time>")
 }
 
 /// The other pages `page` leads to: those that look like buttons first,

@@ -102,7 +102,7 @@ pub fn project(files: &[(&str, &str)]) -> (tempdir::Dir, PathBuf) {
     (dir, root)
 }
 
-fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Response {
+pub fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Response {
     answer(
         root,
         jadpo_runtime::http::Request {

@@ -120,6 +120,7 @@ mod drawn_pages;
 mod drawn_payments;
 mod drawn_people;
 mod drawn_photos;
+mod drawn_records;
 mod drawn_rows;
 mod drawn_sign_in;
 mod driver_factory;
