@@ -14,8 +14,8 @@ use super::forms::{Answers, Reader};
 /// The script. A page with nothing in it to help is sent none.
 pub(super) const FIELDS: &str = include_str!("fields.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
-pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-e973ee5e.js";
-pub(super) const FIELDS_HASH: &str = "sha256-6XPuXsuh05PayWsRxCfq/ACn2zENjbsdt59SnEYyx2c=";
+pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-b8b1ba11.js";
+pub(super) const FIELDS_HASH: &str = "sha256-uLG6EdG3BgJqpa0/91qy0hr/WT/OU9KyxLedZJ6HWTQ=";
 
 /// Text that may be longer than this is written in a box of several lines,
 /// and says how much more there is room for.
@@ -52,8 +52,8 @@ fn helped(asked: &PageField) -> bool {
         Asks::Record(choices) => choices.component.is_none() && choices.photo.is_none(),
         _ => false,
     };
-    let slides = asked.shown_as == Some(Control::Slider);
-    listed || slides || steps(asked).is_some() || long(asked).is_some()
+    let shown = matches!(asked.shown_as, Some(Control::Slider | Control::Code));
+    listed || shown || steps(asked).is_some() || long(asked).is_some()
 }
 
 /// Whether the pages of the journey or page `name` have such an answer.
@@ -195,6 +195,38 @@ pub(super) fn control(
         }
         _ => None,
     }
+}
+
+/// What the first and the last day of a date range are sent as.
+pub(super) const ENDS: [&str; 2] = ["start", "end"];
+
+/// A date range: its first day, and its last.
+pub(super) fn dates(
+    reader: Reader<'_>,
+    asked: &PageField,
+    answers: &Answers,
+    around: &Around<'_>,
+) -> Option<String> {
+    let Around {
+        id,
+        label,
+        about,
+        more,
+        ..
+    } = around;
+    let mut out = format!(
+        "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"range\">"
+    );
+    for (end, called) in ENDS.iter().zip(["page_from", "page_to"]) {
+        let called = escape_html(&reader.own(called, &[])?);
+        let name = format!("{}.{end}", asked.name);
+        let day = escape_html(answers.get(&name));
+        out.push_str(&format!(
+            "<div class=\"field\"><label for=\"{id}-{end}\">{called}</label><input id=\"{id}-{end}\" name=\"{name}\" type=\"date\" value=\"{day}\"></div>"
+        ));
+    }
+    out.push_str("</div></fieldset>");
+    Some(out)
 }
 
 /// What goes under a box of several lines: the most it takes, and what the

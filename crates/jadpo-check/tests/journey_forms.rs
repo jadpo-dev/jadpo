@@ -1047,3 +1047,141 @@ fn a_form_lists_what_goes_with_the_answers() {
         );
     }
 }
+
+const ANSWERS: &str = "domains/repairs/types/book_repair_input.jadpo";
+
+/// The problems with a form that also asks for each of `asked`, a field
+/// with its type and what the form says of it.
+fn asking(asked: &[(&str, &str, &str)]) -> Vec<String> {
+    let of = |write: &dyn Fn(&(&str, &str, &str)) -> String| {
+        asked.iter().map(write).collect::<Vec<_>>().join("\n")
+    };
+    let page = PAGE.replace(
+        "fields: [bicycle, note]",
+        &format!(
+            "fields: {{\nbicycle: {{}}\nnote: {{}}\n{}\n}}",
+            of(&|(name, _, says)| format!("{name}: {{{says}}}"))
+        ),
+    );
+    let mut files = FILES.to_vec();
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    let held = |path: &str| {
+        let mut found = FILES.iter().filter(|(held, _)| *held == path);
+        found.next().expect("a file").1
+    };
+    let input = held(ANSWERS).replace(
+        "    bicycle: Text\n",
+        &format!(
+            "    bicycle: Text\n{}\n",
+            of(&|(name, ty, _)| format!("{name}: {ty}"))
+        ),
+    );
+    let english = held(ENGLISH).replace(
+        "bicycle: \"Which bicycle is it?\"\n",
+        &format!(
+            "bicycle: \"Which bicycle is it?\"\n{}\n",
+            of(&|(name, _, _)| format!("{name}: \"{name}\""))
+        ),
+    );
+    for (path, text) in &mut files {
+        match *path {
+            ANSWERS => *text = &input,
+            ENGLISH => *text = &english,
+            _ => {}
+        }
+    }
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+fn refused(asked: &[(&str, &str, &str)], message: &str) {
+    assert_eq!(
+        asking(asked),
+        [format!("{JOURNEY} journey.form_invalid: {message}")]
+    );
+}
+
+const FEW: &str = "Int { min: 1 max: 5 }";
+const SLIDER: &str = "shown_as: Control.slider";
+
+#[test]
+fn an_answer_may_say_what_it_is_given_with() {
+    let code = "Text { min_length: 6 max_length: 6 }";
+    let fine: [&[_]; 6] = [
+        &[("hours", FEW, SLIDER)],
+        &[("hours", FEW, "shown_as: Control.stars")],
+        &[("hours", code, "shown_as: Control.code")],
+        &[
+            ("low", FEW, "shown_as: Control.slider\nup_to: high"),
+            ("high", FEW, SLIDER),
+        ],
+        &[
+            ("low", "LocalTime", "up_to: high"),
+            ("high", "LocalTime", ""),
+        ],
+        &[
+            ("low", "Decimal", "up_to: high"),
+            ("high", "Decimal { optional: true }", ""),
+        ],
+    ];
+    for asked in fine {
+        assert_eq!(asking(asked), Vec::<String>::new(), "{asked:?}");
+    }
+    refused(
+        &[("hours", FEW, "shown_as: Control.slidr")],
+        "`shown_as:` doesn't say what the answer is given with",
+    );
+    for (ty, control) in [
+        ("Int", "slider"),
+        ("Text", "slider"),
+        ("Int { min: 0 max: 5 }", "stars"),
+        ("Int { min: 1 max: 11 }", "stars"),
+        ("Text { max_length: 6 }", "code"),
+        (FEW, "code"),
+    ] {
+        refused(
+            &[("hours", ty, &format!("shown_as: Control.{control}"))],
+            &format!("`hours` can't be shown as `Control.{control}`"),
+        );
+    }
+}
+
+#[test]
+fn a_slider_that_may_be_left_out_says_what_it_is_then() {
+    let optional = "Int { min: 1 max: 5 optional: true }";
+    refused(
+        &[("hours", optional, SLIDER)],
+        "Nobody could leave `hours` out",
+    );
+    let known = "Int { min: 1 max: 5 default: 2 }";
+    assert_eq!(asking(&[("hours", known, SLIDER)]), Vec::<String>::new());
+}
+
+#[test]
+fn a_range_goes_up_to_the_answer_after_it() {
+    let after = "`low` doesn't go up to the answer after it";
+    refused(&[("low", FEW, "up_to: high")], after);
+    refused(
+        &[
+            ("low", FEW, "up_to: high"),
+            ("other", FEW, ""),
+            ("high", FEW, ""),
+        ],
+        after,
+    );
+    let unlike = "`low` and `high` aren't the two ends of a range";
+    for (first, second, shown) in [
+        (FEW, "Decimal", ""),
+        ("Text", "Text", ""),
+        ("CalendarDate", "LocalDateTime", ""),
+        (FEW, FEW, SLIDER),
+    ] {
+        refused(
+            &[("low", first, "up_to: high"), ("high", second, shown)],
+            unlike,
+        );
+    }
+}

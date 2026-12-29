@@ -690,6 +690,9 @@ impl Page<'_> {
                 },
                 _ => return None,
             },
+            Codec::Standard { ty } if ty == "LocalTime" => Asks::Time,
+            Codec::Standard { ty } if ty == "LocalDateTime" => Asks::Moment,
+            Codec::Object { .. } if ty.strip_nullable().to_string() == "DateRange" => Asks::Dates,
             Codec::Enum { variants, .. } => {
                 let Ty::Named(name) = ty else { return None };
                 Asks::Value {

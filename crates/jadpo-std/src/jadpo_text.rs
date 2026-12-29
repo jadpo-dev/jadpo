@@ -321,7 +321,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 110] = [
+pub static MESSAGES: [Message; 113] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -909,7 +909,7 @@ pub static MESSAGES: [Message; 110] = [
         "Characters left: {count}",
     ),
     message(
-        "page_nothing_found",
+        "page_no_match",
         Feature::Forms,
         &[],
         "Under a long list to choose from, when what was typed is in none of it.",
@@ -928,6 +928,27 @@ pub static MESSAGES: [Message; 110] = [
         &[("count", ParamKind::Text), ("limit", ParamKind::Text)],
         "What each star someone can choose is called, and the answer when it is read over.",
         "{count} out of {limit}",
+    ),
+    message(
+        "page_answer_time",
+        Feature::Forms,
+        &[],
+        "An answer that should be a time of day isn't one.",
+        "Enter a real time.",
+    ),
+    message(
+        "page_from",
+        Feature::Forms,
+        &[],
+        "Above the first day of a range of dates.",
+        "From",
+    ),
+    message(
+        "page_to",
+        Feature::Forms,
+        &[],
+        "Above the last day of a range of dates.",
+        "To",
     ),
     message(
         "page_answer_invalid",

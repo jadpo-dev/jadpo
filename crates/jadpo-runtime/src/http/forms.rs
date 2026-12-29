@@ -77,6 +77,14 @@ impl Answers {
                     if several(asked) {
                         return picks(sent, &asked.name);
                     }
+                    if matches!(asked.asks, Asks::Dates) {
+                        let ends = fields::ENDS.map(|end| format!("{}.{end}", asked.name));
+                        let given = |end: String| {
+                            let (_, value) = sent.iter().find(|(name, _)| *name == end)?;
+                            Some((end, value.clone()))
+                        };
+                        return ends.into_iter().filter_map(given).collect();
+                    }
                     sent.iter()
                         .find(|(name, _)| *name == asked.name)
                         .map(|(name, value)| (name.clone(), value.replace("\r\n", "\n")))
@@ -106,6 +114,10 @@ impl Answers {
                 Some(serde_json::Value::Array(all)) => {
                     let ticked = all.iter().map(|one| format!("{name}.{}", text(one)));
                     out.extend(ticked.map(|name| (name, "1".to_string())));
+                }
+                Some(serde_json::Value::Object(ends)) => {
+                    let ends = ends.iter();
+                    out.extend(ends.map(|(end, held)| (format!("{name}.{end}"), text(held))));
                 }
                 Some(serde_json::Value::Bool(held)) => {
                     let held = if *held { "yes" } else { "no" };
@@ -159,7 +171,7 @@ impl Answers {
     fn all<'a>(&'a self, asked: &'a PageField) -> impl Iterator<Item = &'a (String, String)> {
         self.0.iter().filter(|(held, _)| {
             held.strip_prefix(asked.name.as_str())
-                .is_some_and(|rest| rest.is_empty() || (several(asked) && rest.starts_with('.')))
+                .is_some_and(|rest| rest.is_empty() || (parted(asked) && rest.starts_with('.')))
         })
     }
 }
@@ -281,6 +293,17 @@ pub(super) fn body<'f>(
             if several(asked) {
                 return chosen(app, asked, answers).map(|value| (asked.name.clone(), value));
             }
+            if matches!(asked.asks, Asks::Dates) {
+                let given = |(name, value): (&str, &str)| {
+                    let value = value.trim();
+                    (!value.is_empty()).then(|| (name.to_string(), value.into()))
+                };
+                let ends: serde_json::Map<_, _> =
+                    answers.picked(&asked.name).filter_map(given).collect();
+                if !ends.is_empty() {
+                    return Some((asked.name.clone(), ends.into()));
+                }
+            }
             let answer = answers.get(&asked.name);
             let value = if answer.is_empty() {
                 let nullable = matches!(
@@ -296,6 +319,11 @@ pub(super) fn body<'f>(
                         Ok(number) => number.into(),
                         Err(_) => text.into(),
                     },
+                    // A browser leaves out the seconds of a time when they
+                    // are none.
+                    (Asks::Time | Asks::Moment, text) if text.matches(':').count() == 1 => {
+                        format!("{text}:00").into()
+                    }
                     (_, text) => text.into(),
                 }
             };
@@ -390,6 +418,9 @@ impl Reader<'_> {
                 &jadpo_value::standard::MoneyOptions::default(),
             )
             .ok(),
+            Value::Record(held) if matches!(&*held.ty, "LocalTime" | "LocalDateTime") => {
+                jadpo_value::present::local_field(value, tag).ok()
+            }
             Value::Variant(at) => {
                 let words = self.app.table.enums.iter();
                 let (_, words) = words.into_iter().find(|(ty, _)| **ty == *at.ty)?;
@@ -448,7 +479,8 @@ impl Reader<'_> {
             (Asks::Whole { .. } | Asks::Decimal, "type" | "format" | "malformed") => {
                 "page_answer_number"
             }
-            (Asks::Date, _) => "page_answer_date",
+            (Asks::Date | Asks::Dates | Asks::Moment, _) => "page_answer_date",
+            (Asks::Time, _) => "page_answer_time",
             (Asks::Email, "type" | "format") => "page_answer_email",
             _ => "page_answer_invalid",
         };
@@ -462,6 +494,14 @@ impl Reader<'_> {
             _ => "page_answer_too_early",
         };
         self.own(key, &[("limit", start)])
+    }
+
+    /// The date `sent`, as this reader is shown it.
+    fn day(&self, sent: &str) -> Option<String> {
+        self.shows(&jadpo_value::standard::builtin_text(
+            jadpo_std::Builtin::CalendarDate,
+            sent,
+        )?)
     }
 
     /// `answer` to `asked`, one value, as this reader is shown it.
@@ -495,13 +535,26 @@ impl Reader<'_> {
                 .iter()
                 .find(|problem| of(&problem.field) == asked.name)
             else {
-                if let Some(low) = fields::backwards(asked, answers) {
-                    let start = self.reads(asked, low)?;
+                // Nothing is before a start that is wrong itself.
+                if let Some(low) = fields::backwards(asked, answers)
+                    && let Some(start) = self.reads(asked, low)
+                {
                     out.push((asked.name.clone(), self.too_early(asked, &start)?));
                 }
                 continue;
             };
-            out.push((asked.name.clone(), self.wrong(asked, &problem.rule)?));
+            let told = match problem.rule.as_str() {
+                "start_not_after_end" => {
+                    let start = answers.get(&format!("{}.{}", asked.name, fields::ENDS[0]));
+                    self.too_early(asked, &self.day(start)?)?
+                }
+                // One day of the two.
+                "required" if answers.picked(&asked.name).any(|(_, day)| !day.is_empty()) => {
+                    self.wrong(asked, "type")?
+                }
+                rule => self.wrong(asked, rule)?,
+            };
+            out.push((asked.name.clone(), told));
         }
         Some(out)
     }
@@ -631,6 +684,9 @@ impl Reader<'_> {
                 ));
             }
             Asks::Date => return Some(typed("type=\"date\"")),
+            Asks::Time => return Some(typed("type=\"time\"")),
+            Asks::Moment => return Some(typed("type=\"datetime-local\"")),
+            Asks::Dates => return fields::dates(*self, asked, answers, &around),
             Asks::Whole { .. } => return Some(typed("type=\"text\" inputmode=\"numeric\"")),
             Asks::Decimal => return Some(typed("type=\"text\" inputmode=\"decimal\"")),
             Asks::Flag => vec![
@@ -684,7 +740,7 @@ impl Reader<'_> {
             let nothing = match options.len() > fields::SEARCHED {
                 true => format!(
                     " data-search=\"{}\"",
-                    escape_html(&self.own("page_nothing_found", &[])?)
+                    escape_html(&self.own("page_no_match", &[])?)
                 ),
                 false => String::new(),
             };
@@ -873,6 +929,15 @@ impl Reader<'_> {
                 }
                 return Some(lines.join("\n"));
             }
+            Asks::Dates => {
+                let ends = answers
+                    .picked(&asked.name)
+                    .filter(|(_, day)| !day.is_empty());
+                let days = ends
+                    .map(|(_, day)| self.day(day))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(days.join(" – "));
+            }
             _ => {}
         }
         let answer = answers.get(&asked.name);
@@ -891,10 +956,15 @@ impl Reader<'_> {
                 .iter()
                 .find(|choice| choice.id == answer)
                 .map(|choice| choice.name.clone()),
-            Asks::Date | Asks::Whole { .. } | Asks::Decimal => self.reads(asked, answer),
-            Asks::Text | Asks::Email | Asks::Url | Asks::Several(_) | Asks::Basket(_) => {
-                Some(answer.to_string())
+            Asks::Date | Asks::Time | Asks::Moment | Asks::Whole { .. } | Asks::Decimal => {
+                self.reads(asked, answer)
             }
+            Asks::Text
+            | Asks::Email
+            | Asks::Url
+            | Asks::Dates
+            | Asks::Several(_)
+            | Asks::Basket(_) => Some(answer.to_string()),
         }
     }
 }
@@ -926,6 +996,12 @@ fn plain(words: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `asked` is answered in parts, each sent as its name, a dot and
+/// the part's.
+fn parted(asked: &PageField) -> bool {
+    several(asked) || matches!(asked.asks, Asks::Dates)
 }
 
 /// The field of the input a problem is about: `address` for

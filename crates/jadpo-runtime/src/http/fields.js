@@ -53,7 +53,7 @@
     field.setAttribute('aria-valuemin', min);
     field.setAttribute('aria-valuemax', max);
     const buttons = [-1, 1].map((by) => {
-      const button = make('button', { type: 'button', class: by < 0 ? 'less' : 'more', tabindex: '-1', 'aria-hidden': 'true' });
+      const button = make('button', { type: 'button', class: by < 0 ? 'minus' : 'plus', tabindex: '-1', 'aria-hidden': 'true' });
       button.addEventListener('click', () => step(by));
       return button;
     });
@@ -88,7 +88,11 @@
     const label = field.labels[0];
     const pair = field.closest('.range')?.querySelectorAll('input[type=range]') ?? [field];
     const [low, high] = pair;
+    // How far along the track is within the answer.
+    const along = (end) => `${((end.value - end.min) / (end.max - end.min)) * 100}%`;
     const draw = () => {
+      pair[0].style.setProperty('--low', high ? along(low) : '0%');
+      pair[0].style.setProperty('--high', along(high ?? field));
       label.dataset.now = numbers.format(field.valueAsNumber);
       // Both at the most, only the low one has anywhere to go.
       if (high) low.classList.toggle('over', low.valueAsNumber > (Number(low.min) + Number(low.max)) / 2);
@@ -98,6 +102,16 @@
       if (field === high) high.value = Math.max(low.valueAsNumber, high.valueAsNumber);
       draw();
     });
+    draw();
+    return draw;
+  }
+
+  // ---- A code in boxes
+
+  // A space it was copied with has no box.
+  function boxed(field) {
+    const draw = () => { if (/\s/.test(field.value)) field.value = field.value.replace(/\s/g, ''); };
+    field.addEventListener('input', draw);
     draw();
     return draw;
   }
@@ -217,6 +231,7 @@
     ['textarea[data-counted]', counted],
     ['input[data-min]', stepped],
     ['input[type=range]', slid],
+    ['input.code', boxed],
     ['select[data-search]', searched],
   ];
   const begun = new WeakMap();
@@ -225,7 +240,15 @@
   };
   const begin = () => each((el, work) => { if (!begun.has(el)) begun.set(el, work(el)); });
   begin();
-  // The page's own script puts a newer page in place of this one.
-  new MutationObserver(begin).observe(document.body, { childList: true });
+  // The page's own script puts a newer page in place of this one, and can't
+  // give the focus back to a list this has yet to make.
+  let focused;
+  addEventListener('focusin', ({ target }) => { if (!focused || focused.isConnected) focused = target; });
+  new MutationObserver(() => {
+    const lost = focused && !focused.isConnected && focused.getAttribute('role') === 'combobox' && focused.id;
+    begin();
+    if (lost) document.getElementById(lost)?.focus({ preventScroll: true });
+    focused = document.activeElement;
+  }).observe(document.body, { childList: true });
   addEventListener('pageshow', () => each((el) => begun.get(el)?.()));
 })();

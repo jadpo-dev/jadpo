@@ -46,6 +46,15 @@ const SHOWN_AS: &str = "shown_as";
 /// The answer that is the high end of the range this is the low end of.
 const UP_TO: &str = "up_to";
 
+/// What the two ends of a range may be, each of them or built on it.
+const ENDS: [&str; 5] = [
+    "Int",
+    "Decimal",
+    "CalendarDate",
+    "LocalTime",
+    "LocalDateTime",
+];
+
 /// The most stars there may be to choose from, and the shortest and the
 /// longest a code may be to have a box for each character.
 const STARS: i64 = 10;
@@ -767,14 +776,8 @@ impl<'a> Reader<'a> {
         };
         let ty = |name: &str| {
             let field = fields.iter().find(|field| field.name == *name)?;
-            let own = field.declared.strip_nullable();
-            let ordered = matches!(
-                self.lookup.representation(own),
-                Some(Prim::Int | Prim::Decimal | Prim::CalendarDate)
-            );
-            let timed = matches!(self.lookup.structure(own), Ty::Named(name) if matches!(name.as_str(), "LocalTime" | "LocalDateTime"));
-            let kind = self.lookup.representation(own);
-            (ordered || timed).then(|| (kind, timed.then(|| self.lookup.structure(own))))
+            let built_on = self.lookup.structure(&field.declared).to_string();
+            ENDS.contains(&built_on.as_str()).then_some(built_on)
         };
         let same = ty(&first.name).is_some() && ty(&first.name) == ty(&next.name);
         if !same || first.shown_as != next.shown_as || next.up_to.is_some() {

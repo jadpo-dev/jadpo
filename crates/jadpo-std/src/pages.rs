@@ -388,6 +388,11 @@ pub enum Asks {
     Email,
     Url,
     Date,
+    /// A time of day; a date and a time of day; and a date range's first and
+    /// last day, each sent under a name of its own.
+    Time,
+    Moment,
+    Dates,
     /// A whole number, sent as JSON's own when `number`, as text otherwise.
     Whole {
         number: bool,
@@ -513,7 +518,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 54] = [
+pub const LOOK_CLASSES: [&str; 55] = [
     "range",
     "slide",
     "over",
@@ -524,7 +529,8 @@ pub const LOOK_CLASSES: [&str; 54] = [
     "at",
     "switch",
     "stepper",
-    "less",
+    "minus",
+    "plus",
     "front",
     "picked",
     "beside",
