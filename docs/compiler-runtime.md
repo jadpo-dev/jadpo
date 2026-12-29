@@ -1423,6 +1423,52 @@ Affected tests are those that reach a node whose digest changed, by
 reverse reachability over `calls`, `runs`, `reads`, `uses` and `covers`:
 changing a type's rule re-runs the tests that reach code using the type.
 
+**A kept database gives what a fresh one gives.** On each save `jadpo dev`
+reads the project from disk as a cold start does and sets only the inputs
+that came out different (`Loaded::catch_up`, `jadpo_db`), so a save its
+watcher half saw, a file read while it was being written or a folder that
+couldn't be read is put right by the next one. A package's resource the
+app stops calling waits again, as it would after a cold start. A file that
+leaves keeps its input for when its path returns, since salsa frees none;
+once more than 64 have left, the project is loaded afresh. What a query
+reads past its inputs (where a disk store's link leads) it reports to
+salsa, which reads it again on each save.
+Functions that call each other are solved from whichever an edit reaches
+first, so each has its flow summary put in one form that doesn't depend on
+which that was (`policy/flow/rounds.rs`).
+`crates/jadpo-codegen/tests/kept_project.rs` makes long runs of seeded random
+edits to real projects (syntax broken and repaired, code moved, names
+changed across files, files added, moved and deleted) and after each one
+compares the inputs, errors, graph, manifest, plan and generated code with
+a fresh load's.
+
+The check after a one-file edit, in millions of instructions (chunk 9.5):
+
+| Edit | Golden todo, 46 files | Helpdesk, 117 files |
+|---|---|---|
+| None: the whole project from nothing | 219 | 731 |
+| A comment above everything, or a body | 34 | 89 |
+| A type's field | 42 | 144 |
+| A declaration added or removed | 84 | 177 |
+
+The rest of a save (reading the project, the build ids, the reports and
+the plan) is worked out afresh each time. Git is asked for the manifest's
+commit while the project is read and checked (`stamp::Asked`), since
+starting its processes takes longer than the check.
+
+**Checking behind the editor.** `jadpo lsp` checks on a thread of its own,
+on a second handle of the database, and goes on answering
+(`jadpo_lsp::serve`). A request that reads what the check is working out
+at that moment waits for that query alone: a hover or a definition for the
+graph, some 3 to 6 ms after an edit to helpdesk and 32 when it is first
+opened, on a busy machine. An edit stops the check that is running, by salsa's
+cancellation, before it is made: what the check had finished stays
+memoised and what it was part of the way through leaves nothing. Each
+check carries the version it read, and only the current version's errors
+are published. A request that needs every error (a code action, the hover
+of a query or a typed hole) waits for the check, and is answered
+`ContentModified` when an edit comes first.
+
 **Watch mode.** `jadpo test --watch` (`jadpo_test::watch`)
 keeps one database and compares each good check's node digests with the
 last run's; reachability also climbs from a field, variant or site to what
