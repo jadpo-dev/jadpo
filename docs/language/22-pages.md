@@ -463,6 +463,9 @@ someone must be told that it changed, use `agrees_to:` too.
   `from:` is a field of the same type that an earlier step asks for and that
   can't be left out, or something the browser
   [keeps](#kept-between-visits). When both have the name, the answer is used.
+- **An answer suits what `shown_as:` says,** and `up_to:` names the next answer,
+  of the same type
+  ([Sliders, stars and codes](#sliders-stars-and-codes)).
 - **What someone agrees to can be read and sent.** It is text, a number, money
   or a date that is never empty, and the route takes the same type.
 - **`back_to: check` shows something new,** so the form has `agrees_to:` or
@@ -3870,20 +3873,8 @@ What someone agrees to is read from its route each time their answers are
 shown. What was on the page is what is sent, so after `back_to: check` they see
 what it is now, and sending again agrees to that.
 
-What each answer's type is asked with:
-
-| Type | What someone sees |
-|---|---|
-| `Text` | A line, or a box of several lines when its `max_length:` is over 200 |
-| `Int`, `Decimal` | A line, with a phone's number keys |
-| `Email`, `Url` | A line, with a phone's keys for one |
-| `CalendarDate` | The browser's date picker |
-| `Bool` | Yes or no |
-| an enum | Its values to choose from |
-| another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
-
-Seven choices or fewer are all shown, and more are a list that opens. When
-`from:` returns a page of results, only its first page can be chosen from.
+[What each answer is asked with](#what-each-answer-is-asked-with) comes from its
+type.
 
 - **Nothing is kept on the server until it is sent.** Answers go to the browser
   and back with each step, so closing the page forgets them, and none is in the
@@ -3897,8 +3888,317 @@ Seven choices or fewer are all shown, and more are a list that opens. When
   under `jadpo: { }`
   ([Jadpo's and packages' text](10-configuration-and-time.md#jadpos-and-packages-text)).
 
+## What each answer is asked with
+<!-- topic: what-answers-are-asked-with -->
+
+Jadpo picks what suits an answer from its type and its rules. There is nothing
+to write:
+
+| Type | What someone sees |
+|---|---|
+| `Text` | A line. When its `max_length:` is over 200, a box of several lines that counts the characters left. |
+| `Int` | A line, with a phone's number keys. When it has a `min:` and a `max:` no more than 100 apart, buttons to add one or take one away. |
+| `Decimal` | A line, with a phone's number keys |
+| `Email`, `Url` | A line, with a phone's keys for one |
+| `CalendarDate`, `LocalTime`, `LocalDateTime` | The browser's own way to pick a date, a time or both |
+| `DateRange` | Two dates, "From" and "To" |
+| `Bool` | Yes or no. With a `default:`, a switch that starts as that. |
+| an enum | Its values to choose from |
+| another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
+
+Seven choices or fewer are all shown, and more are a list that opens. Over 15,
+someone can type to search it. When `from:` returns a page of results, only its
+first page can be chosen from.
+
+A switch, a slider and a number with buttons start as the field's `default:`,
+which is what the route would take if they were left out.
+
+### Sliders, stars and codes
+
+Where the type can't say, `shown_as:` does. `up_to:` makes two answers the ends
+of one range, and names the second:
+
+```jadpo check project=hall-hire file=app.jadpo hidden
+application {
+    display_name: "Halls"
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/booking_stage.jadpo hidden
+/// Where a booking is.
+type BookingStage = Enum {
+    asked
+    hall_booked
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/entities/booking.jadpo hidden migrate=initial
+use halls/types { BookingStage }
+
+/// A hall someone asked for.
+entity Booking {
+    id: Uuid
+    stage: BookingStage
+
+    lifecycle: {
+        initial: {
+            stage: BookingStage.asked
+        }
+        transitions: {
+            finish: {
+                when: stage == BookingStage.asked
+                set: {
+                    stage: BookingStage.hall_booked
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/booking_view.jadpo hidden
+use halls/entities { Booking }
+use halls/types { BookingStage }
+
+/// A booking as who asked for it sees it.
+type BookingView = Output {
+    id: Booking.id
+    hall_name: Text
+    stage: BookingStage
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/actions/show_booking.jadpo hidden
+use halls/entities { Booking }
+use halls/types { BookingStage, BookingView }
+
+/// One booking.
+action show_booking(booking_id: Booking.id) -> BookingView {
+    return BookingView {
+        id: booking_id
+        hall_name: "a hall"
+        stage: BookingStage.asked
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/actions/ask_for_hall.jadpo hidden
+use halls/entities { Booking }
+use halls/types { AskInput, BookingStage, BookingView }
+
+/// Asks for a hall.
+action ask_for_hall(input: AskInput) -> BookingView {
+    return BookingView {
+        id: Booking.id(Uuid("00000000-0000-4000-8000-0000000000b1"))
+        hall_name: "a hall"
+        stage: BookingStage.asked
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/routes/api_halls.jadpo hidden
+use halls/entities { Booking }
+use halls/types { AskInput, BookingView }
+use halls/actions { ask_for_hall, show_booking }
+
+/// Halls.
+routes ApiHalls {
+    prefix: /api/halls
+
+    /// Asks for one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: AskInput
+        output: BookingView
+        run: ask_for_hall(input)
+    }
+
+    /// One booking.
+    GET /{booking_id: Booking.id} {
+        authentication: RouteAuthentication.none
+        output: BookingView
+        run: show_booking(booking_id)
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/translations/en_gb.jadpo hidden
+translations {
+    hire_hall: {
+        form: {
+            steps: {
+                when: "Where and when" {
+                    fields: {
+                        hire_days: "Which days?" {
+                            hint: "One day is the same day twice."
+                        }
+                        doors_open: "Doors open"
+                        doors_shut: "Doors close"
+                    }
+                }
+                hall: "The hall" {
+                    fields: {
+                        lowest_price: "Lowest price"
+                        highest_price: "Highest price"
+                    }
+                }
+                last: "Nearly there" {
+                    fields: {
+                        ease_rating: "How easy was this? (optional)"
+                        letter_code: "The code in our letter" {
+                            hint: "Six digits."
+                        }
+                    }
+                }
+            }
+            check: "Check your request" {
+                send: "Ask for it"
+            }
+        }
+        stages: {
+            asked: "We've asked for {hall_name}"
+            hall_booked: "It's yours"
+        }
+    }
+}
+```
+
+```jadpo check project=hall-hire file=policy.jadpo hidden
+use halls
+
+policy {
+    actions: {
+        halls.ask_for_hall: [Access.public]
+        halls.show_booking: [Access.public]
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/ask_input.jadpo
+/// The code in the hall's letter.
+type LetterCode = Text {
+    min_length: 6
+    max_length: 6
+    pattern: "[0-9]{6}"
+}
+
+/// What someone sends to ask for a hall.
+type AskInput = Input {
+    hire_days: DateRange
+    doors_open: LocalTime
+    doors_shut: LocalTime
+    lowest_price: Int {
+        min: 0
+        max: 500
+        optional: true
+    }
+    highest_price: Int {
+        min: 0
+        max: 500
+        optional: true
+    }
+    ease_rating: Int {
+        min: 1
+        max: 5
+        optional: true
+    }
+    letter_code: LetterCode
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/journeys/hire_hall.jadpo
+use halls/entities { Booking }
+
+/// Someone asks for a hall.
+journey HireHall {
+    path: /halls/{booking_id}
+    load: GET /api/halls/{booking_id}
+
+    form: {
+        on_submit: POST /api/halls
+        steps: {
+            when: {
+                fields: {
+                    hire_days: {}
+                    doors_open: {
+                        up_to: doors_shut
+                    }
+                    doors_shut: {}
+                }
+            }
+            hall: {
+                fields: {
+                    lowest_price: {
+                        shown_as: Control.slider
+                        up_to: highest_price
+                    }
+                    highest_price: {
+                        shown_as: Control.slider
+                    }
+                }
+            }
+            last: {
+                fields: {
+                    ease_rating: {
+                        shown_as: Control.stars
+                    }
+                    letter_code: {
+                        shown_as: Control.code
+                    }
+                }
+            }
+        }
+    }
+
+    stages: Booking.stage {
+        asked: {
+            waits_for: {
+                hall: 3d
+            }
+        }
+        hall_booked: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+| Write | What someone sees | The field |
+|---|---|---|
+| `shown_as: Control.slider` | A slider from the least to the most, which says where it is | An `Int` with a `min:` and a `max:` |
+| `shown_as: Control.stars` | A star for each number | An `Int` with `min: 1` and a `max:` of 10 or less |
+| `shown_as: Control.code` | A box for each character. A phone offers the code from a text message, and spaces are taken out. | `Text` with the same `min_length:` and `max_length:`, from 3 to 12 |
+| `up_to: doors_shut` | Both side by side, or one slider with two ends. Nobody gets past it with the end before the start. | The next field in the list, of the same type: `Int`, `Decimal`, `CalendarDate`, `LocalTime` or `LocalDateTime` |
+
+- **A slider is always somewhere,** so one that can be left out needs a
+  `default:`. The two ends of a range don't: left at the least and the most,
+  they are no answer.
+- **`up_to:` lets both ends be the same.** `doors_shut` can't be 17:00 when
+  `doors_open` is 18:00. Closing after midnight needs a `LocalDateTime`.
+- **They work the same** in a form, in what a button asks for, and in what a
+  page is [searched by](#general-pages). A search doesn't check which end is
+  first.
+- **Every one works without JavaScript,** by keyboard and with a screen reader.
+  The buttons, the search, the count and the slider's number come with [a small
+  script](#pages-with-a-script).
+
 A form that asks for anything else isn't drawn yet, nor is a button that does:
-the page is drawn without it.
+the page is drawn without it. An `Instant` is one, as someone picks a time in a
+time zone, so ask for a `LocalDateTime`. A `FileUpload` is another.
 
 ## Signing in from a page
 <!-- topic: signing-in-from-a-page -->
@@ -3974,6 +4274,11 @@ with [`refresh_on:`](#pages-that-update-by-themselves), with a
 button that has [`keep_offline: true`](#pressing-with-no-connection), or with a
 [photo that follows a choice](#choosing-before-a-press).
 
+A page with [an answer that a script makes easier to
+give](#what-each-answer-is-asked-with), such as a slider or a long list, is sent
+another, `/_jadpo/fields-<hash>.js`, of about 3 KB compressed. It asks your app
+for nothing.
+
 Every page works without it. If JavaScript is off or the file doesn't arrive,
 each button is still an ordinary form and each link an ordinary link.
 
@@ -4014,7 +4319,7 @@ Every page comes styled, with nothing to set up: one column that fits a phone
 or a desktop, a green main button, and light or dark as the reader's device
 asks.
 
-- **It is sent inside the page,** about 2 KB compressed, so a first visit
+- **It is sent inside the page,** about 5 KB compressed, so a first visit
   waits for nothing else before it is drawn. The page's policy lets in that
   style and no other.
 - **Its typeface, Hanken Grotesk, is served by your app,** never a font
@@ -4128,6 +4433,11 @@ classes, which stay the same from release to release:
 | `.step` | "Step 1 of 3" |
 | `.field`, `.label`, `.hint` | One question, its label and its hint |
 | `.choices`, `.choice`, `.price`, `.left`, `.none` | What there is to choose from, one of them, its price, how many are left, and that there are none |
+| `.combo`, `.at` | A list that can be searched, and the choice the arrow keys are on |
+| `.switch`, `.stepper`, `.minus`, `.plus` | A yes or no that starts as one, a number with buttons, and the two buttons |
+| `.slide`, `.ends`, `.over` | A slider, the least and the most under it, and the low end of a range when it is on top |
+| `.range` | The two ends of a range |
+| `.stars`, `.code` | Stars to choose, and a code in boxes |
 | `.wrong`, `.refused` | A mistake beside its answer, and a refusal above the page |
 | `.basket`, `.line`, `.name`, `.count`, `.total` | What is in a basket or can be added to it, one of them, its name, how many, and what they come to |
 | `.first` | A button nobody sees, so that pressing return goes on |
@@ -4183,6 +4493,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
+| Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
+| Dates, times and date ranges in a form | Built, and drawn. |
+| Sending a file from a page | Not built yet. |
 | A front page: `picture:`, and sections with pictures, links and records | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
 | How many a link in them leads to, `count:` | Built, and drawn. |

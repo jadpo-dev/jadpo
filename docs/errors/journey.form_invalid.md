@@ -1,6 +1,6 @@
 # `journey.form_invalid`
 
-A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take.
+A form leaves out its route or its steps, asks for something twice or that its route doesn't take, or asks with a `shown_as:` or an `up_to:` that doesn't suit the answer.
 
 ## Why Jadpo refuses it
 
