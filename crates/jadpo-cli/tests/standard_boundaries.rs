@@ -648,6 +648,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes the times production path counts were taken over into the approval report, which is read and never read back as data (chunk E1c)",
     ),
     (
+        "crates/jadpo-runtime/src/observability/standins.rs",
+        "makes the stand-in for a number or a date someone typed on a page, which a page's report holds in its place, and reads the text they typed by the contract's own reader (chunk PG12)",
+    ),
+    (
         "crates/jadpo-runtime/src/observability/recording.rs",
         "writes a failing request's clock as its recording's `at`, as `jadpo dev` writes a kept request's, which `jadpo replay` reads back as the test's `clock:` (chunk E1b)",
     ),

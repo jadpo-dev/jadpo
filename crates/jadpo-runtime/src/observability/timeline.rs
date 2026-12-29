@@ -68,7 +68,8 @@ pub struct Captured {
     /// Each record a read gave, with the table it was read from, at most
     /// [`MOST_RECORDS`].
     pub records: Vec<(String, jadpo_value::Value)>,
-    /// Whether a read gave more records than are kept.
+    /// Whether a read gave more records than are kept, or one that was
+    /// changed without being read couldn't be read after.
     pub records_dropped: bool,
     /// Each provider call, in order: the operation as `fakes:` names it
     /// (`couriers.bookings.create`), and what it answered: its value, or
@@ -200,6 +201,9 @@ pub struct Timeline {
     pub path: Option<crate::path_ids::PathId>,
     /// What replaying it needs, for `jadpo test new --from` (chunk E0c).
     pub captured: Captured,
+    /// What a request for a page did, when it was one (area 22; chunk
+    /// PG12), as its report says it.
+    pub page: Option<Box<Json>>,
     /// Each span's input and output as code writes them, by its place in
     /// the list, for `jadpo watch` (chunk E6); kept only on a host that
     /// keeps timelines.
@@ -255,6 +259,21 @@ struct Kept {
     /// Whether it keeps values for `jadpo watch`: only on a host that
     /// keeps timelines (chunk E6).
     values: bool,
+    /// Whether it keeps only what replaying it needs, and none of its
+    /// statements: a page's report's (chunk PG12).
+    lean: bool,
+}
+
+/// What one route of several an invocation ran read and ended in (chunk
+/// PG12).
+#[derive(Debug, Default)]
+pub(crate) struct Part {
+    pub params: Vec<Option<jadpo_value::Value>>,
+    pub input: Option<jadpo_value::Value>,
+    pub raised: Option<Raised>,
+    /// How many records and provider calls were kept by its end.
+    pub records: usize,
+    pub calls: usize,
 }
 
 /// The key a timeline's hashes are made with when the host's log has
@@ -294,7 +313,79 @@ impl Watch {
             timeline: RefCell::new(Timeline::default()),
             hasher: Hasher::of(host).or_key(|| key(host)),
             values: host.keeps_timelines(),
+            lean: false,
         }))
+    }
+
+    /// One that keeps what replaying a request needs alone.
+    #[inline(never)]
+    pub(crate) fn lean(host: &dyn crate::Host) -> Watch {
+        Watch(Rc::new(Kept {
+            current: Cell::new(None),
+            timeline: RefCell::new(Timeline::default()),
+            hasher: Hasher::of(host).or_key(|| key(host)),
+            values: false,
+            lean: true,
+        }))
+    }
+
+    /// What was read and raised since this was last asked, taken, so the
+    /// next route's is told from it.
+    pub(crate) fn part(&self) -> Part {
+        let mut timeline = self.0.timeline.borrow_mut();
+        Part {
+            params: std::mem::take(&mut timeline.captured.params),
+            input: timeline.captured.input.take(),
+            raised: timeline.raised.take(),
+            records: timeline.captured.records.len(),
+            calls: timeline.captured.calls.len(),
+        }
+    }
+
+    /// Puts back what the route its request is replayed by read, and the
+    /// failure that ended it.
+    pub(crate) fn put_back(
+        &self,
+        params: &[Option<jadpo_value::Value>],
+        input: Option<&jadpo_value::Value>,
+        raised: Option<&Raised>,
+    ) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.captured.params = params.to_vec();
+        timeline.captured.input = input.cloned();
+        timeline.raised = raised.cloned();
+    }
+
+    /// Whether a record with `id` has been read.
+    pub(crate) fn has_read(&self, id: &jadpo_value::Value) -> bool {
+        let timeline = self.0.timeline.borrow();
+        timeline.captured.records.iter().any(|(_, record)| {
+            matches!(record, jadpo_value::Value::Record(record) if record.get("id") == Some(id))
+        })
+    }
+
+    /// Keeps `records`, as they were before the request changed them, ahead
+    /// of those it read, which may be of the same records changed; and
+    /// whether any was `missed`.
+    pub(crate) fn records_before(&self, records: Vec<(String, jadpo_value::Value)>, missed: bool) {
+        let mut timeline = self.0.timeline.borrow_mut();
+        timeline.captured.records.splice(0..0, records);
+        timeline.captured.records_dropped |= missed;
+    }
+
+    /// Whether a transaction that wrote has committed since `seen` things
+    /// were kept ([`Watch::seen_len`]).
+    pub(crate) fn committed_since(&self, seen: usize) -> bool {
+        let timeline = self.0.timeline.borrow();
+        timeline.seen.iter().skip(seen).any(|seen| {
+            matches!(
+                seen,
+                Seen::Ended {
+                    committed: true,
+                    wrote: true
+                }
+            )
+        })
     }
 
     /// Keeps the input of the span at `span`, when values are kept.
@@ -487,6 +578,9 @@ impl Watch {
     }
 
     fn statement(&self, sql: &str, params: &[SqlValue], rows: Option<u64>, variants: &[u32]) {
+        if self.0.lean {
+            return;
+        }
         let mut timeline = self.0.timeline.borrow_mut();
         if sql == crate::outbox::INSERT_OUTBOX {
             if let Some(SqlValue::Array(_, keys)) = params.get(1) {
@@ -1045,6 +1139,19 @@ pub fn attempt_spans(spans: &Spans, timeline: &Timeline, places: &Places, from: 
 mod tests {
     use super::*;
     use crate::{Ctx, Env, MemoryHost};
+
+    /// Only a commit that wrote, and since then, changed what a record was.
+    #[test]
+    fn a_commit_that_wrote_is_told_from_one_that_read() {
+        let watch = Watch::lean(&MemoryHost::new());
+        watch.ended(true, true);
+        let since = watch.seen_len();
+        watch.ended(true, false);
+        watch.ended(false, true);
+        assert!(!watch.committed_since(since));
+        watch.ended(true, true);
+        assert!(watch.committed_since(since));
+    }
 
     /// The timeline keeps how its caller signed in, for a role's
     /// `requires:` (area 9, "Roles that need a way in"; chunk E3).

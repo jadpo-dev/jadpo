@@ -167,6 +167,104 @@ fn rule_value(
     })
 }
 
+/// A record a page's request is about to change by its `id` and hasn't
+/// read, remembered so it can be read once the write is undone (area 17,
+/// "A page's report"; chunk PG12).
+#[derive(Clone, Debug)]
+pub(crate) struct Unread {
+    store: String,
+    table: String,
+    pub id: Value,
+    /// How it is read; `None` for a write that says none of its columns.
+    read: Option<(String, jadpo_std::write::Returned)>,
+}
+
+/// The record `plan` changes with `inputs`, when it changes one by its
+/// `id`. Runs nothing.
+pub(crate) fn changed_by_id(plan: &WritePlan, inputs: &[Value]) -> Option<Unread> {
+    let row = plan.row.as_ref()?;
+    let id = match &row.id {
+        WriteSource::Input(at) => inputs.get(*at as usize)?.clone(),
+        WriteSource::Field { input, field } => match inputs.get(*input as usize)? {
+            Value::Record(record) => record.get(field)?.clone(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let read = plan.returns.as_ref().and_then(|returned| {
+        let sql = before_sql(&row.table, &plan.sql, returned.columns.len())?;
+        Some((sql, returned.clone()))
+    });
+    Some(Unread {
+        store: plan.store.clone(),
+        table: row.table.clone(),
+        id,
+        read,
+    })
+}
+
+impl Unread {
+    /// The record as its table holds it now, with the table; `Ok(None)`
+    /// when there is none, and `Err` when it can't be read, whatever the
+    /// reason. Outside every transaction, and never seen by the request.
+    pub async fn read(
+        &self,
+        ctx: &Ctx<'_>,
+        json: JsonCodecs<'_>,
+    ) -> Result<Option<(String, Value)>, ()> {
+        let (sql, returned) = self.read.as_ref().ok_or(())?;
+        let id = to_sql(&self.id, SqlType::Uuid).map_err(drop)?;
+        let database = ctx.capabilities().database(&self.store).ok_or(())?;
+        let rows = database.query_once(sql, &[id]).await.map_err(drop)?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let started = ctx.started();
+        let record = as_stored(returned, row, json, started.field_ring())?;
+        Ok(Some((self.table.clone(), record)))
+    }
+}
+
+/// The record `row` holds, by `returned`; `Err` when it can't be read as
+/// one.
+fn as_stored(
+    returned: &jadpo_std::write::Returned,
+    row: &[SqlValue],
+    json: JsonCodecs<'_>,
+    ring: Option<&jadpo_value::crypto::KeyRing>,
+) -> Result<Value, ()> {
+    let mut fields = Vec::with_capacity(returned.record.fields.len());
+    for (name, field) in &returned.record.fields {
+        let Field::Column(at) = field else {
+            return Err(());
+        };
+        let value =
+            stored_value(row, &returned.columns, &returned.held, *at, json, ring).map_err(drop)?;
+        fields.push((std::rc::Rc::from(name.as_str()), value));
+    }
+    Ok(Value::record(&returned.record.ty, fields))
+}
+
+/// The `SELECT`, by `id`, of the `columns` columns the write `sql` of
+/// `table` returns first; `None` unless each is a column by its name alone.
+fn before_sql(table: &str, sql: &str, columns: usize) -> Option<String> {
+    let (_, returning) = sql.rsplit_once("\nRETURNING ")?;
+    let listed: Vec<&str> = returning.split(", ").take(columns).collect();
+    let named = |column: &&str| {
+        column
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .is_some_and(|name| !name.is_empty() && !name.contains(['"', '\n']))
+    };
+    if listed.len() != columns || columns == 0 || table.contains('"') || !listed.iter().all(named) {
+        return None;
+    }
+    Some(format!(
+        "SELECT {} FROM \"{table}\" WHERE \"id\" = $1",
+        listed.join(", ")
+    ))
+}
+
 /// Runs `plan` with `inputs`, the values its site worked out, called from
 /// site `site` of the frame on top of `ctx`.
 pub(crate) async fn write(
@@ -957,6 +1055,37 @@ fn source_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_record_is_read_before_its_write_by_the_columns_the_write_returns() {
+        let write = "UPDATE \"repair\"\nSET \"stage\" = $2\nWHERE \"id\" = $1\nRETURNING \"id\", \"stage\", \"jadpo before\".\"jadpo before id\"";
+        assert_eq!(
+            before_sql("repair", write, 2).as_deref(),
+            Some("SELECT \"id\", \"stage\" FROM \"repair\" WHERE \"id\" = $1")
+        );
+        // Nothing but plain columns, and all of them.
+        assert_eq!(before_sql("repair", write, 3), None);
+        assert_eq!(before_sql("repair", write, 4), None);
+        assert_eq!(before_sql("repair", "DELETE FROM \"repair\"", 1), None);
+    }
+
+    /// A row that isn't what its plan says is no record, and no fault.
+    #[test]
+    fn a_row_that_cant_be_read_is_none() {
+        let returned = jadpo_std::write::Returned {
+            columns: vec![jadpo_std::read::Column::Int],
+            held: Vec::new(),
+            record: jadpo_std::read::Record {
+                ty: "Repair".to_string(),
+                fields: vec![("wheels".to_string(), Field::Column(0))],
+            },
+            rules: Vec::new(),
+        };
+        let read = |row: &[SqlValue]| as_stored(&returned, row, JsonCodecs::NONE, None);
+        assert!(read(&[SqlValue::Int8(2)]).is_ok());
+        assert_eq!(read(&[]), Err(()));
+        assert_eq!(read(&[SqlValue::Text("two".to_string())]), Err(()));
+    }
 
     fn check(types: &[&str]) -> FileCheck {
         FileCheck {

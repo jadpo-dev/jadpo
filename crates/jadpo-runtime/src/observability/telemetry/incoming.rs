@@ -73,6 +73,7 @@ impl Outside {
             link: self.link(),
             attributes: self.attributes,
             path: None,
+            page: None,
         };
         (outward.parent.is_some() || outward.link.is_some() || !outward.attributes.is_empty())
             .then(|| Box::new(outward))
@@ -104,6 +105,19 @@ pub struct Outward {
     pub link: Option<Trace>,
     pub attributes: Vec<(String, String)>,
     pub path: Option<crate::path_ids::PathId>,
+    /// What went wrong on a page, for the fault's event (area 17, "A
+    /// page's report"; chunk PG12).
+    pub page: Option<Box<PageFault>>,
+}
+
+/// The route a page's request went wrong in, and what its report and its
+/// fault's event are matched by.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFault {
+    /// `POST /api/orders`; `None` when no route the page called did.
+    pub called: Option<String>,
+    /// `fp_3df0b27971c13a61`: the same for the same fault.
+    pub fingerprint: String,
 }
 
 /// Each header an external ID is read from, the source it is kept under,

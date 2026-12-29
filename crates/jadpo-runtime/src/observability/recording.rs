@@ -20,6 +20,9 @@
 //! random bytes are the ones the request's own code drew: the bytes a
 //! session, token, key or nonce is made from are never on the tape (area
 //! 19, "Recordings for replay").
+//!
+//! A request for a page is recorded without being asked for, once for each
+//! fault, and says what was done on the page (`crate::http`'s `reports`).
 
 use serde_json::{Map, Value as Json, json};
 
@@ -27,6 +30,7 @@ use jadpo_value::Value;
 
 use crate::http::{App, Response};
 use crate::logging::Hasher;
+use crate::observability::standins::StandIns;
 use crate::{Ctx, Host};
 
 /// The variable a deployment sets to `true` to record its failing requests.
@@ -45,6 +49,13 @@ pub fn wanted(host: &dyn Host) -> bool {
         .is_some_and(|value| value.trim().eq_ignore_ascii_case("true"))
 }
 
+/// Whether `host`'s deployment turned every recording off, a page's report
+/// too: [`VARIABLE`] is `false`.
+pub(crate) fn refused(host: &dyn Host) -> bool {
+    host.variable(VARIABLE)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("false"))
+}
+
 /// Starts keeping what replaying the request `ctx` is about to answer
 /// needs. Out of line, so answering a request keeps no room for it.
 #[cold]
@@ -61,6 +72,11 @@ pub(crate) fn start(ctx: &mut Ctx<'_>) {
 #[cold]
 #[inline(never)]
 pub(crate) fn finish(ctx: &Ctx<'_>, app: &App<'_>, host: &dyn Host, id: &str, response: &Response) {
+    // A page's says what was done on it too (chunk PG12).
+    if ctx.trail().is_some() {
+        crate::http::reports::log(ctx, app, host, id, response);
+        return;
+    }
     let Some(route) = response.route.as_deref() else {
         return;
     };
@@ -76,50 +92,7 @@ pub(crate) fn finish(ctx: &Ctx<'_>, app: &App<'_>, host: &dyn Host, id: &str, re
         return;
     };
     let hasher = Hasher::of(host);
-    let personal = &app.table.personal;
-    let hiding = Hiding {
-        personal,
-        hasher: &hasher,
-    };
-    let number = app
-        .table
-        .routes
-        .iter()
-        .position(|plan| plan.key.strip_prefix("route ") == Some(route))
-        .and_then(|at| u32::try_from(at).ok());
-    let params: Map<String, Json> = placeholders(route)
-        .into_iter()
-        .zip(&captured.params)
-        .enumerate()
-        .map(|(at, (name, value))| {
-            let at = u32::try_from(at).unwrap_or(u32::MAX);
-            let written = match value {
-                None => Json::Null,
-                Some(value) if number.is_some_and(|number| personal.param(number, at)) => {
-                    hiding.hidden(value)
-                }
-                Some(value) => tagged(value, Some(&hiding)),
-            };
-            (name, written)
-        })
-        .collect();
-    let records: Vec<Json> = captured
-        .records
-        .iter()
-        .map(|(table, record)| json!({ "table": table, "record": tagged(record, Some(&hiding)) }))
-        .collect();
-    let calls: Vec<Json> = captured
-        .calls
-        .iter()
-        .map(|(operation, answer)| match answer {
-            Ok(value) => json!({ "operation": operation, "answer": tagged(value, Some(&hiding)) }),
-            Err(code) => json!({ "operation": operation, "condition": code }),
-        })
-        .collect();
-    let random = ctx
-        .recorded_run()
-        .map(|recording| jadpo_value::encoding::to_base64(&recording.random))
-        .unwrap_or_default();
+    let hiding = Hiding::new(&app.table.personal, &hasher);
     let path = response.path();
     let mut fields = Map::new();
     fields.insert("request_id".into(), Json::from(id));
@@ -139,25 +112,151 @@ pub(crate) fn finish(ctx: &Ctx<'_>, app: &App<'_>, host: &dyn Host, id: &str, re
     );
     fields.insert(
         "recording".into(),
-        json!({
-            "schemaVersion": SCHEMA_VERSION,
-            "at": jadpo_std::format_instant(started),
-            "caller": timeline.caller,
-            "params": params,
-            "input": captured.input.as_ref().map_or(Json::Null, |input| tagged(input, Some(&hiding))),
-            "records": records,
-            "recordsDropped": captured.records_dropped,
-            "calls": calls,
-            "random": random,
-        }),
+        Replayed {
+            started,
+            caller: timeline.caller.as_deref(),
+            params: params(app, route, &captured.params, &hiding),
+            input: captured.input.as_ref(),
+            records: captured.records.iter().collect(),
+            records_dropped: captured.records_dropped,
+            calls: &captured.calls,
+            random: ctx
+                .recorded_run()
+                .map_or(&[][..], |recording| &recording.random),
+        }
+        .document(&hiding),
     );
     host.log(EVENT, fields);
 }
 
-/// What a recording keeps of personal data: its keyed hash.
+/// What replaying a request needs.
+pub(crate) struct Replayed<'a> {
+    pub started: i64,
+    pub caller: Option<&'a str>,
+    /// As [`params`] writes them.
+    pub params: Json,
+    pub input: Option<&'a Value>,
+    pub records: Vec<&'a (String, Value)>,
+    pub records_dropped: bool,
+    pub calls: &'a [(String, Result<Value, String>)],
+    pub random: &'a [u8],
+}
+
+impl Replayed<'_> {
+    pub fn document(self, hiding: &Hiding<'_>) -> Json {
+        let records: Vec<Json> = self
+            .records
+            .iter()
+            .map(
+                |(table, record)| json!({ "table": table, "record": tagged(record, Some(hiding)) }),
+            )
+            .collect();
+        let calls: Vec<Json> = self
+            .calls
+            .iter()
+            .map(|(operation, answer)| match answer {
+                Ok(value) => {
+                    json!({ "operation": operation, "answer": tagged(value, Some(hiding)) })
+                }
+                Err(code) => json!({ "operation": operation, "condition": code }),
+            })
+            .collect();
+        json!({
+            "schemaVersion": SCHEMA_VERSION,
+            "at": jadpo_std::format_instant(self.started),
+            "caller": self.caller,
+            "params": self.params,
+            "input": self.input.map_or(Json::Null, |input| tagged(input, Some(hiding))),
+            "records": records,
+            "recordsDropped": self.records_dropped,
+            "calls": calls,
+            "random": jadpo_value::encoding::to_base64(self.random),
+        })
+    }
+}
+
+/// The placeholders of the route labelled `route`, given `values`, by name.
+pub(crate) fn params(
+    app: &App<'_>,
+    route: &str,
+    values: &[Option<Value>],
+    hiding: &Hiding<'_>,
+) -> Json {
+    let number = app
+        .table
+        .routes
+        .iter()
+        .position(|plan| plan.key.strip_prefix("route ") == Some(route))
+        .and_then(|at| u32::try_from(at).ok());
+    let params: Map<String, Json> = placeholders(route)
+        .into_iter()
+        .zip(values)
+        .enumerate()
+        .map(|(at, (name, value))| {
+            let at = u32::try_from(at).unwrap_or(u32::MAX);
+            let written = match value {
+                None => Json::Null,
+                Some(value) if number.is_some_and(|number| hiding.personal.param(number, at)) => {
+                    hiding.hidden(value)
+                }
+                Some(value) => tagged(value, Some(hiding)),
+            };
+            (name, written)
+        })
+        .collect();
+    Json::Object(params)
+}
+
+/// The most faults [`Reported`] remembers.
+const MOST_REPORTED: usize = 256;
+
+/// The page faults an app instance has reported, by fingerprint, so each is
+/// saved once however often it happens (area 17, "A page's report"; chunk
+/// PG12): natively one for the process, which every worker thread shares,
+/// and an isolate's on Workers. It forgets the oldest past
+/// [`MOST_REPORTED`], and everything when the program stops.
+#[derive(Debug, Default)]
+pub struct Reported(std::sync::Mutex<std::collections::VecDeque<String>>);
+
+impl Reported {
+    /// The process's own.
+    pub fn process() -> &'static Reported {
+        static PROCESS: std::sync::OnceLock<Reported> = std::sync::OnceLock::new();
+        PROCESS.get_or_init(Reported::default)
+    }
+
+    /// Whether `fingerprint` has been reported, as far as it remembers.
+    pub(crate) fn known(&self, fingerprint: &str) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|known| known == fingerprint)
+    }
+
+    /// Whether `fingerprint` is reported now for the first time.
+    pub fn first(&self, fingerprint: &str) -> bool {
+        let mut held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.iter().any(|known| known == fingerprint) {
+            return false;
+        }
+        if held.len() >= MOST_REPORTED {
+            held.pop_front();
+        }
+        held.push_back(fingerprint.to_string());
+        true
+    }
+}
+
+/// What a recording keeps of personal data: its keyed hash; and, in a
+/// page's report, what stands for the rest of what it hides.
 pub struct Hiding<'a> {
     personal: &'a jadpo_std::http::Personal,
     hasher: &'a Hasher,
+    standins: Option<&'a StandIns<'a>>,
 }
 
 impl std::fmt::Debug for Hiding<'_> {
@@ -168,7 +267,23 @@ impl std::fmt::Debug for Hiding<'_> {
     }
 }
 
-impl Hiding<'_> {
+impl<'a> Hiding<'a> {
+    pub(crate) fn new(personal: &'a jadpo_std::http::Personal, hasher: &'a Hasher) -> Hiding<'a> {
+        Hiding {
+            personal,
+            hasher,
+            standins: None,
+        }
+    }
+
+    /// With every text, and each number and date typed, given its stand-in.
+    pub(crate) fn standing_in(self, standins: &'a StandIns<'a>) -> Hiding<'a> {
+        Hiding {
+            standins: Some(standins),
+            ..self
+        }
+    }
+
     /// `value`, personal data, as a recording keeps it: `{ "personal":
     /// <keyed hash> }`, or `null` for none.
     fn hidden(&self, value: &Value) -> Json {
@@ -215,6 +330,20 @@ pub fn tagged(value: &Value, hiding: Option<&Hiding<'_>>) -> Json {
             })
             .collect()
     };
+    if let Some(standins) = hiding.and_then(|hiding| hiding.standins) {
+        match value {
+            V::Int(int) => return json!(standins.int(*int)),
+            V::Decimal(decimal) => return json!({ "decimal": standins.decimal(*decimal) }),
+            V::Text(text) => {
+                return standins
+                    .text(text)
+                    .map_or_else(|| json!({ "unkept": "Text" }), Json::from);
+            }
+            V::Instant(ms) => return json!({ "instant": standins.instant(*ms) }),
+            V::Date(days) => return json!({ "date": standins.date(*days).unwrap_or(*days) }),
+            _ => {}
+        }
+    }
     match value {
         V::Unit => json!({ "unit": true }),
         V::None => Json::Null,
@@ -287,10 +416,7 @@ mod tests {
             params: Default::default(),
         };
         let hasher = Hasher::with_key(b"a key");
-        let hiding = Hiding {
-            personal: &personal,
-            hasher: &hasher,
-        };
+        let hiding = Hiding::new(&personal, &hasher);
         let ada = tagged(&loan("ada@example.com"), Some(&hiding));
         let written = ada.to_string();
         assert!(!written.contains("ada@example.com"), "{written}");

@@ -8,5 +8,6 @@ pub mod path_ids;
 pub mod paths;
 pub mod recording;
 pub mod spans;
+pub(crate) mod standins;
 pub mod telemetry;
 pub mod timeline;

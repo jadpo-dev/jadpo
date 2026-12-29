@@ -863,13 +863,18 @@ Its sentence names the route and what it answered, for you to reword.
 in `build/dev/requests.jsonl`: the last 500 requests, readable by their
 owner alone, never logged and never sent anywhere.
 
+For a request to a [page](22-pages.md#when-a-page-goes-wrong), the test sends
+the route the page called that went wrong. When none did, it sends the
+button's or the form's route, or the one the page was loaded with.
+
 ### From a production event
 
 `--from-event <file>` does the same from a production event. It uses only
 what the event recorded, so it can't write the fixtures; you fill those in
 yourself. The file holds the event's line from the log, or the lines
 around it: the first `failure.rejected` or `operation.failed` event that
-names a route is the one replayed. The test sends that route a request
+names a route is the one replayed. For a page's fault that is the route the
+page called that went wrong. The test sends that route a request
 with the identifiers the failure logged and made-up values for the rest,
 and asserts the status and code the event recorded.
 
@@ -1309,7 +1314,8 @@ answered, from providers and the database, with the time and its random numbers.
 works on a native server and on Workers:
 
 - only failing requests are recorded: a request a route answered with a
-  failure its code raised, or with a fault;
+  failure its code raised, or with a fault. A page's fault is recorded without
+  the variable ([A page's report](#a-pages-report));
 - personal fields are replaced, using their `personal:` marks
   ([Marking personal fields](15-personal-data.md#marking-personal-fields)):
   each, and each placeholder of a type that is personal data, is kept only
@@ -1369,6 +1375,112 @@ can differ: that is
 [`replay.differed`](../errors/replay.differed.md), naming what. Mistakes
 in what it is given are
 [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
+
+### A page's report
+
+A page or a form that ends in a fault, or any 5xx, is recorded without being
+asked to be ([When a page goes wrong](22-pages.md#when-a-page-goes-wrong)). It
+is the same `request.recorded` event, and `jadpo replay` reads it the same way.
+
+| `JADPO_RECORD_FAILING_REQUESTS` | Requests for pages | Every other request |
+|---|---|---|
+| not set | Faults and 5xx answers | None |
+| `true` | Those, and what the app's own code refused | Every failing one |
+| `false` | None | None |
+
+A page's event has two more members:
+
+- **`page`** says what was done: the page's name; whether it was `opened`,
+  `pressed` or `sent`; the stage and the button, or the form's step; the
+  language; each answer sent; and each of the app's routes it called, in order,
+  with its status, code, path, placeholders and input. `replays` is the place
+  of the call that went wrong. Every name is one the app declares.
+- **`fingerprint`** is the same for the same fault. It is made from the page,
+  what was done, the route that went wrong, its code and its `.jadpo` line, and
+  never from an id or a value.
+
+`recording` holds what that one call read, was answered and drew.
+
+**A record changed without being read,** as a transition by `id` does, is read
+only once the call has gone wrong and what it wrote is undone, and only for a
+report about to be saved. So a request that goes well sends the database nothing
+more, and the record is as the call found it, unless someone else changed it in
+that moment. It is left out when:
+
+- the call had already committed a change
+- the call ended in a 503 or a 504, as when the database can't be reached
+- the write gives nothing back to read it by, as a delete does
+- it can't be read, or not within a quarter of a second
+
+The report then has `recordsDropped: true`, and `jadpo replay` says a record is
+missing. The person's answer is the same either way.
+
+**Each fault is reported once.** A running program logs a fingerprint the first
+time it meets it, whichever of its threads does. It remembers the last 256.
+Several instances each log it once, and so does one that is started again, and
+`jadpo replay` takes reports with one fingerprint in a log as one. To count how
+often a fault happens, count its `operation.failed` events, which are logged
+every time. Each has the `fingerprint` too, and `called`, the route that went
+wrong.
+
+**What is hidden.** Everything a recording hides is hidden here too. And since
+nobody asked for the report, these are replaced by stand-ins:
+
+| What | Its stand-in |
+|---|---|
+| Any text, typed or in a record | A letter for each letter and a digit for each digit, with the same capitals, accents, punctuation, spaces and lines |
+| A number someone typed | One with the same sign, digits and decimal places, on the same side of its type's `min:` and `max:` |
+| A date someone typed | Another date, before today if it was |
+| A number or date in a field with the name of a number or date field that any page or form asks for or a list is searched by, wherever it is: a record, a route's input, a provider's answer | The same as if it had been typed |
+| Any other number or date that is the same as one of those | The same stand-in |
+
+So someone's salary typed into `salary` today is hidden in a report tomorrow,
+when only the record holds it. A zero stays zero, and where fewer than a hundred
+numbers have the shape and limits of one, the stand-in may be that number. A
+choice from a list, a yes or no and an id stay as they are. Text over 16 KiB
+isn't kept.
+
+**What isn't hidden.** Every other number and date is taken to be the app's own
+and stays. Two of those can come from what someone typed:
+
+- one typed on an earlier visit and saved under another name, such as `salary`
+  kept as `yearly_pay`
+- one worked out from what was typed, such as a total or an age
+
+Mark the field that holds it `personal:`, and it is hidden.
+
+Beside an answer, `notes` says what mattered about it, never by how much:
+`too_short`, `too_long`, `below_minimum`, `above_maximum`, `zero`, `negative`,
+`before_today` or `today_or_later`.
+
+The page's HTML, its address's query, cookies, the form as it was sent and the
+keys sent with it are never in a report.
+
+A few faults can't be got back from stand-ins: code that compares an answer
+with a value of its own, or text that has to match a `pattern:`.
+
+**Replaying one** sends the route that went wrong its own request again:
+
+```text
+$ jadpo replay production.log
+jadpo replay  POST /repairs/{repair_id} · req_0b1e2f3a4b5c · 2026-11-30T09:12:44Z
+
+  page        FollowRepair, quote pressed at booked
+  answers     hours, note
+  called      POST /api/repairs/{repair_id}/quote  500 internal_fault
+              GET /api/repairs/{repair_id}  200
+  sent again  POST /api/repairs/{repair_id}/quote
+  recorded    500 internal_fault · path 12 · pk_b067c36c669d156d
+  replayed    500 internal_fault · path 12 · pk_b067c36c669d156d
+  build       b_9a1f03c6d2e4 at 8d113e6 recorded it; replayed on the source now
+  records     1 the request read, made in a throwaway database
+
+✓ replayed  the same status, code and path in 1.4 s
+```
+
+When every route answered and the page itself couldn't be drawn, there is no
+route to send again. The command says so, still shows what the page did, and
+fails with [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
 
 ### Query cost of a change
 
@@ -1433,6 +1545,7 @@ A personal value in a report follows the rules for
 | `jadpo approval` and the review web view | Built. |
 | Path coverage in `jadpo test` | Built. |
 | Recording failing requests and `jadpo replay` | Built. |
+| A page's report, saved without being asked for ([A page's report](#a-pages-report)) | Built. |
 | `jadpo watch`; production counts in review and query cost | Built. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |

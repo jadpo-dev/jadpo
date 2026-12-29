@@ -3756,7 +3756,13 @@ for the footer, `--full` and `--json`. A deployment whose environment sets
 with a failure, a fault or a 5xx (`recording::finish`): its values tagged
 as `jadpo dev`'s kept requests are, but each field and placeholder the
 plan's `RouteTable::personal` names as holding personal data written as
-the log's keyed hash. `jadpo replay` writes the test `jadpo test new
+the log's keyed hash. A request for a page or a form is followed without
+the variable (`http/reports.rs`, unless it is `false`): `limited_request`
+hands each call of the app's routes to the request's `Trail`, whose watch
+keeps no statements (`timeline::Watch::lean`), `reports::settle` finds the
+call that went wrong once the page is answered, and `reports::log` writes
+that call's values with stand-ins (`observability/standins.rs`), once for
+each fingerprint (`Host::reported`). `jadpo replay` writes the test `jadpo test new
 --from` would from it (`capture::replaying`) and runs it through
 `jadpo_test::Options::replay`: the project loaded with the test beside its
 files (`jadpo_db::load_with`), no record of the run written, and the

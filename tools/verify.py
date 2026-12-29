@@ -415,6 +415,9 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # lines pass over no declaration, and that the page's script
         # compiles (area 17, "The web view"; chunk U1).
         Step('review page copy controls and chart lines', 'lint', ['node', '--test', 'crates/jadpo-cli/src/review_page/request.test.mjs', 'crates/jadpo-cli/src/review_page/route.test.mjs']),
+        # The script a drawn page may carry, run in a headless Chrome, which
+        # GitHub's runners have (area 22, "Pages with a script"; chunk PG8).
+        Step('the pages\' script in a browser', 'lint', ['node', '--test', 'crates/jadpo-runtime/tests/page_script/page.test.mjs']),
         Step('benchmark load correctness', 'lint', ['cargo', 'test', '--locked', '--manifest-path', 'benchmarks/load/Cargo.toml', '--bin', 'load', '--test', 'protocol'], lane='cargo'),
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),

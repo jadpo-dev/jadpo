@@ -1108,6 +1108,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.slots()
     }
 
+    fn reported(&self) -> &crate::recording::Reported {
+        self.host.reported()
+    }
+
     fn cache(&self, connection: &str) -> Option<Rc<dyn crate::caches::Cache>> {
         if self.caches.iter().any(|known| known == connection) {
             return Some(Rc::new(self.memory.of(connection)));

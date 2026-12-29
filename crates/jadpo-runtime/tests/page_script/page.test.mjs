@@ -1,0 +1,569 @@
+// The script Jadpo's pages carry (`src/http/page.js`; area 22, "Pages with a
+// script"), run in a real Chrome against a small server that draws pages the
+// way `src/http/pages.rs` and `script.rs` do, their policy included:
+//
+//   node --test crates/jadpo-runtime/tests/page_script/page.test.mjs
+import { after, before, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { launch, until, wait } from './chrome.mjs';
+
+const SCRIPT = readFileSync(new URL('../../src/http/page.js', import.meta.url));
+const HASH = `sha256-${createHash('sha256').update(SCRIPT).digest('base64')}`;
+const WORDS = {
+  sending: 'Sending',
+  lost: 'It may not have been sent',
+  stale: 'It couldn’t be updated',
+  changed: 'There’s a newer page',
+  updated: 'Updated',
+};
+// The time limit, shortened, so a test needn't wait for it.
+const SOON = 'const wait = setTimeout; window.setTimeout = (work, ms, ...rest) => wait(work, ms === 20000 ? 400 : ms, ...rest);';
+
+let chrome;
+let server;
+let site;
+let answer;
+let asked;
+
+before(async () => {
+  server = createServer((request, response) => {
+    if (request.url === '/_jadpo/page.js') {
+      response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff' });
+      response.end(SCRIPT);
+      return;
+    }
+    if (request.url === '/favicon.ico') {
+      response.writeHead(404).end();
+      return;
+    }
+    let body = '';
+    request.on('data', (bytes) => { body += bytes; });
+    request.on('end', () => {
+      asked.push({ method: request.method, url: request.url, body, headers: request.headers });
+      answer({ method: request.method, url: request.url, body, count: asked.length }, response);
+    });
+  });
+  await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
+  site = `http://127.0.0.1:${server.address().port}`;
+  chrome = await launch();
+});
+
+after(async () => {
+  await chrome?.close();
+  server.closeAllConnections();
+  await new Promise((done) => { server.close(done); });
+});
+
+// Sends a page as Jadpo draws it, holding `inside`.
+function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {} } = {}) {
+  const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
+  response.writeHead(status, {
+    'content-type': 'text/html; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; script-src '${HASH}'; connect-src 'self'`,
+    'jadpo-page': by,
+    ...headers,
+  });
+  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script></body></html>`);
+}
+const refused = (why) => `<p class="refused" role="alert">${why}</p>`;
+const form = (inside, name = 'note', key = 'key-1') => `<div data-press><form method="post">${inside}<input type="hidden" name="_key" value="${key}"><input type="hidden" name="_csrf" value="token"><button type="submit" name="_press" value="placed.${name}" id="send">Send</button></form></div>`;
+const field = (id, value = '', more = '') => `<div class="field"><label for="${id}">${id}</label><input id="${id}" name="${id}" value="${value}"${more}></div>`;
+
+// Runs `work` in a tab at a page drawn by `draws`, and holds the page to
+// having thrown nothing and broken no policy.
+async function on(draws, work, { path = '/orders/1', problems = 0, ...options } = {}) {
+  answer = draws;
+  asked = [];
+  const tab = await chrome.tab(options);
+  try {
+    await tab.open(site + path);
+    await work(tab);
+    assert.equal(tab.problems.length, problems, tab.problems.join('\n'));
+  } finally {
+    await tab.close();
+  }
+}
+const SAID = 'document.querySelector("[data-notice] p").textContent';
+const SHOWN = 'document.querySelector("[data-notice]").hasAttribute("data-shown")';
+const ACTIVE = 'document.activeElement.id || document.activeElement.localName';
+const value = (id) => `document.getElementById('${id}').value`;
+
+test('a feature runs once for each element, again for a new one, and is stopped when it leaves', async () => {
+  let rows = ['a', 'b'];
+  await on((_, response) => drawn(response, rows.map((id) => `<div data-start="row" id="${id}"></div>`).join('') + '<div data-start="bad"></div><div data-start="never"></div>'), async (tab) => {
+    await tab.see(`(() => {
+      window.log = [];
+      jadpo.start('bad', () => { throw new Error('bad begins'); });
+      jadpo.start('row', (el) => { log.push('+' + el.id); return () => { log.push('-' + el.id); if (el.id === 'a') throw new Error('a stops'); }; });
+    })()`);
+    assert.deepEqual(await tab.see('log'), ['+a', '+b']);
+    rows = ['b', 'c'];
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.deepEqual(await tab.see('log'), ['+a', '+b', '-a', '-b', '+b', '+c']);
+    await until(() => tab.problems.length === 3);
+    assert.ok(tab.problems.every((said) => /bad begins|a stops/.test(said)), tab.problems.join());
+    assert.match(await tab.see('(() => { try { jadpo.start("row", () => {}); } catch (error) { return error.message; } })()'), /started already/);
+  }, { problems: 3 });
+});
+
+test('refreshing keeps what someone was doing and takes the rest', async () => {
+  let turn = 1;
+  const draws = (_, response) => drawn(response, `<p id="much" style="height:1500px">Turn ${turn}</p>
+    ${form(field('note', `server ${turn}`) + field('other', `server ${turn}`)
+      + '<input type="radio" id="r1" name="r" value="1" checked><input type="radio" id="r2" name="r" value="2">'
+      + '<select id="pick" name="pick"><option value="a">A</option><option value="b">B</option></select>'
+      + '<textarea name="long"></textarea>', 'note', `key-${turn}`)}
+    <details><summary>More</summary><p>Inside</p></details>
+    <a href="/elsewhere">Elsewhere</a><p style="height:1500px"></p>`);
+  await on(draws, async (tab) => {
+    await tab.click('#note');
+    await tab.see(`(() => {
+      const note = document.getElementById('note');
+      note.value = 'half typed'; note.setSelectionRange(2, 6, 'backward');
+      document.getElementById('r2').checked = true;
+      document.getElementById('pick').value = 'b';
+      document.querySelector('textarea').value = 'one\\ntwo';
+      document.querySelector('details').open = true;
+    })()`);
+    const top = await tab.see('scrollY');
+    assert.ok(top > 0);
+    turn = 2;
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.equal(await tab.see(value('note')), 'half typed');
+    assert.equal(await tab.see(value('other')), 'server 2');
+    assert.equal(await tab.see('document.getElementById("much").textContent'), 'Turn 2');
+    assert.equal(await tab.see('document.querySelector("[name=_key]").value'), 'key-2');
+    assert.equal(await tab.see('document.querySelector("[name=r]:checked").value'), '2');
+    assert.equal(await tab.see(value('pick')), 'b');
+    assert.equal(await tab.see('document.querySelector("textarea").value'), 'one\ntwo');
+    assert.equal(await tab.see('document.querySelector("details").open'), true);
+    assert.equal(await tab.see(ACTIVE), 'note');
+    assert.deepEqual(await tab.see('((n) => [n.selectionStart, n.selectionEnd, n.selectionDirection])(document.activeElement)'), [2, 6, 'backward']);
+    assert.equal(await tab.see('scrollY'), top);
+    await tab.sees(`${SAID} === 'Updated'`);
+    assert.equal(await tab.see(SHOWN), false);
+    // Again, from what the first left behind; and nothing new says nothing.
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see(value('note')), 'half typed');
+    await wait(80);
+    assert.equal(await tab.see(SAID), '');
+    // Something with a name but no id, and something with neither.
+    for (const what of ['textarea', 'summary', 'a']) {
+      await tab.see(`document.querySelector('${what}').focus()`);
+      await tab.see('jadpo.refresh()');
+      assert.equal(await tab.see('document.activeElement.localName'), what);
+    }
+  });
+});
+
+test('text marked on the page stays marked, and nothing takes the focus', async () => {
+  let extra = '';
+  await on((_, response) => drawn(response, `<p id="p">Some <b>marked</b> words</p>${extra}`), async (tab) => {
+    await tab.see('getSelection().setBaseAndExtent(p.firstChild, 2, p.querySelector("b").firstChild, 4)');
+    extra = '<p>More</p>';
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('getSelection().toString()'), 'me mark');
+    assert.equal(await tab.see('getSelection().anchorNode.isConnected'), true);
+    assert.equal(await tab.see(ACTIVE), 'body');
+  });
+});
+
+test('two fields that can’t be told apart never take each other’s text', async () => {
+  let rows = 2;
+  await on((_, response) => drawn(response, Array.from({ length: rows }, () => '<form method="post"><input name="same"></form>').join('')), async (tab) => {
+    await tab.see('document.querySelector("input").value = "mine"');
+    rows = 3;
+    assert.equal(await tab.see('jadpo.refresh()'), false);
+    assert.equal(await tab.see('document.querySelector("input").value'), 'mine');
+    await tab.sees(`${SAID} === '${WORDS.changed}'`);
+  });
+});
+
+test('overlapping refreshes end with the newest answer, and none is lost', async () => {
+  let turn = 1;
+  let slow = false;
+  await on((_, response) => {
+    const mine = turn;
+    if (slow) {
+      slow = false;
+      setTimeout(() => drawn(response, `<p id="p">${mine}</p>`), 300);
+    } else drawn(response, `<p id="p">${mine}</p>`);
+  }, async (tab) => {
+    slow = true;
+    turn = 2;
+    await tab.see('void (window.all = [jadpo.refresh()])');
+    await until(() => asked.length === 2);
+    turn = 3;
+    // Asked for while the first is still being answered: one more is enough.
+    await tab.see('void all.push(jadpo.refresh(), jadpo.refresh(), jadpo.refresh())');
+    assert.deepEqual(await tab.see('Promise.all(all)'), [true, true, true, true]);
+    assert.equal(await tab.see('p.textContent'), '3');
+    assert.equal(asked.length, 3);
+  });
+});
+
+test('an answer that is an error, never comes or can’t be read changes nothing and says so', async () => {
+  let how = 'fine';
+  await on((_, response) => {
+    if (how === 'fine') drawn(response, field('note'));
+    if (how === 'error') drawn(response, '', { status: 503, title: 'Busy' });
+    if (how === 'bare') response.writeHead(502, { 'content-type': 'text/html' }).end('<main><h1>Proxy</h1></main>');
+    if (how === 'cut') response.destroy();
+  }, async (tab) => {
+    await tab.see('document.getElementById("note").value = "typed"');
+    for (how of ['error', 'bare', 'cut', 'never']) {
+      assert.equal(await tab.see('jadpo.refresh()'), false, how);
+      await tab.sees(`${SAID} === '${WORDS.stale}' && ${SHOWN}`);
+      assert.equal(await tab.see(value('note')), 'typed');
+    }
+    // The connection coming back is reason enough to look again.
+    how = 'fine';
+    await tab.see('void dispatchEvent(new Event("online"))');
+    await tab.sees(`!${SHOWN}`);
+    assert.equal(await tab.see(value('note')), 'typed');
+  }, { before: SOON });
+});
+
+test('being sent to sign in is followed, asking first if something is half typed', async () => {
+  let out = false;
+  const draws = ({ url }, response) => {
+    if (url.startsWith('/sign-in')) {
+      response.writeHead(200, { 'content-type': 'text/html' }).end('<title>Sign in</title>');
+    } else if (out) response.writeHead(303, { location: '/sign-in?return_to=%2Forders%2F1' }).end();
+    else drawn(response, field('note'));
+  };
+  await on(draws, async (tab) => {
+    out = true;
+    await tab.loaded(() => tab.see('void jadpo.refresh()'));
+    assert.equal(await tab.see('location.pathname + location.search'), '/sign-in?return_to=%2Forders%2F1');
+  });
+  out = false;
+  await on(draws, async (tab) => {
+    await tab.see('document.getElementById("note").value = "typed"');
+    out = true;
+    assert.equal(await tab.see('jadpo.refresh()'), false);
+    await tab.sees(`${SAID} === '${WORDS.changed}' && ${SHOWN}`);
+    assert.equal(await tab.see('location.pathname'), '/orders/1');
+    await tab.loaded(() => tab.click('[data-notice] button'));
+    assert.equal(await tab.see('location.pathname'), '/sign-in');
+  });
+});
+
+test('a redirect to another site is neither read nor followed', async () => {
+  let away = false;
+  const other = createServer((_, response) => {
+    response.writeHead(200, { 'content-type': 'text/html', 'access-control-allow-origin': '*', 'access-control-expose-headers': '*', 'jadpo-page': 'one' });
+    response.end('<main><h1>Elsewhere</h1></main>');
+  });
+  await new Promise((done) => { other.listen(0, '127.0.0.1', done); });
+  try {
+    await on((_, response) => {
+      if (away) response.writeHead(303, { location: `http://127.0.0.1:${other.address().port}/` }).end();
+      else drawn(response, '');
+    }, async (tab) => {
+      away = true;
+      assert.equal(await tab.see('jadpo.refresh()'), false);
+      assert.equal(await tab.see('document.querySelector("h1").textContent'), 'Order');
+      await tab.sees(`${SAID} === '${WORDS.stale}'`);
+    }, { problems: 1 }); // Chrome says that it stopped it.
+  } finally {
+    other.closeAllConnections();
+    other.close();
+  }
+});
+
+test('a page from another release is loaded whole, asking first if something is half typed', async () => {
+  let by = 'one';
+  const draws = (_, response) => drawn(response, field('note'), { by });
+  await on(draws, async (tab) => {
+    by = 'two';
+    await tab.loaded(() => tab.see('void jadpo.refresh()'));
+    assert.equal(await tab.see('document.querySelector("script").dataset.page'), 'two');
+    await tab.click('#note');
+    await tab.type('typed');
+    by = 'three';
+    assert.equal(await tab.see('jadpo.refresh()'), false);
+    await tab.sees(`${SAID} === '${WORDS.changed}'`);
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see(ACTIVE), 'note');
+    await tab.loaded(() => tab.click('[data-notice] button'));
+    assert.equal(await tab.see(value('note')), '');
+  });
+});
+
+test('text with nowhere to go in the newer page isn’t lost without asking', async () => {
+  let inside = field('note');
+  await on((_, response) => drawn(response, inside), async (tab) => {
+    await tab.click('#note');
+    await tab.type('typed');
+    inside = '<p>Collected</p>';
+    assert.equal(await tab.see('jadpo.refresh()'), false);
+    assert.equal(await tab.see(value('note')), 'typed');
+    await tab.sees(`${SAID} === '${WORDS.changed}' && ${SHOWN}`);
+    // Once there is nothing to lose, the page catches up by itself.
+    await tab.see('void (document.getElementById("note").value = "")');
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.equal(await tab.see(SHOWN), false);
+  });
+});
+
+test('half a date is kept', async () => {
+  let turn = 1;
+  await on((_, response) => drawn(response, `<p>${turn}</p><input type="date" id="day">`), async (tab) => {
+    await tab.click('#day');
+    await tab.key('1', 'Digit1', 49, '1');
+    assert.equal(await tab.see('day.validity.badInput'), true);
+    turn = 2;
+    assert.equal(await tab.see('jadpo.refresh()'), false);
+    assert.equal(await tab.see('day.validity.badInput'), true);
+  });
+});
+
+test('nothing in a fetched page runs', async () => {
+  let inside = '';
+  await on((_, response) => drawn(response, inside), async (tab) => {
+    inside = '<p id="p">Here</p><img src="/none.png" onerror="window.ran = 1"><script>window.ran = 1</script>';
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('p.textContent'), 'Here');
+    await wait(150);
+    assert.equal(await tab.see('window.ran === undefined'), true);
+    // The policy says it stopped the handler; that is the only trouble.
+    assert.ok(tab.problems.every((said) => said.includes('Content Security Policy')), tab.problems.join());
+    tab.problems.length = 0;
+  });
+});
+
+test('a press sends what the browser sends, and shows the page it comes to', async () => {
+  const inside = '<input name="closest" value="é &amp; +"><input name="action" value="x"><input name="contains"><input name="id" value="7"><input type="checkbox" name="off"><textarea name="long"></textarea>';
+  let done = false;
+  const draws = ({ method }, response) => {
+    if (method === 'POST') {
+      done = true;
+      response.writeHead(303, { location: '/orders/1?from=a' }).end();
+    } else drawn(response, done ? '<p>Done</p>' : form(inside), { title: done ? 'Collected' : 'Order' });
+  };
+  const bodies = [];
+  for (const script of [false, true]) {
+    done = false;
+    await on(draws, async (tab) => {
+      if (script) await tab.see('window.here = true');
+      await tab.click('textarea');
+      await tab.type('one\ntwo');
+      if (script) {
+        await tab.click('#send');
+        await tab.sees('document.title === "Collected"');
+        assert.equal(await tab.see('window.here'), true);
+        assert.equal(await tab.see(ACTIVE), 'h1');
+        assert.equal(tab.loads(), 1);
+      } else await tab.loaded(() => tab.click('#send'));
+      const press = asked.find(({ method }) => method === 'POST');
+      assert.equal(press.url, '/orders/1?from=a');
+      assert.equal(press.headers.origin, site);
+      bodies.push([press.body, press.headers['content-type'].split(';')[0]]);
+    }, { script, path: '/orders/1?from=a' });
+  }
+  assert.match(bodies[0][0], /long=one%0D%0Atwo&_key=key-1&_csrf=token&_press=placed\.note$/);
+  assert.deepEqual(bodies[1], bodies[0]);
+});
+
+test('a press that ends at another address goes there', async () => {
+  await on(({ method, url }, response) => {
+    if (method === 'POST') response.writeHead(303, { location: '/orders/2' }).end();
+    else drawn(response, form(''), { title: url });
+  }, async (tab) => {
+    await tab.loaded(() => tab.click('#send'));
+    assert.equal(await tab.see('location.pathname'), '/orders/2');
+    assert.equal(await tab.see('history.length'), 3);
+  });
+});
+
+test('a refusal is shown with what was typed, and stays while the page is brought up to date', async () => {
+  let turn = 1;
+  const draws = ({ method }, response) => {
+    const wrong = method === 'POST';
+    const note = wrong
+      ? '<div class="field"><label for="note">note</label><p class="wrong" id="note-wrong">Too long</p><input id="note" name="note" value="typed" aria-invalid="true" aria-describedby="note-wrong"></div>'
+      : field('note');
+    drawn(response, `<p id="p">${turn}</p>${field('else')}${form(note, 'note', `key-${asked.length}`)}`, wrong ? { status: 422, above: refused('Check your answers') } : {});
+  };
+  await on(draws, async (tab) => {
+    await tab.click('#else');
+    await tab.type('kept');
+    await tab.click('#note');
+    await tab.type('typed');
+    await tab.enter();
+    await tab.sees('!!document.querySelector(".refused[role=alert]")');
+    assert.equal(await tab.see(ACTIVE), 'note');
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see(value('else')), 'kept');
+    assert.equal(await tab.see('document.querySelector("[name=_key]").value'), 'key-2');
+    turn = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('p.textContent'), '2');
+    assert.equal(await tab.see('document.querySelector(".refused").textContent'), 'Check your answers');
+    assert.equal(await tab.see('document.querySelector(".refused").hasAttribute("role")'), false);
+    assert.equal(await tab.see('document.querySelectorAll(".wrong").length'), 1);
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see(ACTIVE), 'note');
+    // And again, now that its key is the newer page's.
+    turn = 3;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('p.textContent'), '3');
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see('document.querySelectorAll(".wrong").length'), 1);
+  });
+});
+
+test('a refusal that is about no answer takes the focus itself', async () => {
+  await on(({ method }, response) => {
+    if (method === 'POST') drawn(response, form(field('note', 'typed')), { status: 409, above: refused('Already gone') });
+    else drawn(response, form(field('note')));
+  }, async (tab) => {
+    await tab.click('#note');
+    await tab.type('typed');
+    await tab.click('#send');
+    await tab.sees('document.activeElement.className === "refused"');
+    // What was typed came back from the server, and is still theirs.
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see('document.activeElement.className'), 'refused');
+    // Pressing it again clears that, and is a new press.
+    answer = ({ method }, response) => {
+      if (method === 'POST') response.writeHead(303, { location: '/orders/1' }).end();
+      else drawn(response, form(''));
+    };
+    await tab.click('#send');
+    await tab.sees('!document.querySelector(".refused")');
+    assert.equal(asked.filter(({ method }) => method === 'POST').length, 2);
+  });
+});
+
+test('it can’t be pressed twice while it runs, and a refresh waits for it', async () => {
+  let release;
+  await on(({ method }, response) => {
+    if (method === 'POST') release = () => response.writeHead(303, { location: '/orders/1' }).end();
+    else drawn(response, `<p id="p">${asked.length}</p>${form(field('note'))}`);
+  }, async (tab) => {
+    await tab.click('#note');
+    await tab.type('typed');
+    await tab.enter();
+    await tab.click('#send');
+    await tab.see('void (window.fresh = jadpo.refresh())');
+    await until(() => release);
+    await tab.sees(`${SAID} === '${WORDS.sending}' && ${SHOWN}`);
+    assert.equal(await tab.see('document.getElementById("send").getAttribute("aria-disabled")'), 'true');
+    await wait(100);
+    assert.equal(asked.length, 2);
+    release();
+    assert.equal(await tab.see('fresh'), true);
+    assert.equal(asked.length, 4);
+    assert.equal(await tab.see('p.textContent'), '4');
+    // What was sent is done with.
+    assert.equal(await tab.see(value('note')), '');
+    assert.equal(await tab.see(SHOWN), false);
+  });
+});
+
+test('a refresh being answered as a button is pressed doesn’t undo the press', async () => {
+  let done = false;
+  let old;
+  await on(({ method, count }, response) => {
+    if (method === 'POST') {
+      done = true;
+      response.writeHead(303, { location: '/orders/1' }).end();
+      setTimeout(() => old(), 100);
+      return;
+    }
+    const inside = `<p id="p">${done ? 'done' : 'waiting'}</p>${form('')}`;
+    if (count === 2) old = () => drawn(response, inside);
+    else drawn(response, inside);
+  }, async (tab) => {
+    await tab.see('void (window.fresh = jadpo.refresh())');
+    await until(() => old);
+    await tab.click('#send');
+    assert.equal(await tab.see('fresh'), true);
+    await wait(200);
+    assert.equal(await tab.see('p.textContent'), 'done');
+  });
+});
+
+test('a lost connection keeps what was typed and the same key, so trying again does it once', async () => {
+  let cut = true;
+  await on(({ method, count }, response) => {
+    if (method === 'POST' && cut) response.destroy();
+    else if (method === 'POST') response.writeHead(303, { location: '/orders/1' }).end();
+    else drawn(response, `<p>${count}</p>${form(field('note'), 'note', `key-${count}`)}`);
+  }, async (tab) => {
+    await tab.click('#note');
+    await tab.type('typed');
+    await tab.enter();
+    await tab.sees(`${SAID} === '${WORDS.lost}' && ${SHOWN}`);
+    assert.equal(await tab.see(value('note')), 'typed');
+    assert.equal(await tab.see(ACTIVE), 'note');
+    assert.equal(await tab.see('document.getElementById("send").hasAttribute("aria-disabled")'), false);
+    // Even once the page has been brought up to date.
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.equal(await tab.see(value('note')), 'typed');
+    cut = false;
+    await tab.enter();
+    await tab.sees(`${value('note')} === ''`);
+    // A browser may send a press again itself when its connection drops.
+    const sent = asked.filter(({ method }) => method === 'POST').map(({ body }) => body);
+    assert.ok(sent.length >= 2);
+    assert.equal(new Set(sent).size, 1, sent.join('\n'));
+    assert.match(sent[0], /_key=key-1&/);
+    assert.notEqual(await tab.see('document.querySelector("[name=_key]").value'), 'key-1');
+  });
+});
+
+test('a press that may still be running keeps its key, and one never answered is given up on', async () => {
+  let how = 'never';
+  await on(({ method, count }, response) => {
+    const inside = form(field('note'), 'note', `key-${count}`);
+    if (method === 'GET') drawn(response, inside);
+    else if (how === 'running') drawn(response, inside, { status: 409, above: refused('Still running'), headers: { 'jadpo-unsettled': '1' } });
+    else if (how === 'down') drawn(response, '', { status: 503, title: 'Busy' });
+  }, async (tab) => {
+    const key = 'document.querySelector("[name=_key]").value';
+    await tab.click('#send');
+    await tab.sees(`${SAID} === '${WORDS.lost}'`);
+    how = 'running';
+    await tab.click('#send');
+    await tab.sees('!!document.querySelector(".refused")');
+    assert.equal(await tab.see(key), 'key-1');
+    how = 'down';
+    await tab.click('#send');
+    await tab.sees(`${SAID} === '${WORDS.lost}'`);
+    assert.equal(await tab.see('!!document.getElementById("note")'), true);
+    assert.equal(await tab.see(key), 'key-1');
+  }, { before: SOON });
+});
+
+test('any other form is the browser’s to send, a form of several steps among them', async () => {
+  const steps = '<div data-press><form method="post"><input type="hidden" name="_step" value="one"><input id="note" name="note"><button id="send" name="_go" value="next">Continue</button></form></div>';
+  for (const inside of [steps, form('').replace(' data-press', '')]) {
+    await on(({ method }, response) => drawn(response, inside, { title: method }), async (tab) => {
+      assert.equal(await tab.see('jadpo.refresh()'), inside !== steps);
+      await tab.loaded(() => tab.click('#send'));
+      assert.equal(await tab.see('document.title'), 'POST');
+    });
+  }
+});
+
+test('leaving the page while it asks says nothing', async () => {
+  await on(({ url, count }, response) => {
+    if (count === 1 || url === '/next') drawn(response, '');
+  }, async (tab) => {
+    await tab.see(`(() => {
+      addEventListener('pagehide', () => setTimeout(() => {}, 0));
+      void jadpo.refresh().then((fresh) => { sessionStorage.setItem('fresh', fresh + ' ' + ${SAID}); });
+    })()`);
+    await until(() => asked.length === 2);
+    await tab.loaded(() => tab.see('void location.assign("/next")'));
+    assert.notEqual(await tab.see('sessionStorage.getItem("fresh")'), `false ${WORDS.stale}`);
+  });
+});

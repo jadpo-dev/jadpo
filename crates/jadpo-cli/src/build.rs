@@ -192,6 +192,10 @@ pub fn build(call: &Call) -> Reply {
                 ));
             }
         };
+        let plan = match call.environment.page_script.as_slice() {
+            [] => plan,
+            journeys => plan.with_page_script(journeys),
+        };
         let host = match deployable.builds_for() {
             DeployTarget::Native => Host::Native,
             DeployTarget::Wasm => Host::Workers(drivers(&plan)),

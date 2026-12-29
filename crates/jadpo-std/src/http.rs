@@ -2785,6 +2785,10 @@ pub struct RouteTable {
     /// What each browser holds between visits for its pages' routes.
     #[serde(default)]
     pub keeps: Vec<crate::pages::PageKept>,
+    /// The pages that are sent a script, when any needs one (area 22;
+    /// chunk PG8).
+    #[serde(default)]
+    pub script: Option<crate::page_script::PageScript>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

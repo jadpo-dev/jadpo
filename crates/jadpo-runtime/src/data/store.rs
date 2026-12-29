@@ -215,6 +215,25 @@ impl<'p> ActionBody<'p> for Alone<'_> {
     }
 }
 
+/// Remembers the record `plan` is about to change, when a page's request
+/// runs it and nothing has read that record
+/// ([`crate::http::reports::Trail::changes`]). Out of line, so a write
+/// keeps no room for it.
+#[cold]
+#[inline(never)]
+fn page_record(ctx: &mut Ctx<'_>, plan: &WritePlan, args: &[Value]) {
+    let Some(watch) = ctx.watch() else { return };
+    let Some(record) = crate::write::changed_by_id(plan, args) else {
+        return;
+    };
+    if watch.has_read(&record.id) {
+        return;
+    }
+    if let Some(trail) = ctx.trail_mut() {
+        trail.changes(record);
+    }
+}
+
 /// Runs `op` in the running action's transaction.
 async fn run(
     ctx: &mut Ctx<'_>,
@@ -275,10 +294,20 @@ async fn run(
                 Some(redis) => {
                     crate::boxed(|| crate::redis::write(ctx, plan, redis, json, args, site)).await
                 }
-                None => crate::boxed(|| write(ctx, plan, json, args, site)).await,
+                None => {
+                    if ctx.trail().is_some() {
+                        page_record(ctx, plan, args);
+                    }
+                    crate::boxed(|| write(ctx, plan, json, args, site)).await
+                }
             },
         } {
             Ok(Written::Value(value)) => {
+                if plan.op == jadpo_std::write::WriteOp::Create
+                    && let Some(trail) = ctx.trail_mut()
+                {
+                    trail.created(&value);
+                }
                 // What a write to Redis may have changed in a cache, cleared
                 // once the action commits (area 5, "Caches"; chunk Q9); a
                 // statement's write works its clears out from its row

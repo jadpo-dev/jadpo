@@ -57,6 +57,7 @@ pub struct Harness<D = jadpo_host_native::Postgres> {
     outbound: Option<std::rc::Rc<dyn jadpo_runtime::Outbound>>,
     /// Each connection's calls at once, the harness's own (chunk 7.6c).
     slots: jadpo_runtime::slots::Slots,
+    reported: jadpo_runtime::recording::Reported,
     /// The development call log, when the test gives one (chunk 7.5f).
     call_log: Option<std::rc::Rc<dyn jadpo_runtime::call_log::CallLog>>,
     /// Its environment's variables, which a test sets (chunk E1b).
@@ -107,6 +108,7 @@ impl<D: Database> Harness<D> {
             outbound: None,
             call_log: None,
             slots: jadpo_runtime::slots::Slots::new(),
+            reported: jadpo_runtime::recording::Reported::default(),
             variables: Vec::new(),
             logged: RefCell::new(Vec::new()),
         }
@@ -384,5 +386,10 @@ impl<D: Database> Host for Harness<D> {
     /// Its own, so tests side by side never wait on each other.
     fn slots(&self) -> &jadpo_runtime::slots::Slots {
         &self.slots
+    }
+
+    /// Its own, so a test sees each of its faults reported.
+    fn reported(&self) -> &jadpo_runtime::recording::Reported {
+        &self.reported
     }
 }

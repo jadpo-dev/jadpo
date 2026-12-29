@@ -158,6 +158,8 @@ const FORM_WORDS: &str = r#"        form: {
 "#;
 
 const CLAIM: &str = "00000000-0000-4000-8000-0000000000c1";
+/// The page of [`CLAIM`].
+pub(crate) const PAGE: &str = "/claims/00000000-0000-4000-8000-0000000000c1";
 
 /// The claims with people who sign up, and `changes` made: a file, what it
 /// holds once, and what that becomes.

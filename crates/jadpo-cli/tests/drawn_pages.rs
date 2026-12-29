@@ -7,7 +7,7 @@ use jadpo_runtime::http::Response;
 
 use crate::served_openapi::{get_with, project};
 
-const FILES: &[(&str, &str)] = &[
+pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb, Locale.en_us]\n}\n",
@@ -87,9 +87,9 @@ action show_order(order_id: Order.id) fails OrderGone, OrderHeld -> OrderView {
     ),
 ];
 
-const ORDER: &str = "/orders/00000000-0000-4000-8000-000000000001";
+pub(crate) const ORDER: &str = "/orders/00000000-0000-4000-8000-000000000001";
 
-fn header<'r>(response: &'r Response, name: &str) -> Vec<&'r str> {
+pub(crate) fn header<'r>(response: &'r Response, name: &str) -> Vec<&'r str> {
     response
         .headers
         .iter()
@@ -98,7 +98,7 @@ fn header<'r>(response: &'r Response, name: &str) -> Vec<&'r str> {
         .collect()
 }
 
-fn text(response: &Response) -> String {
+pub(crate) fn text(response: &Response) -> String {
     String::from_utf8(response.body.clone()).expect("text")
 }
 
