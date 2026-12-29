@@ -79,6 +79,11 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "devices::MARK_REMOVING",
             crate::devices::MARK_REMOVING.to_string(),
         ),
+        ("devices::JOINED", crate::devices::JOINED.to_string()),
+        (
+            "devices::MARK_REVOKED",
+            crate::devices::MARK_REVOKED.to_string(),
+        ),
         ("devices::UNMARK", crate::devices::UNMARK.to_string()),
         (
             "devices::DROP_STATE",

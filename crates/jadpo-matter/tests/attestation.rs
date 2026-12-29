@@ -9,7 +9,9 @@
 //! authorities and certification keys of the tests' own.
 
 use jadpo_matter::attestation::{Attestation, Certificate, Evidence, NONCE_LEN, Refusal, verify};
-use jadpo_matter::trust_store::{Authorities, Named, StoreFile, TrustStore};
+use jadpo_matter::trust_store::{
+    Authorities, Named, Revocation, Revoked, StoreFile, TrustStore, Unread,
+};
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
 use p256::pkcs8::DecodePrivateKey as _;
@@ -316,6 +318,189 @@ fn a_revoked_device_certificate_is_refused() {
         answer.check(&store, true),
         Err(Refusal::Revoked(Certificate::Intermediate))
     );
+}
+
+/// The store `made`'s chain verifies against, its test half's file changed
+/// by `change`.
+fn changed(made: &Made, change: impl FnOnce(&mut StoreFile)) -> TrustStore {
+    let mut file = made.file(include_str!("../src/trust/test.json"));
+    change(&mut file);
+    TrustStore {
+        production: shipped().production,
+        test: Authorities::from_file(&file).unwrap(),
+    }
+}
+
+/// A revocation list that couldn't be read, of the issuer with this key id
+/// or, without one, of vendor `vendor_id`.
+fn unread(vendor_id: u16, issuer_key_id: Option<&str>) -> Unread {
+    Unread {
+        vendor_id,
+        label: "Example\u{7} list".to_string(),
+        url: "https://example.test/list.crl".to_string(),
+        why: "its list couldn't be read".to_string(),
+        issuer_key_id: issuer_key_id.map(str::to_string),
+        out_of_date: false,
+    }
+}
+
+/// A list that was read, though a later one was due, warns of no device,
+/// where the same list unread does; what it revokes is still refused.
+#[test]
+fn an_out_of_date_list_warns_of_nothing_and_still_revokes() {
+    let made = Made::new(None);
+    let answer = made.answer();
+    let attested = |out_of_date: bool| {
+        let store = changed(&made, |file| {
+            file.unread = vec![Unread {
+                out_of_date,
+                ..unread(0xFFF2, None)
+            }];
+        });
+        verify(&answer.evidence(), &store, true, NOW).unwrap()
+    };
+    assert_eq!(attested(false).unread.len(), 1);
+    let found = attested(true);
+    assert_eq!(found.unread, []);
+    let device = &found.certificates.device;
+    let store = changed(&made, |file| {
+        file.unread = vec![Unread {
+            out_of_date: true,
+            ..unread(0xFFF2, Some(&device.issuer_key_id))
+        }];
+        file.revoked.push(Revoked {
+            authority_key_id: device.issuer_key_id.clone(),
+            issuer: device.issuer.clone(),
+            serials: vec![device.serial.clone()],
+        });
+    });
+    assert_eq!(
+        answer.check(&store, true),
+        Err(Refusal::Revoked(Certificate::Device))
+    );
+}
+
+/// A device whose maker's list couldn't be read passes, naming the list;
+/// another issuer's list says nothing of it; and a list with no issuer
+/// named counts for its vendor's devices.
+#[test]
+fn a_device_an_unread_list_may_name_passes_and_says_so() {
+    let made = Made::new(None);
+    let answer = made.answer();
+    let attested = |list: Option<Unread>| {
+        let store = changed(&made, |file| file.unread = list.into_iter().collect());
+        verify(&answer.evidence(), &store, true, NOW).unwrap()
+    };
+    let read = attested(None);
+    assert_eq!(read.unread, []);
+    let other = "00".repeat(20);
+    // By either issuer of the chain, whatever vendor the list names.
+    for issuer in [
+        &read.certificates.device.issuer_key_id,
+        &read.certificates.intermediate.issuer_key_id,
+    ] {
+        let found = attested(Some(unread(0xFFF3, Some(issuer))));
+        assert_eq!(found.unread.len(), 1, "{issuer}");
+        assert_eq!(found.unread[0].label, "Example list");
+        assert_eq!(found.unread[0].why, "its list couldn't be read");
+    }
+    assert_eq!(attested(Some(unread(0xFFF2, Some(&other)))).unread, []);
+    assert_eq!(attested(Some(unread(0xFFF2, None))).unread.len(), 1);
+    assert_eq!(attested(Some(unread(0xFFF3, None))).unread, []);
+}
+
+/// What is kept of a device's certificates is enough for a later release's
+/// list to name them; and a revocation Jadpo knows refuses the device
+/// though its issuer's list couldn't be read, as does any other check.
+#[test]
+fn an_unread_list_lets_in_no_device_another_check_refuses() {
+    let made = Made::new(None);
+    let answer = made.answer();
+    let kept = verify(&answer.evidence(), &made.store(), true, NOW)
+        .unwrap()
+        .certificates;
+    // As it is kept with the device, and read back.
+    let text = serde_json::to_string(&kept).unwrap();
+    let kept: jadpo_matter::attestation::Certificates = serde_json::from_str(&text).unwrap();
+    for (issued, which) in [
+        (&kept.device, Certificate::Device),
+        (&kept.intermediate, Certificate::Intermediate),
+    ] {
+        let store = changed(&made, |file| {
+            file.revoked.push(Revoked {
+                authority_key_id: issued.issuer_key_id.clone(),
+                issuer: issued.issuer.clone(),
+                serials: vec![issued.serial.clone()],
+            });
+            file.unread = vec![unread(0xFFF2, Some(&issued.issuer_key_id))];
+        });
+        assert_eq!(answer.check(&store, true), Err(Refusal::Revoked(which)));
+    }
+    let store = changed(&made, |file| {
+        file.unread = vec![unread(0xFFF2, Some(&kept.device.issuer_key_id))];
+    });
+    assert_eq!(answer.check(&store, false), Err(Refusal::TestDevice));
+    let expired = Made::new(Some((2021, 2025)));
+    let store = changed(&expired, |file| file.unread = vec![unread(0xFFF2, None)]);
+    assert_eq!(
+        expired.answer().check(&store, true),
+        Err(Refusal::Expired(Certificate::Intermediate))
+    );
+}
+
+/// A paired device is asked about again by what was kept of it: a store
+/// that has come to revoke either certificate says so, one whose list
+/// couldn't be read that it isn't known, and one with a list only out of
+/// date that it is clear.
+#[test]
+fn a_paired_device_is_asked_about_again_by_what_was_kept() {
+    let made = Made::new(None);
+    let kept = verify(&made.answer().evidence(), &made.store(), true, NOW)
+        .unwrap()
+        .certificates;
+    assert_eq!(made.store().revocation(&kept), Some(Revocation::Clear));
+    let revoking = |issued: &jadpo_matter::attestation::Issued| Revoked {
+        authority_key_id: issued.issuer_key_id.clone(),
+        issuer: issued.issuer.clone(),
+        serials: vec![issued.serial.clone()],
+    };
+    for issued in [&kept.device, &kept.intermediate] {
+        let list = unread(0xFFF2, Some(&issued.issuer_key_id));
+        let store = changed(&made, |file| file.unread = vec![list.clone()]);
+        assert_eq!(store.revocation(&kept), Some(Revocation::Unknown));
+        let store = changed(&made, |file| {
+            file.unread = vec![Unread {
+                out_of_date: true,
+                ..list.clone()
+            }];
+        });
+        assert_eq!(store.revocation(&kept), Some(Revocation::Clear));
+        let store = changed(&made, |file| {
+            file.unread = vec![list.clone()];
+            file.revoked.push(revoking(issued));
+        });
+        assert_eq!(store.revocation(&kept), Some(Revocation::Revoked));
+        // In the production half too, whichever let the device in.
+        let mut file: StoreFile =
+            serde_json::from_str(include_str!("../src/trust/production.json")).unwrap();
+        file.revoked.push(revoking(issued));
+        let store = TrustStore {
+            production: Authorities::from_file(&file).unwrap(),
+            test: made.store().test,
+        };
+        assert_eq!(store.revocation(&kept), Some(Revocation::Revoked));
+    }
+    let mut broken = kept;
+    broken.device.serial = "not hexadecimal".to_string();
+    assert_eq!(made.store().revocation(&broken), None);
+}
+
+/// A store whose unread list names an issuer that isn't one doesn't read.
+#[test]
+fn an_unread_lists_issuer_must_read() {
+    let mut file: StoreFile = serde_json::from_str(include_str!("../src/trust/test.json")).unwrap();
+    file.unread = vec![unread(0xFFF1, Some("0102"))];
+    assert!(Authorities::from_file(&file).is_err());
 }
 
 #[test]

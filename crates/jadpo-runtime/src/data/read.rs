@@ -98,6 +98,38 @@ pub(crate) async fn read(
     read_as(ctx, plan, json, args, site, PageCursor::Next).await
 }
 
+/// Whether [`read`] runs one statement for `plan`, whatever it finds, and
+/// asks nothing of its transaction after: every field that could make it
+/// read again is named, so one added to a plan is decided here too.
+pub(crate) fn one_statement(plan: &ReadPlan) -> bool {
+    let ReadPlan {
+        settings,
+        select,
+        recheck,
+        decided,
+        redis,
+        engine,
+        writes,
+        // Each is its one statement's: how many rows it asks for, and what
+        // they become.
+        store: _,
+        cardinality: _,
+        page: _,
+        missing: _,
+        layer: _,
+        every: _,
+        // Asked before the statement, not after.
+        gate: _,
+    } = plan;
+    settings.is_empty()
+        && select.includes.is_empty()
+        && recheck.is_none()
+        && decided.is_none()
+        && redis.is_none()
+        && engine.is_none()
+        && !writes
+}
+
 /// The cursor a page gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageCursor {
@@ -160,6 +192,9 @@ pub(crate) async fn read_as(
     let result = {
         // A statement that changes what it reads (chunk F3) runs in the
         // action's transaction as a write.
+        let last = ctx
+            .boundary()
+            .is_some_and(crate::boundary::Boundary::one_read);
         let transaction = if plan.writes {
             ctx.transaction(&plan.store).await
         } else {
@@ -169,6 +204,9 @@ pub(crate) async fn read_as(
             Ok(transaction) => transaction,
             Err(error) => return Err(refused(ctx, error, site)),
         };
+        if last {
+            transaction.last();
+        }
         run_read(transaction, plan, &env).await
     };
     crate::logging::read(ctx, env.accessed.take());
@@ -2318,6 +2356,85 @@ pub mod cursor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a read that can't read again ends its transaction with its
+    /// statement: each thing that makes one read more keeps it open.
+    #[test]
+    fn a_read_that_may_read_again_is_not_one_statement() {
+        let select = Select {
+            sql: "SELECT 1".into(),
+            unpoliced: None,
+            permitted: Some(0),
+            params: Vec::new(),
+            columns: Vec::new(),
+            held: Vec::new(),
+            record: Record {
+                ty: "Note".into(),
+                fields: Vec::new(),
+            },
+            includes: Vec::new(),
+            versions: None,
+            sensitive: None,
+            rules: Vec::new(),
+        };
+        let recheck = Recheck {
+            checks: Vec::new(),
+            order: None,
+            limit: None,
+        };
+        let plan = ReadPlan {
+            store: "main".into(),
+            settings: Vec::new(),
+            cardinality: Cardinality::Page,
+            select: select.clone(),
+            page: None,
+            missing: None,
+            recheck: None,
+            layer: false,
+            decided: None,
+            gate: None,
+            redis: None,
+            every: Some(jadpo_std::read::EVERY_MOST),
+            engine: None,
+            writes: false,
+        };
+        assert!(one_statement(&plan));
+        let again: [fn(&mut ReadPlan, &Select, &Recheck); 6] = [
+            |plan, _, _| plan.settings.push("SET LOCAL hnsw.ef_search = 100".into()),
+            |plan, select, _| {
+                plan.select.includes.push(jadpo_std::read::IncludeRead {
+                    shape: jadpo_std::read::IncludeShape::List,
+                    key: 0,
+                    select: select.clone(),
+                    recheck: None,
+                });
+            },
+            |plan, _, recheck| plan.recheck = Some(recheck.clone()),
+            |plan, select, recheck| {
+                plan.decided = Some(jadpo_std::read::Decided {
+                    select: select.clone(),
+                    recheck: recheck.clone(),
+                    id: 0,
+                });
+            },
+            |plan, _, _| {
+                plan.engine = Some(Box::new(jadpo_std::search::EngineRead {
+                    entity: "Note".into(),
+                    phrase: (0, Vec::new()),
+                    filters: Vec::new(),
+                    id_column: 0,
+                    limit: None,
+                    on_postgres: String::new(),
+                }));
+            },
+            |plan, _, _| plan.writes = true,
+        ];
+        for (at, change) in again.into_iter().enumerate() {
+            let mut plan = plan.clone();
+            change(&mut plan, &select, &recheck);
+            assert!(!one_statement(&plan), "change {at}");
+        }
+    }
 
     #[test]
     fn a_statement_the_store_refused_is_jadpos_mistake() {

@@ -23,7 +23,7 @@
 //!   another issuer.
 //!
 //! A point whose list couldn't be read, or failed a check, is named in the
-//! store's `unread` with why. So is one whose list was to be replaced by
+//! store's `unread` with why and its issuer's key id. So is one whose list was to be replaced by
 //! the time it was read: its own serial numbers are kept, but later ones may
 //! be missing. Every serial number the previous store held is kept, whatever
 //! the lists read now say, since a revocation stays one and an older list
@@ -39,7 +39,7 @@ use crate::trust_store::{
     FORMAT, Named, Revocations, Revoked, StoreError, StoreFile, Unread, authority,
     certification_key, unix_time,
 };
-use crate::x509::{Cert, Crl, hex, unhex};
+use crate::x509::{Cert, Crl, KEY_ID_LEN, hex, unhex};
 
 /// The CSA's own vendor id, which its certification authority carries.
 pub const CSA_VENDOR_ID: u16 = 0xC5A0;
@@ -188,7 +188,7 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
     let mut revoked: Revocations = BTreeMap::new();
     let mut unread = Vec::new();
     for point in &read.revocation_points {
-        let why = match revocations(point, &roots, &read.revocation_points) {
+        let (why, out_of_date) = match revocations(point, &roots, &read.revocation_points) {
             Ok(list) => {
                 revoked
                     .entry((list.authority_key_id, list.authority_name))
@@ -197,16 +197,20 @@ pub fn make(read: &DclRead, half: Half, previous: Option<&StoreFile>) -> Result<
                 if list.next_update.is_none_or(|next| next >= read_at) {
                     continue;
                 }
-                "its list is out of date: a later one was due before it was read, so what was revoked since may be missing"
-                    .to_string()
+                let why = "its list is out of date: a later one was due before it was read, so what was revoked since may be missing";
+                (why.to_string(), true)
             }
-            Err(why) => why,
+            Err(why) => (why, false),
         };
         unread.push(Unread {
             vendor_id: point.vendor_id,
             label: point.label.clone(),
             url: point.url.clone(),
             why,
+            issuer_key_id: key_id(&point.issuer_key_id)
+                .filter(|id| id.len() == KEY_ID_LEN)
+                .map(|id| hex(&id)),
+            out_of_date,
         });
     }
     for entry in previous

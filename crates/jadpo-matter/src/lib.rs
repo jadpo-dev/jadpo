@@ -74,5 +74,5 @@ pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_
 pub use mesh::Mesh;
 pub use thread::{ThreadDataset, ThreadDatasetError};
 pub use tlv::Tlv;
-pub use trust_store::TrustStore;
+pub use trust_store::{Revocation, TrustStore};
 pub use wifi::{Wifi, WifiError};

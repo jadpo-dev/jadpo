@@ -197,6 +197,102 @@ query projects() -> List<ProjectView> {
 "#,
     ),
     (
+        "queries/people.jadpo",
+        r#"use planning/entities { Person }
+use planning/types { PersonView }
+
+/// Everyone, by name.
+query people() -> List<PersonView> {
+    from: Person
+    order: [Person.name asc]
+    limit: 20
+}
+"#,
+    ),
+    (
+        "types/which_people.jadpo",
+        r#"/// Which page of the people.
+type WhichPeople = Input {
+    page_size: Int {
+        min: 1
+        max: 20
+        default: 1
+    }
+    after: PageCursor {
+        optional: true
+    }
+}
+"#,
+    ),
+    (
+        "queries/people_page.jadpo",
+        r#"use planning/entities { Person }
+use planning/types { PersonView, WhichPeople }
+
+/// Everyone, a page at a time.
+query people_page(input: WhichPeople) -> Page<PersonView> {
+    from: Person
+    order: [Person.name asc, Person.id asc]
+    page: {
+        size: input.page_size
+        after: input.after
+    }
+}
+"#,
+    ),
+    (
+        "actions/list_people.jadpo",
+        r#"use planning/queries { people }
+use planning/types { PersonView }
+
+/// Everyone, by name.
+action list_people() -> List<PersonView> {
+    return people()
+}
+"#,
+    ),
+    (
+        "routes/board.jadpo",
+        r#"use planning/actions { list_people }
+use planning/queries { people, people_page, projects }
+use planning/types { PersonView, ProjectView, WhichPeople }
+
+/// The board, for a page of it.
+routes Board {
+    prefix: /board
+
+    /// Everyone on it.
+    GET /people {
+        authentication: RouteAuthentication.none
+        output: List<PersonView>
+        run: people()
+    }
+
+    /// The first of them.
+    GET /people/first {
+        authentication: RouteAuthentication.none
+        input: WhichPeople
+        output: Page<PersonView>
+        run: people_page(input)
+    }
+
+    /// Everyone on it, as an action lists them.
+    GET /people/listed {
+        authentication: RouteAuthentication.none
+        output: List<PersonView>
+        run: list_people()
+    }
+
+    /// Every project with all below it.
+    GET /projects {
+        authentication: RouteAuthentication.none
+        output: List<ProjectView>
+        run: projects()
+    }
+}
+"#,
+    ),
+    (
         "actions/list_projects.jadpo",
         r#"use planning/queries { projects }
 use planning/types { ProjectView }
@@ -209,8 +305,8 @@ action list_projects() -> List<ProjectView> {
     ),
 ];
 
-fn project() -> PathBuf {
-    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("includes");
+fn project(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("includes-{name}"));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("a folder");
     fs::write(root.join("app.jadpo"), "application {}\n").expect("write");
@@ -329,12 +425,95 @@ fn listed(program: &Program, url: &str, together: bool) -> (Outcome, Vec<String>
     })
 }
 
+/// What `GET path` answers, and the round trips it took on a connection
+/// already open.
+fn got(program: &Program, url: &str, path: &str) -> (u16, String, usize) {
+    let runtime = jadpo_host_native::Runtime::new().expect("runtime");
+    let (store, seen) = Wire::store(url, Reaches::Hyperdrive).expect("store");
+    runtime.block_on(async {
+        store
+            .query_once("SELECT 1", &[])
+            .await
+            .expect("a connection");
+        let host = Harness::new(store);
+        seen.trips();
+        let env = Env {
+            seed: Some(1),
+            clock: Clock::TEST,
+        };
+        let mut ctx = Ctx::of(program, &host, env);
+        let request = jadpo_runtime::http::Request {
+            method: "GET".to_string(),
+            path: path.to_string(),
+            ..Default::default()
+        };
+        let response =
+            jadpo_runtime::http::handle(&program.app(), program, &mut ctx, &request, "req_1").await;
+        let body = String::from_utf8_lossy(&response.body).into_owned();
+        (response.status, body, seen.trips())
+    })
+}
+
+/// A `GET` running a query of one statement waits on the store once, its
+/// transaction ended with it; one that reads more, or runs an action, whose
+/// code may, ends it once that is done.
+#[test]
+fn a_get_of_one_statement_takes_one_round_trip() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = project("lone");
+    let server = jadpo_test::database::server().unwrap_or_else(|e| panic!("{e}"));
+    let url = server.create_database("lone_reads").expect("database");
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    assert_eq!(applied.code, 0, "{}{}", applied.stdout, applied.stderr);
+    let loaded = jadpo_db::load(&root);
+    let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
+    let runtime = jadpo_host_native::Runtime::new().expect("runtime");
+    let store = jadpo_host_native::postgres(&url).expect("store");
+    runtime.block_on(async {
+        let mut transaction = store.begin().await.expect("begin");
+        transaction
+            .batch(
+                "INSERT INTO person (id, name) VALUES ('00000001-0000-4000-8000-000000000001', 'Ada'), ('00000001-0000-4000-8000-000000000002', 'Grace');
+                 INSERT INTO project (id, owner_id, name) VALUES ('00000002-0000-4000-8000-000000000001', '00000001-0000-4000-8000-000000000002', 'Compiler');",
+            )
+            .await
+            .expect("the statements");
+        transaction.commit().await.expect("commit");
+    });
+    assert_eq!(
+        got(&program, &url, "/board/people"),
+        (200, r#"[{"name":"Ada"},{"name":"Grace"}]"#.to_string(), 1)
+    );
+    let (status, page, trips) = got(&program, &url, "/board/people/first");
+    assert_eq!((status, trips), (200, 1), "{page}");
+    assert!(
+        page.starts_with(r#"{"items":[{"name":"Ada"}],"next":""#),
+        "{page}"
+    );
+    assert_eq!(
+        got(&program, &url, "/board/people/listed"),
+        (200, r#"[{"name":"Ada"},{"name":"Grace"}]"#.to_string(), 2)
+    );
+    assert_eq!(
+        got(&program, &url, "/board/projects"),
+        (
+            200,
+            r#"[{"name":"Compiler","owner":{"name":"Grace"},"second":null,"todos":[]}]"#
+                .to_string(),
+            3
+        ),
+        "the projects, what they include, and the end"
+    );
+}
+
 #[test]
 fn a_level_of_includes_takes_one_round_trip_and_reads_what_one_by_one_does() {
     if !jadpo_test::live() {
         return;
     }
-    let root = project();
+    let root = project("levels");
     let server = jadpo_test::database::server().unwrap_or_else(|e| panic!("{e}"));
     let url = server.create_database("includes").expect("database");
     let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);

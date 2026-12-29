@@ -3,8 +3,9 @@
 //! routes, their ticket in another store and the log written after the
 //! commit in a database of its own; a restore of `main`, which leaves the
 //! log, brings them back; and the next
-//! isolate erases them again before it answers anything, saying so, while a
-//! start with nothing to do says nothing.
+//! isolate erases them again before it answers anything, saying so, though
+//! never while one of its stores is behind the build, while a start with
+//! nothing to do says nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -126,7 +127,29 @@ fn an_isolate_replays_the_log_before_it_answers() {
         &main.native,
         &format!("INSERT INTO member (id, handle) VALUES ('{id}', 'ada')"),
     );
+    // Another store is behind the build, and the log isn't replayed, which
+    // writes, until every store has been found current.
+    rows(
+        &archive.native,
+        "ALTER TABLE jadpo_migrations RENAME TO held_back",
+    );
     let restarted = Workerd::start(&out, &wrangler, &bindings);
+    let (status, body) = restarted.send("POST", "/members", &[], r#"{"handle":"bob"}"#);
+    assert_eq!(status, 503, "{body}\n{}", restarted.log());
+    let refused = restarted.events("runtime.");
+    let [refused] = refused.as_slice() else {
+        panic!("one event: {refused:?}");
+    };
+    assert_eq!(refused["event"], "runtime.startup_failed", "{refused}");
+    assert_eq!(refused["problems"][0]["store"], "archive", "{refused}");
+    assert_eq!(
+        rows(&main.native, "SELECT handle FROM member"),
+        [["ada".to_string()]]
+    );
+    rows(
+        &archive.native,
+        "ALTER TABLE held_back RENAME TO jadpo_migrations",
+    );
     let (status, body) = restarted.send("POST", "/members", &[], r#"{"handle":"bob"}"#);
     assert_eq!(status, 201, "{body}\n{}", restarted.log());
     let left = rows(&main.native, "SELECT handle FROM member");

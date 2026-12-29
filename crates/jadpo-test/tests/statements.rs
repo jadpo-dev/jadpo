@@ -466,6 +466,372 @@ fn reads_sent_together_take_one_round_trip_and_read_the_same() {
     });
 }
 
+async fn begin_reading(store: &Postgres) -> Box<dyn Transaction> {
+    store
+        .begin_read_only(Isolation::RepeatableRead)
+        .await
+        .unwrap()
+}
+
+/// How many transactions the store's sessions have left open.
+async fn left_open(store: &Postgres) -> SqlValue {
+    store
+        .query_once(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'",
+            &[],
+        )
+        .await
+        .unwrap()[0][0]
+        .clone()
+}
+
+/// Whoever answers: the server itself, a statement of it unnamed, being
+/// prepared and then named, or a pooler, where none is.
+#[test]
+fn a_read_said_to_be_the_last_takes_its_commit_with_it() {
+    for (name, reaches) in [
+        ("last", Reaches::Server),
+        ("last_lent", Reaches::Pooler),
+        ("last_lent_by_hyperdrive", Reaches::Hyperdrive),
+    ] {
+        let Some((runtime, store, seen)) = fresh(name, reaches) else {
+            return;
+        };
+        runtime.block_on(async {
+            for id in 1..=9 {
+                let mut transaction = begin_reading(&store).await;
+                // After another, such as what lets its caller in.
+                if id > 5 {
+                    transaction.query("SELECT 1", &[]).await.unwrap();
+                }
+                seen.trips();
+                seen.sent();
+                transaction.last();
+                let rows = transaction.query(BY_ID, &[SqlValue::Int4(id)]).await;
+                assert_eq!(rows, Ok(note(id)));
+                transaction.commit().await.unwrap();
+                assert_eq!(seen.trips(), 1, "{reaches:?}, note {id}");
+                let sent = seen.sent();
+                assert_eq!(
+                    sent.last(),
+                    Some(&Sent::Query("COMMIT".into())),
+                    "{reaches:?}: {sent:?}"
+                );
+                if reaches != Reaches::Server {
+                    assert!(names(&sent).is_empty(), "{reaches:?}: {sent:?}");
+                } else if id > 5 {
+                    assert_eq!(names(&sent).len(), 1, "note {id}: {sent:?}");
+                }
+                assert_eq!(left_open(&store).await, SqlValue::Int8(0));
+            }
+            // Rolled back instead, it sends nothing more either.
+            let mut transaction = begin_reading(&store).await;
+            seen.trips();
+            transaction.last();
+            transaction.query("SELECT 1", &[]).await.unwrap();
+            transaction.rollback().await.unwrap();
+            assert_eq!(seen.trips(), 1);
+            // One that sent nothing has nothing to end.
+            let mut transaction = begin_reading(&store).await;
+            transaction.last();
+            transaction.commit().await.unwrap();
+            assert_eq!(seen.trips(), 0);
+        });
+    }
+}
+
+#[test]
+fn a_last_read_sees_what_the_reads_before_it_saw() {
+    let Some((runtime, store, _)) = fresh("last_snapshot", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let count = "SELECT count(*) FROM notes";
+        let mut transaction = begin_reading(&store).await;
+        let before = transaction.query(count, &[]).await.unwrap();
+        store
+            .query_once("INSERT INTO notes VALUES (10, 'note 10')", &[])
+            .await
+            .unwrap();
+        transaction.last();
+        assert_eq!(transaction.query(count, &[]).await.unwrap(), before);
+        transaction.commit().await.unwrap();
+        let after = store.query_once(count, &[]).await.unwrap();
+        assert_eq!(after, vec![vec![SqlValue::Int8(10)]]);
+    });
+}
+
+/// A `COMMIT` can fail when its statement hasn't: here for a rule held to
+/// the end, on a table of the session's own, which a transaction that only
+/// reads may still write.
+#[test]
+fn a_commit_refused_behind_the_last_read_is_still_what_ending_it_gives() {
+    let Some((runtime, store, _)) = fresh("last_commit", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let ending = async |last: bool| {
+            let mut transaction = begin(&store).await;
+            transaction
+                .batch("CREATE TEMP TABLE IF NOT EXISTS twice (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)")
+                .await
+                .unwrap();
+            transaction.commit().await.unwrap();
+            let mut transaction = begin_reading(&store).await;
+            if last {
+                transaction.last();
+            }
+            let given = transaction
+                .query("INSERT INTO twice VALUES (1), (1) RETURNING id", &[])
+                .await;
+            (given, transaction.commit().await)
+        };
+        let (given, ended) = ending(false).await;
+        assert!(given.is_ok() && ended.is_err(), "{given:?} {ended:?}");
+        assert_eq!(ending(true).await, (given, ended));
+        assert_eq!(read_last(&store, 3).await, note(3));
+    });
+}
+
+/// How many of the store's sessions run a statement, once none does or 20
+/// seconds have passed.
+async fn left_running(store: &Postgres) -> SqlValue {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let running = running(store).await;
+        if running == SqlValue::Int8(0) || std::time::Instant::now() > until {
+            return running;
+        }
+        jadpo_drivers::Transport::sleep(&jadpo_host_native::NativeTransport, 20).await;
+    }
+}
+
+#[test]
+fn a_last_read_given_up_on_stops_on_the_server_and_its_connection_with_it() {
+    let Some((runtime, store, _)) = fresh("last_given_up", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let give_up = async |transaction: &mut Box<dyn Transaction>, sql: &str| {
+            transaction.last();
+            let given_up = jadpo_drivers::within(
+                &jadpo_host_native::NativeTransport,
+                200,
+                transaction.query(sql, &[]),
+            )
+            .await;
+            assert!(given_up.is_none(), "it ended before it was given up");
+        };
+        // More than the store has connections.
+        for _ in 0..12 {
+            let mut transaction = begin_reading(&store).await;
+            give_up(&mut transaction, "SELECT 1 FROM pg_sleep(60)").await;
+        }
+        assert_eq!(left_running(&store).await, SqlValue::Int8(0));
+        assert_eq!(read_last(&store, 5).await, note(5));
+
+        // Given up on once the read is answered and its `COMMIT` isn't: the
+        // connection, known by a table of its own, isn't used again.
+        store
+            .batch_outside_transaction(
+                "CREATE FUNCTION wait() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(60); RETURN NULL; END $$",
+            )
+            .await
+            .unwrap();
+        let mut transaction = begin(&store).await;
+        transaction
+            .batch(
+                "CREATE TEMP TABLE slow (id int); CREATE CONSTRAINT TRIGGER waits AFTER INSERT ON slow DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wait()",
+            )
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        let its_own = "SELECT to_regclass('pg_temp.slow') IS NOT NULL";
+        assert_eq!(
+            store.query_once(its_own, &[]).await,
+            Ok(vec![vec![SqlValue::Bool(true)]])
+        );
+        let mut transaction = begin_reading(&store).await;
+        give_up(&mut transaction, "INSERT INTO slow VALUES (1) RETURNING id").await;
+        drop(transaction);
+        assert_eq!(
+            store.query_once(its_own, &[]).await,
+            Ok(vec![vec![SqlValue::Bool(false)]])
+        );
+        assert_eq!(left_running(&store).await, SqlValue::Int8(0));
+    });
+}
+
+/// As for any other statement ([`a_schema_change_under_a_named_statement_is_followed`]).
+#[test]
+fn a_schema_change_under_a_named_last_read_is_followed() {
+    let Some((runtime, store, seen)) = fresh("last_changed", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let change = async |ty: &str| {
+            store
+                .batch_outside_transaction(&format!("ALTER TABLE notes ALTER COLUMN id TYPE {ty}"))
+                .await
+                .unwrap();
+        };
+        // All its transaction runs: begun again by the driver itself.
+        named(&store, &seen).await;
+        change("bigint").await;
+        let rows = read_last(&store, 1).await;
+        assert_eq!(rows[0][0], SqlValue::Int8(1));
+        assert_eq!(left_open(&store).await, SqlValue::Int8(0));
+        // After another, the action runs again.
+        named(&store, &seen).await;
+        change("int").await;
+        let mut transaction = begin_reading(&store).await;
+        transaction.query("SELECT 1", &[]).await.unwrap();
+        transaction.last();
+        assert_eq!(
+            transaction.query(BY_ID, &[SqlValue::Int4(1)]).await,
+            Err(StoreError::ConcurrentChange)
+        );
+        assert_eq!(
+            transaction.commit().await,
+            Err(StoreError::ConcurrentChange)
+        );
+        assert_eq!(left_open(&store).await, SqlValue::Int8(0));
+        assert_eq!(read_last(&store, 1).await, note(1));
+    });
+}
+
+/// A connection the server closed while it was idle ran none of it.
+#[test]
+fn a_last_read_on_a_connection_that_is_gone_goes_again_on_another() {
+    let Some((runtime, store, _)) = fresh("last_gone", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        assert_eq!(read_last(&store, 1).await, note(1));
+        let mut transaction = begin(&store).await;
+        let own = transaction
+            .query("SELECT pg_backend_pid()", &[])
+            .await
+            .unwrap();
+        // From a second connection, the first having gone back.
+        let mut other = begin(&store).await;
+        other.query("SELECT 1", &[]).await.unwrap();
+        transaction.commit().await.unwrap();
+        let ended = other
+            .query("SELECT pg_terminate_backend($1)", &own[0])
+            .await
+            .unwrap();
+        assert_eq!(ended, vec![vec![SqlValue::Bool(true)]]);
+        for id in 2..=4 {
+            assert_eq!(read_last(&store, id).await, note(id));
+        }
+        other.rollback().await.unwrap();
+    });
+}
+
+/// The name of an extension's type is asked for once the rows have come,
+/// after the transaction has ended.
+#[test]
+fn a_last_read_of_a_type_only_the_database_knows_reads_the_same() {
+    let Some((runtime, store, _)) = fresh("last_typed", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        store
+            .batch_outside_transaction(
+                "CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE meanings (meaning vector(2)); INSERT INTO meanings VALUES ('[1,2]')",
+            )
+            .await
+            .unwrap();
+        for _ in 0..3 {
+            let mut transaction = begin_reading(&store).await;
+            transaction.last();
+            let read = transaction.query("SELECT meaning FROM meanings", &[]).await;
+            let vector = SqlValue::Vector(vec![1f32.to_bits(), 2f32.to_bits()]);
+            assert_eq!(read, Ok(vec![vec![vector]]));
+            transaction.commit().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_last_read_refused_gives_its_error_and_leaves_the_connection_sound() {
+    let Some((runtime, store, _)) = fresh("last_refused", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let refusal = StoreError::Statement("22012: a value the server can't take".into());
+        let mut transaction = begin_reading(&store).await;
+        transaction.last();
+        let read = transaction.query("SELECT 1 / 0", &[]).await;
+        assert_eq!(read, Err(refusal.clone()));
+        assert_eq!(transaction.commit().await, Err(refusal));
+        assert_eq!(left_open(&store).await, SqlValue::Int8(0));
+        assert_eq!(read_last(&store, 2).await, note(2));
+    });
+}
+
+/// [`read`], its statement said to be the last.
+async fn read_last(store: &Postgres, id: i32) -> Vec<Row> {
+    let mut transaction = begin_reading(store).await;
+    transaction.last();
+    let rows = transaction.query(BY_ID, &[SqlValue::Int4(id)]).await;
+    transaction.commit().await.unwrap();
+    rows.unwrap()
+}
+
+/// A second read would see another state of the store than the first, so
+/// it is refused rather than run in a transaction of its own.
+#[test]
+fn nothing_runs_after_a_transactions_last_read() {
+    let Some((runtime, store, seen)) = fresh("after_last", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let mut transaction = begin_reading(&store).await;
+        transaction.last();
+        transaction.query("SELECT 1", &[]).await.unwrap();
+        seen.trips();
+        let after = transaction.query(BY_ID, &[SqlValue::Int4(1)]).await;
+        assert!(matches!(after, Err(StoreError::Fault(_))), "{after:?}");
+        let each = transaction
+            .query_each(&[reading(BY_ID, vec![SqlValue::Int4(1)])])
+            .await;
+        assert!(matches!(each[..], [Err(StoreError::Fault(_))]), "{each:?}");
+        assert_eq!(seen.trips(), 0);
+        transaction.rollback().await.unwrap();
+        // Several sent together aren't one statement: all of them run.
+        let two = [1, 2].map(|id| reading(BY_ID, vec![SqlValue::Int4(id)]));
+        let mut transaction = begin_reading(&store).await;
+        transaction.last();
+        let each = transaction.query_each(&two).await;
+        assert_eq!(each, vec![Ok(note(1)), Ok(note(2))]);
+        transaction.commit().await.unwrap();
+    });
+}
+
+/// What a transaction that may write did is kept only once its caller
+/// commits it, whatever it was told.
+#[test]
+fn a_transaction_that_may_write_waits_for_its_commit() {
+    let Some((runtime, store, _)) = fresh("last_write", Reaches::Server) else {
+        return;
+    };
+    runtime.block_on(async {
+        let mut transaction = begin(&store).await;
+        transaction.last();
+        transaction
+            .query(
+                "UPDATE notes SET body = 'gone' WHERE id = 1 RETURNING id",
+                &[],
+            )
+            .await
+            .unwrap();
+        transaction.rollback().await.unwrap();
+        assert_eq!(read(&store, 1).await, note(1));
+    });
+}
+
 #[test]
 fn a_read_refused_among_others_gives_its_own_error_and_is_undone() {
     let Some((runtime, store, _)) = fresh("refused", Reaches::Server) else {

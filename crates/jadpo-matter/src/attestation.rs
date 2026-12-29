@@ -25,20 +25,27 @@
 //!    and product the device's basic information and certificates do, and
 //!    the authority, when it lists the ones it allows.
 //!
+//! A revocation list the store couldn't read refuses nobody by itself:
+//! nothing says the device is on it. A device that passed every check says
+//! which such lists may name it ([`Attested::unread`]), and what a later
+//! release's lists are asked about it by ([`Attested::certificates`]).
+//!
 //! A device whose authority or certification key is a test one, or whose
 //! certification is for development and test, is a test device: checked
 //! in full the same way, then refused `test_device` unless the connection
 //! says `test_devices: true`. Nothing skips a check.
 
+use base64ct::{Base64, Encoding as _};
 use p256::ecdsa::Signature;
 use rs_matter_cert::attest::cd::{
     CertificationElements, CertificationType, CmsSignedData, DeviceInfoForAttestation,
 };
 use rs_matter_cert::x509::cert::{DacCert, PaiCert};
 use rs_matter_tlv::{TLVElement, TLVSequence};
+use serde::{Deserialize, Serialize};
 
 use crate::trust_store::{Authorities, Authority, TrustStore};
-use crate::x509::{Cert, KEY_ID_LEN, verifies};
+use crate::x509::{Cert, KEY_ID_LEN, hex, verifies};
 
 /// The attestation challenge's length: the PASE session gives one.
 pub const CHALLENGE_LEN: usize = 16;
@@ -104,7 +111,46 @@ pub struct Attested {
     pub product_id: u16,
     /// The authority its chain ends at, by subject.
     pub authority: String,
+    /// Its two certificates, as a revocation list names one.
+    pub certificates: Certificates,
+    /// The revocation lists that couldn't be read which may name one of
+    /// them, so whether it was revoked there isn't known.
+    pub unread: Vec<UnreadList>,
 }
+
+/// What a revocation list is asked about a device by, kept with the device
+/// as it pairs so a later release's lists can be: the vendor its
+/// certificates name, and its two certificates. All of it is public.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Certificates {
+    pub vendor_id: u16,
+    pub device: Issued,
+    pub intermediate: Issued,
+}
+
+/// A certificate by its issuer and number, written as the trust store
+/// writes a revoked one ([`crate::trust_store::Revoked`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Issued {
+    /// The issuer's subject key id, in hexadecimal.
+    pub issuer_key_id: String,
+    /// The issuer's name, its DER in Base64.
+    pub issuer: String,
+    /// The serial number, in hexadecimal.
+    pub serial: String,
+}
+
+/// A revocation list the release couldn't read, for the log: the ledger's
+/// name for it and why, with no control characters and cut short, since
+/// others wrote both.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadList {
+    pub label: String,
+    pub why: String,
+}
+
+/// The most characters of an [`UnreadList`]'s texts.
+const MOST_SHOWN: usize = 200;
 
 /// One of the device's three certificates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -371,12 +417,61 @@ pub fn verify(
     if attestation == Attestation::Test && !test_devices {
         return Err(Refusal::TestDevice);
     }
+    let (certificates, unread) = revocable(&chain, store)?;
     Ok(Attested {
         attestation,
         vendor_id: evidence.vendor_id,
         product_id: evidence.product_id,
         authority: chain.authority.name.clone(),
+        certificates,
+        unread,
     })
+}
+
+/// How revocation lists name the two certificates of `chain`, and the
+/// lists `store` couldn't read that may name one.
+fn revocable(
+    chain: &Chain<'_>,
+    store: &TrustStore,
+) -> Result<(Certificates, Vec<UnreadList>), Refusal> {
+    let device_issuer = chain
+        .device
+        .authority_key_id()
+        .ok_or(Refusal::Unreadable(Certificate::Device))?;
+    let intermediate_issuer = chain
+        .intermediate
+        .authority_key_id()
+        .ok_or(Refusal::Unreadable(Certificate::Intermediate))?;
+    let issued = |cert: &Cert<'_>, issuer: &[u8]| Issued {
+        issuer_key_id: hex(issuer),
+        issuer: Base64::encode_string(&cert.issuer()),
+        serial: hex(&cert.serial()),
+    };
+    let certificates = Certificates {
+        vendor_id: chain.device_vendor,
+        device: issued(&chain.device, &device_issuer),
+        intermediate: issued(&chain.intermediate, &intermediate_issuer),
+    };
+    let issuers = [device_issuer, intermediate_issuer];
+    let vendors: Vec<u16> = [Some(chain.device_vendor), chain.authority.vendor_id]
+        .into_iter()
+        .flatten()
+        .collect();
+    let shown = |text: &str| -> String {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(MOST_SHOWN)
+            .collect()
+    };
+    let unread = [&store.production, &store.test]
+        .into_iter()
+        .flat_map(|half| half.unread_for(&issuers, &vendors))
+        .map(|list| UnreadList {
+            label: shown(&list.label),
+            why: shown(&list.why),
+        })
+        .collect();
+    Ok((certificates, unread))
 }
 
 /// A chain that verified.

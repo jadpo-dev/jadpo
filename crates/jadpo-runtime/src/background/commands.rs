@@ -52,8 +52,9 @@ pub(crate) const LOG_OUTCOME: &str = "UPDATE \"jadpo_matter_log\" SET \"outcome\
 /// writer's.
 pub(crate) const OVERDUE: &str = "SELECT \"id\", \"device_id\", \"node_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"action\", \"request_id\", \"sent_at\" FROM \"jadpo_matter_log\" WHERE \"fabric_id\" = $1 AND \"sent_at\" >= $2 AND \"sent_at\" < $3 AND \"outcome\" = 'sending' ORDER BY \"sent_at\", \"id\" LIMIT 100 FOR UPDATE SKIP LOCKED";
 
-/// The device a call names, by its id: its node id and record.
-pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
+/// The device a call names, by its id: its node id, its record, whether it
+/// is simulated and whether it is revoked.
+pub(crate) const DEVICE: &str = "SELECT \"node_id\", \"record\", \"certificate\" IS NULL, \"revoked_at\" IS NOT NULL FROM \"jadpo_matter_devices\" WHERE \"fabric_id\" = $1 AND \"device_id\" = $2 AND \"state\" = 'paired'";
 
 /// How a cluster call ended, for [`crate::calls::matter_call`].
 #[derive(Debug)]
@@ -120,11 +121,16 @@ pub(crate) async fn call(ctx: &mut Ctx<'_>, site: &MatterCall, args: &[Value]) -
         node,
         record,
         simulated,
+        revoked,
     } = match find(ctx, &held, &device).await {
         Ok(Some(found)) => found,
         Ok(None) => return Ended::Broke(RuleKey::DeviceGone),
         Err(error) => return Ended::Store(error),
     };
+    // Jadpo sends a revoked device nothing.
+    if revoked {
+        return Ended::Broke(RuleKey::Refused);
+    }
     // Jadpo's record of the device first: a cluster the endpoint hasn't
     // is never sent.
     if !has_cluster(&record, number, cluster.snake) {
@@ -342,6 +348,8 @@ pub(super) struct Found {
     pub(super) record: Json,
     /// Whether it is a simulated device, which holds no certificate.
     pub(super) simulated: bool,
+    /// Whether a revocation list names one of its certificates.
+    pub(super) revoked: bool,
 }
 
 /// The device's node id and record, as JSON.
@@ -369,10 +377,12 @@ pub(super) async fn find(
         return Ok(None);
     };
     let simulated = matches!(row.get(2), Some(SqlValue::Bool(true)));
+    let revoked = !matches!(row.get(3), Some(SqlValue::Bool(false)));
     Ok(serde_json::from_str(&record).ok().map(|record| Found {
         node,
         record,
         simulated,
+        revoked,
     }))
 }
 
@@ -524,7 +534,7 @@ enum Sent {
     Answered(Answered),
     /// A test's fake answered a read with a state, as it is.
     Read(Value),
-    /// A test's fake scripted a condition.
+    /// A test's fake scripted a condition, or the device is revoked.
     Broke(RuleKey),
 }
 
@@ -546,6 +556,11 @@ async fn send(
     }
     if simulated {
         return Sent::Answered(super::simulated::answer(&held.fabric_id, node, &ask));
+    }
+    // One found before this server lost the fabric and took it again, by
+    // which time the device was revoked.
+    if held.controller.is_revoked(node) {
+        return Sent::Broke(RuleKey::Refused);
     }
     Sent::Answered(held.controller.ask(node, ask, held.plan.timeout_ms).await)
 }
