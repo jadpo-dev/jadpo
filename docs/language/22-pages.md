@@ -642,6 +642,19 @@ page's route says nothing of one row's address.
 Give the payment site the page's own address to send people back to. Whatever
 happened there, the page shows the stage the order is at.
 
+```jadpo fragment
+var page: UrlPath = attempt UrlPath("/orders/" + text.from(order.id)) {
+    invalid: AddressWrong
+}
+var way_back: Url = web.resolve(config.browser_origin, page)
+```
+
+`config.browser_origin` is the setting that `origin:` reads
+([`browser_session`](08-identity.md#browser_session)), so the address is right
+wherever the app runs. A path built from text could be refused, so `attempt`
+needs a failure of kind `invalid_value` for it, and the button's `if_refused:`
+names that failure. An order's `id` always fits, so nobody meets it.
+
 - **Coming back doesn't mean they paid.** Anyone can open that address. Only
   the payment site's own signed message moves the order on
   ([Receiving from outside](11-integrations.md#receiving-from-outside)), and it still
