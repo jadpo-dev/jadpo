@@ -81,7 +81,8 @@ pub struct File {
 pub struct Record {
     /// Project-relative, with `/`.
     pub path: String,
-    /// Its text, or why it couldn't be read.
+    /// Its text, or why it couldn't be read; a picture's bytes, as
+    /// [`picture_text`] writes them.
     pub text: Result<String, String>,
 }
 
@@ -90,7 +91,8 @@ pub struct Record {
 /// one under its old name, a prompt's text in a `prompts/` folder (area
 /// 21), or an email's template in an `emails/` folder or a document's in
 /// a `documents/` folder (area 16), a component's script or template in a
-/// `components/` folder (area 22), or [`APP_CSS`].
+/// `components/` folder, a picture in a `pictures/` folder (area 22), or
+/// [`APP_CSS`].
 pub fn is_record(path: &str) -> bool {
     if record::kind_of(path).is_some() || record::renamed(path).is_some() {
         return true;
@@ -102,6 +104,7 @@ pub fn is_record(path: &str) -> bool {
         || is_prompt_recording(path)
         || is_template(path)
         || is_component_file(path)
+        || is_picture(path)
         || path == APP_CSS
     {
         return true;
@@ -120,6 +123,47 @@ pub fn is_record(path: &str) -> bool {
 /// The app's own CSS for its pages (area 22, "Your own CSS"), beside
 /// `app.jadpo`.
 pub const APP_CSS: &str = "app.css";
+
+/// What the pictures of an app's own pages can be, by how their names end
+/// (area 22, "A front page").
+pub const PICTURE_EXTENSIONS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
+
+/// Whether a project-relative path is a picture of the app's own,
+/// `<name>.webp` in a domain's `pictures/` folder (area 22, "A front page").
+pub fn is_picture(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let ["domains", _, "pictures", file] = parts.as_slice() else {
+        return false;
+    };
+    PICTURE_EXTENSIONS.iter().any(|extension| {
+        file.strip_suffix(extension)
+            .is_some_and(|stem| !stem.is_empty())
+    })
+}
+
+/// A picture's bytes as the text a [`Record`] holds: each the letter of its
+/// own number, so any bytes are text and give themselves back.
+pub fn picture_text(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| char::from(*byte)).collect()
+}
+
+/// The bytes [`picture_text`] wrote.
+pub fn picture_bytes(text: &str) -> Vec<u8> {
+    text.chars()
+        .filter_map(|letter| u8::try_from(u32::from(letter)).ok())
+        .collect()
+}
+
+/// What the file at the project-relative `path` holds, as the project holds
+/// it: a picture's bytes ([`picture_text`]), or any other's text.
+pub fn held_text(path: &str, bytes: Vec<u8>) -> Result<String, String> {
+    match is_picture(path) {
+        true => Ok(picture_text(&bytes)),
+        false => {
+            String::from_utf8(bytes).map_err(|_| "stream did not contain valid UTF-8".to_string())
+        }
+    }
+}
 
 /// Whether a project-relative path is a component's script or template,
 /// `<name>.js` or `<name>.html` in a domain's `components/` folder (area 22,

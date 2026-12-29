@@ -59,6 +59,7 @@ pub mod downloads;
 mod erasure_log;
 pub mod external_token;
 mod forms;
+mod front;
 pub mod grants;
 #[cfg(test)]
 mod guarantees;
@@ -937,6 +938,9 @@ async fn respond(
     // What its pages are drawn with (area 22).
     if let Some(font) = look::font(request, executor.plan().font) {
         return font;
+    }
+    if let Some(picture) = front::file(request, &app.table.pictures) {
+        return picture;
     }
     if let Some(script) = script::file(request, app.table, executor.plan().script) {
         return script;

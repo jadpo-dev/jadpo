@@ -426,6 +426,82 @@ fn a_page_of_words_is_drawn() {
     );
 }
 
+/// A PNG `width` by `height` pixels, which is all of it that is read, as a
+/// test's files hold it.
+fn png(width: u8, height: u8) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0".to_vec();
+    bytes.extend([width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
+    jadpo_db::picture_text(&bytes)
+}
+
+#[test]
+fn a_front_page_is_drawn_with_its_pictures_and_records() {
+    let mut files = FILES.to_vec();
+    let find = |end: &str| {
+        let at = FILES.iter().position(|(path, _)| path.ends_with(end));
+        at.expect("the file")
+    };
+    let words = files[find("translations/en_gb.jadpo")].1.trim_end();
+    let words = words.strip_suffix('}').expect("the end").to_string()
+        + "    front: \"Good pots\" {\n        say: \"Made by hand.\"\n        picture: \"A shelf of \\\"good\\\" pots\"\n        sections: {\n            picked: \"New in\" {\n                each: \"{name}\"\n                none: \"None today\"\n                links: {\n                    all: \"See them all\"\n                }\n            }\n            rare: \"Rare ones\" {\n                each: \"{name}\"\n                none: \"None today\"\n            }\n            story: \"How it began\" {\n                say: \"With clay.\"\n                picture: \"A wheel\"\n            }\n        }\n        links: {\n            browse: \"See the pots\"\n        }\n    }\n}\n";
+    files[find("translations/en_gb.jadpo")].1 = &words;
+    let routes_at = find("routes/api_picnic.jadpo");
+    let routes = files[routes_at].1.replacen("{ ", "{ rare_pots, ", 1);
+    let routes = routes
+        .trim_end()
+        .strip_suffix('}')
+        .expect("the end")
+        .to_string()
+        + "\n    /// The rare ones.\n    GET /rare {\n        authentication: RouteAuthentication.none\n        output: List<PotView>\n        run: rare_pots()\n    }\n}\n";
+    files[routes_at].1 = &routes;
+    let policy_at = find("policy.jadpo");
+    let policy = files[policy_at].1.replacen(
+        "    actions: {\n",
+        "    actions: {\n        picnic.rare_pots: [Access.public]\n",
+        1,
+    );
+    files[policy_at].1 = &policy;
+    files.push((
+        "domains/picnic/actions/rare_pots.jadpo",
+        "use picnic/failures { PotGone }\nuse picnic/types { PotView }\n\n/// The rare ones.\naction rare_pots() fails PotGone -> List<PotView> {\n    reject PotGone\n}\n",
+    ));
+    let (wide, tall) = (png(200, 100), png(90, 120));
+    files.push(("domains/picnic/pictures/shelf.png", &wide));
+    files.push(("domains/picnic/pictures/shelf_tall.png", &tall));
+    files.push((
+        "domains/picnic/pages/front.jadpo",
+        "/// The way in.\npage Front {\n    path: /front\n    picture: {\n        file: \"shelf.png\"\n        phone: \"shelf_tall.png\"\n    }\n    sections: {\n        picked: {\n            load: GET /api/picnic/pots\n            links: {\n                all: /\n            }\n        }\n        rare: {\n            load: GET /api/picnic/rare\n        }\n        story: {\n            picture: \"shelf.png\"\n        }\n    }\n    links: {\n        browse: {\n            goes_to: /\n            button: Button.primary\n        }\n    }\n}\n",
+    ));
+    let (_dir, root) = project(&files);
+    let drawn = opened(&root, "/front", "");
+    assert_eq!(header(&drawn, "cache-control"), ["no-store"]);
+    let html = at(&drawn, 200, "Good pots");
+    has(
+        &html,
+        &[
+            "<div class=\"front\"><div><h1>Good pots</h1><p>Made by hand.</p><div class=\"buttons\"><a class=\"primary\" href=\"/\">See the pots</a></div></div><picture><source media=\"(max-width:40rem)\" srcset=\"/_jadpo/shelf_tall-",
+            "width=\"90\" height=\"120\"><img class=\"picture\" src=\"/_jadpo/shelf-",
+            "width=\"200\" height=\"100\" alt=\"A shelf of &quot;good&quot; pots\"",
+            "<section class=\"picked\"><h2>New in</h2><ul class=\"rows\"><li><span>Chutney</span></li><li><span>Honey</span></li></ul><ul class=\"links\"><li><a href=\"/\">See them all</a></li></ul></section>",
+            "<section class=\"beside\"><div><h2>How it began</h2><p>With clay.</p></div><picture><img class=\"picture\"",
+        ],
+    );
+    // What a route refuses is left out, and the page is there without it.
+    assert!(!html.contains("Rare ones"), "{html}");
+
+    let address = html.split("src=\"").nth(1).expect("a picture");
+    let address = address.split('"').next().expect("its address");
+    let picture = opened(&root, address, "");
+    assert_eq!(picture.status, 200);
+    assert_eq!(picture.body, jadpo_db::picture_bytes(&wide));
+    assert_eq!(header(&picture, "content-type"), ["image/png"]);
+    assert_eq!(
+        header(&picture, "cache-control"),
+        ["public, max-age=31536000, immutable"]
+    );
+    assert_eq!(opened(&root, "/_jadpo/shelf-00000000.png", "").status, 404);
+}
+
 #[test]
 fn every_page_has_the_same_top_and_foot() {
     let mut files = FILES.to_vec();

@@ -6,7 +6,8 @@
 //! the shared layout (area 16, "Email"); a document to its `.html` template, and every
 //! document to the document layout (area 16, "Documents"; read as records, as
 //! templates are); a prompt to its `.prompt` text and
-//! to its recordings in `recordings/<prompt>/` (area 21). A template or a
+//! to its recordings in `recordings/<prompt>/` (area 21); a page to the
+//! pictures in its domain's `pictures/` (area 22, "A front page"). A template or a
 //! prompt's text beside no declaration of its name is reported by its own
 //! rule (`email.template_missing`, `prompt.section_missing`), whose fix
 //! declares the type, so it isn't reported again here. A package's files
@@ -58,6 +59,7 @@ pub fn asset_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         .iter()
         .filter(|path| !jadpo_db::is_package_data(path) && !is_fixture_file(path))
         .chain(recordings)
+        .chain(crate::journeys::unused_pictures(db, project))
         .collect();
     assets.sort();
     assets.dedup();
@@ -87,10 +89,17 @@ fn unreferenced(path: &str) -> Diagnostic {
             "Move it to the recordings of the prompt it records, or delete it if nothing will use it"
                 .to_string(),
         )
+    } else if jadpo_db::is_picture(path) {
+        (
+            format!(
+                "A domain's `pictures/` holds the pictures its own pages show, and no page there names `{file}`."
+            ),
+            format!("Name it in a page's `picture:`, or delete `{path}`"),
+        )
     } else {
         (
             format!(
-                "A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, and a prompt's text and recordings beside it in `prompts/`. Nothing uses `{file}`."
+                "A code folder holds Jadpo and the files its declarations use: an email's templates beside it in `emails/`, a document's template beside it in `documents/`, a prompt's text and recordings beside it in `prompts/`, and a page's pictures in its domain's `pictures/`. Nothing uses `{file}`."
             ),
             format!("Move it out of `{code}/`, or delete it if nothing needs it"),
         )

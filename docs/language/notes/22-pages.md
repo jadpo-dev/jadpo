@@ -239,6 +239,18 @@ For the owner to confirm:
 | Whether opening one closes the others | No in an accordion, so two can be compared. In tabs, yes. |
 | Bold, lists and links within the text | Not yet. A language file is translated, and markup in it is easily broken. An app that wants a page laid out its own way has components. |
 
+## A front page
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where the app's own pictures are | `domains/<domain>/pictures/`, named in quotes with how they end. Nobody uploads them, so they are in the code, are reviewed with it, and need no store. |
+| What makes the top large | `picture:` on the page itself, beside its title. A picture is what a large top is for, so nothing else asks for one. |
+| The title over the picture | No, beside it. Words over a picture are hard to read on some part of it, on some screen. An app's CSS can put them there. |
+| Smaller copies for a phone | Not made. `phone:` names one, which can also be cropped to fit. Making them would need a picture library in every build. |
+| How a section gets a picture, links or records | `sections:` is a list of names, or a block that says what each has: `picture:`, `load:` with `each:`, and `links:`, the same names a page has. |
+| How many records a section shows | As many as its route returns. A number in the page would fetch more than is shown, or hide that the route has a limit of its own. |
+| When a section's route fails | The page without that section. A front page is the last that should show an error. |
+
 ## A header and footer
 
 | Question | Recommendation, to confirm |

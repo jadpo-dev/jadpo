@@ -9,8 +9,8 @@ use std::cmp::Ordering;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageList, PageOpens, PagePlan,
-    PageSegment, PageSort, PageWords,
+    Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageLink, PageList, PageOpens,
+    PagePlan, PageSegment, PageSort, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
@@ -521,18 +521,18 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
 /// The other pages `page` leads to: those that look like buttons first,
 /// unless it is `empty`, when there is nothing yet to go on with.
 pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<String> {
-    let (buttons, links) = link_parts(reader, page, empty)?;
+    let (buttons, links) = link_parts(reader, &page.links, empty)?;
     Some(buttons + &links)
 }
 
 /// Those that look like buttons, and the rest.
 pub(super) fn link_parts(
     reader: Reader<'_>,
-    page: &PagePlan,
+    held: &[PageLink],
     empty: bool,
 ) -> Option<(String, String)> {
     let (mut buttons, mut links) = (String::new(), String::new());
-    for link in &page.links {
+    for link in held {
         let to = escape_html(&link.to);
         let words = escape_html(&reader.says(&link.words)?);
         match link.primary.filter(|_| !empty) {

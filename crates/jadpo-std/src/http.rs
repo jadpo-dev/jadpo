@@ -2813,6 +2813,9 @@ pub struct RouteTable {
     /// components"; chunk PG8).
     #[serde(default)]
     pub components: Vec<crate::components::ComponentScript>,
+    /// The app's own pictures its pages show (area 22, "A front page").
+    #[serde(default)]
+    pub pictures: Vec<crate::pages::AppPicture>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

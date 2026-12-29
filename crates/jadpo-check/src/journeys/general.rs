@@ -16,6 +16,7 @@ use super::board::{self, Board, SortModel};
 use super::button::{self, ButtonModel, Look, OneOf};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
+use super::front::{Picture, Section};
 use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
@@ -23,9 +24,10 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 16] = [
+pub const ITEMS: [&str; 17] = [
     "path",
     "load",
+    "picture",
     "sections",
     "layout",
     "refresh_on",
@@ -196,8 +198,11 @@ pub enum Shows {
     /// A list its component draws: what each item is, and what asks for the
     /// items after those shown.
     Drawn { item: String, after: Option<String> },
-    /// Words alone, and the name of each section of them under its own.
-    Words { sections: Vec<String> },
+    /// Words alone, with a picture beside them and sections under them.
+    Words {
+        picture: Option<Picture>,
+        sections: Vec<Section>,
+    },
 }
 
 /// One page, without positions.
@@ -244,6 +249,8 @@ pub struct PageRead {
     pub leads: Vec<(Opens, Option<String>, Span)>,
     /// The component its `component:` names.
     pub uses: Option<String>,
+    /// The app's own pictures it shows, by path.
+    pub pictures: Vec<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -271,10 +278,12 @@ pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
             path: file.path(db),
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let mut read = reader.general(&decl, &item.name);
         read.model = read.model.filter(|_| reader.out.is_empty());
         read.leads = reader.leads;
+        read.pictures = reader.pictures;
         read.problems = reader.out;
         out.push(read);
     }
@@ -422,6 +431,7 @@ impl<'a> Reader<'a> {
             at: at.clone(),
             leads: Vec::new(),
             uses: None,
+            pictures: Vec::new(),
             problems: Vec::new(),
         };
         let boards = decl.kind().is_some_and(|word| word.text() == "board");
@@ -465,6 +475,7 @@ impl<'a> Reader<'a> {
             None => Vec::new(),
         };
         let Some((member, key)) = get("load") else {
+            let picture = get("picture").and_then(|(member, key)| self.picture(member, key));
             let sections = match get("sections") {
                 Some((member, _)) => self.sections(member),
                 None => Vec::new(),
@@ -490,7 +501,7 @@ impl<'a> Reader<'a> {
                     found: None,
                     keeps: false,
                     sort: Vec::new(),
-                    shows: Shows::Words { sections },
+                    shows: Shows::Words { picture, sections },
                     component: None,
                     links,
                     layout,
@@ -498,14 +509,27 @@ impl<'a> Reader<'a> {
             }
             return read;
         };
-        if let Some((_, span)) = get("sections") {
-            self.report(
-                &rule::PAGE_PART_INVALID,
-                "`sections:` is for a page that loads nothing",
-                (span, "this page has a `load:`"),
+        for (item, what, next) in [
+            (
+                "sections",
                 "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
                 "Remove `sections:`, or put them on a page of their own and link to it",
-            );
+            ),
+            (
+                "picture",
+                "`picture:` is the app's own, the same for everyone, and a page with a `load:` shows what its route returns.",
+                "Write `photo:` to show a `File` its route returns, or remove `picture:`",
+            ),
+        ] {
+            if let Some((_, span)) = get(item) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{item}:` is for a page that loads nothing"),
+                    (span, "this page has a `load:`"),
+                    what,
+                    next,
+                );
+            }
         }
         read.at = member
             .value()
@@ -806,46 +830,6 @@ impl<'a> Reader<'a> {
         Some(layout)
     }
 
-    /// The name of each section of a page of words, in order.
-    fn sections(&mut self, member: &ast::Member) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let Some(Expr::ListExpr(list)) = member.value() else {
-            let span = self.span(member);
-            self.report(
-                &rule::PAGE_PART_INVALID,
-                "`sections:` doesn't list the page's sections",
-                (span, "not a list of names"),
-                "Each section has a name, and its heading and text are under that name in the language files.",
-                "Write `sections: [<name>]`",
-            );
-            return out;
-        };
-        for name in list.exprs() {
-            let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&name));
-            let span = self.span(&name);
-            if !matches!(name, Expr::NameRef(_)) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("`{written}` doesn't name a section"),
-                    (span, "not a name"),
-                    "A section's heading and text are in the language files, under its name.",
-                    "Write a name, such as `sending`",
-                );
-            } else if out.contains(&written) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("The section `{written}` is listed twice"),
-                    (span, "listed again"),
-                    "Its words would be on the page twice.",
-                    format!("Remove one `{written}`"),
-                );
-            } else {
-                out.push(written);
-            }
-        }
-        out
-    }
-
     /// What a page that loads a list can't have.
     fn about_one<'m>(
         &mut self,
@@ -870,7 +854,7 @@ impl<'a> Reader<'a> {
 
     /// `find_by:`, held to the route's input, and whatever that needs which
     /// nobody is asked.
-    fn find_by(
+    pub(super) fn find_by(
         &mut self,
         given: Option<(&ast::Member, Span)>,
         route: &RouteModel,

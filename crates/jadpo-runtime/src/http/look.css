@@ -242,5 +242,27 @@ html:has(.dialog[open]){overflow:hidden}
 .needs{max-width:20rem;margin-top:.5rem;font-size:.875rem;line-height:1.4286;color:var(--muted)}
 button:focus-visible,a:is(.primary,.secondary):focus-visible,[class^=component-] a:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 @media(max-width:40rem){main{padding:2rem 1.25rem}.site>div,.foot>ul{padding-inline:1.25rem}}
+main:has(>:is(.front,.beside,.picked)){max-width:72rem}
+main:has(>:is(.front,.beside,.picked))>section:not(.beside,.picked),main:has(>:is(.beside,.picked))>p{max-width:40rem}
+main:has(>:is(.front,.beside,.picked))>section{margin-top:5rem}
+.front,.beside{display:grid;gap:2rem;align-items:center}
+.front h1{font-size:clamp(2.25rem,1.5rem + 2.5vw,3.5rem);line-height:1.1;letter-spacing:-.025em}
+.front h1+p{margin-top:1rem}
+.front p{max-width:32rem;font-size:1.125rem;line-height:1.5556}
+.front .buttons{margin-top:2rem}
+.picture{display:block;width:100%;height:auto;max-height:40rem;border-radius:var(--corner);object-fit:cover;background:var(--panel)}
+.beside h2,.picked h2{font-size:1.75rem;line-height:1.2143;font-weight:600;letter-spacing:-.02em;text-wrap:balance}
+.beside p,.picked>p{max-width:36rem;margin-top:.75rem}
+.picked .rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2rem 1rem;border:0}
+.picked .rows li{min-height:0;padding:0;border:0}
+.picked .rows:not(:has(.photo)) li{padding-top:1rem;border-top:1px solid var(--line)}
+.picked .rows .photo{position:static;width:100%;height:auto;aspect-ratio:1;margin-bottom:.75rem}
+@media(min-width:40.01rem){
+.front{grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:4rem}
+.beside{grid-template-columns:repeat(2,minmax(0,1fr));gap:4rem}
+.beside:nth-child(even of .beside)>picture{order:-1}
+.picked .rows{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:1.5rem}
+.picked .rows:has(>li:nth-child(4n):last-child){grid-template-columns:repeat(4,minmax(0,1fr))}
+}
 @media(prefers-reduced-motion:reduce){*,::before,::after,.dialog::backdrop,.accordion>details::details-content{transition:none!important}}
 }

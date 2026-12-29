@@ -230,6 +230,30 @@ fn lock(checkout: &str) -> String {
 }
 
 #[test]
+fn a_picture_is_held_byte_for_byte() {
+    let root = folder("picture");
+    write(&root, "app.jadpo", "application {}\n");
+    let path = "domains/planning/pictures/board.png";
+    write(&root, path, "");
+    let bytes: Vec<u8> = (0..=255).rev().collect();
+    std::fs::write(root.join(path), &bytes).expect("write");
+    let loaded = load(&root);
+    let records = loaded.project.records(&loaded.db);
+    let held = records.iter().find(|record| record.path == path);
+    let text = held.expect("the picture").text.as_ref().expect("read");
+    assert_eq!(jadpo_db::picture_bytes(text), bytes);
+    // One anywhere else is only a file.
+    for other in [
+        "domains/planning/pages/board.png",
+        "domains/planning/pictures/board.gif",
+        "domains/planning/pictures/.png",
+        "shared/pictures/board.png",
+    ] {
+        assert!(!jadpo_db::is_picture(other), "{other}");
+    }
+}
+
+#[test]
 fn a_project_loads_from_files_in_memory_as_from_disk() {
     let dir = folder("memory");
     let root = dir.join("shop");

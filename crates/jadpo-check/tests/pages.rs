@@ -457,6 +457,123 @@ fn a_page_of_words_loads_nothing() {
     }
 }
 
+/// A page of words in a project that has the pictures `kitchen.png` and
+/// `kitchen_tall.png`, 4 by 3 pixels and 3 by 4, and `notes.png`, which is
+/// no picture.
+fn with_pictures(items: &str) -> Vec<String> {
+    let page = format!(
+        "use cooking/types {{ RecipeRow }}\n\n/// The way in.\npage Home {{\n    path: /\n{items}}}\n"
+    );
+    let page = match items.contains("RecipeRow") {
+        true => page,
+        false => page.replace("use cooking/types { RecipeRow }\n\n", ""),
+    };
+    let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+    let (wide, tall) = (support::png(4, 3), support::png(3, 4));
+    files.push(("domains/cooking/pages/home.jadpo", &page));
+    files.push(("domains/cooking/pictures/kitchen.png", &wide));
+    files.push(("domains/cooking/pictures/kitchen_tall.png", &tall));
+    files.push(("domains/cooking/pictures/notes.png", "not a picture"));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| !problem.contains("`api/main.jadpo_record` is missing"));
+    found
+}
+
+const FRONT: &str = "    picture: {\n        file: \"kitchen.png\"\n        phone: \"kitchen_tall.png\"\n    }\n    sections: {\n        picked: {\n            load: GET /api/recipes\n            each: {\n                goes_to: /recipes/{recipe_id}\n            }\n        }\n        story: {\n            picture: \"kitchen.png\"\n            links: {\n                all: {\n                    goes_to: /recipes\n                    button: Button.primary\n                }\n            }\n        }\n        sending: {}\n    }\n";
+
+#[test]
+fn a_front_page_has_pictures_buttons_and_records() {
+    let found = with_pictures(FRONT);
+    // What nothing shows is told of, and every word is asked for.
+    assert!(
+        found.iter().any(|problem| problem
+            == "domains/cooking/pictures/notes.png layout.asset_unreferenced: `notes.png` isn't used by any declaration"),
+        "{found:#?}"
+    );
+    let told = found.join("\n");
+    for key in [
+        "home`",
+        "home.picture`",
+        "home.sections.picked`",
+        "home.sections.picked.each`",
+        "home.sections.picked.none`",
+        "home.sections.story.picture`",
+        "home.sections.story.links.all`",
+        "home.sections.sending`",
+    ] {
+        assert!(told.contains(key), "{key}\n{told}");
+    }
+    assert!(!told.contains("kitchen"), "{told}");
+    for wrong in ["page.", "journey."] {
+        assert!(!told.contains(wrong), "{told}");
+    }
+}
+
+#[test]
+fn what_a_front_page_cant_have_is_told() {
+    for (from, to, told) in [
+        (
+            "picture: \"kitchen.png\"",
+            "picture: \"kitchn.png\"",
+            "page.part_invalid: `domains/cooking/pictures/` holds no `kitchn.png`",
+        ),
+        (
+            "picture: \"kitchen.png\"",
+            "picture: \"notes.png\"",
+            "page.part_invalid: `notes.png` isn't a picture a browser shows",
+        ),
+        (
+            "picture: \"kitchen.png\"",
+            "picture: kitchen",
+            "page.part_invalid: `picture:` doesn't name a picture",
+        ),
+        (
+            "        file: \"kitchen.png\"\n",
+            "",
+            "page.part_invalid: `picture:` has no `file:`",
+        ),
+        (
+            "goes_to: /recipes\n",
+            "goes_to: /recipe\n",
+            "page.link_invalid: No page of the app is at `/recipe`",
+        ),
+        (
+            "load: GET /api/recipes\n",
+            "load: GET /api/recipes/{recipe_id}\n",
+            "journey.route_invalid: Nothing gives `load:` its `{recipe_id}`",
+        ),
+        (
+            "            load: GET /api/recipes\n",
+            "",
+            "page.part_invalid: `each:` is about a list's rows, and the section `picked` loads none",
+        ),
+        (
+            "load: GET /api/recipes\n",
+            "load: GET /api/recipes\n            picture: \"kitchen.png\"\n",
+            "page.part_invalid: The section `picked` has a list and a picture",
+        ),
+        (
+            "goes_to: /recipes/{recipe_id}\n",
+            "goes_to: /recipes/{recipe_id}\n                actions: {\n                    cook: {\n                        on_press: POST /api/recipes\n                    }\n                }\n",
+            "A list's `each:` in a section doesn't take `actions`",
+        ),
+    ] {
+        assert_eq!(FRONT.matches(from).count(), 1, "{from}");
+        let found = with_pictures(&FRONT.replace(from, to)).join("\n");
+        assert!(found.contains(told), "{told}\n{found}");
+    }
+    let loaded = with(&[(
+        RECORD,
+        "    show: [course",
+        "    picture: \"kitchen.png\"\n    show: [course",
+    )])
+    .join("\n");
+    assert!(
+        loaded.contains("page.part_invalid: `picture:` is for a page that loads nothing"),
+        "{loaded}"
+    );
+}
+
 #[test]
 fn every_page_has_the_same_links() {
     let site = "    site: {\n        header: {\n            all: /recipes\n        }\n        footer: {\n            all: /recipes\n        }\n    }\n";
