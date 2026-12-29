@@ -12,7 +12,7 @@ use jadpo_value::Value;
 use super::forms::{Answers, Reader};
 
 /// The script. A page with nothing in it to help is sent none.
-pub(super) const FIELDS: &str = include_str!("fields.js");
+pub const FIELDS: &str = include_str!("fields.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
 pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-b8b1ba11.js";
 pub(super) const FIELDS_HASH: &str = "sha256-uLG6EdG3BgJqpa0/91qy0hr/WT/OU9KyxLedZJ6HWTQ=";
@@ -66,7 +66,7 @@ pub(super) fn on(table: &RouteTable, name: &str) -> bool {
             asked.chain(page.find.iter().flat_map(|find| &find.fields))
         })
         .chain(forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields)))
-        .any(|asked| helped(asked))
+        .any(helped)
 }
 
 /// Whether any page has.

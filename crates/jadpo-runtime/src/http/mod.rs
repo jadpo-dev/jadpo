@@ -117,6 +117,7 @@ use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
 pub use look::FONT;
+pub use fields::FIELDS;
 pub use script::SCRIPT;
 pub use trie::{Found, Methods, Routes};
 
