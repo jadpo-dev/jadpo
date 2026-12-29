@@ -120,6 +120,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if !crate::page_script::journeys(db, project).is_empty() {
         out.insert(Feature::PageScript);
     }
+    if crate::journeys::any_leaves(db, project) {
+        out.insert(Feature::Leaving);
+    }
     if crate::identity::identity(db, project).passkeys().is_some() {
         out.insert(Feature::Passkey);
     }

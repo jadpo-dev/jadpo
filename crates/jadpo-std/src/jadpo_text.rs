@@ -78,6 +78,9 @@ pub enum Feature {
     /// A page has something for a script to do (area 22, "Pages with a
     /// script"; chunk PG8).
     PageScript,
+    /// A page's button leaves for another site (area 22; chunk PG11): what
+    /// is said when it can't.
+    Leaving,
 }
 
 impl Feature {
@@ -104,6 +107,7 @@ impl Feature {
             Feature::Forms => "Forms",
             Feature::PageSignIn => "Signing in from a page",
             Feature::PageScript => "Pages with a script",
+            Feature::Leaving => "Leaving for another site",
         }
     }
 
@@ -129,6 +133,7 @@ impl Feature {
             Feature::Forms => "forms",
             Feature::PageSignIn => "page_sign_in",
             Feature::PageScript => "page_script",
+            Feature::Leaving => "leaving",
         }
     }
 
@@ -154,10 +159,11 @@ impl Feature {
             Feature::Forms => "a page asks for something",
             Feature::PageSignIn => "a page signs people in",
             Feature::PageScript => "a page has something for a script to do",
+            Feature::Leaving => "a page's button leaves for another site",
         }
     }
 
-    pub const ALL: [Feature; 19] = [
+    pub const ALL: [Feature; 20] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -177,6 +183,7 @@ impl Feature {
         Feature::Forms,
         Feature::PageSignIn,
         Feature::PageScript,
+        Feature::Leaving,
     ];
 }
 
@@ -311,7 +318,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 105] = [
+pub static MESSAGES: [Message; 106] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1009,6 +1016,13 @@ pub static MESSAGES: [Message; 105] = [
         &[],
         "Read out by a screen reader when a page has brought itself up to date.",
         "This page has been updated.",
+    ),
+    message(
+        "page_cant_leave",
+        Feature::Leaving,
+        &[],
+        "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
+        "We can't open the other site just now. Try again later.",
     ),
 ];
 

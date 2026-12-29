@@ -92,14 +92,14 @@ after(async () => {
 });
 
 // Sends a page as Jadpo draws it, holding `inside`.
-function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '' } = {}) {
+function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '', sites = '' } = {}) {
   const theirs = component && ` '${hashed(component)}'`;
   const tag = component && `<script src="/_jadpo/component.js" integrity="${hashed(component)}" defer></script>`;
   const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
   response.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
-    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; script-src '${HASH}'${theirs}; connect-src 'self'`,
+    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'${sites}; base-uri 'none'; script-src '${HASH}'${theirs}; connect-src 'self'`,
     'jadpo-page': by,
     ...headers,
   });
@@ -590,6 +590,43 @@ test('any other form is the browser’s to send, a form of several steps among t
   }
 });
 
+// Runs `work` with another site that people are sent to, and what it was asked.
+async function elsewhere(work) {
+  const seen = [];
+  const other = createServer(({ method, url }, response) => {
+    if (url !== '/favicon.ico') seen.push(`${method} ${url}`);
+    response.writeHead(200, { 'content-type': 'text/html' });
+    response.end('<title>Elsewhere</title>');
+  });
+  await new Promise((done) => { other.listen(0, '127.0.0.1', done); });
+  try {
+    await work(`http://127.0.0.1:${other.address().port}`, seen);
+  } finally {
+    other.closeAllConnections();
+    other.close();
+  }
+}
+const leaving = () => form(field('note'), 'pay').replace('method="post"', 'method="post" data-leaves');
+
+test('a button that leaves for another site gets there, with the script and without', async () => {
+  for (const script of [true, false]) {
+    await elsewhere(async (other, seen) => {
+      await on(({ method }, response) => {
+        if (method === 'POST') response.writeHead(303, { location: `${other}/pay/1` }).end();
+        else drawn(response, leaving(), { sites: ` ${other}` });
+      }, async (tab) => {
+        await tab.click('#note');
+        await tab.type('for Sam');
+        await tab.loaded(() => tab.click('#send'));
+        assert.equal(await tab.see('location.href'), `${other}/pay/1`);
+        assert.deepEqual(seen, ['GET /pay/1']);
+        const sent = asked.filter(({ method }) => method === 'POST').map(({ body }) => body);
+        assert.deepEqual(sent, ['note=for+Sam&_key=key-1&_csrf=token&_press=placed.pay']);
+      }, { script });
+    });
+  }
+});
+
 test('leaving the page while it asks says nothing', async () => {
   await on(({ url, count }, response) => {
     if (count === 1 || url === '/next') drawn(response, '');
@@ -640,6 +677,34 @@ test('a page that listens is brought up to date by each message, on one socket',
     assert.ok(asked.length <= 6, String(asked.length));
     assert.deepEqual(upgrades, ['/api/live']);
     assert.equal(tab.loads(), 1);
+  });
+});
+
+test('a button that leaves for another site gets there from a page that was brought up to date', async () => {
+  await elsewhere(async (other, seen) => {
+    let ready = false;
+    let held;
+    await live(async (tab) => {
+      ready = true;
+      sockets[0].tell('{}');
+      await tab.sees('!!document.getElementById("send")');
+      assert.equal(tab.loads(), 1);
+      await tab.click('#send');
+      await until(() => held, 'the press');
+      // What was pressed changes the record, which the page hears of first.
+      const before = asked.length;
+      sockets[0].tell('{}');
+      await until(() => asked.length > before, 'the page again');
+      await wait(150);
+      await tab.loaded(() => held.writeHead(303, { location: `${other}/pay/1` }).end());
+      assert.equal(await tab.see('location.href'), `${other}/pay/1`);
+      assert.deepEqual(seen, ['GET /pay/1']);
+    }, {
+      draws({ method }, response) {
+        if (method === 'POST') held = response;
+        else drawn(response, ready ? leaving() : '', { live: LIVE, sites: ` ${other}` });
+      },
+    });
   });
 });
 

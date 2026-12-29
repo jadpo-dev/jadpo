@@ -14,6 +14,7 @@ pub mod components;
 mod form;
 mod general;
 mod kept;
+mod leave;
 mod people;
 
 use std::sync::Arc;
@@ -49,6 +50,7 @@ pub use button::{ButtonModel, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
@@ -198,7 +200,7 @@ impl JourneyModel {
         });
         let buttons = self.stages.iter().flat_map(|stage| &stage.buttons);
         form.chain(buttons.flat_map(|button| {
-            let input = input(&button.on_press);
+            let input = button.on_press.as_deref().and_then(input);
             button
                 .fields
                 .iter()
@@ -244,7 +246,8 @@ impl PageModel {
             out.extend(self.find_by.iter().map(|field| (input, field)));
         }
         for button in self.buttons() {
-            if let Some(input) = input_of(db, project, &button.on_press) {
+            let input = button.on_press.as_deref();
+            if let Some(input) = input.and_then(|route| input_of(db, project, route)) {
                 out.extend(button.fields.iter().map(|field| (input, field)));
             }
         }
@@ -329,6 +332,20 @@ pub fn signs_in(db: &dyn Db, project: Project) -> bool {
                     .iter()
                     .any(|read| read.model.is_some())
             }))
+}
+
+/// Whether any page has a button that leaves for another site.
+pub fn any_leaves(db: &dyn Db, project: Project) -> bool {
+    let leaves = |button: &ButtonModel| button.leaves_for.is_some();
+    models(db, project).any(|page| page.buttons().any(leaves))
+        || project.files(db).iter().any(|file| {
+            journeys_in(db, project, *file).iter().any(|read| {
+                read.model.as_ref().is_some_and(|model| {
+                    let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
+                    buttons.any(leaves)
+                })
+            })
+        })
 }
 
 /// The addresses checked together: a page never shares one with a route or
@@ -804,6 +821,7 @@ impl<'a> Reader<'a> {
             (Some((segments, _)), Some((load, output)), Some(followed)) => {
                 let page = button::Page {
                     segments,
+                    load: Some(&load),
                     output: &output,
                     moving: Some(button::Moving {
                         entity: &followed.entity,

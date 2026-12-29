@@ -815,7 +815,7 @@ fn fields<'a>(app: &App<'a>, drawn: Drawn, doing: &Doing) -> (Option<u32>, Vec<&
                     .find(|held| Some(&held.name) == doing.button.as_ref())
             });
             (
-                button.map(|button| button.route),
+                button.and_then(|button| button.route),
                 button.map_or_else(Vec::new, |button| button.fields.iter().collect()),
             )
         }

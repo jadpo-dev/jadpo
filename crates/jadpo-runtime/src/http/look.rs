@@ -18,13 +18,15 @@ pub(super) const LOOK: &str = include_str!("look.css");
 
 /// Nothing runs and nothing loads from elsewhere: a page is its HTML, its
 /// typeface and its look, with the app's `theme` when it has one. Each is
-/// named by its hash, so that no other style is let in. A page with a script
-/// has more ([`super::script`]).
-pub(super) fn policy(theme: Option<&str>) -> String {
+/// named by its hash, so that no other style is let in. A form is sent to
+/// this site, and on to `sites`, those its buttons leave for. A page with a
+/// script has more ([`super::script`]).
+pub(super) fn policy(theme: Option<&str>, sites: &[String]) -> String {
     static OWN: LazyLock<String> = LazyLock::new(|| hash(LOOK));
     let theme = theme.map_or_else(String::new, |theme| format!(" {}", hash(theme)));
+    let sites: String = sites.iter().map(|site| format!(" {site}")).collect();
     format!(
-        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'; form-action 'self'{sites}; base-uri 'none'; frame-ancestors 'none'",
         *OWN
     )
 }

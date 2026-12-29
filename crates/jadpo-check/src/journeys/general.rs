@@ -471,6 +471,7 @@ impl<'a> Reader<'a> {
                 };
                 let page = button::Page {
                     segments: &path,
+                    load: Some(&load),
                     output,
                     moving: None,
                     row: false,
@@ -744,6 +745,7 @@ impl<'a> Reader<'a> {
             }
             let page = button::Page {
                 segments: path,
+                load: None,
                 output: item,
                 moving: None,
                 row: true,

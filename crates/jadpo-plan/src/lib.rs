@@ -1405,6 +1405,7 @@ impl Plan {
             &routes,
             page_people,
             &components,
+            &setting_number,
             pruning.is_some(),
         );
         routes.components = components.scripts();

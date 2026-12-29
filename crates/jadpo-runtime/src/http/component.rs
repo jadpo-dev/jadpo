@@ -208,7 +208,7 @@ pub(super) async fn call(
         }
     }
     let theme = app.table.theme.as_deref();
-    let script = added(app.table, &page.name, locale, policy(theme), &response);
+    let script = added(app.table, &page.name, locale, policy(theme, &[]), &response);
     // A raw answer or a redirect is the route's own, and no script's.
     response.headers.retain(|(name, _)| {
         ["set-cookie", "retry-after"]
