@@ -1029,7 +1029,7 @@ fn body(
     }
     inside.push_str(&listing::links(reader, page)?);
     Some(Body {
-        main: scripted(page, refresh_on.as_deref()),
+        main: scripted(page, refresh_on.as_deref(), shown.csrf),
         above: String::new(),
         title: escape_html(&title),
         inside,
@@ -1039,10 +1039,14 @@ fn body(
 /// What a page with something for its script to do says on its `main`: its
 /// buttons are sent without leaving it, so it goes on listening at `live`
 /// and holds the presses it has kept.
-fn scripted(page: &PagePlan, live: Option<&str>) -> String {
+fn scripted(page: &PagePlan, live: Option<&str>, csrf: Option<&str>) -> String {
     let mut out = String::new();
     if live.is_some() || page.keeps_presses() {
         out.push_str(" data-press");
+        // What tells one session's kept presses from another's.
+        if let Some(token) = csrf {
+            out.push_str(&format!(" data-csrf=\"{}\"", escape_html(token)));
+        }
     }
     if let Some(address) = live {
         out.push_str(&format!(

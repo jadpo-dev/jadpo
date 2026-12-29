@@ -55,7 +55,7 @@ status table say what is built. A
 | 19 | [Standard library](19-standard-library.md) | Standard vocabulary types and operations, money, units, text and formats |
 | 20 | [Geospatial](20-geospatial.md) | Geometry, geodesic operations, PostGIS and map layers |
 | 21 | [AI](21-ai.md) | Prompts, model calls, streaming, embeddings, budgets and personal-data flow |
-| 22 | [Pages](22-pages.md) | Web pages an app describes and Jadpo draws; so far Jadpo checks a journey and draws nothing |
+| 22 | [Pages](22-pages.md) | Web pages an app describes and Jadpo draws: journeys, forms, lists, boards, baskets, components, and how they look |
 
 ## Reading with an agent
 

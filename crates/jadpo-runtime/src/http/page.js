@@ -6,6 +6,7 @@
 // - `data-start="name"`: work of the feature `name`, begun by the function it
 //   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it.
 // - `data-press`: the forms in it are sent from the page, without leaving it.
+// - `data-csrf`, on `main`: whose session drew it, as its forms send it back.
 // - `data-keep`, on such a form: a press the connection loses is kept, and sent
 //   once there is one again.
 // - `jadpo.refresh()`: brings the page up to date.
@@ -193,6 +194,16 @@
     });
   }
 
+  // The first answer `next` asks for that the button just pressed, in `form`,
+  // didn't: some of what a button asks for waits for an earlier answer.
+  function added(form, next) {
+    const of = (el) => el && Element.prototype.querySelector.call(el, 'button[name="_press"]');
+    const button = of(form);
+    const twin = button && [...next.querySelectorAll('button[name="_press"]')].find((el) => el.form && pressed(el) === pressed(button));
+    const had = new Set([...form.elements].map((field) => field.name));
+    return twin && fields(next).find((field) => field.form === twin.form && !had.has(field.name));
+  }
+
   // `form` is the one just sent, when that is what brought `next`.
   function swap({ main: next, title }, form) {
     const old = page();
@@ -247,10 +258,13 @@
 
     const h1 = next.querySelector('h1');
     const why = mine && next.querySelector('.refused');
+    const more = mine && !why && added(form, next);
     if (why) {
       focus(next.querySelector(':is(input,select,textarea)[aria-invalid=true],[aria-invalid=true] input:enabled') || why);
     } else if (mine && heading !== newer) {
       focus(h1);
+    } else if (more) {
+      focus(more);
     } else if (inside) {
       // Where it was, or as near to that as there still is.
       const quiet = { preventScroll: true };
@@ -399,21 +413,44 @@
   // Each has the key it was first pressed with, so whichever try arrives, and
   // however many do, it is done once. They outlive the page being loaded again,
   // and are the tab's own.
-  const HELD = 'jadpo-kept ' + location.pathname;
+  const KEPT = 'jadpo-kept ';
+  const HELD = KEPT + location.pathname;
   // A key is remembered for 24 hours: later, the same press might be done again.
   const recent = ({ at }) => Date.now() - at < 72000000;
-  let kept = [];
-  try {
-    kept = (JSON.parse(sessionStorage.getItem(HELD)) || []).filter(recent);
-  } catch { /* Nothing was kept, or this browser keeps nothing. */ }
-  function store() {
+  // Pressed in the session that is here now, which nobody else shares.
+  const ours = ({ body: sent }) => (new URLSearchParams(sent).get('_csrf') ?? '') === (page().dataset.csrf ?? '');
+  const knows = () => 'press' in page().dataset;
+  function read(key) {
     try {
-      if (kept.length) sessionStorage.setItem(HELD, JSON.stringify(kept));
-      else sessionStorage.removeItem(HELD);
-    } catch { /* It is kept until the page is left. */ }
+      return JSON.parse(sessionStorage.getItem(key)) || [];
+    } catch { return []; }
+  }
+  function write(key, presses) {
+    try {
+      if (presses.length) sessionStorage.setItem(key, JSON.stringify(presses));
+      else sessionStorage.removeItem(key);
+    } catch { /* They are kept until the page is left. */ }
+  }
+  let kept = read(HELD);
+  const store = () => write(HELD, kept);
+  // Lets go of every press that is too old, or of another session, whichever
+  // page it was made on.
+  function tidy() {
+    if (!knows()) return;
+    const still = (press) => recent(press) && ours(press);
+    let keys = [];
+    try {
+      keys = Object.keys(sessionStorage).filter((key) => key.startsWith(KEPT) && key !== HELD);
+    } catch { /* This browser keeps nothing. */ }
+    for (const key of keys) write(key, read(key).filter(still));
+    if (kept.every(still)) return;
+    kept = kept.filter(still);
+    store();
+    say(words.lost, true);
   }
   // Says that some wait, and on which buttons.
   function waiting() {
+    tidy();
     for (const form of page().querySelectorAll('form[data-keep]')) {
       const button = Element.prototype.querySelector.call(form, 'button[name="_press"]');
       const held = !!button && kept.some(({ which }) => which === pressed(button));
@@ -445,10 +482,10 @@
     let over = true;
     try {
       while (over && kept.length && !left) {
-        if (!recent(kept[0])) {
-          kept.shift();
-          say(words.lost, true);
-        } else if (pressing) await pressing;
+        tidy();
+        if (!kept.length) waiting();
+        else if (!knows()) over = false;
+        else if (pressing) await pressing;
         else {
           const [press] = kept;
           // After whatever a component was doing, as any press is.

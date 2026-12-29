@@ -541,8 +541,8 @@ const RUST: &str = "00000000-0000-4000-8000-0000000000a3";
 const SMALL: &str = "00000000-0000-4000-8000-0000000000c1";
 const LARGE: &str = "00000000-0000-4000-8000-0000000000c2";
 const TINY: &str = "00000000-0000-4000-8000-0000000000c3";
-const TOTE: &str = "jadpo_kept_tote_id=00000000-0000-4000-8000-0000000000b1";
-const BOUGHT: &str = "jadpo_kept_tote_id=00000000-0000-4000-8000-0000000000b9";
+const TOTE: &str = "__Host-jadpo_kept_tote_id=00000000-0000-4000-8000-0000000000b1";
+const BOUGHT: &str = "__Host-jadpo_kept_tote_id=00000000-0000-4000-8000-0000000000b9";
 
 /// Presses `go` on the form drawn as `html`, with `answers` in place of
 /// what it holds.

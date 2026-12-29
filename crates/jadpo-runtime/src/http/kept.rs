@@ -14,8 +14,9 @@ use super::{App, INVALID_REQUEST, Request, Response, limited_request, runtime_fa
 use crate::ctx::Ctx;
 use crate::executor::Executor;
 
-/// The start of the cookie's name, before the placeholder's.
-const COOKIE: &str = "jadpo_kept_";
+/// The start of the cookie's name, before the placeholder's. `__Host-` has
+/// browsers take it from this site alone.
+const COOKIE: &str = "__Host-jadpo_kept_";
 
 /// The longest id a cookie is believed to hold.
 const LONGEST: usize = 200;

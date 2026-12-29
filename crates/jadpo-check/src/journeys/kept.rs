@@ -14,7 +14,7 @@ use crate::emails::application;
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment};
 use crate::tree::{self, name_text};
-use crate::types::{Ty, TypeView};
+use crate::types::{Prim, Ty, TypeView};
 
 /// What each thing kept says of itself.
 const ITEMS: [&str; 3] = ["made_by", "lasts", "renewed_on"];
@@ -184,6 +184,12 @@ impl Reader<'_> {
                 "The browser keeps the `id` of what is made.",
                 "Name a route whose output has an `id`".to_string(),
             ))
+        } else if !id.as_ref().is_some_and(|id| self.is_uuid(id)) {
+            Some((
+                "makes something whose `id` isn't a `Uuid`".to_string(),
+                "Nobody signs in to use what is kept, so whoever has its `id` can. Only a `Uuid` can't be guessed.",
+                "Give the record an `id: Uuid`".to_string(),
+            ))
         } else {
             None
         };
@@ -270,6 +276,18 @@ impl Reader<'_> {
             renewed_on,
             ty,
         })
+    }
+
+    /// Whether `ty` is a `Uuid`, or the field of a record that is one.
+    fn is_uuid(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Prim(Prim::Uuid) => true,
+            Ty::Field(entity, name) => self.lookup.fields(entity).is_some_and(|fields| {
+                let mut held = fields.iter().filter(|field| field.name == *name);
+                held.any(|field| field.declared == Ty::Prim(Prim::Uuid))
+            }),
+            _ => false,
+        }
     }
 
     /// `lasts: 30d`.

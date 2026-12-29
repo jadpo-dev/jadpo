@@ -747,6 +747,49 @@ test('a kept press outlives the page being loaded again, and one that is refused
   });
 });
 
+test('a button that asks a bit at a time leads to what it asks for next', async () => {
+  const asks = (more) => `<form method="post"><label>Colour <select id="dye" name="dye"><option>Red</option></select></label>${more}<input type="hidden" name="_key" value="k"><button type="submit" name="_press" value="actions.add" id="add">Add</button></form>`;
+  await on(({ method }, response) => {
+    drawn(response, asks(method === 'POST' ? '<label>Size <select id="cut" name="cut"><option>Small</option></select></label>' : ''), { live: ' data-press' });
+  }, async (tab) => {
+    await tab.click('#add');
+    await tab.sees("document.activeElement.id === 'cut'");
+  });
+});
+
+test('kept presses are tidied away when the session they were made in has gone', async () => {
+  for (const next of ['bo', '']) {
+    let away = true;
+    let who = 'ada';
+    const draws = ({ method }, response) => {
+      if (away && method === 'POST') { response.destroy(); return; }
+      const token = who && `<input type="hidden" name="_csrf" value="${who}">`;
+      drawn(response, keeps('a', 'a-1').replace('<button', `${token}<input id="note" name="note"><button`), { live: ` data-press${who && ` data-csrf="${who}"`}` });
+    };
+    await on(draws, async (tab) => {
+      await tab.click('#note');
+      await tab.type('mine');
+      await tab.click('#a');
+      await tab.sees(HELD('a'));
+      // One made on another page, and something of the app's own.
+      await tab.see("sessionStorage.setItem('jadpo-kept /other', sessionStorage.getItem('jadpo-kept /orders/1')), sessionStorage.setItem('theirs', '1')");
+      const posts = () => asked.filter(({ method }) => method === 'POST').length;
+      const before = posts();
+      [who, away] = [next, false];
+      await tab.loaded(async () => {
+        tab.see('location.reload()').catch(() => {});
+        await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
+      });
+      await tab.sees(`${SAID} === '${WORDS.lost}'`);
+      assert.deepEqual(await tab.see('Object.keys(sessionStorage)'), ['theirs']);
+      assert.equal(posts(), before);
+      assert.equal(await tab.see(HELD('a')), false);
+      assert.equal(await tab.see(value('note')), '');
+      await tab.see('sessionStorage.clear()');
+    });
+  }
+});
+
 test('a lost press of one row never gives its key to another row', async () => {
   let away = true;
   const rows = () => ['a', 'b'].map((row) => keeps(row, `${row}-${asked.length}`).replace(' data-keep', '')).join('');

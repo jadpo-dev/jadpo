@@ -10,13 +10,23 @@ const APP: &str = "application {\n    apis: {\n        main: {\n            pref
 const ROUTES: &str = "use picnic/actions { clear_hamper, start_hamper }\nuse picnic/entities { Hamper }\nuse picnic/types { HamperMade }\n\n/// Hampers.\nroutes ApiHampers {\n    prefix: /api/hampers\n\n    /// A new one.\n    POST / {\n        authentication: RouteAuthentication.none\n        output: HamperMade\n        run: start_hamper()\n    }\n\n    /// Takes everything out.\n    POST /{hamper_id: Hamper.id}/clear {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: clear_hamper(hamper_id)\n    }\n}\n";
 
 fn problems(app: &str, routes: &str) -> Vec<String> {
+    with_id(app, routes, "Uuid", "Uuid(\"00000000-0000-4000-8000-000000000001\")")
+}
+
+fn with_id(app: &str, routes: &str, ty: &str, value: &str) -> Vec<String> {
+    let entity = format!(
+        "/// What someone is choosing.\nentity Hamper {{\n    id: {ty}\n\n    policy: {{\n        read: [Access.public]\n    }}\n}}\n"
+    );
+    let makes = format!(
+        "use picnic/entities {{ Hamper }}\nuse picnic/types {{ HamperMade }}\n\n/// Makes one.\naction start_hamper() -> HamperMade {{\n    return HamperMade {{\n        id: Hamper.id({value})\n    }}\n}}\n"
+    );
     let mut found = support::problems(
         Layout::Project,
         &[
             ("app.jadpo", app),
             (
                 "domains/picnic/entities/hamper.jadpo",
-                "/// What someone is choosing.\nentity Hamper {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+                &entity,
             ),
             (
                 "domains/picnic/types/hamper_made.jadpo",
@@ -24,7 +34,7 @@ fn problems(app: &str, routes: &str) -> Vec<String> {
             ),
             (
                 "domains/picnic/actions/start_hamper.jadpo",
-                "use picnic/entities { Hamper }\nuse picnic/types { HamperMade }\n\n/// Makes one.\naction start_hamper() -> HamperMade {\n    return HamperMade {\n        id: Hamper.id(Uuid(\"00000000-0000-4000-8000-000000000001\"))\n    }\n}\n",
+                &makes,
             ),
             (
                 "domains/picnic/actions/clear_hamper.jadpo",
@@ -114,4 +124,15 @@ fn what_someone_signed_in_has_isnt_kept_in_a_browser() {
             == "app.jadpo page.kept_invalid: `POST /api/hampers` needs someone signed in"),
         "{found:?}"
     );
+}
+
+/// Anyone who has the `id` may use what is kept, so it can't be one that is
+/// guessed by counting or chosen by whoever makes it.
+#[test]
+fn only_an_id_nobody_can_guess_is_kept() {
+    for (ty, value) in [("Int", "7"), ("Text", "\"seven\"")] {
+        let found = with_id(APP, ROUTES, ty, value);
+        let wanted = "app.jadpo page.kept_invalid: `POST /api/hampers` makes something whose `id` isn't a `Uuid`";
+        assert!(found.iter().any(|line| line == wanted), "{ty}: {found:?}");
+    }
 }

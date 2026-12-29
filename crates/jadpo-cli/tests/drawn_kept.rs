@@ -341,11 +341,11 @@ fn a_browser_keeps_what_its_first_press_made() {
     );
     assert_eq!(header(&first, "location"), ["/hamper"]);
     let kept = format!(
-        "jadpo_kept_hamper_id={MADE}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"
+        "__Host-jadpo_kept_hamper_id={MADE}; Path=/; Max-Age=2592000; HttpOnly; Secure; SameSite=Lax"
     );
     assert_eq!(header(&first, "set-cookie"), [kept.as_str()]);
 
-    let cookie = format!("jadpo_kept_hamper_id={MADE}");
+    let cookie = format!("__Host-jadpo_kept_hamper_id={MADE}");
     at(
         &opened(&root, "/hamper", &cookie),
         200,
@@ -364,11 +364,11 @@ fn a_browser_keeps_what_its_first_press_made() {
 #[test]
 fn what_is_no_more_use_is_let_go_of() {
     let (_dir, root) = project(FILES);
-    let old = format!("jadpo_kept_hamper_id={SENT}");
+    let old = format!("__Host-jadpo_kept_hamper_id={SENT}");
     let gone = opened(&root, "/hamper", &old);
     at(&gone, 200, "Your hamper is empty");
     assert!(
-        header(&gone, "set-cookie")[0].starts_with("jadpo_kept_hamper_id=; Path=/; Max-Age=0;"),
+        header(&gone, "set-cookie")[0].starts_with("__Host-jadpo_kept_hamper_id=; Path=/; Max-Age=0;"),
         "{:?}",
         gone.headers
     );
@@ -384,7 +384,7 @@ fn what_is_no_more_use_is_let_go_of() {
 
     // One that can't be an id reaches no other route.
     for made_up in ["..", "a/../../pots", "%2E%2E"] {
-        let cookie = format!("jadpo_kept_hamper_id={made_up}");
+        let cookie = format!("__Host-jadpo_kept_hamper_id={made_up}");
         let answered = opened(&root, "/hamper", &cookie);
         assert!(
             (400..500).contains(&answered.status),
@@ -397,7 +397,7 @@ fn what_is_no_more_use_is_let_go_of() {
 #[test]
 fn a_form_is_sent_with_what_is_kept() {
     let (_dir, root) = project(FILES);
-    let cookie = format!("jadpo_kept_hamper_id={MADE}");
+    let cookie = format!("__Host-jadpo_kept_hamper_id={MADE}");
     let go = |html: &str, street: Option<&str>, go: &str| {
         let mut fields = filled(html);
         if let Some(street) = street {

@@ -1646,8 +1646,10 @@ title, with its links, so a page that loads something kept always has them.
 - **It is a cookie** that no script can read, sent only to this site. It holds
   the `id` and nothing else.
 - **It isn't a sign-in.** Anyone who has the `id` can use it wherever the app's
-  routes let anybody in. Give the record a `Uuid`, which nobody can guess, and
-  keep names, addresses and payments on a record with an owner.
+  routes let anybody in. So its `id` has to be a `Uuid`, which nobody can guess.
+  Keep names, addresses and payments on a record with an owner.
+- **Signing out doesn't let go of it.** On a shared computer the next person sees
+  the same hamper.
 
 `goes_to: /hamper` on a button opens another page once the press has worked. Its
 placeholders come from the page's own address. A journey's button can't have
@@ -2204,7 +2206,9 @@ about one order hears only that order:
 
 - **A message only says that something changed.** The page never shows what it
   holds. It is asked for again from its own route, as whoever is looking at it,
-  so nobody sees more than the route gives them. Send as little as you like.
+  so the page shows nobody more than the route gives them.
+- **Whoever may subscribe can read the message itself,** with their browser's own
+  tools. Give the channel's messages an `id`, or nothing private at all.
 - **Only a change that sends a message is shown.** An action that doesn't send
   one leaves open pages as they are until the next message.
 - **Each open page asks for itself again,** at most about once a second however
