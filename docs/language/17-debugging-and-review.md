@@ -1391,8 +1391,8 @@ is the same `request.recorded` event, and `jadpo replay` reads it the same way.
 A page's event has two more members:
 
 - **`page`** says what was done: the page's name; whether it was `opened`,
-  `pressed` or `sent`; the stage and the button, or the form's step; the
-  language; each answer sent; and each of the app's routes it called, in order,
+  `pressed` or `sent`, or its component `called` a route; the stage and the
+  button or the call, or the form's step; the language; each answer sent; and each of the app's routes it called, in order,
   with its status, code, path, placeholders and input. `replays` is the place
   of the call that went wrong. Every name is one the app declares.
 - **`fingerprint`** is the same for the same fault. It is made from the page,

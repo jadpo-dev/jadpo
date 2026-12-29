@@ -432,18 +432,16 @@ them to be built without waiting for a look at each (2026-12-28).
   checks.
   Rows: area 22, "Replacing a part of a page, and keeping a look until
   you choose the new one".
-- [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
-  is given, the routes it may call and its settings. Its script can reach the
-  app only through those, and starts from Jadpo's own, which is built
-  ([Pages with a script](language/22-pages.md#pages-with-a-script)). Names to
-  confirm.
 - [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
   `load_one:`. Changes reach open pages through channels (area 12), and a
   press made offline is kept or refused as the page says. A lifecycle move that
   no page or board offers is found here, since until then the staff half of an
   app has nowhere to offer its moves. A general page's `only:` and the buttons
-  in a list's rows come with them.
-  Rows: area 22, "`only:` on a general page, and buttons in a list's rows".
+  in a list's rows come with them, and so does
+  [a component](language/22-pages.md#an-apps-own-components) on a journey's page
+  or of a `Page`.
+  Rows: area 22, "`only:` on a general page, and buttons in a list's rows" and
+  "A component on a journey's page, or of a route that returns a `Page`".
 - [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
   signed in, choices that depend on each other, and stock or a price that
   changes before paying. Names to confirm.
