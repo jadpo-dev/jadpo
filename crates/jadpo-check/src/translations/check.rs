@@ -801,6 +801,24 @@ impl Ctx<'_> {
                 continue;
             }
             clean = false;
+            if subject.unwritable.contains(&field.name) {
+                self.problems.push(
+                    Diagnostic::new(
+                        &rule::TRANSLATION_PLACEHOLDER_UNKNOWN,
+                        format!("A page's words can't write `{{{}}}`", field.name),
+                    )
+                    .at(written.range(field.start, field.end), "can't be written here")
+                    .reason(format!(
+                        "`{}` has a field `{}`, but a page's words write only text, numbers, money, percentages and enums. A date or a time goes under `show:`.",
+                        subject.type_name, field.name
+                    ))
+                    .next(format!(
+                        "Remove `{{{}}}`, and list `{}` in `show:` to show it",
+                        field.name, field.name
+                    )),
+                );
+                continue;
+            }
             let names: Vec<String> = allowed.iter().map(|(name, _)| name.clone()).collect();
             let near = nearest(&field.name, names.iter().map(String::as_str));
             let choice = subject

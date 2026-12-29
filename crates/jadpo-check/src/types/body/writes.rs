@@ -2970,7 +2970,15 @@ impl Body<'_> {
                     continue;
                 }
                 first.insert(rule.clone(), arm.key_span.clone());
-                if !breakable.contains(&rule) {
+                // What a `when:` can refuse isn't known until the mistake in
+                // it, already reported, is put right.
+                let unread = matches!(&rule, Breach::Transition { entity, name }
+                    if self
+                        .writes
+                        .write_rules(entity)
+                        .and_then(|rules| rules.transition(name))
+                        .is_some_and(|transition| transition.unread));
+                if !unread && !breakable.contains(&rule) {
                     unbreakable.push((arm, rule));
                     continue;
                 }

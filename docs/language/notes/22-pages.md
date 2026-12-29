@@ -18,21 +18,22 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | Which refusals a button has to answer | `conflict`, `invalid_value` and `rejected`, since a page could have said each first. `not_found` isn't one, as the record is the page's own; nor is a failure given only by a transition's `conflict:`, which says someone was quicker. |
 | What `needs:` is trusted with | That it prevents one of the button's failures. Which rule of an action a field stands for can't be read from its code. |
 | `Button.primary` and `Button.secondary` | Read only at `button:`, so an app may have a `Button` of its own. |
-| A move no page offers | Not an error yet: a customer's page and a staff board share the moves between them, so it waits for boards. |
+| A move no page offers (Richard, 2026-12-29) | Not an error. Records also move on a schedule, from another service or from a phone app, so the error would often be wrong. |
+| `only:` on a general page or a board (Richard, 2026-12-29) | Not taken. The route already refuses anyone who may not see it, so it would say the same thing twice. |
 | `made_for:` and `seen_by:` | From the prototype, and not asked about on their own. A page doesn't list who reads differently, as the prototype's did: policy and `waits_for:` say it already, so only the words are written. |
 | Whose name words are kept under | The last part, `manager_id` or `payer`, since a language file's names are lower_snake_case. Two people whose names end alike are refused. |
 | What a page can't tell | A grant through another record, or a user field of one, counts as letting someone in, so the page refuses only what is always refused. |
 | `say:`, and that a stage may leave it out | From the prototype. A title is always there, so every page says something; text one language has and another lacks would tell some readers less, so then every language has it. |
 | Names (Richard, 2026-12-28) | `load:`, `form:` with `on_submit:`, `if_refused:` with `back_to:`, `on_press:`, `button:`, `stages: Order.stage`, `load_one:` on a board, `only:`, `supported_platforms:` and `platform_overrides:`. |
-| Pages that update by themselves | `refresh_on:` names a `WEBSOCKET` route of the app. A message only says that something changed, and the page is read again from its own route, so policy and the route's output apply to everything shown, and no second way of drawing one card is needed. That is why a board takes no `load_one:`. To confirm. |
-| What signing out does to a kept record | Nothing: it is held for the browser, not for whoever is signed in. To confirm. |
-| A press made offline | `keep_offline: true`, off unless written, since a late press can be wrong, as paying is. The page never shows it as done before the server says so. To confirm. |
+| Pages that update by themselves | `refresh_on:` names a `WEBSOCKET` route of the app. A message only says that something changed, and the page is read again from its own route, so policy and the route's output apply to everything shown, and no second way of drawing one card is needed. That is why a board takes no `load_one:`. Agreed (Richard, 2026-12-29). |
+| What signing out does to a kept record | Nothing: it is held for the browser, not for whoever is signed in. Agreed (Richard, 2026-12-29). |
+| A press made offline | `keep_offline: true`, off unless written, since a late press can be wrong, as paying is. The page never shows it as done before the server says so. Agreed (Richard, 2026-12-29). |
 | Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |
 | Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
 | A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |
-| What a journey's record holds | `rows:` and `each:`, as on a general page, so an order's page lists what was bought. Its `each:` presses nothing: what can be done at a stage is under that stage. To confirm. |
-| A link that looks like a button | `button:` on a link, with the looks a button has, for the one place most people go next. Without it, a link is an ordinary link. To confirm. |
+| What a journey's record holds | `rows:` and `each:`, as on a general page, so an order's page lists what was bought. Its `each:` presses nothing: what can be done at a stage is under that stage. Agreed (Richard, 2026-12-29). |
+| A link that looks like a button | `button:` on a link, with the looks a button has, for the one place most people go next. Without it, a link is an ordinary link. Agreed (Richard, 2026-12-29). |
 
 ## Drawing
 
@@ -126,7 +127,8 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
   left out of the route's query, since mail programs add to links.
 - **How many there are is a route of its own,** `found: GET /recipes/count`,
   since counting reads every row that fits and only some lists are worth that.
-  A `Page` that always counted would make every list pay. To confirm: `found:`.
+  A `Page` that always counted would make every list pay. `found:` is agreed
+  (Richard, 2026-12-29).
 - **More rows are a link, not a number of pages.** The queries page by a
   cursor, which knows only what comes next, and counting every row costs as much
   as reading them.
@@ -135,7 +137,8 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
 
 - **What someone is about to send is listed under `check:`,** with a route of its
   own, as `load:`, `rows:` and `each:` do on a page. The words for that step are
-  under `check:` already. To confirm: `check: { load: rows: each: }`.
+  under `check:` already. `check: { load: rows: each: }` is
+  agreed (Richard, 2026-12-29).
 - **An earlier answer fills a route's `input:` as well as its path,** by the same
   name. An enum still can't be in a path, so a price that depends on one can now
   be worked out, and the rule for addresses is unchanged.

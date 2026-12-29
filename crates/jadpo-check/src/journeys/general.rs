@@ -62,7 +62,7 @@ const COUNTED: Named = Named {
 };
 
 /// What a page will hold, each a later chunk's.
-const LATER: [&str; 3] = ["only", "supported_platforms", "platform_overrides"];
+const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
 /// A link at the foot of a page, to another of the app's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

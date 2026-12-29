@@ -277,6 +277,33 @@ fn a_pages_placeholder_is_only_its_name() {
     );
 }
 
+/// What a `when:` can refuse isn't known until it can be read, so nothing is
+/// said of the `conflict:` that names it.
+#[test]
+fn a_mistake_in_a_when_isnt_said_of_what_it_refuses_too() {
+    let mut files = vec![APP];
+    files.extend(FILES);
+    files.push((PATH, JOURNEY));
+    let entity = "domains/orders/entities/order.jadpo";
+    let held = files.iter_mut().find(|(path, _)| *path == entity);
+    let (_, text) = held.expect("the order");
+    let pack = "pack: {\n                when: stage == OrderStage.placed";
+    assert_eq!(text.matches(pack).count(), 1);
+    let wrong = text.replace(
+        pack,
+        "pack: {\n                when: stage in [OrderStage.placed, OrderStage.ready]",
+    );
+    *text = &wrong;
+    let found: Vec<String> = support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect();
+    assert!(
+        matches!(found.as_slice(), [one] if one.starts_with(entity) && one.contains("isn't a condition a lifecycle can use")),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn a_page_never_has_a_routes_address() {
     one(

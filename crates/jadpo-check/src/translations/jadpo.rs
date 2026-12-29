@@ -268,6 +268,7 @@ fn subject(message: &Message) -> Subject {
         name_span: Span::new("", 0, 0),
         params,
         placeholders,
+        unwritable: Vec::new(),
         mode,
         formats: Vec::new(),
         broken: false,
