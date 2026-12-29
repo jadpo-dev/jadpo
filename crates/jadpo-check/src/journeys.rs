@@ -54,7 +54,7 @@ pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
-pub use every_page::{PLACES, Site, has_site, site};
+pub use every_page::{PLACES, Site, has_site, searched_by, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
 pub use general::{

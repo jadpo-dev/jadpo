@@ -543,7 +543,7 @@ impl Site<'_> {
         // supports it, else the best match for `Accept-Language`.
         let locale = self.locale(
             text(&body, "locale").and_then(|asked| locale_named(&asked)),
-            request.header("accept-language"),
+            super::language::wanted(request).as_deref(),
         );
         let now = ctx.now();
         let (Some(row), Some(asked)) = (ctx.new_id(), ctx.new_id()) else {

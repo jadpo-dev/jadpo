@@ -780,3 +780,164 @@ fn a_link_that_counts_none_says_no_number() {
         &[">Hamper</a>"],
     );
 }
+
+/// The picnic in two languages, with a way round it on every page.
+fn with_a_way_round() -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
+        .collect();
+    let mut change = |path: &str, old: &str, new: &str| {
+        let held = files.iter_mut().find(|(at, _)| at.ends_with(path));
+        let (_, text) = held.unwrap_or_else(|| panic!("no {path}"));
+        assert!(text.contains(old), "{path}: {text}");
+        *text = text.replacen(old, new, 1);
+    };
+    change(
+        "app.jadpo",
+        "application {\n",
+        "application {\n    site: {\n        header: {\n            pots: /\n        }\n        sidebar: {\n            hamper: /hamper\n            about: /about\n        }\n        breadcrumbs: true\n        search: /\n    }\n",
+    );
+    change(
+        "app.jadpo",
+        "supported: [Locale.en_gb]",
+        "supported: [Locale.en_gb, Locale.en_us]",
+    );
+    change(
+        "pages/see_pots.jadpo",
+        "    each: {",
+        "    find_by: [words]\n    each: {",
+    );
+    change(
+        "translations/en_gb.jadpo",
+        "    see_pots: \"Pots\" {\n",
+        "    about: \"About us\"\n    see_pots: \"Pots\" {\n        fields: {\n            words: \"Name\"\n        }\n        find: \"Find\"\n",
+    );
+    change(
+        "actions/list_pots.jadpo",
+        "use picnic/types { PotView }",
+        "use picnic/types { FindPots, PotView }",
+    );
+    change(
+        "actions/list_pots.jadpo",
+        "list_pots()",
+        "list_pots(input: FindPots)",
+    );
+    change(
+        "routes/api_picnic.jadpo",
+        "use picnic/types { ",
+        "use picnic/types { FindPots, ",
+    );
+    change(
+        "routes/api_picnic.jadpo",
+        "run: list_pots()",
+        "input: FindPots\n        run: list_pots(input)",
+    );
+    let words = files
+        .iter()
+        .find(|(path, _)| path.ends_with("translations/en_gb.jadpo"))
+        .map(|(path, text)| {
+            (
+                path.replace("en_gb", "en_us"),
+                text.replace("\"Pots\"", "\"Jars\""),
+            )
+        })
+        .expect("the words");
+    files.push(words);
+    for (locale, search) in [("en_gb", "Search"), ("en_us", "Look for")] {
+        files.push((
+            format!("shared/translations/{locale}.jadpo"),
+            format!("translations {{\n    site: \"Pots & co\" {{\n        search: \"{search}\"\n        header: {{\n            pots: \"All pots\"\n        }}\n        sidebar: {{\n            hamper: \"Hamper\"\n            about: \"About\"\n        }}\n    }}\n}}\n"),
+        ));
+    }
+    files.push((
+        "domains/picnic/types/find_pots.jadpo".to_string(),
+        "/// What a pot is found by.\ntype FindPots = Input {\n    words: Text {\n        optional: true\n        max_length: 40\n    }\n}\n".to_string(),
+    ));
+    files.push((
+        "domains/picnic/pages/about.jadpo".to_string(),
+        "/// About us.\npage About {\n    path: /about\n}\n".to_string(),
+    ));
+    files
+}
+
+#[test]
+fn every_page_has_a_way_round() {
+    let files = with_a_way_round();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/about", ""), 200, "About us");
+    has(
+        &html,
+        &[
+            "<a class=\"skip\" href=\"#main\">Skip to main content</a><header",
+            "<form method=\"get\" action=\"/\" role=\"search\" class=\"search\"><input type=\"search\" name=\"words\" aria-label=\"Search\" placeholder=\"Search\">",
+            // The side's links are in a narrow screen's menu too.
+            "<li><a href=\"/\">All pots</a></li><li class=\"aside\"><a href=\"/hamper\">Hamper</a></li>",
+            "<nav class=\"side\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">All pots</a></li></ol></nav><h1>",
+            "<input type=\"hidden\" name=\"back\" value=\"/about\"><button type=\"submit\" name=\"to\" value=\"en-GB\" lang=\"en-GB\" aria-current=\"true\">British English</button><button type=\"submit\" name=\"to\" value=\"en-US\" lang=\"en-US\">American English</button></form></footer>",
+        ],
+    );
+    // Nothing is above the first page.
+    let first = at(&opened(&root, "/", ""), 200, "Pots");
+    assert!(!first.contains("breadcrumbs\" aria"));
+}
+
+#[test]
+fn a_picked_language_is_kept() {
+    let files = with_a_way_round();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let pick = |to: &str, back: &str| {
+        let fields =
+            [("back", back), ("to", to)].map(|(name, value)| (name.to_string(), value.to_string()));
+        posted(&root, "/_jadpo/language", "", &fields)
+    };
+    let picked = pick("en-US", "/?words=a");
+    assert_eq!(picked.status, 303);
+    assert_eq!(header(&picked, "location"), ["/?words=a"]);
+    assert_eq!(
+        header(&picked, "set-cookie"),
+        ["__Host-jadpo_language=en-US; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax"]
+    );
+    let html = at(
+        &opened(&root, "/", "__Host-jadpo_language=en-US"),
+        200,
+        "Jars",
+    );
+    has(&html, &["<html lang=\"en-US\"", "placeholder=\"Look for\""]);
+    // It never leads off the site, and only to a language there is.
+    for back in [
+        "//elsewhere.test",
+        "https://elsewhere.test",
+        "/\\elsewhere.test",
+        "",
+    ] {
+        assert_eq!(header(&pick("en-US", back), "location"), ["/"], "{back}");
+    }
+    for to in ["de", "", "en-US; Domain=picnic.test"] {
+        let refused = pick(to, "/");
+        assert_eq!(refused.status, 400, "{to}");
+        assert!(header(&refused, "set-cookie").is_empty());
+    }
+    // What the cookie was made to say otherwise is let be.
+    for cookie in ["de", "nonsense", "en-US,en-GB;q=1"] {
+        let cookie = format!("__Host-jadpo_language={cookie}");
+        at(&opened(&root, "/", &cookie), 200, "Pots");
+    }
+    // Another site's page can't pick one.
+    let headers = [
+        ("host", "picnic.test"),
+        ("origin", "http://elsewhere.test"),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let elsewhere = posted_with(&root, "/_jadpo/language", &headers, "to=en-US&back=%2F");
+    assert_eq!(elsewhere.status, 403);
+}

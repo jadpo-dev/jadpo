@@ -19,6 +19,8 @@
 pub mod addresses;
 /// Every fully-qualified emoji, from Unicode's emoji-test.txt (area 19).
 pub mod emoji;
+/// What each language calls itself, from CLDR (area 22).
+pub mod language_names;
 /// Matter 1.6's clusters and device types, as Jadpo types them (area 19).
 pub mod matter;
 /// Person-name formats by locale, from CLDR (area 19).

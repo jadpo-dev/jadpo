@@ -21,6 +21,7 @@ use super::done;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::front;
 use super::kept::{self, Reads};
+use super::language;
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, Sites, policy};
@@ -1152,7 +1153,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
 /// The language a request is answered in.
 pub(super) fn locale(locales: Option<&LocalePlan>, request: &Request) -> u32 {
     locales.map_or(0, |plan| {
-        jadpo_value::locale::from_accept_language(request.header("accept-language"), plan)
+        jadpo_value::locale::from_accept_language(language::wanted(request).as_deref(), plan)
     })
 }
 
@@ -1823,11 +1824,12 @@ fn navigation(links: Vec<(String, bool)>, menu: impl FnOnce() -> Option<String>)
     )
 }
 
-/// What the button that shows a narrow screen the header's links is called,
-/// escaped.
-fn menu(site: &PageSite, locale: u32) -> Option<String> {
-    let words = site.menu.as_ref()?;
-    let entry = words.entries.first()?;
+/// One of Jadpo's own words for getting around, escaped; `None` when the
+/// site has no use for it.
+fn own(site: &PageSite, key: &str, locale: u32) -> Option<String> {
+    let words = &site.own;
+    let mut entries = words.entries.iter();
+    let entry = entries.find(|entry| entry.key.strip_prefix("jadpo.") == Some(key))?;
     // It may name the app, as any of Jadpo's words may, and nothing else.
     let args: Vec<Value> = entry
         .params
@@ -1867,6 +1869,52 @@ struct Around {
     called: String,
     top: String,
     foot: String,
+    /// The links to the pages above this one, which `main` starts with.
+    trail: String,
+}
+
+/// What `main` is called, for the link past what every page has.
+const MAIN: &str = "main";
+
+/// The links to the pages above `page`, told by its address: those at its
+/// start that are pages too, whose names need no record.
+fn above(
+    table: &RouteTable,
+    site: &PageSite,
+    page: &PagePlan,
+    locale: u32,
+    here: &str,
+) -> Option<String> {
+    let path = here.split('?').next()?;
+    let given: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
+    let mut out = String::new();
+    for upto in 0..page.segments.len() {
+        let start = page.segments.get(..upto)?;
+        let Some(held) = table.pages.iter().find(|held| held.segments == start) else {
+            continue;
+        };
+        let to = format!("/{}", given.get(..upto)?.join("/"));
+        // What the links on every page call it, or its own title.
+        let link = site
+            .links()
+            .find(|link| link.press.is_none() && link.to == to);
+        let words = match (link, held.stages.as_slice()) {
+            (Some(link), _) => &link.words,
+            (None, [only]) => &only.words.title,
+            _ => continue,
+        };
+        if let Ok(words) = translated(words, &[], locale, &site.locales) {
+            let (to, words) = (escape_html(&to), escape_html(&words));
+            out.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>"));
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    let called = own(site, "page_breadcrumbs", locale)?;
+    Some(format!(
+        "<nav class=\"breadcrumbs\" aria-label=\"{called}\"><ol>{out}</ol></nav>"
+    ))
 }
 
 impl Around {
@@ -1927,21 +1975,57 @@ impl Around {
             None => String::new(),
         };
         let mut top = format!("<header class=\"site\">{notice}<div>{home}");
-        if !site.header.is_empty() {
-            top.push_str(&navigation(links(&site.header, 0)?, || menu(site, locale)));
+        if let Some(search) = &site.search {
+            top.push_str(&format!(
+                "<form method=\"get\" action=\"{}\" role=\"search\" class=\"search\"><input type=\"search\" name=\"{}\" aria-label=\"{words}\" placeholder=\"{words}\"><button type=\"submit\" aria-label=\"{words}\"></button></form>",
+                escape_html(&search.to),
+                escape_html(&search.answer),
+                words = says(&search.words)?,
+            ));
+        }
+        let mut upper = links(&site.header, 0)?;
+        let side = links(&site.sidebar, site.header.len())?;
+        // A narrow screen has no side, so its menu holds those too.
+        upper.extend(
+            side.iter()
+                .map(|(link, _)| (link.replacen("<li>", "<li class=\"aside\">", 1), false)),
+        );
+        if !upper.is_empty() {
+            top.push_str(&navigation(upper, || own(site, "page_menu", locale)));
         }
         top.push_str("</div></header>");
-        let mut foot = String::new();
-        let last = links(&site.footer, site.header.len())?;
-        if !last.is_empty() {
-            let last: String = last.into_iter().map(|(link, _)| link).collect();
-            foot = format!("<footer class=\"foot\"><ul>{last}</ul></footer>");
+        if let Some(skip) = own(site, "page_skip", locale) {
+            top.insert_str(0, &format!("<a class=\"skip\" href=\"#{MAIN}\">{skip}</a>"));
         }
+        if !side.is_empty() {
+            let side: String = side.into_iter().map(|(link, _)| link).collect();
+            top.push_str(&format!(
+                "<nav class=\"side\"><ul class=\"nav\">{side}</ul></nav>"
+            ));
+        }
+        let mut foot = String::new();
+        let last = links(&site.footer, site.header.len() + site.sidebar.len())?;
+        let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
+            language::list(site, &called, locale, &now.here)
+        });
+        if !last.is_empty() || !languages.is_empty() {
+            let last: String = last.into_iter().map(|(link, _)| link).collect();
+            let last = match last.is_empty() {
+                true => last,
+                false => format!("<ul>{last}</ul>"),
+            };
+            foot = format!("<footer class=\"foot\">{last}{languages}</footer>");
+        }
+        let above = match (site.breadcrumbs, page) {
+            (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),
+            _ => String::new(),
+        };
         Some(Around {
             named: format!(" \u{b7} {called}"),
             called,
             top,
             foot,
+            trail: above,
         })
     }
 }
@@ -1959,7 +2043,12 @@ fn document(
         called,
         top,
         foot,
+        trail,
     } = around;
+    let id = match top.is_empty() {
+        true => String::new(),
+        false => format!(" id=\"{MAIN}\""),
+    };
     let lang = tag(locale);
     let dir = match jadpo_value::locale::direction(locale) {
         Value::Variant(direction) if direction.ordinal == 1 => " dir=\"rtl\"",
@@ -1989,7 +2078,7 @@ fn document(
     }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{main}>{done}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

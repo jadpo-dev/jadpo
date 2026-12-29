@@ -120,7 +120,18 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
         &nothing,
         "What is said to everyone above the site's name, such as an offer.".to_string(),
     );
-    for (place, links) in PLACES.iter().zip([&read.header, &read.footer]) {
+    if read.search.is_some() {
+        say(
+            format!("{SITE}.search"),
+            Kind::PageWords,
+            &nothing,
+            "What the search at the top of every page is for.".to_string(),
+        );
+    }
+    for (place, links) in PLACES
+        .iter()
+        .zip([&read.header, &read.sidebar, &read.footer])
+    {
         for link in links {
             say(
                 format!("{SITE}.{place}.{}", link.name),

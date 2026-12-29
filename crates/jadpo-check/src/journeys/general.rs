@@ -413,6 +413,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
+    out.extend(super::every_page::search_problem(db, project));
     out
 }
 

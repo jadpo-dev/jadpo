@@ -139,15 +139,46 @@ pub struct PageSite {
     #[serde(default)]
     pub notice: Option<TranslationEntry>,
     pub header: Vec<PageLink>,
+    /// Those down the side of a wide screen.
+    #[serde(default)]
+    pub sidebar: Vec<PageLink>,
     pub footer: Vec<PageLink>,
-    /// What the button that shows the header's links is called, when a narrow
-    /// screen folds them away.
-    pub menu: Option<FormWords>,
+    /// Jadpo's own words for getting around: `page_menu` when a narrow
+    /// screen folds links away, `page_skip`, `page_language` when there is a
+    /// language to pick, and `page_breadcrumbs`.
+    pub own: FormWords,
+    /// Whether a page leads to those above it.
+    #[serde(default)]
+    pub breadcrumbs: bool,
+    #[serde(default)]
+    pub search: Option<PageSearch>,
+    /// The languages a reader can pick, each with what it calls itself; none
+    /// when there is only one.
+    #[serde(default)]
+    pub languages: Vec<(u32, String)>,
     /// A route that a browser session can call, by which each page tells
     /// whether whoever opened it is signed in; `None` when no link asks.
     pub session: Option<u32>,
     /// The languages its words are in, as the app's are.
     pub locales: crate::locale::LocalePlan,
+}
+
+impl PageSite {
+    /// Its links, those of the header first, then the sidebar's and the
+    /// footer's.
+    pub fn links(&self) -> impl Iterator<Item = &PageLink> {
+        self.header.iter().chain(&self.sidebar).chain(&self.footer)
+    }
+}
+
+/// The search at the top of every page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSearch {
+    /// The address of the page that shows what is found, and which of its
+    /// answers is typed.
+    pub to: String,
+    pub answer: String,
+    pub words: TranslationEntry,
 }
 
 /// One of the other pages a page leads to.
@@ -525,7 +556,12 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 55] = [
+pub const LOOK_CLASSES: [&str; 60] = [
+    "breadcrumbs",
+    "languages",
+    "search",
+    "side",
+    "skip",
     "done",
     "notice",
     "front",

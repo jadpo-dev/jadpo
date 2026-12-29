@@ -24,8 +24,8 @@ use jadpo_std::pages::{
     PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind, PageForm,
     PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount, PageList,
     PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan, PagePrice,
-    PageRefusal, PageSection, PageSegment, PageSite, PageSort, PageStage, PageStep, PageWords,
-    SignInByEmail, SignInPage,
+    PageRefusal, PageSearch, PageSection, PageSegment, PageSite, PageSort, PageStage, PageStep,
+    PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin};
@@ -305,8 +305,8 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
             })
             .collect::<Option<Vec<_>>>()
     };
-    let asks = |links: &[Link]| links.iter().any(|link| link.shown_to.is_some());
-    let session = (asks(&site.header) || asks(&site.footer)).then(|| {
+    let asks = site.links().any(|link| link.shown_to.is_some());
+    let session = asks.then(|| {
         table.routes.iter().position(|route| {
             table
                 .apis
@@ -314,17 +314,56 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                 .is_some_and(|api| api.methods.contains(&AuthenticationMethod::BrowserSession))
         })
     });
+    let search = site.search.as_ref().and_then(|(address, _)| {
+        Some(PageSearch {
+            to: jadpo_check::routes::path_text(address),
+            answer: jadpo_check::journeys::searched_by(db, project, address)?,
+            words: word("site.search".to_string())?,
+        })
+    });
     Some(PageSite {
         name: word("site".to_string())?,
         notice: word("site.notice".to_string()),
         header: links("header", &site.header)?,
+        sidebar: links("sidebar", &site.sidebar)?,
         footer: links("footer", &site.footer)?,
-        menu: site
-            .folds()
-            .then(|| own_words(db, project, |key| key == "jadpo.page_menu")),
+        breadcrumbs: site.breadcrumbs,
+        search,
+        languages: languages(db, project),
+        own: own_words(db, project, |key| {
+            matches!(
+                key,
+                "jadpo.page_menu"
+                    | "jadpo.page_skip"
+                    | "jadpo.page_language"
+                    | "jadpo.page_breadcrumbs"
+            )
+        }),
         session: session.flatten().and_then(|at| u32::try_from(at).ok()),
         locales: jadpo_check::locales::locales(db, project).plan.clone()?,
     })
+}
+
+/// Each language a reader can pick, with what it calls itself: `Português`,
+/// or `Português (Brasil)` beside another of the same language. None when
+/// there is nothing to pick.
+fn languages(db: &dyn Db, project: Project) -> Vec<(u32, String)> {
+    let locales = jadpo_check::translations::jadpo::languages(db, project);
+    if locales.len() < 2 {
+        return Vec::new();
+    }
+    let names = |locale: &u32| jadpo_std::LANGUAGE_NAMES.get(*locale as usize);
+    let own: Vec<(u32, &(&str, &str))> = locales
+        .iter()
+        .filter_map(|locale| Some((*locale, names(locale)?)))
+        .collect();
+    let alone = |name: &str| own.iter().filter(|(_, held)| held.0 == name).count() == 1;
+    own.iter()
+        .map(|(locale, (short, full))| {
+            let name = if alone(short) { short } else { full };
+            (*locale, (*name).to_string())
+        })
+        .collect()
 }
 
 /// The stores the app's records keep files in, in name order.
@@ -453,7 +492,7 @@ pub(crate) fn refusals(
     let site = jadpo_check::journeys::site(db, project).as_ref();
     let pressed: Vec<&str> = site
         .iter()
-        .flat_map(|site| site.header.iter().chain(&site.footer))
+        .flat_map(|site| site.links())
         .filter_map(|link| {
             let route = number(table, link.on_press.as_ref()?)?;
             let route = table.routes.get(route as usize)?;

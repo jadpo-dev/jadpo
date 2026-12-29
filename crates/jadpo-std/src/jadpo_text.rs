@@ -92,6 +92,12 @@ pub enum Feature {
     /// The links at the top of every page go behind a menu on a narrow
     /// screen (area 22, "A header and footer").
     Menu,
+    /// `application { site: }`: the link past what every page has.
+    Places,
+    /// Pages in several languages: the list a reader picks one from.
+    Languages,
+    /// `site: { breadcrumbs: true }`.
+    Trail,
 }
 
 impl Feature {
@@ -123,6 +129,9 @@ impl Feature {
             Feature::Others => "More buttons",
             Feature::Filters => "Filters",
             Feature::Menu => "A menu on every page",
+            Feature::Places => "Getting around",
+            Feature::Languages => "Choosing a language",
+            Feature::Trail => "Where a page is",
         }
     }
 
@@ -153,6 +162,9 @@ impl Feature {
             Feature::Others => "others",
             Feature::Filters => "filters",
             Feature::Menu => "menu",
+            Feature::Places => "places",
+            Feature::Languages => "languages",
+            Feature::Trail => "trail",
         }
     }
 
@@ -183,10 +195,13 @@ impl Feature {
             Feature::Others => "a row has more than two buttons",
             Feature::Filters => "a page is searched by three things or more",
             Feature::Menu => "the header of every page has links to fold away",
+            Feature::Places => "the application says what every page has",
+            Feature::Languages => "pages are read in more than one language",
+            Feature::Trail => "every page shows what is above it",
         }
     }
 
-    pub const ALL: [Feature; 24] = [
+    pub const ALL: [Feature; 27] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -211,6 +226,9 @@ impl Feature {
         Feature::Others,
         Feature::Filters,
         Feature::Menu,
+        Feature::Places,
+        Feature::Languages,
+        Feature::Trail,
     ];
 }
 
@@ -348,7 +366,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 110] = [
+pub static MESSAGES: [Message; 113] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1081,6 +1099,27 @@ pub static MESSAGES: [Message; 110] = [
         &[],
         "The button that shows a site's links on a narrow screen.",
         "Menu",
+    ),
+    message(
+        "page_skip",
+        Feature::Places,
+        &[],
+        "The link, for whoever uses a keyboard or a screen reader, that goes past what every page has.",
+        "Skip to main content",
+    ),
+    message(
+        "page_language",
+        Feature::Languages,
+        &[],
+        "What a screen reader calls the list of languages at the foot of a page.",
+        "Language",
+    ),
+    message(
+        "page_breadcrumbs",
+        Feature::Trail,
+        &[],
+        "What a screen reader calls the links to the pages above this one.",
+        "Breadcrumbs",
     ),
 ];
 

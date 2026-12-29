@@ -70,6 +70,7 @@ pub mod identity;
 #[cfg(test)]
 mod int_forms;
 mod kept;
+mod language;
 mod leaving;
 mod listing;
 #[cfg(feature = "testing")]
@@ -950,6 +951,9 @@ async fn respond(
     // A button that is on every page belongs to none of them.
     if counts::is_press(request, app.table) {
         return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
+    }
+    if language::is_pick(request, app.table) {
+        return language::pick(app, ctx, request, request_id);
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything

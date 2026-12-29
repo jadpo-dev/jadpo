@@ -40,6 +40,8 @@ pub(super) struct Around {
     pub csrf: Option<String>,
     /// The session's cookies, when telling who this is renewed them.
     pub renewed: Vec<(String, String)>,
+    /// The address this is, which picking a language comes back to.
+    pub here: String,
     /// What the button whose press led here says, and the header that keeps
     /// the page after from saying it too.
     pub done: Option<String>,
@@ -57,7 +59,7 @@ impl Around {
 /// that no browser may keep it.
 pub(super) fn differs(site: Option<&PageSite>) -> bool {
     site.is_some_and(|site| {
-        let mut links = site.header.iter().chain(&site.footer);
+        let mut links = site.links();
         links.any(|link| link.count.is_some() || link.press.is_some() || link.signed_in.is_some())
     })
 }
@@ -76,8 +78,13 @@ pub(super) async fn around(
         .locales
         .and_then(|plan| super::done::said(Reader { app, locale, plan }, request));
     let told = done.as_ref().and_then(|_| super::done::over(request));
+    let here = match &request.query {
+        Some(query) => format!("{}?{query}", request.path),
+        None => request.path.clone(),
+    };
     if !differs(app.table.site.as_ref()) {
         return Around {
+            here,
             done,
             told,
             ..Around::default()
@@ -94,6 +101,7 @@ pub(super) async fn around(
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
         csrf: identity::csrf_token(app.table, request).map(str::to_string),
         renewed: renewed.unwrap_or_default(),
+        here,
         done,
         told,
     }
@@ -134,7 +142,7 @@ pub(super) fn is_press(request: &Request, table: &RouteTable) -> bool {
     request.path == PRESSED
         && request.method == "POST"
         && table.site.as_ref().is_some_and(|site| {
-            let mut links = site.header.iter().chain(&site.footer);
+            let mut links = site.links();
             links.any(|link| link.press.is_some())
         })
 }
@@ -161,7 +169,7 @@ pub(super) async fn press(
         found.map(|(_, value)| value.as_str())
     };
     let link = app.table.site.as_ref().and_then(|site| {
-        let mut links = site.header.iter().chain(&site.footer);
+        let mut links = site.links();
         links.find(|link| link.press.is_some() && given(PRESS) == Some(pressed_as(link)))
     });
     let mut api = String::new();
@@ -237,7 +245,7 @@ async fn counted(
     let mut out = Vec::new();
     // Two links may count what one route answers.
     let mut answers: Vec<(u32, Option<Value>)> = Vec::new();
-    for link in site.header.iter().chain(&site.footer) {
+    for link in site.links() {
         let Some(count) = &link.count else {
             out.push(None);
             continue;
