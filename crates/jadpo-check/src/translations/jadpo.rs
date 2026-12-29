@@ -126,6 +126,12 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if crate::journeys::any_dialogs(db, project) {
         out.insert(Feature::Dialog);
     }
+    if crate::journeys::any_others(db, project) {
+        out.insert(Feature::Others);
+    }
+    if crate::journeys::any_filters(db, project) {
+        out.insert(Feature::Filters);
+    }
     if crate::identity::identity(db, project).passkeys().is_some() {
         out.insert(Feature::Passkey);
     }

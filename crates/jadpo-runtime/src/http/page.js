@@ -70,12 +70,18 @@
       else if (!dialog.open) askIn(dialog);
     });
   }
+  const menuButton = (menu) => [...document.querySelectorAll('button[popovertarget]')].find((el) => el.getAttribute('popovertarget') === menu.id);
   document.addEventListener('close', ({ target }) => {
     if (target.localName !== 'dialog') return;
     target.removeAttribute('data-again');
     if (holds(target, notice)) document.body.append(notice);
-    // What opened it was drawn anew while it was open.
-    if (document.activeElement === document.body) [...document.querySelectorAll('button[commandfor]')].find((el) => el.getAttribute('commandfor') === target.id)?.focus();
+    // What opened it was drawn anew while it was open, or is in a menu that
+    // closed.
+    const at = document.activeElement;
+    if (at !== document.body && at.checkVisibility()) return;
+    const opener = [...document.querySelectorAll('button[commandfor]')].find((el) => el.getAttribute('commandfor') === target.id);
+    const menu = opener && up(opener, '[popover]');
+    (menu ? menuButton(menu) : opener)?.focus();
   }, true);
 
   let left = false;
@@ -279,6 +285,7 @@
       if (twin) twin.open = list.open;
     }
     const asked = form ? [] : [...old.querySelectorAll('dialog[open]')].map(pair).filter(Boolean);
+    const opened = form ? [] : [...old.querySelectorAll('[popover]')].filter((el) => el.matches(':popover-open')).map(pair).filter(Boolean);
     const scrolled = [...old.querySelectorAll(`[id],${FIELDS}`)]
       .filter((el) => el.scrollTop || el.scrollLeft)
       .concat(kept.flatMap(([mine]) => [...mine.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft)))
@@ -314,6 +321,7 @@
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     if (holds(old, notice)) document.body.append(notice);
     old.replaceWith(next);
+    for (const menu of opened) menu.showPopover({ source: menuButton(menu) });
     for (const dialog of new Set([...asked, ...next.querySelectorAll('dialog[open]')])) askIn(dialog, true);
     document.title = title;
     document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });

@@ -233,6 +233,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             form_words(&lookup, &key, &symbol.name, form, &mut say);
         }
         fact_words(&key, &symbol.name, &model.facts, &mut say);
+        fact_hints(&key, &symbol.name, &model.facts, &mut say);
         let shown = written(&lookup, &model.output);
         photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         if let Some(rows) = &model.rows {
@@ -406,6 +407,29 @@ fn fact_words(
             Kind::PageWords,
             &nothing,
             format!("What `{fact}` is called on the page `{page}`."),
+        );
+    }
+}
+
+/// What explains each of a page's facts, which one about a row has no room
+/// for.
+fn fact_hints(
+    key: &str,
+    page: &str,
+    facts: &[String],
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    for fact in facts {
+        say(
+            format!("{key}.show.{fact}.hint"),
+            Kind::PageText,
+            &nothing,
+            format!("What explains `{fact}` on the page `{page}`, a press away."),
         );
     }
 }
@@ -624,6 +648,7 @@ fn general_words(
             }
             price_words(key, page, price.as_ref(), &about, say);
             fact_words(key, page, facts, say);
+            fact_hints(key, page, facts, say);
             presses(key, buttons, &about, say);
         }
     }

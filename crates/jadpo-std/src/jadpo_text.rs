@@ -83,6 +83,12 @@ pub enum Feature {
     Leaving,
     /// A page's button asks in a dialog (area 22, "Asking first").
     Dialog,
+    /// A row has more buttons than fit beside each other (area 22, "Buttons
+    /// in a list").
+    Others,
+    /// A list is searched by enough to fold away on a phone (area 22,
+    /// "General pages").
+    Filters,
 }
 
 impl Feature {
@@ -111,6 +117,8 @@ impl Feature {
             Feature::PageScript => "Pages with a script",
             Feature::Leaving => "Leaving for another site",
             Feature::Dialog => "Asking first",
+            Feature::Others => "More buttons",
+            Feature::Filters => "Filters",
         }
     }
 
@@ -138,6 +146,8 @@ impl Feature {
             Feature::PageScript => "page_script",
             Feature::Leaving => "leaving",
             Feature::Dialog => "dialog",
+            Feature::Others => "others",
+            Feature::Filters => "filters",
         }
     }
 
@@ -165,10 +175,12 @@ impl Feature {
             Feature::PageScript => "a page has something for a script to do",
             Feature::Leaving => "a page's button leaves for another site",
             Feature::Dialog => "a page's button asks in a dialog",
+            Feature::Others => "a row has more than two buttons",
+            Feature::Filters => "a page is searched by three things or more",
         }
     }
 
-    pub const ALL: [Feature; 21] = [
+    pub const ALL: [Feature; 23] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -190,6 +202,8 @@ impl Feature {
         Feature::PageScript,
         Feature::Leaving,
         Feature::Dialog,
+        Feature::Others,
+        Feature::Filters,
     ];
 }
 
@@ -327,7 +341,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 107] = [
+pub static MESSAGES: [Message; 109] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1039,6 +1053,20 @@ pub static MESSAGES: [Message; 107] = [
         &[],
         "The button that closes a dialog and changes nothing.",
         "Go back",
+    ),
+    message(
+        "page_others",
+        Feature::Others,
+        &[],
+        "The button that opens what else can be done with a row.",
+        "More",
+    ),
+    message(
+        "page_filters",
+        Feature::Filters,
+        &[],
+        "The button that opens what a list is searched by, where there is no room for it.",
+        "Filters",
     ),
 ];
 

@@ -119,6 +119,24 @@ main:has(>.buttons)>:is(img.photo,.photos,[data-follows]:has(>img)){grid-area:1/
 main:has(>.buttons)>[data-follows]>.photo{margin-top:0}
 main:has(>.buttons)>:is(.photo,.photos,[data-follows]) .photo,main:has(>.buttons)>.photo{max-height:52rem}
 }
+.filters>summary{width:fit-content;margin-top:1.5rem;min-height:3rem;padding:.6875rem 1.25rem;border:1px solid transparent;border-radius:var(--corner);background:var(--second);font-weight:600;cursor:pointer;list-style:none}
+.filters>summary::-webkit-details-marker{display:none}
+.filters>summary:hover{background:var(--second-hover)}
+.filters>summary:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.filters[open]>.find{margin-top:1rem}
+@supports selector(::details-content){@media(min-width:40.0625rem){.filters>summary{display:none}.filters::details-content{display:block;content-visibility:visible}}}
+[popover]{padding:.75rem 1rem;border:1px solid var(--line);border-radius:var(--corner);background:var(--page);color:var(--text);box-shadow:0 .5rem 1.5rem #0002}
+@supports(position-area:bottom){[popover]{inset:auto;margin:.375rem 0;position-area:bottom span-right;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline}}
+dt>[id^=show-]{padding-inline-end:1.75rem}
+.explain{width:1.5rem;height:1.5rem;margin-inline-start:-1.5rem;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);font-size:.75rem;line-height:1;vertical-align:.0625rem;cursor:pointer}
+.explain::before{content:"?";display:block;width:1.125rem;height:1.125rem;margin:auto;border:1px solid;border-radius:50%;line-height:1rem}
+.explain:hover{color:var(--text)}
+.explain+[popover]{max-width:min(20rem,100vw - 2.5rem);font-size:.875rem;line-height:1.4286}
+.others{min-width:12rem;max-width:min(22rem,100vw - 2.5rem);padding:.375rem}
+.others button{width:100%;min-height:2.75rem;padding:.5rem .75rem;border:0;background:none;text-align:start;font-weight:500}
+.others button:hover{background:var(--panel)}
+.others .destructive{color:var(--error)}
+.others .needs{margin:0;padding:0 .75rem .5rem}
 .accordion,.tabs{margin-top:2rem;border-top:1px solid var(--line);interpolate-size:allow-keywords}
 :is(.accordion,.tabs)>details{border-bottom:1px solid var(--line)}
 :is(.accordion,.tabs)>details>summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.875rem 0;font-weight:600;cursor:pointer;list-style:none}

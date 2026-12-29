@@ -125,6 +125,17 @@ impl Answers {
             .map_or("", |(_, value)| value.trim())
     }
 
+    /// How many of `fields` have an answer.
+    pub fn given(&self, fields: &[PageField]) -> usize {
+        fields
+            .iter()
+            .filter(|asked| {
+                let name = &asked.name;
+                !self.get(name).is_empty() || self.picked(name).next().is_some()
+            })
+            .count()
+    }
+
     /// What was picked for `name`, which takes several, and how many of
     /// each, in the order it was picked.
     pub fn picked<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {

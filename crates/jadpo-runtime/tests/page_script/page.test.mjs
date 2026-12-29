@@ -497,6 +497,27 @@ test('a dialog that is still asking opens as one when the page is loaded, and a 
   });
 });
 
+test('a menu stays open while the page is brought up to date, and takes the focus back from its dialog', async () => {
+  let turn = 1;
+  const ask = '<button type="button" id="ask" command="show-modal" commandfor="d">Ask</button>';
+  await on((request, response) => {
+    const d = '<dialog id="d"><button type="button" id="back" command="close" commandfor="d">Go back</button></dialog>';
+    drawn(response, `<p id="p">${turn}</p><button type="button" id="more" popovertarget="m">More</button><div popover id="m">${ask}</div>${d}`);
+  }, async (tab) => {
+    await tab.click('#more');
+    await tab.sees('!!document.querySelector(":popover-open")');
+    turn = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('p.textContent'), '2');
+    assert.equal(await tab.see('!!document.querySelector(":popover-open")'), true);
+    await tab.click('#ask');
+    await tab.sees(MODAL);
+    assert.equal(await tab.see('!!document.querySelector(":popover-open")'), false);
+    await tab.click('#back');
+    await tab.sees(`(${ACTIVE}) === "more"`);
+  });
+});
+
 test('a press that ends at another address goes there', async () => {
   await on(({ method, url }, response) => {
     if (method === 'POST') response.writeHead(303, { location: '/orders/2' }).end();

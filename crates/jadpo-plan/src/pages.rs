@@ -996,6 +996,7 @@ impl Page<'_> {
                         }
                         _ => None,
                     },
+                    hint: self.entry(&format!("{key}.show.{name}.hint")),
                     text: jadpo_check::journeys::is_text(&lookup, output, name),
                 })
             })

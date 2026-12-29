@@ -371,6 +371,23 @@ pub fn any_dialogs(db: &dyn Db, project: Project) -> bool {
     any_button(db, project, |button| button.dialog.is_some())
 }
 
+/// Whether any row or card has more buttons than fit beside each other.
+pub fn any_others(db: &dyn Db, project: Project) -> bool {
+    models(db, project).any(|page| {
+        let cards: &[ButtonModel] = match &page.shows {
+            Shows::Board(board) => &board.buttons,
+            _ => &[],
+        };
+        let rows = page.rows().map_or(0, |rows| rows.buttons.len());
+        cards.len().max(rows) > jadpo_std::pages::BESIDE
+    })
+}
+
+/// Whether any page is searched by enough to fold away on a phone.
+pub fn any_filters(db: &dyn Db, project: Project) -> bool {
+    models(db, project).any(|page| page.find_by.len() >= jadpo_std::pages::FOLDED)
+}
+
 fn any_button(db: &dyn Db, project: Project, is: impl Fn(&ButtonModel) -> bool) -> bool {
     models(db, project).any(|page| page.buttons().any(&is))
         || project.files(db).iter().any(|file| {

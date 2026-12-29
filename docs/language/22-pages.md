@@ -1415,12 +1415,15 @@ show_recipe: "{name}" {
 | `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
 | `none:` | What an empty list says. | yes, for a list |
 | `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
-| `show:` | What each field shown is called. | yes, with `show:` |
+| `show:`, and a field's `hint:` | What each field shown is called, and [what explains it](#explaining-what-is-shown). | yes, with `show:`; `hint:` is optional |
 | `links:` | What each link says. | yes, with `links:` |
 
 - **A search is in the page's address,** as in `/recipes?course=pudding`, so
   someone can share it, keep it and go back to it. A mistake is shown beside the
   answer it is about, and anything else in the address is ignored.
+- **Three answers or more fold away on a phone,** behind a button that says
+  "Filters" and how many are in use, so that what the page lists is in sight.
+  They are open when one needs putting right, and always on a wider screen.
 - **A field that is a list draws a box for each value,** when it is a list of
   an enum's values, or of ids with [choices](#forms) to pick from. Ticking none
   leaves it open, so it has no `any:`. The address holds each, as in
@@ -1455,6 +1458,27 @@ show_recipe: "{name}" {
 - **Who may open it follows from its route,** so a page and a board take no
   `only:`. Someone the route refuses gets its status, and the words for that
   failure.
+
+### Explaining what is shown
+
+A name such as "Total before delivery" may need explaining, and only to some
+people. Give the field a `hint:`, in the language file:
+
+```jadpo fragment
+show: {
+    goods: "Total before delivery" {
+        hint: "Delivery is worked out from your address when you check out."
+    }
+}
+```
+
+The page draws a small "?" beside the name, which opens the explanation when
+pressed. It works with no JavaScript, by touch and by keyboard, which one that
+opens under a mouse doesn't.
+
+It is for a page about one record, a journey's page and a board's own fields. In
+a row of a list it would be repeated in every one, so a row has none.
+**Say what everyone needs to know on the page itself.** Few people open a hint.
 
 ### How many there are
 
@@ -1680,6 +1704,12 @@ translations {
 - **Its route needs nothing from the page.** Its placeholders can only be what
   the browser keeps, as every page has the same link. Anything else is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+## Photos and prices
+<!-- topic: photos-and-prices -->
+
+A page can show a record's picture and what it costs, on its own page and in
+every row of a list.
 
 ### Photos
 
@@ -2077,6 +2107,11 @@ pack_for_outing: "Packing for {whereabouts}" {
 - **`needs:` is asked of the row,** as in `needs: BelongingView.dry`.
 - **After a press** the list is shown again as it was: searched the same way,
   on the same page of rows.
+- **More than two buttons become one and a menu.** The first stays in the row, so
+  put what people do most first. The others are in a menu, which a button that
+  says "More" opens. One that has `fields:` to answer and no
+  [`dialog:`](#asking-first) stays in the row too, and a card on a
+  [board](#boards) does the same. The menu works with no JavaScript.
 - **Say which row it is for.** Someone who hears a page read out goes from
   button to button, and "Pack" ten times tells them nothing.
 
@@ -4156,6 +4191,8 @@ classes, which stay the same from release to release:
 | `.buttons` | The row of a page's buttons |
 | `.primary`, `.secondary`, `.destructive`, `.quiet` | A main button, one beside it, one that deletes or cancels, and one that goes back |
 | `.accordion`, `.tabs` | Parts of a page closed under their headings, and parts side by side |
+| `.others` | What else can be done with a row |
+| `.explain` | The "?" that opens what explains a field |
 | `.dialog`, `.side` | A panel a button opens over the page, and one at its side |
 | `.link` | A button that looks like a link |
 | `.needs` | Why a button can't be pressed yet |
@@ -4168,6 +4205,7 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.filters` | What folds a list's search away on a phone |
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.photos` | Several pictures of a record, and the small ones under them |
@@ -4213,6 +4251,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
+| A search that folds away on a phone | Built, and drawn. |
+| A menu for a row with more than two buttons | Built, and drawn. |
+| What explains a field a page shows, `hint:` | Built, and drawn. |
 | How many a list has, `found:` | Built, and drawn. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |

@@ -213,6 +213,22 @@ For the owner to confirm:
   and Safari all have since December 2025. Jadpo's script does the same in an
   older one, so a page with a dialog is sent it.
 
+## Menus, filters and hints
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Whether a menu is written | No. A row has one when it has more than two buttons, which Jadpo can count. |
+| Which button stays outside it | The first written, and any that asks something in the row. |
+| Whether folding a search away is written | No. Three answers or more fold on a phone and never on a wider screen. |
+| How an explanation is written | `hint:` under the field's name in the language file, the word a form's question has already. |
+| What Jadpo says for them | "More" and "Filters", which an app can word its own way. |
+
+- **The browser opens menus and hints,** by `popover` and `popovertarget`, so
+  they need no script. It puts them beside their button where it has anchor
+  positioning, and in the middle of the page where it hasn't.
+- **A dialog a menu opens is outside the menu,** which closes as the dialog
+  opens. Its focus goes back to the menu's button.
+
 ## A page of words
 
 | Question | Recommendation, to confirm |

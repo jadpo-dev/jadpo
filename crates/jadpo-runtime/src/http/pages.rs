@@ -7,7 +7,7 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
+    BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
     PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
@@ -1395,9 +1395,13 @@ fn body(
             for fact in &texts {
                 let value = field(&record, &fact.field)?;
                 if !matches!(value, Value::None) {
+                    let hint = match &fact.hint {
+                        Some(hint) => paragraphs(&reader.says(hint)?),
+                        None => String::new(),
+                    };
                     parts.push((
                         escape_html(&reader.says(&fact.label)?),
-                        paragraphs(&reader.shows(value)?),
+                        paragraphs(&reader.shows(value)?) + &hint,
                     ));
                 }
             }
@@ -1407,14 +1411,8 @@ fn body(
     }
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        buttons.push_str(&press(
-            reader,
-            shown,
-            &stage.name,
-            button,
-            (&record, &sent),
-            None,
-        )?);
+        let drawn = press(reader, shown, &stage.name, button, (&record, &sent), None)?;
+        buttons.push_str(&(drawn.press + &drawn.dialog));
     }
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
@@ -1488,6 +1486,16 @@ fn scripted(page: &PagePlan, live: Option<&str>, csrf: Option<&str>) -> String {
     out
 }
 
+/// A button, drawn.
+struct Drawn {
+    press: String,
+    /// The dialog it opens, which is never inside a menu: that closes as the
+    /// dialog opens.
+    dialog: String,
+    /// Whether it asks something where it is.
+    asks: bool,
+}
+
 /// Where a dialog that is open again says why its press was refused.
 const REFUSED_HERE: &str = "<!--refused-->";
 
@@ -1500,7 +1508,7 @@ fn press(
     button: &PageButton,
     (record, sent): (&Value, &serde_json::Value),
     row: Option<(&str, Vec<(String, String)>)>,
-) -> Option<String> {
+) -> Option<Drawn> {
     let name = &button.name;
     // What keeps its ids and its key apart from every other button's.
     let (own, row) = match row {
@@ -1595,13 +1603,26 @@ fn press(
             look => look,
         }
         .class();
-        return Some(format!(
-            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\">{label}</button><dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
-        ));
+        let press = format!(
+            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\">{label}</button>"
+        );
+        let dialog = format!(
+            "<dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
+        );
+        return Some(Drawn {
+            press,
+            dialog,
+            asks: false,
+        });
     }
-    Some(format!(
+    let press = format!(
         "<form method=\"post\"{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
-    ))
+    );
+    Some(Drawn {
+        press,
+        dialog: String::new(),
+        asks: !button.fields.is_empty(),
+    })
 }
 
 /// One row of a list, or a board's card: its place in it, what it holds,
@@ -1622,7 +1643,7 @@ pub(super) fn row_buttons(
     row: Row<'_>,
     card: Option<Row<'_>>,
 ) -> Option<String> {
-    let mut out = String::new();
+    let mut drawn = Vec::new();
     let holds = card.unwrap_or(row);
     let stage = match card.is_none() && shown.page.board.is_some() {
         true => CARD,
@@ -1644,18 +1665,30 @@ pub(super) fn row_buttons(
             .map(|((param, held), sent)| Some((param.clone(), listing::text(sent.get(held)?))))
             .collect::<Option<_>>()?;
         let about = Some((row.at, filled));
-        out.push_str(&press(
-            reader,
-            shown,
-            stage,
-            button,
-            (row.item, row.sent),
-            about,
-        )?);
+        let sent = (row.item, row.sent);
+        drawn.push(press(reader, shown, stage, button, sent, about)?);
     }
-    Some(match out.is_empty() {
-        true => out,
-        false => format!("<div class=\"buttons\">{out}</div>"),
+    // More than fit beside each other: those after the first are in a menu,
+    // but for one that asks something where it is.
+    let folds = drawn.len() > BESIDE;
+    let (mut beside, mut others, mut dialogs) = (String::new(), String::new(), String::new());
+    for (at, button) in drawn.into_iter().enumerate() {
+        match folds && at > 0 && !button.asks {
+            true => others.push_str(&button.press),
+            false => beside.push_str(&button.press),
+        }
+        dialogs.push_str(&button.dialog);
+    }
+    if !others.is_empty() {
+        let id = format!("others-{stage}-{}", row.at);
+        let more = escape_html(&reader.own("page_others", &[])?);
+        beside.push_str(&format!(
+            "<button type=\"button\" class=\"secondary\" popovertarget=\"{id}\">{more}</button><div popover class=\"others\" id=\"{id}\">{others}</div>"
+        ));
+    }
+    Some(match beside.is_empty() {
+        true => beside,
+        false => format!("<div class=\"buttons\">{beside}{dialogs}</div>"),
     })
 }
 

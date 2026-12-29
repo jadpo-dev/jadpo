@@ -159,6 +159,9 @@ pub struct PageFact {
     pub label: TranslationEntry,
     /// For an enum, what each of its values is called.
     pub values: Option<TranslationEntry>,
+    /// What explains it, a press away.
+    #[serde(default)]
+    pub hint: Option<TranslationEntry>,
     /// Whether it is text, which a page may have a layout for.
     #[serde(default)]
     pub text: bool,
@@ -463,7 +466,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 44] = [
+pub const LOOK_CLASSES: [&str; 47] = [
     "found",
     "site",
     "home",
@@ -485,6 +488,9 @@ pub const LOOK_CLASSES: [&str; 44] = [
     "dialog",
     "side",
     "accordion",
+    "filters",
+    "others",
+    "explain",
     "tabs",
     "more",
     "rows",
@@ -671,6 +677,13 @@ pub struct PageWords {
     pub title: TranslationEntry,
     pub say: Option<TranslationEntry>,
 }
+
+/// How many questions a search has before they fold away on a phone.
+pub const FOLDED: usize = 3;
+
+/// How many buttons a row or a card has beside each other. With more, those
+/// after its first are in a menu.
+pub const BESIDE: usize = 2;
 
 /// How a button looks: its class.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -9,8 +9,8 @@ use std::cmp::Ordering;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageFact, PageField, PageFind, PageFound, PageList, PageOpens, PagePlan, PageSegment,
-    PageSort, PageWords,
+    Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageList, PageOpens, PagePlan,
+    PageSegment, PageSort, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
@@ -210,6 +210,7 @@ pub(super) fn find(
     listed: &Listed,
 ) -> Option<String> {
     let answers = &searched.answers;
+    let words = escape_html(&reader.says(&find.find)?);
     let mut out = "<form method=\"get\" class=\"find\">".to_string();
     for (name, value) in searched.picked() {
         out.push_str(&forms::hidden(name, value));
@@ -223,10 +224,22 @@ pub(super) fn find(
         out.push_str(&reader.picked("find-", asked, answers, wrong, listed, In::Search { any })?);
     }
     out.push_str(&format!(
-        "<button type=\"submit\" class=\"secondary\">{}</button></form>",
-        escape_html(&reader.says(&find.find)?)
+        "<button type=\"submit\" class=\"secondary\">{words}</button></form>"
     ));
-    Some(out)
+    if find.fields.len() < FOLDED {
+        return Some(out);
+    }
+    let filters = escape_html(&reader.own("page_filters", &[])?);
+    // On a narrow screen they would push what is listed out of sight, so
+    // they fold away there, unless one of them needs putting right.
+    let used = match answers.given(&find.fields) {
+        0 => String::new(),
+        used => format!(" <span>({used})</span>"),
+    };
+    let open = if wrong.is_empty() { "" } else { " open" };
+    Some(format!(
+        "<details class=\"filters\"{open}><summary>{filters}{used}</summary>{out}</details>"
+    ))
 }
 
 /// `answered`, the list `page` loads, in the order that was picked;
@@ -467,6 +480,15 @@ pub(super) fn address(
     Some(out)
 }
 
+/// The name `label` of what `field` holds, and a small button that opens
+/// what explains it, never on a line of its own. The browser opens and closes it, and puts it beside its
+/// button.
+fn explained(field: &str, label: &str, hint: &str) -> String {
+    format!(
+        "<span id=\"show-{field}\">{label}</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-{field}\" aria-labelledby=\"show-{field}\"></button><span popover id=\"hint-{field}\">{hint}</span>"
+    )
+}
+
 /// The fields a page shows beside their names; one with nothing in it is
 /// left out.
 pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> Option<String> {
@@ -481,9 +503,12 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
             }
             value => reader.shows(value)?,
         };
+        let mut label = escape_html(&reader.says(&fact.label)?);
+        if let Some(hint) = &fact.hint {
+            label = explained(&fact.field, &label, &escape_html(&reader.says(hint)?));
+        }
         out.push_str(&format!(
-            "<div><dt>{}</dt><dd>{}</dd></div>",
-            escape_html(&reader.says(&fact.label)?),
+            "<div><dt>{label}</dt><dd>{}</dd></div>",
             escape_html(&value)
         ));
     }

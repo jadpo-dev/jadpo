@@ -2789,6 +2789,8 @@ code:
 | Pages with a script | a page has something for [Jadpo's script](22-pages.md#pages-with-a-script) to do | `page_sending`, `page_lost`, `page_waiting`, `page_stale`, `page_changed`, `page_load`, `page_updated` |
 | Leaving for another site | a page's button [leaves for another site](22-pages.md#leaving-for-another-site) | `page_cant_leave` |
 | Asking first | a page's button [asks in a dialog](22-pages.md#asking-first) | `page_go_back` |
+| More buttons | a row or a card has [more than two buttons](22-pages.md#buttons-in-a-list) | `page_others` |
+| Filters | a page is [searched by three things or more](22-pages.md#general-pages) | `page_filters` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.
