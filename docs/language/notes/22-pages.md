@@ -301,6 +301,17 @@ script on every page and helps people who already know the app.
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
 | What it costs | One more read on every page. A page view is one request to whoever opens it, however many routes it calls (2026-12-29): a shop's list used three of a visitor's 120 a minute, so an office sharing an address ran out after 40 views. |
 
+## Side by side
+
+| Question | Recommendation, to confirm |
+|---|---|
+| One word or several | `layout:` for all of them, since a page has one. `Layout.columns`, `Layout.grid` and `Layout.messages` join `Layout.accordion` and `Layout.tabs`. Waiting for Richard to confirm the names. |
+| Whose message is whose | The field that is the `id` of whoever signs in. An app would otherwise return a `Bool` that is different for each reader, which it could get wrong. |
+| How many columns | As many as fit. A number would be wrong at every other width. |
+| A map on the page | Not yet. It needs pictures from a map service, which the app's owner has to choose, may pay for, and which learns who opens the page. A link needs none of that. |
+| Which map the link opens | OpenStreetMap: no key, no account and the same everywhere. Waiting for Richard to confirm. |
+| Cookie names in development | Without `__Host-` when the address is this machine's own. Safari takes no such cookie over plain HTTP, so a basket was always empty there. |
+
 ## Showing records
 
 | Question | Recommendation, to confirm |

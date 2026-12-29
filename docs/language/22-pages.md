@@ -637,7 +637,8 @@ actions: {
 - **It keeps the keyboard and a screen reader inside it** while it is open, and
   puts them back on the button they left.
 - **It opens without JavaScript** in browsers from 2026 on. In an older one,
-  [Jadpo's script](#pages-with-a-script) opens it.
+  [Jadpo's script](#pages-with-a-script) opens it. The script is also what lets a
+  press outside close it in Safari.
 
 `dialog:` can't be with `keep_offline: true`, whose press may wait minutes for
 its answer. A link never has `Button.destructive`, since it only opens a page.
@@ -1480,7 +1481,7 @@ page ShowRecipe {
 | Line | What it does |
 |---|---|
 | `load: GET /api/recipes/{recipe_id}` | The route it shows, which returns one `Output`. Its `{recipe_id}` comes from the page's address. |
-| `show: [course, minutes]` | The fields it shows, each beside its name. One with no value is left out. |
+| `show: [course, minutes]` | The fields it shows, each beside its name. One with no value is left out. [A file or a place](#files-and-places) is a link. |
 | `all: /recipes` | A link to another page of the app. |
 
 Its words are nested as it is, under its name in lower_snake_case:
@@ -2051,6 +2052,103 @@ words need nothing more.
 
 Use them when people come for one part of several. Leave short pages open: a
 heading that has to be pressed hides what is under it.
+
+## Side by side
+<!-- topic: side-by-side -->
+
+A page puts one thing under another unless `layout:` says otherwise. These three
+use the width there is, and are one under the other on a phone when they don't
+fit. For parts that open and close, see [folding and
+tabs](#folding-and-tabs).
+
+| Line | What it lays out | On which page |
+|---|---|---|
+| `layout: Layout.columns` | Its sections, or the texts it shows of a record, side by side | A page of words, or one about a record |
+| `layout: Layout.grid` | A list's rows, as cards under their pictures | One whose route returns a list, or about a record that has `rows:` |
+| `layout: Layout.messages` | A list's rows, as what people wrote to each other | The same |
+
+### Columns
+
+```jadpo fragment
+page Prices {
+    path: /prices
+    sections: [free, team, company]
+    layout: Layout.columns
+}
+```
+
+Each section keeps its words, its picture, which goes on top, and its links.
+Columns need two sections or texts, and three or four read best.
+
+### A grid
+
+```jadpo fragment
+page SeeLamps {
+    path: /lamps
+    load: GET /api/lamps
+    layout: Layout.grid
+    each: {
+        goes_to: /lamps/{lamp_id}
+        photo: LampRow.photo
+        price: LampRow.price
+    }
+}
+```
+
+A phone has two cards in a row, and a wide screen as many as fit. A grid is for
+rows people choose by their picture. When they compare facts, leave `layout:`
+out and the list is [a table](#a-list-as-a-table).
+
+### Messages
+
+```jadpo fragment
+page ReadTalk {
+    path: /talks/{talk_id}
+    load: GET /api/talks/{talk_id}
+    refresh_on: WEBSOCKET /api/talks/{talk_id}/live
+    rows: TalkView.messages
+    layout: Layout.messages
+    each: {
+        photo: MessageView.photo
+        show: [sent_at, attachments]
+    }
+    actions: {
+        reply: {
+            on_press: POST /api/talks/{talk_id}/messages
+            fields: [body]
+        }
+    }
+}
+```
+
+What each says is in the page's words, `each: "{author_name}" { say: "{body}" }`.
+
+- **Someone's own messages are on the other side.** Jadpo tells by the one field
+  of each row that is the `id` of whoever signs in, such as `written_by:
+  Person.id`. With none, or two, [`page.part_invalid`](../errors/page.part_invalid.md)
+  says so. To someone who isn't signed in, every message is somebody else's.
+- **They are in the order the route returns them.** Return the oldest first, so
+  the newest is beside the button that replies.
+- **With [`refresh_on:`](#pages-that-update-by-themselves)** a new one arrives by
+  itself.
+
+### Files and places
+
+`show:` can name a field people don't read as it is. The page has a link in its
+place:
+
+| Field | What the page has |
+|---|---|
+| A `File`, or a `List` of them | A link to each, with its name and how big it is: "Lease.pdf 1.2 MB" |
+| A `Point` | A link, "Open a map", that opens OpenStreetMap there |
+
+- **Whoever may read the page may open the file,** by the short-lived link its
+  route returned.
+- **The map isn't on the page.** Drawing one there would tell another site about
+  everyone who opened the page. A link tells it only when someone presses, and
+  not which page they came from.
+- **To show a picture and not a link to it,** use
+  [`photo:`](#photos-and-prices).
 
 ## Showing records
 <!-- topic: showing-records -->
@@ -5197,7 +5295,7 @@ classes, which stay the same from release to release:
 | `.page-<name>` | Every page of one journey, or a general page: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
 | `.primary`, `.secondary`, `.destructive`, `.quiet` | A main button, one beside it, one that deletes or cancels, and one that goes back |
-| `.accordion`, `.tabs` | Parts of a page closed under their headings, and parts side by side |
+| `.accordion`, `.tabs`, `.columns` | Parts of a page closed under their headings, parts with one of them open, and parts side by side |
 | `.others` | What else can be done with a row |
 | `.explain` | The "?" that opens what explains a field |
 | `.dialog`, `.side` | A panel a button opens over the page, and one at its side |
@@ -5231,6 +5329,8 @@ classes, which stay the same from release to release:
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
 | `.records` | A list drawn as a table |
+| `.grid`, `.messages`, `.own` | A list's `.rows` as cards, or as messages, and one of the reader's own |
+| `.file` | A link to a file |
 | `.tag` | An enum's value |
 | `.person` | A `.photo` of someone, or their initials |
 | `.timeline`, `.chart` | The stages a record has been through, and a chart |
@@ -5289,7 +5389,10 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
-| Sections or texts folded or in tabs, `layout:` | Built, and drawn. |
+| Sections or texts folded, in tabs or in columns, `layout:` | Built, and drawn. |
+| A list as a grid or as messages | Built, and drawn. |
+| Links to a record's files, and to where a place is | Built, and drawn. |
+| A map drawn on a page | Not built yet. |
 | Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
 | Dates, times and date ranges in a form | Built, and drawn. |
 | Sending a file from a page | Not built yet. |

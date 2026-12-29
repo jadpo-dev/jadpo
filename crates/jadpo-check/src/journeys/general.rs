@@ -1004,7 +1004,10 @@ impl<'a> Reader<'a> {
         if let [by] = by.as_slice() {
             return Some(by.clone());
         }
-        let who = user.unwrap_or_else(|| "User".to_string());
+        let who = user.map_or_else(
+            || "the `id` of whoever `principal { user: }` names".to_string(),
+            |user| format!("`{user}.id`"),
+        );
         self.report(
             &rule::PAGE_PART_INVALID,
             format!("`Layout.messages` can't tell who wrote each `{row}`"),
@@ -1017,8 +1020,8 @@ impl<'a> Reader<'a> {
             ),
             "Someone's own messages are on the other side from everyone else's. Jadpo tells by the one field of each row that is the `id` of someone who can sign in.",
             match by.is_empty() {
-                true => format!("Add `written_by: {who}.id` to `{row}`"),
-                false => format!("Leave one field of `{row}` that is `{who}.id`"),
+                true => format!("Add a field to `{row}` that is {who}"),
+                false => format!("Leave one field of `{row}` that is {who}"),
             },
         );
         None
