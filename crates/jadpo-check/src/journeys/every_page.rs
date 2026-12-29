@@ -28,6 +28,14 @@ pub struct Site {
     pub problems: Vec<Diagnostic>,
 }
 
+/// Whether the app says what its pages all have. Reading that reads its
+/// routes, which what a language file nests never has to.
+pub fn has_site(db: &dyn Db, project: Project) -> bool {
+    application(db, project)
+        .iter()
+        .any(|(_, key, _)| name_text(key).as_deref() == Some("site"))
+}
+
 /// What the app's pages all have, when it says.
 #[salsa::tracked(returns(ref))]
 pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
@@ -48,7 +56,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
     let at = node_span(path, key.syntax());
     let (mut header, mut footer) = (Vec::new(), Vec::new());
     for (place, entry, span) in reader.items(member.block(), "a site", &PLACES, &[]) {
-        let links = reader.links(&entry);
+        let links = reader.links(&entry, true);
         if let Some(link) = links.iter().find(|link| link.look.is_some()) {
             reader.report(
                 &rule::PAGE_LINK_INVALID,

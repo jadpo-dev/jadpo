@@ -29,7 +29,7 @@ use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
     Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Shows, asked_type,
-    components, components_in, journeys_in, pages_in, site,
+    components, components_in, has_site, journeys_in, pages_in, site,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -74,7 +74,7 @@ pub(super) fn scopes(db: &dyn Db, project: Project) -> BTreeSet<String> {
         .flatten()
         .filter(|symbol| has_words(symbol))
         .filter_map(|symbol| scope_of(&symbol.ownership))
-        .chain(site(db, project).as_ref().map(|_| SHARED.to_string()))
+        .chain(has_site(db, project).then(|| SHARED.to_string()))
         .collect()
 }
 
@@ -121,6 +121,22 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
                 &nothing,
                 format!("The link `{}` in the {place} of every page.", link.name),
             );
+            let Some(count) = &link.count else {
+                continue;
+            };
+            let number = Shown {
+                of: count.output.clone(),
+                fields: vec![(count.shows.clone(), ParamKind::Number)],
+            };
+            say(
+                format!("{SITE}.{place}.{}.count", link.name),
+                Kind::PageWords,
+                &number,
+                format!(
+                    "The link `{}` in the {place} of every page, when there are any of what it leads to.",
+                    link.name
+                ),
+            );
         }
     }
 }
@@ -135,12 +151,7 @@ pub(super) fn journey_keys<'db>(
     journeys(db, project, scope.text(db))
         .into_iter()
         .map(|symbol| to_snake(&symbol.name))
-        .chain(
-            site(db, project)
-                .as_ref()
-                .filter(|_| scope.text(db) == SHARED)
-                .map(|_| SITE.to_string()),
-        )
+        .chain((scope.text(db) == SHARED && has_site(db, project)).then(|| SITE.to_string()))
         .collect()
 }
 

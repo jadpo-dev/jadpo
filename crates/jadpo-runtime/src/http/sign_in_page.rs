@@ -202,6 +202,10 @@ pub(super) async fn answer(
         )
     };
     let body = body.unwrap_or_else(|| message("This page can't be shown."));
+    let sites = Sites {
+        counts: super::counts::counted(app, executor, ctx, request, request_id, locale).await,
+        ..Sites::default()
+    };
     let mut response = finish(
         app.table,
         "SignIn",
@@ -209,7 +213,7 @@ pub(super) async fn answer(
         &body,
         locale,
         Cache::Never,
-        &Sites::default(),
+        &sites,
     );
     response.route = Some(Arc::from(label));
     response

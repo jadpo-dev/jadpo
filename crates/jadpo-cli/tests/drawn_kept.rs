@@ -518,3 +518,105 @@ fn a_form_is_sent_with_what_is_kept() {
     let html = at(&page, 200, "We&#39;re packing it");
     has(&html, &["<ul class=\"rows\">", "<span>Chutney</span>"]);
 }
+
+/// The picnic with a page of words, and a header that says how many pots are
+/// in the hamper; `pots` is how many its route says there are.
+fn with_a_count(pots: u32) -> Vec<(&'static str, String)> {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            (
+                *path,
+                text.replace("pot_count: 1\n", &format!("pot_count: {pots}\n")),
+            )
+        })
+        .collect();
+    files[0].1 = files[0]
+        .1
+        .replacen("use picnic/failures { HamperSent }\n", "use picnic/failures { HamperSent }\nuse picnic/types { HamperView }\n", 1)
+        .replacen(
+            "application {\n",
+            "application {\n    site: {\n        header: {\n            pots: /\n            hamper: {\n                goes_to: /hamper\n                count: {\n                    from: GET /api/picnic/hampers/{hamper_id}\n                    name: HamperView.pot_count\n                }\n            }\n        }\n    }\n",
+            1,
+        );
+    files.push((
+        "shared/translations/en_gb.jadpo",
+        "translations {\n    site: \"Pots & co\" {\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\" {\n                count: \"Hamper <{pot_count}>\"\n            }\n        }\n    }\n}\n".to_string(),
+    ));
+    for (path, text) in &mut files {
+        if path.ends_with("picnic/translations/en_gb.jadpo") {
+            let words = text.trim_end().strip_suffix('}').expect("the end");
+            *text = format!("{words}    about: \"About us\"\n}}\n");
+        }
+    }
+    files.push((
+        "domains/picnic/pages/about.jadpo",
+        "/// About us.\npage About {\n    path: /about\n}\n".to_string(),
+    ));
+    files
+}
+
+#[test]
+fn a_link_on_every_page_says_how_many_there_are() {
+    let files = with_a_count(3);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let plain = ["data-count>Hamper</a>"];
+    let counted = ["data-count>Hamper &lt;3&gt;</a>"];
+    let pages = [
+        ("/", "Pots"),
+        ("/deliveries", "Where to?"),
+        ("/about", "About us"),
+    ];
+    let mine = format!("__Host-jadpo_kept_hamper_id={MADE}");
+    // One that is finished with, or that nobody made, counts nothing, and
+    // the page is still there.
+    let gone = format!("__Host-jadpo_kept_hamper_id={SENT}");
+    let made_up = "__Host-jadpo_kept_hamper_id=../pots".to_string();
+    for (path, title) in pages {
+        let shown = opened(&root, path, &mine);
+        has(&at(&shown, 200, title), &counted);
+        for cookie in ["", gone.as_str(), made_up.as_str()] {
+            let shown = opened(&root, path, cookie);
+            has(&at(&shown, 200, title), &plain);
+            // Looking makes nothing.
+            assert!(header(&shown, "set-cookie").is_empty(), "{path} {cookie}");
+        }
+        // The number may have changed by the time someone comes back.
+        let kept = header(&shown, "cache-control");
+        assert!(
+            kept == ["no-store"] || path == "/deliveries",
+            "{path} {kept:?}"
+        );
+    }
+    has(
+        &at(
+            &opened(&root, "/hamper", &mine),
+            200,
+            "Your hamper has 3 in it",
+        ),
+        &counted,
+    );
+    has(
+        &at(&opened(&root, "/hamper", ""), 200, "Your hamper is empty"),
+        &plain,
+    );
+}
+
+#[test]
+fn a_link_that_counts_none_says_no_number() {
+    let files = with_a_count(0);
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let mine = format!("__Host-jadpo_kept_hamper_id={MADE}");
+    has(
+        &at(&opened(&root, "/", &mine), 200, "Pots"),
+        &["data-count>Hamper</a>"],
+    );
+}

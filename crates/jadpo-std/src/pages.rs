@@ -98,6 +98,20 @@ pub struct PageLink {
     pub to: String,
     /// Whether it looks like a button, and like the one most people want.
     pub primary: Option<bool>,
+    /// How many there are of what it leads to.
+    pub count: Option<PageLinkCount>,
+}
+
+/// How many there are of what a link on every page leads to.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLinkCount {
+    /// The route that says it, the type that returns and its field that
+    /// holds the number.
+    pub route: u32,
+    pub output: CodecId,
+    pub shows: String,
+    /// What the link says when there are any.
+    pub words: TranslationEntry,
 }
 
 /// The picture a page shows of a record (area 22, "Photos").
@@ -107,6 +121,9 @@ pub struct PagePhoto {
     pub field: String,
     /// What it shows, for whoever can't see it.
     pub words: TranslationEntry,
+    /// The answer of one of the page's buttons whose choice's picture takes
+    /// its place.
+    pub follows: Option<String>,
 }
 
 /// One field of a page's record, shown beside its name.

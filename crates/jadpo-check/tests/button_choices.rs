@@ -153,7 +153,7 @@ const ACTIONS: [(&str, &str); 4] = [
 /// What is wrong with the app once each of `changes` is made to it.
 fn problems(changes: &[(&str, &str)]) -> Vec<String> {
     let mut left = changes.to_vec();
-    let files: Vec<(&str, String)> = FILES
+    let files: Vec<(String, String)> = FILES
         .iter()
         .chain(&ACTIONS)
         .map(|(path, text)| {
@@ -165,13 +165,18 @@ fn problems(changes: &[(&str, &str)]) -> Vec<String> {
                 }
                 !here
             });
-            (*path, text)
+            // What becomes a query is where queries are.
+            let path = match text.contains("\nquery ") {
+                true => path.replace("/actions/", "/queries/"),
+                false => (*path).to_string(),
+            };
+            (path, text)
         })
         .collect();
     assert!(left.is_empty(), "{left:?}");
     let files: Vec<(&str, &str)> = files
         .iter()
-        .map(|(path, text)| (*path, text.as_str()))
+        .map(|(path, text)| (path.as_str(), text.as_str()))
         .collect();
     let mut found = support::problems(Layout::Project, &files);
     found.retain(|line| !line.contains("jadpo_record` is missing"));
@@ -243,4 +248,77 @@ fn an_answer_with_no_choices_is_asked_for_beside_one_that_has_them() {
         ),
         "{found:?}"
     );
+}
+
+/// The coat and each colour with a picture, the page's own giving way to the
+/// one of the colour that is chosen.
+const PICTURED: [(&str, &str); 11] = [
+    (
+        "application {\n",
+        "application {\n    connections: {\n        pictures: {\n            driver: Driver.disk\n            path: \"/var/lib/coats\"\n        }\n    }\n",
+    ),
+    (
+        "entity Coat {\n    id: Uuid\n",
+        "entity Coat {\n    id: Uuid\n    picture: File {\n        store: pictures\n        max_size: 5mb\n        types: [FileType.png]\n    }\n",
+    ),
+    (
+        "entity Dye {\n    id: Uuid\n",
+        "entity Dye {\n    id: Uuid\n    picture: File {\n        store: pictures\n        max_size: 5mb\n        types: [FileType.png]\n    }\n",
+    ),
+    (
+        "type CoatView = Output {\n    id: Coat.id\n    name: Text\n",
+        "type CoatView = Output {\n    pick: [Coat.id, Coat.picture]\n",
+    ),
+    (
+        "type DyeView = Output {\n    id: Dye.id\n",
+        "type DyeView = Output {\n    pick: [Dye.id, Dye.picture]\n",
+    ),
+    (
+        "use coats/entities { Coat }\nuse coats/types { CoatView }\n\n/// One coat.\naction show_coat(coat_id: Coat.id) -> CoatView {\n    return CoatView {\n        id: coat_id\n        name: \"Harbour coat\"\n    }\n}\n",
+        "use coats/entities { Coat, CoatNotFound }\nuse coats/types { CoatView }\n\n/// One coat.\nquery show_coat(coat_id: Coat.id) fails CoatNotFound -> CoatView {\n    from: Coat\n    where: Coat.id == coat_id\n    missing: CoatNotFound\n}\n",
+    ),
+    (
+        "use coats/actions { add_coat, list_cuts, list_dyes, show_coat }\n",
+        "use coats/actions { add_coat, list_cuts, list_dyes }\nuse coats/queries { show_coat }\n",
+    ),
+    ("        coats.show_coat: [Access.public]\n", ""),
+    (
+        "use coats/types { CutView, DyeView }\n\n/// A coat to choose.\npage ChooseCoat {\n",
+        "use coats/types { CoatView, CutView, DyeView }\n\n/// A coat to choose.\npage ChooseCoat {\n    photo: CoatView.picture {\n        follows: dye_id\n    }\n",
+    ),
+    (
+        "                    name: DyeView.name\n",
+        "                    name: DyeView.name\n                    photo: DyeView.picture\n",
+    ),
+    (
+        "    choose_coat: \"{name}\" {\n        actions: {\n            add: \"Add it\" {\n                fields: {\n                    dye_id: \"Colour\" {\n",
+        "    coat_not_found: \"There is no such coat.\"\n    choose_coat: \"A coat\" {\n        photo: \"The coat\"\n        actions: {\n            add: \"Add it\" {\n                fields: {\n                    dye_id: \"Colour\" {\n                        photo: \"The coat in {name}\"\n",
+    ),
+];
+
+#[test]
+fn a_photo_follows_a_choice_that_has_pictures() {
+    assert_eq!(problems(&PICTURED), Vec::<String>::new());
+    for (follows, told) in [
+        ("cut_id", "`cut_id` has no pictures to follow"),
+        ("hue_id", "Nothing on the page asks for `hue_id`"),
+        ("\"dye_id\"", "`follows:` doesn't name an answer"),
+    ] {
+        let changed = PICTURED.map(|(from, to)| {
+            (
+                from,
+                to.replace("follows: dye_id", &format!("follows: {follows}")),
+            )
+        });
+        let changed: Vec<(&str, &str)> = changed
+            .iter()
+            .map(|(from, to)| (*from, to.as_str()))
+            .collect();
+        assert_eq!(
+            problems(&changed),
+            [format!(
+                "domains/coats/pages/choose_coat.jadpo page.part_invalid: {told}"
+            )]
+        );
+    }
 }

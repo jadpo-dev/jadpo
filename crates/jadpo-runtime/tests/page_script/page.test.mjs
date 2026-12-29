@@ -92,7 +92,7 @@ after(async () => {
 });
 
 // Sends a page as Jadpo draws it, holding `inside`.
-function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '', sites = '' } = {}) {
+function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '', sites = '', top = '' } = {}) {
   const theirs = component && ` '${hashed(component)}'`;
   const tag = component && `<script src="/_jadpo/component.js" integrity="${hashed(component)}" defer></script>`;
   const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
@@ -103,7 +103,7 @@ function drawn(response, inside, { status = 200, title = 'Order', above = '', by
     'jadpo-page': by,
     ...headers,
   });
-  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script>${tag}</body></html>`);
+  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body>${top}<main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script>${tag}</body></html>`);
 }
 const refused = (why) => `<p class="refused" role="alert">${why}</p>`;
 const form = (inside, name = 'note', key = 'key-1') => `<div data-press><form method="post">${inside}<input type="hidden" name="_key" value="${key}"><input type="hidden" name="_csrf" value="token"><button type="submit" name="_press" value="placed.${name}" id="send">Send</button></form></div>`;
@@ -778,11 +778,12 @@ test('a page nobody is looking at waits, and one replaced by a page that does no
 });
 
 const keeps = (row, key) => `<form method="post" data-keep><input type="hidden" name="_key" value="${key}"><input type="hidden" name="_row.id" value="${row}"><button type="submit" name="_press" value="card.start" id="${row}">Start ${row}</button></form>`;
-// A board of two cards, whose server is out of reach while `away`.
+// A board of two cards, whose server is out of reach while `away`, and loses
+// presses while `deaf`.
 function board() {
   const held = { away: false, done: [], turn: 0 };
   held.draws = ({ method, body }, response) => {
-    if (held.away) { response.destroy(); return; }
+    if (held.away || (held.deaf && method === 'POST')) { response.destroy(); return; }
     const sent = new URLSearchParams(body);
     if (method === 'POST') {
       if (held.refuses) { drawn(response, held.cards(), { status: 409, above: refused('Moved on'), live: ' data-press' }); return; }
@@ -823,7 +824,9 @@ test('a kept press outlives the page being loaded again, and one that is refused
     await tab.sees(HELD('a'));
     // The first try has gone, so it can't be answered once this is back.
     await until(() => asked.some(({ method }) => method === 'POST'), 'the first try');
-    // Held back from sending while the page loads.
+    // Pages load again before a press is heard, so it can't be sent by the
+    // page being left.
+    held.deaf = true;
     held.away = false;
     held.refuses = true;
     await tab.loaded(async () => {
@@ -831,6 +834,7 @@ test('a kept press outlives the page being loaded again, and one that is refused
       // The browser asks first, since it would be lost with the tab.
       await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
     });
+    held.deaf = false;
     await tab.sees("document.querySelector('.refused')?.textContent === 'Moved on'");
     assert.equal(await tab.see(HELD('a')), false);
     const sent = asked.filter(({ method }) => method === 'POST').map(({ body }) => new URLSearchParams(body).get('_key'));
@@ -1096,4 +1100,79 @@ test('choices stay when the component that draws them fails to begin', async () 
     await wait(200);
     assert.deepEqual(await tab.see(`[document.querySelector("[data-asks]").hidden, ${CHOICES}]`), [true, true]);
   }, { problems: 1 });
+});
+
+// A page whose photo follows the colour someone picks: the coat's own, and
+// a picture for two of its three colours.
+const DOT = Buffer.from('R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==', 'base64');
+const shot = (file, alt) => `<img class="photo" src="/dot.gif?${file}" alt="${alt}" decoding="async" data-file="${file}">`;
+const colours = (picked = '', shown = shot('own', 'The coat')) => {
+  const choice = (id, photo) => `<div class="choice"><input type="radio" id="${id}" name="dye" value="${id}"${id === picked ? ' checked' : ''}>${photo}<label for="${id}">${id}</label></div>`;
+  return `<div data-follows="dye">${shown}<template>${shot('own', 'The coat')}</template></div><form method="post"><fieldset>${choice('moss', shot('moss', 'In moss'))}${choice('slate', shot('slate', 'In slate'))}${choice('rust', '<span class="photo"></span>')}</fieldset></form>`;
+};
+const pictured = (inside, more) => (request, response) => {
+  if (request.url.startsWith('/dot.gif')) {
+    response.writeHead(200, { 'content-type': 'image/gif' });
+    return response.end(DOT);
+  }
+  return drawn(response, inside(), more?.());
+};
+const PHOTO = 'document.querySelector("[data-follows]>img")';
+
+test('the photo follows what someone picks', async () => {
+  await on(pictured(colours), async (tab) => {
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'The coat');
+    await tab.click('#moss');
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'In moss');
+    await tab.sees(`${PHOTO}.naturalWidth === 1`);
+    await tab.click('#slate');
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'In slate');
+    // One with no picture shows the page's own again.
+    await tab.click('#rust');
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'The coat');
+    await tab.sees(`${PHOTO}.naturalWidth === 1`);
+    // Each stays beside its colour.
+    assert.equal(await tab.see('document.querySelectorAll(".choice img").length'), 2);
+  });
+});
+
+test('the photo someone picked stays while the page is brought up to date', async () => {
+  await on(pictured(colours), async (tab) => {
+    await tab.click('#slate');
+    await tab.sees(`${PHOTO}.naturalWidth === 1`);
+    await tab.see(`window.first = ${PHOTO}; jadpo.refresh()`);
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'In slate');
+    assert.equal(await tab.see(`${PHOTO} === window.first`), true);
+  });
+  // The server draws one that was sent, and the page's own is still there.
+  await on(pictured(() => colours('moss', shot('moss', 'In moss'))), async (tab) => {
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'In moss');
+    await tab.click('#rust');
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'The coat');
+  });
+});
+
+test('a page with no photo of its own shows the one picked', async () => {
+  const inside = () => colours('', '').replace(/<template>.*?<\/template>/, '<template></template>');
+  await on(pictured(inside), async (tab) => {
+    assert.equal(await tab.see(PHOTO), null);
+    await tab.click('#moss');
+    assert.equal(await tab.see(`${PHOTO}.alt`), 'In moss');
+    await tab.click('#rust');
+    assert.equal(await tab.see(PHOTO), null);
+  });
+});
+
+test('what the header counts is brought up to date with the page', async () => {
+  let many = 1;
+  const top = () => `<header class="site"><nav><a href="/coats">Coats</a> <a id="basket" href="/basket" data-count>Basket (${many})</a></nav></header>`;
+  await on((request, response) => drawn(response, `<p>${many}</p>`, { top: top() }), async (tab) => {
+    await tab.see('document.getElementById("basket").focus(); window.link = document.activeElement');
+    many = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('document.getElementById("basket").textContent'), 'Basket (2)');
+    // The link itself stays, with whatever was on it.
+    assert.equal(await tab.see('document.activeElement === window.link'), true);
+    assert.equal(await tab.see('document.querySelector("header a").textContent'), 'Coats');
+  });
 });

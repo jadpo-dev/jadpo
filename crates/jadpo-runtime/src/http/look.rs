@@ -36,7 +36,8 @@ pub(super) fn policy(theme: Option<&str>, sites: &Sites) -> String {
     )
 }
 
-/// The other sites a page's browser may reach.
+/// The other sites a page's browser may reach, and what the links on every
+/// page count.
 #[derive(Default)]
 pub(super) struct Sites {
     /// Those its buttons leave for.
@@ -44,6 +45,9 @@ pub(super) struct Sites {
     /// Those its pictures come from: the app's own stores of files that
     /// have addresses of their own.
     pub photos: Vec<String>,
+    /// What each link of the header and the footer says when it counts
+    /// something, as [`super::counts::counted`] gives it.
+    pub counts: Vec<Option<String>>,
 }
 
 impl Sites {
@@ -62,6 +66,7 @@ impl Sites {
         Sites {
             forms: Vec::new(),
             photos,
+            counts: Vec::new(),
         }
     }
 }

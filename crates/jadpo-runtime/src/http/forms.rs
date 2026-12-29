@@ -865,6 +865,15 @@ fn choices_of<'l>(listed: &'l Listed, name: &str) -> &'l [Choice] {
         .map_or(&[], |(_, choices)| choices)
 }
 
+/// The picture of the choice `id` for the answer `name`, when it has one.
+pub(super) fn pictured<'l>(listed: &'l Listed, name: &str, id: &str) -> Option<&'l str> {
+    choices_of(listed, name)
+        .iter()
+        .find(|choice| choice.id == id)
+        .map(|choice| choice.photo.as_str())
+        .filter(|photo| photo.starts_with("<img "))
+}
+
 /// A page whose buttons ask for something, as one caller asked for it.
 #[derive(Clone, Copy)]
 pub(super) struct On<'a> {
@@ -1382,7 +1391,10 @@ async fn stepped(
 ) -> Response {
     let locales = executor.plan().locales;
     let locale = super::pages::locale(locales, request);
-    let sites = Sites::new(ctx, app.table);
+    let sites = Sites {
+        counts: super::counts::counted(app, executor, ctx, request, request_id, locale).await,
+        ..Sites::new(ctx, app.table)
+    };
     // A refusal that no step can put right is a page of its own.
     let refused = |refused: Response| {
         let json = serde_json::from_slice(&refused.body).ok();
@@ -1656,7 +1668,7 @@ async fn stepped(
         &body,
         locale,
         Cache::Back,
-        &Sites::new(ctx, app.table),
+        &sites,
     )
 }
 
