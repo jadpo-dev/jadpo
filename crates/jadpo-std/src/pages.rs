@@ -164,7 +164,7 @@ pub struct PageBasket {
     pub count: String,
     pub number: bool,
     pub add: TranslationEntry,
-    pub how_many: TranslationEntry,
+    pub counted: TranslationEntry,
     pub remove: TranslationEntry,
     /// What the price of them all is called.
     pub total: Option<TranslationEntry>,

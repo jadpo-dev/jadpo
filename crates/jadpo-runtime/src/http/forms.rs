@@ -586,7 +586,7 @@ impl Reader<'_> {
                 ))
             };
             if !count.is_empty() {
-                let how = said(&basket.how_many, &choice.item, self.locale, self.plan).ok()?;
+                let how = said(&basket.counted, &choice.item, self.locale, self.plan).ok()?;
                 lines.push_str(&format!(
                     "<li class=\"line\">{words}<div class=\"count\"><label for=\"{id}-{at}\" aria-label=\"{}\">{}</label><input id=\"{id}-{at}\" name=\"{}\" type=\"text\" inputmode=\"numeric\" autocomplete=\"off\" value=\"{}\">{}</div></li>",
                     escape_html(&format!("{how}: {}", choice.name)),
@@ -600,7 +600,7 @@ impl Reader<'_> {
             } else {
                 rest.push_str(&format!(
                     "<li class=\"line\">{words}{}</li>",
-                    press(ADD, "second", &basket.add)?
+                    press(ADD, "secondary", &basket.add)?
                 ));
             }
         }
@@ -650,13 +650,20 @@ impl Reader<'_> {
     /// What was answered, as someone checking it reads it.
     fn answered(&self, asked: &PageField, answers: &Answers, listed: &Listed) -> Option<String> {
         let choices = choices_of(listed, &asked.name);
-        let called_so = |id: &str| choices.iter().find(|held| held.id == id).map(|c| c.name.clone());
+        let called_so = |id: &str| {
+            choices
+                .iter()
+                .find(|held| held.id == id)
+                .map(|c| c.name.clone())
+        };
         match &asked.asks {
             Asks::Several(of) => {
-                let picked = answers.picked(&asked.name).map(|(value, _)| match of.as_ref() {
-                    Asks::Value { words, .. } => called(words, value, self.locale, self.plan),
-                    _ => called_so(value),
-                });
+                let picked = answers
+                    .picked(&asked.name)
+                    .map(|(value, _)| match of.as_ref() {
+                        Asks::Value { words, .. } => called(words, value, self.locale, self.plan),
+                        _ => called_so(value),
+                    });
                 return Some(picked.collect::<Option<Vec<_>>>()?.join("\n"));
             }
             Asks::Basket(basket) => {
@@ -757,8 +764,8 @@ pub(super) async fn listed<'f>(
         if answered.status != 200 {
             return Err(Box::new(answered));
         }
-        let rows =
-            rows(reader, choices, short, &answered.body).ok_or_else(|| Box::new(cant(request_id)))?;
+        let rows = rows(reader, choices, short, &answered.body)
+            .ok_or_else(|| Box::new(cant(request_id)))?;
         out.push((asked.name.clone(), rows));
     }
     Ok(out)
@@ -988,6 +995,7 @@ async fn stepped(
         status: 200,
         code: None,
     };
+    let mut left = None;
     if sent {
         let from = field(STEP).and_then(|step| {
             if step == CHECK {
@@ -1003,7 +1011,10 @@ async fn stepped(
         };
         if changed {
             drawing.at = from;
-        } else if go == SEND && from == At::Check && first_wrong(reader, input, form, &answers).is_none() {
+        } else if go == SEND
+            && from == At::Check
+            && first_wrong(reader, input, form, &answers).is_none()
+        {
             let mut answered =
                 submit(app, executor, ctx, request, request_id, &drawing, &field).await;
             if answered.status < 400 {
@@ -1033,9 +1044,15 @@ async fn stepped(
             drawing.refuse(reader, &answered);
         } else {
             drawing.go(reader, input, from, go);
+            left = Some(from);
         }
     }
-    // Where answers are checked every choice is named; a step shows its own.
+    // Where answers are checked every choice is named; a step shows its own,
+    // and one just gone on from is held to what there still is.
+    let past = |at: usize, now: At| match now {
+        At::Check => true,
+        At::Step(now) => at < now && left == Some(At::Step(at)),
+    };
     let choices = listed(
         app,
         executor,
@@ -1045,7 +1062,7 @@ async fn stepped(
         form.steps
             .iter()
             .enumerate()
-            .filter(|(at, _)| drawing.at == At::Check || drawing.at == At::Step(*at))
+            .filter(|(at, _)| past(*at, drawing.at) || drawing.at == At::Step(*at))
             .flat_map(|(_, step)| &step.fields),
         reader,
     )
@@ -1055,8 +1072,12 @@ async fn stepped(
         Err(why) => return refused(*why),
     };
     // One that isn't there to choose any more is chosen again.
-    if drawing.at == At::Check
-        && let Some((at, name)) = form.steps.iter().enumerate().find_map(|(at, step)| {
+    if let Some((at, name)) = form
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| past(*at, drawing.at))
+        .find_map(|(at, step)| {
             let gone = step.fields.iter().find(|asked| {
                 let there = choices_of(&choices, &asked.name);
                 let gone = |id: &str, count: &str| {
@@ -1084,8 +1105,15 @@ async fn stepped(
         if drawing.wrong.is_empty() && drawing.alert.is_none() {
             drawing.status = 422;
         }
-        drawing.wrong = reader
-            .wrong(name, "variant")
+        // A basket is short of something it can name.
+        let short = answers.picked(&name.name).find_map(|(id, count)| {
+            let mut there = choices_of(&choices, &name.name).iter();
+            let choice = there.find(|choice| choice.id == id && choice.lacks(count))?;
+            let left = choice.short.as_ref().or(choice.left.as_ref())?;
+            Some(format!("{}: {left}", choice.name))
+        });
+        let words = short.or_else(|| reader.wrong(name, "variant"));
+        drawing.wrong = words
             .map(|words| (name.name.clone(), words))
             .into_iter()
             .collect();
@@ -1273,7 +1301,11 @@ impl Drawing<'_> {
     ) -> Option<()> {
         // Pressing return in a basket goes on, as anywhere else, and never
         // adds what happens to come first.
-        if step.fields.iter().any(|asked| matches!(asked.asks, Asks::Basket(_))) {
+        if step
+            .fields
+            .iter()
+            .any(|asked| matches!(asked.asks, Asks::Basket(_)))
+        {
             out.push_str(&format!(
                 "<button type=\"submit\" class=\"first\" name=\"{GO}\" value=\"{NEXT}\" tabindex=\"-1\" aria-hidden=\"true\"></button>"
             ));

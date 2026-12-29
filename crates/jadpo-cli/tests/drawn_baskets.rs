@@ -33,9 +33,8 @@ const FILES: &[(&str, &str)] = &[
         "/// Someone else had the last one.\ntype SoldOut = Failure {\n    kind: FailureKind.conflict\n}\n",
     ),
     (
-        "domains/bakery/types/order_input.jadpo",
+        "domains/bakery/types/line_input.jadpo",
         r"use bakery/entities { Bread }
-use bakery/types { Extra }
 
 /// One bread, and how many.
 type LineInput = Input {
@@ -45,6 +44,11 @@ type LineInput = Input {
         max: 12
     }
 }
+",
+    ),
+    (
+        "domains/bakery/types/order_input.jadpo",
+        r"use bakery/types { Extra, LineInput }
 
 /// What someone orders.
 type OrderInput = Input {
@@ -99,7 +103,7 @@ use bakery/types { OrderInput, OrderView, Stage }
 
 /// Orders bread.
 action place_order(input: OrderInput) fails SoldOut -> OrderView {
-    var loaves: Int = list.sum(input.lines, line -> line.count)
+    var loaves: Int = list.sum(list.map(input.lines, line -> line.count))
     if (loaves > 10) {
         reject SoldOut
     }
@@ -253,7 +257,7 @@ const BAGEL: &str = "lines.00000000-0000-4000-8000-0000000000a3";
 
 #[test]
 fn a_basket_is_filled_checked_and_sent() {
-    let root = project("drawn_baskets", FILES);
+    let (_dir, root) = project(FILES);
     let send = |html: &str, answers: &[(&str, &str)], go: &str| {
         sent_to(&root, "/orders", html, answers, go)
     };
@@ -280,11 +284,18 @@ fn a_basket_is_filled_checked_and_sent() {
     has(&html, &["Choose one of these."]);
 
     let html = at(&send(&empty, &[], &format!("add:{RYE}")), 200, title);
-    has(&html, &[&format!("name=\"{RYE}\""), "value=\"1\"", "£3.25</output>"]);
+    has(
+        &html,
+        &[&format!("name=\"{RYE}\""), "value=\"1\"", "£3.25</output>"],
+    );
     let html = at(&send(&html, &[], &format!("add:{BUN}")), 200, title);
     has(&html, &["£4.15</output>"]);
     // A count is typed, and what is beside it follows at the next press.
-    let html = at(&send(&html, &[(BUN, "2")], &format!("add:{RYE}")), 200, title);
+    let html = at(
+        &send(&html, &[(BUN, "2")], &format!("add:{RYE}")),
+        200,
+        title,
+    );
     has(&html, &["£8.30</output>"]);
     let html = at(&send(&html, &[], &format!("remove:{BUN}")), 200, title);
     has(&html, &["£6.50</output>", &format!("add:{BUN}")]);
@@ -308,10 +319,9 @@ fn a_basket_is_filled_checked_and_sent() {
     let back = at(&send(&check, &[], "change.extras"), 200, "Anything else?");
     assert_eq!(back.matches(" checked").count(), 2, "{back}");
 
-    // More than are left goes back to the basket, which says how many are.
-    let much = at(&send(&html, &[(RYE, "4")], "next"), 200, "Anything else?");
-    let html = at(&send(&much, &[], "next"), 422, title);
-    has(&html, &["Only 3 left", "value=\"4\""]);
+    // More than are left goes no further, and the basket says how many are.
+    let html = at(&send(&html, &[(RYE, "4")], "next"), 422, title);
+    has(&html, &["Rye &lt;dark&gt;: Only 3 left", "value=\"4\""]);
 
     let sent = send(&check, &[], "send");
     assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));

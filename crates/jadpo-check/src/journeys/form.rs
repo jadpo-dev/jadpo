@@ -375,7 +375,7 @@ impl<'a> Reader<'a> {
             }
             asked.push((name.clone(), span.clone()));
             let choices = match (block, self.chosen(&field.declared)) {
-                (Some(block), true) => match self.choices(block, span) {
+                (Some(block), true) => match self.choices(block, span.clone()) {
                     Some(choices) => Some(choices),
                     None => continue,
                 },
@@ -442,9 +442,9 @@ impl<'a> Reader<'a> {
             };
             let counts: Vec<&FieldDef> = fields.iter().filter(whole).collect();
             if let ([id], [count]) = (ids.as_slice(), counts.as_slice())
-                && fields
-                    .iter()
-                    .all(|field| !required(field) || field.name == id.name || field.name == count.name)
+                && fields.iter().all(|field| {
+                    !required(field) || field.name == id.name || field.name == count.name
+                })
             {
                 return Some((
                     true,

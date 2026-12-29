@@ -21,9 +21,9 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageBasket, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft,
-    PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage,
-    PageStep, PageWords, SignInByEmail, SignInPage,
+    Asks, FormWords, PageBasket, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm,
+    PageLeft, PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment,
+    PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -484,7 +484,7 @@ impl Page<'_> {
             count: rows.count.clone(),
             number,
             add: word("add")?,
-            how_many: word("count")?,
+            counted: word("count")?,
             remove: word("remove")?,
             total: word("total"),
             short: word("left.short"),
