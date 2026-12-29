@@ -592,6 +592,14 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows an amount of money among a form's words through the contract's own `present`, read by people and never read back as data (chunk PG6b)",
     ),
     (
+        "crates/jadpo-runtime/src/http/listing.rs",
+        "writes a time's `datetime`, by the contract's own `format_instant`, for a page's script to show in its reader's own time zone",
+    ),
+    (
+        "crates/jadpo-runtime/src/http/price.rs",
+        "compares a record's price with its old one, and shows both through the contract's own `present`",
+    ),
+    (
         "crates/jadpo-check/src/journeys.rs",
         "reads how long a journey's stage usually waits, `store: 4h`, as a duration in milliseconds, by the contract's own reader",
     ),

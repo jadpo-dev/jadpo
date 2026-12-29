@@ -580,17 +580,21 @@ A button can ask before it does anything. `dialog:` opens a panel over the page
 with what the button is about to do, whatever it has to ask, and a way out:
 
 ```jadpo fragment
-actions: {
-    cancel: {
-        on_press: POST /api/orders/{order_id}/cancel
-        button: Button.destructive
-        dialog: Dialog.center
-    }
-    change: {
-        on_press: POST /api/orders/{order_id}/change
-        button: Button.secondary
-        dialog: Dialog.side
-        fields: [deliver_to, note]
+page ShowOrder {
+    path: /orders/{order_id}
+    load: GET /api/orders/{order_id}
+    actions: {
+        cancel: {
+            on_press: POST /api/orders/{order_id}/cancel
+            button: Button.destructive
+            dialog: Dialog.center
+        }
+        change: {
+            on_press: POST /api/orders/{order_id}/change
+            button: Button.secondary
+            dialog: Dialog.side
+            fields: [deliver_to, note]
+        }
     }
 }
 ```
@@ -1841,7 +1845,7 @@ The first page of a site has to say what it is for, show it, and lead somewhere.
 A page of words does that with a picture beside its title, and with sections that
 have pictures, links and a few records of their own:
 
-```jadpo check project=recipe-box file=domains/cooking/pages/home.jadpo migrate=initial
+```jadpo check project=recipe-box file=domains/cooking/pages/home.jadpo
 /// The way in.
 page Home {
     path: /
