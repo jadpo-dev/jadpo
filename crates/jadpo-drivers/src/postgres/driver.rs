@@ -7,9 +7,9 @@ use std::error::Error as _;
 use std::fmt;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::task::{Poll, Waker};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::BytesMut;
 use jadpo_runtime::{
@@ -23,13 +23,10 @@ use tokio_postgres::{Client, Config, NoTls, Statement};
 
 use super::classify::{Cause, classify};
 use super::extension_types::{self, Described};
-use super::places::{Got, HOLDING_MS, MAX_OPEN, Places, Slot};
+use super::share::{HOLDING_MS, MAX_OPEN, Share, Slot, Store, Turn};
 use super::statements::{Naming, PLAN_FOR_VALUES, Server, Statements, WHICH_SERVER, Way};
 use super::wire;
 use crate::{Endpoint, Stream, Transport, Trust, within};
-
-/// How many connections a store keeps open between transactions.
-const MAX_IDLE: usize = 8;
 
 /// How many bytes a connection has written to its stream, counted as they
 /// go ([`Counted`]).
@@ -37,7 +34,14 @@ type Written = Rc<std::cell::Cell<u64>>;
 
 /// A connection just opened: its client, what it has written, where it is
 /// told of a statement left running, and whether it may name statements.
-type Opened = (Client, Written, Rc<Left>, Naming);
+type Opened = (Client, Written, Leaving, Naming);
+
+/// What a transaction begins on: an idle connection, or the place for a
+/// new one.
+enum Got {
+    Idle(Conn),
+    New(Slot),
+}
 
 /// PostgreSQL's default port.
 const DEFAULT_PORT: u16 = 5432;
@@ -103,6 +107,9 @@ const CONNECT_MS: u64 = 10_000;
 /// How long a server has to answer the SSL request and finish the TLS
 /// handshake.
 const HANDSHAKE_MS: u64 = 10_000;
+
+/// How long a connection done with keeps its place while its socket closes.
+const CLOSE_MS: u64 = 5_000;
 
 /// How long asking a server to stop a statement may take.
 const STOP_MS: u64 = 5_000;
@@ -259,7 +266,11 @@ struct Pool {
     /// `connect_timeout`, or [`CONNECT_MS`].
     connect_ms: u64,
     idle: RefCell<Vec<Conn>>,
-    places: Rc<Places>,
+    /// How many connections it has open for transactions and statements.
+    open: Rc<std::cell::Cell<usize>>,
+    /// What it draws on for them, with the worker's other stores when they
+    /// share one (chunk 9.8).
+    share: Share,
     /// The name of each extension's type its columns have had, by number.
     type_names: RefCell<HashMap<u32, String>>,
     /// How many times a change to the schema has been met that a prepared
@@ -276,14 +287,17 @@ impl Pool {
     /// its security says to; the platform's own pooler (Hyperdrive, on
     /// Workers) without, since the pooler uses TLS to the database (chunk
     /// 8.2i).
-    async fn connect(&self) -> Result<Opened, StoreError> {
-        self.connect_hearing(None).await
+    ///
+    /// Its place in the share, `slot`, is kept until its socket has closed.
+    async fn connect(&self, slot: Option<&Slot>) -> Result<Opened, StoreError> {
+        self.connect_hearing(slot, None).await
     }
 
     /// [`Pool::connect`], the connection's notifications given to
     /// `notified` when there are any to hear (chunk WS2).
     async fn connect_hearing(
         &self,
+        slot: Option<&Slot>,
         notified: Option<&Rc<RefCell<Notified>>>,
     ) -> Result<Opened, StoreError> {
         let mut last = StoreError::Unavailable;
@@ -292,7 +306,7 @@ impl Pool {
             // seconds, from opening the socket to the server being ready,
             // so a server that never answers is the next one's turn
             // (chunk 8.4d).
-            let attempt = self.connect_to(endpoint, notified.cloned());
+            let attempt = self.connect_to(endpoint, slot.cloned(), notified.cloned());
             match within(&*self.transport, self.connect_ms, attempt).await {
                 Some(Ok(connected)) => return Ok(connected),
                 Some(Err(Attempt::Next(error))) => last = error,
@@ -339,6 +353,7 @@ impl Pool {
     async fn connect_to(
         &self,
         endpoint: &Endpoint,
+        slot: Option<Slot>,
         notified: Option<Rc<RefCell<Notified>>>,
     ) -> Result<Opened, Attempt> {
         // On Workers every connection is another request's soon, and there
@@ -367,35 +382,55 @@ impl Pool {
             Ok((client, mut connection)) => {
                 let left = Rc::new(Left::default());
                 let (told, endpoint) = (Rc::clone(&left), endpoint.clone());
+                // Elsewhere than in a server's total, a place goes back
+                // with its connection.
+                let slot = slot.filter(|_| self.share.of_total());
+                let transport = Rc::clone(&self.transport);
                 self.transport.spawn(Box::pin(async move {
-                    // The connection ends when its client is dropped or
-                    // the server goes; either way its client sees it.
-                    let Some(notified) = notified else {
-                        let mut connection = std::pin::pin!(connection);
-                        if let Some(stop) = told.or_ended(connection.as_mut()).await {
-                            stop.stop(&endpoint, connection, &in_transaction).await;
-                        }
-                        return;
-                    };
-                    // A connection that listens hands on each notification
-                    // as it comes (chunk WS2).
-                    loop {
-                        let message = std::future::poll_fn(|cx| connection.poll_message(cx)).await;
-                        match message {
-                            Some(Ok(tokio_postgres::AsyncMessage::Notification(notice))) => {
-                                notified.borrow_mut().hear(notice.payload().to_string());
+                    let connection = async {
+                        let Some(notified) = notified else {
+                            // The connection ends when its client is
+                            // dropped or the server goes; either way its
+                            // client sees it.
+                            let _ = connection.await;
+                            return;
+                        };
+                        // A connection that listens hands on each
+                        // notification as it comes (chunk WS2).
+                        loop {
+                            let message =
+                                std::future::poll_fn(|cx| connection.poll_message(cx)).await;
+                            match message {
+                                Some(Ok(tokio_postgres::AsyncMessage::Notification(notice))) => {
+                                    notified.borrow_mut().hear(notice.payload().to_string());
+                                }
+                                Some(Ok(_)) => {}
+                                Some(Err(_)) | None => break,
                             }
-                            Some(Ok(_)) => {}
-                            Some(Err(_)) | None => break,
+                        }
+                        notified.borrow_mut().end();
+                    };
+                    let mut connection = std::pin::pin!(connection);
+                    match told.or_ended(connection.as_mut(), slot.is_some()).await {
+                        Until::Ended => {}
+                        Until::Stop(stop) => stop.stop(&endpoint, connection, &in_transaction).await,
+                        // The server counts it until it has closed, so its
+                        // place waits for that, but not for a server that
+                        // no longer answers.
+                        Until::Left => {
+                            let closed = within(&*transport, CLOSE_MS, connection.as_mut()).await;
+                            drop(slot);
+                            if closed.is_none() {
+                                connection.await;
+                            }
                         }
                     }
-                    notified.borrow_mut().end();
                 }));
                 let naming = match (opened, process.get()) {
                     (Some(opened), Some(process)) => Naming::Unproven(Server { process, opened }),
                     _ => Naming::Never,
                 };
-                Ok((client, written, left, naming))
+                Ok((client, written, Leaving(left), naming))
             }
             Err(error) => {
                 let error = store_error(&error);
@@ -408,14 +443,57 @@ impl Pool {
         }
     }
 
-    /// A connection to run on: an idle one, which may have been closed by
-    /// the server since (`reused`), or a new one; with none idle and
-    /// [`MAX_OPEN`] open, it waits for one to end, and so does work that
-    /// may ask for more than would be left ([`Places`]).
-    async fn take(&self, held: &Holding) -> Result<Conn, StoreError> {
-        self.places.check(held)?;
+    /// An idle connection, or a place for a new one, once the share has one
+    /// for work that has `held` open already.
+    async fn next(&self, held: usize) -> Got {
         loop {
-            let next = self.places.next(held, || self.idle.borrow().len());
+            let mut again = None;
+            let turn = std::future::poll_fn(|cx| {
+                match self.share.turn(self, held) {
+                    Turn::Idle => {
+                        if let Some(conn) = self.idle.borrow_mut().pop() {
+                            return Poll::Ready(Some(Got::Idle(conn)));
+                        }
+                    }
+                    Turn::Open => {
+                        return Poll::Ready(Some(Got::New(self.share.place(&self.open))));
+                    }
+                    Turn::Wait(Some(after)) if again.is_none() => {
+                        again = Some(after);
+                        return Poll::Ready(None);
+                    }
+                    Turn::Wait(_) => {}
+                }
+                self.share.wait(cx.waker());
+                Poll::Pending
+            });
+            if let Some(got) = turn.await {
+                return got;
+            }
+            let after = again.unwrap_or_default().as_millis();
+            let after = u64::try_from(after).unwrap_or(u64::MAX).saturating_add(1);
+            // Until one goes idle or closes, or another store's has been
+            // idle for long enough to take its place.
+            let mut asked = false;
+            let woken = std::future::poll_fn(|cx| {
+                if std::mem::replace(&mut asked, true) {
+                    return Poll::Ready(());
+                }
+                self.share.wait(cx.waker());
+                Poll::Pending
+            });
+            within(&*self.transport, after, woken).await;
+        }
+    }
+
+    /// A connection to run on: an idle one, which may have been closed by
+    /// the server since (`reused`), or a new one. When the share has none
+    /// for work that has `held`, it waits for one to end; work that has one
+    /// already waits [`HOLDING_MS`] at the most.
+    async fn take(&self, held: &Holding) -> Result<Conn, StoreError> {
+        self.share.check(held)?;
+        loop {
+            let next = self.next(held.open());
             let got = if held.open() == 0 {
                 next.await
             } else {
@@ -425,10 +503,7 @@ impl Pool {
                 }
             };
             match got {
-                Got::Idle => {
-                    let Some(mut conn) = self.idle.borrow_mut().pop() else {
-                        continue;
-                    };
+                Got::Idle(mut conn) => {
                     if conn.client.is_closed() {
                         continue;
                     }
@@ -442,7 +517,7 @@ impl Pool {
                     return Ok(conn);
                 }
                 Got::New(slot) => {
-                    let (client, written, left, naming) = self.connect().await?;
+                    let (client, written, left, naming) = self.connect(Some(&slot)).await?;
                     let naming = if self.unnamed.get() {
                         Naming::Never
                     } else {
@@ -454,6 +529,7 @@ impl Pool {
                         left,
                         slot,
                         reused: false,
+                        rested: None,
                         naming: std::cell::Cell::new(naming),
                         statements: RefCell::default(),
                         changes: self.changes.get(),
@@ -463,14 +539,30 @@ impl Pool {
         }
     }
 
+    /// A place for a connection that stays open while the worker runs,
+    /// outside those transactions draw on.
+    async fn stand(&self) -> Slot {
+        std::future::poll_fn(|cx| match self.share.stand() {
+            Some(slot) => Poll::Ready(slot),
+            None => {
+                self.share.wait(cx.waker());
+                Poll::Pending
+            }
+        })
+        .await
+    }
+
     /// Keeps a connection for the next transaction, if it is still sound
-    /// and fewer than [`MAX_IDLE`] are kept.
-    fn give_back(&self, conn: Conn) {
+    /// and the store keeps fewer than it may.
+    fn give_back(&self, mut conn: Conn) {
         let mut kept = self.idle.borrow_mut();
-        if !conn.client.is_closed() && kept.len() < MAX_IDLE {
+        if !conn.client.is_closed() && kept.len() < self.share.most_idle() {
+            if self.share.of_total() {
+                conn.rested = Some(Instant::now());
+            }
             kept.push(conn);
             drop(kept);
-            self.places.wake();
+            self.share.wake();
         }
     }
 
@@ -488,6 +580,30 @@ impl Pool {
                 conn.name_none();
             }
         }
+    }
+}
+
+impl Store for Pool {
+    fn open(&self) -> usize {
+        self.open.get()
+    }
+
+    fn idle(&self) -> usize {
+        self.idle.borrow().len()
+    }
+
+    fn rested(&self) -> Option<Duration> {
+        let since = self.idle.borrow().first()?.rested?;
+        Some(since.elapsed())
+    }
+
+    fn close_rested(&self) {
+        let mut idle = self.idle.borrow_mut();
+        // The latest used is the first used again, so the first is the one
+        // that has been idle longest.
+        let first = (!idle.is_empty()).then(|| idle.remove(0));
+        drop(idle);
+        drop(first);
     }
 }
 
@@ -585,17 +701,25 @@ struct Conn {
     /// it went.
     written: Written,
     /// Where it is told of a statement its caller left running.
-    left: Rc<Left>,
-    /// Its place among the store's [`MAX_OPEN`].
+    left: Leaving,
+    /// Its place in the share.
     slot: Slot,
     /// It was idle, so the server may have closed it meanwhile: a first
     /// round trip that finds it gone is sent again on another.
     reused: bool,
+    /// Since when it has been idle, where a server's total is shared.
+    rested: Option<Instant>,
     /// Whether it names the statements it uses again.
     naming: std::cell::Cell<Naming>,
     statements: RefCell<Statements<Statement>>,
     /// The pool's count of schema changes when it last looked.
     changes: u64,
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        self.slot.closing();
+    }
 }
 
 impl Conn {
@@ -752,7 +876,7 @@ impl Drop for Running<'_> {
             return;
         }
         if let Some((pool, conn)) = self.left.take() {
-            conn.left.tell(Stop {
+            conn.left.0.tell(Stop {
                 token: conn.client.cancel_token(),
                 pool: Rc::clone(pool),
                 transaction: self.transaction,
@@ -768,28 +892,60 @@ impl Drop for Running<'_> {
 #[derive(Default)]
 struct Left {
     stop: RefCell<Option<Stop>>,
+    /// Whether its client has gone.
+    left: std::cell::Cell<bool>,
     waker: RefCell<Option<Waker>>,
+}
+
+/// Whoever has a connection's client: dropped with it, it tells the
+/// connection's own task.
+struct Leaving(Rc<Left>);
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        self.0.left.set(true);
+        self.0.wake();
+    }
+}
+
+/// What a connection's task runs it until.
+enum Until {
+    Ended,
+    /// Its caller left a statement running.
+    Stop(Stop),
+    /// Its client has gone, and it is closing.
+    Left,
 }
 
 impl Left {
     fn tell(&self, stop: Stop) {
         *self.stop.borrow_mut() = Some(stop);
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(waker) = self.waker.borrow_mut().take() {
             waker.wake();
         }
     }
 
-    /// The statement left running, or `None` once `connection` has ended.
-    async fn or_ended<T>(
+    /// Runs `connection` until it has ended, its caller has left a
+    /// statement running or, when its place `waits` for it to close, its
+    /// client has gone.
+    async fn or_ended(
         &self,
-        mut connection: std::pin::Pin<&mut impl Future<Output = T>>,
-    ) -> Option<Stop> {
+        mut connection: std::pin::Pin<&mut impl Future<Output = ()>>,
+        waits: bool,
+    ) -> Until {
         std::future::poll_fn(|cx| {
             if connection.as_mut().poll(cx).is_ready() {
-                return Poll::Ready(None);
+                return Poll::Ready(Until::Ended);
             }
             if let Some(stop) = self.stop.borrow_mut().take() {
-                return Poll::Ready(Some(stop));
+                return Poll::Ready(Until::Stop(stop));
+            }
+            if waits && self.left.get() {
+                return Poll::Ready(Until::Left);
             }
             *self.waker.borrow_mut() = Some(cx.waker().clone());
             Poll::Pending
@@ -799,7 +955,7 @@ impl Left {
 }
 
 /// A statement to stop: what names its session to the server, and its
-/// connection's place among [`MAX_OPEN`], kept until the server was asked.
+/// connection's place in the share, kept until the server was asked.
 struct Stop {
     token: tokio_postgres::CancelToken,
     pool: Rc<Pool>,
@@ -1036,6 +1192,7 @@ impl Notified {
 /// A connection that has run `LISTEN` ([`Postgres::listen`]).
 pub struct Listening {
     _client: Client,
+    _left: Leaving,
     notified: Rc<RefCell<Notified>>,
 }
 
@@ -1091,6 +1248,17 @@ impl Postgres {
         transport: Rc<dyn Transport>,
         security: Security,
     ) -> Result<Postgres, StoreError> {
+        Postgres::sharing(url, transport, security, Share::own())
+    }
+
+    /// [`Postgres::secured`], drawing its connections from `share` with the
+    /// worker's other stores (chunk 9.8).
+    pub fn sharing(
+        url: &str,
+        transport: Rc<dyn Transport>,
+        security: Security,
+        share: Share,
+    ) -> Result<Postgres, StoreError> {
         if let Some(key) = jadpo_std::database_tls::tls_parameter(url) {
             return Err(StoreError::Fault(format!(
                 "the database URL sets `{key}`, which its connection in `app.jadpo` decides: TLS always, but to this machine"
@@ -1109,20 +1277,22 @@ impl Postgres {
         let connect_ms = config.get_connect_timeout().map_or(CONNECT_MS, |timeout| {
             u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)
         });
-        Ok(Postgres {
-            pool: Rc::new(Pool {
-                config,
-                endpoints,
-                security,
-                transport,
-                connect_ms,
-                idle: RefCell::new(Vec::new()),
-                places: Rc::default(),
-                type_names: RefCell::new(HashMap::new()),
-                changes: std::cell::Cell::new(0),
-                unnamed: std::cell::Cell::new(false),
-            }),
-        })
+        let pool = Rc::new(Pool {
+            config,
+            endpoints,
+            security,
+            transport,
+            connect_ms,
+            idle: RefCell::new(Vec::new()),
+            open: Rc::default(),
+            share,
+            type_names: RefCell::new(HashMap::new()),
+            changes: std::cell::Cell::new(0),
+            unnamed: std::cell::Cell::new(false),
+        });
+        let store: Weak<Pool> = Rc::downgrade(&pool);
+        pool.share.join(store);
+        Ok(Postgres { pool })
     }
 
     /// Where the store connects, in the order it tries them.
@@ -1140,13 +1310,13 @@ impl Postgres {
     /// [`Postgres::for_work`], with `size` connections rather than the
     /// [`MAX_OPEN`] a store has: a test's.
     pub fn sized(self, size: usize, at_once: usize) -> Postgres {
-        self.pool.places.sized(size, at_once);
+        self.pool.share.sized(size, at_once);
         self
     }
 
     /// The most connections it was told one piece of work has open.
     pub fn at_once(&self) -> usize {
-        self.pool.places.at_once()
+        self.pool.share.at_once()
     }
 
     /// A connection of its own that has run `LISTEN` for `channel`, an
@@ -1166,13 +1336,18 @@ impl Postgres {
                 )));
             }
             let notified = Rc::new(RefCell::new(Notified::default()));
-            let (client, ..) = self.pool.connect_hearing(Some(&notified)).await?;
+            let slot = self.pool.stand().await;
+            let (client, _, left, _) = self
+                .pool
+                .connect_hearing(Some(&slot), Some(&notified))
+                .await?;
             client
                 .batch_execute(&format!("LISTEN {channel}"))
                 .await
                 .map_err(|error| store_error(&error))?;
             Ok(Listening {
                 _client: client,
+                _left: left,
                 notified,
             })
         })
@@ -1188,7 +1363,7 @@ impl Postgres {
         sql: &'a str,
     ) -> LocalFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            let (client, ..) = self.pool.connect().await?;
+            let (client, ..) = self.pool.connect(None).await?;
             client
                 .batch_execute(sql)
                 .await
@@ -1209,7 +1384,7 @@ impl Postgres {
         types: &'a [String],
     ) -> LocalFuture<'a, Result<Vec<String>, StoreError>> {
         Box::pin(async move {
-            let (client, ..) = self.pool.connect().await?;
+            let (client, ..) = self.pool.connect(None).await?;
             let failed = |error: tokio_postgres::Error| match error.as_db_error() {
                 Some(db) => StoreError::Fault(db.message().to_string()),
                 None => store_error(&error),
@@ -1295,8 +1470,6 @@ impl Postgres {
 }
 
 impl Database for Postgres {
-    /// Takes a connection, opening one when none is idle, and leaves the
-    /// `BEGIN` to go with the first statement.
     fn begin_at(
         &self,
         isolation: Isolation,
@@ -1311,6 +1484,8 @@ impl Database for Postgres {
         self.begin_holding(isolation, true, &Holding::default())
     }
 
+    /// Takes a connection, opening one when none is idle, and leaves the
+    /// `BEGIN` to go with the first statement.
     fn begin_holding(
         &self,
         isolation: Isolation,
@@ -1369,13 +1544,19 @@ impl Database for Postgres {
         key: i64,
     ) -> LocalFuture<'_, Result<Option<Box<dyn jadpo_runtime::HeldLock>>, StoreError>> {
         Box::pin(async move {
-            let (client, ..) = self.pool.connect().await?;
+            let slot = self.pool.stand().await;
+            let (client, _, left, _) = self.pool.connect(Some(&slot)).await?;
             let row = client
                 .query_one("SELECT pg_try_advisory_lock($1)", &[&key])
                 .await
                 .map_err(|error| store_error(&error))?;
             let held: bool = row.try_get(0).map_err(|error| store_error(&error))?;
-            Ok(held.then(|| Box::new(PgLock { client }) as Box<dyn jadpo_runtime::HeldLock>))
+            Ok(held.then(|| {
+                Box::new(PgLock {
+                    client,
+                    _left: left,
+                }) as Box<dyn jadpo_runtime::HeldLock>
+            }))
         })
     }
 }
@@ -1384,6 +1565,7 @@ impl Database for Postgres {
 /// lock ends.
 struct PgLock {
     client: Client,
+    _left: Leaving,
 }
 
 impl jadpo_runtime::HeldLock for PgLock {
@@ -2378,11 +2560,11 @@ mod tests {
         // one already.
         let (first, second) = (work(), work());
         let already = second.one();
-        let places = &store.pool.places;
-        let Poll::Ready(one) = std::pin::pin!(places.next(&first, || 0)).poll(&mut cx) else {
+        let pool = &store.pool;
+        let Poll::Ready(one) = std::pin::pin!(pool.next(first.open())).poll(&mut cx) else {
             panic!("the first place");
         };
-        let Poll::Ready(two) = std::pin::pin!(places.next(&second, || 0)).poll(&mut cx) else {
+        let Poll::Ready(two) = std::pin::pin!(pool.next(second.open())).poll(&mut cx) else {
             panic!("the last place");
         };
 
@@ -2868,6 +3050,185 @@ mod tests {
             other.as_mut().poll(cx).map(Err)
         })
         .await
+    }
+
+    /// A played server's sockets, counted while they are open.
+    struct Counting {
+        played: Rc<Played>,
+        open: Rc<std::cell::Cell<usize>>,
+        most: std::cell::Cell<usize>,
+    }
+
+    struct CountedStream(DuplexStream, Rc<std::cell::Cell<usize>>);
+
+    impl Drop for CountedStream {
+        fn drop(&mut self) {
+            self.1.set(self.1.get() - 1);
+        }
+    }
+
+    impl tokio::io::AsyncRead for CountedStream {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.0).poll_read(cx, buf)
+        }
+    }
+
+    impl tokio::io::AsyncWrite for CountedStream {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            std::pin::Pin::new(&mut self.0).poll_write(cx, bytes)
+        }
+
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.0).poll_flush(cx)
+        }
+
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
+        }
+    }
+
+    impl Transport for Counting {
+        fn connect(&self, _: &Endpoint) -> LocalFuture<'_, io::Result<Box<dyn Stream>>> {
+            self.open.set(self.open.get() + 1);
+            self.most.set(self.most.get().max(self.open.get()));
+            let (client, server) = tokio::io::duplex(1 << 16);
+            self.played.servers.borrow_mut().push(server);
+            let stream = CountedStream(client, Rc::clone(&self.open));
+            Box::pin(async move { Ok(Box::new(stream) as Box<dyn Stream>) })
+        }
+
+        fn spawn(&self, task: LocalFuture<'static, ()>) {
+            tokio::task::spawn_local(task);
+        }
+
+        fn sleep(&self, millis: u64) -> LocalFuture<'_, ()> {
+            let until = Instant::now() + Duration::from_millis(millis);
+            Box::pin(async move {
+                while Instant::now() < until {
+                    tokio::task::yield_now().await;
+                }
+            })
+        }
+    }
+
+    /// Runs `actions` actions at once on a worker with `limit` connections
+    /// for `stores` stores, each of which has a transaction in every store
+    /// at once, starting with another: how many finished in five seconds,
+    /// and the most sockets open at once.
+    fn holding_each(limit: usize, stores: usize, actions: usize) -> (usize, usize) {
+        let host = Rc::new(Counting {
+            played: Rc::default(),
+            open: Rc::default(),
+            most: std::cell::Cell::new(0),
+        });
+        let share = Share::new(limit, limit, stores, 0);
+        let stores: Rc<Vec<Postgres>> = Rc::new(
+            (0..stores)
+                .map(|_| {
+                    Postgres::sharing(
+                        "postgres://app@localhost/app",
+                        Rc::clone(&host) as Rc<dyn Transport>,
+                        Security::Roots,
+                        share.clone(),
+                    )
+                    .expect("a store")
+                })
+                .collect(),
+        );
+        let finished = Rc::new(std::cell::Cell::new(0));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let server = tokio::task::spawn_local(play_all(Rc::clone(&host.played)));
+            for action in 0..actions {
+                let stores = Rc::clone(&stores);
+                let finished = Rc::clone(&finished);
+                tokio::task::spawn_local(async move {
+                    let mut open = Vec::new();
+                    let held = Holding::of(&jadpo_runtime::MemoryHost::new());
+                    for next in 0..stores.len() {
+                        let store = &stores[(action + next) % stores.len()];
+                        let mut transaction = store
+                            .begin_holding(Isolation::RepeatableRead, true, &held.here())
+                            .await
+                            .expect("a connection");
+                        transaction.query("SELECT 1", &[]).await.expect("read");
+                        open.push(transaction);
+                    }
+                    while let Some(transaction) = open.pop() {
+                        transaction.rollback().await.expect("ended");
+                    }
+                    finished.set(finished.get() + 1);
+                });
+            }
+            let until = Instant::now() + Duration::from_secs(5);
+            while finished.get() < actions && Instant::now() < until {
+                tokio::task::yield_now().await;
+            }
+            server.abort();
+        });
+        (finished.get(), host.most.get())
+    }
+
+    /// Plays the server for every connection `host` opens, answering each
+    /// statement.
+    async fn play_all(host: Rc<Played>) {
+        loop {
+            let next = host.servers.borrow_mut().pop();
+            let Some(mut server) = next else {
+                tokio::task::yield_now().await;
+                continue;
+            };
+            tokio::task::spawn_local(async move {
+                if started(&mut server).await.is_none() {
+                    return;
+                }
+                while let Some((kind, body)) = message(&mut server).await {
+                    // `BEGIN` and `ROLLBACK` go as simple queries.
+                    let answer: &[u8] = match kind {
+                        b'Q' if body.starts_with(b"BEGIN") => b"C\0\0\0\x0aBEGIN\0Z\0\0\0\x05T",
+                        b'Q' => b"C\0\0\0\x0dROLLBACK\0Z\0\0\0\x05I",
+                        b'S' => {
+                            b"1\0\0\0\x042\0\0\0\x04n\0\0\0\x04C\0\0\0\x0dSELECT 0\0Z\0\0\0\x05T"
+                        }
+                        _ => continue,
+                    };
+                    if server.write_all(answer).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    }
+
+    /// Actions that each have a connection and need another never wait on
+    /// one another for good, however few a worker has, and never open more
+    /// than it may (chunk 9.8). Each starts in another store, so without
+    /// the rule in [`Share::turn`] they take every connection and none can
+    /// have its next.
+    #[test]
+    fn actions_holding_a_connection_each_all_finish_within_the_share() {
+        for (limit, stores) in [(1, 1), (2, 2), (3, 2), (6, 2), (3, 3), (4, 3), (7, 3)] {
+            let (finished, most) = holding_each(limit, stores, 24);
+            assert_eq!(finished, 24, "{limit} for {stores} stores");
+            assert!(most <= limit, "{most} open of {limit}");
+        }
     }
 
     /// What a played database says of one column: its type's number, the
