@@ -18,7 +18,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/entities/recipe.jadpo",
-        "use cooking/entities { Shelf }\nuse cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int\n    shelf_id: Shelf.id?\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+        "use cooking/entities { Shelf }\nuse cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int\n    shelf_id: Shelf.id? {\n        on_delete: OnDelete.cleared\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
     ),
     (
         "domains/cooking/types/find_recipes.jadpo",
@@ -82,10 +82,10 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/routes/api_picks.jadpo",
-        "use cooking/actions { time_recipe }\nuse cooking/entities { Recipe }\nuse cooking/queries { picked_recipes, shelves }\nuse cooking/types { PickRecipes, RecipeRow, ShelfView, TimeRecipe }\n\n/// Recipes, by several things at once.\nroutes ApiPicks {\n    prefix: /api/picks\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: PickRecipes\n        output: List<RecipeRow>\n        run: picked_recipes(input)\n    }\n\n    /// What they are kept on.\n    GET /shelves {\n        authentication: RouteAuthentication.none\n        output: List<ShelfView>\n        run: shelves()\n    }\n\n    /// Says how long one really takes, and when it is eaten.\n    POST /{recipe_id: Recipe.id}/time {\n        authentication: RouteAuthentication.none\n        input: TimeRecipe\n        status: SuccessStatus.no_content\n        run: time_recipe(recipe_id, input)\n    }\n}\n",
+        "use cooking/actions { time_recipe }\nuse cooking/entities { Recipe }\nuse cooking/queries { picked_recipes, shelves }\nuse cooking/types { PickRecipes, RecipeRow, ShelfView, RecipeTime }\n\n/// Recipes, by several things at once.\nroutes ApiPicks {\n    prefix: /api/picks\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: PickRecipes\n        output: List<RecipeRow>\n        run: picked_recipes(input)\n    }\n\n    /// What they are kept on.\n    GET /shelves {\n        authentication: RouteAuthentication.none\n        output: List<ShelfView>\n        run: shelves()\n    }\n\n    /// Says how long one really takes, and when it is eaten.\n    POST /{recipe_id: Recipe.id}/time {\n        authentication: RouteAuthentication.none\n        input: RecipeTime\n        status: SuccessStatus.no_content\n        run: time_recipe(recipe_id, input)\n    }\n}\n",
     ),
     (
-        "domains/cooking/pages/pick_recipes.jadpo",
+        "domains/cooking/pages/see_picks.jadpo",
         "use cooking/types { RecipeRow, ShelfView }\n\n/// Every recipe, by any of several courses and shelves.\npage SeePicks {\n    path: /picks\n    load: GET /api/picks\n    find_by: {\n        courses: {}\n        shelf_ids: {\n            from: GET /api/picks/shelves\n            name: ShelfView.label\n        }\n    }\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            time: {\n                on_press: POST /api/picks/{recipe_id}/time\n                fields: {\n                    minutes: {\n                        starts_as: RecipeRow.minutes\n                    }\n                    course: {\n                        starts_as: RecipeRow.course\n                    }\n                }\n            }\n        }\n    }\n}\n",
     ),
     (
@@ -97,16 +97,20 @@ const FILES: &[(&str, &str)] = &[
         "use cooking/types { RecipeRow }\n\n/// A recipe on each card.\ncomponent Cards {\n    takes: [RecipeRow]\n}\n",
     ),
     (
+        "domains/cooking/components/cards.js",
+        "function start(el) {\n  el.querySelector('.cards').dataset.ready = 'yes';\n}\n",
+    ),
+    (
         "domains/cooking/components/cards.html",
         "<ul class=\"cards\">\n  {{ for recipe in data }}\n  <li>{{ recipe.name }}</li>\n  {{ end }}\n</ul>\n",
     ),
     (
-        "domains/cooking/types/time_recipe.jadpo",
-        "use cooking/types { Course }\n\n/// How long a recipe takes, and when it is eaten.\ntype TimeRecipe = Input {\n    minutes: Int {\n        min: 1\n    }\n    course: Course\n}\n",
+        "domains/cooking/types/recipe_time.jadpo",
+        "use cooking/types { Course }\n\n/// How long a recipe takes, and when it is eaten.\ntype RecipeTime = Input {\n    minutes: Int {\n        min: 1\n    }\n    course: Course\n}\n",
     ),
     (
         "domains/cooking/actions/time_recipe.jadpo",
-        "use cooking/entities { Recipe, RecipeNotFound }\nuse cooking/types { TimeRecipe }\n\n/// Changes how long a recipe takes, and when it is eaten.\naction time_recipe(recipe_id: Recipe.id, input: TimeRecipe) fails RecipeNotFound -> Unit {\n    attempt Recipe.update(recipe_id) {\n        set: {\n            minutes: input.minutes\n            course: input.course\n        }\n    }\n}\n",
+        "use cooking/entities { Recipe, RecipeNotFound }\nuse cooking/types { RecipeTime }\n\n/// Changes how long a recipe takes, and when it is eaten.\naction time_recipe(recipe_id: Recipe.id, input: RecipeTime) fails RecipeNotFound -> Unit {\n    attempt Recipe.update(recipe_id) {\n        set: {\n            minutes: input.minutes\n            course: input.course\n        }\n    }\n}\n",
     ),
 ];
 

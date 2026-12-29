@@ -501,6 +501,18 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
+            if starts_as.is_some()
+                && let Some(needs) = choices.as_ref().and_then(|held| held.given.first())
+            {
+                self.report(
+                    &rule::JOURNEY_FORM_INVALID,
+                    format!("`{name}` is asked only once `{needs}` is answered"),
+                    (span, "has nothing to start as by then"),
+                    "What there is to choose depends on another answer, which may not be the one the record has.",
+                    format!("Remove `starts_as:` from `{name}`"),
+                );
+                continue;
+            }
             let Some((many, rows)) = self.several(&name, &field.declared, span) else {
                 continue;
             };

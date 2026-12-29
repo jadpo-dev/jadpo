@@ -103,6 +103,7 @@ impl<'a> Components<'a> {
                 })
                 .collect(),
             more: None,
+            none: None,
             calls,
             script: self.script(used, read)?,
         })

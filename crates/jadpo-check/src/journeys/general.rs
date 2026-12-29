@@ -23,7 +23,7 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 11] = [
+pub const ITEMS: [&str; 12] = [
     "path",
     "load",
     "refresh_on",
