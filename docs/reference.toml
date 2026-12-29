@@ -542,6 +542,7 @@ topics = [
   "filling-in-forms",
   "signing-in-from-a-page",
   "when-a-page-goes-wrong",
+  "pages-with-a-script",
   "how-pages-look",
 ]
 built = [
