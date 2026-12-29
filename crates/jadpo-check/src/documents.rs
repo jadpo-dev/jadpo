@@ -17,7 +17,7 @@
 //! - [`problems`]: all of the above, each template's own, and a field no
 //!   template writes (declinable).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_db::{Base, Db, ItemKind, Ownership, Project, Symbol, symbols};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
@@ -435,6 +435,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             label: format!("{LAYOUT_LABEL} html"),
             document: None,
             plain: None,
+            links: BTreeMap::new(),
         });
     }
     let document = analysis.document_of(path)?;
@@ -455,6 +456,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             layout: analysis.layout.as_ref().map(|_| layout_key()),
         }),
         plain: None,
+        links: BTreeMap::new(),
     })
 }
 

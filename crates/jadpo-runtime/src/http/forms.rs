@@ -87,6 +87,30 @@ impl Answers {
         )
     }
 
+    /// What `fields` start as, for a button on the record or the row that was
+    /// `sent`.
+    pub fn starting(fields: &[PageField], sent: &serde_json::Value) -> Self {
+        let text = super::listing::text;
+        let mut out = Vec::new();
+        for asked in fields {
+            let held = asked.starts_as.as_ref().and_then(|held| sent.get(held));
+            let name = &asked.name;
+            match held {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Array(all)) => {
+                    let ticked = all.iter().map(|one| format!("{name}.{}", text(one)));
+                    out.extend(ticked.map(|name| (name, "1".to_string())));
+                }
+                Some(serde_json::Value::Bool(held)) => {
+                    let held = if *held { "yes" } else { "no" };
+                    out.push((name.clone(), held.to_string()));
+                }
+                Some(held) => out.push((name.clone(), text(held))),
+            }
+        }
+        Answers(out)
+    }
+
     /// The answer to `name`, without the space around it; empty when there
     /// is none.
     pub fn get(&self, name: &str) -> &str {
@@ -188,7 +212,7 @@ fn gone(asked: &PageField, answers: &Answers, listed: &Listed) -> bool {
     }
 }
 
-fn several(asked: &PageField) -> bool {
+pub(super) fn several(asked: &PageField) -> bool {
     matches!(asked.asks, Asks::Several(_) | Asks::Basket(_))
 }
 
@@ -302,6 +326,15 @@ fn chosen(app: &App<'_>, asked: &PageField, answers: &Answers) -> Option<serde_j
         (true, Asks::Basket(_)) => None,
         _ => Some(out.into()),
     }
+}
+
+/// Where an answer is asked for.
+pub(super) enum In {
+    /// What is sent to a route that changes something.
+    Form,
+    /// What a page is searched by, any of which may be left open; `any` is
+    /// what leaving it so is called, when it is one of a few.
+    Search { any: Option<String> },
 }
 
 impl Reader<'_> {
@@ -453,11 +486,10 @@ impl Reader<'_> {
         wrong: &[Wrong],
         listed: &Listed,
     ) -> Option<String> {
-        self.picked(at, asked, answers, wrong, listed, None)
+        self.picked(at, asked, answers, wrong, listed, In::Form)
     }
 
-    /// The same for an answer that may be left open, which `any` calls so
-    /// when it is one of a few.
+    /// The same, drawn as what it is `within` asks for it.
     pub fn picked(
         &self,
         at: &str,
@@ -465,8 +497,12 @@ impl Reader<'_> {
         answers: &Answers,
         wrong: &[Wrong],
         listed: &Listed,
-        any: Option<String>,
+        within: In,
     ) -> Option<String> {
+        let (search, any) = match within {
+            In::Form => (false, None),
+            In::Search { any } => (true, any),
+        };
         let name = &asked.name;
         let id = format!("{at}{name}");
         let label = escape_html(&self.says(&asked.label)?);
@@ -609,8 +645,13 @@ impl Reader<'_> {
                 let ticked = answers.picked(name).any(|(held, _)| held == value);
                 let picked = if ticked && !gone { " checked" } else { "" };
                 let value = escape_html(value);
+                // A search's address reads as its route's does.
+                let sent = match search {
+                    true => format!("name=\"{name}\" value=\"{value}\""),
+                    false => format!("name=\"{name}.{value}\" value=\"1\""),
+                };
                 out.push_str(&format!(
-                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" name=\"{name}.{value}\" value=\"1\"{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
+                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" {sent}{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
                 ));
                 continue;
             }

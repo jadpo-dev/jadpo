@@ -4564,6 +4564,7 @@ Inside `{{ }}` a template may write:
 |---|---|
 | One of the email's fields, `to` and `locale` among them | `{{ display_name }}` |
 | Something only when a `Bool` is true | `{{ if (...) }} ... {{ else if (...) }} ... {{ else }} ... {{ /if }}` |
+| A value that may be `none` | `{{ if (note != none) }}{{ note }}{{ /if }}` |
 | Something for each item of a list | `{{ for item in list }} ... {{ /for }}` |
 | Translated words, or a formatted date or amount | Translations and `text.format`, both in the email's locale without a `locale:` |
 | The text direction, for a `dir=` attribute | `{{ locale.direction }}`, which is `ltr` or `rtl` in the locale of Jadpo's wording |
@@ -4579,7 +4580,7 @@ Templates are strict. Each of these is a compile error:
 - `if` on something that isn't a `Bool`, and `for` over something that
   isn't a list;
 - any call other than translations and formatting, and arithmetic or
-  building a value (`email.template_not_allowed`).
+  building a value (`template.not_allowed`).
 
 A field that no template reads, and no wording of the subject writes, is
 `email.field_unused`. It is a judgement call, so a `decline` line above the
@@ -4594,7 +4595,7 @@ values have wording ([Enums with
 wording](10-configuration-and-time.md#enums-with-wording)). Placeholders follow
 the same rule.
 
-Writing anything else out is `email.template_value_invalid`, which says what to do instead:
+Writing anything else out is `template.value_invalid`, which says what to do instead:
 
 | Value | Write it with |
 |---|---|
@@ -4603,6 +4604,18 @@ Writing anything else out is `email.template_value_invalid`, which says what to 
 | A list | `for` |
 | An object | Its fields, one by one |
 | An enum without wording | Wording added for it |
+
+A value that may be `none` is written only where an `if` around it says it is
+there:
+
+```text
+{{ if (note != none) }}<p>{{ note }}</p>{{ /if }}
+{{ if (note == none) }}<p>No note.</p>{{ else }}<p>{{ note }}</p>{{ /if }}
+```
+
+`and`, `or` and `not` count too, so `{{ if (note != none and due_on != none) }}`
+lets both be written. This is a template's alone: an action uses
+[`match`](03-logic.md#match), which gives the value a name.
 
 Values are escaped. HTML goes in unescaped only as the safe-HTML type
 `Html` ([Text formats](19-standard-library.md#text-formats)), which is
@@ -5822,7 +5835,7 @@ the translated heading, and the customer's name escaped.
 |---|---|
 | A document with no template, a template beside no document, or a file in `shared/documents/` that isn't the layout | `email.template_missing` |
 | A field the template never writes | `email.field_unused`, which you can decline |
-| A template that does more than read, translate and format | `email.template_not_allowed` |
+| A template that does more than read, translate and format | `template.not_allowed` |
 | A `documents:` that holds anything else, or names a layout that isn't there | `documents.settings_invalid` |
 
 ### PDFs
@@ -8237,7 +8250,7 @@ no email, and a file in `shared/emails/` other than the layout's two.
 
 ### What a template may do
 
-| Allowed | `email.template_not_allowed` |
+| Allowed | `template.not_allowed` |
 |---|---|
 | Literals, its names and their fields, enum values | Building a value |
 | Comparisons, `and`, `or`, `not` | Arithmetic |
@@ -8482,7 +8495,7 @@ wrote. The other ways a value leaves or arrives refuse one too:
 | `crypto.verify_jwt`'s `as:` | `type.mismatch` |
 | A row an export writes | `type.batch_row_invalid` |
 | A row an import reads | `type.batch_input` |
-| An email's template | `email.template_value_invalid` |
+| A template | `template.value_invalid` |
 | A message's wording | `translation.field_type` |
 | A setting in `config.jadpo` or a package's `settings:` | `configuration.type_unsupported`, `package.provider_invalid` |
 | A feature flag | `flag.declaration_invalid` |
@@ -9131,8 +9144,8 @@ The errors this page describes are built with the feature they belong to.
 - [`data.file_field_invalid`](../errors/data.file_field_invalid.md)
 - [`type.file_read_too_large`](../errors/type.file_read_too_large.md)
 - [`email.template_missing`](../errors/email.template_missing.md)
-- [`email.template_value_invalid`](../errors/email.template_value_invalid.md)
-- [`email.template_not_allowed`](../errors/email.template_not_allowed.md)
+- [`template.value_invalid`](../errors/template.value_invalid.md)
+- [`template.not_allowed`](../errors/template.not_allowed.md)
 - [`email.partial_invalid`](../errors/email.partial_invalid.md)
 - [`email.field_unused`](../errors/email.field_unused.md)
 - [`email.health_problem`](../errors/email.health_problem.md)

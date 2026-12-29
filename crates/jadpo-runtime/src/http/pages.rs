@@ -4,6 +4,7 @@
 //! answered is drawn as finished HTML. The page never sees anything its
 //! route wouldn't send this caller.
 
+use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
     PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageStage,
@@ -131,6 +132,11 @@ pub(super) async fn answer(
         response.route = label;
         return response;
     }
+    if response.status == 200
+        && let Some(sorted) = listing::ordered(app, page, &searched, &response.body)
+    {
+        response.body = sorted;
+    }
     // What the buttons it draws are chosen from, and for the one pressed,
     // what depends on what was answered.
     let mut listed = Vec::new();
@@ -195,7 +201,11 @@ pub(super) async fn answer(
     }
     let csrf = identity::csrf_token(app.table, request);
     let mut element = None;
-    if let Some(reader) = reader.filter(|_| page.component.is_some() && response.status == 200) {
+    if let Some(reader) = reader.filter(|_| {
+        let component = page.component.as_ref();
+        response.status == 200
+            && component.is_some_and(|held| empty(held, &response.body).is_none())
+    }) {
         let body = &response.body;
         match component::element(app, executor, ctx, page, body, reader, csrf).await {
             Ok(drawn) => element = Some(drawn),
@@ -1194,6 +1204,14 @@ fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Valu
     Some((record, stage))
 }
 
+/// What is said in place of `component` when the list it draws, which its
+/// route `answered`, has nothing in it.
+fn empty<'p>(component: &'p PageComponent, answered: &[u8]) -> Option<&'p TranslationEntry> {
+    let none = component.none.as_ref()?;
+    let answered = serde_json::from_slice(answered).ok()?;
+    listing::items(&answered)?.is_empty().then_some(none)
+}
+
 /// The page at the stage its route answered; `None` when the answer isn't
 /// one the page was checked against.
 fn body(
@@ -1233,30 +1251,35 @@ fn body(
             shown.listed,
         )?);
     }
+    let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
+    if page.board.is_none() {
+        inside.push_str(&listing::sorts(reader, shown)?);
+    }
     if let Some(list) = &page.list {
-        let answered = serde_json::from_slice(answered).ok()?;
-        inside.push_str(&listing::rows(reader, shown, list, &answered, None)?);
+        inside.push_str(&listing::rows(reader, shown, list, &sent, None)?);
     }
     if let Some(board) = &page.board {
-        let answered = serde_json::from_slice(answered).ok()?;
-        inside.push_str(&super::board::drawn(reader, shown, board, &answered)?);
+        inside.push_str(&super::board::drawn(reader, shown, board, &sent)?);
     }
     if let Some(component) = &page.component {
-        inside.push_str(shown.element.as_deref()?);
-        if component.more.is_some() {
-            let answered = serde_json::from_slice(answered).ok()?;
-            inside.push_str(&listing::more(
-                reader,
-                shown,
-                component.more.as_ref(),
-                &answered,
-            )?);
+        match empty(component, answered) {
+            Some(none) => inside.push_str(&listing::none(reader, none)?),
+            None => inside.push_str(shown.element.as_deref()?),
         }
+        let more = component.more.as_ref();
+        inside.push_str(&listing::more(reader, shown, more, &sent)?);
     }
     inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        buttons.push_str(&press(reader, shown, &stage.name, button, &record, None)?);
+        buttons.push_str(&press(
+            reader,
+            shown,
+            &stage.name,
+            button,
+            (&record, &sent),
+            None,
+        )?);
     }
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
@@ -1299,7 +1322,7 @@ fn press(
     shown: &Shown<'_>,
     stage: &str,
     button: &PageButton,
-    record: &Value,
+    (record, sent): (&Value, &serde_json::Value),
     row: Option<(&str, Vec<(String, String)>)>,
 ) -> Option<String> {
     let name = &button.name;
@@ -1333,7 +1356,7 @@ fn press(
         held = format!(" disabled aria-describedby=\"needs-{own}\"");
     } else {
         // What was filled in to press this button is drawn again.
-        let nothing = (Answers::default(), Vec::new());
+        let nothing = (Answers::starting(&button.fields, sent), Vec::new());
         let pressed = shown
             .refused
             .filter(|refused| {
@@ -1347,7 +1370,11 @@ fn press(
         let listed = shown.offered.filter(|_| pressed.is_some());
         let listed = listed.unwrap_or(shown.listed);
         let at = format!("{own}-");
-        let ready = forms::ready(&button.fields, answers, wrong, Some(listed));
+        // What depends on an answer is asked once that has been given, not
+        // for what it starts as, which nothing was listed for.
+        let unasked = Answers::default();
+        let given = pressed.map_or(&unasked, |(answers, _)| answers);
+        let ready = forms::ready(&button.fields, given, wrong, Some(listed));
         for asked in &ready {
             out.push_str(&reader.control(&at, asked, answers, wrong, listed)?);
         }
@@ -1417,7 +1444,14 @@ pub(super) fn row_buttons(
             .map(|((param, held), sent)| Some((param.clone(), listing::text(sent.get(held)?))))
             .collect::<Option<_>>()?;
         let about = Some((row.at, filled));
-        out.push_str(&press(reader, shown, stage, button, row.item, about)?);
+        out.push_str(&press(
+            reader,
+            shown,
+            stage,
+            button,
+            (row.item, row.sent),
+            about,
+        )?);
     }
     Some(match out.is_empty() {
         true => out,

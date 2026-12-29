@@ -55,12 +55,11 @@ pub struct Board {
     pub rows: Option<Listing>,
     /// The field whose values the cards are counted by.
     pub count: Option<String>,
-    pub sort: Vec<SortModel>,
     /// As [`super::Shows::List`]'s.
     pub after: Option<String>,
 }
 
-/// One way to put a board's cards in order.
+/// One way to put a list's rows, or a board's cards, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SortModel {
     pub name: String,
@@ -81,17 +80,7 @@ impl Reader<'_> {
         load: &str,
         (paged, after): (bool, Option<String>),
     ) -> Board {
-        for what in ["count", "sort"] {
-            if paged && let Some((_, key)) = get(what) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("`{what}:` needs every row, and `{load}` returns a page of them"),
-                    (key, "only some are here"),
-                    "A board counts and orders what its route returned, so with a `Page` it would be wrong about the rest.",
-                    "Return a `List` with a `limit:`, or let `find_by:` narrow it down",
-                );
-            }
-        }
+        self.needs_all(get, "count", load, paged);
         let card = button::Page {
             segments: path,
             load: None,
@@ -124,11 +113,42 @@ impl Reader<'_> {
                 .unwrap_or_default(),
             rows,
             count: get("count").and_then(|(member, key)| self.count(member, key, item)),
-            sort: get("sort")
-                .map(|(member, key)| self.sort(member, key, item))
-                .unwrap_or_default(),
             after,
         }
+    }
+
+    /// `what`, which is worked out from everything a list's route returned.
+    fn needs_all<'g>(
+        &mut self,
+        get: &impl Fn(&str) -> Given<'g>,
+        what: &str,
+        load: &str,
+        paged: bool,
+    ) {
+        if let Some((_, key)) = get(what).filter(|_| paged) {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("`{what}:` needs every row, and `{load}` returns a page of them"),
+                (key, "only some are here"),
+                "A page counts and orders what its route returned, so with a `Page` it would be wrong about the rest.",
+                "Return a `List` with a `limit:`, or let `find_by:` narrow it down",
+            );
+        }
+    }
+
+    /// The orders the `item`s a page lists can be put in; `each` is what it
+    /// calls them.
+    pub(super) fn sorts<'g>(
+        &mut self,
+        get: &impl Fn(&str) -> Given<'g>,
+        (item, each): (&str, &str),
+        load: &str,
+        paged: bool,
+    ) -> Vec<SortModel> {
+        self.needs_all(get, "sort", load, paged);
+        get("sort")
+            .map(|(member, key)| self.sort(member, key, (item, each)))
+            .unwrap_or_default()
     }
 
     /// The names of the enum `ty` when it is one whose values hold nothing.
@@ -193,7 +213,12 @@ impl Reader<'_> {
     }
 
     /// `sort: { newest: [OrderRow.placed_at desc] }`.
-    fn sort(&mut self, member: &ast::Member, key: Span, item: &str) -> Vec<SortModel> {
+    fn sort(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        (item, each): (&str, &str),
+    ) -> Vec<SortModel> {
         let mut out: Vec<SortModel> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
@@ -243,9 +268,9 @@ impl Reader<'_> {
                 }),
                 None => self.report(
                     &rule::PAGE_PART_INVALID,
-                    format!("`{text}` isn't an order cards can be put in"),
+                    format!("`{text}` isn't an order {each} can be put in"),
                     (at, "not one field and a direction"),
-                    "A board puts its cards in order by one field its route returns: text, a number, money, a date or time, or yes or no.",
+                    "A page puts what it lists in order by one field its route returns: text, a number, money, a date or time, or yes or no.",
                     format!("Write `{text}: [{item}.<field> asc]`, or `desc`"),
                 ),
             }
@@ -255,7 +280,7 @@ impl Reader<'_> {
                 &rule::PAGE_PART_INVALID,
                 "`sort:` gives no order",
                 (key, "nothing to pick"),
-                "`sort:` names each order people can put the cards in. The first is the one they start in.",
+                &format!("`sort:` names each order people can put the {each} in. The first is the one they start in."),
                 format!("Write `sort: {{ <name>: [{item}.<field> desc] }}`, or remove it"),
             );
         }

@@ -71,6 +71,90 @@ action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
 "#,
     ),
     (
+        "domains/gallery/components/covers.html",
+        r#"<ul>
+  {{ for print in data }}
+  {{ if (print.picture != none) }}
+  <li><a href="{{ print.picture.url }}"><img src="{{ print.picture.url }}" alt="{{ print.title }}"></a> {{ print.picture.size }}</li>
+  {{ else }}
+  <li>{{ print.title }}</li>
+  {{ /if }}
+  {{ /for }}
+</ul>
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// The prints, picture first.
+component Covers {
+    takes: [PrintView]
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.js",
+        "function start() {}\n",
+    ),
+    (
+        "domains/gallery/components/pick_cover.html",
+        r#"<ul>
+  {{ for print in data }}
+  <li><button type="button" value="{{ print.id }}">{{ if (print.picture != none) }}<img src="{{ print.picture.url }}" alt="{{ print.title }}">{{ else }}{{ print.title }}{{ /if }}</button></li>
+  {{ /for }}
+</ul>
+"#,
+    ),
+    (
+        "domains/gallery/components/pick_cover.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// The prints to choose from, picture first.
+component PickCover {
+    takes: [PrintView]
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/pick_cover.js",
+        "function start(el, { answer }) {\n  el.addEventListener('click', (event) => answer(event.target.closest('button')?.value));\n}\n",
+    ),
+    (
+        "domains/gallery/actions/hold_a_print.jadpo",
+        r#"use gallery/entities { PrintNotFound }
+use gallery/queries { print_by_id }
+use gallery/types { HoldPrint, PrintView }
+
+/// Holds a print for someone.
+action hold_a_print(input: HoldPrint) fails PrintNotFound -> PrintView {
+    return attempt print_by_id(input.print_id)
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/hold_print.jadpo",
+        r#"use gallery/entities { Print }
+
+/// Which print to hold.
+type HoldPrint = Input {
+    print_id: Print.id
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/see_covers.jadpo",
+        r#"use gallery/components { Covers }
+
+/// Every print, as a wall of pictures.
+page SeeCovers {
+    path: /covers
+    load: GET /api/prints
+    component: Covers {}
+}
+"#,
+    ),
+    (
         "domains/gallery/entities/print.jadpo",
         r#"use gallery/types { Stage }
 
@@ -138,7 +222,8 @@ type NoRoom = Failure {
     ),
     (
         "domains/gallery/journeys/sell_print.jadpo",
-        r#"use gallery/entities { Print }
+        r#"use gallery/components { PickCover }
+use gallery/entities { Print }
 use gallery/types { PrintView }
 
 /// A print is hung and sold.
@@ -146,6 +231,26 @@ journey SellPrint {
     path: /sales/{print_id}
     load: GET /api/prints/{print_id}
     photo: PrintView.picture
+
+    form: {
+        on_submit: POST /api/prints/holds
+        steps: {
+            which: {
+                fields: {
+                    print_id: {
+                        from: GET /api/prints
+                        name: PrintView.title
+                        component: PickCover
+                    }
+                }
+            }
+        }
+        if_refused: {
+            PrintNotFound: {
+                back_to: print_id
+            }
+        }
+    }
 
     stages: Print.stage {
         hanging: {
@@ -244,10 +349,10 @@ query print_by_id(print_id: Print.id) fails PrintNotFound -> PrintView {
     ),
     (
         "domains/gallery/routes/api_prints.jadpo",
-        r#"use gallery/actions { ask_to_visit, hang_print_up }
+        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print }
 use gallery/entities { Print }
 use gallery/queries { all_prints, print_by_id }
-use gallery/types { AskVisit, HangPrint, PrintView }
+use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView }
 
 /// Prints.
 routes ApiPrints {
@@ -276,6 +381,14 @@ routes ApiPrints {
         run: ask_to_visit(input)
     }
 
+    /// Holds one.
+    POST /holds {
+        authentication: RouteAuthentication.none
+        input: HoldPrint
+        output: PrintView
+        run: hold_a_print(input)
+    }
+
     /// One of them.
     GET /{print_id: Print.id} {
         authentication: RouteAuthentication.none
@@ -291,6 +404,9 @@ routes ApiPrints {
     stage: {
         hanging: "on the wall"
         sold: "sold & gone"
+    }
+    see_covers: "Covers" {
+        none: "The wall is bare"
     }
     see_prints: "On the wall" {
         each: "{title}" {
@@ -330,6 +446,20 @@ routes ApiPrints {
     }
     sell_print: {
         photo: "The print {title}"
+        form: {
+            steps: {
+                which: "Which one would you like?" {
+                    fields: {
+                        print_id: "Pick a print" {
+                            none: "The wall is bare"
+                        }
+                    }
+                }
+            }
+            check: "Is that the one?" {
+                send: "Hold it"
+            }
+        }
         stages: {
             hanging: "{title} is for sale"
             sold: "{title} is sold"
@@ -505,6 +635,33 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
         let (status, head, file) = send("GET", src, &[], "");
         assert_eq!((status, file.as_str()), (200, "hello"));
         assert!(head.contains("image/png"), "{head}");
+    }
+    // A component of the app's own draws one by the same link.
+    let html = get("/covers");
+    let found = pictures(&html);
+    assert_eq!(found.len(), 1, "{html}");
+    let (src, alt) = &found[0];
+    assert_eq!(alt, "Kelp & &lt;b&gt;tide&lt;/b&gt;", "{html}");
+    let link = src.replace('&', "&amp;");
+    assert!(html.contains(&format!("<a href=\"{link}\">")), "{html}");
+    assert!(html.contains("</a> 5</li>"), "{html}");
+    assert!(html.contains("<li>Bare</li>"), "{html}");
+    match site {
+        Some(site) => assert!(src.starts_with(&format!("{site}/{BUCKET}/")), "{src}"),
+        None => assert_eq!(send("GET", src, &[], "").2, "hello"),
+    }
+    // So does one that draws a form's question, beside Jadpo's choices.
+    let html = get("/sales");
+    let found = pictures(&html);
+    assert_eq!(found.len(), 1, "{html}");
+    assert!(html.contains("data-asks hidden><ul>"), "{html}");
+    assert_eq!(html.matches("type=\"radio\"").count(), 2, "{html}");
+    match site {
+        Some(site) => assert!(
+            found[0].0.starts_with(&format!("{site}/{BUCKET}/")),
+            "{html}"
+        ),
+        None => assert_eq!(send("GET", &found[0].0, &[], "").2, "hello"),
     }
     // A page about one, whose choices have pictures too, and stay laid out.
     let html = get(&format!("/prints/{id}"));

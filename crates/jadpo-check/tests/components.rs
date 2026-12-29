@@ -72,7 +72,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/translations/en_gb.jadpo",
-        "translations {\n    see_board: \"The board\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
+        "translations {\n    see_board: \"The board\" {\n        none: \"Nothing to be done.\"\n    }\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
     ),
 ];
 
@@ -379,10 +379,7 @@ fn a_template_is_checked_against_what_it_is_given() {
     // An id is written in an attribute alone.
     let found = of(TEMPLATE, "{{ errand.title }}", "{{ errand.id }}");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("email.template_value_invalid"),
-        "{found:?}"
-    );
+    assert!(found[0].starts_with("template.value_invalid"), "{found:?}");
     let found = of(TEMPLATE, ROW, "<li data-errand=\"{{ errand }}\"");
     assert_eq!(found.len(), 1, "{found:?}");
 }
@@ -534,6 +531,117 @@ fn a_journey_s_page_has_a_component() {
     );
 }
 
+/// What is said of the trolley's template when it is `html`, once a trolley
+/// may have a note and a day it is due, and its stages have words.
+fn told(html: &str) -> Vec<String> {
+    const MAP: &str = "domains/errands/components/trolley_map.html";
+    trolley(&[
+        (
+            "domains/errands/entities/trolley.jadpo",
+            "    spot: Text\n",
+            "    spot: Text\n    url: Text\n    note: Text?\n    due_on: CalendarDate?\n",
+        ),
+        (
+            "domains/errands/types/trolley_view.jadpo",
+            "Trolley.stage]",
+            "Trolley.stage, Trolley.url, Trolley.note, Trolley.due_on]",
+        ),
+        (
+            "domains/errands/translations/en_gb.jadpo",
+            "    piles: {\n",
+            "    trolley_stage: {\n        out: \"Out\"\n        back: \"Back\"\n    }\n    piles: {\n",
+        ),
+        (MAP, "<p class=\"spot\">{{ data.spot }}</p>\n", html),
+    ])
+    .into_iter()
+    .map(|said| {
+        said.strip_prefix(&format!("{MAP} "))
+            .map_or(said.clone(), str::to_string)
+    })
+    .collect()
+}
+
+#[test]
+fn a_template_writes_a_value_it_has_asked_about() {
+    for html in [
+        "{{ if (data.note != none) }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (none != data.note) }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.due_on != none) }}<p>{{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>{{ /if }}",
+        "<p{{ if (data.due_on != none) }} data-due=\"{{ data.due_on }}\"{{ /if }}>due</p>",
+        // The other way round, and what comes after it.
+        "{{ if (data.note == none) }}<p>none</p>{{ else }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.note == none) }}<p>none</p>{{ else if (data.spot == \"x\") }}<p>{{ data.note }}</p>{{ else }}<b>{{ data.note }}</b>{{ /if }}",
+        // Several at once.
+        "{{ if (data.note != none and data.due_on != none) }}<p>{{ data.note }}, {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>{{ /if }}",
+        "{{ if (data.note == none or data.due_on == none) }}<p>no</p>{{ else }}<p>{{ data.note }}, {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>{{ /if }}",
+        "{{ if (not (data.note == none)) }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.note != none) }}{{ if (data.due_on != none) }}<p>{{ data.note }}, {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>{{ /if }}{{ /if }}",
+        // Asked about, and nothing more.
+        "{{ if (data.note != none) }}<p>There is a note.</p>{{ /if }}",
+    ] {
+        assert_eq!(told(html), Vec::<String>::new(), "{html}");
+    }
+    // Where nothing says it is there, it still can't be written.
+    for html in [
+        "<p>{{ data.note }}</p>",
+        "{{ if (data.note != none) }}<p>y</p>{{ /if }}<p>{{ data.note }}</p>",
+        "{{ if (data.note != none) }}<p>y</p>{{ else }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.note == none) }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.due_on != none) }}<p>{{ data.note }}</p>{{ /if }}",
+        "{{ if (data.note != none or data.due_on != none) }}<p>{{ data.note }}</p>{{ /if }}",
+    ] {
+        assert_eq!(
+            told(html),
+            ["template.value_invalid: `{{ data.note }}` can't be written out"],
+            "{html}"
+        );
+    }
+    let found = told("<p>{{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("type.mismatch"), "{found:?}");
+}
+
+#[test]
+fn a_template_writes_an_enum_s_words() {
+    for html in [
+        "<p>{{ data.stage }}</p>",
+        "<p title=\"{{ data.stage }}\">x</p>",
+    ] {
+        assert_eq!(told(html), Vec::<String>::new(), "{html}");
+    }
+    // Words translated or formatted go in any attribute too.
+    let html = "{{ if (data.due_on != none) }}<p data-due=\"{{ text.format(data.due_on, format: TimeFormat.date_long) }}\">x</p>{{ /if }}";
+    assert_eq!(told(html), Vec::<String>::new());
+    // Where a program reads it, its words aren't what is meant.
+    let found = told("<p data-stage=\"{{ data.stage }}\">x</p>");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].starts_with("template.value_invalid"), "{found:?}");
+}
+
+#[test]
+fn a_template_leads_to_nothing_a_value_chose() {
+    // Only a `File`'s own `url` may start an address: this one is text.
+    for (html, name) in [
+        ("<img src=\"{{ data.url }}\" alt=\"\">", "src"),
+        ("<a href=\"{{ data.url }}\">x</a>", "href"),
+        ("<a href=\"https:{{ data.url }}\">x</a>", "href"),
+    ] {
+        assert_eq!(
+            told(html),
+            [format!(
+                "component.template_invalid: `{name}` could lead anywhere"
+            )],
+            "{html}"
+        );
+    }
+    // What is wrong with one value is said, and nothing of those after it.
+    let html = "<a href=\"{{ data.spot }}\">x</a>{{ if (data.due_on != none) }}<p>{{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>{{ /if }}";
+    assert_eq!(
+        told(html),
+        ["component.template_invalid: `href` could lead anywhere"]
+    );
+}
+
 #[test]
 fn a_component_is_given_a_list_that_comes_a_page_at_a_time() {
     const QUERY: &str = "domains/errands/queries/see_piles.jadpo";
@@ -577,8 +685,8 @@ fn a_component_is_given_a_list_that_comes_a_page_at_a_time() {
     );
     let words = (
         WORDS,
-        "see_board: \"The board\"\n",
-        "see_board: \"The board\" {\n        more: \"More piles\"\n    }\n",
+        "        none: \"Nothing to be done.\"\n",
+        "        none: \"Nothing to be done.\"\n        more: \"More piles\"\n",
     );
     assert_eq!(
         changed(&files, &[&paged[..], &[words]].concat()),

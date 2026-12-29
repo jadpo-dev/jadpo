@@ -536,6 +536,7 @@ impl Page<'_> {
                     codec,
                     label: self.entry(&key)?,
                     hint: self.entry(&format!("{key}.hint")),
+                    starts_as: field.starts_as.clone(),
                     asks: match &field.choices {
                         choices if field.many => {
                             self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?
@@ -895,6 +896,7 @@ impl Page<'_> {
                 None => None,
             },
             board: None,
+            sort: None,
             nothing: None,
             component: match &model.component {
                 Some(used) => Some(self.components.used(used, &|label| self.route(label))?),
@@ -988,24 +990,6 @@ impl Page<'_> {
                     })
                 }
                 None => None,
-            },
-            sort: match board.sort.is_empty() {
-                true => None,
-                false => Some((
-                    word("sort")?,
-                    board
-                        .sort
-                        .iter()
-                        .map(|order| {
-                            Some(PageSort {
-                                name: order.name.clone(),
-                                field: order.field.clone(),
-                                desc: order.desc,
-                                words: word(&format!("sort.{}", order.name))?,
-                            })
-                        })
-                        .collect::<Option<_>>()?,
-                )),
             },
             more: match &board.after {
                 Some(after) => Some((after.clone(), word("more")?)),
@@ -1107,11 +1091,11 @@ impl Page<'_> {
         let component = match &model.component {
             Some(used) => {
                 let mut held = self.components.used(used, &|label| self.route(label))?;
-                if let Shows::Drawn {
-                    after: Some(after), ..
-                } = &model.shows
-                {
-                    held.more = Some((after.clone(), word("more")?));
+                if let Shows::Drawn { after, .. } = &model.shows {
+                    held.none = Some(word("none")?);
+                    if let Some(after) = after {
+                        held.more = Some((after.clone(), word("more")?));
+                    }
                 }
                 Some(held)
             }
@@ -1164,6 +1148,24 @@ impl Page<'_> {
             photo,
             list,
             board,
+            sort: match model.sort.is_empty() {
+                true => None,
+                false => Some((
+                    word("sort")?,
+                    model
+                        .sort
+                        .iter()
+                        .map(|order| {
+                            Some(PageSort {
+                                name: order.name.clone(),
+                                field: order.field.clone(),
+                                desc: order.desc,
+                                words: word(&format!("sort.{}", order.name))?,
+                            })
+                        })
+                        .collect::<Option<_>>()?,
+                )),
+            },
             nothing: match model.keeps {
                 true => Some(word("none")?),
                 false => None,

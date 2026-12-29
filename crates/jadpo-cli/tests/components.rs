@@ -80,11 +80,11 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/entities/trolley.jadpo",
-        "use errands/types { TrolleyStage }\n\n/// A trolley someone took out.\nentity Trolley {\n    id: Uuid\n    spot: Text\n    stage: TrolleyStage\n\n    lifecycle: {\n        initial: {\n            stage: TrolleyStage.out\n        }\n        transitions: {\n            hand_in: {\n                when: stage == TrolleyStage.out\n                set: {\n                    stage: TrolleyStage.back\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+        "use errands/types { TrolleyStage }\n\n/// A trolley someone took out.\nentity Trolley {\n    id: Uuid\n    spot: Text\n    note: Text?\n    due_on: CalendarDate?\n    stage: TrolleyStage\n\n    lifecycle: {\n        initial: {\n            stage: TrolleyStage.out\n        }\n        transitions: {\n            hand_in: {\n                when: stage == TrolleyStage.out\n                set: {\n                    stage: TrolleyStage.back\n                }\n            }\n        }\n    }\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
     ),
     (
         "domains/errands/types/trolley_view.jadpo",
-        "use errands/entities { Trolley }\n\n/// A trolley, as its page shows it.\ntype TrolleyView = Output {\n    pick: [Trolley.spot, Trolley.stage]\n}\n",
+        "use errands/entities { Trolley }\n\n/// A trolley, as its page shows it.\ntype TrolleyView = Output {\n    pick: [Trolley.spot, Trolley.stage, Trolley.note, Trolley.due_on]\n}\n",
     ),
     (
         "domains/errands/types/park_trolley.jadpo",
@@ -116,7 +116,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/components/trolley_map.html",
-        "<p class=\"spot\">{{ data.spot }}</p>\n<p>{{ words.help_text }}</p>\n",
+        "<p class=\"spot\">{{ data.spot }}</p>\n<p>It is {{ data.stage }}.</p>\n{{ if (data.note == none or data.due_on == none) }}\n<p>Nothing is planned.</p>\n{{ else }}\n<p>{{ data.note }}, by {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>\n{{ /if }}\n<p>{{ words.help_text }}</p>\n",
     ),
     (
         "domains/errands/components/trolley_map.js",
@@ -132,7 +132,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/translations/en_gb.jadpo",
-        "translations {\n    see_board: \"The board\"\n    see_some_piles: \"Some piles\" {\n        more: \"More piles\"\n    }\n    follow_trolley: {\n        stages: {\n            out: \"Your trolley\"\n            back: \"Thanks for bringing it back\"\n        }\n    }\n    trolley_map: {\n        help_text: \"Bring it back when you can.\"\n    }\n    trolley_not_found: \"That trolley isn't there.\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
+        "translations {\n    see_board: \"The board\" {\n        none: \"Nothing to be done.\"\n    }\n    see_some_piles: \"Some piles\" {\n        more: \"More piles\"\n        none: \"No piles.\"\n    }\n    follow_trolley: {\n        stages: {\n            out: \"Your trolley\"\n            back: \"Thanks for bringing it back\"\n        }\n    }\n    trolley_map: {\n        help_text: \"Bring it back when you can.\"\n    }\n    trolley_stage: {\n        out: \"out and about\"\n        back: \"back\"\n    }\n    trolley_not_found: \"That trolley isn't there.\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
     ),
     (
         "app.css",
@@ -447,6 +447,23 @@ pub(crate) fn a_journey_and_a_long_list_have_components(
         "{html}"
     );
     assert!(drawn.contains("Bring it back when you can."), "{html}");
+    // An enum in its words, and what may be missing only when it is there.
+    assert!(drawn.contains("<p>It is out and about.</p>"), "{html}");
+    assert!(drawn.contains("<p>Nothing is planned.</p>"), "{html}");
+    let note = |note: &str, due: &str| {
+        sql(&format!(
+            "UPDATE trolley SET note = {note}, due_on = {due} WHERE id = '{trolley}';"
+        ));
+        get(&page).2
+    };
+    let html = note("'Mind the <wheel>'", "NULL");
+    assert!(html.contains("<p>Nothing is planned.</p>"), "{html}");
+    let html = note("'Mind the <wheel>'", "'2026-12-29'");
+    assert!(
+        html.contains("<p>Mind the &lt;wheel&gt;, by 29 December 2026</p>"),
+        "{html}"
+    );
+    assert!(!html.contains("Nothing is planned."), "{html}");
     assert_eq!(html.matches("<script src=\"").count(), 2, "{html}");
 
     // Its call goes to the journey's address, which gives the route its id.

@@ -79,7 +79,9 @@ routes ApiPiles {
 
 ```jadpo check project=e-component-template-invalid file=domains/errands/translations/en_gb.jadpo hidden
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
 }
 ```
 
@@ -206,7 +208,9 @@ routes ApiPiles {
 
 ```jadpo check project=e-component-template-invalid-fixed file=domains/errands/translations/en_gb.jadpo hidden
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
 }
 ```
 
@@ -247,7 +251,8 @@ function start(el) {
 Whatever the title holds, it stays the title.
 
 **For an address**, start it with written text, as in
-`href="/piles/{{ pile.id }}"`, so a value never chooses the site.
+`href="/piles/{{ pile.id }}"`, so a value never chooses the site. Only a `File`'s own link,
+`src="{{ pile.photo.url }}"`, starts one.
 
 **For a script, a style or a form**, use the component's `.js` file, `app.css` or
 a call.

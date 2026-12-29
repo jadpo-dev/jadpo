@@ -70,6 +70,12 @@ impl Body<'_> {
         }
     }
 
+    /// Whether `text.format` shows a value of `ty`.
+    pub(super) fn has_format(&self, ty: &Ty) -> bool {
+        matches!(self.contract_of(ty), Contract::Standard(entry)
+            if !matches!(entry.holds, Holds::Feature | Holds::FeatureCollection))
+    }
+
     /// The value given to `text.format` or `text.from`, when it is one the
     /// call takes, with the standard type it is; a representation, such as
     /// a number `text.format` shows (area 19, "Numbers"), is no standard

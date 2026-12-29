@@ -382,6 +382,12 @@ pub(crate) struct Facts {
     pub operation_requests: BTreeMap<NodeKey, (String, String)>,
     /// Each value an email template writes out, and how (area 16).
     pub template_writes: BTreeMap<NodeKey, super::template::TemplateWrite>,
+    /// Each block of a template's `{{ if }}` that reads a value its
+    /// conditions say is there: how the condition reads it, and the local
+    /// that holds it.
+    pub present: BTreeMap<NodeKey, Vec<(jadpo_syntax::ast::Expr, usize)>>,
+    /// Each read of such a value, with that local.
+    pub narrowed: BTreeMap<NodeKey, usize>,
     /// Each `{{ include ... }}` of a partial (area 16; chunk 7.3c), by its
     /// call: the key of the partial's template it runs, and the argument
     /// giving each of its fields after `locale`, in order.

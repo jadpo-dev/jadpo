@@ -700,10 +700,6 @@ rules! {
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
         "An email or a document has no template, or a template has neither";
-    EMAIL_TEMPLATE_NOT_ALLOWED: "email.template_not_allowed", area 16, Error, Agent,
-        "An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
-    EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
-        "An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date";
     EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
         "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,
@@ -1558,6 +1554,10 @@ rules! {
         "A `telemetry.` call names a metric its domain doesn't declare, records it the wrong way, or gives a value, label or attribute of a type it can't carry";
     TELEMETRY_SETTINGS_INVALID: "telemetry.settings_invalid", area 16, Error, Agent,
         "The application's `telemetry:` section holds something it doesn't take, or a value it can't use";
+    TEMPLATE_NOT_ALLOWED: "template.not_allowed", area 16, Error, Agent,
+        "A template of an email, a document or a component calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
+    TEMPLATE_VALUE_INVALID: "template.value_invalid", area 16, Error, Agent,
+        "A template of an email, a document or a component writes out a value that isn't text, a number or an enum with wording, such as a date";
     TEST_ASSERTION_FAILED: "test.assertion_failed", area 13, Error, Agent,
         "A test's `assert` doesn't hold: its condition is false, or a call checked with `assert … fails` returned or failed differently";
     TEST_CONTRACT_REFUSED: "test.contract_refused", area 14, Error, Human,

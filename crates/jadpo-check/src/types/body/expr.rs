@@ -386,9 +386,12 @@ impl Body<'_> {
                 .reason(format!(
                     "`{actual}` may be `none`, and `{expected}` can't be."
                 ))
-                .next(format!(
-                    "Use `match` to handle `none` before using `{written}` as `{expected}`"
-                ))
+                .next(match self.context {
+                    super::Context::Template => super::present::ask(&written),
+                    _ => format!(
+                        "Use `match` to handle `none` before using `{written}` as `{expected}`"
+                    ),
+                })
         } else if matches!(actual, Ty::Prim(prim) if Some(*prim) == representation && prim.is_representation())
         {
             let target = expected.strip_nullable().to_string();
@@ -969,10 +972,16 @@ impl Body<'_> {
             .filter_map(ast::FieldExpr::cast)
             .collect();
         // Innermost first: `a.b` before `a.b.c`.
+        let local = self.facts.reads.get(&node_key(first.syntax())).copied();
+        let mut path = Vec::new();
         for (name, node) in rest.iter().zip(fields.iter().rev()) {
             receiver = self.select(&receiver, name, node);
             if receiver.is_error() {
                 break;
+            }
+            if let Some(local) = local {
+                path.push(text(name));
+                receiver = self.known_present(node.syntax(), local, &path, receiver);
             }
         }
         receiver
@@ -1472,8 +1481,16 @@ impl Body<'_> {
                 Ty::Prim(*builtin)
             };
         }
+        // A `File` a route sent is its link (area 16, "Downloading").
+        let through = match &through {
+            Ty::Opaque(name, _) if self.links && name == jadpo_std::files::FILE => {
+                Ty::Opaque(jadpo_std::files::FILE_LINK.to_string(), Vec::new())
+            }
+            _ => through,
+        };
         // A batch run, its progress, its summary and its problems (area 12).
         if let Some(object) = super::batches::batch_fields(&through)
+            .or_else(|| super::batches::link_fields(&through))
             .or_else(|| super::identity::first_sign_in_fields(&self.identity(), &through))
             .or_else(|| super::template::sent_email_fields(&through))
             && let Ty::Opaque(name, _) = &through

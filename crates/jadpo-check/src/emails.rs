@@ -18,7 +18,7 @@
 //!   nothing writes (declinable), and an email emitted with no
 //!   connection to send it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_db::{Base, Db, ItemKind, Ownership, Project, Symbol, symbols};
 use jadpo_diag::{Diagnostic, Span, rule};
@@ -291,6 +291,9 @@ pub struct TemplateHost {
     /// For a component's template, where each value starts that is written
     /// plainly, in an attribute nobody is read.
     pub plain: Option<BTreeSet<u32>>,
+    /// For a component's template, where each value starts that is all an
+    /// attribute leads to, with the attribute: only a file's own link.
+    pub links: BTreeMap<u32, String>,
 }
 
 impl TemplateHost {
@@ -1301,6 +1304,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             label: format!("email layout {kind}"),
             document: None,
             plain: None,
+            links: BTreeMap::new(),
         });
     }
     if let Some(partial) = analysis.partial_of(path) {
@@ -1312,6 +1316,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             label: partial_label(&partial.name(), html),
             document: None,
             plain: None,
+            links: BTreeMap::new(),
         });
     }
     let email = analysis.email_of(path)?;
@@ -1334,6 +1339,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         label: format!("email {} {kind}", email_name(email)),
         document: None,
         plain: None,
+        links: BTreeMap::new(),
     })
 }
 

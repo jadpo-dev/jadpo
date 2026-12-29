@@ -1,6 +1,6 @@
-# `email.template_not_allowed`
+# `template.not_allowed`
 
-An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format.
+A template of an email, a document or a component calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format.
 
 ## Why Jadpo refuses it
 
@@ -54,7 +54,7 @@ type WelcomeEmail = EmailMessage {
 
 domains/accounts/emails/welcome_email.html:
 
-```jadpo check project=e-email-template-not-allowed file=domains/accounts/emails/welcome_email.html expect=email.template_not_allowed
+```jadpo check project=e-email-template-not-allowed file=domains/accounts/emails/welcome_email.html expect=template.not_allowed
 <h1>WELCOME, {{ text.upper(name) }}</h1>
 ```
 
@@ -66,8 +66,8 @@ error: A template only reads its fields, translates and formats
   |                 ^^^^^^^^^^^^^^^^ a call
   reason: Templates are strict: they read their email's fields, call translations and `text.format`, compare values in `{{ if }}` and walk lists with `{{ for }}`, so what an email says is decided where it is emitted, and a reviewer reads its words in one place.
   next: Call only `translations.<domain>.<message>(...)` and `text.format(...)`; work anything else out where the email is emitted, and give it to the email as a field (agent)
-  rule: email.template_not_allowed
-  help: https://jadpo.dev/docs/errors/email.template_not_allowed
+  rule: template.not_allowed
+  help: https://jadpo.dev/docs/errors/template.not_allowed
 
 check failed: 1 error, 3 files
 ```

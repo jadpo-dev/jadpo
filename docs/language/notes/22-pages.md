@@ -141,6 +141,8 @@ For the owner to confirm:
 | How its HTML loops | `{{ for }}` and `{{ /for }}`, as emails do. Richard chose the closing words over `{{ end }}`, which didn't say what it ended. A second way to write the same thing would be one more to learn. |
 | Who draws the title | The page, so every page has one heading in the same place. |
 | Where a journey has one | On the journey, at every stage. A stage of its own would say the same component again at each stage that shows it, and what a component shows already depends on what it is given. |
+| A value that may be `none`, in a template | `{{ if (note != none) }}` lets the block write `note`, in a component, an email and a document. An action uses `match`, which names the value; a template changes nothing it reads, so what its `if` asked still holds, and a name for it would say nothing new. Waiting for Richard to confirm. |
+| A photo in one | `{{ garment.photo.url }}`, the link the route already sends, and only that may start an `<img>`'s `src` or an `<a>`'s `href`. Waiting for Richard to confirm. |
 | How its script starts | `function start(...)`, not `export default`. An export needs a module, or the file rewritten, and what is served should be what was written. |
 
 - **A form's question keeps Jadpo's own choices underneath** the component that

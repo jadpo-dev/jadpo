@@ -3,11 +3,9 @@
 //! are shown, and in what order, is in the page's address, so two people can
 //! keep two views of one board open, and nothing here needs a script.
 
-use std::cmp::Ordering;
-
 use jadpo_std::email::escape_html;
 use jadpo_std::pages::{PageBoard, PageCounts};
-use jadpo_value::{Value, order};
+use jadpo_value::Value;
 
 use super::forms::Reader;
 use super::listing;
@@ -21,7 +19,7 @@ pub(super) fn drawn(
     board: &PageBoard,
     answered: &serde_json::Value,
 ) -> Option<String> {
-    let sent = answered.get("items").unwrap_or(answered).as_array()?;
+    let sent = listing::items(answered)?;
     let mut every = sent
         .iter()
         .map(|sent| Some((listing::item(reader, board.item, sent)?, sent)))
@@ -34,34 +32,9 @@ pub(super) fn drawn(
             every.retain(|(card, _)| at(card, &count.field) == Some(only));
         }
     }
-    if let Some((label, orders)) = &board.sort {
-        let picked = shown.searched.sort.as_deref();
-        let by = orders
-            .iter()
-            .find(|held| Some(held.name.as_str()) == picked)
-            .or(orders.first())?;
-        // Those alike stay as the route returned them.
-        every.sort_by(|(a, _), (b, _)| in_order(field(a, &by.field), field(b, &by.field), by.desc));
-        out.push_str(&format!(
-            "<p class=\"sorts\"><span>{}</span>",
-            escape_html(&reader.says(label)?)
-        ));
-        for held in orders {
-            let to = shown.searched.board(shown.page, only, Some(&held.name));
-            out.push_str(&format!(
-                " <a href=\"{}\"{}>{}</a>",
-                escape_html(&to),
-                current(held.name == by.name),
-                escape_html(&reader.says(&held.words)?)
-            ));
-        }
-        out.push_str("</p>");
-    }
+    out.push_str(&listing::sorts(reader, shown)?);
     if every.is_empty() {
-        out.push_str(&format!(
-            "<p class=\"none\">{}</p>",
-            escape_html(&reader.says(&board.none)?)
-        ));
+        out.push_str(&listing::none(reader, &board.none)?);
     } else {
         out.push_str("<ul class=\"board\">");
         for (place, (item, sent)) in every.iter().enumerate() {
@@ -123,7 +96,7 @@ fn counts(
         out.push_str(&format!(
             "<li><a href=\"{}\"{}>{} <span>{}</span></a></li>",
             escape_html(&searched.board(shown.page, only, searched.sort.as_deref())),
-            current(searched.only.as_deref() == only),
+            listing::current(searched.only.as_deref() == only),
             escape_html(words),
             escape_html(&many)
         ));
@@ -140,41 +113,4 @@ fn counts(
     }
     out.push_str("</ul>");
     Some(out)
-}
-
-fn current(is: bool) -> &'static str {
-    match is {
-        true => " aria-current=\"true\"",
-        false => "",
-    }
-}
-
-/// `a` before `b`, with a card that has no value last either way.
-fn in_order(a: Option<&Value>, b: Option<&Value>, desc: bool) -> Ordering {
-    let none = |value: Option<&Value>| matches!(value, None | Some(Value::None));
-    match (a, b) {
-        _ if none(a) || none(b) => none(a).cmp(&none(b)),
-        (Some(a), Some(b)) if desc => order::compare(b, a),
-        (Some(a), Some(b)) => order::compare(a, b),
-        _ => Ordering::Equal,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_card_with_no_value_is_last_either_way() {
-        let (one, two, none) = (Value::Int(1), Value::Int(2), Value::None);
-        for desc in [false, true] {
-            assert_eq!(
-                in_order(Some(&none), Some(&one), desc),
-                Ordering::Greater,
-                "{desc}"
-            );
-        }
-        assert_eq!(in_order(Some(&one), Some(&two), false), Ordering::Less);
-        assert_eq!(in_order(Some(&one), Some(&two), true), Ordering::Greater);
-    }
 }
