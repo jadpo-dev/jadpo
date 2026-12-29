@@ -9,6 +9,7 @@ use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
+use super::button::Page;
 use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
@@ -22,7 +23,11 @@ const ITEMS: [&str; 4] = ["on_submit", "steps", "agrees_to", "if_refused"];
 const STEP_ITEMS: [&str; 1] = ["fields"];
 
 /// What a field with choices holds.
-const CHOICE_ITEMS: [&str; 5] = ["from", "name", "price", "left", "photo"];
+const CHOICE_ITEMS: [&str; 6] = ["from", "name", "price", "left", "photo", STARTS_AS];
+
+/// What a field a button asks for holds, chosen or not: what it is answered
+/// with to begin with.
+const STARTS_AS: &str = "starts_as";
 
 /// What something agreed to holds.
 const AGREED_ITEMS: [&str; 2] = ["from", "name"];
@@ -92,6 +97,8 @@ pub struct FieldModel {
     /// When each is a row of its own, how many of it: a basket.
     pub rows: Option<Rows>,
     pub choices: Option<Choices>,
+    /// The field of what the button is on that it starts as.
+    pub starts_as: Option<String>,
 }
 
 /// A field of the form's input that nobody fills in: what a route returns
@@ -378,7 +385,7 @@ impl<'a> Reader<'a> {
         input: &str,
         fields: &[FieldDef],
         asked: &mut Asked,
-        page: Option<&[Segment]>,
+        page: Option<&Page<'_>>,
     ) -> Vec<FieldModel> {
         // Each name as written, with its block when it has one.
         let mut named: Vec<(String, Span, Option<ast::MemberList>)> = Vec::new();
@@ -438,6 +445,24 @@ impl<'a> Reader<'a> {
             }
             let earlier = page.map_or(steps, |_| asked.len());
             asked.push((name.clone(), span.clone()));
+            let starts = block.as_ref().and_then(|block| {
+                let mut members = tree::members(Some(block.clone())).into_iter();
+                members.find(|(name, _)| tree::name_text(name).as_deref() == Some(STARTS_AS))
+            });
+            let starts_as = match starts {
+                Some((key, member)) => {
+                    let key = self.span(&key);
+                    match self.starts_as(&member, key, field, page) {
+                        Some(found) => Some(found),
+                        None => continue,
+                    }
+                }
+                None => None,
+            };
+            let only_starts = |block: &ast::MemberList| {
+                let held = block.member_items().count();
+                held == usize::from(starts_as.is_some())
+            };
             let choices = match (block, self.chosen(&field.declared)) {
                 (Some(block), true) => match self.choices(
                     block,
@@ -446,14 +471,14 @@ impl<'a> Reader<'a> {
                         input,
                         fields,
                         before: &asked[..earlier],
-                        page,
+                        page: page.map(|page| page.segments),
                     },
                 ) {
                     Some(choices) => Some(choices),
                     None => continue,
                 },
                 // `{}`, beside others that have choices.
-                (Some(block), false) if block.member_items().next().is_none() => None,
+                (Some(block), false) if only_starts(&block) => None,
                 (Some(_), false) => {
                     self.report(
                         &rule::JOURNEY_FORM_INVALID,
@@ -476,6 +501,18 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
+            if starts_as.is_some()
+                && let Some(needs) = choices.as_ref().and_then(|held| held.given.first())
+            {
+                self.report(
+                    &rule::JOURNEY_FORM_INVALID,
+                    format!("`{name}` is asked only once `{needs}` is answered"),
+                    (span, "has nothing to start as by then"),
+                    "What there is to choose depends on another answer, which may not be the one the record has.",
+                    format!("Remove `starts_as:` from `{name}`"),
+                );
+                continue;
+            }
             let Some((many, rows)) = self.several(&name, &field.declared, span) else {
                 continue;
             };
@@ -484,9 +521,80 @@ impl<'a> Reader<'a> {
                 many,
                 rows,
                 choices,
+                starts_as,
             });
         }
         out
+    }
+
+    /// `starts_as: LineView.how_many`: the field of the record or the row a
+    /// button is on that its question `field` is answered with to begin
+    /// with; `None` once it is said why it can't be.
+    fn starts_as(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        field: &FieldDef,
+        page: Option<&Page<'_>>,
+    ) -> Option<String> {
+        const REASON: &str = "A button's question can start as what its record or its row holds already, so someone changes it rather than typing it again.";
+        let Some(page) = page else {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{}` has nothing to start as", field.name),
+                (key, "no record yet"),
+                REASON,
+                "Remove `starts_as:`",
+            );
+            return None;
+        };
+        let of = page.output;
+        let at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let name = self.shown(member, key, STARTS_AS, of)?;
+        let fields = self.lookup.fields(of).unwrap_or_default();
+        let held = fields.iter().find(|held| held.name == name)?;
+        if self.answers(&field.declared, &held.declared) {
+            return Some(name);
+        }
+        let fits: Vec<String> = fields
+            .iter()
+            .filter(|held| self.answers(&field.declared, &held.declared))
+            .map(|held| format!("`{of}.{}`", held.name))
+            .collect();
+        self.report(
+            &rule::JOURNEY_FORM_INVALID,
+            format!("`{}` can't start as `{of}.{name}`", field.name),
+            (at, "another kind of value"),
+            REASON,
+            match fits.is_empty() {
+                true => format!("Remove `starts_as:`, or give `{of}` a field of the same type"),
+                false => format!("Use {}", crate::or_list(&fits)),
+            },
+        );
+        None
+    }
+
+    /// Whether what a record holds as `held` answers a question of type
+    /// `asked`.
+    fn answers(&self, asked: &Ty, held: &Ty) -> bool {
+        let (asked, held) = (asked.strip_nullable(), held.strip_nullable());
+        if let (Ty::List(asked) | Ty::Set(asked), Ty::List(held) | Ty::Set(held)) = (asked, held) {
+            // A basket's rows hold more than what was picked.
+            return !matches!(self.lookup.structure(asked), Ty::Named(name)
+                if self.lookup.fields(&name).is_some())
+                && self.answers(asked, held);
+        }
+        if self.chosen(asked) || self.chosen(held) {
+            return asked == held;
+        }
+        let (own, other) = (self.lookup.structure(asked), self.lookup.structure(held));
+        own == other
+            || self
+                .lookup
+                .representation(asked)
+                .is_some_and(|prim| self.lookup.representation(held) == Some(prim))
     }
 
     /// Whether an answer of this type is several, and what its rows hold;

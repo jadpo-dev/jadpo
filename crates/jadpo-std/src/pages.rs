@@ -45,6 +45,9 @@ pub struct PagePlan {
     pub list: Option<PageList>,
     /// The cards of a board.
     pub board: Option<PageBoard>,
+    /// What is said before the orders its list or its cards can be put in,
+    /// and each; the first is the one it starts in.
+    pub sort: Option<(TranslationEntry, Vec<PageSort>)>,
     /// Its title while the browser keeps nothing for it to show.
     pub nothing: Option<TranslationEntry>,
     /// What it is searched by.
@@ -112,9 +115,6 @@ pub struct PageBoard {
     /// The list each card holds.
     pub rows: Option<PageList>,
     pub count: Option<PageCounts>,
-    /// What is said before the orders it can be put in, and each; the first
-    /// is the one it starts in.
-    pub sort: Option<(TranslationEntry, Vec<PageSort>)>,
     /// As [`PageList::more`].
     pub more: Option<(String, TranslationEntry)>,
 }
@@ -214,6 +214,8 @@ pub struct PageField {
     pub codec: CodecId,
     pub label: TranslationEntry,
     pub hint: Option<TranslationEntry>,
+    /// The field of what a button is on that this starts as.
+    pub starts_as: Option<String>,
     pub asks: Asks,
 }
 

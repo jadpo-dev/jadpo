@@ -331,7 +331,9 @@ routes ApiPrints {
         hanging: "on the wall"
         sold: "sold & gone"
     }
-    see_covers: "Covers"
+    see_covers: "Covers" {
+        none: "The wall is bare"
+    }
     see_prints: "On the wall" {
         each: "{title}" {
             say: "By {artist}, {stage}"

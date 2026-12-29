@@ -525,3 +525,36 @@ fn a_button_that_calls_no_route_asks_for_nothing() {
         )]
     );
 }
+
+/// A question starts as what the button's record holds, when that answers
+/// it.
+#[test]
+fn a_question_starts_as_what_there_is_already() {
+    let starts = |field: &str| {
+        with(&[
+            (
+                "    packed: Bool\n    stage: ParcelStage\n}",
+                "    packed: Bool\n    note: Text?\n    stage: ParcelStage\n}",
+            ),
+            (
+                "fields: [taken_by]",
+                &format!(
+                    "fields: {{\n                        taken_by: {{\n                            starts_as: {field}\n                        }}\n                    }}"
+                ),
+            ),
+        ])
+    };
+    assert_eq!(starts("ParcelView.note"), Vec::<String>::new());
+    assert_eq!(
+        starts("ParcelView.packed"),
+        [format!(
+            "{JOURNEY} journey.form_invalid: `taken_by` can't start as `ParcelView.packed`"
+        )]
+    );
+    assert_eq!(
+        starts("ParcelView.colour"),
+        [format!(
+            "{JOURNEY} journey.form_invalid: `starts_as:` isn't a field of `ParcelView`"
+        )]
+    );
+}

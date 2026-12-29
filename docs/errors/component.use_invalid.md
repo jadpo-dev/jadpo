@@ -78,7 +78,9 @@ routes ApiPiles {
 
 ```jadpo check project=e-component-use-invalid file=domains/errands/translations/en_gb.jadpo hidden
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
 }
 ```
 
@@ -212,7 +214,9 @@ routes ApiPiles {
 
 ```jadpo check project=e-component-use-invalid-fixed file=domains/errands/translations/en_gb.jadpo hidden
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
 }
 ```
 

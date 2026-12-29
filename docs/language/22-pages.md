@@ -460,6 +460,20 @@ journey FollowParcel {
 | `button: Button.secondary` | Draws it beside the main button. Left out, it is `Button.primary`. |
 | `fields: [taken_by]` | What it asks before it calls the route, written as [a form's](#forms) are. |
 
+An answer can start as what the record has already, so someone changes it rather
+than typing it again:
+
+```jadpo fragment
+fields: {
+    how_many: {
+        starts_as: BasketLineView.how_many
+    }
+}
+```
+
+`starts_as:` names a field of what the page's route returns or, for a button on
+a row, of the row. A field with choices has it beside its `from:`.
+
 `needs:` may also name a `Bool` of a list's rows, as in
 `needs: OrderLineView.packed`. Then it has to be true for every row.
 
@@ -1243,6 +1257,7 @@ show_recipe: "{name}" {
 | `any:` | What leaving a choice open is called. | yes, for an enum or a `Bool` |
 | `find:` | The button that searches. | yes, with `find_by:` |
 | `each:`, and its `say:` | What a row is called, and the text under it. | yes, for a list; `say:` is optional |
+| `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
 | `none:` | What an empty list says. | yes, for a list |
 | `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
 | `show:` | What each field shown is called. | yes, with `show:` |
@@ -1251,8 +1266,19 @@ show_recipe: "{name}" {
 - **A search is in the page's address,** as in `/recipes?course=pudding`, so
   someone can share it, keep it and go back to it. A mistake is shown beside the
   answer it is about, and anything else in the address is ignored.
+- **A field that is a list draws a box for each value,** when it is a list of
+  an enum's values, or of ids with [choices](#forms) to pick from. Ticking none
+  leaves it open, so it has no `any:`. The address holds each, as in
+  `/recipes?courses=dinner&courses=pudding`, which is how the route takes them.
+  Its query says what several mean, as in
+  `where_present: Recipe.course in input.courses`.
 - **A list that returns a `Page`** shows one page of rows and a link to the
   next. The route's input needs a field of type `PageCursor` for it.
+- **People can choose the order,** when the route returns a `List`. Each entry
+  of `sort: { quickest: [RecipeRow.minutes asc] }` is one, by one field, `asc` or
+  `desc`, and the first is the one the list starts in. Which was picked is in
+  the address. A `Page` holds only some of the rows, so its order is its
+  query's.
 - **A row can have buttons too,** in an `actions:` of `each:`. See
   [Buttons in a list](#buttons-in-a-list).
 - **A page about one record can have [buttons](#buttons),** in an `actions:` of
@@ -2412,7 +2438,7 @@ board WorkshopBoard {
 |---|---|
 | `load: GET /api/overhauls` | The route the cards come from, which returns a list. `find_by:` narrows it down, as on [any list](#general-pages). |
 | `count: OverhaulRow.stage` | Says how many cards there are at each value of an enum. Pressing one shows only those. |
-| `sort: { … }` | The orders the cards can be put in, each by one field, `asc` or `desc`. The first is the one they start in. |
+| `sort: { … }` | The orders the cards can be put in, as on [any list](#general-pages). |
 | `show: [stage, due]` | The fields each card shows beside their names. |
 | `rows: OverhaulRow.bike_parts` | The list each card holds: a field that is a `List` of an `Output`. |
 | `each: { … }` | What a row of that list shows, opens and can have done with it. |
@@ -3055,6 +3081,11 @@ A route may return a `Page` of what a component takes in `[ ]`. The component is
 given the items of one page, and Jadpo draws the link to the rest under it, which
 the language files call `more:`, as it does [under a list](#general-pages).
 
+When the list has nothing in it, the page says its `none:` words in the
+component's place. A component that has something to draw even then takes one
+record that holds the list. A page with a component can have `find_by:` and
+`sort:` too, and gives the component the list in the order that was picked.
+
 ### On a journey's page
 
 A [journey](#journeys) has a component the same way. This one draws a map of
@@ -3096,7 +3127,9 @@ name in lower_snake_case:
 
 ```jadpo check project=errand-board file=domains/errands/translations/en_gb.jadpo migrate=initial
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
     piles: {
         help: "Drag an errand, or move it with the arrow keys."
         moved: "{errand} is in {pile}."

@@ -448,3 +448,107 @@ fn a_wording_writes_an_enum_as_the_language_files_call_it() {
         "{found:#?}"
     );
 }
+
+const FIND: &str = "domains/cooking/types/find_recipes.jadpo";
+const FOUND: &str = "domains/cooking/queries/find_recipes_by.jadpo";
+
+/// The list searched by any of several courses.
+const SEVERAL: [(&str, &str, &str); 4] = [
+    (FIND, "    course: Course {", "    courses: List<Course> {"),
+    (
+        FOUND,
+        "Recipe.course == input.course",
+        "Recipe.course in input.courses",
+    ),
+    (LIST, "find_by: [course]", "find_by: [courses]"),
+    (
+        WORDS,
+        "            course: \"Course\" {\n                any: \"Any course\"\n            }\n",
+        "            courses: \"Courses\"\n",
+    ),
+];
+
+/// Ticking none is leaving it open, so nothing is worded for that.
+#[test]
+fn a_list_is_searched_by_several_values() {
+    assert_eq!(with(&SEVERAL), Vec::<String>::new());
+    let mut worded = SEVERAL;
+    worded[3].2 =
+        "            courses: \"Courses\" {\n                any: \"Any\"\n            }\n";
+    let found = with(&worded);
+    assert!(
+        matches!(found.as_slice(), [one] if one.contains("see_recipes.fields.courses.any")),
+        "{found:?}"
+    );
+}
+
+/// The list's route returning all of them at once.
+const WHOLE: [(&str, &str, &str); 5] = [
+    (
+        FIND,
+        "    page_size: PageSize {\n        default: 20\n    }\n    after: PageCursor {\n        optional: true\n    }\n",
+        "",
+    ),
+    (FOUND, "-> Page<RecipeRow>", "-> List<RecipeRow>"),
+    (
+        FOUND,
+        "    page: {\n        size: input.page_size\n        after: input.after\n    }\n",
+        "    limit: 100\n",
+    ),
+    (ROUTES, "output: Page<RecipeRow>", "output: List<RecipeRow>"),
+    (WORDS, "        more: \"More recipes\"\n", ""),
+];
+
+const SORT: &str = "    find_by: [course]\n    sort: {\n        name: [RecipeRow.name asc]\n        last: [RecipeRow.name desc]\n    }\n";
+const USES: (&str, &str, &str) = (
+    LIST,
+    "/// Every recipe.\n",
+    "use cooking/types { RecipeRow }\n\n/// Every recipe.\n",
+);
+
+#[test]
+fn a_list_can_be_put_in_an_order() {
+    let sorted = |sort: &str, more: &[(&str, &str, &str)]| {
+        with(&[&[USES, (LIST, "    find_by: [course]\n", sort)], more].concat())
+    };
+    let worded = (
+        WORDS,
+        "        none: \"Nothing fits.\"\n",
+        "        sort: \"Sort by\" {\n            name: \"Name\"\n            last: \"Name, backwards\"\n        }\n        none: \"Nothing fits.\"\n",
+    );
+    let whole = [&WHOLE[..], &[worded]].concat();
+    assert_eq!(sorted(SORT, &whole), Vec::<String>::new());
+    // It can't say what comes first of rows it hasn't been given.
+    assert_eq!(
+        sorted(SORT, &[worded]),
+        [format!(
+            "{LIST} page.part_invalid: `sort:` needs every row, and `GET /api/recipes` returns a page of them"
+        )]
+    );
+    let other = SORT.replace("RecipeRow.name desc", "RecipeRow.minutes desc");
+    assert_eq!(
+        sorted(&other, &whole),
+        [format!(
+            "{LIST} page.part_invalid: `last` isn't an order rows can be put in"
+        )]
+    );
+    one(
+        RECORD,
+        "    show: [course, vegetarian]\n",
+        "    show: [course, vegetarian]\n    sort: {}\n",
+        "page.part_invalid",
+        "`sort:` is about a list, and `GET /api/recipes/{recipe_id}` returns one record",
+    );
+}
+
+/// A search has no record to start from.
+#[test]
+fn only_a_buttons_question_starts_as_something() {
+    one(
+        LIST,
+        "    find_by: [course]\n",
+        "    find_by: {\n        course: {\n            starts_as: name\n        }\n    }\n",
+        "journey.form_invalid",
+        "`course` has nothing to start as",
+    );
+}

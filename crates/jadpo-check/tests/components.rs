@@ -72,7 +72,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/translations/en_gb.jadpo",
-        "translations {\n    see_board: \"The board\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
+        "translations {\n    see_board: \"The board\" {\n        none: \"Nothing to be done.\"\n    }\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
     ),
 ];
 
@@ -685,8 +685,8 @@ fn a_component_is_given_a_list_that_comes_a_page_at_a_time() {
     );
     let words = (
         WORDS,
-        "see_board: \"The board\"\n",
-        "see_board: \"The board\" {\n        more: \"More piles\"\n    }\n",
+        "        none: \"Nothing to be done.\"\n",
+        "        none: \"Nothing to be done.\"\n        more: \"More piles\"\n",
     );
     assert_eq!(
         changed(&files, &[&paged[..], &[words]].concat()),

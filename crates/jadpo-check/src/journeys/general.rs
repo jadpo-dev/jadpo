@@ -12,7 +12,7 @@ use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, Decl, Expr};
 
-use super::board::{self, Board};
+use super::board::{self, Board, SortModel};
 use super::button::{self, ButtonModel};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
@@ -23,11 +23,12 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 11] = [
+pub const ITEMS: [&str; 12] = [
     "path",
     "load",
     "refresh_on",
     "find_by",
+    "sort",
     "rows",
     "each",
     "photo",
@@ -107,6 +108,9 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The orders its list can be put in; the first is the one it starts
+    /// in.
+    pub sort: Vec<SortModel>,
     /// The app's own component it is drawn with, given what it loads.
     pub component: Option<UseModel>,
     /// Each link by name, and the address it opens.
@@ -510,6 +514,32 @@ impl<'a> Reader<'a> {
                 return read;
             }
         };
+        let sort = match (&shows, listed) {
+            (Shows::Record { .. }, _) | (_, None) => {
+                if let Some((_, span)) = get("sort") {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`sort:` is about a list, and `{load}` returns one record"),
+                        (span, "nothing to put in order"),
+                        "`sort:` names the orders people can put a page's list in.",
+                        "Remove `sort:`, or load a route that returns a `List`",
+                    );
+                }
+                Vec::new()
+            }
+            (
+                Shows::Board(Board { item, .. })
+                | Shows::Drawn { item, .. }
+                | Shows::List {
+                    rows: Listing { item, .. },
+                    ..
+                },
+                Some((_, paged)),
+            ) => {
+                let each = if boards { "cards" } else { "rows" };
+                self.sorts(&get, (item, each), &load, paged)
+            }
+        };
         if let Some((segments, _)) = &read.address {
             read.model = Some(Arc::new(PageModel {
                 name: name.to_string(),
@@ -520,6 +550,7 @@ impl<'a> Reader<'a> {
                 find_by,
                 keeps,
                 shows,
+                sort,
                 component,
                 links,
             }));
@@ -587,14 +618,14 @@ impl<'a> Reader<'a> {
                         "Write `find_by: [<field>]`, or remove it",
                     );
                 }
-                if let Some(many) = found.iter().find(|field| field.many) {
+                if let Some(many) = found.iter().find(|field| field.rows.is_some()) {
                     self.report(
                         &rule::PAGE_PART_INVALID,
-                        format!("`{}` takes more than one answer", many.name),
-                        (key, "one answer each"),
-                        "A page is searched by one answer for each field, which its address holds.",
+                        format!("`{}` asks how many of each", many.name),
+                        (key, "a basket"),
+                        "A page is searched by what is picked, one or several, and not by how many of each.",
                         format!(
-                            "Give the route a field that takes one, or leave out `{}`",
+                            "Give the route a list of ids or of an enum's values, or leave out `{}`",
                             many.name
                         ),
                     );

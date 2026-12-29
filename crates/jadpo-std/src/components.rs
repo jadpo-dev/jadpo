@@ -25,6 +25,9 @@ pub struct PageComponent {
     /// For a route that returns a `Page`: what asks it for the items after
     /// those shown, and what the link to them is called.
     pub more: Option<(String, TranslationEntry)>,
+    /// For a route that returns a list: what the page says in its place
+    /// when there is nothing in it.
+    pub none: Option<TranslationEntry>,
     pub calls: Vec<PageCall>,
 }
 

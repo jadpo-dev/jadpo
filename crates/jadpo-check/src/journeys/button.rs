@@ -342,7 +342,7 @@ impl Reader<'_> {
                 card,
             );
         }
-        let fields = self.asked(get("fields"), route, press_at, page.segments);
+        let fields = self.asked(get("fields"), route, press_at, page);
         let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
         let refused = self.button_refused(
             get("if_refused"),
@@ -604,7 +604,7 @@ impl Reader<'_> {
         given: Option<&(&'static str, ast::Member, Span)>,
         route: &RouteModel,
         press: Span,
-        page: &[Segment],
+        page: &Page<'_>,
     ) -> Vec<FieldModel> {
         let before = self.out.len();
         let empty: Vec<FieldDef> = Vec::new();
