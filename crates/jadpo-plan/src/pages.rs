@@ -21,10 +21,10 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageBasket, PageBoard, PageButton, PageChoices, PageCounts, PageFact,
-    PageField, PageFind, PageForm, PageKept, PageLeft, PageList, PageNeed, PageOpens, PagePerson,
-    PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep, PageWords, SignInByEmail,
-    SignInPage,
+    Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
+    PageFact, PageField, PageFind, PageForm, PageKept, PageLeft, PageList, PageNeed, PageOpens,
+    PagePerson, PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep, PageWords,
+    SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -577,6 +577,7 @@ impl Page<'_> {
         Some(PageChoices {
             route,
             item,
+            given: choices.given.clone(),
             id: id.name.clone(),
             name: choices.name.clone(),
             price: choices.price.clone(),
@@ -644,6 +645,21 @@ impl Page<'_> {
                 .iter()
                 .map(|(failure, field)| (self.code(failure), field.clone()))
                 .collect(),
+            agreed: form
+                .agreed
+                .iter()
+                .map(|agreed| {
+                    let route = self.route(&agreed.from)?;
+                    Some(PageAgreed {
+                        name: agreed.name.clone(),
+                        route,
+                        output: self.table.routes.get(route as usize)?.output?,
+                        shows: agreed.shows.clone(),
+                        given: agreed.given.clone(),
+                        label: self.entry(&format!("{key}.agrees_to.{}", agreed.name))?,
+                    })
+                })
+                .collect::<Option<_>>()?,
         })
     }
 

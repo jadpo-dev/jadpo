@@ -714,6 +714,7 @@ mod tests {
                 check: words(),
                 send: words(),
                 refused: Vec::new(),
+                agreed: Vec::new(),
             }],
             ..table()
         };

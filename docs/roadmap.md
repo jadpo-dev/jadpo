@@ -445,11 +445,6 @@ them to be built without waiting for a look at each (2026-12-28).
   Names to confirm.
   Rows: area 22, "`only:` on a general page"; "A board that changes by itself,
   and a press made offline"; "Finding a lifecycle move that no page offers".
-- [ ] **PG10 Baskets** `opus · high`: a basket in a form, and one kept
-  between visits, are built. Left: choices that depend on each other, and a
-  price that changes before paying. Names to confirm.
-  Rows: area 22, "Choices that depend on an earlier answer, and a price that
-  changes before paying".
 - [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody

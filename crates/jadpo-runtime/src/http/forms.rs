@@ -5,7 +5,7 @@
 //! leaves nothing behind.
 
 use jadpo_std::http::{Codec, CodecId};
-use jadpo_std::pages::{Asks, PageBasket, PageChoices, PageField, PageForm, PageStep};
+use jadpo_std::pages::{Asks, PageAgreed, PageBasket, PageChoices, PageField, PageForm, PageStep};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
@@ -30,6 +30,9 @@ const GO: &str = "_go";
 /// Whether the answers have all been checked once, so a changed one goes
 /// straight back to checking.
 const CHECKED: &str = "_checked";
+
+/// The start of the name something agreed to is sent under.
+const AGREED: &str = "_agreed.";
 
 const CHECK: &str = "_check";
 const NEXT: &str = "next";
@@ -132,6 +135,41 @@ const REMOVE: &str = "remove:";
 /// The most different things one answer holds: far more than anybody picks,
 /// and few enough to draw.
 const PICKED: usize = 200;
+
+/// What lists the choices for `asked`, when a route does.
+fn chosen_from(asked: &PageField) -> Option<&PageChoices> {
+    match &asked.asks {
+        Asks::Record(choices) => Some(choices),
+        Asks::Several(of) => match of.as_ref() {
+            Asks::Record(choices) => Some(choices),
+            _ => None,
+        },
+        Asks::Basket(basket) => Some(&basket.choices),
+        _ => None,
+    }
+}
+
+/// Whether something answered for `asked` isn't there to choose any more.
+fn gone(asked: &PageField, answers: &Answers, listed: &Listed) -> bool {
+    let there = choices_of(listed, &asked.name);
+    let gone = |id: &str, count: &str| {
+        !there
+            .iter()
+            .any(|choice| choice.id == id && !choice.gone && !choice.lacks(count))
+    };
+    let answer = answers.get(&asked.name);
+    match &asked.asks {
+        Asks::Record(_) => !answer.is_empty() && gone(answer, "1"),
+        Asks::Several(of) if matches!(**of, Asks::Record(_)) => {
+            answers.picked(&asked.name).any(|(id, _)| gone(id, "1"))
+        }
+        Asks::Basket(_) => {
+            let mut picked = answers.picked(&asked.name);
+            picked.any(|(id, count)| gone(id, count))
+        }
+        _ => false,
+    }
+}
 
 fn several(asked: &PageField) -> bool {
     matches!(asked.asks, Asks::Several(_) | Asks::Basket(_))
@@ -745,30 +783,208 @@ pub(super) async fn listed<'f>(
     fields: impl Iterator<Item = &'f PageField>,
     reader: Reader<'_>,
 ) -> Result<Listed, Box<Response>> {
-    let mut out = Vec::new();
+    let fields: Vec<&PageField> = fields.collect();
+    let asking = Asking {
+        request,
+        request_id,
+        reader,
+        fields: &fields,
+        answers: &Answers::default(),
+    };
+    offered(app, executor, ctx, asking)
+        .await
+        .map_err(|refused| refused.response)
+}
+
+/// What a page's routes are called with to draw what it asks.
+#[derive(Clone, Copy)]
+struct Asking<'a> {
+    request: &'a Request,
+    request_id: &'a str,
+    reader: Reader<'a>,
+    /// The fields drawn, and those they depend on, in the order asked.
+    fields: &'a [&'a PageField],
+    answers: &'a Answers,
+}
+
+/// A route's refusal, and the answer it was given, when it was given one.
+struct Refused {
+    answer: Option<String>,
+    response: Box<Response>,
+}
+
+impl Refused {
+    /// `response` to a call that `given` filled: about the last of them when
+    /// it is about what was sent, not who sent it or how often.
+    fn of(given: &[String], response: Response) -> Refused {
+        let about =
+            matches!(response.status, 400..=499) && !matches!(response.status, 401 | 403 | 429);
+        Refused {
+            answer: given.last().filter(|_| about).cloned(),
+            response: Box::new(response),
+        }
+    }
+}
+
+impl Asking<'_> {
+    /// Each of `given` as its route's path takes it.
+    fn values(&self, given: &[String]) -> Vec<(String, String)> {
+        given
+            .iter()
+            .map(|name| {
+                let answer = self.answers.get(name);
+                let flag = self
+                    .fields
+                    .iter()
+                    .any(|asked| asked.name == *name && matches!(asked.asks, Asks::Flag));
+                let value = match (flag, answer) {
+                    (true, "yes") => "true",
+                    (true, "no") => "false",
+                    (_, answer) => answer,
+                };
+                (name.clone(), value.to_string())
+            })
+            .collect()
+    }
+
+    /// The call of a route that can't be made with what was answered.
+    fn cant_ask(&self, given: &[String]) -> Refused {
+        Refused {
+            answer: given.last().cloned(),
+            response: Box::new(runtime_failure(ROUTE_NOT_FOUND, self.request_id, None)),
+        }
+    }
+}
+
+/// What each field asked may be. One that depends on an answer that isn't
+/// there to choose any more may be nothing, as may one that depends on what
+/// the browser keeps when it keeps nothing.
+async fn offered(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    asking: Asking<'_>,
+) -> Result<Listed, Refused> {
+    let Asking {
+        request,
+        request_id,
+        reader,
+        fields,
+        answers,
+    } = asking;
+    let mut out: Listed = Vec::new();
     for asked in fields {
-        let (choices, short) = match &asked.asks {
-            Asks::Record(choices) => (choices.as_ref(), None),
-            Asks::Several(of) => match of.as_ref() {
-                Asks::Record(choices) => (choices.as_ref(), None),
-                _ => continue,
-            },
-            Asks::Basket(basket) => (&basket.choices, basket.short.as_ref()),
-            _ => continue,
+        let Some(choices) = chosen_from(asked) else {
+            continue;
         };
-        let Some((call, found)) = call(app, choices.route, request) else {
-            return Err(Box::new(runtime_failure(ROUTE_NOT_FOUND, request_id, None)));
+        let lost = fields
+            .iter()
+            .any(|held| choices.given.contains(&held.name) && gone(held, answers, &out));
+        let mut values = asking.values(&choices.given);
+        let kept = super::kept::not_filled(app.table, &[], choices.route, &values, request);
+        let super::kept::Reads::With(kept) = kept else {
+            out.push((asked.name.clone(), Vec::new()));
+            continue;
+        };
+        if lost {
+            out.push((asked.name.clone(), Vec::new()));
+            continue;
+        }
+        let row = values.clone();
+        values.extend(kept);
+        let Some((call, found)) = call(app, choices.route, request, &values) else {
+            return Err(asking.cant_ask(&choices.given));
         };
         let answered =
             crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
-        if answered.status != 200 {
-            return Err(Box::new(answered));
+        if super::kept::over(app.table, &[], choices.route, &row, &answered).is_some() {
+            out.push((asked.name.clone(), Vec::new()));
+            continue;
         }
-        let rows = rows(reader, choices, short, &answered.body)
-            .ok_or_else(|| Box::new(cant(request_id)))?;
+        if answered.status != 200 {
+            return Err(Refused::of(&choices.given, answered));
+        }
+        let short = match &asked.asks {
+            Asks::Basket(basket) => basket.short.as_ref(),
+            _ => None,
+        };
+        let rows = rows(reader, choices, short, &answered.body).ok_or_else(|| Refused {
+            answer: None,
+            response: Box::new(cant(request_id)),
+        })?;
         out.push((asked.name.clone(), rows));
     }
     Ok(out)
+}
+
+/// Something agreed to: the field it is sent as, what it is called and says,
+/// and what is sent.
+struct Agreed {
+    name: String,
+    label: String,
+    says: String,
+    sent: String,
+}
+
+/// What `agreed` is now, with the cookies its route's call set. What the
+/// browser keeps is made if it has none, as sending the form would.
+async fn agreed_now(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    asking: Asking<'_>,
+    agreed: &PageAgreed,
+    (key, csrf): (&str, Option<&str>),
+) -> Result<(Option<Agreed>, Vec<(String, String)>), Refused> {
+    let row = asking.values(&agreed.given);
+    if row.iter().any(|(_, value)| value.is_empty()) {
+        return Err(asking.cant_ask(&agreed.given));
+    }
+    let calling = super::pages::Calling {
+        address: &[],
+        number: agreed.route,
+        row: &row,
+        body: None,
+        key: Some(key),
+        csrf,
+    };
+    let request_id = asking.request_id;
+    let (answered, cookies) =
+        super::pages::called_with_kept(app, executor, ctx, asking.request, request_id, &calling)
+            .await
+            .map_err(|response| Refused::of(&agreed.given, *response))?;
+    if answered.status != 200 {
+        return Err(Refused::of(&agreed.given, answered));
+    }
+    shown(app, asking.reader, agreed, &answered.body)
+        .map(|shown| (shown, cookies))
+        .ok_or_else(|| Refused {
+            answer: None,
+            response: Box::new(cant(request_id)),
+        })
+}
+
+/// What `answered` says of `agreed`, or nothing when that is empty.
+fn shown(
+    app: &App<'_>,
+    reader: Reader<'_>,
+    agreed: &PageAgreed,
+    answered: &[u8],
+) -> Option<Option<Agreed>> {
+    let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
+    let record = app
+        .codecs
+        .read(agreed.output, &json, &Path::default(), &mut Vec::new())?;
+    let value = field(&record, &agreed.shows)?;
+    if matches!(value, Value::None) {
+        return Some(None);
+    }
+    Some(Some(Agreed {
+        name: agreed.name.clone(),
+        label: reader.says(&agreed.label)?,
+        says: reader.shows(value)?,
+        sent: json.get(&agreed.shows)?.to_string(),
+    }))
 }
 
 /// The compiler proves a page's words and what its routes answer agree, so
@@ -849,10 +1065,15 @@ fn rows(
         .collect()
 }
 
-/// `request` as a caller of route `number`, whose address holds no
-/// placeholder, would send it.
-pub(super) fn call(app: &App<'_>, number: u32, request: &Request) -> Option<(Request, Found)> {
-    super::pages::asked(app.table, &[], number, request, &[]).map(|(mut call, found)| {
+/// `request` as a caller of route `number`, whose placeholders `values`
+/// fill, would send it.
+pub(super) fn call(
+    app: &App<'_>,
+    number: u32,
+    request: &Request,
+    values: &[(String, String)],
+) -> Option<(Request, Found)> {
+    super::pages::asked(app.table, &[], number, request, values).map(|(mut call, found)| {
         if call.method == "HEAD" {
             call.method = HttpMethod::Get.name().to_string();
         }
@@ -875,6 +1096,8 @@ struct Drawing<'a> {
     wrong: Vec<Wrong>,
     /// Why what was sent was refused, when that is about no one answer.
     alert: Option<String>,
+    /// What is shown where the answers are checked, as it is now.
+    agreed: Vec<Agreed>,
     checked: bool,
     key: String,
     csrf: Option<&'a str>,
@@ -989,6 +1212,7 @@ async fn stepped(
         at: At::Step(0),
         wrong: Vec::new(),
         alert: None,
+        agreed: Vec::new(),
         checked: field(CHECKED).is_some(),
         key,
         csrf: identity::csrf_token(app.table, request),
@@ -1053,77 +1277,68 @@ async fn stepped(
             left = Some(from);
         }
     }
-    // Where answers are checked every choice is named; a step shows its own,
-    // and one just gone on from is held to what there still is.
-    let past = |at: usize, now: At| match now {
-        At::Check => true,
-        At::Step(now) => at < now && left == Some(At::Step(at)),
-    };
-    let choices = listed(
-        app,
-        executor,
-        ctx,
-        request,
-        request_id,
-        form.steps
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| past(*at, drawing.at) || drawing.at == At::Step(*at))
-            .flat_map(|(_, step)| &step.fields),
-        reader,
-    )
-    .await;
-    let choices = match choices {
-        Ok(choices) => choices,
-        Err(why) => return refused(*why),
-    };
-    // One that isn't there to choose any more is chosen again.
-    if let Some((at, name)) = form
-        .steps
-        .iter()
-        .enumerate()
-        .filter(|(at, _)| past(*at, drawing.at))
-        .find_map(|(at, step)| {
-            let gone = step.fields.iter().find(|asked| {
-                let there = choices_of(&choices, &asked.name);
-                let gone = |id: &str, count: &str| {
-                    !there
-                        .iter()
-                        .any(|choice| choice.id == id && !choice.gone && !choice.lacks(count))
-                };
-                let answer = answers.get(&asked.name);
-                match &asked.asks {
-                    Asks::Record(_) => !answer.is_empty() && gone(answer, "1"),
-                    Asks::Several(of) if matches!(**of, Asks::Record(_)) => {
-                        answers.picked(&asked.name).any(|(id, _)| gone(id, "1"))
-                    }
-                    Asks::Basket(_) => {
-                        let mut picked = answers.picked(&asked.name);
-                        picked.any(|(id, count)| gone(id, count))
-                    }
-                    _ => false,
-                }
-            })?;
-            Some((at, gone))
-        })
-    {
-        drawing.at = At::Step(at);
-        if drawing.wrong.is_empty() && drawing.alert.is_none() {
-            drawing.status = 422;
+    // Each time round goes back to an earlier step, so it ends.
+    let choices = loop {
+        // Where answers are checked every choice is named; a step shows its
+        // own, and those it depends on or was just gone on from are held to
+        // what there still is.
+        let listed = drawing.depends_on(left);
+        if let At::Step(now) = drawing.at {
+            let unanswered = listed.iter().filter(|at| **at < now).find_map(|at| {
+                let wrong = reader.problems(input, &form.steps.get(*at)?.fields, &answers)?;
+                (!wrong.is_empty()).then_some((*at, wrong))
+            });
+            if let Some((at, wrong)) = unanswered {
+                drawing.put_right(at, wrong);
+                left = None;
+                continue;
+            }
         }
-        // A basket is short of something it can name.
-        let short = answers.picked(&name.name).find_map(|(id, count)| {
-            let mut there = choices_of(&choices, &name.name).iter();
-            let choice = there.find(|choice| choice.id == id && choice.lacks(count))?;
-            let left = choice.short.as_ref().or(choice.left.as_ref())?;
-            Some(format!("{}: {left}", choice.name))
-        });
-        let words = short.or_else(|| reader.wrong(name, "variant"));
-        drawing.wrong = words
-            .map(|words| (name.name.clone(), words))
-            .into_iter()
+        let fields: Vec<&PageField> = listed
+            .iter()
+            .filter_map(|at| form.steps.get(*at))
+            .flat_map(|step| &step.fields)
             .collect();
-    }
+        let asking = Asking {
+            request,
+            request_id,
+            reader,
+            fields: &fields,
+            answers: &answers,
+        };
+        let refusal = match offered(app, executor, ctx, asking).await {
+            Ok(choices) => {
+                drawing.choose_again(reader, &listed, &choices);
+                if drawing.at != At::Check {
+                    break choices;
+                }
+                let sending = (drawing.key.clone(), drawing.csrf);
+                let mut refusal = None;
+                for agreed in &form.agreed {
+                    let sending = (sending.0.as_str(), sending.1);
+                    match agreed_now(app, executor, ctx, asking, agreed, sending).await {
+                        Ok((shown, cookies)) => {
+                            drawing.agreed.extend(shown);
+                            rekeyed.extend(cookies);
+                        }
+                        Err(refused) => {
+                            refusal = Some(refused);
+                            break;
+                        }
+                    }
+                }
+                match refusal {
+                    Some(refusal) => refusal,
+                    None => break choices,
+                }
+            }
+            Err(refusal) => refusal,
+        };
+        if !drawing.refused_answer(reader, &refusal) {
+            return refused(*refusal.response);
+        }
+        left = None;
+    };
     let Some(body) = drawing.draw(reader, &choices) else {
         return refused(cant(request_id));
     };
@@ -1150,6 +1365,108 @@ fn first_wrong(
 }
 
 impl Drawing<'_> {
+    /// The steps whose choices are needed to draw where someone is, in
+    /// order: its own, those it depends on, and the one `left` for it.
+    fn depends_on(&self, left: Option<At>) -> Vec<usize> {
+        let now = match self.at {
+            At::Check => return (0..self.form.steps.len()).collect(),
+            At::Step(now) => now,
+        };
+        let mut out = vec![now];
+        out.extend(match left {
+            Some(At::Step(left)) if left < now => Some(left),
+            _ => None,
+        });
+        // A choice depends only on steps before its own.
+        for (at, step) in self.form.steps.iter().enumerate().rev() {
+            if !out.contains(&at) {
+                continue;
+            }
+            let given = step
+                .fields
+                .iter()
+                .filter_map(chosen_from)
+                .flat_map(|choices| &choices.given);
+            for name in given {
+                out.extend(self.step_of(name).filter(|step| !out.contains(step)));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// The step that asks for `name`.
+    fn step_of(&self, name: &str) -> Option<usize> {
+        self.form
+            .steps
+            .iter()
+            .position(|step| step.fields.iter().any(|asked| asked.name == name))
+    }
+
+    /// Goes back to the first answer to the steps `listed` before this one
+    /// that isn't there to choose any more.
+    fn choose_again(&mut self, reader: Reader<'_>, listed: &[usize], choices: &Listed) {
+        let now = match self.at {
+            At::Check => self.form.steps.len(),
+            At::Step(now) => now,
+        };
+        let answers = self.answers;
+        let found = listed.iter().filter(|at| **at < now).find_map(|at| {
+            let mut fields = self.form.steps.get(*at)?.fields.iter();
+            Some((*at, fields.find(|asked| gone(asked, answers, choices))?))
+        });
+        let Some((at, asked)) = found else {
+            return;
+        };
+        self.at = At::Step(at);
+        if self.wrong.is_empty() && self.alert.is_none() {
+            self.status = 422;
+        }
+        // A basket is short of something it can name.
+        let short = answers.picked(&asked.name).find_map(|(id, count)| {
+            let mut there = choices_of(choices, &asked.name).iter();
+            let choice = there.find(|choice| choice.id == id && choice.lacks(count))?;
+            let left = choice.short.as_ref().or(choice.left.as_ref())?;
+            Some(format!("{}: {left}", choice.name))
+        });
+        let words = short.or_else(|| reader.wrong(asked, "variant"));
+        self.wrong = words
+            .map(|words| (asked.name.clone(), words))
+            .into_iter()
+            .collect();
+    }
+
+    /// Goes back to the answer a route was given and refused, saying why;
+    /// whether there is one to go back to.
+    fn refused_answer(&mut self, reader: Reader<'_>, refusal: &Refused) -> bool {
+        let step = refusal
+            .answer
+            .as_ref()
+            .and_then(|name| Some((name, self.step_of(name)?)))
+            .filter(|(_, step)| match self.at {
+                At::Check => true,
+                At::Step(now) => *step < now,
+            });
+        let Some((name, step)) = step else {
+            return false;
+        };
+        let json = serde_json::from_slice(&refusal.response.body).ok();
+        let words = why(
+            reader.app,
+            &self.form.api,
+            json.as_ref(),
+            reader.locale,
+            Some(reader.plan),
+        );
+        self.at = At::Step(step);
+        self.status = refusal.response.status;
+        self.code.clone_from(&refusal.response.code);
+        self.alert = None;
+        self.agreed.clear();
+        self.wrong = vec![(name.clone(), words)];
+        true
+    }
+
     /// Goes where `go` says from `from`, unless an answer has to be put
     /// right first.
     fn go(&mut self, reader: Reader<'_>, input: CodecId, from: At, go: &str) {
@@ -1352,7 +1669,19 @@ impl Drawing<'_> {
                 )
             ));
         }
+        for agreed in &self.agreed {
+            out.push_str(&format!(
+                "<div><dt>{}</dt><dd><strong>{}</strong></dd></div>",
+                escape_html(&agreed.label),
+                escape_html(&agreed.says)
+            ));
+        }
         out.push_str("</dl>");
+        // What is sent is what was shown, so the route can tell it changed.
+        for agreed in &self.agreed {
+            let name = format!("{AGREED}{}", agreed.name);
+            out.push_str(&hidden(&name, &agreed.sent));
+        }
         out.push_str(BUTTONS);
         out.push_str(&button(
             SEND,
@@ -1432,15 +1761,16 @@ async fn submit<'s>(
     field: &impl Fn(&str) -> Option<&'s str>,
 ) -> Response {
     let fields = drawing.form.steps.iter().flat_map(|step| &step.fields);
+    let mut body = body(app, fields, drawing.answers);
+    body.extend(drawing.form.agreed.iter().filter_map(|agreed| {
+        let sent = field(&format!("{AGREED}{}", agreed.name))?;
+        Some((agreed.name.clone(), serde_json::from_str(sent).ok()?))
+    }));
     let calling = super::pages::Calling {
         address: &[],
         number: drawing.form.submit,
         row: &[],
-        body: Some(
-            serde_json::Value::Object(body(app, fields, drawing.answers))
-                .to_string()
-                .into_bytes(),
-        ),
+        body: Some(serde_json::Value::Object(body).to_string().into_bytes()),
         key: Some(&drawing.key),
         csrf: field(CSRF),
     };
@@ -1526,6 +1856,7 @@ mod tests {
             check: entry(),
             send: entry(),
             refused: Vec::new(),
+            agreed: Vec::new(),
         };
         let opened = opens(&form, br#"{"id":"a/../b"}"#);
         assert_eq!(opened.as_deref(), Some("/orders/a%2F..%2Fb"));

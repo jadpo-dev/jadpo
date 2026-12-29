@@ -159,6 +159,25 @@ pub struct PageForm {
     /// The code of each refusal the person can put right, and the answer to
     /// go back to.
     pub refused: Vec<(String, String)>,
+    /// What is shown beside the answers as they are checked, and sent with
+    /// them.
+    pub agreed: Vec<PageAgreed>,
+}
+
+/// A field of a form's input that nobody fills in, such as what they will
+/// pay (area 22, "A price that may change before they pay"; chunk PG10).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageAgreed {
+    /// The field of the form's input.
+    pub name: String,
+    /// The route that says it, by its number, what its answer is read with,
+    /// and the field of that.
+    pub route: u32,
+    pub output: CodecId,
+    pub shows: String,
+    /// The route's placeholders that answers fill.
+    pub given: Vec<String>,
+    pub label: TranslationEntry,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -229,6 +248,8 @@ pub struct PageChoices {
     /// The route, by its number, and what each it lists is read with.
     pub route: u32,
     pub item: CodecId,
+    /// The route's placeholders that earlier answers fill.
+    pub given: Vec<String>,
     /// The fields of one that hold its id and its name, and those that say
     /// what it costs and how many are left.
     pub id: String,

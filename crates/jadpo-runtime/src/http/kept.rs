@@ -85,7 +85,18 @@ pub(super) fn reads(
     number: u32,
     request: &Request,
 ) -> Reads {
-    wanted(table, address, number, &[])
+    not_filled(table, address, number, &[], request)
+}
+
+/// The same for a route `row` fills some of.
+pub(super) fn not_filled(
+    table: &RouteTable,
+    address: &[PageSegment],
+    number: u32,
+    row: &[(String, String)],
+    request: &Request,
+) -> Reads {
+    wanted(table, address, number, row)
         .map(|kept| Some((kept.name.clone(), held(request, kept)?)))
         .collect::<Option<_>>()
         .map_or(Reads::Nothing, Reads::With)

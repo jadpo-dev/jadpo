@@ -109,6 +109,7 @@ mod documents_pdf;
 mod domain;
 mod drawn_baskets;
 mod drawn_board;
+mod drawn_choices;
 mod drawn_forms;
 mod drawn_kept;
 mod drawn_lists;

@@ -590,6 +590,17 @@ fn form_words(
         );
         field_words(lookup, &title, page, &step.fields, say);
     }
+    for agreed in &form.agreed {
+        say(
+            format!("{form_key}.agrees_to.{}", agreed.name),
+            Kind::PageWords,
+            &nothing,
+            format!(
+                "What `{}` is called where the answers to the page `{page}` are checked.",
+                agreed.name
+            ),
+        );
+    }
     let check = format!("{form_key}.check");
     say(
         check.clone(),

@@ -699,3 +699,230 @@ fn a_basket_is_chosen_and_worded() {
         )]
     );
 }
+
+/// The app where a mechanic is chosen among those of a workshop, and the fee
+/// they were shown is agreed to, with `changes` made to its files.
+fn of_a_workshop(changes: &[(&str, &str)]) -> Vec<String> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut left: Vec<(&str, &str)> = changes.to_vec();
+    let own = [
+        (
+            "domains/repairs/types/book_repair_input.jadpo",
+            vec![
+                ("{ Mechanic }", "{ Mechanic, Workshop }"),
+                (
+                    "    mechanic_id: Mechanic.id\n",
+                    "    workshop_id: Workshop.id\n    mechanic_id: Mechanic.id\n    fee: Money\n",
+                ),
+            ],
+        ),
+        (
+            "domains/repairs/routes/api_repairs.jadpo",
+            vec![
+                ("{ Repair }", "{ Mechanic, Repair, Workshop }"),
+                (
+                    "MechanicView, RepairView }",
+                    "FeeView, MechanicView, RepairView, WorkshopView }",
+                ),
+                (
+                    "find_repair, list_mechanics }",
+                    "find_fee, find_repair, list_mechanics, list_workshops }",
+                ),
+                (
+                    "    GET /mechanics {\n",
+                    "    GET /workshops {\n        authentication: RouteAuthentication.none\n        output: List<WorkshopView>\n        run: list_workshops()\n    }\n\n    /// What one asks.\n    GET /mechanics/{mechanic_id: Mechanic.id}/fee {\n        authentication: RouteAuthentication.none\n        output: FeeView\n        run: find_fee(mechanic_id)\n    }\n\n    /// Who works there.\n    GET /workshops/{workshop_id: Workshop.id}/mechanics {\n",
+                ),
+                ("run: list_mechanics()", "run: list_mechanics(workshop_id)"),
+            ],
+        ),
+        (
+            "domains/repairs/entities/mechanic.jadpo",
+            vec![
+                (
+                    "/// Someone",
+                    "use repairs/entities { Workshop }\n\n/// Someone",
+                ),
+                (
+                    "    name: Text\n",
+                    "    name: Text\n    fee: Money\n    workshop_id: Workshop.id {\n        on_delete: OnDelete.restricted\n    }\n",
+                ),
+            ],
+        ),
+        (
+            "domains/repairs/queries/list_mechanics.jadpo",
+            vec![
+                ("{ Mechanic }", "{ Mechanic, Workshop }"),
+                (
+                    "list_mechanics()",
+                    "list_mechanics(workshop_id: Workshop.id)",
+                ),
+                (
+                    "    from: Mechanic\n",
+                    "    from: Mechanic\n    where: Mechanic.workshop_id == workshop_id\n",
+                ),
+            ],
+        ),
+        (
+            JOURNEY,
+            vec![
+                (
+                    "{ MechanicView }",
+                    "{ FeeView, MechanicView, WorkshopView }",
+                ),
+                (
+                    "            who: {\n",
+                    "            place: {\n                fields: {\n                    workshop_id: {\n                        from: GET /api/repairs/workshops\n                        name: WorkshopView.name\n                    }\n                }\n            }\n            who: {\n",
+                ),
+                (
+                    "GET /api/repairs/mechanics\n",
+                    "GET /api/repairs/workshops/{workshop_id}/mechanics\n",
+                ),
+                (
+                    "        if_refused: {\n            MechanicBusy: {\n                back_to: mechanic_id\n",
+                    "        agrees_to: {\n            fee: {\n                from: GET /api/repairs/mechanics/{mechanic_id}/fee\n                name: FeeView.fee\n            }\n        }\n        if_refused: {\n            MechanicBusy: {\n                back_to: check\n",
+                ),
+            ],
+        ),
+        (
+            ENGLISH,
+            vec![
+                (
+                    "                who: ",
+                    "                place: \"Where?\" {\n                    fields: {\n                        workshop_id: \"Workshop\" {\n                            none: \"None are open.\"\n                        }\n                    }\n                }\n                who: ",
+                ),
+                (
+                    "            check: ",
+                    "            agrees_to: {\n                fee: \"To pay\"\n            }\n            check: ",
+                ),
+            ],
+        ),
+    ];
+    let added = [
+        (
+            "domains/repairs/entities/workshop.jadpo",
+            "/// Where bicycles are mended.\nentity Workshop {\n    id: Uuid\n    name: Text\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+        ),
+        (
+            "domains/repairs/types/workshop_view.jadpo",
+            "use repairs/entities { Workshop }\n\n/// A workshop to choose.\ntype WorkshopView = Output {\n    id: Workshop.id\n    name: Text\n}\n",
+        ),
+        (
+            "domains/repairs/types/fee_view.jadpo",
+            "/// What a mechanic asks.\ntype FeeView = Output {\n    name: Text\n    fee: Money\n}\n",
+        ),
+        (
+            "domains/repairs/queries/list_workshops.jadpo",
+            "use repairs/entities { Workshop }\nuse repairs/types { WorkshopView }\n\n/// Every workshop, by name.\nquery list_workshops() -> List<WorkshopView> {\n    from: Workshop\n    order: [Workshop.name asc]\n    limit: 50\n}\n",
+        ),
+        (
+            "domains/repairs/queries/find_fee.jadpo",
+            "use repairs/entities { Mechanic, MechanicNotFound }\nuse repairs/types { FeeView }\n\n/// What one asks.\nquery find_fee(mechanic_id: Mechanic.id) fails MechanicNotFound -> FeeView {\n    from: Mechanic\n    where: Mechanic.id == mechanic_id\n    missing: MechanicNotFound\n}\n",
+        ),
+    ];
+    for (path, text) in FILES.iter().chain(&added) {
+        let mut text = (*text).to_string();
+        for (from, to) in own
+            .iter()
+            .filter(|(held, _)| held == path)
+            .flat_map(|(_, all)| all)
+        {
+            assert_eq!(text.matches(from).count(), 1, "{path}: {from}");
+            text = text.replace(from, to);
+        }
+        left.retain(|(from, to)| {
+            let here = text.matches(from).count() == 1;
+            if here {
+                text = text.replace(from, to);
+            }
+            !here
+        });
+        files.push(((*path).to_string(), text));
+    }
+    assert!(left.is_empty(), "{left:?}");
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+#[test]
+fn choices_may_depend_on_an_answer_to_an_earlier_step() {
+    assert_eq!(of_a_workshop(&[]), Vec::<String>::new());
+    let refused = |changes: &[(&str, &str)]| {
+        assert_eq!(
+            of_a_workshop(changes),
+            [format!(
+                "{JOURNEY} journey.route_invalid: Nothing gives `from:` its `{{workshop_id}}`"
+            )]
+        );
+    };
+    let place = "            place: {\n                fields: {\n                    workshop_id: {\n                        from: GET /api/repairs/workshops\n                        name: WorkshopView.name\n                    }\n                }\n            }\n";
+    // Asked in the same step, which is drawn whole.
+    let both = format!("{place}            who: {{\n                fields: {{\n");
+    let together = "            who: {\n                fields: {\n                    workshop_id: {\n                        from: GET /api/repairs/workshops\n                        name: WorkshopView.name\n                    }\n";
+    refused(&[(&both, together)]);
+    // One that may have no answer.
+    refused(&[(
+        "    workshop_id: Workshop.id\n",
+        "    workshop_id: Workshop.id {\n        optional: true\n    }\n",
+    )]);
+}
+
+#[test]
+fn what_someone_agrees_to_is_shown_and_never_asked_for() {
+    let agreed = "        agrees_to: {\n            fee: {\n                from: GET /api/repairs/mechanics/{mechanic_id}/fee\n                name: FeeView.fee\n            }\n        }\n";
+    let one = |changes: &[(&str, &str)], message: &str| {
+        let problems = of_a_workshop(changes);
+        // An import only the changed line used is a problem of its own.
+        let wanted = format!("{JOURNEY} {message}");
+        assert!(problems.contains(&wanted), "{problems:#?}");
+    };
+    one(
+        &[(agreed, "")],
+        "journey.form_field_missing: The form never asks for `fee`",
+    );
+    one(
+        &[("name: FeeView.fee", "name: FeeView.name")],
+        "journey.form_invalid: `FeeView.name` isn't what `fee` takes",
+    );
+    one(
+        &[("[bicycle, note]", "[bicycle, note, fee]")],
+        "journey.form_invalid: `fee` is asked for twice",
+    );
+    one(
+        &[("                name: FeeView.fee\n", "")],
+        "journey.form_invalid: `fee` doesn't say what is shown",
+    );
+    one(
+        &[(
+            "GET /api/repairs/mechanics/{mechanic_id}/fee",
+            "GET /api/repairs/workshops",
+        )],
+        "journey.route_invalid: `GET /api/repairs/workshops` doesn't return one record",
+    );
+    one(
+        &[(
+            "            fee: {\n                from: GET /api/repairs/mechanics/{mechanic_id}/fee\n                name: FeeView.fee\n            }\n",
+            "",
+        )],
+        "journey.form_field_missing: The form never asks for `fee`",
+    );
+}
+
+#[test]
+fn going_back_to_check_needs_something_new_there() {
+    let problems = with(&[(
+        "            MechanicBusy: {\n                back_to: mechanic_id",
+        "            MechanicBusy: {\n                back_to: check",
+    )]);
+    assert_eq!(
+        problems,
+        [format!(
+            "{JOURNEY} journey.form_refusal: Nothing on the page `check` could have changed"
+        )]
+    );
+}

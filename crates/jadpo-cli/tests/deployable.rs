@@ -1620,6 +1620,51 @@ fn a_deployable_draws_a_list() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// Choices that depend on an earlier answer, and an agreed price (area 22;
+/// chunk PG10) compiled: a coat is bought as on `jadpo dev`
+/// (`drawn_choices.rs`).
+#[test]
+fn a_deployable_sells_a_coat() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/choices",
+        &super::drawn_choices::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("choices").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/coats/coats"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_choices::a_coat_is_chosen_and_bought(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, _, text) = exchanged_with(address, method, path, headers, body);
+            (status, text)
+        },
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
 /// goes from its form to its end (`drawn_sign_in.rs`).
 #[test]
