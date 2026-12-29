@@ -1784,7 +1784,7 @@ page ShowCoat {
 translations {
     show_coat: "{name}" {
         price: {
-            was: "Was {was_price}"
+            was: "Was {was_price, number, currency}"
         }
     }
 }

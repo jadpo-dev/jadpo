@@ -72,19 +72,19 @@ action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
 "#,
     ),
     (
-        "domains/gallery/actions/show_set.jadpo",
+        "domains/gallery/actions/put_together.jadpo",
         r#"use gallery/entities { Print, PrintNotFound }
 use gallery/queries { all_prints, print_by_id }
 use gallery/types { PrintView, SetView }
 
 /// A print beside all the others, which once cost twice as much.
-action show_set(print_id: Print.id) fails PrintNotFound -> SetView {
+action put_together(print_id: Print.id) fails PrintNotFound -> SetView {
     var print: PrintView = attempt print_by_id(print_id)
     return SetView {
         title: print.title
         picture: print.picture
         price: print.price
-        was_price: print.price * 2
+        was_price: Print.price(print.price * 2)
         others: all_prints()
     }
 }
@@ -419,7 +419,7 @@ query print_by_id(print_id: Print.id) fails PrintNotFound -> PrintView {
     ),
     (
         "domains/gallery/routes/api_prints.jadpo",
-        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print, show_set }
+        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print, put_together }
 use gallery/entities { Print }
 use gallery/queries { all_prints, print_by_id }
 use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView, SetView }
@@ -463,7 +463,7 @@ routes ApiPrints {
     GET /{print_id: Print.id}/set {
         authentication: RouteAuthentication.none
         output: SetView
-        run: show_set(print_id)
+        run: put_together(print_id)
     }
 
     /// One of them.
@@ -498,7 +498,7 @@ routes ApiPrints {
             more: "{title}, by {artist}"
         }
         price: {
-            was: "Was {was_price}"
+            was: "Was {was_price, number, currency}"
         }
         actions: {
             visit: "Come and see one" {
