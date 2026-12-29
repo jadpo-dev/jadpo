@@ -1,12 +1,15 @@
 # `journey.form_invalid`
 
-A form leaves out its route or its steps, asks for something twice or that its route doesn't take, or asks with a `shown_as:` or an `up_to:` that doesn't suit the answer.
+A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take.
 
 ## Why Jadpo refuses it
 
 A form asks for what one route takes. An answer the route has no field for
 would be thrown away, and one asked for twice leaves a question of which
 counts.
+
+An answer whose `shown_as:` or `up_to:` doesn't suit its type is refused too, as
+the page couldn't draw it.
 
 ## What it looks like
 
