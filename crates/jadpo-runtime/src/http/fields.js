@@ -82,6 +82,26 @@
     return draw;
   }
 
+  // ---- A slider, and the two ends of a range
+
+  function slid(field) {
+    const label = field.labels[0];
+    const pair = field.closest('.range')?.querySelectorAll('input[type=range]') ?? [field];
+    const [low, high] = pair;
+    const draw = () => {
+      label.dataset.now = numbers.format(field.valueAsNumber);
+      // Both at the most, only the low one has anywhere to go.
+      if (high) low.classList.toggle('over', low.valueAsNumber > (Number(low.min) + Number(low.max)) / 2);
+    };
+    field.addEventListener('input', () => {
+      if (high && field === low) low.value = Math.min(low.valueAsNumber, high.valueAsNumber);
+      if (field === high) high.value = Math.max(low.valueAsNumber, high.valueAsNumber);
+      draw();
+    });
+    draw();
+    return draw;
+  }
+
   // ---- A long list to search
 
   // Without its accents and capitals, so either finds the other.
@@ -196,6 +216,7 @@
   const KINDS = [
     ['textarea[data-counted]', counted],
     ['input[data-min]', stepped],
+    ['input[type=range]', slid],
     ['select[data-search]', searched],
   ];
   const begun = new WeakMap();

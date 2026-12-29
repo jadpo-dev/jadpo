@@ -3,17 +3,19 @@
 //! them easier. Each is one of the browser's own controls, which works and
 //! is sent the same without the script.
 
+use jadpo_std::Num;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::RouteTable;
-use jadpo_std::pages::{Asks, PageField};
+use jadpo_std::pages::{Asks, Control, PageField};
+use jadpo_value::Value;
 
 use super::forms::{Answers, Reader};
 
 /// The script. A page with nothing in it to help is sent none.
 pub(super) const FIELDS: &str = include_str!("fields.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
-pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-61158257.js";
-pub(super) const FIELDS_HASH: &str = "sha256-YRWCV9oNHo4QBak1W26VwA1ObxZPLckLZ9URpi4zoR0=";
+pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-e973ee5e.js";
+pub(super) const FIELDS_HASH: &str = "sha256-6XPuXsuh05PayWsRxCfq/ACn2zENjbsdt59SnEYyx2c=";
 
 /// Text that may be longer than this is written in a box of several lines,
 /// and says how much more there is room for.
@@ -29,6 +31,7 @@ pub(super) const SEARCHED: usize = 15;
 /// The limits of the whole number `asked` takes, when they are few enough
 /// steps apart to step between.
 fn steps(asked: &PageField) -> Option<(i64, i64)> {
+    asked.shown_as.is_none().then_some(())?;
     matches!(asked.asks, Asks::Whole { .. }).then_some(())?;
     asked
         .limits
@@ -49,7 +52,8 @@ fn helped(asked: &PageField) -> bool {
         Asks::Record(choices) => choices.component.is_none() && choices.photo.is_none(),
         _ => false,
     };
-    listed || steps(asked).is_some() || long(asked).is_some()
+    let slides = asked.shown_as == Some(Control::Slider);
+    listed || slides || steps(asked).is_some() || long(asked).is_some()
 }
 
 /// Whether the pages of the journey or page `name` have such an answer.
@@ -80,16 +84,49 @@ pub(super) struct Around<'a> {
     /// what it is answered with that point to them.
     pub about: &'a str,
     pub more: &'a str,
+    /// Whether a page is searched by it.
+    pub search: bool,
+}
+
+/// What `count` stars of `limit` are called.
+pub(super) fn stars(reader: Reader<'_>, count: i64, limit: i64) -> Option<String> {
+    let says = |number: i64| reader.shows(&Value::Int(number));
+    let (count, limit) = says(count).zip(says(limit))?;
+    reader.own("page_stars", &[("count", &count), ("limit", &limit)])
+}
+
+/// The low end of the range `asked` is the high end of, when `answers` give
+/// the high end as before it.
+pub(super) fn backwards<'a>(asked: &'a PageField, answers: &'a Answers) -> Option<&'a str> {
+    let low = answers.get(asked.from.as_deref()?);
+    let high = answers.get(&asked.name);
+    let before = match &asked.asks {
+        _ if low.is_empty() || high.is_empty() => false,
+        Asks::Whole { .. } | Asks::Decimal => {
+            let (low, high) = Num::parse(low).zip(Num::parse(high))?;
+            high.compare(low).is_lt()
+        }
+        // As ISO 8601 writes dates and times, which is in their own order.
+        _ => high < low,
+    };
+    before.then_some(low)
 }
 
 /// `asked` drawn as something better suited to it than a box, when there is
-/// such a thing.
-pub(super) fn control(asked: &PageField, answers: &Answers, around: &Around<'_>) -> Option<String> {
+/// such a thing; `None` within when its words can't be written.
+#[allow(clippy::option_option)]
+pub(super) fn control(
+    reader: Reader<'_>,
+    asked: &PageField,
+    answers: &Answers,
+    around: &Around<'_>,
+) -> Option<Option<String>> {
     let Around {
         id,
         label,
         about,
         more,
+        ..
     } = around;
     let name = &asked.name;
     let answer = match answers.get(name) {
@@ -97,20 +134,64 @@ pub(super) fn control(asked: &PageField, answers: &Answers, around: &Around<'_>)
         answer => answer,
     };
     let value = escape_html(answer);
+    match asked.shown_as {
+        Some(Control::Slider) => {
+            let (min, max) = asked.limits?;
+            let says = |limit: i64| Some(escape_html(&reader.shows(&Value::Int(limit))?));
+            let ends = says(min).zip(says(max));
+            return Some(ends.map(|(least, most)| format!(
+                "<div class=\"field slide\"><label for=\"{id}\">{label}</label>{about}<input id=\"{id}\" name=\"{name}\" type=\"range\" min=\"{min}\" max=\"{max}\" value=\"{value}\"{more}><p class=\"ends\" aria-hidden=\"true\"><span>{least}</span><span>{most}</span></p></div>"
+            )));
+        }
+        Some(Control::Stars) => {
+            let (min, max) = asked.limits?;
+            let mut out = format!(
+                "<fieldset class=\"field stars\"{more}><legend>{label}</legend>{about}<div>"
+            );
+            for star in min..=max {
+                let Some(says) = stars(reader, star, max) else {
+                    return Some(None);
+                };
+                let picked = if star.to_string() == answer {
+                    " checked"
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "<input type=\"radio\" id=\"{id}-{star}\" name=\"{name}\" value=\"{star}\"{picked}><label for=\"{id}-{star}\"><span>{}</span></label>",
+                    escape_html(&says)
+                ));
+            }
+            out.push_str("</div></fieldset>");
+            return Some(Some(out));
+        }
+        Some(Control::Code) => {
+            let most = asked.most?;
+            let keys = if asked.digits { "numeric" } else { "text" };
+            return Some(Some(format!(
+                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<input id=\"{id}\" name=\"{name}\" class=\"code\" type=\"text\" size=\"{most}\" inputmode=\"{keys}\" autocomplete=\"one-time-code\" autocapitalize=\"none\" spellcheck=\"false\" value=\"{value}\"{more}></div>"
+            )));
+        }
+        None => {}
+    }
+    // What a page is searched by may be left open, which these can't be.
+    if around.search {
+        return None;
+    }
     match &asked.asks {
         // One that is off until someone says otherwise. Off is sent too, as
         // a browser sends nothing for a box that isn't ticked.
         Asks::Flag if asked.default.is_some() => {
             let on = if answer == "yes" { " checked" } else { "" };
-            Some(format!(
+            Some(Some(format!(
                 "<div class=\"field switch\"><input type=\"checkbox\" role=\"switch\" id=\"{id}\" name=\"{name}\" value=\"yes\"{on}{more}><input type=\"hidden\" name=\"{name}\" value=\"no\"><label for=\"{id}\">{label}</label>{about}</div>"
-            ))
+            )))
         }
         Asks::Whole { .. } => {
             let (min, max) = steps(asked)?;
-            Some(format!(
+            Some(Some(format!(
                 "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<div class=\"stepper\"><input id=\"{id}\" name=\"{name}\" type=\"text\" inputmode=\"numeric\" autocomplete=\"off\" data-min=\"{min}\" data-max=\"{max}\" value=\"{value}\"{more}></div></div>"
-            ))
+            )))
         }
         _ => None,
     }
@@ -122,7 +203,7 @@ pub(super) fn room(reader: Reader<'_>, asked: &PageField, id: &str) -> Option<St
     let Some(most) = long(asked) else {
         return Some(String::new());
     };
-    let limit = reader.shows(&jadpo_value::Value::Int(i64::try_from(most).ok()?))?;
+    let limit = reader.shows(&Value::Int(i64::try_from(most).ok()?))?;
     let says = reader.own("page_characters_left", &[("count", "{count}")])?;
     Some(format!(
         "<p class=\"hint\" id=\"{id}-most\" data-count=\"{most}\" data-says=\"{}\"><span>{}</span></p>",

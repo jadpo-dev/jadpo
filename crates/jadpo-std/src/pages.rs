@@ -343,6 +343,42 @@ pub struct PageField {
     /// The most characters text may have.
     #[serde(default)]
     pub most: Option<u64>,
+    #[serde(default)]
+    pub shown_as: Option<Control>,
+    /// Whether leaving it at `default` is leaving it unanswered, as a
+    /// slider that is always somewhere has no other way to be.
+    #[serde(default)]
+    pub open: bool,
+    /// Whether all it takes is digits.
+    #[serde(default)]
+    pub digits: bool,
+    /// The low end of a range, whose high end is the next answer; and, of
+    /// that one, the name of the low end.
+    #[serde(default)]
+    pub low: bool,
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// What an answer is given with, where its type alone can't say:
+/// `Control.slider`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Control {
+    /// A whole number, by where it is between two others.
+    Slider,
+    /// A whole number from 1, by how many stars.
+    Stars,
+    /// Text of one length, a box for each character.
+    Code,
+}
+
+impl Control {
+    pub const NAME: &'static str = "Control";
+    pub const NAMES: [(&'static str, Control); 3] = [
+        ("slider", Control::Slider),
+        ("stars", Control::Stars),
+        ("code", Control::Code),
+    ];
 }
 
 /// How an answer is given.
@@ -477,7 +513,13 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 48] = [
+pub const LOOK_CLASSES: [&str; 54] = [
+    "range",
+    "slide",
+    "over",
+    "ends",
+    "stars",
+    "code",
     "combo",
     "at",
     "switch",

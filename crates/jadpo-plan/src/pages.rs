@@ -596,6 +596,11 @@ impl Page<'_> {
                     default: field.default.clone(),
                     limits: field.limits,
                     most: field.most,
+                    shown_as: field.shown_as,
+                    open: field.open,
+                    digits: field.digits,
+                    low: field.up_to.is_some(),
+                    from: field.from.clone(),
                     asks: match &field.choices {
                         choices if field.many => {
                             self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?

@@ -6,8 +6,8 @@
 
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm, PageSegment,
-    PageStep,
+    Asks, Control, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm,
+    PageSegment, PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
@@ -80,6 +80,12 @@ impl Answers {
                     sent.iter()
                         .find(|(name, _)| *name == asked.name)
                         .map(|(name, value)| (name.clone(), value.replace("\r\n", "\n")))
+                        .map(|(name, value)| match asked.shown_as {
+                            // As it may be read out, or pasted from.
+                            Some(Control::Code) => (name, value.split_whitespace().collect()),
+                            _ => (name, value),
+                        })
+                        .filter(|(_, value)| !(asked.open && asked.default.as_ref() == Some(value)))
                         .into_iter()
                         .collect()
                 })
@@ -449,6 +455,26 @@ impl Reader<'_> {
         self.own(key, &[])
     }
 
+    /// What someone is told of the end of a range that is before its start.
+    fn too_early(&self, asked: &PageField, start: &str) -> Option<String> {
+        let key = match &asked.asks {
+            Asks::Whole { .. } | Asks::Decimal => "page_answer_too_small",
+            _ => "page_answer_too_early",
+        };
+        self.own(key, &[("limit", start)])
+    }
+
+    /// `answer` to `asked`, one value, as this reader is shown it.
+    fn reads(&self, asked: &PageField, answer: &str) -> Option<String> {
+        let only = Answers(vec![(asked.name.clone(), answer.to_string())]);
+        let json = body(self.app, std::iter::once(asked), &only).remove(&asked.name)?;
+        let value = self
+            .app
+            .codecs
+            .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
+        self.shows(&value)
+    }
+
     /// What is wrong with `answers` to `fields`, by the rules of the input
     /// read with `input`.
     pub fn problems(
@@ -469,6 +495,10 @@ impl Reader<'_> {
                 .iter()
                 .find(|problem| of(&problem.field) == asked.name)
             else {
+                if let Some(low) = fields::backwards(asked, answers) {
+                    let start = self.reads(asked, low)?;
+                    out.push((asked.name.clone(), self.too_early(asked, &start)?));
+                }
                 continue;
             };
             out.push((asked.name.clone(), self.wrong(asked, &problem.rule)?));
@@ -489,8 +519,28 @@ impl Reader<'_> {
         self.picked(at, asked, answers, wrong, listed, In::Form)
     }
 
-    /// The same, drawn as what it is `within` asks for it.
+    /// The same, drawn as what it is `within` asks for it. The two ends of a
+    /// range are drawn one after the other, in one place.
     pub fn picked(
+        &self,
+        at: &str,
+        asked: &PageField,
+        answers: &Answers,
+        wrong: &[Wrong],
+        listed: &Listed,
+        within: In,
+    ) -> Option<String> {
+        let drawn = self.drawn(at, asked, answers, wrong, listed, within)?;
+        let open = if asked.low {
+            "<div class=\"range\">"
+        } else {
+            ""
+        };
+        let close = asked.from.as_ref().map_or("", |_| "</div>");
+        Some(format!("{open}{drawn}{close}"))
+    }
+
+    fn drawn(
         &self,
         at: &str,
         asked: &PageField,
@@ -527,9 +577,10 @@ impl Reader<'_> {
             label: &label,
             about: &about,
             more: &more,
+            search,
         };
-        if !search && let Some(control) = fields::control(asked, answers, &around) {
-            return Some(control);
+        if let Some(control) = fields::control(*self, asked, answers, &around) {
+            return control;
         }
         let answer = answers.get(name);
         let value = escape_html(answer);
@@ -829,6 +880,10 @@ impl Reader<'_> {
             return Some(String::new());
         }
         match &asked.asks {
+            Asks::Whole { .. } if asked.shown_as == Some(Control::Stars) => {
+                let (_, most) = asked.limits?;
+                fields::stars(*self, answer.parse().ok()?, most)
+            }
             Asks::Flag if answer == "yes" => self.own("page_yes", &[]),
             Asks::Flag => self.own("page_no", &[]),
             Asks::Value { words, .. } => called(words, answer, self.locale, self.plan),
@@ -836,14 +891,7 @@ impl Reader<'_> {
                 .iter()
                 .find(|choice| choice.id == answer)
                 .map(|choice| choice.name.clone()),
-            Asks::Date | Asks::Whole { .. } | Asks::Decimal => {
-                let json = body(self.app, std::iter::once(asked), answers).remove(&asked.name)?;
-                let value =
-                    self.app
-                        .codecs
-                        .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
-                self.shows(&value)
-            }
+            Asks::Date | Asks::Whole { .. } | Asks::Decimal => self.reads(asked, answer),
             Asks::Text | Asks::Email | Asks::Url | Asks::Several(_) | Asks::Basket(_) => {
                 Some(answer.to_string())
             }
