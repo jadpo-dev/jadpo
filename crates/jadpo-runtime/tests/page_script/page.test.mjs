@@ -753,6 +753,30 @@ test('it listens again after a drop, and catches up, but not once it may not hea
   });
 });
 
+test('a page on its way to another says nothing when it can’t be brought up to date', async () => {
+  let held;
+  let up = true;
+  await live(async (tab) => {
+    await tab.click('#send');
+    await until(() => held, 'the press');
+    up = false;
+    const before = asked.length;
+    sockets[0].tell('{}');
+    // Safari sends nothing by now, which it learns at once.
+    for (let n = 0; n < 75 && asked.length === before; n += 1) await wait(20);
+    await wait(150);
+    held.writeHead(204).end(); // It stays, so what it said can be read.
+    await wait(150);
+    assert.notEqual(await tab.see(SAID), WORDS.stale);
+  }, {
+    draws({ method }, response) {
+      if (method === 'POST') held = response;
+      else if (up) drawn(response, leaving(), { live: LIVE });
+      else response.destroy();
+    },
+  });
+});
+
 test('a page nobody is looking at waits, and one replaced by a page that does not listen stops', async () => {
   let listens = true;
   const draws = (_, response) => drawn(response, '<p>Here</p>', { live: listens ? LIVE : '' });
