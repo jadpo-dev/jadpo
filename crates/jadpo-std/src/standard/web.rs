@@ -755,7 +755,7 @@ pub fn read_utm(raw: &str) -> Option<Vec<Option<String>>> {
         }
         next = at + 1;
         let value = decode_component(value)?;
-        Part::Line.rules().check_text(&value).ok()?;
+        Part::Line.check_text(&value).ok()?;
         if let Some(slot) = parts.get_mut(at) {
             *slot = Some(value);
         }
