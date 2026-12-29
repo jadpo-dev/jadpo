@@ -831,12 +831,195 @@ show_recipe: "{name}" {
   answer it is about, and anything else in the address is ignored.
 - **A list that returns a `Page`** shows one page of rows and a link to the
   next. The route's input needs a field of type `PageCursor` for it.
+- **A row can have buttons too,** in an `actions:` of `each:`. See
+  [Buttons in a list](#buttons-in-a-list).
 - **A page about one record can have [buttons](#buttons),** in an `actions:` of
   its own. Their words are under `actions:` in the page's.
 - **A journey can `show:` fields too.** They are the same at every stage, and
   their words are under `show:` beside `stages:`.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+### Buttons in a list
+
+A row's buttons are in `each:`, written as [any button](#buttons) is:
+
+```jadpo check project=outing-list file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/entities/outing.jadpo hidden
+/// Somewhere to go.
+entity Outing {
+    id: Uuid
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/entities/belonging.jadpo hidden
+/// Something to take.
+entity Belonging {
+    id: Uuid
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/types/belonging_view.jadpo hidden
+use travel/entities { Belonging }
+
+/// Something to take.
+type BelongingView = Output {
+    id: Belonging.id
+    name: Text
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/types/outing_view.jadpo hidden
+use travel/entities { Outing }
+use travel/types { BelongingView }
+
+/// An outing, and what goes on it.
+type OutingView = Output {
+    id: Outing.id
+    whereabouts: Text
+    belongings: List<BelongingView>
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/actions/show_outing.jadpo hidden
+use travel/entities { Belonging, Outing }
+use travel/types { BelongingView, OutingView }
+
+/// One outing.
+action show_outing(outing_id: Outing.id) -> OutingView {
+    return OutingView {
+        id: outing_id
+        whereabouts: "Skye"
+        belongings: [
+            BelongingView {
+                id: Belonging.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+                name: "Tent"
+            }
+        ]
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/actions/stow.jadpo hidden
+use travel/entities { Belonging, Outing }
+
+/// Puts something in the bag.
+action stow(outing_id: Outing.id, belonging_id: Belonging.id) -> Unit {}
+```
+
+```jadpo check project=outing-list file=policy.jadpo hidden
+use travel
+
+policy {
+    actions: {
+        travel.show_outing: [Access.public]
+        travel.stow: [Access.public]
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/routes/api_outings.jadpo hidden migrate=initial
+use travel/entities { Belonging, Outing }
+use travel/types { OutingView }
+use travel/actions { show_outing, stow }
+
+/// Outings.
+routes ApiOutings {
+    prefix: /api/outings
+
+    /// One outing.
+    GET /{outing_id: Outing.id} {
+        authentication: RouteAuthentication.none
+        output: OutingView
+        run: show_outing(outing_id)
+    }
+
+    /// Packs something.
+    POST /{outing_id: Outing.id}/belongings/{belonging_id: Belonging.id}/stow {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: stow(outing_id, belonging_id)
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/translations/en_gb.jadpo hidden
+translations {
+    pack_for_outing: "Packing for {whereabouts}" {
+        each: "{name}" {
+            actions: {
+                stow: "Pack {name}"
+            }
+        }
+        none: "Nothing to take."
+    }
+}
+```
+
+```jadpo check project=outing-list file=domains/travel/pages/pack_for_outing.jadpo
+use travel/types { OutingView }
+
+/// What to take on a outing.
+page PackForOuting {
+    path: /outings/{outing_id}
+    load: GET /api/outings/{outing_id}
+    rows: OutingView.belongings
+    each: {
+        actions: {
+            stow: {
+                on_press: POST /api/outings/{outing_id}/belongings/{belonging_id}/stow
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `rows: OutingView.belongings` | The list to show, when the route returns one record that holds it: a field that is a `List` of an `Output`. A page whose route returns the list leaves it out. |
+| `each: { actions: { … } }` | What can be done with each row. |
+| `{belonging_id}` | It comes from the row's field of that name or, when it has none, from the row's `id`. `{outing_id}` comes from the page's address. |
+
+The words are under the row's, and a button can say which row it is for:
+
+```jadpo fragment
+pack_for_outing: "Packing for {whereabouts}" {
+    each: "{name}" {
+        actions: {
+            stow: "Pack {name}"
+        }
+    }
+    none: "Nothing to take."
+}
+```
+
+- **`needs:` is asked of the row,** as in `needs: BelongingView.dry`.
+- **After a press** the list is shown again as it was: searched the same way,
+  on the same page of rows.
+- **Say which row it is for.** Someone who hears a page read out goes from
+  button to button, and "Pack" ten times tells them nothing.
 
 ## Drawing pages
 <!-- topic: drawing-pages -->
@@ -1141,7 +1324,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
-| `only:` on a general page, and buttons in a list's rows | Not built yet. |
+| `only:` on a general page | Not built yet. |
 | A basket kept between visits, and choices that depend on an earlier answer | Not built yet. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |

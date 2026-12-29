@@ -76,6 +76,7 @@ input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outlin
 .rows a,.rows span{font-weight:600;color:var(--text);text-decoration:none}
 .rows a::after{content:"";position:absolute;inset:0}
 .rows li:has(a:hover) a,.links a:hover,.more a:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.rows .buttons{position:relative;margin-top:.75rem}
 .rows p{color:var(--muted)}
 .rows li:has(a:focus-visible){border-radius:var(--corner);outline:3px solid var(--text);outline-offset:2px}
 .rows a:focus-visible{outline:0}

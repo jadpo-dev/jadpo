@@ -112,6 +112,7 @@ mod drawn_forms;
 mod drawn_lists;
 mod drawn_pages;
 mod drawn_people;
+mod drawn_rows;
 mod drawn_sign_in;
 mod driver_factory;
 mod emails;

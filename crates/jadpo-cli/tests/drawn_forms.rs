@@ -459,7 +459,7 @@ pub(crate) fn sent_to(
     posted(root, path, &fields)
 }
 
-fn posted(root: &Path, path: &str, fields: &[(String, String)]) -> Response {
+pub(crate) fn posted(root: &Path, path: &str, fields: &[(String, String)]) -> Response {
     let body: Vec<String> = fields
         .iter()
         .map(|(name, value)| format!("{name}={}", escaped(value)))

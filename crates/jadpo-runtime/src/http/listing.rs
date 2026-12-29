@@ -10,7 +10,7 @@ use jadpo_value::Value;
 use jadpo_value::json::Path;
 
 use super::forms::{Answers, Listed, Reader, Wrong};
-use super::pages::{called, field, said};
+use super::pages::{Shown, called, field, row_buttons, said};
 use super::{Request, percent_encode};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -60,18 +60,32 @@ impl Searched {
             .collect()
     }
 
+    /// What follows the page's path to open it as it is.
+    pub fn address(&self, page: &PagePlan) -> String {
+        let mut out = self.said(page);
+        out.extend(self.after.iter().map(|(name, value)| pair(name, value)));
+        match out.is_empty() {
+            true => String::new(),
+            false => format!("?{}", out.join("&")),
+        }
+    }
+
     /// The address of the rows after those shown, `next` their cursor.
     fn on(&self, page: &PagePlan, name: &str, next: &str) -> String {
-        let mut out: Vec<String> = page
-            .find
+        let mut out = self.said(page);
+        out.push(pair(name, next));
+        format!("?{}", out.join("&"))
+    }
+
+    /// What was answered, as the page's own form sends it.
+    fn said(&self, page: &PagePlan) -> Vec<String> {
+        page.find
             .iter()
             .flat_map(|find| &find.fields)
             .map(|asked| (&asked.name, self.answers.get(&asked.name)))
             .filter(|(_, answer)| !answer.is_empty())
             .map(|(name, answer)| pair(name, answer))
-            .collect();
-        out.push(pair(name, next));
-        format!("?{}", out.join("&"))
+            .collect()
     }
 }
 
@@ -111,12 +125,15 @@ pub(super) fn find(
 /// A list's rows, each opening its own page, and the way to the rest.
 pub(super) fn rows(
     reader: Reader<'_>,
-    page: &PagePlan,
+    shown: &Shown<'_>,
     list: &PageList,
-    searched: &Searched,
     answered: &serde_json::Value,
 ) -> Option<String> {
-    let rows = answered.get("items").unwrap_or(answered).as_array()?;
+    let rows = match &list.field {
+        Some(field) => answered.get(field)?,
+        None => answered.get("items").unwrap_or(answered),
+    };
+    let rows = rows.as_array()?;
     let mut out = String::new();
     if rows.is_empty() {
         out.push_str(&format!(
@@ -125,7 +142,7 @@ pub(super) fn rows(
         ));
     } else {
         out.push_str("<ul class=\"rows\">");
-        for row in rows {
+        for (at, row) in rows.iter().enumerate() {
             let item = reader
                 .app
                 .codecs
@@ -143,6 +160,7 @@ pub(super) fn rows(
             if let Some(say) = &list.each.say {
                 out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
             }
+            out.push_str(&row_buttons(reader, shown, list, at, &item, row)?);
             out.push_str("</li>");
         }
         out.push_str("</ul>");
@@ -152,11 +170,18 @@ pub(super) fn rows(
     {
         out.push_str(&format!(
             "<p class=\"more\"><a href=\"{}\" rel=\"next\">{}</a></p>",
-            escape_html(&searched.on(page, name, next)),
+            escape_html(&shown.searched.on(shown.page, name, next)),
             escape_html(&reader.says(words)?)
         ));
     }
     Some(out)
+}
+
+/// A value a row sent, as an address writes it.
+pub(super) fn text(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), ToString::to_string)
 }
 
 /// A page's address, each placeholder filled from the field of `row` that
@@ -170,14 +195,10 @@ pub(super) fn address(
     for segment in segments {
         out.push('/');
         match segment {
-            PageSegment::Fixed(text) => out.push_str(text),
+            PageSegment::Fixed(fixed) => out.push_str(fixed),
             PageSegment::Param(name) => {
                 let (_, held) = from.iter().find(|(param, _)| param == name)?;
-                let value = row.get(held)?;
-                let text = value
-                    .as_str()
-                    .map_or_else(|| value.to_string(), ToString::to_string);
-                out.push_str(&percent_encode(&text));
+                out.push_str(&percent_encode(&text(row.get(held)?)));
             }
         }
     }

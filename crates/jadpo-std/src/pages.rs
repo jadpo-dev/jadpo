@@ -54,6 +54,9 @@ pub struct PageFact {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageList {
+    /// The field of the page's record that holds the rows; `None` when they
+    /// are all its route returns.
+    pub field: Option<String>,
     pub item: CodecId,
     /// What each row is called, and the text under that.
     pub each: PageWords,
@@ -61,6 +64,8 @@ pub struct PageList {
     pub none: TranslationEntry,
     /// The page a row opens.
     pub opens: Option<PageOpens>,
+    /// What can be done with each.
+    pub buttons: Vec<PageButton>,
     /// The field of the route's input that asks for the rows after, and the
     /// link to them.
     pub more: Option<(String, TranslationEntry)>,
@@ -342,6 +347,9 @@ pub struct PageButton {
     pub fields: Vec<PageField>,
     /// The code of each refusal that goes back to an answer, and which.
     pub refused: Vec<(String, String)>,
+    /// The field of its row that gives each placeholder of the route which
+    /// the page's own address doesn't.
+    pub from: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -430,7 +438,8 @@ impl PageStage {
 impl PagePlan {
     /// Whether something on it is sent to its own address.
     pub fn is_sent_to(&self) -> bool {
-        self.stages.iter().any(|stage| !stage.buttons.is_empty())
+        let rows = self.list.iter().any(|list| !list.buttons.is_empty());
+        rows || self.stages.iter().any(|stage| !stage.buttons.is_empty())
     }
 
     /// `GET /orders/{order_id}`, as a route's label is written.

@@ -6,7 +6,7 @@
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+    PageButton, PageField, PageList, PageNeed, PagePlan, PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -19,7 +19,7 @@ use super::look::{FONT_PATH, LOOK, policy};
 use super::trie::{Found, Methods, segments};
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
-    Response, UNAVAILABLE, identity, limited_request, percent_decode, placeholders,
+    Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode, placeholders,
     runtime_failure,
 };
 use crate::ctx::PageReader;
@@ -44,20 +44,25 @@ pub(super) async fn answer(
     let locales = executor.plan().locales;
     let locale = locale(locales, request);
     let reader = locales.map(|plan| Reader { app, locale, plan });
+    let searched = Searched::of(page, request);
     let mut refused = None;
     if sent {
         match pressed(app, executor, ctx, request, request_id, page, reader).await {
             Ok(mut answered) => {
+                // The same rows again, as they were searched.
+                let to = answered.headers.iter_mut();
+                for (_, to) in to.filter(|(name, _)| name == "location") {
+                    to.push_str(&searched.address(page));
+                }
                 answered.route = label;
                 return answered;
             }
             Err(why) => refused = Some(why),
         }
     }
-    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request) else {
+    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request, &[]) else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
-    let searched = Searched::of(page, request);
     asked.query = searched.query(page);
     ctx.set_page(Some(Box::new(PageReader {
         page: number,
@@ -73,6 +78,8 @@ pub(super) async fn answer(
     if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
         let stage = stage(app, page, &response.body);
         let found = page.find.iter().flat_map(|find| &find.fields);
+        let rows = page.list.iter().flat_map(|list| &list.buttons);
+        let found = found.chain(rows.flat_map(|button| &button.fields));
         let fields = stage.into_iter().flat_map(|(_, stage)| {
             stage
                 .buttons
@@ -107,6 +114,11 @@ pub(super) async fn answer(
 /// What a page's button sends: which one, `<stage>.<name>`, the key that
 /// makes pressing it twice do it once, and the session's CSRF token.
 const PRESS: &str = "_press";
+/// Where a button of a list's row says it is, in place of a stage.
+const EACH: &str = "each";
+/// What a row's button is about: each placeholder the row fills, after its
+/// name.
+const ROW: &str = "_row.";
 pub(super) const KEY: &str = "_key";
 pub(super) const CSRF: &str = "_csrf";
 
@@ -143,12 +155,24 @@ async fn pressed(
     let pressed = field(PRESS)
         .and_then(|press| press.split_once('.'))
         .and_then(|(stage, name)| {
-            let stage = page.stages.iter().find(|held| held.name == stage)?;
-            let button = stage.buttons.iter().find(|held| held.name == name)?;
-            let call = asked(app.table, &page.segments, button.route, request)?;
-            Some((stage, button, call))
+            let rows = page.list.as_ref().filter(|_| stage == EACH);
+            let buttons = match rows {
+                Some(list) => &list.buttons,
+                None => {
+                    let held = page.stages.iter().find(|held| held.name == stage)?;
+                    &held.buttons
+                }
+            };
+            let button = buttons.iter().find(|held| held.name == name)?;
+            let row = button
+                .from
+                .iter()
+                .map(|(param, _)| Some((param.clone(), field(&format!("{ROW}{param}"))?.into())))
+                .collect::<Option<Vec<(String, String)>>>()?;
+            let call = asked(app.table, &page.segments, button.route, request, &row)?;
+            Some((Pressed::new(stage, name, row), button, call))
         });
-    let Some((stage, button, (mut call, found))) = pressed else {
+    let Some((press, button, (mut call, found))) = pressed else {
         return Err(Refusal::of(runtime_failure(
             INVALID_REQUEST,
             request_id,
@@ -172,7 +196,7 @@ async fn pressed(
                     status: 422,
                     ..Response::default()
                 },
-                button: Some((stage.name.clone(), button.name.clone())),
+                button: Some(press),
                 answers,
                 wrong,
             }));
@@ -199,7 +223,7 @@ async fn pressed(
         });
         return Err(Box::new(Refusal {
             response: answered,
-            button: Some((stage.name.clone(), button.name.clone())),
+            button: Some(press),
             answers,
             wrong,
         }));
@@ -221,12 +245,29 @@ async fn pressed(
     })
 }
 
+/// One button of a page: its stage, its name, and what its row filled in.
+#[derive(PartialEq, Eq)]
+struct Pressed {
+    stage: String,
+    name: String,
+    row: Vec<(String, String)>,
+}
+
+impl Pressed {
+    fn new(stage: &str, name: &str, row: Vec<(String, String)>) -> Pressed {
+        Pressed {
+            stage: stage.to_string(),
+            name: name.to_string(),
+            row,
+        }
+    }
+}
+
 /// Why pressing a button changed nothing, and what was filled in to press
 /// it, so nobody types it twice.
 struct Refusal {
     response: Response,
-    /// Its stage and its name.
-    button: Option<(String, String)>,
+    button: Option<Pressed>,
     answers: Answers,
     wrong: Vec<Wrong>,
 }
@@ -294,6 +335,7 @@ pub(super) fn asked(
     address: &[PageSegment],
     number: u32,
     request: &Request,
+    row: &[(String, String)],
 ) -> Option<(Request, Found)> {
     let route = table.routes.get(number as usize)?;
     let sent: Vec<&str> = segments(&request.path).collect();
@@ -305,8 +347,18 @@ pub(super) fn asked(
             Segment::Param { name, .. } => {
                 let at = address
                     .iter()
-                    .position(|own| matches!(own, PageSegment::Param(own) if own == name))?;
-                path.push_str(sent.get(at)?);
+                    .position(|own| matches!(own, PageSegment::Param(own) if own == name));
+                match at {
+                    Some(at) => path.push_str(sent.get(at)?),
+                    None => {
+                        let (_, value) = row.iter().find(|(param, _)| param == name)?;
+                        // A part left empty, or `..`, would be another route.
+                        if value.is_empty() || value.chars().all(|c| c == '.') {
+                            return None;
+                        }
+                        path.push_str(&percent_encode(value));
+                    }
+                }
             }
         }
     }
@@ -404,10 +456,10 @@ pub(super) async fn read_by(
 const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't for your account.");
 
 /// What a page is drawn with besides its route's answer.
-struct Shown<'a> {
-    page: &'a PagePlan,
+pub(super) struct Shown<'a> {
+    pub page: &'a PagePlan,
     /// What its address says it is searched by.
-    searched: &'a Searched,
+    pub searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
     people: &'a [u32],
     /// What this drawing's buttons are pressed with once.
@@ -626,7 +678,7 @@ pub(super) fn message(text: &str) -> Body {
 fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
     let json = serde_json::from_slice(answered).ok()?;
     // A list has nothing of its own to say.
-    if page.list.is_some() {
+    if page.list.as_ref().is_some_and(|list| list.field.is_none()) {
         return Some((Value::None, page.stages.first()?));
     }
     let output = app.table.routes.get(page.load as usize)?.output?;
@@ -671,18 +723,12 @@ fn body(
     }
     if let Some(list) = &page.list {
         let answered = serde_json::from_slice(answered).ok()?;
-        inside.push_str(&listing::rows(
-            reader,
-            page,
-            list,
-            shown.searched,
-            &answered,
-        )?);
+        inside.push_str(&listing::rows(reader, shown, list, &answered)?);
     }
     inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        buttons.push_str(&press(reader, shown, stage, button, &record)?);
+        buttons.push_str(&press(reader, shown, &stage.name, button, &record, None)?);
     }
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
@@ -700,12 +746,18 @@ fn body(
 fn press(
     reader: Reader<'_>,
     shown: &Shown<'_>,
-    stage: &PageStage,
+    stage: &str,
     button: &PageButton,
     record: &Value,
+    row: Option<(usize, Vec<(String, String)>)>,
 ) -> Option<String> {
     let Reader { locale, plan, .. } = reader;
     let name = &button.name;
+    // What keeps its ids and its key apart from every other button's.
+    let (own, row) = match row {
+        Some((at, row)) => (format!("{name}-{at}"), row),
+        None => (name.clone(), Vec::new()),
+    };
     let label = escape_html(&said(&button.words, record, locale, plan).ok()?);
     let look = if button.primary {
         "primary"
@@ -719,8 +771,8 @@ fn press(
         && !met(needs, record)?
     {
         let why = escape_html(&said(&needs.words, record, locale, plan).ok()?);
-        waits = format!("<p class=\"needs\" id=\"needs-{name}\">{why}</p>");
-        held = format!(" disabled aria-describedby=\"needs-{name}\"");
+        waits = format!("<p class=\"needs\" id=\"needs-{own}\">{why}</p>");
+        held = format!(" disabled aria-describedby=\"needs-{own}\"");
     } else {
         // What was filled in to press this button is drawn again.
         let nothing = (Answers::default(), Vec::new());
@@ -730,28 +782,54 @@ fn press(
                 refused
                     .button
                     .as_ref()
-                    .is_some_and(|(at, pressed)| *at == stage.name && pressed == name)
+                    .is_some_and(|at| at.stage == stage && at.name == *name && at.row == row)
             })
             .map_or((&nothing.0, &nothing.1), |refused| {
                 (&refused.answers, &refused.wrong)
             });
         for asked in &button.fields {
-            let at = format!("{name}-");
+            let at = format!("{own}-");
             out.push_str(&reader.control(&at, asked, answers, wrong, shown.listed)?);
         }
     }
     // Each its own key, so trying one button never uses up another's.
-    let key = shown.key.as_ref().map(|key| format!("{key}-{name}"));
+    let key = shown.key.as_ref().map(|key| format!("{key}-{own}"));
     for (field, value) in [(KEY, key.as_deref()), (CSRF, shown.csrf)] {
         if let Some(value) = value {
             out.push_str(&forms::hidden(field, value));
         }
     }
+    for (param, value) in &row {
+        out.push_str(&forms::hidden(&format!("{ROW}{param}"), value));
+    }
     out.push_str(&format!(
-        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{}.{name}\"{held}>{label}</button>{waits}</form>",
-        stage.name
+        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{label}</button>{waits}</form>"
     ));
     Some(out)
+}
+
+/// The buttons of the row `item`, the `at`th of the list, sent as `sent`.
+pub(super) fn row_buttons(
+    reader: Reader<'_>,
+    shown: &Shown<'_>,
+    list: &PageList,
+    at: usize,
+    item: &Value,
+    sent: &serde_json::Value,
+) -> Option<String> {
+    let mut out = String::new();
+    for button in &list.buttons {
+        let row = button
+            .from
+            .iter()
+            .map(|(param, held)| Some((param.clone(), listing::text(sent.get(held)?))))
+            .collect::<Option<_>>()?;
+        out.push_str(&press(reader, shown, EACH, button, item, Some((at, row)))?);
+    }
+    Some(match out.is_empty() {
+        true => out,
+        false => format!("<div class=\"buttons\">{out}</div>"),
+    })
 }
 
 /// Whether what a button waits for is so, of the record or of every row of

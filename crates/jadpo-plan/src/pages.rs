@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    ButtonModel, JourneyModel, Look, Opens, PageModel, People, Person, Pressers, Shows,
+    ButtonModel, JourneyModel, Listing, Look, Opens, PageModel, People, Person, Pressers, Shows,
     journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
@@ -652,6 +652,7 @@ impl Page<'_> {
                 None => None,
             },
             words: self.entry(&key)?,
+            from: button.from.clone(),
         })
     }
 
@@ -757,6 +758,56 @@ impl Page<'_> {
             .collect()
     }
 
+    fn pressed(&self, key: &str, buttons: &[ButtonModel]) -> Vec<PageButton> {
+        buttons
+            .iter()
+            .filter_map(|button| self.button(key, button, None, |_| None))
+            .collect()
+    }
+
+    fn list(
+        &self,
+        key: &str,
+        output: &str,
+        rows: &Listing,
+        after: Option<&String>,
+    ) -> Option<PageList> {
+        let codec = |id: CodecId| self.table.codecs.get(id.0 as usize);
+        let mut held = self.table.routes.get(self.load as usize)?.output?;
+        if let Some(field) = &rows.field {
+            let Codec::Object { fields, .. } = codec(held)? else {
+                return None;
+            };
+            let lookup = Lookup::new(self.db, self.project);
+            let declared = lookup.fields(output)?;
+            let at = declared.iter().position(|held| held.name == *field)?;
+            held = *fields.get(at)?;
+        }
+        let item = match codec(held)? {
+            Codec::List { item, .. } | Codec::Page { item } => *item,
+            _ => return None,
+        };
+        let each = format!("{key}.each");
+        Some(PageList {
+            field: rows.field.clone(),
+            item,
+            each: self.words(&each)?,
+            none: self.entry(&format!("{key}.none"))?,
+            opens: rows
+                .opens
+                .as_ref()
+                .map(|Opens { segments, from }| PageOpens {
+                    segments: address(segments),
+                    from: from.clone(),
+                }),
+            buttons: self.pressed(&each, &rows.buttons),
+            more: match after {
+                Some(after) => Some((after.clone(), self.entry(&format!("{key}.more"))?)),
+                None => None,
+            },
+        })
+    }
+
     /// A page that follows no record (area 22, "General pages"): it is
     /// always at its one stage, so its words and buttons are drawn as a
     /// journey's are.
@@ -768,34 +819,23 @@ impl Page<'_> {
                 output,
                 facts,
                 buttons,
+                rows,
             } => {
-                let buttons = buttons
-                    .iter()
-                    .filter_map(|button| self.button(&key, button, None, |_| None))
-                    .collect();
-                (self.facts(&key, output, facts)?, buttons, None)
-            }
-            Shows::List { after, opens, .. } => {
-                let output = self.table.routes.get(self.load as usize)?.output?;
-                let item = match self.table.codecs.get(output.0 as usize)? {
-                    Codec::List { item, .. } | Codec::Page { item } => *item,
-                    _ => return None,
+                let list = match rows {
+                    Some(rows) => Some(self.list(&key, output, rows, None)?),
+                    None => None,
                 };
-                let list = PageList {
-                    item,
-                    each: self.words(&format!("{key}.each"))?,
-                    none: word("none")?,
-                    opens: opens.as_ref().map(|Opens { segments, from }| PageOpens {
-                        segments: address(segments),
-                        from: from.clone(),
-                    }),
-                    more: match after {
-                        Some(after) => Some((after.clone(), word("more")?)),
-                        None => None,
-                    },
-                };
-                (Vec::new(), Vec::new(), Some(list))
+                (
+                    self.facts(&key, output, facts)?,
+                    self.pressed(&key, buttons),
+                    list,
+                )
             }
+            Shows::List { rows, after } => (
+                Vec::new(),
+                Vec::new(),
+                Some(self.list(&key, &rows.item, rows, after.as_ref())?),
+            ),
         };
         let find = match model.find_by.is_empty() {
             true => None,

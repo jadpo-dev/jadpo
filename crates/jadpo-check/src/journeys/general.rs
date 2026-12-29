@@ -21,8 +21,8 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 7] = [
-    "path", "load", "find_by", "each", "show", "actions", "links",
+pub const ITEMS: [&str; 8] = [
+    "path", "load", "find_by", "rows", "each", "show", "actions", "links",
 ];
 
 /// What a page will hold, each a later chunk's.
@@ -41,6 +41,20 @@ pub struct Opens {
     pub from: Vec<(String, String)>,
 }
 
+/// The rows of a list, and what each is for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Listing {
+    /// The record's field that holds them; `None` when they are all the
+    /// route returns.
+    pub field: Option<String>,
+    /// What each row is.
+    pub item: String,
+    /// The page each row opens.
+    pub opens: Option<Opens>,
+    /// What can be done with each.
+    pub buttons: Vec<ButtonModel>,
+}
+
 /// What a page shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Shows {
@@ -49,15 +63,13 @@ pub enum Shows {
         output: String,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
+        rows: Option<Listing>,
     },
     List {
-        /// What each row is.
-        item: String,
+        rows: Listing,
         /// The field of the route's input that asks for the rows after the
         /// ones shown, when the route returns a `Page`.
         after: Option<String>,
-        /// The page each row opens.
-        opens: Option<Opens>,
     },
 }
 
@@ -322,6 +334,11 @@ impl<'a> Reader<'a> {
             );
             return read;
         }
+        let path: Vec<Segment> = read
+            .address
+            .iter()
+            .flat_map(|(segments, _)| segments.clone())
+            .collect();
         let find_by = self.find_by(get("find_by"), route, load_at.clone());
         let listed = match &route.output {
             Some(Ty::List(item)) => Some((item.as_ref(), false)),
@@ -332,14 +349,17 @@ impl<'a> Reader<'a> {
         };
         let shows = match (listed, &route.output) {
             (Some((Ty::Named(item), paged)), _) => {
-                for item in ["show", "actions"] {
+                for item in ["show", "actions", "rows"] {
                     if let Some((_, span)) = get(item) {
                         self.report(
                             &rule::PAGE_PART_INVALID,
                             format!("`{item}:` is about one record, and `{load}` returns a list"),
                             (span, "not for a list"),
-                            "A list's page says what each row is in its words, and a row opens a page of its own where something can be done.",
-                            format!("Remove `{item}:`, or put it on the page a row opens"),
+                            "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
+                            match item {
+                                "actions" => "Put `actions:` in `each:`".to_string(),
+                                _ => format!("Remove `{item}:`, or put it on the page a row opens"),
+                            },
                         );
                     }
                 }
@@ -348,35 +368,36 @@ impl<'a> Reader<'a> {
                     false => None,
                 };
                 Shows::List {
-                    item: item.clone(),
+                    rows: self.each(get("each"), None, item, &path, &mut read.leads),
                     after,
-                    opens: get("each")
-                        .and_then(|(member, _)| self.each(member, item, &mut read.leads)),
                 }
             }
             (None, Some(Ty::Named(output))) => {
-                if let Some((_, span)) = get("each") {
+                let rows = get("rows")
+                    .and_then(|(member, key)| self.rows(member, key, output))
+                    .map(|(field, item)| {
+                        self.each(get("each"), Some(field), &item, &path, &mut read.leads)
+                    });
+                if let Some((_, span)) = get("each")
+                    && get("rows").is_none()
+                {
                     self.report(
                         &rule::PAGE_PART_INVALID,
                         format!("`each:` is about a list's rows, and `{load}` returns one record"),
                         (span, "no rows"),
-                        "`each:` says what a row of the list the page loads opens.",
-                        "Remove `each:`, or load a route that returns a `List` or a `Page`",
+                        "`each:` says what a row of a list opens, and what can be done with it.",
+                        format!("Add `rows: {output}.<field>` to list one of its fields, or load a route that returns a `List` or a `Page`"),
                     );
                 }
                 let facts = match get("show") {
                     Some((member, _)) => self.facts(member, output),
                     None => Vec::new(),
                 };
-                let segments: &[Segment] = read
-                    .address
-                    .as_ref()
-                    .map(|(segments, _)| segments.as_slice())
-                    .unwrap_or_default();
                 let page = button::Page {
-                    segments,
+                    segments: &path,
                     output,
                     moving: None,
+                    row: false,
                 };
                 Shows::Record {
                     output: output.clone(),
@@ -384,6 +405,7 @@ impl<'a> Reader<'a> {
                     buttons: get("actions")
                         .map(|(member, _)| self.buttons("", member, &page))
                         .unwrap_or_default(),
+                    rows,
                 }
             }
             _ => {
@@ -525,27 +547,110 @@ impl<'a> Reader<'a> {
         found
     }
 
-    /// `each: { goes_to: /styles/{style_id} }`: the page a row opens.
+    /// `rows: BasketView.lines`: the list the page's record holds, as its
+    /// field and what each row is.
+    fn rows(&mut self, member: &ast::Member, key: Span, output: &str) -> Option<(String, String)> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let named = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                    .then(|| tree::name_ref_text(field))?
+            });
+        let lists: Vec<(String, String)> = self
+            .lookup
+            .fields(output)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|field| match self.lookup.structure(&field.declared) {
+                Ty::List(item) => match *item {
+                    Ty::Named(item) if self.lookup.fields(&item).is_some() => {
+                        Some((field.name.clone(), item))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let found = lists
+            .iter()
+            .find(|(field, _)| named.as_ref() == Some(field))
+            .cloned();
+        if found.is_none() {
+            let all: Vec<String> = lists
+                .iter()
+                .map(|(field, _)| format!("`{output}.{field}`"))
+                .collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`rows:` isn't a list the page is given",
+                (span, "not a list of what its route returns"),
+                "A page that shows one record can list the rows one of its fields holds.",
+                match all.is_empty() {
+                    true => format!("Give `{output}` a field that is a `List` of an `Output`"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found
+    }
+
+    /// `each: { goes_to: /styles/{style_id} actions: { } }`: the page a row
+    /// opens, and what can be done with it.
     fn each(
         &mut self,
+        given: Option<(&ast::Member, Span)>,
+        field: Option<String>,
+        item: &str,
+        path: &[Segment],
+        leads: &mut Vec<(Opens, Option<String>, Span)>,
+    ) -> Listing {
+        let mut out = Listing {
+            field,
+            item: item.to_string(),
+            opens: None,
+            buttons: Vec::new(),
+        };
+        let Some((member, _)) = given else {
+            return out;
+        };
+        for (what, entry, key) in self.items(
+            member.block(),
+            "a list's `each:`",
+            &["goes_to", "actions"],
+            &[],
+        ) {
+            if what == "goes_to" {
+                out.opens = self.opened(&entry, key, item, leads);
+                continue;
+            }
+            let page = button::Page {
+                segments: path,
+                output: item,
+                moving: None,
+                row: true,
+            };
+            out.buttons = self.buttons("", &entry, &page);
+        }
+        out
+    }
+
+    fn opened(
+        &mut self,
         member: &ast::Member,
+        key: Span,
         item: &str,
         leads: &mut Vec<(Opens, Option<String>, Span)>,
     ) -> Option<Opens> {
-        let items = self.items(
-            member.block(),
-            "a list's `each:`",
-            &["goes_to"],
-            &["actions"],
-        );
-        let (_, goes, key) = items.first()?;
-        let (segments, span) = self.leads_to("goes_to", goes, key.clone())?;
-        let fields = self.lookup.fields(item).unwrap_or_default();
+        let (segments, span) = self.leads_to("goes_to", member, key)?;
         let mut from = Vec::new();
         for name in params(&segments) {
-            let held = |wanted: &str| fields.iter().any(|field| field.name == wanted);
-            let found = [name, "id"].into_iter().find(|wanted| held(wanted));
-            let Some(found) = found else {
+            let Some(found) = self.filled(item, name) else {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
                     format!("A row doesn't say its `{{{name}}}`"),
@@ -555,11 +660,21 @@ impl<'a> Reader<'a> {
                 );
                 return None;
             };
-            from.push((name.to_string(), found.to_string()));
+            from.push((name.to_string(), found));
         }
         let opens = Opens { segments, from };
         leads.push((opens.clone(), Some(item.to_string()), span));
         Some(opens)
+    }
+
+    /// The field of a row that fills the placeholder `name`: the one called
+    /// that, or its `id`.
+    pub(super) fn filled(&self, item: &str, name: &str) -> Option<String> {
+        let fields = self.lookup.fields(item).unwrap_or_default();
+        [name, "id"]
+            .into_iter()
+            .find(|wanted| fields.iter().any(|field| field.name == *wanted))
+            .map(ToString::to_string)
     }
 
     /// `links: { book: /repairs }`: other pages, whose address is always

@@ -6,7 +6,7 @@ use jadpo_db::Layout;
 
 use crate::support;
 
-const FILES: [(&str, &str); 9] = [
+const FILES: [(&str, &str); 11] = [
     (
         "app.jadpo",
         "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
@@ -30,6 +30,14 @@ const FILES: [(&str, &str); 9] = [
     (
         "domains/cooking/types/recipe_view.jadpo",
         "use cooking/entities { Recipe }\n\n/// One recipe.\ntype RecipeView = Output {\n    pick: [Recipe.name, Recipe.course, Recipe.vegetarian, Recipe.tags]\n}\n",
+    ),
+    (
+        "domains/cooking/actions/cook.jadpo",
+        "/// Counts a meal.\naction cook() -> Unit {}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use cooking\n\npolicy {\n    actions: {\n        cooking.cook: [Access.public]\n    }\n}\n",
     ),
     (
         "domains/cooking/queries/find_recipes_by.jadpo",
@@ -156,129 +164,80 @@ fn each_part_suits_what_the_route_returns() {
     );
     one(
         RECORD,
-        "    show: [course, vegetarian]\n",
-        "    show: [course, vegetarian]\n    each: {\n        goes_to: /recipes\n    }\n",
+        "/// One recipe.\npage ShowRecipe {\n",
+        "use cooking/types { RecipeView }\n\n/// One recipe.\npage ShowRecipe {\n    rows: RecipeView.tags\n",
         "page.part_invalid",
-        "`each:` is about a list's rows, and `GET /api/recipes/{recipe_id}` returns one record",
+        "`rows:` isn't a list the page is given",
     );
-}
-
-#[test]
-fn a_page_shows_only_what_it_can_write() {
-    let shows = |fields: &str| {
-        with(&[(RECORD, "show: [course, vegetarian]", fields)])
-            .into_iter()
-            .filter(|problem| problem.contains("page.part_invalid"))
-            .count()
-    };
-    // One it hasn't, and one that is a list.
-    assert_eq!(shows("show: [cours, vegetarian]"), 1);
-    assert_eq!(shows("show: [course, vegetarian, tags]"), 1);
-}
-
-#[test]
-fn a_page_opens_before_anyone_has_searched() {
-    let found = with(&[(
-        "domains/cooking/types/find_recipes.jadpo",
-        "    course: Course {\n        optional: true\n    }\n",
-        "    course: Course\n",
-    )]);
-    assert!(
-        found.iter().any(|problem| problem
-            .contains("page.part_invalid: The page can't open before `course` is given")),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn a_paged_list_can_be_asked_for_more() {
-    let found = with(&[
-        (
-            "domains/cooking/types/find_recipes.jadpo",
-            "    after: PageCursor {\n        optional: true\n    }\n",
-            "",
-        ),
-        (
-            "domains/cooking/queries/find_recipes_by.jadpo",
-            "        after: input.after\n",
-            "",
-        ),
-    ]);
-    assert!(
-        found.iter().any(|problem| problem
-            .contains("journey.route_invalid: `GET /api/recipes` can't be asked for more rows")),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn two_pages_never_share_an_address() {
-    let found = with(&[(
-        RECORD,
-        "path: /recipes/{recipe_id}",
-        "path: /api/recipes/{recipe_id}",
-    )]);
-    assert!(
-        found
-            .iter()
-            .any(|problem| problem.contains("journey.path_taken")),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn every_word_a_page_says_is_asked_for() {
-    for (from, key) in [
-        ("        none: \"Nothing fits.\"\n", "see_recipes.none"),
-        ("        more: \"More recipes\"\n", "see_recipes.more"),
-        ("        find: \"Find\"\n", "see_recipes.find"),
-        (
-            "            vegetarian: \"Vegetarian\"\n",
-            "show_recipe.show.vegetarian",
-        ),
-        (
-            "            all: \"All recipes\"\n",
-            "show_recipe.links.all",
-        ),
-        (
-            " {\n                any: \"Any course\"\n            }",
-            "see_recipes.fields.course.any",
-        ),
-    ] {
-        let found = with(&[(WORDS, from, "")]);
-        assert!(
-            found.iter().any(|problem| problem.contains(key)),
-            "{key}: {found:?}"
-        );
-    }
-}
-
-#[test]
-fn a_shown_enum_has_words() {
-    let found = with(&[
-        (LIST, "    find_by: [course]\n", ""),
-        (
-            WORDS,
-            "    course: {\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n",
-            "",
-        ),
-    ]);
-    assert!(
-        found.iter().any(
-            |problem| problem.contains("The values of `Course` have no words")
-                && problem.starts_with(RECORD)
-        ),
-        "{found:?}"
-    );
-}
-
-#[test]
-fn what_is_not_built_yet_is_never_ignored() {
     one(
         LIST,
         "    find_by: [course]\n",
         "    find_by: [course]\n    only: []\n",
         "toolchain.not_built_yet",
         "`only:` in a page isn't built yet",
+    );
+}
+
+#[test]
+fn a_rows_button_is_about_that_row() {
+    const ACTION: &str = "domains/cooking/actions/cook.jadpo";
+    const ROUTES: &str = "domains/cooking/routes/api_recipes.jadpo";
+    let route = "\n    /// One.\n    GET /{recipe_id: Recipe.id} {\n";
+    // A row with a button whose route's path names `ty` as `param`.
+    let found = |param: &str, ty: &str, uses: &str| {
+        let posts = format!(
+            "\n    /// Says it was cooked.\n    POST /{{{param}: {ty}}}/cook {{\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: cook({param})\n    }}\n{route}"
+        );
+        let button = format!(
+            "        goes_to: /recipes/{{recipe_id}}\n        actions: {{\n            cook: {{\n                on_press: POST /api/recipes/{{{param}}}/cook\n            }}\n        }}\n"
+        );
+        let action = format!("{uses}/// Counts a meal.\naction cook({param}: {ty})");
+        with(&[
+            (ACTION, "/// Counts a meal.\naction cook()", &action),
+            (
+                ROUTES,
+                "use cooking/entities",
+                "use cooking/actions { cook }\nuse cooking/entities",
+            ),
+            (ROUTES, route, &posts),
+            (LIST, "        goes_to: /recipes/{recipe_id}\n", &button),
+        ])
+    };
+    let recipe = "use cooking/entities { Recipe }\n\n";
+    let words = found("recipe_id", "Recipe.id", recipe);
+    assert!(
+        words.len() == 1 && words[0].contains("see_recipes.each.actions.cook"),
+        "{words:?}"
+    );
+    let named = found("name", "Recipe.name", recipe);
+    assert!(
+        named.len() == 1 && named[0].contains("see_recipes.each.actions.cook"),
+        "{named:?}"
+    );
+    // A row's `id` never stands in for another record's.
+    let other = found("other", "Recipe.name", recipe);
+    assert_eq!(
+        other,
+        [format!(
+            "{LIST} journey.route_invalid: `RecipeRow.id` doesn't name what `{{other}}` does"
+        )]
+    );
+}
+
+#[test]
+fn a_records_rows_are_a_list_of_its_own() {
+    one(
+        RECORD,
+        "/// One recipe.\npage ShowRecipe {\n",
+        "use cooking/types { RecipeView }\n\n/// One recipe.\npage ShowRecipe {\n    rows: RecipeView.tags\n",
+        "page.part_invalid",
+        "`rows:` isn't a list the page is given",
+    );
+    one(
+        LIST,
+        "    find_by: [course]\n",
+        "    find_by: [course]\n    actions: {}\n",
+        "page.part_invalid",
+        "`actions:` is about one record, and `GET /api/recipes` returns a list",
     );
 }

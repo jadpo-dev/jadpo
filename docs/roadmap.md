@@ -439,9 +439,9 @@ them to be built without waiting for a look at each (2026-12-28).
   `load_one:`. Changes reach open pages through channels (area 12), and a
   press made offline is kept or refused as the page says. A lifecycle move that
   no page or board offers is found here, since until then the staff half of an
-  app has nowhere to offer its moves. A general page's `only:` and the buttons
-  in a list's rows come with them.
-  Rows: area 22, "`only:` on a general page, and buttons in a list's rows".
+  app has nowhere to offer its moves. A general page's `only:` comes with
+  them.
+  Rows: area 22, "`only:` on a general page".
 - [ ] **PG10 Baskets** `opus · high`: a basket in a form is built. Left:
   something kept between visits with nobody signed in, choices that depend on
   each other, and a price that changes before paying. Names to confirm.

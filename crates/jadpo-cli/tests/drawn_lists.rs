@@ -50,7 +50,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/pages/see_recipes.jadpo",
-        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    each: {\n        goes_to: /recipes/{recipe_id}\n    }\n}\n",
+        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.secondary\n            }\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/show_recipe.jadpo",
@@ -58,7 +58,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
 ];
 
@@ -192,6 +192,34 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
         "{wrong}"
     );
     assert!(rows(&wrong).is_empty(), "{wrong}");
+
+    // A row's button acts on that row, and leaves the list as it was
+    // searched.
+    let searched = "/?course=dinner&vegetarian=yes";
+    let (_, html) = opened(searched);
+    let (_, row) = html.split_once("<ul class=\"rows\">").expect("rows");
+    assert!(row.contains(">I cooked Curry</button>"), "{html}");
+    let held = |name: &str| {
+        let (_, rest) = row
+            .split_once(&format!("name=\"{name}\" value=\""))
+            .expect("the field");
+        rest.split_once('"').expect("its value").0
+    };
+    let body = format!(
+        "_key={}&_press={}&_row.recipe_id={}",
+        held("_key"),
+        held("_press"),
+        held("_row.recipe_id"),
+    );
+    let form = [
+        ("content-type", "application/x-www-form-urlencoded"),
+        ("origin", origin),
+    ];
+    for _ in 0..2 {
+        assert_eq!(send("POST", searched, &form, &body).0, 303);
+    }
+    let (_, curry) = opened(rows(&html)[0].0);
+    assert!(curry.contains("<dt>Times cooked</dt><dd>1</dd>"), "{curry}");
 
     // A row opens its own page, which leaves out what there is none of.
     let soup = rows(&last)[0].0.to_string();

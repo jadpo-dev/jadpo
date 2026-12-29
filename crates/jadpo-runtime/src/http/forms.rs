@@ -852,7 +852,7 @@ fn rows(
 /// `request` as a caller of route `number`, whose address holds no
 /// placeholder, would send it.
 pub(super) fn call(app: &App<'_>, number: u32, request: &Request) -> Option<(Request, Found)> {
-    super::pages::asked(app.table, &[], number, request).map(|(mut call, found)| {
+    super::pages::asked(app.table, &[], number, request, &[]).map(|(mut call, found)| {
         if call.method == "HEAD" {
             call.method = HttpMethod::Get.name().to_string();
         }

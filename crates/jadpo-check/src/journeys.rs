@@ -33,7 +33,7 @@ pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show"
 
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
-pub use general::{Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
@@ -197,12 +197,22 @@ fn input_of<'d>(db: &'d dyn Db, project: Project, label: &str) -> Option<&'d str
 }
 
 impl PageModel {
-    /// What can be done with its record; nothing for a list.
-    pub fn buttons(&self) -> &[ButtonModel] {
+    /// The rows it lists.
+    pub fn rows(&self) -> Option<&Listing> {
         match &self.shows {
+            Shows::Record { rows, .. } => rows.as_ref(),
+            Shows::List { rows, .. } => Some(rows),
+        }
+    }
+
+    /// What can be done with its record, and with each of its rows.
+    pub fn buttons(&self) -> impl Iterator<Item = &ButtonModel> {
+        let own: &[ButtonModel] = match &self.shows {
             Shows::Record { buttons, .. } => buttons,
             Shows::List { .. } => &[],
-        }
+        };
+        own.iter()
+            .chain(self.rows().into_iter().flat_map(|rows| &rows.buttons))
     }
 
     fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
@@ -222,7 +232,7 @@ impl PageModel {
     fn facts(&self) -> (&str, &[String]) {
         match &self.shows {
             Shows::Record { output, facts, .. } => (output, facts),
-            Shows::List { item, .. } => (item, &[]),
+            Shows::List { rows, .. } => (&rows.item, &[]),
         }
     }
 }
@@ -250,10 +260,7 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
     if models(db, project).any(|page| {
         let (of, facts) = page.facts();
         !page.find_by.is_empty()
-            || page
-                .buttons()
-                .iter()
-                .any(|button| !button.fields.is_empty())
+            || page.buttons().any(|button| !button.fields.is_empty())
             || says_yes(of, facts)
     }) {
         return true;
@@ -726,6 +733,7 @@ impl<'a> Reader<'a> {
                         field: &followed.field,
                         lifecycle: &followed.lifecycle,
                     }),
+                    row: false,
                 };
                 let mut stages: Vec<StageModel> = followed
                     .stages

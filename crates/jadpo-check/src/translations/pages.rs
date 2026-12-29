@@ -27,7 +27,9 @@ use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, 
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::{FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in};
+use crate::journeys::{
+    ButtonModel, FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in,
+};
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
 
@@ -309,27 +311,35 @@ fn general_words(
             format!("The button that searches the page `{page}`."),
         );
     }
+    let presses = |key: &str, buttons: &[ButtonModel], about: &Shown, say: &mut _| {
+        for button in buttons {
+            button_words(lookup, key, page, button, about, say);
+        }
+    };
+    if let Some(rows) = model.rows() {
+        let row = written(lookup, &rows.item);
+        say(
+            format!("{key}.each"),
+            Kind::PageWords,
+            &row,
+            format!("What each row of the page `{page}` is called."),
+        );
+        say(
+            format!("{key}.each.{SAY}"),
+            Kind::PageText,
+            &row,
+            format!("The text under each row of the page `{page}`."),
+        );
+        presses(&format!("{key}.each"), &rows.buttons, &row, say);
+        say(
+            format!("{key}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the page `{page}` says when its list is empty."),
+        );
+    }
     match &model.shows {
-        Shows::List { item, after, .. } => {
-            let row = written(lookup, item);
-            say(
-                format!("{key}.each"),
-                Kind::PageWords,
-                &row,
-                format!("What each row of the page `{page}` is called."),
-            );
-            say(
-                format!("{key}.each.{SAY}"),
-                Kind::PageText,
-                &row,
-                format!("The text under each row of the page `{page}`."),
-            );
-            say(
-                format!("{key}.none"),
-                Kind::PageWords,
-                &nothing,
-                format!("What the page `{page}` says when its list is empty."),
-            );
+        Shows::List { after, .. } => {
             if after.is_some() {
                 say(
                     format!("{key}.more"),
@@ -341,25 +351,7 @@ fn general_words(
         }
         Shows::Record { facts, buttons, .. } => {
             fact_words(key, page, facts, say);
-            for button in buttons {
-                let label = format!("{key}.actions.{}", button.name);
-                let of = format!("the button `{}` on the page `{page}`", button.name);
-                say(
-                    label.clone(),
-                    Kind::PageWords,
-                    &about,
-                    format!("What {of} says."),
-                );
-                if button.needs.is_some() {
-                    say(
-                        format!("{label}.needs"),
-                        Kind::PageWords,
-                        &about,
-                        format!("Why {of} can't be pressed yet."),
-                    );
-                }
-                field_words(lookup, &label, page, &button.fields, say);
-            }
+            presses(key, buttons, &about, say);
         }
     }
     for (name, _) in &model.links {
@@ -370,6 +362,34 @@ fn general_words(
             format!("The link `{name}` on the page `{page}`."),
         );
     }
+}
+
+/// What the button `button` says, worded under `above`.
+fn button_words(
+    lookup: &Lookup<'_>,
+    above: &str,
+    page: &str,
+    button: &ButtonModel,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let label = format!("{above}.actions.{}", button.name);
+    let of = format!("the button `{}` on the page `{page}`", button.name);
+    say(
+        label.clone(),
+        Kind::PageWords,
+        about,
+        format!("What {of} says."),
+    );
+    if button.needs.is_some() {
+        say(
+            format!("{label}.needs"),
+            Kind::PageWords,
+            about,
+            format!("Why {of} can't be pressed yet."),
+        );
+    }
+    field_words(lookup, &label, page, &button.fields, say);
 }
 
 /// What a wording can write: the fields of the type of this name.

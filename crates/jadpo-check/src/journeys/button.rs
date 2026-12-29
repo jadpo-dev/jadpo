@@ -62,6 +62,9 @@ pub struct ButtonModel {
     pub needs: Option<(Option<String>, String)>,
     /// Each failure whose words are shown, and the answer to go back to.
     pub refused: Vec<(String, Option<String>)>,
+    /// Each placeholder of the route that the button's row fills, and the
+    /// field that does.
+    pub from: Vec<(String, String)>,
 }
 
 /// What the action called `name` does to records, itself or through the
@@ -131,6 +134,8 @@ pub(super) struct Page<'m> {
     pub output: &'m str,
     /// What moves the record on; none for a page that follows none.
     pub moving: Option<Moving<'m>>,
+    /// Whether `output` is one row of its list.
+    pub row: bool,
 }
 
 /// The entity whose lifecycle a page follows, and its stage field.
@@ -199,16 +204,50 @@ impl Reader<'_> {
             .map_or_else(|| key.clone(), |value| self.span(&value));
         let (label, route) = self.route(press, key.clone(), &ON_PRESS)?;
         let has = params(page.segments);
-        if let Some(missing) = params(&route.segments)
-            .into_iter()
-            .find(|name| !has.contains(name))
-        {
+        let mut from = Vec::new();
+        let mut unfilled = None;
+        for name in params(&route.segments) {
+            if has.contains(&name) {
+                continue;
+            }
+            match self.filled(page.output, name).filter(|_| page.row) {
+                Some(field) => from.push((name.to_string(), field)),
+                None => unfilled = unfilled.or(Some(name)),
+            }
+        }
+        if let Some(missing) = unfilled {
+            if page.row {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("A row doesn't say its `{{{missing}}}`"),
+                    (press_at, "nothing to fill it with"),
+                    "What a row's button needs in its route's path comes from the row, or from the page's own address.",
+                    format!("Add `{missing}` or `id` to `{}`", page.output),
+                );
+                return None;
+            }
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
                 format!("Nothing gives `on_press:` its `{{{missing}}}`"),
                 (press_at, "needs a value"),
                 "What a button's route needs in its path comes from the page's own address.",
                 format!("Put `{{{missing}}}` in the page's `path:`, or name another route"),
+            );
+            return None;
+        }
+        if let Some((name, field)) = from
+            .iter()
+            .find(|(name, field)| !self.fills(route, name, page.output, field))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!(
+                    "`{}.{field}` doesn't name what `{{{name}}}` does",
+                    page.output
+                ),
+                (press_at, "another kind of value"),
+                "The route a row's button calls finds its record by the value in its path, so both have the same type.",
+                format!("Add `{name}` to `{}`, with the type `{label}` takes", page.output),
             );
             return None;
         }
@@ -251,7 +290,24 @@ impl Reader<'_> {
             fields,
             needs,
             refused,
+            from,
         })
+    }
+
+    /// Whether `item.field` is the kind of value the route's `{name}` is.
+    fn fills(&self, route: &RouteModel, name: &str, item: &str, field: &str) -> bool {
+        let wanted = route.segments.iter().find_map(|segment| match segment {
+            Segment::Param { name: held, ty } if held == name => Some(ty),
+            _ => None,
+        });
+        let given = self
+            .lookup
+            .fields(item)
+            .and_then(|fields| fields.iter().find(|held| held.name == field));
+        match (wanted, given) {
+            (Some(wanted), Some(given)) => *wanted == given.declared || *wanted == Ty::Error,
+            _ => true,
+        }
     }
 
     /// Whether the button's action can move the record on from this stage:
