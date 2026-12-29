@@ -412,7 +412,11 @@ impl Drivers {
     pub fn build(connections: &[Connection], started: &Started, supplies: &Supplies) -> Drivers {
         let mut out = Drivers {
             #[cfg(feature = "postgres")]
-            at_once: supplies.at_once,
+            at_once: supplies
+                .share
+                .as_ref()
+                .map(crate::postgres::Share::at_once)
+                .or(supplies.at_once),
             ..Drivers::default()
         };
         // One package driver for every connection the runtime makes HTTP

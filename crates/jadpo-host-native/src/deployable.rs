@@ -56,6 +56,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use jadpo_drivers::factory::Unbuilt;
+use jadpo_drivers::postgres::Share;
 use jadpo_runtime::compiled::Program;
 use jadpo_runtime::config::ConfigValues;
 use jadpo_runtime::deployable::{
@@ -71,9 +72,10 @@ use jadpo_runtime::{Database, Executor, Host, LocalFuture};
 use jadpo_std::{ScheduleTrigger, Unreadable};
 use serde_json::{Value, json};
 
+use crate::connections::{Needs, Shares};
 use crate::http::{AppHandler, Handler, MakeHandler, WorkerThread, serve};
 use crate::tracked::unless;
-use crate::{DRAIN_GRACE, Drivers, NativeHost, Runtime, deployable_supplies};
+use crate::{DRAIN_GRACE, Drivers, NativeHost, Runtime, Supplies, deployable_supplies};
 
 /// What a generated deployable's `main` hands [`run`]: the program, its
 /// build stamp and each store's migrations, shared with the Workers host
@@ -186,13 +188,19 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     let environment = |name: &str| std::env::var(name).ok();
     let address = listen_address(environment("HOST"), environment("PORT"))
         .map_err(|why| vec![problem("address_invalid", why)])?;
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let needs = Needs::of(program.plan());
+    let shares = shares(cores, needs)?;
+    // Its checks run one after another before a worker starts, and have
+    // closed what they opened by then.
+    let checking = shares_at_rest(needs)?;
     let trigger = trigger(&program);
-    let unbuilt = check_stores(deployable, &program, &stop, log)?;
+    let unbuilt = check_stores(deployable, &program, &checking, &stop, log)?;
     if !stop.load(Ordering::SeqCst) {
-        replay_erasures(&program, &stop, log)?;
+        replay_erasures(&program, &checking, &stop, log)?;
     }
     if !stop.load(Ordering::SeqCst) {
-        check_field_keys(&program, &stop)?;
+        check_field_keys(&program, &checking, &stop)?;
     }
     if stop.load(Ordering::SeqCst) {
         log.event("runtime.stopped", []);
@@ -243,7 +251,25 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             format!("It couldn't listen on {address}: {error}."),
         )]
     })?;
-    let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = shares.workers;
+    if workers < cores {
+        log.event(
+            "runtime.workers_limited",
+            [
+                ("workers", Value::from(workers)),
+                ("cores", Value::from(cores)),
+                ("database_connections", Value::from(shares.total)),
+                (
+                    "message",
+                    Value::from(format!(
+                        "It starts {workers} workers rather than one for each of {cores} cores, since each needs database connections of its own and it may open {}. Raise `{}` to use every core.",
+                        shares.total,
+                        crate::connections::VARIABLE
+                    )),
+                ),
+            ],
+        );
+    }
     let unsent = telemetry_unsent(deployable, &program, &values, log);
     let routing = fabric.clone();
     let server = serve(
@@ -257,6 +283,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             unsent,
             services.addresses(),
             fabric,
+            shares,
         ),
     )
     .map_err(|error| {
@@ -270,6 +297,10 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
         [
             ("address", Value::from(server.address().to_string())),
             ("workers", Value::from(workers)),
+            (
+                "database_connections",
+                shares.any().then_some(shares.total).into(),
+            ),
             ("trigger", Value::from(trigger.name())),
             ("unbuilt", self::unbuilt(&unbuilt)),
             (
@@ -304,6 +335,28 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     Ok(())
 }
 
+/// How the total of database connections the environment sets, or the
+/// default, is divided between a worker for each of `cores`.
+fn shares(cores: usize, needs: Needs) -> Result<Shares, Vec<Value>> {
+    // One that isn't UTF-8 is no number, rather than unset.
+    let given = std::env::var_os(crate::connections::VARIABLE)
+        .map(|value| value.to_string_lossy().into_owned());
+    crate::connections::total(given)
+        .and_then(|given| Shares::new(given, cores, needs))
+        .map_err(|why| vec![problem("database_connections_invalid", why)])
+}
+
+/// [`shares`] for work on one thread that listens on nothing and holds no
+/// lock: what the start checks, and a `tick`.
+fn shares_at_rest(needs: Needs) -> Result<Shares, Vec<Value>> {
+    shares(1, needs.at_rest())
+}
+
+/// What one worker's drivers are built from, its stores drawing on `share`.
+fn worker_supplies(share: Share) -> Supplies {
+    deployable_supplies().with_share(share)
+}
+
 /// SIGTERM and ctrl-c, watched.
 fn watched() -> Result<Arc<AtomicBool>, Vec<Value>> {
     crate::stop_signals().map_err(|error| {
@@ -328,6 +381,7 @@ fn watched() -> Result<Arc<AtomicBool>, Vec<Value>> {
 fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
     let stop = watched()?;
     let (program, values) = configured(deployable)?;
+    let shares = shares_at_rest(Needs::of(program.plan()))?;
     let runtime = Runtime::new().map_err(|error| {
         vec![problem(
             "runtime",
@@ -338,7 +392,7 @@ fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
+            &worker_supplies(shares.share(0)),
         ),
         None => Drivers::default(),
     };
@@ -481,6 +535,7 @@ fn handlers(
     unsent: Option<Arc<dyn Unsent + Send + Sync>>,
     services: crate::services::Addresses,
     fabric: Option<Arc<crate::matter::MatterFabric>>,
+    shares: Shares,
 ) -> MakeHandler {
     // Whether each device's socket is open, which every worker's
     // `/health/ready` reads (chunk WS4).
@@ -498,8 +553,7 @@ fn handlers(
             Some(started) => Drivers::build(
                 &program.runtime().connections,
                 &started,
-                &deployable_supplies()
-                    .for_work(jadpo_runtime::serve::at_once(program.plan()))
+                &worker_supplies(shares.share(worker.index()))
                     .with_sockets(Arc::clone(&sockets))
                     .with_brokers(Arc::clone(&brokers)),
             ),
@@ -549,6 +603,7 @@ fn handlers(
 fn check_stores(
     deployable: &Deployable,
     program: &Program,
+    shares: &Shares,
     stop: &AtomicBool,
     log: &Log,
 ) -> Result<Vec<Unbuilt>, Vec<Value>> {
@@ -562,7 +617,7 @@ fn check_stores(
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
+            &worker_supplies(shares.share(0)),
         ),
         None => Drivers::default(),
     };
@@ -616,7 +671,12 @@ fn check_stores(
 /// yet as [`check_stores`] does. A stop that comes meanwhile ends it, for
 /// the caller to see; a replay that can't finish stops the start, since a
 /// restored backup would otherwise serve someone erased.
-fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<(), Vec<Value>> {
+fn replay_erasures(
+    program: &Program,
+    shares: &Shares,
+    stop: &AtomicBool,
+    log: &Log,
+) -> Result<(), Vec<Value>> {
     let logged = program
         .plan()
         .events()
@@ -634,7 +694,7 @@ fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<()
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
+            &worker_supplies(shares.share(0)),
         ),
         None => Drivers::default(),
     };
@@ -663,7 +723,11 @@ fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<()
 /// Checks the field key it was given opens what each sealed field holds,
 /// before anything is served (area 15, "What a restore needs"; chunk O5): a
 /// restored backup sealed with a key it wasn't given stops the start.
-fn check_field_keys(program: &Program, stop: &AtomicBool) -> Result<(), Vec<Value>> {
+fn check_field_keys(
+    program: &Program,
+    shares: &Shares,
+    stop: &AtomicBool,
+) -> Result<(), Vec<Value>> {
     let Some(started) = program.started() else {
         return Ok(());
     };
@@ -679,7 +743,7 @@ fn check_field_keys(program: &Program, stop: &AtomicBool) -> Result<(), Vec<Valu
     let drivers = Drivers::build(
         &program.runtime().connections,
         &started,
-        &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
+        &worker_supplies(shares.share(0)),
     );
     let host = NativeHost::new().with_drivers(drivers);
     let checked = jadpo_runtime::deployable::check_field_keys(&host, program.plan(), &started);

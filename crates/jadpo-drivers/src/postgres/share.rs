@@ -169,7 +169,7 @@ impl Share {
     }
 
     /// The most connections it was told one piece of work has open.
-    pub(super) fn at_once(&self) -> usize {
+    pub fn at_once(&self) -> usize {
         self.0.at_once.get()
     }
 
