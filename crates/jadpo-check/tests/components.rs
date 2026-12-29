@@ -733,3 +733,17 @@ fn a_component_is_its_domains_own_and_in_its_folder() {
     let found = with(&[(DECLARED, "component Piles", "public component Piles")]);
     assert_eq!(found.len(), 1, "{found:?}");
 }
+
+#[test]
+fn a_mistake_in_a_component_isnt_said_of_the_css_too() {
+    let css = ("app.css", ".rail { margin: 0 }\n");
+    let mut files = FILES.to_vec();
+    files.push(css);
+    let of_css = |problems: Vec<String>| -> Vec<String> {
+        let own = problems.into_iter().filter(|held| held.contains("app.css"));
+        own.collect()
+    };
+    assert_eq!(of_css(changed(&files, &[])).len(), 1);
+    let broken = changed(&files, &[(TEMPLATE, "<p role", "<p onclick=\"go()\" role")]);
+    assert_eq!(of_css(broken), Vec::<String>::new());
+}

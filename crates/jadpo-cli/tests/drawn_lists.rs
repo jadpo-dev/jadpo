@@ -13,6 +13,14 @@ use crate::support::cli::Jadpo;
 
 const FILES: &[(&str, &str)] = &[
     (
+        "domains/cooking/types/recipes_found.jadpo",
+        "/// How many recipes fit.\ntype RecipesFound = Output {\n    how_many: Int\n}\n",
+    ),
+    (
+        "domains/cooking/queries/count_recipes.jadpo",
+        "use cooking/entities { Recipe }\nuse cooking/types { FindRecipes, RecipesFound }\n\n/// How many fit.\nquery count_recipes(input: FindRecipes) -> RecipesFound {\n    from: Recipe\n    where_present: Recipe.course == input.course\n    where_present: Recipe.vegetarian == input.vegetarian\n    where_present: Recipe.minutes <= input.most_minutes\n    aggregate: {\n        how_many: count()\n    }\n}\n",
+    ),
+    (
         "domains/cooking/types/course.jadpo",
         "/// When in a meal it is eaten.\ntype Course = Enum {\n    starter\n    dinner\n    pudding\n}\n",
     ),
@@ -46,11 +54,11 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/routes/api_recipes.jadpo",
-        "use cooking/actions { cook }\nuse cooking/entities { Recipe }\nuse cooking/queries { find_recipes_by, recipe_by_id }\nuse cooking/types { FindRecipes, RecipeRow, RecipeView }\n\n/// Recipes.\nroutes ApiRecipes {\n    prefix: /api/recipes\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: FindRecipes\n        output: Page<RecipeRow>\n        run: find_recipes_by(input)\n    }\n\n    /// One.\n    GET /{recipe_id: Recipe.id} {\n        authentication: RouteAuthentication.none\n        output: RecipeView\n        run: recipe_by_id(recipe_id)\n    }\n\n    /// Says it was cooked.\n    POST /{recipe_id: Recipe.id}/cook {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: cook(recipe_id)\n    }\n}\n",
+        "use cooking/actions { cook }\nuse cooking/entities { Recipe }\nuse cooking/queries { count_recipes, find_recipes_by, recipe_by_id }\nuse cooking/types { FindRecipes, RecipeRow, RecipeView, RecipesFound }\n\n/// Recipes.\nroutes ApiRecipes {\n    prefix: /api/recipes\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: FindRecipes\n        output: Page<RecipeRow>\n        run: find_recipes_by(input)\n    }\n\n    /// How many fit.\n    GET /count {\n        authentication: RouteAuthentication.none\n        input: FindRecipes\n        output: RecipesFound\n        run: count_recipes(input)\n    }\n\n    /// One.\n    GET /{recipe_id: Recipe.id} {\n        authentication: RouteAuthentication.none\n        output: RecipeView\n        run: recipe_by_id(recipe_id)\n    }\n\n    /// Says it was cooked.\n    POST /{recipe_id: Recipe.id}/cook {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: cook(recipe_id)\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/see_recipes.jadpo",
-        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.secondary\n            }\n        }\n    }\n}\n",
+        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    found: GET /api/recipes/count\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.secondary\n            }\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/show_recipe.jadpo",
@@ -58,7 +66,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
     (
         "domains/cooking/entities/shelf.jadpo",
@@ -318,12 +326,21 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
     let (_, first) = opened("/");
     assert_eq!(names(&first), ["Apple pie", "Beef stew"], "{first}");
     assert!(first.contains("<p>90 minutes</p>"), "{first}");
+    // All there are, on every page of them, and those that fit once it is
+    // narrowed down.
+    let found = |html: &str, many: u32| {
+        let said = format!("<p class=\"found\">Recipes: {many}</p>");
+        assert!(html.contains(&said), "{many}: {html}");
+    };
+    found(&first, 5);
     let (status, second) = opened(&format!("/{}", more(&first).expect("more")));
     assert_eq!(status, 200, "{second}");
     assert_eq!(names(&second), ["Curry", "Fish pie"], "{second}");
     let (_, last) = opened(&format!("/{}", more(&second).expect("more")));
     assert_eq!(names(&last), ["Soup &amp; &lt;bread&gt;"], "{last}");
     assert_eq!(more(&last), None);
+    found(&last, 5);
+    found(&opened("/?course=dinner").1, 3);
 
     // Narrowed down as a browser sends its form, blanks and all, and what
     // was picked is still picked, on the next page too.

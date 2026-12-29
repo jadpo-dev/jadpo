@@ -668,6 +668,98 @@ fn what_someone_agrees_to_is_sent_as_it_was_shown() {
     }
 }
 
+/// `FILES`, where what a coat costs depends on how soon it is wanted too.
+fn in_a_hurry() -> Vec<(&'static str, String)> {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    let mut change = |path: &str, from: &str, to: &str| {
+        let text = files.iter_mut().find(|(held, _)| held.ends_with(path));
+        let (_, text) = text.expect("the file");
+        assert_eq!(text.matches(from).count(), 1, "{path}: {from}");
+        *text = text.replace(from, to);
+    };
+    let input = "types/purchase_input.jadpo";
+    change(
+        input,
+        "{ Cut, Dye }",
+        "{ Cut, Dye }\nuse coats/types { Hurry }",
+    );
+    change(
+        input,
+        "    cost: Money",
+        "    hurry: Hurry\n    cost: Money",
+    );
+    let show = "actions/show_cost.jadpo";
+    change(show, "{ CostView }", "{ CostInput, CostView, Hurry }");
+    change(show, "(cut_id: Cut.id)", "(input: CostInput)");
+    change(
+        show,
+        "    if (cut_id ==",
+        "    if (input.hurry == Hurry.soon) {\n        return CostView {\n            cost: money.from_minor(9900, Currency.gbp)\n        }\n    }\n    if (input.cut_id ==",
+    );
+    let buy = "actions/buy_coat.jadpo";
+    change(buy, "{ PurchaseInput,", "{ CostInput, PurchaseInput,");
+    change(
+        buy,
+        "show_cost(input.cut_id).cost",
+        "show_cost(CostInput {\n        cut_id: input.cut_id\n        hurry: input.hurry\n    }).cost",
+    );
+    let routes = "routes/api_coats.jadpo";
+    change(routes, "{ CostView,", "{ CostInput, CostView,");
+    change(
+        routes,
+        "/cuts/{cut_id: Cut.id}/cost {",
+        "/cost {\n        input: CostInput",
+    );
+    change(routes, "show_cost(cut_id)", "show_cost(input)");
+    change(routes, "{ Cut, Dye,", "{ Dye,");
+    let page = "journeys/get_coat.jadpo";
+    change(page, "[street]", "[street, hurry]");
+    change(page, "/api/coats/cuts/{cut_id}/cost", "/api/coats/cost");
+    change(
+        "coats/translations/en_gb.jadpo",
+        "                        street: \"Street\"\n",
+        "                        street: \"Street\"\n                        hurry: \"How soon?\"\n",
+    );
+    change(
+        "coats/translations/en_gb.jadpo",
+        "    cost_changed:",
+        "    hurry: {\n        usual: \"In a week\"\n        soon: \"Tomorrow\"\n    }\n    cost_changed:",
+    );
+    files.push((
+        "domains/coats/types/hurry.jadpo",
+        "/// How soon a coat is wanted.\ntype Hurry = Enum {\n    usual\n    soon\n}\n".to_string(),
+    ));
+    files.push((
+        "domains/coats/types/cost_input.jadpo",
+        "use coats/entities { Cut }\nuse coats/types { Hurry }\n\n/// What a coat's cost depends on.\ntype CostInput = Input {\n    cut_id: Cut.id\n    hurry: Hurry\n}\n".to_string(),
+    ));
+    files
+}
+
+#[test]
+fn what_someone_agrees_to_depends_on_an_answer_no_address_can_hold() {
+    let files = in_a_hurry();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    for (hurry, cost) in [("usual", "£40.00"), ("soon", "£99.00")] {
+        let html = go(&root, TOTE, &opened(&root), &[("dye_id", MOSS)], "next");
+        let html = at(&html, 200, "Where to?");
+        let sent = [("street", "Mill Lane"), ("hurry", hurry)];
+        let html = at(&go(&root, TOTE, &html, &sent, "next"), 200, "Which size?");
+        let html = go(&root, TOTE, &html, &[("cut_id", SMALL)], "next");
+        let html = at(&html, 200, "Is that right?");
+        has(&html, &["To pay", cost]);
+        let sent = go(&root, TOTE, &html, &[], "send");
+        assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
+    }
+}
+
 #[test]
 fn what_a_browser_keeps_is_made_to_show_what_it_comes_to() {
     let (_dir, root) = project(FILES);

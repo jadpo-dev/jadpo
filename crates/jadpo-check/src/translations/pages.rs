@@ -480,6 +480,14 @@ fn general_words(
             button_words(lookup, key, page, button, about, say);
         }
     };
+    if let Some(found) = &model.found {
+        say(
+            format!("{key}.found"),
+            Kind::PageWords,
+            &written(lookup, &found.output),
+            format!("How many the page `{page}` says there are."),
+        );
+    }
     if let Some(rows) = model.rows() {
         row_words(lookup, key, page, rows, say);
     }
@@ -819,6 +827,15 @@ fn form_words(
         &nothing,
         format!("The button that sends the answers to the page `{page}`."),
     );
+    if let Some(shown) = &form.check {
+        row_words(lookup, &check, page, &shown.rows, say);
+        say(
+            format!("{check}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("What is said when the page `{page}` has nothing to list there."),
+        );
+    }
 }
 
 /// The last name of a dotted key.

@@ -124,11 +124,21 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
 - **A search is the page's query,** so the address holds it: it can be shared
   and gone back to, and a reload repeats it. What the page didn't ask for is
   left out of the route's query, since mail programs add to links.
+- **How many there are is a route of its own,** `found: GET /recipes/count`,
+  since counting reads every row that fits and only some lists are worth that.
+  A `Page` that always counted would make every list pay. To confirm: `found:`.
 - **More rows are a link, not a number of pages.** The queries page by a
   cursor, which knows only what comes next, and counting every row costs as much
   as reading them.
 - **Links are checked against the app's pages,** so an address can be changed
   safely.
+
+- **What someone is about to send is listed under `check:`,** with a route of its
+  own, as `load:`, `rows:` and `each:` do on a page. The words for that step are
+  under `check:` already. To confirm: `check: { load: rows: each: }`.
+- **An earlier answer fills a route's `input:` as well as its path,** by the same
+  name. An enum still can't be in a path, so a price that depends on one can now
+  be worked out, and the rule for addresses is unchanged.
 
 ## An app's own components
 

@@ -32,7 +32,9 @@ pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project
     // template, are read as records, as the loader reads them.
     let template = |path: &str| {
         layout == Layout::Project
-            && (jadpo_db::is_template(path) || jadpo_db::is_component_file(path))
+            && (jadpo_db::is_template(path)
+                || jadpo_db::is_component_file(path)
+                || path == jadpo_db::APP_CSS)
     };
     let templates: Vec<Record> = files
         .iter()
@@ -193,7 +195,9 @@ pub fn project_in_path_order(db: &Database, layout: Layout, files: &[(&str, &str
     // template, are read as records, as the loader reads them.
     let template = |path: &str| {
         layout == Layout::Project
-            && (jadpo_db::is_template(path) || jadpo_db::is_component_file(path))
+            && (jadpo_db::is_template(path)
+                || jadpo_db::is_component_file(path)
+                || path == jadpo_db::APP_CSS)
     };
     let mut inputs: Vec<File> = files
         .iter()

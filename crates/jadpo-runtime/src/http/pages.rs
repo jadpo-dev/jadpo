@@ -212,8 +212,28 @@ pub(super) async fn answer(
             Err(fault) => response.fault = fault,
         }
     }
+    let mut found = None;
+    if response.status == 200
+        && let Some(counts) = &page.found
+    {
+        let query = searched.counted(page);
+        let mut counted = listing::counted(
+            app,
+            executor,
+            ctx,
+            request,
+            request_id,
+            (page, counts),
+            query,
+        )
+        .await;
+        found = listing::count(app, counts, &counted);
+        // The list is there without it, so only whoever runs the app is told.
+        response.fault = response.fault.take().or_else(|| counted.fault.take());
+    }
     let shown = Shown {
         page,
+        found: found.as_ref(),
         refresh_on: page.refresh_on.as_ref().map(|to| filled(to, page, request)),
         element,
         searched: &searched,
@@ -565,6 +585,7 @@ pub(super) async fn called_with_kept(
         else {
             return Err(Box::new(runtime_failure(INVALID_REQUEST, request_id, None)));
         };
+        call.query = sought(app.table, calling.number, calling.row);
         if let Some(body) = &calling.body {
             call.headers
                 .push(("content-type".into(), "application/json".into()));
@@ -814,6 +835,29 @@ pub(super) fn pairs(text: &str) -> Vec<(String, String)> {
 
 const FORM: &str = "application/x-www-form-urlencoded";
 
+/// Whether `name` is a placeholder of `route`'s path.
+pub(super) fn in_path(route: &jadpo_std::http::RoutePlan, name: &str) -> bool {
+    route
+        .segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Param { name: own, .. } if own == name))
+}
+
+/// What a `GET` route is asked of `row` beside its path, as a query string:
+/// each value its placeholders don't take and that was given.
+pub(super) fn sought(table: &RouteTable, number: u32, row: &[(String, String)]) -> Option<String> {
+    let route = table.routes.get(number as usize)?;
+    if route.method != HttpMethod::Get {
+        return None;
+    }
+    let parts: Vec<String> = row
+        .iter()
+        .filter(|(name, value)| !value.is_empty() && !in_path(route, name))
+        .map(|(name, value)| format!("{name}={}", percent_encode(value)))
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("&"))
+}
+
 /// `request` as a caller of route `number` would send it: the route's own
 /// method and path, each placeholder as the page's address was sent it, no
 /// body and nothing that spoke of one; and what finding that route gives.
@@ -950,6 +994,8 @@ pub(super) struct Shown<'a> {
     pub page: &'a PagePlan,
     /// Its `refresh_on:`, with what its address gives it.
     refresh_on: Option<String>,
+    /// How many its list has, as what counts them answered.
+    found: Option<&'a Value>,
     /// Its component, drawn.
     element: Option<String>,
     /// What its address says it is searched by.
@@ -1253,6 +1299,10 @@ fn body(
     }
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     if page.board.is_none() {
+        if let (Some(found), Some(counts)) = (shown.found, &page.found) {
+            let words = escape_html(&reader.said(&counts.words, found)?);
+            inside.push_str(&format!("<p class=\"found\">{words}</p>"));
+        }
         inside.push_str(&listing::sorts(reader, shown)?);
     }
     if let Some(list) = &page.list {

@@ -16,19 +16,20 @@ use super::board::{self, Board, SortModel};
 use super::button::{self, ButtonModel, Look};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
-use super::{LOAD, Reader, form_address, journeys_in, params};
+use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
 use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 13] = [
+pub const ITEMS: [&str; 14] = [
     "path",
     "load",
     "sections",
     "refresh_on",
     "find_by",
+    "found",
     "sort",
     "rows",
     "each",
@@ -40,7 +41,8 @@ pub const ITEMS: [&str; 13] = [
 ];
 
 /// What a page has only when it loads something.
-const LOADED: [&str; 9] = [
+const LOADED: [&str; 10] = [
+    "found",
     "sort",
     "refresh_on",
     "find_by",
@@ -63,6 +65,22 @@ pub struct Link {
     /// The button it looks like, when it looks like one.
     pub look: Option<Look>,
 }
+
+/// `found:`: how many there are of what a list shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Found {
+    /// The route that counts them, as `jadpo routes` prints it.
+    pub load: String,
+    /// The type it returns, whose fields the words may write.
+    pub output: String,
+}
+
+const FOUND: Named = Named {
+    item: "found",
+    takes: Takes::Get,
+    example: "GET",
+    reason: "How many there are is what one of the app's `GET` routes returns, since a page of a list holds only some of them.",
+};
 
 /// Where a page leads: another page's address, and the field that gives
 /// each of its placeholders.
@@ -130,6 +148,8 @@ pub struct PageModel {
     pub input: Option<String>,
     /// The answers it is searched by: fields of the route's input.
     pub find_by: Vec<FieldModel>,
+    /// What counts them all.
+    pub found: Option<Found>,
     /// Whether what it shows is something the browser keeps, which it may
     /// have none of yet.
     pub keeps: bool,
@@ -398,6 +418,7 @@ impl<'a> Reader<'a> {
                     refresh_on: None,
                     input: None,
                     find_by: Vec::new(),
+                    found: None,
                     keeps: false,
                     sort: Vec::new(),
                     shows: Shows::Words { sections },
@@ -609,6 +630,21 @@ impl<'a> Reader<'a> {
                 self.sorts(&get, (item, each), &load, paged)
             }
         };
+        let listed = matches!(shows, Shows::List { .. } | Shows::Drawn { .. });
+        let found = match get("found") {
+            Some((_, span)) if !listed => {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`found:` is about a list, and `{load}` returns one record"),
+                    (span, "nothing to count"),
+                    "`found:` says how many there are of what a page lists.",
+                    "Remove `found:`, or load a route that returns a `List` or a `Page`",
+                );
+                None
+            }
+            Some((member, key)) => self.counted(member, key, &path, &find_by),
+            None => None,
+        };
         if let Some((segments, _)) = &read.address {
             read.model = Some(Arc::new(PageModel {
                 name: name.to_string(),
@@ -617,6 +653,7 @@ impl<'a> Reader<'a> {
                 refresh_on,
                 input: route.input.clone(),
                 find_by,
+                found,
                 keeps,
                 shows,
                 sort,
@@ -772,6 +809,80 @@ impl<'a> Reader<'a> {
             );
         }
         found
+    }
+
+    /// `found: GET /clothes/count`: a route that counts what the page lists,
+    /// searched by all the page is.
+    fn counted(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        path: &[Segment],
+        find_by: &[FieldModel],
+    ) -> Option<Found> {
+        let at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (load, route) = self.route(member, key, &FOUND)?;
+        let has = params(path);
+        if let Some(missing) = params(&route.segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `found:` its `{{{missing}}}`"),
+                (at, "needs a value"),
+                "What the route that counts needs in its path comes from the page's own address.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or count with a route that doesn't need it"),
+            );
+            return None;
+        }
+        let output = match &route.output {
+            Some(Ty::Named(output)) if self.lookup.fields(output).is_some() => output.clone(),
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{load}` doesn't return one record"),
+                    (at, "nothing to say how many"),
+                    FOUND.reason,
+                    "Name a route whose `output:` is an `Output` with the number in a field",
+                );
+                return None;
+            }
+        };
+        let takes = route
+            .input
+            .as_deref()
+            .and_then(|input| self.lookup.fields(input))
+            .unwrap_or_default();
+        // A filter it doesn't know would leave it counting others too.
+        let ignored = find_by.iter().find(|asked| {
+            !takes
+                .iter()
+                .any(|field| field.name == asked.name && field.header.is_none())
+        });
+        if let Some(ignored) = ignored {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("`{load}` doesn't take `{}`", ignored.name),
+                (at, "would count others too"),
+                "The page is searched by it, so a count that leaves it out isn't of what the page shows.",
+                format!("Add `{}` to the input of `{load}`", ignored.name),
+            );
+            return None;
+        }
+        if let Some(needed) = takes.iter().find(|field| required(field)) {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `found:` its `{}`", needed.name),
+                (at, "needs a value"),
+                "The page is opened before anyone has searched it, so the route has to answer without.",
+                format!("Make `{}` `optional: true` or give it a `default:`", needed.name),
+            );
+            return None;
+        }
+        Some(Found { load, output })
     }
 
     /// The field of a `Page` route's input that asks for the rows after.

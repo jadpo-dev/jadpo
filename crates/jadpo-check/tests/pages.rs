@@ -6,7 +6,15 @@ use jadpo_db::Layout;
 
 use crate::support;
 
-const FILES: [(&str, &str); 11] = [
+const FILES: [(&str, &str); 13] = [
+    (
+        "domains/cooking/types/recipes_found.jadpo",
+        "/// How many recipes fit.\ntype RecipesFound = Output {\n    how_many: Int\n}\n",
+    ),
+    (
+        "domains/cooking/queries/count_recipes.jadpo",
+        "use cooking/entities { Recipe }\nuse cooking/types { FindRecipes, RecipesFound }\n\n/// How many fit.\nquery count_recipes(input: FindRecipes) -> RecipesFound {\n    from: Recipe\n    where_present: Recipe.course == input.course\n    aggregate: {\n        how_many: count()\n    }\n}\n",
+    ),
     (
         "app.jadpo",
         "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
@@ -566,10 +574,15 @@ const FIND: &str = "domains/cooking/types/find_recipes.jadpo";
 const FOUND: &str = "domains/cooking/queries/find_recipes_by.jadpo";
 
 /// The list searched by any of several courses.
-const SEVERAL: [(&str, &str, &str); 4] = [
+const SEVERAL: [(&str, &str, &str); 5] = [
     (FIND, "    course: Course {", "    courses: List<Course> {"),
     (
         FOUND,
+        "Recipe.course == input.course",
+        "Recipe.course in input.courses",
+    ),
+    (
+        "domains/cooking/queries/count_recipes.jadpo",
         "Recipe.course == input.course",
         "Recipe.course in input.courses",
     ),
@@ -586,7 +599,7 @@ const SEVERAL: [(&str, &str, &str); 4] = [
 fn a_list_is_searched_by_several_values() {
     assert_eq!(with(&SEVERAL), Vec::<String>::new());
     let mut worded = SEVERAL;
-    worded[3].2 =
+    worded[4].2 =
         "            courses: \"Courses\" {\n                any: \"Any\"\n            }\n";
     let found = with(&worded);
     assert!(
@@ -663,5 +676,61 @@ fn only_a_buttons_question_starts_as_something() {
         "    find_by: {\n        course: {\n            starts_as: name\n        }\n    }\n",
         "journey.form_invalid",
         "`course` has nothing to start as",
+    );
+}
+
+/// How many there are, searched as the page is.
+#[test]
+fn a_list_says_how_many_there_are() {
+    let counted = |found: &str, more: &[(&str, &str, &str)]| {
+        let asked = format!("    find_by: [course]\n    found: {found}\n");
+        let route = (
+            ROUTES,
+            "    /// One.\n",
+            "    /// How many fit.\n    GET /count {\n        authentication: RouteAuthentication.none\n        input: FindRecipes\n        output: RecipesFound\n        run: count_recipes(input)\n    }\n\n    /// One.\n",
+        );
+        let uses = (
+            ROUTES,
+            "use cooking/queries { find_recipes_by, recipe_by_id }\nuse cooking/types { FindRecipes, RecipeRow, RecipeView }\n",
+            "use cooking/queries { count_recipes, find_recipes_by, recipe_by_id }\nuse cooking/types { FindRecipes, RecipeRow, RecipeView, RecipesFound }\n",
+        );
+        let whole = [route, uses];
+        with(
+            &[
+                &whole[..],
+                &[(LIST, "    find_by: [course]\n", &*asked)],
+                more,
+            ]
+            .concat(),
+        )
+    };
+    let words = (
+        WORDS,
+        "        each: \"{name}\"\n",
+        "        found: \"Recipes: {how_many}\"\n        each: \"{name}\"\n",
+    );
+    assert_eq!(
+        counted("GET /api/recipes/count", &[words]),
+        Vec::<String>::new()
+    );
+    let wrong = |found: &str, message: &str| {
+        let problems = counted(found, &[words]);
+        let wanted = format!("{LIST} {message}");
+        assert!(problems.contains(&wanted), "{problems:#?}");
+    };
+    wrong(
+        "GET /api/recipes",
+        "journey.route_invalid: `GET /api/recipes` doesn't return one record",
+    );
+    wrong(
+        "GET /api/recipes/{recipe_id}",
+        "journey.route_invalid: Nothing gives `found:` its `{recipe_id}`",
+    );
+    one(
+        RECORD,
+        "    show: [course, vegetarian]\n",
+        "    show: [course, vegetarian]\n    found: GET /api/recipes\n",
+        "page.part_invalid",
+        "`found:` is about a list, and `GET /api/recipes/{recipe_id}` returns one record",
     );
 }

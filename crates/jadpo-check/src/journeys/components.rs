@@ -362,27 +362,31 @@ pub fn served(
 /// The classes `app.css` may style in components: each component's own,
 /// `component-<name>`, those its template writes, and any word its script
 /// writes in quotes that could be one, since only running it would tell.
-pub fn classes(db: &dyn Db, project: Project) -> Vec<String> {
+/// `None` when a component has a mistake, as what it writes after that may
+/// not have been read.
+pub fn classes(db: &dyn Db, project: Project) -> Option<Vec<String>> {
+    if reads(db, project).any(|read| !read.problems.is_empty()) {
+        return None;
+    }
     let word = |word: &&str| {
         word.starts_with(|c: char| c.is_ascii_alphabetic())
             && word
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
-    reads(db, project)
-        .flat_map(|read| {
-            let own = std::iter::once(jadpo_std::pages::component_class(&read.name));
-            let drawn = read.drawn.classes.iter().cloned();
-            let written = read
-                .uses
-                .texts
-                .iter()
-                .flat_map(|text| text.split_ascii_whitespace())
-                .filter(word)
-                .map(str::to_string);
-            own.chain(drawn).chain(written)
-        })
-        .collect()
+    let all = reads(db, project).flat_map(|read| {
+        let own = std::iter::once(jadpo_std::pages::component_class(&read.name));
+        let drawn = read.drawn.classes.iter().cloned();
+        let written = read
+            .uses
+            .texts
+            .iter()
+            .flat_map(|text| text.split_ascii_whitespace())
+            .filter(word)
+            .map(str::to_string);
+        own.chain(drawn).chain(written)
+    });
+    Some(all.collect())
 }
 
 /// What is wrong with components beyond one file: what a template's
