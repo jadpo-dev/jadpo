@@ -4651,6 +4651,11 @@ A request with no connection free waits until its route's deadline, then answers
 `deadline_exceeded` ([Time limits](07-http.md#time-limits)). Background work waits until one is
 free, or for 30 seconds when it already has one, and then runs again.
 
+A connection stays open for the next request, and is closed once nothing has used it for 5
+minutes. Each worker keeps the last one it has to each database, so the first request after a
+quiet spell needn't open one. A quiet server then keeps at most one connection for each worker and
+database, beside those that always stay open.
+
 Up to Jadpo 0.9 each worker opened 10 connections to each database, whatever that came to. With one
 database and 8 cores or fewer, nothing changes. An app with several databases, channels or devices
 has fewer at a time in each worker, most of all on 8 cores:

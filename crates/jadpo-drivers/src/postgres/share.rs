@@ -35,6 +35,14 @@
 //! store that still has as many as the one it goes to, or once its
 //! connection has been idle for [`RESTED`]. Work that has a connection
 //! already doesn't wait for either: it is keeping others waiting.
+//!
+//! **Keeping them.** A store keeps every connection it is given back, since
+//! the share already says how many there can be: closing one that the next
+//! work opens again costs a round trip or more and, on the server's side of
+//! the network, a port for as long as the system holds it. In a server's
+//! total, one that nothing has used for [`IDLE_FOR`] is closed, but never a
+//! store's last: opening one to a distant database takes several round
+//! trips, which the first request after a quiet spell would wait for.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -57,6 +65,11 @@ pub(super) const HOLDING_MS: u64 = 30_000;
 /// How long a store's connection is idle before any other may have its
 /// place.
 pub(super) const RESTED: Duration = Duration::from_secs(1);
+
+/// How long a connection of a server's total may be idle before it is
+/// closed, all but its store's last, so that a quiet server gives them back. Long enough that a load
+/// that comes and goes doesn't open them again each time.
+pub(super) const IDLE_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// The connections one worker's stores may have open.
 #[derive(Clone)]
@@ -198,12 +211,6 @@ impl Share {
     /// is given back only once its socket has closed.
     pub(super) fn of_total(&self) -> bool {
         self.0.of_total
-    }
-
-    /// How many idle connections a store keeps: all but two of what it may
-    /// open, and at least eight.
-    pub(super) fn most_idle(&self) -> usize {
-        self.0.each.get().saturating_sub(2).max(8)
     }
 
     /// What `store` does next for a transaction or a statement of work

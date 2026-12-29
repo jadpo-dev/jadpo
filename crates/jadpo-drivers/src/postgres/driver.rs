@@ -23,7 +23,7 @@ use tokio_postgres::{Client, Config, NoTls, Statement};
 
 use super::classify::{Cause, classify};
 use super::extension_types::{self, Described};
-use super::share::{HOLDING_MS, MAX_OPEN, Share, Slot, Store, Turn};
+use super::share::{HOLDING_MS, IDLE_FOR, MAX_OPEN, Share, Slot, Store, Turn};
 use super::statements::{Naming, PLAN_FOR_VALUES, Server, Statements, WHICH_SERVER, Way};
 use super::wire;
 use crate::{Endpoint, Stream, Transport, Trust, within};
@@ -265,7 +265,13 @@ struct Pool {
     /// How long one attempt at an endpoint may take: the address's
     /// `connect_timeout`, or [`CONNECT_MS`].
     connect_ms: u64,
+    /// The one idle longest first.
     idle: RefCell<Vec<Conn>>,
+    /// How long one is idle before it is closed: [`IDLE_FOR`], but in a
+    /// test.
+    idle_for: std::cell::Cell<Duration>,
+    /// Whether a task is waiting to close those idle for that long.
+    closing_idle: std::cell::Cell<bool>,
     /// How many connections it has open for transactions and statements.
     open: Rc<std::cell::Cell<usize>>,
     /// What it draws on for them, with the worker's other stores when they
@@ -552,17 +558,57 @@ impl Pool {
         .await
     }
 
-    /// Keeps a connection for the next transaction, if it is still sound
-    /// and the store keeps fewer than it may.
-    fn give_back(&self, mut conn: Conn) {
-        let mut kept = self.idle.borrow_mut();
-        if !conn.client.is_closed() && kept.len() < self.share.most_idle() {
-            if self.share.of_total() {
-                conn.rested = Some(Instant::now());
+    /// Keeps a connection for the next transaction, if it is still sound.
+    fn give_back(self: &Rc<Self>, mut conn: Conn) {
+        if conn.client.is_closed() {
+            return;
+        }
+        let of_total = self.share.of_total();
+        if of_total {
+            conn.rested = Some(Instant::now());
+        }
+        self.idle.borrow_mut().push(conn);
+        if of_total && self.idle() > 1 && !self.closing_idle.replace(true) {
+            self.close_when_idle();
+        }
+        self.share.wake();
+    }
+
+    /// Closes each connection once it has been idle for long enough, until
+    /// one is left idle. It keeps nothing of the store, which may go first.
+    fn close_when_idle(self: &Rc<Self>) {
+        let store = Rc::downgrade(self);
+        let transport = Rc::clone(&self.transport);
+        let mut after = self.idle_for.get();
+        self.transport.spawn(Box::pin(async move {
+            loop {
+                let millis = u64::try_from(after.as_millis()).unwrap_or(u64::MAX);
+                transport.sleep(millis.saturating_add(1)).await;
+                let Some(store) = store.upgrade() else {
+                    return;
+                };
+                let Some(next) = store.close_idle() else {
+                    store.closing_idle.set(false);
+                    return;
+                };
+                after = next;
             }
-            kept.push(conn);
-            drop(kept);
-            self.share.wake();
+        }));
+    }
+
+    /// Closes those that have been idle for long enough, but for the last,
+    /// which the next work after a quiet spell runs on: how long until the
+    /// next has been, if there is one to close.
+    fn close_idle(&self) -> Option<Duration> {
+        loop {
+            if self.idle() <= 1 {
+                return None;
+            }
+            let left = self.idle_for.get().checked_sub(self.rested()?);
+            match left.filter(|left| !left.is_zero()) {
+                Some(left) => return Some(left),
+                None => self.close_rested(),
+            }
         }
     }
 
@@ -1284,6 +1330,8 @@ impl Postgres {
             transport,
             connect_ms,
             idle: RefCell::new(Vec::new()),
+            idle_for: std::cell::Cell::new(IDLE_FOR),
+            closing_idle: std::cell::Cell::new(false),
             open: Rc::default(),
             share,
             type_names: RefCell::new(HashMap::new()),
@@ -3055,6 +3103,8 @@ mod tests {
     /// A played server's sockets, counted while they are open.
     struct Counting {
         played: Rc<Played>,
+        /// How many have been opened in all.
+        opened: std::cell::Cell<usize>,
         open: Rc<std::cell::Cell<usize>>,
         most: std::cell::Cell<usize>,
     }
@@ -3110,6 +3160,7 @@ mod tests {
 
     impl Transport for Counting {
         fn connect(&self, _: &Endpoint) -> LocalFuture<'_, io::Result<Box<dyn Stream>>> {
+            self.opened.set(self.opened.get() + 1);
             self.open.set(self.open.get() + 1);
             self.most.set(self.most.get().max(self.open.get()));
             let (client, server) = tokio::io::duplex(1 << 16);
@@ -3137,6 +3188,7 @@ mod tests {
     fn sharing(limit: usize, stores: usize) -> (Rc<Counting>, Rc<Vec<Postgres>>) {
         let host = Rc::new(Counting {
             played: Rc::default(),
+            opened: std::cell::Cell::new(0),
             open: Rc::default(),
             most: std::cell::Cell::new(0),
         });
@@ -3183,6 +3235,99 @@ mod tests {
             let other = other.await.expect("a connection");
             other.rollback().await.expect("ended");
             assert_eq!((host.open.get(), host.most.get()), (3, 3));
+            server.abort();
+        });
+    }
+
+    /// Has `count` transactions open at once in `store`, then ends them.
+    async fn at_once(store: &Postgres, count: usize) {
+        let mut open = Vec::new();
+        for _ in 0..count {
+            let begun = store.begin_read_only(Isolation::RepeatableRead);
+            open.push(begun.await.expect("a connection"));
+        }
+        for transaction in open {
+            transaction.rollback().await.expect("ended");
+        }
+    }
+
+    /// Lets everything else run until `host` has `count` sockets open, for
+    /// ten seconds at most.
+    async fn until_open(host: &Counting, count: usize) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while host.open.get() != count && Instant::now() < until {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// A store that has had every connection it may keeps them all, so the
+    /// next work that needs as many opens none.
+    #[test]
+    fn a_store_opens_a_connection_once_however_many_are_used_at_once() {
+        let (host, stores) = sharing(10, 1);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let server = tokio::task::spawn_local(play_all(Rc::clone(&host.played)));
+            for _ in 0..5 {
+                at_once(&stores[0], 10).await;
+            }
+            assert_eq!((host.opened.get(), host.open.get()), (10, 10));
+            server.abort();
+        });
+    }
+
+    /// Connections nothing uses are closed after a time, but for the last:
+    /// work that comes after a quiet spell opens none. That one still makes
+    /// way for another store.
+    #[test]
+    fn a_quiet_store_keeps_one_connection_and_gives_the_others_back() {
+        let (host, stores) = sharing(10, 2);
+        let store = &stores[0];
+        let idle_for = Duration::from_secs(1);
+        store.pool.idle_for.set(idle_for);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let server = tokio::task::spawn_local(play_all(Rc::clone(&host.played)));
+            // The tenth is kept for work that has one already.
+            at_once(store, 9).await;
+            assert_eq!(host.open.get(), 9);
+            // One at a time takes the one used last, so the others rest.
+            let until = Instant::now() + Duration::from_secs(10);
+            while host.open.get() > 1 && Instant::now() < until {
+                at_once(store, 1).await;
+                tokio::task::yield_now().await;
+            }
+            assert_eq!((host.opened.get(), host.open.get()), (9, 1));
+            // With no more work the last stays, and nothing waits to close it.
+            let until = Instant::now() + idle_for * 2;
+            while Instant::now() < until {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(host.open.get(), 1);
+            assert!(!store.pool.closing_idle.get());
+            at_once(store, 1).await;
+            assert_eq!((host.opened.get(), host.open.get()), (9, 1));
+            // More work opens more, which go again when it is over.
+            at_once(store, 3).await;
+            assert_eq!((host.opened.get(), host.open.get()), (11, 3));
+            until_open(&host, 1).await;
+            assert_eq!(host.open.get(), 1);
+            // The other store needs every place, that one's too.
+            let mut open = Vec::new();
+            for _ in 0..10 {
+                let held = Holding::of(&jadpo_runtime::MemoryHost::new());
+                let _already = held.one();
+                let begun = stores[1].begin_holding(Isolation::RepeatableRead, true, &held);
+                open.push(begun.await.expect("a connection"));
+            }
+            assert_eq!((store.pool.open.get(), host.open.get()), (0, 10));
+            assert_eq!(host.most.get(), 10);
             server.abort();
         });
     }

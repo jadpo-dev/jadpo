@@ -348,6 +348,10 @@ It is a whole number from 1 to 1000, and anything else stops the program as
 it starts. `runtime.started` logs the number it uses as
 `database_connections`.
 
+The program opens connections as it needs them, and closes one that nothing
+has used for 5 minutes. Each worker keeps one to each database, so the first
+request after a quiet spell doesn't wait for a new one.
+
 When every connection is in use, a request waits for one. It waits until
 its route's deadline, 10 seconds unless the route sets another, and then
 answers 504 `deadline_exceeded`. If you see those while the database is

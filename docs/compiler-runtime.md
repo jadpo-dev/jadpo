@@ -2703,7 +2703,7 @@ A store's transaction runs SQL (`query`, `execute`,
 server through a `Transport` the host supplies (open a stream to an
 `Endpoint`, TCP or a Unix socket; spawn a connection's task on the same
 thread), so one driver serves both targets. Its `postgres` feature gives
-`Postgres`, a `Database` over tokio-postgres: a few idle connections kept
+`Postgres`, a `Database` over tokio-postgres: its idle connections kept
 between transactions, each transaction at the isolation level it is
 asked for, set in the transaction's own `BEGIN` and never for the
 session, each parameter's type taken from its value, and
@@ -4936,6 +4936,14 @@ A full share's idle connection makes way for another store only when that
 store has at least two fewer, or once it has been idle for a second, so two
 busy stores don't close and reopen each other's. Work that has a connection
 already doesn't wait for either, since it keeps others waiting.
+
+A store keeps every connection it is given back, so work that comes after as
+much as before opens none. In a server's total, one idle for 5 minutes
+(`IDLE_FOR`) is closed (`Pool::close_when_idle`), but never the last idle one
+its store has in that worker, so the first request after a quiet spell opens
+none. Another store can still take that one's place. One task does this for
+each store in each worker, and ends once at most one is idle. Work takes the
+connection used last, so the others rest while there is less of it.
 
 A connection keeps its place until its socket has closed, for 5 seconds at
 most. A store drawing on no share, as on Workers, in `jadpo dev` and in
