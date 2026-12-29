@@ -14,13 +14,12 @@ use jadpo_test::host::Harness;
 use crate::drawn_pages::{FILES, ORDER, header, text};
 use crate::served_openapi::project;
 
+/// A request: its method, its path and the headers it has.
+type Asked<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
 /// What each of `asked` answers, in the project at `root` with the script on
 /// the pages of `journeys`, or as it is without any.
-fn answers(
-    root: &Path,
-    journeys: &[&str],
-    asked: &[(&str, &str, &[(&str, &str)])],
-) -> Vec<Response> {
+fn answers(root: &Path, journeys: &[&str], asked: &[Asked<'_>]) -> Vec<Response> {
     let loaded = jadpo_db::load(root);
     let plan = Plan::build(&loaded.db, loaded.project);
     let plan = match journeys {
@@ -64,7 +63,7 @@ fn path() -> String {
 
 /// Holds a page with `html`, whose answer began with `head`, to having the
 /// script, and `get`, which gives a file's status, head and text, to serving
-/// it. A host may write headers' names either way.
+/// it. `head` may be in small letters, as the tests of Workers read it.
 pub(crate) fn has_it(html: &str, head: &str, get: &dyn Fn(&str) -> (u16, String, String)) {
     let hash = jadpo_value::hash::sha256(SCRIPT.as_bytes());
     let hash = format!("sha256-{}", jadpo_value::encoding::to_base64(&hash));
@@ -74,7 +73,10 @@ pub(crate) fn has_it(html: &str, head: &str, get: &dyn Fn(&str) -> (u16, String,
     assert!(html.contains(&tag), "{html}");
     let policy = line(head, "content-security-policy");
     assert!(
-        policy.ends_with(&format!("; script-src '{hash}'; connect-src 'self'")),
+        policy.to_ascii_lowercase().ends_with(&format!(
+            "; script-src '{}'; connect-src 'self'",
+            hash.to_ascii_lowercase()
+        )),
         "{policy}"
     );
     // What drew it is on the page and in its header alike.
@@ -141,7 +143,8 @@ fn a_page_that_needs_a_script_is_sent_it() {
     has_it(&html, &head(&page), &get);
     // Its words are Jadpo's, in the reader's language, and nothing they or
     // the script add is inside `main`, which is all the script replaces.
-    let (main, after) = html.split_once("</main>").expect("a main");
+    let (_, drawn) = html.split_once("<main>").expect("a main");
+    let (main, after) = drawn.split_once("</main>").expect("its end");
     assert!(!main.contains("data-notice"), "{main}");
     assert!(
         after.starts_with("<div data-notice data-sending=\"Sending…\" data-lost=\"We couldn&#39;t reach the server."),
@@ -186,7 +189,7 @@ fn a_page_that_needs_none_is_sent_nothing_more() {
     let gone = "/orders/00000000-0000-4000-8000-000000000404";
     let american: &[(&str, &str)] = &[("accept-language", "en-US")];
     let script = path();
-    let asked: &[(&str, &str, &[(&str, &str)])] = &[
+    let asked: &[Asked<'_>] = &[
         ("GET", ORDER, &[]),
         ("GET", ORDER, american),
         ("GET", gone, &[]),
@@ -236,10 +239,7 @@ fn a_page_that_needs_none_is_sent_nothing_more() {
         ("referrer-policy", "same-origin"),
         ("x-content-type-options", "nosniff"),
         ("content-security-policy", policy.as_str()),
+        ("x-request-id", "req_1"),
     ];
-    assert!(own.ends_with(&drawn), "{own:?}");
-    assert!(
-        own.iter().all(|(name, _)| !name.starts_with("jadpo-")),
-        "{own:?}"
-    );
+    assert_eq!(own, drawn);
 }
