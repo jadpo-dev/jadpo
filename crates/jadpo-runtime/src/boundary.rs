@@ -326,9 +326,13 @@ impl Boundary {
     /// 9.2b): the snapshot reads the versions of the
     /// rows it loaded, which a write after the call is held to, and rolls
     /// back, having written nothing. A transaction that has written is
-    /// left open, and the call refused, though a password isn't. Each other store's snapshot is
-    /// rolled back too (chunk Q5).
+    /// left open, and the call refused, though a password isn't. Each other
+    /// store's snapshot is rolled back too (chunk Q5), unless that one stays
+    /// open.
     pub(crate) async fn close_snapshot(&mut self) -> Result<(), StoreError> {
+        if self.wrote && self.transaction.is_some() {
+            return Ok(());
+        }
         let closed = self.close_own_snapshot().await;
         self.end_outside().await;
         closed
@@ -2993,6 +2997,37 @@ mod tests {
                 "catalogue product",
                 "main begin repeatable_read",
                 "main WRITE",
+                "catalogue rollback",
+                "main commit",
+            ]
+        );
+    }
+
+    /// What a password does after a write: the action's transaction stays
+    /// open, and so does the other store's snapshot it read before, which a
+    /// later read there sees again (area 6, "Passwords hold no snapshot").
+    #[test]
+    fn closing_what_was_read_after_a_write_keeps_the_other_stores_snapshot() {
+        let host = TwoStores::new();
+        let mut body = Steps {
+            store: Some("main"),
+            steps: vec![
+                Step::Read("catalogue", "product"),
+                Step::Write("main"),
+                Step::Call,
+                Step::Read("catalogue", "product"),
+            ],
+            isolation: Isolation::RepeatableRead,
+        };
+        assert_eq!(run_steps(&host, &mut body), ok());
+        assert_eq!(
+            host.lines(),
+            [
+                "catalogue begin repeatable_read read only",
+                "catalogue product",
+                "main begin repeatable_read",
+                "main WRITE",
+                "catalogue product",
                 "catalogue rollback",
                 "main commit",
             ]
