@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 use jadpo_check::deployables::Deployable;
 use jadpo_graph::manifest::{DeployableStamp, Source};
@@ -172,43 +172,111 @@ pub fn deployables(
 /// changes the commit doesn't (`build/` and `.jadpo/` aside): no commit,
 /// and changed, when git doesn't track the project.
 pub fn commit(root: &Path) -> Source {
-    let git = |args: &[&str]| {
-        Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(args)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-    };
-    let untracked = Source {
-        commit: None,
-        modified: true,
-    };
-    let Some(commit) = git(&["rev-parse", "HEAD"]) else {
-        return untracked;
-    };
-    if git(&["ls-files", "--error-unmatch", jadpo_db::PROJECT_FILE]).is_none() {
-        return untracked;
+    Asked::of(root).answer()
+}
+
+/// Git asked for [`commit`]'s answer, which it works out while the caller
+/// does something else. Starting git takes longer than its answers do, so
+/// its three questions are asked at once.
+#[derive(Debug)]
+pub struct Asked {
+    commit: Option<Child>,
+    tracked: Option<Child>,
+    changes: Option<Child>,
+}
+
+impl Asked {
+    pub fn of(root: &Path) -> Asked {
+        let git = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()
+        };
+        Asked {
+            commit: git(&["rev-parse", "HEAD"]),
+            tracked: git(&["ls-files", "--error-unmatch", jadpo_db::PROJECT_FILE]),
+            changes: git(&[
+                "status",
+                "--porcelain",
+                "--",
+                ".",
+                ":(exclude)build",
+                ":(exclude).jadpo",
+            ]),
+        }
     }
-    let changes = git(&[
-        "status",
-        "--porcelain",
-        "--",
-        ".",
-        ":(exclude)build",
-        ":(exclude).jadpo",
-    ]);
-    Source {
-        commit: Some(commit),
-        modified: changes.is_none_or(|changes| !changes.is_empty()),
+
+    pub fn answer(self) -> Source {
+        // Each is waited for, whatever the others say.
+        let [commit, tracked, changes] = [self.commit, self.tracked, self.changes].map(|git| {
+            git?.wait_with_output()
+                .ok()
+                .filter(|output| output.status.success())
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        });
+        match (commit, tracked) {
+            (Some(commit), Some(_)) => Source {
+                commit: Some(commit),
+                modified: changes.is_none_or(|changes| !changes.is_empty()),
+            },
+            _ => Source {
+                commit: None,
+                modified: true,
+            },
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a repository of its own: no commit, then one, then a change, and
+    /// what `jadpo` writes itself is none.
+    #[test]
+    fn a_commit_is_the_projects_and_says_whether_its_tree_changed() {
+        let root = std::env::temp_dir().join(format!("jadpo-stamp-commit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("build")).expect("its folder");
+        let write =
+            |path: &str, text: &str| std::fs::write(root.join(path), text).expect("written");
+        let git = |args: &[&str]| {
+            let ran = Command::new("git").arg("-C").arg(&root).args(args).output();
+            assert!(ran.expect("git runs").status.success(), "{args:?}");
+        };
+        let source = |commit: Option<String>, modified| Source { commit, modified };
+        git(&["init", "-q"]);
+        write(jadpo_db::PROJECT_FILE, "application {}\n");
+        assert_eq!(commit(&root), source(None, true));
+        write("notes.txt", "one\n");
+        git(&["add", "notes.txt"]);
+        let who = [
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        git(&[&who[..], &["commit", "-qm", "notes"]].concat());
+        // A commit, but not of the project.
+        assert_eq!(commit(&root), source(None, true));
+        git(&["add", jadpo_db::PROJECT_FILE]);
+        git(&[&who[..], &["commit", "-qm", "project"]].concat());
+        write("build/manifest.json", "{}\n");
+        let clean = commit(&root);
+        assert_eq!(clean.commit.as_ref().map(String::len), Some(40));
+        assert!(!clean.modified);
+        write("notes.txt", "two\n");
+        assert_eq!(commit(&root), source(clean.commit, true));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn a_build_id_digests_the_source_the_compiler_the_target_and_the_lock() {

@@ -1891,11 +1891,13 @@ fn prepare_kept(
     env: &Environment,
     run: bool,
 ) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
+    // Git answers while the project is read and checked.
+    let commit = crate::stamp::Asked::of(root);
     if let Some(loaded) = kept {
         loaded.catch_up(root);
     }
     let loaded = kept.get_or_insert_with(|| jadpo_db::load(root));
-    prepare_loaded(loaded, root, env, run, &|_| false, false)
+    prepare_loaded(loaded, commit, root, env, run, &|_| false, false)
 }
 
 fn prepare_built(
@@ -1905,11 +1907,14 @@ fn prepare_built(
     allowed: &dyn Fn(&Diagnostic) -> bool,
     calls: bool,
 ) -> Result<Ready, (Vec<Diagnostic>, BTreeMap<String, String>)> {
-    prepare_loaded(&jadpo_db::load(root), root, env, run, allowed, calls)
+    let commit = crate::stamp::Asked::of(root);
+    let loaded = jadpo_db::load(root);
+    prepare_loaded(&loaded, commit, root, env, run, allowed, calls)
 }
 
 fn prepare_loaded(
     loaded: &jadpo_db::Loaded,
+    commit: crate::stamp::Asked,
     root: &Path,
     env: &Environment,
     run: bool,
@@ -1940,7 +1945,7 @@ fn prepare_loaded(
         crate::derived::remove_stale_monitoring(root, &rules);
         surfaces.extend(rules);
     }
-    let stamp = crate::derived::stamp(db, project, root, errors);
+    let stamp = crate::derived::stamp_at(db, project, root, errors, commit);
     let _ = crate::derived::write(
         root,
         graph,
