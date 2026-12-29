@@ -137,6 +137,12 @@ pub struct PageSite {
     pub name: TranslationEntry,
     pub header: Vec<PageLink>,
     pub footer: Vec<PageLink>,
+    /// What the button that shows the header's links is called, when a narrow
+    /// screen folds them away.
+    pub menu: Option<FormWords>,
+    /// A route that a browser session can call, by which each page tells
+    /// whether whoever opened it is signed in; `None` when no link asks.
+    pub session: Option<u32>,
     /// The languages its words are in, as the app's are.
     pub locales: crate::locale::LocalePlan,
 }
@@ -151,6 +157,12 @@ pub struct PageLink {
     pub primary: Option<bool>,
     /// How many there are of what it leads to.
     pub count: Option<PageLinkCount>,
+    /// The route it calls, for a button on every page, which then leads to
+    /// `to`.
+    pub press: Option<u32>,
+    /// Whether it is for people signed in, or only for those who aren't;
+    /// `None` for everyone.
+    pub signed_in: Option<bool>,
 }
 
 /// How many there are of what a link on every page leads to.
@@ -510,11 +522,13 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 51] = [
+pub const LOOK_CLASSES: [&str; 53] = [
     "front",
     "picked",
     "beside",
     "picture",
+    "menu",
+    "opens",
     "found",
     "site",
     "home",

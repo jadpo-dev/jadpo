@@ -89,6 +89,22 @@ const COUNTED: Named = Named {
 /// What a page will hold, each a later chunk's.
 const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
+/// Whom `shown_to:` names by whether they are signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Viewer {
+    SignedIn,
+    SignedOut,
+}
+
+const VIEWER: &str = "Viewer";
+
+impl Viewer {
+    const NAMES: [(&str, Viewer); 2] = [
+        ("signed_in", Viewer::SignedIn),
+        ("signed_out", Viewer::SignedOut),
+    ];
+}
+
 /// A link at the foot of a page, to another of the app's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Link {
@@ -98,6 +114,12 @@ pub struct Link {
     pub look: Option<Look>,
     /// How many of something it says there are.
     pub count: Option<Count>,
+    /// The route it calls, as `jadpo routes` prints it, when it is a button
+    /// on every page rather than a link: `segments` is then where whoever
+    /// pressed it is taken.
+    pub on_press: Option<String>,
+    /// Who sees it; `None` for everyone.
+    pub shown_to: Option<Viewer>,
 }
 
 /// How many of something a link on every page leads to.
@@ -1406,7 +1428,7 @@ impl<'a> Reader<'a> {
     /// One on `every_page` may say how many there are of what it leads to.
     pub(super) fn links(&mut self, member: &ast::Member, every_page: bool) -> Vec<Link> {
         let known: &[&'static str] = match every_page {
-            true => &["goes_to", "button", "count"],
+            true => &["goes_to", "button", "count", "on_press", "shown_to"],
             false => &["goes_to", "button"],
         };
         let mut out: Vec<Link> = Vec::new();
@@ -1426,16 +1448,55 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let (mut look, mut goes_to, mut count) = (None, None, None);
+            let (mut on_press, mut shown_to) = (None, None);
             if entry.block().is_some() {
                 let held = self.items(entry.block(), "a link", known, &[]);
                 for (what, member, key) in held {
                     match what {
                         "goes_to" => goes_to = Some((member, key)),
                         "count" => count = self.link_count(&text, &member, key),
-                        _ => look = self.link_look(&text, &member, key),
+                        "on_press" => on_press = Some((member, key)),
+                        "shown_to" => shown_to = self.shown_to(&member, key),
+                        _ => look = Some((member, key)),
                     }
                 }
             }
+            let look = look.and_then(|(member, key)| match on_press {
+                Some(_) => self.look(&member, key),
+                None => self.link_look(&text, &member, key),
+            });
+            let on_press = match on_press {
+                Some((member, pressed)) => {
+                    let label = self.link_press(&text, &member, pressed.clone());
+                    if goes_to.is_none() || count.is_some() {
+                        let (message, label, next) = match count.is_some() {
+                            true => (
+                                format!("`{text}` is a button, and counts something"),
+                                "a button",
+                                "Remove `count:`, or give the count to a link of its own",
+                            ),
+                            false => (
+                                format!("`{text}` doesn't say which page comes next"),
+                                "needs `goes_to:`",
+                                "Add `goes_to: /<path>`, such as `goes_to: /`",
+                            ),
+                        };
+                        self.report(
+                            &rule::PAGE_LINK_INVALID,
+                            message,
+                            (pressed, label),
+                            "A button on every page is pressed from any of them, so it says itself where whoever pressed it is taken.",
+                            next,
+                        );
+                        continue;
+                    }
+                    if label.is_none() {
+                        continue;
+                    }
+                    label
+                }
+                None => None,
+            };
             let (named, entry, key) = match goes_to {
                 Some((member, key)) => ("goes_to", member, key),
                 None => (text.as_str(), entry, key),
@@ -1466,6 +1527,8 @@ impl<'a> Reader<'a> {
                 segments,
                 look,
                 count,
+                on_press,
+                shown_to,
             });
         }
         out
@@ -1486,6 +1549,77 @@ impl<'a> Reader<'a> {
             return None;
         }
         Some(look)
+    }
+
+    /// `on_press: DELETE /api/session`, for a button on every page. No page
+    /// says what its route is about, so it is one that needs nothing.
+    fn link_press(&mut self, link: &str, member: &ast::Member, key: Span) -> Option<String> {
+        let at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(member, key, &button::ON_PRESS)?;
+        let asks = route
+            .input
+            .as_deref()
+            .and_then(|input| self.lookup.fields(input))
+            .and_then(|fields| fields.iter().find(|field| required(field)));
+        let needs = params(&route.segments)
+            .first()
+            .map(ToString::to_string)
+            .or_else(|| asks.map(|field| field.name.clone()));
+        if let Some(needs) = needs {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `{link}` its `{needs}`"),
+                (at, "needs a value"),
+                "The same button is on every page, so it can only do what needs nothing said, such as signing out.",
+                "Name a route that needs nothing, or put the button on the page it is about",
+            );
+            return None;
+        }
+        Some(label)
+    }
+
+    /// `shown_to: Viewer.signed_in`: who sees a link on every page.
+    fn shown_to(&mut self, member: &ast::Member, key: Span) -> Option<Viewer> {
+        let value = member.value();
+        let written = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [variant] = rest.as_slice() else {
+                    return None;
+                };
+                (tree::name_ref_text(&first)? == VIEWER).then(|| tree::name_ref_text(variant))?
+            });
+        let found = Viewer::NAMES
+            .iter()
+            .find(|(name, _)| written.as_deref() == Some(*name));
+        let span = value.map_or(key, |value| self.span(&value));
+        let Some((_, visitor)) = found else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`shown_to:` doesn't say who sees it",
+                (span, "neither signed in nor signed out"),
+                "A link on every page is for everyone unless it says otherwise. What a page itself holds is kept by its route's policy, whoever sees a link to it.",
+                "Write `shown_to: Viewer.signed_in` or `shown_to: Viewer.signed_out`",
+            );
+            return None;
+        };
+        if crate::identity::identity(self.db, self.project)
+            .cookie()
+            .is_none()
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "Nobody is signed in on this app's pages",
+                (span, "always the same"),
+                "A page knows who is signed in by the browser session, and the app has none.",
+                "Remove `shown_to:`, or add `browser_session:` to the app's `authentication`",
+            );
+            return None;
+        }
+        Some(*visitor)
     }
 
     /// `count: { from: GET /api/baskets/{basket_id} name: BasketView.lines }`:

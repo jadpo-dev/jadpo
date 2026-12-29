@@ -507,10 +507,14 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
         if let Some(hint) = &fact.hint {
             label = explained(&fact.field, &label, &escape_html(&reader.says(hint)?));
         }
-        out.push_str(&format!(
-            "<div><dt>{label}</dt><dd>{}</dd></div>",
-            escape_html(&value)
-        ));
+        let mut value = escape_html(&value);
+        // The page's script writes a moment in its reader's own time zone,
+        // which no server is told.
+        if let Value::Instant(at) = field(record, &fact.field)? {
+            let at = jadpo_std::format_instant(*at);
+            value = format!("<time data-local datetime=\"{at}\">{value}</time>");
+        }
+        out.push_str(&format!("<div><dt>{label}</dt><dd>{value}</dd></div>",));
     }
     Some(match out.is_empty() {
         true => out,

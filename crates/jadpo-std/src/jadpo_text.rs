@@ -89,6 +89,9 @@ pub enum Feature {
     /// A list is searched by enough to fold away on a phone (area 22,
     /// "General pages").
     Filters,
+    /// The links at the top of every page go behind a menu on a narrow
+    /// screen (area 22, "A header and footer").
+    Menu,
 }
 
 impl Feature {
@@ -119,6 +122,7 @@ impl Feature {
             Feature::Dialog => "Asking first",
             Feature::Others => "More buttons",
             Feature::Filters => "Filters",
+            Feature::Menu => "A menu on every page",
         }
     }
 
@@ -148,6 +152,7 @@ impl Feature {
             Feature::Dialog => "dialog",
             Feature::Others => "others",
             Feature::Filters => "filters",
+            Feature::Menu => "menu",
         }
     }
 
@@ -177,10 +182,11 @@ impl Feature {
             Feature::Dialog => "a page's button asks in a dialog",
             Feature::Others => "a row has more than two buttons",
             Feature::Filters => "a page is searched by three things or more",
+            Feature::Menu => "the header of every page has links to fold away",
         }
     }
 
-    pub const ALL: [Feature; 23] = [
+    pub const ALL: [Feature; 24] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -204,6 +210,7 @@ impl Feature {
         Feature::Dialog,
         Feature::Others,
         Feature::Filters,
+        Feature::Menu,
     ];
 }
 
@@ -341,7 +348,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 109] = [
+pub static MESSAGES: [Message; 110] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1067,6 +1074,13 @@ pub static MESSAGES: [Message; 109] = [
         &[],
         "The button that opens what a list is searched by, where there is no room for it.",
         "Filters",
+    ),
+    message(
+        "page_menu",
+        Feature::Menu,
+        &[],
+        "The button that shows a site's links on a narrow screen.",
+        "Menu",
     ),
 ];
 

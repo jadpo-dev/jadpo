@@ -2791,6 +2791,7 @@ code:
 | Asking first | a page's button [asks in a dialog](22-pages.md#asking-first) | `page_go_back` |
 | More buttons | a row or a card has [more than two buttons](22-pages.md#buttons-in-a-list) | `page_others` |
 | Filters | a page is [searched by three things or more](22-pages.md#general-pages) | `page_filters` |
+| A menu on every page | the header has [links to fold away](22-pages.md#a-header-and-footer) on a narrow screen | `page_menu` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.

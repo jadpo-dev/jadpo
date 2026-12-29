@@ -58,8 +58,8 @@ pub use every_page::{PLACES, Site, has_site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
 pub use general::{
-    Count, Layout, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows, is_text,
-    models, pages_in,
+    Count, Layout, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows, Viewer,
+    is_text, models, pages_in,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
@@ -284,7 +284,7 @@ impl PageModel {
     }
 
     /// The fields it shows beside their names or counts by, and of what.
-    fn facts(&self) -> Vec<(&str, &str)> {
+    pub(crate) fn facts(&self) -> Vec<(&str, &str)> {
         let mut out: Vec<(&str, &str)> = Vec::new();
         let (own, facts, count) = match &self.shows {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),

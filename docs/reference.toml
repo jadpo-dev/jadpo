@@ -543,6 +543,7 @@ topics = [
   "pages-of-words",
   "buttons-in-a-list",
   "choosing-before-a-press",
+  "header-and-footer",
   "kept-between-visits",
   "boards",
   "live-pages",

@@ -71,7 +71,7 @@ pub(super) struct OneOf<'a, T> {
     pub reason: &'static str,
 }
 
-const ON_PRESS: Named = Named {
+pub(super) const ON_PRESS: Named = Named {
     item: "on_press",
     takes: Takes::Change,
     example: "POST",

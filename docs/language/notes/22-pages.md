@@ -257,7 +257,10 @@ For the owner to confirm:
 |---|---|
 | Where they are declared | `application { site: }`, with `header:` and `footer:`. They belong to the whole app, as its brand colour does. |
 | Where their words are | `shared/translations/`, under `site`. A domain's file would make one domain the owner of every page. |
-| What a phone shows | The same links, on more lines. A button that opens a menu hides where someone can go, and needs a script. |
+| What a phone shows | A button, "Menu", when two or more links can go behind it. It is a `details`, which needs no script. A link with a number stays in view, since the number is why someone looks. A browser that can't show a closed `details` in a row keeps the button at every width. Waiting for Richard to confirm the word. |
+| Who sees a link | `shown_to: Viewer.signed_in` or `Viewer.signed_out`. It never decides who may open the page: that follows from its route. Waiting for Richard to confirm the names. |
+| How someone signs out from every page | A button there, `on_press:` with `goes_to:`, as a page's own button is written. Its route is the app's, so an app decides what else signing out does. Waiting for Richard to confirm. |
+| When who is signed in can't be told | The page is drawn as for someone signed out. |
 | Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
 | Something in the header that changes, such as how many are in a basket (Richard, 2026-12-29) | `count:` on the link, with `from:` and `name:` as what someone agrees to has. When its route refuses or fails, the link says its plain words and the page is still drawn. |
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
@@ -272,3 +275,11 @@ For the owner to confirm:
   address clash.
 - **Area 10:** a page's words are a nested block in a language file, where
   nesting was only for enum values and plural forms.
+
+## A time in its reader's zone
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a page learns the reader's time zone | It doesn't. No browser sends it, so the page's script writes the time again in the browser, and with no script the time is in UTC and says so. |
+| Why not keep the zone in a cookie | The first page would still be wrong, and a cookie that isn't needed has to be asked for in some countries. |
+| Which times | An `Instant` in `show:`. A sentence with a time in it may be worded around UTC, and a choice's name has to match what the server answers with. |

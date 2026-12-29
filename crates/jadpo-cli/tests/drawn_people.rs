@@ -993,3 +993,169 @@ pub(crate) fn changed(url: &str, sql: &str) {
         crate::deployable::rows(url, statement);
     }
 }
+
+/// The claims with a page of words, and a header that is different for
+/// whoever is signed in, and signs them out.
+fn with_a_header() -> Vec<(&'static str, String)> {
+    let mut files = files(&[
+        (
+            "domains/claims/actions/sign_up.jadpo",
+            "    return SignedUp {\n",
+            "    sessions.start(person.id)\n    return SignedUp {\n",
+        ),
+        (
+            "app.jadpo",
+            "application {\n",
+            "application {\n    site: {\n        header: {\n            about: /about\n            claim: {\n                goes_to: /claims\n                shown_to: Viewer.signed_in\n            }\n            join: {\n                goes_to: /join\n                shown_to: Viewer.signed_out\n            }\n            leave: {\n                on_press: POST /api/session/end\n                goes_to: /join\n                shown_to: Viewer.signed_in\n            }\n        }\n        footer: {\n            help: {\n                goes_to: /about\n                shown_to: Viewer.signed_out\n            }\n        }\n    }\n",
+        ),
+        (
+            ENGLISH,
+            "    claim_moved_on:",
+            "    about: \"About us\"\n    join: \"Join us\"\n    claim_moved_on:",
+        ),
+    ]);
+    for (path, text) in [
+        (
+            "shared/translations/en_gb.jadpo",
+            "translations {\n    site: \"Claims\" {\n        header: {\n            about: \"About\"\n            claim: \"Make a claim\"\n            join: \"Join\"\n            leave: \"Sign out\"\n        }\n        footer: {\n            help: \"Help\"\n        }\n    }\n}\n",
+        ),
+        (
+            "domains/claims/pages/about.jadpo",
+            "/// About us.\npage About {\n    path: /about\n}\n",
+        ),
+        (
+            "domains/claims/pages/join.jadpo",
+            "/// Joining.\npage Join {\n    path: /join\n}\n",
+        ),
+        (
+            "domains/claims/actions/sign_out.jadpo",
+            "/// Signs someone out of this browser.\naction sign_out() -> Unit {\n    sessions.end()\n}\n",
+        ),
+        (
+            "domains/claims/routes/api_session.jadpo",
+            "use claims/actions { sign_out }\n\n/// Being signed in.\nroutes ApiSession {\n    prefix: /api/session\n\n    /// Signs out.\n    POST /end {\n        status: SuccessStatus.no_content\n        run: sign_out()\n    }\n}\n",
+        ),
+    ] {
+        files.push((path, text.to_string()));
+    }
+    files
+}
+
+/// What the header and footer hold, in order: each link's address and words,
+/// and each button's words.
+fn around(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in html.split("<li>").skip(1) {
+        let part = part.split("</li>").next().unwrap_or_default();
+        let words = part
+            .rsplit_once("</")
+            .map(|(before, _)| before.trim_end_matches("</button>"))
+            .and_then(|before| before.rsplit('>').next())
+            .unwrap_or_default();
+        if part.starts_with("<a href=")
+            || part.starts_with("<form method=\"post\" action=\"/_jadpo/press\"")
+        {
+            out.push(words.to_string());
+        }
+    }
+    out
+}
+
+/// A link on every page is there for those it is `shown_to:`, and a button
+/// there signs them out. Hiding a link keeps nobody from its page.
+#[test]
+fn a_header_knows_who_is_signed_in() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let served = Served::of("drawn_header", with_a_header());
+    let origin = "http://claims.test";
+    let joined = served.answer(
+        "POST",
+        "/api/people",
+        &[],
+        r#"{"handle":"ann@claims.example"}"#,
+    );
+    let cookies: Vec<&str> = joined
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, value)| value.split(';').next())
+        .collect();
+    let cookies = cookies.join("; ");
+    let open = |path: &str, cookie: &str| {
+        let answer = served.answer("GET", path, &[("cookie", cookie)], "");
+        let kept: Vec<String> = answer
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "cache-control")
+            .map(|(_, value)| value.clone())
+            .collect();
+        // Nobody else is ever shown it, nor whoever comes back to it later,
+        // but for a form's steps, which the browser's Back returns to.
+        let wanted = match path {
+            "/claims" => "private, no-cache",
+            _ => "no-store",
+        };
+        assert_eq!(kept, [wanted], "{path}");
+        String::from_utf8(answer.body).expect("text")
+    };
+    let known = ["About", "Make a claim", "Sign out"];
+    let unknown = ["About", "Join", "Help"];
+    let html = open("/about", &cookies);
+    assert_eq!(around(&html), known, "{html}");
+    assert_eq!(around(&open("/claims", &cookies)), known);
+    // Nor is one that nobody was given, or that has been changed.
+    for cookie in [
+        "",
+        "claims_session=made-up",
+        "__Host-claims_session=made-up",
+    ] {
+        assert_eq!(around(&open("/about", cookie)), unknown, "{cookie}");
+    }
+
+    // The menu is one that opens with no script.
+    assert!(
+        html.contains(
+            "<nav><details class=\"opens menu\"><summary>Menu</summary><ul class=\"nav\">"
+        ),
+        "{html}"
+    );
+
+    let body = sent(&html, "header.leave");
+    let press = |cookie: &str, from: &str, body: &str| {
+        served.answer(
+            "POST",
+            "/_jadpo/press",
+            &[
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("origin", from),
+                ("cookie", cookie),
+            ],
+            body,
+        )
+    };
+    // Another site can't sign anyone out, nor a form without the session's
+    // token, nor one for a button there isn't.
+    assert_eq!(press(&cookies, "https://evil.example", &body).status, 403);
+    assert_eq!(press(&cookies, origin, "_press=header.leave").status, 403);
+    assert_eq!(press(&cookies, origin, "_press=header.join").status, 400);
+    assert_eq!(around(&open("/about", &cookies)), known);
+
+    let done = press(&cookies, origin, &body);
+    assert_eq!(done.status, 303, "{}", String::from_utf8_lossy(&done.body));
+    assert!(
+        done.headers
+            .contains(&("location".to_string(), "/join".to_string())),
+        "{:?}",
+        done.headers
+    );
+    let cleared = done.headers.iter().any(|(name, value)| {
+        name.eq_ignore_ascii_case("set-cookie")
+            && value.contains("claims_session=;")
+            && value.contains("Max-Age=0")
+    });
+    assert!(cleared, "{:?}", done.headers);
+    // The session itself has ended, not only this browser's copy of it.
+    assert_eq!(around(&open("/about", &cookies)), unknown);
+}

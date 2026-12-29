@@ -28,6 +28,19 @@ pub struct Site {
     pub problems: Vec<Diagnostic>,
 }
 
+impl Site {
+    /// Whether the links at the top go behind a menu on a narrow screen: one
+    /// alone is as short as the menu's name would be, and those that count
+    /// something stay in view.
+    pub fn folds(&self) -> bool {
+        self.header
+            .iter()
+            .filter(|link| link.count.is_none())
+            .count()
+            > 1
+    }
+}
+
 /// Whether the app says what its pages all have. Reading that reads its
 /// routes, which what a language file nests never has to.
 pub fn has_site(db: &dyn Db, project: Project) -> bool {

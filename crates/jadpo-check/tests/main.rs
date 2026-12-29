@@ -59,6 +59,7 @@ mod erasure;
 mod erasure_reader;
 mod erasure_stores;
 mod events;
+mod every_page;
 mod examples;
 mod exports;
 mod failures;
