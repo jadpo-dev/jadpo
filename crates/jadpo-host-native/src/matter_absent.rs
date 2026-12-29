@@ -98,17 +98,28 @@ pub fn now_unix() -> u64 {
 mod tests {
     use super::*;
     use jadpo_std::connections::{Connection, ConnectionDriver};
-    use jadpo_std::matter::MatterPlan;
+    use jadpo_std::matter;
 
     #[test]
     fn a_plan_keeping_matter_stops_a_host_built_without_it() {
         let values = jadpo_runtime::config::ConfigValues::default();
         let mut plan = jadpo_std::RuntimePlan::default();
         assert!(matches!(fabric(&plan, &values, now_unix()), Ok(None)));
-        let matter: MatterPlan = serde_json::from_value(
-            serde_json::json!({ "fabric": 0, "label": "Willow Lane", "interface": null }),
-        )
-        .expect("a Matter connection's plan");
+        let matter = matter::MatterPlan {
+            fabric: 0,
+            label: "Willow Lane".to_string(),
+            interface: None,
+            test_devices: false,
+            wifi: None,
+            thread: None,
+            device_json: None,
+            events: matter::MatterEvents::default(),
+            timeout_ms: matter::TIMEOUT_MS,
+            rate_limit: (matter::RATE_COMMANDS, matter::RATE_WITHIN_MS),
+            retention: None,
+            min_interval_ms: matter::MIN_INTERVAL_MS,
+            max_interval_ms: matter::MAX_INTERVAL_MS,
+        };
         plan.connections.push(Connection::new(
             "home",
             ConnectionDriver::Matter(Box::new(matter)),

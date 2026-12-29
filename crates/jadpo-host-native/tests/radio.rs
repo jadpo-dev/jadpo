@@ -654,15 +654,30 @@ mod shared {
 #[test]
 fn a_border_router_lacking_something_says_what() {
     use jadpo_std::connections::{Connection, ConnectionDriver};
+    use jadpo_std::matter;
 
     let plan = |border_router: bool| {
-        let matter = serde_json::json!({
-            "fabric": 0,
-            "label": "House",
-            "interface": null,
-            "thread": { "dataset": 1, "radio": 2, "border_router": border_router },
-        });
-        let driver = ConnectionDriver::Matter(serde_json::from_value(matter).unwrap());
+        let thread = matter::MatterThread {
+            dataset: 1,
+            radio: Some(2),
+            border_router,
+        };
+        let matter = matter::MatterPlan {
+            fabric: 0,
+            label: "House".to_string(),
+            interface: None,
+            test_devices: false,
+            wifi: None,
+            thread: Some(thread),
+            device_json: None,
+            events: matter::MatterEvents::default(),
+            timeout_ms: matter::TIMEOUT_MS,
+            rate_limit: (matter::RATE_COMMANDS, matter::RATE_WITHIN_MS),
+            retention: None,
+            min_interval_ms: matter::MIN_INTERVAL_MS,
+            max_interval_ms: matter::MAX_INTERVAL_MS,
+        };
+        let driver = ConnectionDriver::Matter(Box::new(matter));
         jadpo_std::RuntimePlan {
             connections: vec![Connection::new("home", driver)],
             ..Default::default()
