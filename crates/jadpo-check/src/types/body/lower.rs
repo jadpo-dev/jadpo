@@ -755,36 +755,21 @@ impl Lower<'_> {
         let id = self.alloc();
         let mut arms = Vec::new();
         let mut otherwise = None;
-        let first = (
-            branch.template_if_tag().and_then(|tag| tag.condition()),
-            branch.template_body(),
-            branch.syntax().clone(),
-        );
-        let mut chain = vec![(first.0, first.1, first.2, true)];
-        for other in branch.template_elses() {
-            let tag = other.template_else_tag();
-            let conditional = tag
-                .as_ref()
-                .and_then(ast::TemplateElseTag::if_kw_token)
-                .is_some();
-            chain.push((
-                tag.and_then(|tag| tag.condition()),
-                other.template_body(),
-                other.syntax().clone(),
-                conditional,
-            ));
-        }
-        for (condition, body, node, conditional) in chain {
+        for block in super::present::blocks(branch) {
+            let condition = block.condition.as_ref().map(|asked| self.expr(asked));
+            let conditional = condition.is_some()
+                || ast::TemplateElse::cast(block.node.clone()).is_none_or(|other| {
+                    other
+                        .template_else_tag()
+                        .is_some_and(|tag| tag.if_kw_token().is_some())
+                });
+            let at = self.branch(id, &block.node);
+            let body = self.template_parts(block.body, writing);
+            let then = self.present(&block.node, at, body);
             if !conditional {
-                let at = self.branch(id, &node);
-                otherwise = Some((at, self.template_parts(body, writing)));
+                otherwise = Some((at, then));
                 break;
             }
-            let condition = condition
-                .and_then(|c| c.expr())
-                .map(|condition| self.expr(&condition));
-            let at = self.branch(id, &node);
-            let then = self.template_parts(body, writing);
             arms.push(typed::IfArm {
                 condition,
                 then,
@@ -806,6 +791,50 @@ impl Lower<'_> {
             }),
         );
         SiteId(id as u32)
+    }
+
+    /// `body`, the statements of the block `node`, inside a `match` on each
+    /// value it reads that its conditions say is there. `none` can't be
+    /// reached, so both arms are the block's own branch.
+    fn present(
+        &mut self,
+        node: &SyntaxNode,
+        branch: BranchId,
+        mut body: Vec<SiteId>,
+    ) -> Vec<SiteId> {
+        let held = self
+            .facts
+            .present
+            .get(&node_key(node))
+            .cloned()
+            .unwrap_or_default();
+        let unit = || TypeRef::Builtin(Prim::Unit);
+        for (asked, local) in held.iter().rev() {
+            let at = range(asked.syntax());
+            let subject = self.expr(asked);
+            let arm = |pattern, binding, body| typed::Arm {
+                pattern,
+                binding,
+                body,
+                branch,
+            };
+            let matched = typed::Expr::Match {
+                subject: Some(subject),
+                outcome: false,
+                arms: vec![
+                    arm(
+                        Pattern::Some,
+                        Some(LocalId(*local as u32)),
+                        ArmBody::Block(body),
+                    ),
+                    arm(Pattern::None, None, ArmBody::Block(Vec::new())),
+                ],
+            };
+            let value = Some(self.made(at, unit(), typed::Node::Expr(matched)));
+            let stmt = typed::Node::Stmt(TypedStmt::Expr { value });
+            body = vec![self.made(at, unit(), stmt)];
+        }
+        body
     }
 
     /// `written = written + piece`.
@@ -1284,6 +1313,15 @@ impl Lower<'_> {
             let construction = self.expr(&head);
             self.stored_rule_arms(construction, record.member_list(), &mapped);
             return construction;
+        }
+        // What a template's condition says is there is read from the local
+        // that holds it, still referring to what it is written as.
+        if let Some(held) = self.facts.narrowed.get(&node_key(expr.syntax())) {
+            self.scan(expr.syntax());
+            let held = LocalId(*held as u32);
+            let ty = self.local_type(held);
+            let read = typed::Node::Expr(typed::Expr::Local(held));
+            return self.made(range(expr.syntax()), ty, read);
         }
         let id = self.alloc();
         self.at.insert(node_key(expr.syntax()), SiteId(id as u32));

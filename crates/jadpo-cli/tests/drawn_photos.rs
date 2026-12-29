@@ -71,6 +71,45 @@ action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
 "#,
     ),
     (
+        "domains/gallery/components/covers.html",
+        r#"<ul>
+  {{ for print in data }}
+  {{ if (print.picture != none) }}
+  <li><a href="{{ print.picture.url }}"><img src="{{ print.picture.url }}" alt="{{ print.title }}"></a> {{ print.picture.size }}</li>
+  {{ else }}
+  <li>{{ print.title }}</li>
+  {{ /if }}
+  {{ /for }}
+</ul>
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// The prints, picture first.
+component Covers {
+    takes: [PrintView]
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.js",
+        "function start() {}\n",
+    ),
+    (
+        "domains/gallery/pages/see_covers.jadpo",
+        r#"use gallery/components { Covers }
+
+/// Every print, as a wall of pictures.
+page SeeCovers {
+    path: /covers
+    load: GET /api/prints
+    component: Covers {}
+}
+"#,
+    ),
+    (
         "domains/gallery/entities/print.jadpo",
         r#"use gallery/types { Stage }
 
@@ -292,6 +331,7 @@ routes ApiPrints {
         hanging: "on the wall"
         sold: "sold & gone"
     }
+    see_covers: "Covers"
     see_prints: "On the wall" {
         each: "{title}" {
             say: "By {artist}, {stage}"
@@ -505,6 +545,20 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
         let (status, head, file) = send("GET", src, &[], "");
         assert_eq!((status, file.as_str()), (200, "hello"));
         assert!(head.contains("image/png"), "{head}");
+    }
+    // A component of the app's own draws one by the same link.
+    let html = get("/covers");
+    let found = pictures(&html);
+    assert_eq!(found.len(), 1, "{html}");
+    let (src, alt) = &found[0];
+    assert_eq!(alt, "Kelp & &lt;b&gt;tide&lt;/b&gt;", "{html}");
+    let link = src.replace('&', "&amp;");
+    assert!(html.contains(&format!("<a href=\"{link}\">")), "{html}");
+    assert!(html.contains("</a> 5</li>"), "{html}");
+    assert!(html.contains("<li>Bare</li>"), "{html}");
+    match site {
+        Some(site) => assert!(src.starts_with(&format!("{site}/{BUCKET}/")), "{src}"),
+        None => assert_eq!(send("GET", src, &[], "").2, "hello"),
     }
     // A page about one, whose choices have pictures too, and stay laid out.
     let html = get(&format!("/prints/{id}"));

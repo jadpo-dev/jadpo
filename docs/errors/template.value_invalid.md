@@ -1,6 +1,6 @@
-# `email.template_value_invalid`
+# `template.value_invalid`
 
-An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date.
+A template of an email, a document or a component writes out a value that isn't text, a number or an enum with wording, such as a date.
 
 ## Why Jadpo refuses it
 
@@ -57,7 +57,7 @@ type WelcomeEmail = EmailMessage {
 
 domains/accounts/emails/welcome_email.html:
 
-```jadpo check project=e-email-template-value file=domains/accounts/emails/welcome_email.html expect=email.template_value_invalid
+```jadpo check project=e-email-template-value file=domains/accounts/emails/welcome_email.html expect=template.value_invalid
 <p>Welcome, {{ name }}. You joined on {{ joined_at }}.</p>
 ```
 
@@ -69,8 +69,8 @@ error: `{{ joined_at }}` can't be written out
   |                                          ^^^^^^^^^ this is `Instant`
   reason: A template writes out text (`Text`, `PresentationText`, or a type built on one), a number (`Int` or `Decimal`), or an enum whose values have wording, and `Html` as it is; `joined_at` is `Instant`.
   next: Format it with `text.format(...)`, which writes it in the email's locale (agent)
-  rule: email.template_value_invalid
-  help: https://jadpo.dev/docs/errors/email.template_value_invalid
+  rule: template.value_invalid
+  help: https://jadpo.dev/docs/errors/template.value_invalid
 
 check failed: 1 error, 3 files
 ```
@@ -145,6 +145,12 @@ translations {
 
 The email shows the date in the reader's zone, the way its locale
 writes it, such as "27 September 2026" in `Locale.en_gb`.
+
+**If the value may be `none`**, write it inside an `if` that says it is there:
+
+```text
+{{ if (note != none) }}<p>{{ note }}</p>{{ /if }}
+```
 
 Other values have their own way to be shown. Use a `Bool` as the
 condition of an `{{ if }}`, walk a list with `{{ for }}`, write an

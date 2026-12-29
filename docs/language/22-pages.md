@@ -2911,13 +2911,35 @@ one of the component's words.
 - **Every value is escaped,** and there is no way to write one that isn't.
 - **A value goes in text or in a quoted attribute,** never in a tag's name, a
   comment, `style` or `onclick`. An address starts with written text, as in
-  `href="/errands/{{ errand.id }}"`, so a value never chooses the site.
+  `href="/errands/{{ errand.id }}"`, so a value never chooses the site. Only a
+  [`File`'s own link](#a-photo-in-a-component) starts one.
 - **In an attribute a value is written plainly,** an id included, so
   `data-position` is `1000` and never `1,000`. One that is read aloud, such as
   `title` or `aria-label`, is written as text is.
 - **Every element is closed where it was opened,** in each `if` and `for`.
 - **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
   page's own. The page draws its title and its `say:` above the component.
+
+### A photo in a component
+
+A `File` in what the page loaded is the [link its route
+sent](16-built-in-services.md#downloading), so a component can draw it:
+
+```text
+{{ if (garment.photo != none) }}
+<img src="{{ garment.photo.url }}" alt="{{ garment.name }}">
+{{ /if }}
+```
+
+| Line | What it does |
+|---|---|
+| `{{ if (garment.photo != none) }}` | Draws the photo only when there is one. A `File` that is always there needs no `if`. |
+| `src="{{ garment.photo.url }}"` | The photo's link, which works for five minutes. It can be an `<a>`'s `href` too. |
+| `alt="{{ garment.name }}"` | What someone who can't see it is told. |
+
+`name`, `size` and `type` can be read the same way; `name` may be `none`. Each
+link is a new one, so when the page brings itself up to date, a component with a
+photo is drawn again.
 
 ### Its script
 

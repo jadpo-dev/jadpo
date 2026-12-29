@@ -9,7 +9,7 @@
 //! loops and the conditions are the body checker's
 //! (`crate::types::template_body`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_diag::{Diagnostic, Span, rule};
 use jadpo_syntax::ast::{self, AstNode};
@@ -197,6 +197,10 @@ pub struct TemplateRead {
     /// Where each value starts that is written plainly, in an attribute
     /// nobody is read.
     pub plain: BTreeSet<u32>,
+    /// Where each value starts that begins a picture's `src` or a link's
+    /// `href`, with that attribute. Only a file's own link may, which the
+    /// body checker, who knows its type, holds it to.
+    pub links: BTreeMap<u32, String>,
     /// The words it reads, by name, and where.
     pub words: Vec<(String, Span)>,
     /// The classes it gives its elements.
@@ -253,6 +257,23 @@ pub fn read(path: &str, text: &str) -> TemplateRead {
         }
     }
     walk.out
+}
+
+/// `name="{{ ... }}"`, whose value would choose where it leads.
+pub(crate) fn could_lead_anywhere(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        &rule::COMPONENT_TEMPLATE_INVALID,
+        format!("`{name}` could lead anywhere"),
+    )
+    .at(at, "chosen by a value")
+    .reason("A value may be something a person typed, so it never chooses the site or what kind of address it is. Only a `File`'s own link, its `url`, may.")
+    .next(format!("Start it with written text, such as `{name}=\"/page/{{{{ ... }}}}\"`"))
+}
+
+/// Whether `expr` may be a file's own link: `photo.url`.
+fn names_link(expr: &ast::Expr) -> bool {
+    matches!(expr, ast::Expr::FieldExpr(field)
+        if field.name_ref().and_then(|name| tree::name_ref_text(&name)).as_deref() == Some("url"))
 }
 
 struct Walk<'t> {
@@ -400,13 +421,11 @@ impl Walk<'_> {
     }
 
     fn address(&mut self, name: String, at: Span) {
-        self.report(
-            format!("`{name}` could lead anywhere"),
-            at,
-            "chosen by a value",
-            "A value may be something a person typed, so it never chooses the site or what kind of address it is.",
-            format!("Start it with written text, such as `{name}=\"/page/{{{{ ... }}}}\"`"),
-        );
+        let problem = could_lead_anywhere(&name, at);
+        if !self.broken {
+            self.broken = true;
+            self.out.problems.push(problem);
+        }
     }
 
     fn value(&mut self, value: &ast::TemplateValue) {
@@ -423,9 +442,17 @@ impl Walk<'_> {
                 valued,
             } => {
                 if ADDRESSES.contains(&name.as_str()) && !*valued && !settled(held) {
-                    let name = name.clone();
-                    self.address(name, at);
-                    return;
+                    let leads = matches!(
+                        (self.here.tag.0.as_str(), name.as_str()),
+                        ("img", "src") | ("a", "href")
+                    );
+                    if !leads || !held.is_empty() || !names_link(&expr) {
+                        let name = name.clone();
+                        self.address(name, at);
+                        return;
+                    }
+                    let start = node_span(self.path, expr.syntax()).start;
+                    self.out.links.insert(start, name.clone());
                 }
                 *valued = true;
                 if !ALOUD.contains(&name.as_str()) {

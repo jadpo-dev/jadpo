@@ -102,6 +102,7 @@ pub fn template_body<'db>(db: &'db dyn Db, project: Project, path: Name<'db>) ->
     checker.context = Context::Template;
     checker.word = "template";
     checker.flow.name = host.label.clone();
+    checker.links = host.plain.is_some();
     checker.template(&host, &template);
     let body = super::lower::lower_template(&checker, &lookup, text, &template, &host);
     let mut problems = std::mem::take(&mut checker.out);
@@ -237,28 +238,12 @@ impl Body<'_> {
                     }
                 }
                 ast::TemplatePart::TemplateIf(branch) => {
-                    let conditions = std::iter::once(
-                        branch
-                            .template_if_tag()
-                            .and_then(|tag| tag.condition())
-                            .and_then(|c| c.expr()),
-                    );
-                    if let Some(condition) = conditions.flatten().next() {
-                        self.condition(&condition);
-                    }
-                    self.scopes.push(Vec::new());
-                    self.template_parts(branch.template_body(), host);
-                    self.pop_scope();
-                    for other in branch.template_elses() {
-                        if let Some(condition) = other
-                            .template_else_tag()
-                            .and_then(|tag| tag.condition())
-                            .and_then(|c| c.expr())
-                        {
-                            self.condition(&condition);
+                    for block in super::present::blocks(&branch) {
+                        if let Some(condition) = &block.condition {
+                            self.condition(condition);
                         }
                         self.scopes.push(Vec::new());
-                        self.template_parts(other.template_body(), host);
+                        self.inside(&block, |body| body.template_parts(block.body.clone(), host));
                         self.pop_scope();
                     }
                 }
@@ -511,6 +496,23 @@ impl Body<'_> {
         if self.out.len() > before || ty.has_error() {
             return;
         }
+        let own = |(object, path): &(String, Vec<String>)| {
+            object == jadpo_std::files::FILE_LINK && path.as_slice() == ["url"]
+        };
+        if let Some(attribute) = host.links.get(&self.span(expr).start)
+            && !self
+                .facts
+                .fields
+                .get(&node_key(expr.syntax()))
+                .is_some_and(own)
+        {
+            let at = self.span(expr);
+            self.out
+                .push(crate::journeys::components::template::could_lead_anywhere(
+                    attribute, at,
+                ));
+            return;
+        }
         let plain = host
             .plain
             .as_ref()
@@ -527,9 +529,13 @@ impl Body<'_> {
             }
             Err((label, next)) => {
                 let written = tree::written(expr.syntax());
+                let next = match self.table.is_nullable(&ty) {
+                    true => super::present::ask(&written),
+                    false => next,
+                };
                 self.out.push(
                     Diagnostic::new(
-                        &rule::EMAIL_TEMPLATE_VALUE_INVALID,
+                        &rule::TEMPLATE_VALUE_INVALID,
                         format!("`{{{{ {written} }}}}` can't be written out"),
                     )
                     .at(self.span(expr), label)
@@ -599,7 +605,7 @@ impl Body<'_> {
     /// reads it back, so an id stays an id and `1000` has no comma.
     fn plainly(&self, ty: &Ty) -> Result<TemplateWrite, (String, String)> {
         if !self.table.is_nullable(ty) {
-            if self.table.representation(ty) == Some(Prim::Text) {
+            if let Some(Prim::Text | Prim::PresentationText) = self.table.representation(ty) {
                 return Ok(TemplateWrite::Text);
             }
             if self.has_plain_text(ty) {
@@ -656,7 +662,9 @@ impl Body<'_> {
             Some(Prim::Int | Prim::Decimal) => return Ok(TemplateWrite::Number),
             _ => {}
         }
-        if let Ty::Named(name) = ty.strip_nullable()
+        // `Dye.shade`, picked into a type, is the enum it was declared as.
+        let declared = self.table.structure(ty);
+        if let Ty::Named(name) = &declared
             && let Some(Def::Enum { .. }) = self.table.def(name)
         {
             return match self.enum_wording(name) {
@@ -670,14 +678,20 @@ impl Body<'_> {
         let shown = ty.to_string();
         let next = if self.table.representation(ty) == Some(Prim::Bool) {
             "Use it as a condition: `{{ if (...) }} ... {{ /if }}`".to_string()
-        } else if matches!(self.table.structure(ty), Ty::List(_) | Ty::Set(_)) {
+        } else if matches!(declared, Ty::List(_) | Ty::Set(_)) {
             "Walk it with `{{ for item in ... }} ... {{ /for }}`, writing each item".to_string()
-        } else if let Ty::Named(name) = ty
+        } else if let Ty::Named(name) = &declared
             && let Some(Def::Fields { .. }) = self.table.def(name)
         {
             format!("Write `{name}`'s fields one by one, `{{{{ value.field }}}}`")
-        } else {
+        } else if self.has_format(ty) {
             format!("Format it with `text.format(...)`, which writes it in the {noun}'s locale")
+        } else if self.links
+            && matches!(&declared, Ty::Opaque(name, _) if name == jadpo_std::files::FILE)
+        {
+            "Write its link, `url`, in an `<img>`'s `src` or an `<a>`'s `href`".to_string()
+        } else {
+            format!("Give the {noun} text that says it, as a field")
         };
         Err((format!("this is `{shown}`"), next))
     }
@@ -706,7 +720,7 @@ impl Body<'_> {
     }
 
     /// What a template's typed body does besides reading its names,
-    /// translating and formatting: `email.template_not_allowed` at each.
+    /// translating and formatting: `template.not_allowed` at each.
     pub(super) fn template_outside(
         &self,
         body: &typed::Body,
@@ -771,6 +785,17 @@ impl Body<'_> {
                     Callee::Variant(_) => None,
                     _ => Some(("a call", call.as_str())),
                 },
+                // What `{{ if (... != none) }}` holds, as lowering writes it.
+                TypedExpr::Match { arms, .. }
+                    if arms.iter().filter_map(|arm| arm.binding).any(|held| {
+                        self.facts
+                            .narrowed
+                            .values()
+                            .any(|id| *id == held.0 as usize)
+                    }) =>
+                {
+                    None
+                }
                 _ => Some(("not a read", read.as_str())),
             };
             let Some((label, next)) = what else { continue };
@@ -784,7 +809,7 @@ impl Body<'_> {
             seen.push((site.start, site.end));
             out.push(
                 Diagnostic::new(
-                    &rule::EMAIL_TEMPLATE_NOT_ALLOWED,
+                    &rule::TEMPLATE_NOT_ALLOWED,
                     "A template only reads its fields, translates and formats",
                 )
                 .at(Span::new(self.path, site.start, site.end), label)

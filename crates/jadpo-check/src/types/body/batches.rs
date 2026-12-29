@@ -71,6 +71,19 @@ pub(crate) fn batch_fields(ty: &Ty) -> Option<Vec<(&'static str, Ty)>> {
     )
 }
 
+/// The parts of a file's link, when `ty` is one.
+pub(super) fn link_fields(ty: &Ty) -> Option<Vec<(&'static str, Ty)>> {
+    let Ty::Opaque(name, _) = ty else {
+        return None;
+    };
+    (name == jadpo_std::files::FILE_LINK).then(|| {
+        jadpo_std::files::FILE_LINK_FIELDS
+            .iter()
+            .map(|(field, part)| (*field, part_ty(*part)))
+            .collect()
+    })
+}
+
 /// Whether `expr` is `item` or a field inside it: `row`, `row.sku`.
 fn item_path(expr: &Expr, item: &str) -> bool {
     match expr {

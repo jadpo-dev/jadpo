@@ -246,6 +246,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         label: format!("{LABEL}{}.{}", model.domain, model.name),
         document: None,
         plain: Some(read.drawn.plain.clone()),
+        links: read.drawn.links.clone(),
     })
 }
 
