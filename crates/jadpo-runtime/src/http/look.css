@@ -74,7 +74,8 @@ input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outlin
 .find+.none,*+[class^=component-]{margin-top:1.5rem}
 [class^=component-] a{color:var(--mark);text-decoration-thickness:1px;text-underline-offset:3px}
 [class^=component-] a:hover{text-decoration-thickness:2px}
-.find{display:flex;flex-wrap:wrap;align-items:flex-end;gap:1rem}
+.find{display:flex;flex-wrap:wrap;align-items:flex-start;gap:1rem}
+.find>button{align-self:flex-end}
 .find .field{flex:1 1 12rem;margin:0}
 .find .field select,.find .field input{width:100%;max-width:none}
 .photo{display:block;width:100%;max-height:30rem;margin-top:1.5rem;border-radius:var(--corner);object-fit:contain;background:var(--panel)}

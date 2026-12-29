@@ -23,7 +23,7 @@ use super::photo;
 use super::trie::Found;
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Request, Response,
-    by_address, identity, limited_request, runtime_failure,
+    identity, limited_request, once_by_address, runtime_failure,
 };
 use crate::{Ctx, Executor};
 
@@ -1412,7 +1412,7 @@ async fn stepped(
     let Some(plan) = locales else {
         return refused(cant(request_id));
     };
-    if let Some(limited) = by_address(ctx, request_id).await {
+    if let Some(limited) = once_by_address(ctx, request_id).await {
         return refused(limited);
     }
     let sent = request.method == "POST";

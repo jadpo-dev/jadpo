@@ -820,6 +820,9 @@ default, so you write nothing to get them:
 | 600 a minute | Each signed-in caller |
 | 120 a minute | Each address, on routes open to anyone |
 
+[A page](22-pages.md#drawing-pages) counts as one request each time someone opens it or presses
+something on it, however many routes it calls. A route's own `rate_limit:` still counts every call.
+
 A refused request gets the built-in `rate_limited` failure: a 429 with a `Retry-After` header
 ([Rate-limited requests](07-http.md#rate-limited-requests)).
 

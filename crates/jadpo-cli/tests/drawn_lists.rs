@@ -488,4 +488,16 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
         },
         &|sql| crate::drawn_people::changed(&url, sql),
     );
+
+    // The list and how many it has come from two routes, and are one request
+    // to whoever opens the page. Another server has counted nothing yet.
+    drop(dev);
+    let dev = crate::http::Dev::start_on(&root, &url);
+    let opens = |_| {
+        let page = dev.send("GET", "/", &[], "");
+        (page.status, page.body().contains("class=\"found\""))
+    };
+    let most = jadpo_std::http::ADDRESS_LIMIT.requests;
+    assert!((0..most).map(opens).all(|page| page == (200, true)));
+    assert!((0..most).map(opens).any(|(status, _)| status == 429));
 }

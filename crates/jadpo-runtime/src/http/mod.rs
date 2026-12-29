@@ -992,6 +992,12 @@ async fn respond(
     }
     // A page is what its route answers this request, drawn, and what is
     // sent to it goes to one of its buttons' routes (area 22).
+    if matches!(
+        found,
+        Found::Page(_) | Found::Form(_) | Found::SignIn { .. }
+    ) {
+        ctx.counts_once();
+    }
     if let Found::Page(number) = found {
         if ready.is_some() {
             reports::start(ctx, reports::Drawn::Page(number));
@@ -1046,7 +1052,7 @@ async fn limited_request(
         Some(RouteLimit::Own(own)) if !deferred || own.by == RateLimitKey::Ip => {
             own_by_address(ctx, own, request_id).await
         }
-        None if !deferred => by_address(ctx, request_id).await,
+        None if !deferred => once_by_address(ctx, request_id).await,
         _ => None,
     };
     if let Some(response) = limited {
@@ -1059,7 +1065,7 @@ async fn limited_request(
         crate::boxed(|| route_request(app, executor, ctx, request, request_id, found)).await;
     if deferred
         && !response.counted
-        && let Some(limited) = by_address(ctx, request_id).await
+        && let Some(limited) = once_by_address(ctx, request_id).await
     {
         response = limited;
     }
@@ -1076,6 +1082,30 @@ async fn limited_request(
 async fn by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
     let key = format!("address {}", client_address(ctx));
     counted(ctx, &key, ADDRESS_LIMIT, request_id).await
+}
+
+/// [`by_address`], for a route a page may be calling.
+async fn once_by_address(ctx: &mut Ctx<'_>, request_id: &str) -> Option<Response> {
+    let key = format!("address {}", client_address(ctx));
+    counted_once(ctx, key, ADDRESS_LIMIT, request_id).await
+}
+
+/// One more request for `key` against a default limit, unless a route called
+/// for the same page has counted it.
+async fn counted_once(
+    ctx: &mut Ctx<'_>,
+    key: String,
+    limit: RateLimit,
+    request_id: &str,
+) -> Option<Response> {
+    if ctx.has_counted(&key) {
+        return None;
+    }
+    let limited = counted(ctx, &key, limit, request_id).await;
+    if limited.is_none() {
+        ctx.set_counted(key);
+    }
+    limited
 }
 
 /// 429 when `request`'s address has loaded its allowance of pictures.
@@ -1622,7 +1652,7 @@ async fn run_route(
                     return response;
                 }
                 if refused.credential
-                    && let Some(limited) = by_address(ctx, request_id).await
+                    && let Some(limited) = once_by_address(ctx, request_id).await
                 {
                     return limited;
                 }
@@ -1640,7 +1670,7 @@ async fn run_route(
         // whom this one isn't, unless that has counted it already.
         if identity::carries_credential(app.table, request) && !request.socket.hook() {
             let limited = match &route.rate_limit {
-                None => by_address(ctx, request_id).await,
+                None => once_by_address(ctx, request_id).await,
                 Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                     own_by_address(ctx, own, request_id).await
                 }
@@ -1662,7 +1692,7 @@ async fn run_route(
     // counted.
     if let Some(caller) = caller.as_ref().filter(|_| !request.socket.hook()) {
         let limited = match &route.rate_limit {
-            None => counted(ctx, &caller.key, CALLER_LIMIT, request_id).await,
+            None => counted_once(ctx, caller.key.clone(), CALLER_LIMIT, request_id).await,
             Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                 let key = format!("{} {}", own.counted, caller.key);
                 counted(ctx, &key, own.limit, request_id).await
