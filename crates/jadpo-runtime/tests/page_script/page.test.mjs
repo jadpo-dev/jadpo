@@ -430,6 +430,28 @@ test('a press sends what the browser sends, and shows the page it comes to', asy
   assert.deepEqual(bodies[1], bodies[0]);
 });
 
+test('what a press did is said once, and stays while the page is brought up to date', async () => {
+  const told = '<p class="done" role="status">In your basket</p><style>.done{animation:x 60s}@keyframes x{to{opacity:0}}</style>';
+  let pressed = 0;
+  await on(({ method }, response) => {
+    if (method === 'POST') {
+      pressed += 1;
+      response.writeHead(303, { location: '/orders/1' }).end();
+    } else drawn(response, form(''), { above: pressed === 1 ? told : '' });
+  }, async (tab) => {
+    await tab.click('#send');
+    await tab.sees(`${SAID} === "In your basket"`);
+    // Said by the page's own notice, so not twice.
+    assert.equal(await tab.see('document.querySelector(".done").hasAttribute("role")'), false);
+    pressed = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('document.querySelectorAll(".done").length'), 1);
+    // The next press has its own to say, or nothing.
+    await tab.click('#send');
+    await tab.sees('!document.querySelector(".done")');
+  });
+});
+
 // A button that asks in a dialog, as Jadpo draws one.
 const dialog = (inside, open = '', key = 'key-1') => `<div data-press><button type="button" id="ask" command="show-modal" commandfor="d">Ask</button><dialog id="d" aria-labelledby="d-title"${open ? ' open' : ''}>${open}<form method="post"><h2 id="d-title">Sure?</h2>${inside}<input type="hidden" name="_key" value="${key}"><button type="button" id="back" command="close" commandfor="d">Go back</button><button type="submit" name="_press" value="placed.x" id="send">Send</button></form></dialog></div>`;
 const MODAL = '!!document.querySelector("dialog:modal")';

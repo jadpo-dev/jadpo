@@ -213,6 +213,28 @@ For the owner to confirm:
   and Safari all have since December 2025. Jadpo's script does the same in an
   older one, so a page with a dialog is sent it.
 
+## Saying that it worked
+
+A press is answered with a redirect, so that loading the page again never sends
+it twice. What to say has to outlive that redirect, and a cookie does, with or
+without a script. It holds which button was pressed and none of its words, so
+nobody can plant a message of their own in it: the worst a made-up one can do is
+show something the app says anyway. It lasts 30 seconds, and the page that says
+it lets go of it.
+
+It is worded beside the button and has no declaration of its own, because a page
+has nothing to decide about it. Jadpo doesn't make up "Done" where there are no
+words, since most presses lead to a page that is plainly the answer.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a message after a press is written | `done:`, among the button's words. |
+| How a line for everyone is written | `notice:`, among the site's words, so changing an offer touches no page. |
+| Whether a loading shape or a turning ring is written | No. A page arrives whole, and a button knows when it is busy. |
+
+There is no word for asking about cookies: Jadpo sets none that need asking
+about, and a banner nobody needs is one more thing in the way.
+
 ## Menus, filters and hints
 
 | Question | Recommendation, to confirm |

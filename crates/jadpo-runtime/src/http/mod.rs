@@ -55,6 +55,7 @@ mod component;
 pub(crate) mod confirmation;
 pub mod cors;
 mod counts;
+mod done;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;

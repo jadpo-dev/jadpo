@@ -114,6 +114,12 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
         &nothing,
         "What the site is called, at the top of every page.".to_string(),
     );
+    say(
+        format!("{SITE}.notice"),
+        Kind::PageText,
+        &nothing,
+        "What is said to everyone above the site's name, such as an offer.".to_string(),
+    );
     for (place, links) in PLACES.iter().zip([&read.header, &read.footer]) {
         for link in links {
             say(
@@ -772,6 +778,18 @@ fn button_words(
             Kind::PageWords,
             about,
             format!("Why {of} can't be pressed yet."),
+        );
+    }
+    // One that leaves for another site is answered there.
+    if button.on_press.is_some() && button.leaves_for.is_none() {
+        say(
+            format!("{label}.done"),
+            Kind::PageText,
+            &Shown {
+                of: page.to_string(),
+                ..Shown::default()
+            },
+            format!("What whoever pressed {of} is told once it has worked."),
         );
     }
     dialog_words(&label, &of, button, about, say);

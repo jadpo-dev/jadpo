@@ -14,9 +14,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-4e9431e4.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-c31166bc.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-TpQx5OMamMJkp1d3scTRBUmcRZK56GyBZUZ1WYmh5kg=";
+const SCRIPT_HASH: &str = "sha256-wxFmvHGjvPI+ahQENFW3N6vB09buJl+mSYsWSco9AiE=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");

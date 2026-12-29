@@ -642,6 +642,71 @@ its answer. A link never has `Button.destructive`, since it only opens a page.
 Ask first when someone could lose something. When a press is easily undone, let
 it happen: people stop reading a question they are always asked.
 
+## Saying that it worked
+<!-- topic: saying-it-worked -->
+
+After a press, whoever pressed the button wants to know that it worked. A button
+says so with `done:`, among its words:
+
+```jadpo fragment
+translations {
+    show_mug: "{name}" {
+        actions: {
+            add: "Add to basket" {
+                done: "Added to your basket"
+            }
+        }
+    }
+}
+```
+
+- **It is said on the page that comes next,** whether that is the same page or
+  the one the button `goes_to:`. It is at the bottom of the screen for eight
+  seconds, stays while a pointer is over it, and is read out by a screen reader.
+- **It is said once,** with or without a script. A page loaded again doesn't
+  repeat it.
+- **It is optional.** With no `done:`, the page that comes next is the answer. A
+  button that is refused says [why](#buttons) instead.
+- **It writes no fields,** so it is the same for every press of the button.
+- **A button that `leaves_for:` another site has none,** nor do the buttons in a
+  [header](#a-header-and-footer).
+
+### While it is being done
+
+Nothing here needs a word of yours:
+
+- **A button being pressed** shows the browser's own sign that a page is on its
+  way. On a page that [updates by itself](#pages-that-update-by-themselves) or
+  [keeps presses](#pressing-with-no-connection), which stays where it is, the
+  button shows a small turning ring instead and can't be pressed again. After a
+  second the page also says "Sending".
+- **A form of several steps** has a bar under "Step 2 of 3" that fills up.
+- **A page is never shown half loaded.** Jadpo sends it with everything in it, so
+  there are no grey shapes to wait behind.
+
+### Telling everyone something
+
+A line above the site's name, on every page, is `notice:` among the
+[site's words](#a-header-and-footer):
+
+```jadpo fragment
+translations {
+    site: "Mug Shop" {
+        notice: "Free delivery on orders over £40"
+    }
+}
+```
+
+Take the word out and the line goes.
+
+### Asking about cookies
+
+A page of Jadpo's asks nobody about cookies, because the ones it sets are only
+those it can't work without: who is signed in, what a browser
+[keeps between visits](#kept-between-visits), and which button was just pressed.
+None follows anyone from one site to another. If a component of yours keeps
+something else on someone's device, you may have to ask them first.
+
 ## Leaving for another site
 <!-- topic: leaving-for-another-site -->
 
@@ -4427,6 +4492,7 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.done`, `.notice` | What a press did, and what every page says above the site's name |
 | `.filters` | What folds a list's search away on a phone |
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
@@ -4470,6 +4536,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What is about to be sent, listed as the answers are checked, `check:` | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | A button that leaves for another site, `leaves_for:` | Built. |
+| What a button says once it has worked, `done:`, and a line for everyone, `notice:` | Built, and drawn. |
 | A button that asks in a dialog, `dialog:`, and one that deletes, `Button.destructive` | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |

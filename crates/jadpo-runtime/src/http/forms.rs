@@ -1916,7 +1916,10 @@ impl Drawing<'_> {
                 if form.steps.len() > 1 {
                     let (at, of) = ((at + 1).to_string(), form.steps.len().to_string());
                     let step = reader.own("page_step", &[("step", &at), ("steps", &of)])?;
-                    above.push_str(&format!("<p class=\"step\">{}</p>", escape_html(&step)));
+                    above.push_str(&format!(
+                        "<p class=\"step\">{}</p><progress value=\"{at}\" max=\"{of}\" aria-hidden=\"true\"></progress>",
+                        escape_html(&step)
+                    ));
                 }
                 if let Some(say) = &step.words.say {
                     out.push_str(&format!("<p>{}</p>", escape_html(&reader.says(say)?)));

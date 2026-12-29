@@ -40,6 +40,10 @@ pub(super) struct Around {
     pub csrf: Option<String>,
     /// The session's cookies, when telling who this is renewed them.
     pub renewed: Vec<(String, String)>,
+    /// What the button whose press led here says, and the header that keeps
+    /// the page after from saying it too.
+    pub done: Option<String>,
+    pub told: Option<(String, String)>,
 }
 
 impl Around {
@@ -67,8 +71,17 @@ pub(super) async fn around(
     request_id: &str,
     locale: u32,
 ) -> Around {
+    let done = executor
+        .plan()
+        .locales
+        .and_then(|plan| super::done::said(Reader { app, locale, plan }, request));
+    let told = done.as_ref().and_then(|_| super::done::over(request));
     if !differs(app.table.site.as_ref()) {
-        return Around::default();
+        return Around {
+            done,
+            told,
+            ..Around::default()
+        };
     }
     let admitted = session(app, executor, ctx, request).await;
     let renewed = admitted.as_ref().and_then(|admitted| {
@@ -81,6 +94,8 @@ pub(super) async fn around(
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
         csrf: identity::csrf_token(app.table, request).map(str::to_string),
         renewed: renewed.unwrap_or_default(),
+        done,
+        told,
     }
 }
 

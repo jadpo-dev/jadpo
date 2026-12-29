@@ -135,6 +135,9 @@ pub struct PageFound {
 pub struct PageSite {
     /// What the site is called.
     pub name: TranslationEntry,
+    /// What is said above it to everyone, such as an offer.
+    #[serde(default)]
+    pub notice: Option<TranslationEntry>,
     pub header: Vec<PageLink>,
     pub footer: Vec<PageLink>,
     /// What the button that shows the header's links is called, when a narrow
@@ -522,7 +525,9 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 53] = [
+pub const LOOK_CLASSES: [&str; 55] = [
+    "done",
+    "notice",
     "front",
     "picked",
     "beside",
@@ -648,6 +653,9 @@ pub struct PageButton {
     /// page says until it is.
     pub needs: Option<PageNeed>,
     pub words: TranslationEntry,
+    /// What the page someone sees next says once it has worked.
+    #[serde(default)]
+    pub done: Option<TranslationEntry>,
     /// What it asks before it is pressed.
     pub fields: Vec<PageField>,
     /// The code of each refusal that goes back to an answer, and which.

@@ -17,6 +17,7 @@ use jadpo_value::{Fault, Value};
 
 use super::component;
 use super::counts::{self, around};
+use super::done;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::front;
 use super::kept::{self, Reads};
@@ -442,6 +443,7 @@ async fn pressed(
         (None, None) => stay(),
     };
     let mut response = redirect(to);
+    done::tell(&mut response, &page.name, &press.stage, button);
     response.headers.extend(
         answered
             .headers
@@ -529,7 +531,7 @@ pub(super) fn redirect(to: String) -> Response {
 }
 
 /// The button `name` of `page` where it says it is, at `stage`.
-fn button_at<'p>(page: &'p PagePlan, stage: &str, name: &str) -> Option<&'p PageButton> {
+pub(super) fn button_at<'p>(page: &'p PagePlan, stage: &str, name: &str) -> Option<&'p PageButton> {
     let board = page.board.as_ref();
     let rows = board.map_or(&page.list, |board| &board.rows);
     let buttons = match (rows, board) {
@@ -1184,6 +1186,8 @@ pub(super) fn finish(
             (
                 "cache-control",
                 match cache {
+                    // What it says of a press is said once.
+                    _ if sites.around.done.is_some() => "no-store",
                     Cache::Never => "no-store",
                     Cache::Back => "private, no-cache",
                 },
@@ -1196,7 +1200,17 @@ pub(super) fn finish(
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
     let around = Around::of(table, name, locale, &sites.around).unwrap_or_default();
-    response.body = document(name, body, locale, theme, &script, &around).into_bytes();
+    let done = sites
+        .around
+        .done
+        .as_deref()
+        .map_or_else(String::new, |done| {
+            format!(
+                "<p class=\"done\" role=\"status\">{}</p>",
+                escape_html(done)
+            )
+        });
+    response.body = document(name, (body, &done), locale, theme, &script, &around).into_bytes();
     response.headers.extend(script.headers);
     // Its route has renewed the session already when it read who this is.
     let set = |(name, _): &(String, String)| name.eq_ignore_ascii_case("set-cookie");
@@ -1205,6 +1219,7 @@ pub(super) fn finish(
             .headers
             .extend(sites.around.renewed.iter().cloned());
     }
+    response.headers.extend(sites.around.told.clone());
     response
 }
 
@@ -1907,7 +1922,11 @@ impl Around {
             true => format!("<a class=\"home\" href=\"/\">{called}</a>"),
             false => format!("<span class=\"home\">{called}</span>"),
         };
-        let mut top = format!("<header class=\"site\"><div>{home}");
+        let notice = match &site.notice {
+            Some(notice) => format!("<p class=\"notice\">{}</p>", says(notice)?),
+            None => String::new(),
+        };
+        let mut top = format!("<header class=\"site\">{notice}<div>{home}");
         if !site.header.is_empty() {
             top.push_str(&navigation(links(&site.header, 0)?, || menu(site, locale)));
         }
@@ -1929,7 +1948,7 @@ impl Around {
 
 fn document(
     name: &str,
-    body: &Body,
+    (body, done): (&Body, &str),
     locale: u32,
     theme: Option<&str>,
     script: &Added,
@@ -1970,7 +1989,7 @@ fn document(
     }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{main}>{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{main}>{done}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

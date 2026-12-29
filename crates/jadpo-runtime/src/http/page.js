@@ -335,6 +335,9 @@
       const key = button.form && owed.has(pressed(button)) && keyOf(button.form);
       if (key) key.value = owed.get(pressed(button));
     }
+    // What the last press did is said for as long as it would have been.
+    const did = !form && old.querySelector(':scope>.done');
+    if (did && !next.querySelector(':scope>.done') && did.getAnimations().some((shown) => shown.playState !== 'finished')) next.prepend(did);
     // Why the last press was refused stays until the next one.
     const refused = !form && heading === newer && old.querySelector('.refused');
     if (refused && !next.querySelector('.refused')) {
@@ -390,7 +393,10 @@
     if (selection) mark(next, selection);
 
     const news = next.textContent !== text && !why && !(mine && heading !== newer);
-    say(news && (heading === newer ? words.updated : newer));
+    const told = form && next.querySelector(':scope>.done');
+    if (told) told.removeAttribute('role'); // It is said here.
+    say(told ? told.textContent : news && (heading === newer ? words.updated : newer));
+    if (told) document.cookie = '__Host-jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax';
     waiting();
     sweep();
   }

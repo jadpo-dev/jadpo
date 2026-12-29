@@ -426,6 +426,59 @@ fn a_page_of_words_is_drawn() {
     );
 }
 
+#[test]
+fn a_press_that_worked_is_told_once() {
+    let mut files = FILES.to_vec();
+    let words = files
+        .iter()
+        .position(|(path, _)| path.ends_with("translations/en_gb.jadpo"))
+        .expect("the words");
+    let told = files[words].1.replacen(
+        "add: \"Add {name}\"",
+        "add: \"Add {name}\" {\n                    done: \"In your <hamper>\"\n                }",
+        1,
+    );
+    files[words].1 = &told;
+    let (_dir, root) = project(&files);
+    let pressed = add(&root, "Chutney", "");
+    let which = "__Host-jadpo_done=SeePots.each.add";
+    assert_eq!(
+        header(&pressed, "set-cookie")[0],
+        format!("{which}; Path=/; Max-Age=30; Secure; SameSite=Lax")
+    );
+    // The page it leads to says so, whichever that is, and then forgets it.
+    let cookie = format!("__Host-jadpo_kept_hamper_id={MADE}; {which}");
+    let opening = opened(&root, "/hamper", &cookie);
+    let html = at(&opening, 200, "Your hamper has 1 in it");
+    has(
+        &html,
+        &["<main><p class=\"done\" role=\"status\">In your &lt;hamper&gt;</p>"],
+    );
+    let over = "__Host-jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax";
+    assert_eq!(header(&opening, "set-cookie"), [over]);
+    assert_eq!(header(&opening, "cache-control"), ["no-store"]);
+    // A cookie that names no button that says anything says nothing.
+    for other in [
+        "SeePots.each.gone",
+        "Nothing.each.add",
+        "SeePots",
+        "",
+        "a.b.c",
+    ] {
+        let opening = opened(&root, "/", &format!("__Host-jadpo_done={other}"));
+        assert!(!at(&opening, 200, "Pots").contains("class=\"done\""));
+        assert!(header(&opening, "set-cookie").is_empty());
+    }
+    // One that was refused didn't work.
+    let refused = add(&root, "Honey", "");
+    assert!(!at(&refused, 409, "Pots").contains("class=\"done\""));
+    assert!(
+        !header(&refused, "set-cookie")
+            .join(";")
+            .contains("jadpo_done")
+    );
+}
+
 /// A PNG `width` by `height` pixels, which is all of it that is read, as a
 /// test's files hold it.
 fn png(width: u8, height: u8) -> String {
@@ -532,7 +585,7 @@ fn every_page_has_the_same_top_and_foot() {
     files[0].1 = &app;
     files.push((
         "shared/translations/en_gb.jadpo",
-        "translations {\n    site: \"Pots & co\" {\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\"\n        }\n        footer: {\n            send: \"Send one\"\n        }\n    }\n}\n",
+        "translations {\n    site: \"Pots & co\" {\n        notice: \"Free delivery & a card\"\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\"\n        }\n        footer: {\n            send: \"Send one\"\n        }\n    }\n}\n",
     ));
     let (_dir, root) = project(&files);
     let html = at(&opened(&root, "/", ""), 200, "Pots");
@@ -540,7 +593,7 @@ fn every_page_has_the_same_top_and_foot() {
         &html,
         &[
             "<title>Pots \u{b7} Pots &amp; co</title>",
-            "<header class=\"site\"><div><a class=\"home\" href=\"/\">Pots &amp; co</a>",
+            "<header class=\"site\"><p class=\"notice\">Free delivery &amp; a card</p><div><a class=\"home\" href=\"/\">Pots &amp; co</a>",
             "<li><a href=\"/\" aria-current=\"page\">Pots</a></li><li><a href=\"/hamper\">Hamper</a></li>",
             "</main><footer class=\"foot\"><ul><li><a href=\"/deliveries\">Send one</a></li></ul></footer>",
         ],

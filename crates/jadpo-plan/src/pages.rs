@@ -316,6 +316,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
     });
     Some(PageSite {
         name: word("site".to_string())?,
+        notice: word("site.notice".to_string()),
         header: links("header", &site.header)?,
         footer: links("footer", &site.footer)?,
         menu: site
@@ -921,6 +922,7 @@ impl Page<'_> {
                 None => None,
             },
             words: self.entry(&key)?,
+            done: self.entry(&format!("{key}.done")),
             from: button.from.clone(),
             above: button.above.clone(),
             at: button.at.clone(),
