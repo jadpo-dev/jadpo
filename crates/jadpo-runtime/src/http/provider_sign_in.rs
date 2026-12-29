@@ -53,6 +53,7 @@ use super::sign_in_events::{self, SignInEvent, Way};
 use super::sign_in_links::{self, Arrival};
 use super::signed::ProviderSettings;
 use super::{App, Request, Response, runtime_failure};
+use crate::Database as _;
 use crate::ctx::SessionEffect;
 use crate::{Ctx, Executor, SqlValue};
 
@@ -263,10 +264,7 @@ impl<'a> Site<'a> {
         let challenge =
             jadpo_value::encoding::to_base64url(&jadpo_value::hash::sha256(pkce.as_bytes()));
         let unavailable = || Stop::Fail(AUTHENTICATION_UNAVAILABLE);
-        let database = ctx
-            .host()
-            .database(&self.plan.store)
-            .ok_or_else(unavailable)?;
+        let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
         let at = SqlValue::Timestamp(now.saturating_mul(1000));
         let mut transaction = database.begin().await.map_err(|_| unavailable())?;
         let kept = match transaction.execute(SWEEP, &[at]).await {
@@ -371,8 +369,7 @@ impl<'a> Site<'a> {
         let now = ctx.now();
         let unavailable = |site: &Site<'_>, to: &str| site.redirect(to, AUTHENTICATION_UNAVAILABLE);
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or_else(|| unavailable(self, "/"))?;
         // Taken once, whatever comes of it.
         let rows = database
@@ -610,8 +607,7 @@ impl<'a> Site<'a> {
             ],
         );
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
         let rows = database
             .query_once(&first.lookup, &params)
@@ -664,10 +660,7 @@ impl<'a> Site<'a> {
             return Err(self.redirect(return_to, AUTHENTICATION_MISCONFIGURED));
         };
         let unavailable = || self.redirect(return_to, AUTHENTICATION_UNAVAILABLE);
-        let database = ctx
-            .host()
-            .database(&self.plan.store)
-            .ok_or_else(unavailable)?;
+        let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
         let mut transaction = database.begin().await.map_err(|_| unavailable())?;
         let started = transaction
             .execute(

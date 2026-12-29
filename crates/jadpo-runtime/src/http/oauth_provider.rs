@@ -67,6 +67,7 @@ use super::identity::{
 };
 use super::magic_links::{format_uuid, parse_uuid, raised};
 use super::{App, Request, Response, runtime_failure};
+use crate::Database as _;
 use crate::{Ctx, SqlValue, Stored};
 
 /// A request for access that expired, was used, or came from another
@@ -424,7 +425,7 @@ impl<'a> Site<'a> {
             return back("server_error");
         };
         let now = ctx.now();
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return back("temporarily_unavailable");
         };
         let Ok(mut transaction) = database.begin().await else {
@@ -503,10 +504,7 @@ impl<'a> Site<'a> {
             ))
         };
         if let Some(client_id) = parse_uuid(client_text) {
-            let database = ctx
-                .host()
-                .database(&self.plan.store)
-                .ok_or_else(unavailable)?;
+            let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
             let rows = database
                 .query_once(REGISTERED, &[SqlValue::Uuid(client_id)])
                 .await
@@ -551,10 +549,7 @@ impl<'a> Site<'a> {
             ))
         };
         let now = ctx.now();
-        let database = ctx
-            .host()
-            .database(&self.plan.store)
-            .ok_or_else(unavailable)?;
+        let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
         let rows = database
             .query_once(CLIENT_AT, &[SqlValue::Text(address.to_string())])
             .await
@@ -585,10 +580,7 @@ impl<'a> Site<'a> {
         };
         let outbound = ctx.host().outbound().ok_or_else(refused)?;
         let read = client_metadata::fetch(outbound, address).await;
-        let database = ctx
-            .host()
-            .database(&self.plan.store)
-            .ok_or_else(unavailable)?;
+        let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
         match read {
             Ok((described, fresh_ms)) => {
                 let uris = described.redirect_uris.join(" ");
@@ -613,7 +605,7 @@ impl<'a> Site<'a> {
             }
             Err(client_metadata::Refused::Invalid) => {
                 if let Some(id) = kept {
-                    forget(database, id, self.oauth.service.is_some())
+                    forget(&database, id, self.oauth.service.is_some())
                         .await
                         .map_err(|_| unavailable())?;
                 }
@@ -722,8 +714,7 @@ impl<'a> Site<'a> {
         let used_basic = request.header("authorization").is_some();
         let client_text = client_text.ok_or(TokenRefusal::Client(used_basic))?;
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         // By its `Uuid`, or by the address of the metadata document it is
         // named by, as its authorization request was: a public client,
@@ -815,8 +806,7 @@ impl<'a> Site<'a> {
             .ok_or(TokenRefusal::Scope)?;
         let now = ctx.now();
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let rows = database
             .query_once(&plan.check, &[SqlValue::Uuid(service), micros(now)])
@@ -831,8 +821,7 @@ impl<'a> Site<'a> {
         };
         let access = format!("{ACCESS_TOKEN_PREFIX}{token}");
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         database
             .query_once(
@@ -878,8 +867,7 @@ impl<'a> Site<'a> {
         let code_verifier =
             one("code_verifier").ok_or(TokenRefusal::Request("`code_verifier` is required."))?;
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         // Taken once, whatever comes of it.
         let rows = database
@@ -936,8 +924,7 @@ impl<'a> Site<'a> {
             resource,
         };
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let mut transaction = database
             .begin()
@@ -990,8 +977,7 @@ impl<'a> Site<'a> {
         let kept = verifier(&token);
         let now = ctx.now();
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let mut transaction = database
             .begin()
@@ -1072,15 +1058,14 @@ impl<'a> Site<'a> {
     /// already continued, when `kept` is one's verifier.
     async fn replayed(&self, ctx: &mut Ctx<'_>, kept: &str) -> Result<(), TokenRefusal> {
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let rows = database
             .query_once(REPLACED_REFRESH, &[SqlValue::Text(kept.to_string())])
             .await
             .map_err(|_| TokenRefusal::Unavailable)?;
         if let Some([SqlValue::Uuid(grant)]) = rows.first().map(Vec::as_slice) {
-            end_grant(database, *grant).await?;
+            end_grant(&database, *grant).await?;
         }
         Ok(())
     }
@@ -1111,8 +1096,7 @@ impl<'a> Site<'a> {
         // `token_type_hint` is ignored: the prefix says which kind it is.
         // An access token may carry its signed part.
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(TokenRefusal::Unavailable)?;
         let another = || Err(TokenRefusal::OtherClient);
         if token.starts_with(ACCESS_TOKEN_PREFIX) || token.starts_with(MCP_TOKEN_PREFIX) {
@@ -1156,7 +1140,7 @@ impl<'a> Site<'a> {
                 Some([SqlValue::Uuid(grant), SqlValue::Uuid(given_to)])
                     if *given_to == client_id =>
                 {
-                    end_grant(database, *grant).await
+                    end_grant(&database, *grant).await
                 }
                 Some(_) => another(),
             }
@@ -1180,8 +1164,7 @@ impl<'a> Site<'a> {
             ID_TOKEN,
         );
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let kept = database
             .query_once(KEY, &[SqlValue::Text(ID_TOKEN.to_string())])
@@ -1206,8 +1189,7 @@ impl<'a> Site<'a> {
             )
             .map_err(|_| AUTHENTICATION_MISCONFIGURED)?;
             let database = ctx
-                .host()
-                .database(&self.plan.store)
+                .beside(&self.plan.store)
                 .ok_or(AUTHENTICATION_UNAVAILABLE)?;
             database
                 .query_once(
@@ -1223,8 +1205,7 @@ impl<'a> Site<'a> {
                 .map_err(|_| AUTHENTICATION_UNAVAILABLE)?;
         }
         let database = ctx
-            .host()
-            .database(&self.plan.store)
+            .beside(&self.plan.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let rows = database
             .query_once(KEY, &[SqlValue::Text(ID_TOKEN.to_string())])
@@ -1292,7 +1273,7 @@ impl<'a> Site<'a> {
             SqlValue::Null(SqlType::Text),
             micros(now),
         ];
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return TokenRefusal::Unavailable.response();
         };
         if database.query_once(REGISTER, &params).await.is_err() {
@@ -1647,7 +1628,7 @@ async fn finish(
                 .await
                 .map_err(|_| TokenRefusal::Unavailable)?;
             let now = ctx.now();
-            if let Some(database) = ctx.host().database(store) {
+            if let Some(database) = ctx.beside(store) {
                 let _ = database.query_once(SWEEP_REFRESH, &[micros(now)]).await;
             }
             Ok(tokens)

@@ -225,10 +225,10 @@ pub use executor::{Executor, Stalled, YieldNow, block_on, yield_now};
 pub use failure::Failure;
 pub use fault::{BUG_REPORT_URL, Fault, FaultKind, LOGGED_FRAMES, RUNTIME_FRAME, cut_stack};
 pub use host::{
-    Aside, Database, Document, Event, HeldLock, Host, LocalFuture, MemoryHost, NoStore, Outbound,
-    PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys, RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT,
-    Reading, Readings, Row, SAVEPOINT, SqlType, SqlValue, StoreError, TestAuthenticators,
-    Transaction, boxed, public_address,
+    Aside, Beside, Database, Document, Event, HeldConnection, HeldLock, Holding, Host, LocalFuture,
+    MemoryHost, NoStore, Outbound, PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys,
+    RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Reading, Readings, Row, SAVEPOINT, SqlType, SqlValue,
+    StoreError, TestAuthenticators, Transaction, boxed, public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

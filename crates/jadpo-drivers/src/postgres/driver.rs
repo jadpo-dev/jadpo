@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use bytes::BytesMut;
 use jadpo_runtime::{
-    Database, Isolation, LocalFuture, Reading, Readings, Row, SqlValue, StoreError, Transaction,
+    Database, HeldConnection, Holding, Isolation, LocalFuture, Reading, Readings, Row, SqlValue,
+    StoreError, Transaction,
 };
 use tokio_postgres::config::Host;
 use tokio_postgres::error::SqlState;
@@ -20,55 +21,13 @@ use tokio_postgres::{Client, Config, NoTls, Statement};
 
 use super::classify::{Cause, classify};
 use super::extension_types::{self, Described};
+use super::places::{Got, HOLDING_MS, MAX_OPEN, Places, Slot};
 use super::statements::{Naming, PLAN_FOR_VALUES, Server, Statements, WHICH_SERVER, Way};
 use super::wire;
 use crate::{Endpoint, Stream, Transport, Trust, within};
 
 /// How many connections a store keeps open between transactions.
 const MAX_IDLE: usize = 8;
-
-/// The most connections a store has open at once, idle or in a
-/// transaction; a transaction that would open one more waits for one to
-/// end. Natively each worker thread has its stores, so a server opens at
-/// most this many per worker.
-pub const MAX_OPEN: usize = 10;
-
-/// The connections a store may open: a count, and who is waiting for one.
-#[derive(Default)]
-struct Slots {
-    open: std::cell::Cell<usize>,
-    waiting: RefCell<Vec<Waker>>,
-}
-
-/// One open connection's place among [`MAX_OPEN`], given back when the last
-/// of its clones is dropped: its connection's, or that of a statement it
-/// left running until the server is asked to stop it ([`Stop`]).
-#[derive(Clone)]
-struct Slot {
-    _place: Rc<Place>,
-}
-
-struct Place(Rc<Slots>);
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        self.0.open.set(self.0.open.get().saturating_sub(1));
-        self.0.wake();
-    }
-}
-
-impl Slots {
-    /// Wakes every transaction waiting for a connection, now that one has
-    /// gone idle or closed: the first to look takes it, and the rest wait
-    /// again. Waking them all means one that gave up waiting (its request
-    /// ran out of time) never holds the others back.
-    fn wake(&self) {
-        let waiting: Vec<Waker> = self.waiting.borrow_mut().drain(..).collect();
-        for next in waiting {
-            next.wake();
-        }
-    }
-}
 
 /// How many bytes a connection has written to its stream, counted as they
 /// go ([`Counted`]).
@@ -77,32 +36,6 @@ type Written = Rc<std::cell::Cell<u64>>;
 /// A connection just opened: its client, what it has written, where it is
 /// told of a statement left running, and whether it may name statements.
 type Opened = (Client, Written, Rc<Left>, Naming);
-
-/// What a transaction begins on: an idle connection, or the place for a
-/// new one.
-enum Got {
-    Idle(Conn),
-    New(Slot),
-}
-
-/// An idle connection, or a place for a new one once fewer than
-/// [`MAX_OPEN`] are open, waiting until there is either.
-async fn next(slots: &Rc<Slots>, idle: &RefCell<Vec<Conn>>) -> Got {
-    std::future::poll_fn(|cx| {
-        if let Some(kept) = idle.borrow_mut().pop() {
-            return Poll::Ready(Got::Idle(kept));
-        }
-        if slots.open.get() < MAX_OPEN {
-            slots.open.set(slots.open.get() + 1);
-            return Poll::Ready(Got::New(Slot {
-                _place: Rc::new(Place(Rc::clone(slots))),
-            }));
-        }
-        slots.waiting.borrow_mut().push(cx.waker().clone());
-        Poll::Pending
-    })
-    .await
-}
 
 /// PostgreSQL's default port.
 const DEFAULT_PORT: u16 = 5432;
@@ -324,7 +257,7 @@ struct Pool {
     /// `connect_timeout`, or [`CONNECT_MS`].
     connect_ms: u64,
     idle: RefCell<Vec<Conn>>,
-    slots: Rc<Slots>,
+    places: Rc<Places>,
     /// The name of each extension's type its columns have had, by number.
     type_names: RefCell<HashMap<u32, String>>,
     /// How many times a change to the schema has been met that a prepared
@@ -474,11 +407,25 @@ impl Pool {
 
     /// A connection to run on: an idle one, which may have been closed by
     /// the server since (`reused`), or a new one; with none idle and
-    /// [`MAX_OPEN`] open, it waits for one to end.
-    async fn take(&self) -> Result<Conn, StoreError> {
+    /// [`MAX_OPEN`] open, it waits for one to end, and so does work that
+    /// may ask for more than would be left ([`Places`]).
+    async fn take(&self, held: &Holding) -> Result<Conn, StoreError> {
+        self.places.check(held)?;
         loop {
-            match next(&self.slots, &self.idle).await {
-                Got::Idle(mut conn) => {
+            let next = self.places.next(held, || self.idle.borrow().len());
+            let got = if held.open() == 0 {
+                next.await
+            } else {
+                match within(&*self.transport, HOLDING_MS, next).await {
+                    Some(got) => got,
+                    None => return Err(StoreError::Unavailable),
+                }
+            };
+            match got {
+                Got::Idle => {
+                    let Some(mut conn) = self.idle.borrow_mut().pop() else {
+                        continue;
+                    };
                     if conn.client.is_closed() {
                         continue;
                     }
@@ -520,7 +467,7 @@ impl Pool {
         if !conn.client.is_closed() && kept.len() < MAX_IDLE {
             kept.push(conn);
             drop(kept);
-            self.slots.wake();
+            self.places.wake();
         }
     }
 
@@ -1130,7 +1077,7 @@ impl Postgres {
                 transport,
                 connect_ms,
                 idle: RefCell::new(Vec::new()),
-                slots: Rc::new(Slots::default()),
+                places: Rc::default(),
                 type_names: RefCell::new(HashMap::new()),
                 changes: std::cell::Cell::new(0),
                 unnamed: std::cell::Cell::new(false),
@@ -1141,6 +1088,25 @@ impl Postgres {
     /// Where the store connects, in the order it tries them.
     pub fn endpoints(&self) -> &[Endpoint] {
         &self.pool.endpoints
+    }
+
+    /// The store for work that has at most `at_once` connections open at
+    /// once, in all its stores (`jadpo_runtime::serve::at_once`): without
+    /// this, for work that has one.
+    pub fn for_work(self, at_once: usize) -> Postgres {
+        self.sized(MAX_OPEN, at_once)
+    }
+
+    /// [`Postgres::for_work`], with `size` connections rather than the
+    /// [`MAX_OPEN`] a store has: a test's.
+    pub fn sized(self, size: usize, at_once: usize) -> Postgres {
+        self.pool.places.sized(size, at_once);
+        self
+    }
+
+    /// The most connections it was told one piece of work has open.
+    pub fn at_once(&self) -> usize {
+        self.pool.places.at_once()
     }
 
     /// A connection of its own that has run `LISTEN` for `channel`, an
@@ -1239,6 +1205,52 @@ impl Postgres {
                 .collect())
         })
     }
+
+    /// [`Database::query_once`] for work that has `held` open.
+    async fn once(
+        &self,
+        sql: &str,
+        params: &[SqlValue],
+        held: Holding,
+    ) -> Result<Vec<Row>, StoreError> {
+        let bound = bind(params)?;
+        let typed = typed(&bound);
+        loop {
+            let conn = self.pool.take(&held).await?;
+            let before = conn.written.get();
+            let running = Running::on(&self.pool, &conn);
+            let op = Op::Query(sql, &typed);
+            let ((), answered) = both(conn.settle(), send(&conn, &op, true)).await;
+            running.done();
+            match answered {
+                // Outside a transaction, failing to prepare it for the
+                // next time undoes nothing.
+                Ok(done) | Err(Refused::Unprepared(done, _)) => {
+                    let read = match done {
+                        Done::Rows(rows) => read_rows(&conn.client, &self.pool, &rows).await,
+                        Done::Count(_) | Done::Ran => Ok(Vec::new()),
+                    };
+                    self.pool.give_back(conn);
+                    return read;
+                }
+                // Refused before it ran, so it goes again, unnamed.
+                Err(Refused::Outdated(why)) => {
+                    self.pool.outdated(&conn, &why);
+                    self.pool.give_back(conn);
+                }
+                Err(Refused::Store(error)) => {
+                    if conn.reused
+                        && error == StoreError::Unavailable
+                        && conn.written.get() == before
+                    {
+                        continue;
+                    }
+                    self.pool.give_back(conn);
+                    return Err(error);
+                }
+            }
+        }
+    }
 }
 
 impl Database for Postgres {
@@ -1248,34 +1260,39 @@ impl Database for Postgres {
         &self,
         isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
-        Box::pin(async move {
-            let conn = self.pool.take().await?;
-            Ok(Box::new(PgTransaction {
-                conn: Some(conn),
-                pool: Rc::clone(&self.pool),
-                begin: Some(begin_sql(isolation)),
-                ending: Ending::Writes,
-                failed: None,
-                saved: Vec::new(),
-                batched: false,
-            }) as Box<dyn Transaction>)
-        })
+        self.begin_holding(isolation, false, &Holding::default())
     }
 
     fn begin_read_only(
         &self,
         isolation: Isolation,
     ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.begin_holding(isolation, true, &Holding::default())
+    }
+
+    fn begin_holding(
+        &self,
+        isolation: Isolation,
+        read_only: bool,
+        held: &Holding,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        let held = held.clone();
         Box::pin(async move {
-            let conn = self.pool.take().await?;
+            let conn = self.pool.take(&held).await?;
+            let (begin, ending) = if read_only {
+                (begin_read_only_sql(isolation), Ending::Asked)
+            } else {
+                (begin_sql(isolation), Ending::Writes)
+            };
             Ok(Box::new(PgTransaction {
                 conn: Some(conn),
                 pool: Rc::clone(&self.pool),
-                begin: Some(begin_read_only_sql(isolation)),
-                ending: Ending::Asked,
+                begin: Some(begin),
+                ending,
                 failed: None,
                 saved: Vec::new(),
                 batched: false,
+                counted: held.one(),
             }) as Box<dyn Transaction>)
         })
     }
@@ -1291,45 +1308,16 @@ impl Database for Postgres {
         sql: &'a str,
         params: &'a [SqlValue],
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
-        Box::pin(async move {
-            let bound = bind(params)?;
-            let typed = typed(&bound);
-            loop {
-                let conn = self.pool.take().await?;
-                let before = conn.written.get();
-                let running = Running::on(&self.pool, &conn);
-                let op = Op::Query(sql, &typed);
-                let ((), answered) = both(conn.settle(), send(&conn, &op, true)).await;
-                running.done();
-                match answered {
-                    // Outside a transaction, failing to prepare it for the
-                    // next time undoes nothing.
-                    Ok(done) | Err(Refused::Unprepared(done, _)) => {
-                        let read = match done {
-                            Done::Rows(rows) => read_rows(&conn.client, &self.pool, &rows).await,
-                            Done::Count(_) | Done::Ran => Ok(Vec::new()),
-                        };
-                        self.pool.give_back(conn);
-                        return read;
-                    }
-                    // Refused before it ran, so it goes again, unnamed.
-                    Err(Refused::Outdated(why)) => {
-                        self.pool.outdated(&conn, &why);
-                        self.pool.give_back(conn);
-                    }
-                    Err(Refused::Store(error)) => {
-                        if conn.reused
-                            && error == StoreError::Unavailable
-                            && conn.written.get() == before
-                        {
-                            continue;
-                        }
-                        self.pool.give_back(conn);
-                        return Err(error);
-                    }
-                }
-            }
-        })
+        Box::pin(self.once(sql, params, Holding::default()))
+    }
+
+    fn query_once_holding<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        held: &'a Holding,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(self.once(sql, params, held.clone()))
     }
 
     /// An advisory lock on a connection of its own, outside the pool's,
@@ -1384,6 +1372,8 @@ struct PgTransaction {
     /// Whether it ran SQL of its caller's own, such as a migration's: what
     /// follows may read tables it has just changed, so it names nothing.
     batched: bool,
+    /// Its connection, among those its work has open.
+    counted: HeldConnection,
 }
 
 /// When a transaction's `COMMIT` goes.
@@ -1499,8 +1489,10 @@ impl PgTransaction {
             if conn.reused && error == StoreError::Unavailable {
                 // Its place goes back before another is taken.
                 self.conn = None;
-                match self.pool.take().await {
+                let held = self.counted.back();
+                match self.pool.take(&held).await {
                     Ok(conn) => {
+                        self.counted = held.one();
                         self.conn = Some(conn);
                         continue;
                     }
@@ -2040,6 +2032,8 @@ mod tests {
         /// Each upgrade's name, and whether it trusted a connection's own
         /// authority rather than the host's roots.
         upgraded: Vec<(String, bool)>,
+        /// How long each timer was set for.
+        slept: Vec<u64>,
     }
 
     /// A host whose every connection is one end of a pipe the test holds
@@ -2053,6 +2047,8 @@ mod tests {
         refuse_at_first_write: bool,
         /// The host its platform's pooler is at, if any.
         pooler: Option<&'static str>,
+        /// Whether a timer goes off, at once, rather than never.
+        timers_end: bool,
     }
 
     impl Scripted {
@@ -2063,6 +2059,7 @@ mod tests {
                 refuse_certificate,
                 refuse_at_first_write: false,
                 pooler: None,
+                timers_end: false,
             })
         }
     }
@@ -2147,8 +2144,13 @@ mod tests {
 
         fn spawn(&self, _: LocalFuture<'static, ()>) {}
 
-        fn sleep(&self, _: u64) -> LocalFuture<'_, ()> {
-            Box::pin(std::future::pending())
+        fn sleep(&self, millis: u64) -> LocalFuture<'_, ()> {
+            self.seen.borrow_mut().slept.push(millis);
+            if self.timers_end {
+                Box::pin(std::future::ready(()))
+            } else {
+                Box::pin(std::future::pending())
+            }
         }
 
         fn is_pooler(&self, endpoint: &Endpoint) -> bool {
@@ -2207,6 +2209,47 @@ mod tests {
             Err(StoreError::Fault(why)) => why,
             other => panic!("a fault, not {other:?}"),
         }
+    }
+
+    /// Work that has a connection and waits for another stops waiting after
+    /// [`HOLDING_MS`], so work with no deadline of its own, such as a
+    /// delivery, never waits for good. Work that has none waits with no
+    /// timer: those it waits for all end.
+    #[test]
+    fn work_that_holds_a_connection_waits_for_another_only_so_long() {
+        let host = Rc::new(Scripted {
+            timers_end: true,
+            ..Rc::into_inner(Scripted::new(false)).expect("its only one")
+        });
+        let transport = Rc::clone(&host) as Rc<dyn Transport>;
+        let store = Postgres::secured("postgres://app@127.0.0.1/app", transport, Security::Roots)
+            .expect("a store")
+            .sized(2, 2);
+        let work = || Holding::of(&jadpo_runtime::MemoryHost::new());
+        let mut cx = std::task::Context::from_waker(Waker::noop());
+        // Both places are taken: one by work with none, one by work with
+        // one already.
+        let (first, second) = (work(), work());
+        let already = second.one();
+        let places = &store.pool.places;
+        let Poll::Ready(one) = std::pin::pin!(places.next(&first, || 0)).poll(&mut cx) else {
+            panic!("the first place");
+        };
+        let Poll::Ready(two) = std::pin::pin!(places.next(&second, || 0)).poll(&mut cx) else {
+            panic!("the last place");
+        };
+
+        let none = work();
+        let mut waits = std::pin::pin!(store.pool.take(&none));
+        assert!(waits.as_mut().poll(&mut cx).is_pending());
+        assert!(host.seen.borrow().slept.is_empty());
+
+        let third = work();
+        let has_one = third.one();
+        let ended = std::pin::pin!(store.pool.take(&third)).poll(&mut cx);
+        assert!(matches!(ended, Poll::Ready(Err(StoreError::Unavailable))));
+        assert_eq!(host.seen.borrow().slept, [HOLDING_MS]);
+        drop((one, two, already, has_one));
     }
 
     #[test]

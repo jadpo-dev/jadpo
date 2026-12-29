@@ -31,7 +31,7 @@ use super::identity::{AUTHENTICATION_UNAVAILABLE, Refused};
 use super::magic_links::REFUSED;
 use super::sign_in_events::{self, SignInEvent, Way};
 use crate::ctx::{SignInRefused, System};
-use crate::{Ctx, Executor, Isolation, Outcome, SqlValue};
+use crate::{Ctx, Database as _, Executor, Isolation, Outcome, SqlValue};
 
 /// Waits for any other first sign-in of the same way in and subject:
 /// `$1` the lock's key, [`lock_key`]'s.
@@ -130,7 +130,7 @@ pub(crate) async fn first(
     };
     let unavailable = || Refused::new(AUTHENTICATION_UNAVAILABLE);
     let now = SqlValue::Timestamp(ctx.now().saturating_mul(1000));
-    let database = ctx.host().database(store).ok_or_else(unavailable)?;
+    let database = ctx.beside(store).ok_or_else(unavailable)?;
     let mut transaction = database
         .begin_at(Isolation::ReadCommitted)
         .await

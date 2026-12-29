@@ -468,15 +468,58 @@ action confirm_link(input: LinkGiven) -> SignedInView {
             ),
             (
                 "domains/notes/actions/confirm_code.jadpo",
-                r#"use notes/types { CodeGiven, SignedInView }
+                r#"use notes/queries { first_notices }
+use notes/types { CodeGiven, NoticeView, WelcomeView }
 
-/// Signs this browser in with a code.
-action confirm_code(input: CodeGiven) -> SignedInView {
+/// Signs this browser in with a code, having read first, so its snapshot
+/// is open while the code is used and a new member made.
+action confirm_code(input: CodeGiven) -> WelcomeView {
+    var notices: List<NoticeView> = first_notices()
     var redeemed: MagicLinkRedeemed = magic_links.redeem_code(input.address, input.code)
     sessions.start(redeemed.user_id)
-    return SignedInView {
+    return WelcomeView {
         return_to: redeemed.return_to
+        notices: notices
     }
+}
+"#
+                .to_string(),
+            ),
+            (
+                "domains/notes/entities/notice.jadpo",
+                r#"/// What the club tells anyone, signed in or not.
+entity Notice {
+    id: Uuid
+    shown: Bool
+
+    policy: {
+        create: [Access.system]
+        read: [Access.public]
+    }
+}
+"#
+                .to_string(),
+            ),
+            (
+                "domains/notes/types/notice_view.jadpo",
+                "use notes/entities { Notice }\n\ntype NoticeView = Output {\n    pick: [Notice.shown]\n}\n"
+                    .to_string(),
+            ),
+            (
+                "domains/notes/types/welcome_view.jadpo",
+                "use notes/types { NoticeView }\n\ntype WelcomeView = Output {\n    return_to: Text\n    notices: List<NoticeView>\n}\n"
+                    .to_string(),
+            ),
+            (
+                "domains/notes/queries/first_notices.jadpo",
+                r#"use notes/entities { Notice }
+use notes/types { NoticeView }
+
+/// The first notices.
+query first_notices() -> List<NoticeView> {
+    from: Notice
+    order: [Notice.id asc]
+    limit: 3
 }
 "#
                 .to_string(),
@@ -498,7 +541,7 @@ action token_for_code(input: CodeGiven) -> AppSignedIn {
             (
                 "domains/notes/routes/sign_in.jadpo",
                 r#"use notes/actions { ask_for_link, confirm_code, confirm_link, token_for_code }
-use notes/types { AppSignedIn, CodeGiven, LinkAsked, LinkGiven, SignedInView }
+use notes/types { AppSignedIn, CodeGiven, LinkAsked, LinkGiven, SignedInView, WelcomeView }
 
 routes SignIn {
     prefix: /sign-in
@@ -523,7 +566,7 @@ routes SignIn {
     POST /code {
         authentication: RouteAuthentication.none
         input: CodeGiven
-        output: SignedInView
+        output: WelcomeView
         run: confirm_code(input)
     }
 
@@ -755,6 +798,11 @@ impl Live {
             )
             .expect("the settings check");
         let program = Program::new(Arc::clone(&prepared)).with_config(&values);
+        let mut stores = jadpo_test::host::on_the_fewest_connections(
+            jadpo_runtime::Executor::plan(&program),
+            [("main", url.as_str())],
+        );
+        let store = stores.remove("main").expect("main");
         Live {
             dir,
             program,

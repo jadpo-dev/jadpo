@@ -54,8 +54,8 @@ use crate::capability::{Answer, Call, Capability, Kept, Receiving, Refused, Repe
 use crate::effects::{Unanswered, call};
 use crate::outbox::{Delivery, Sealed, micros};
 use crate::{
-    Ctx, Event, Executor, Failure, FaultKind, Isolation, LocalFuture, SqlValue, StoreError,
-    Transaction,
+    Ctx, Database as _, Event, Executor, Failure, FaultKind, Isolation, LocalFuture, SqlValue,
+    StoreError, Transaction,
 };
 
 /// A put's file recorded as held by none, at `$3`, before its bytes are
@@ -310,7 +310,13 @@ pub async fn put(ctx: &mut Ctx<'_>, connection: &str, bytes: &Value, file_type: 
     // Recorded as held by none before the bytes go, so bytes no record
     // ever holds are found and deleted after a day, a crash between the
     // two included (chunk B3).
-    if let Err(refused) = keep_unheld(ctx, connection, &key).await {
+    // In a statement of its own, once the snapshot of what the action has
+    // read is closed, as it is before anything goes out.
+    let kept = match ctx.close_snapshot().await {
+        Ok(()) => keep_unheld(ctx, connection, &key).await,
+        Err(error) => Err(error),
+    };
+    if let Err(refused) = kept {
         return match refused {
             StoreError::Unavailable | StoreError::ConcurrentChange => {
                 Done::Failed(Box::new(Failure {
@@ -546,8 +552,7 @@ pub(crate) async fn keep_unheld(
     };
     let now = crate::steps::wall(ctx);
     let database = ctx
-        .capabilities()
-        .database(&counter)
+        .beside(&counter)
         .ok_or_else(|| StoreError::Fault(format!("no store called `{counter}`")))?;
     database
         .query_once(
@@ -710,8 +715,7 @@ pub(crate) async fn decide(
         return Ok(Decided::Delete);
     }
     let database = |store: &str| {
-        ctx.capabilities()
-            .database(store)
+        ctx.beside(store)
             .ok_or_else(|| StoreError::Fault(format!("no store called `{store}`")))
     };
     let named = [
@@ -745,6 +749,7 @@ pub(crate) async fn decide(
             }
         }
     }
+    // Each other is asked while the first's transaction is open.
     for store in rest {
         if decided == Decided::Held {
             break;
@@ -799,8 +804,7 @@ pub(crate) async fn record_gone(
     ];
     for store in ctx.started().files().counting(connection) {
         let database = ctx
-            .capabilities()
-            .database(store)
+            .beside(store)
             .ok_or_else(|| StoreError::Fault(format!("no store called `{store}`")))?;
         database.query_once(GONE, &named).await?;
     }
@@ -849,8 +853,7 @@ pub async fn sweep(executor: &dyn Executor, budget: &crate::budget::Budget<'_>, 
 /// One store's sweep.
 async fn sweeping(ctx: &mut Ctx<'_>, counter: &str, now: i64) -> Result<Vec<Delivery>, StoreError> {
     let database = ctx
-        .capabilities()
-        .database(counter)
+        .beside(counter)
         .ok_or_else(|| StoreError::Fault(format!("no store called `{counter}`")))?;
     let mut transaction = database.begin_at(Isolation::ReadCommitted).await?;
     let rows = match transaction
