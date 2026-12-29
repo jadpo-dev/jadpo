@@ -1760,7 +1760,7 @@ holds: here, `AngleView`.
 - **People swipe through them,** or press the small ones underneath. Neither
   needs JavaScript.
 - **The first can still change** with what someone chooses:
-  [`follows:`](#choosing-before-a-button-is-pressed) goes beside `more:`.
+  [`follows:`](#choosing-before-a-press) goes beside `more:`.
 - **One with no picture is left out.**
 
 On a wide screen, a page with a photo and buttons has the photos on the left,

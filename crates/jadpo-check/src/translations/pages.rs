@@ -381,7 +381,7 @@ fn price_words(
             Kind::PageWords,
             about,
             format!(
-                "What the old price on the page `{page}` is, for whoever can't see it crossed out."
+                "What the old price on the page `{page}` is, for whoever can't see the line through it."
             ),
         );
     }
