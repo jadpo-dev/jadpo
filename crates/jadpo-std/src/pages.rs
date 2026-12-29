@@ -59,12 +59,19 @@ pub struct PageList {
     pub each: PageWords,
     /// What is said when there are none.
     pub none: TranslationEntry,
-    /// The page a row opens: its address, and the field of the row that
-    /// gives each placeholder.
-    pub opens: Option<(Vec<PageSegment>, Vec<(String, String)>)>,
+    /// The page a row opens.
+    pub opens: Option<PageOpens>,
     /// The field of the route's input that asks for the rows after, and the
     /// link to them.
     pub more: Option<(String, TranslationEntry)>,
+}
+
+/// An address each row fills in for itself.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageOpens {
+    pub segments: Vec<PageSegment>,
+    /// The field of the row that gives each placeholder.
+    pub from: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

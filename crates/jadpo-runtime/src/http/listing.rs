@@ -134,8 +134,8 @@ pub(super) fn rows(
             let title = escape_html(&words(&list.each.title)?);
             out.push_str("<li>");
             match &list.opens {
-                Some((segments, from)) => {
-                    let to = escape_html(&address(segments, from, row)?);
+                Some(opens) => {
+                    let to = escape_html(&address(&opens.segments, &opens.from, row)?);
                     out.push_str(&format!("<a href=\"{to}\">{title}</a>"));
                 }
                 None => out.push_str(&format!("<span>{title}</span>")),

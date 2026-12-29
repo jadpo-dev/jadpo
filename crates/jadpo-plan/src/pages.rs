@@ -22,8 +22,8 @@ use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm, PageLeft,
-    PageList, PageNeed, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage, PageStep,
-    PageWords, SignInByEmail, SignInPage,
+    PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment, PageStage,
+    PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -730,9 +730,10 @@ impl Page<'_> {
                     item,
                     each: self.words(&format!("{key}.each"))?,
                     none: word("none")?,
-                    opens: opens
-                        .as_ref()
-                        .map(|Opens { segments, from }| (address(segments), from.clone())),
+                    opens: opens.as_ref().map(|Opens { segments, from }| PageOpens {
+                        segments: address(segments),
+                        from: from.clone(),
+                    }),
                     more: match after {
                         Some(after) => Some((after.clone(), word("more")?)),
                         None => None,
