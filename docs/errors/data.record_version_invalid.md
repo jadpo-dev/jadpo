@@ -4,11 +4,11 @@ An entity keeps more than one `RecordVersion`, or one that can be `none`.
 
 ## Why Jadpo refuses it
 
-A field typed `RecordVersion` is the record's version. Jadpo sets it to 1
-when the record is created and moves it on by one with every change, so
-a change made from an old copy can say which version it saw and be
-refused when that isn't the stored one. Every record has a version, so it
-is never optional, and one version says everything two would.
+A field typed `RecordVersion` is the record's version. Jadpo sets it to
+1 when the record is created and adds one with every change. A change
+made from an old copy can then say which version it saw, and is refused
+when that isn't the stored one. Every record has a version, so the field
+is never optional, and a second one would add nothing.
 
 ## What it looks like
 

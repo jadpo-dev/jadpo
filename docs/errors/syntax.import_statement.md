@@ -4,11 +4,11 @@ A file brings names in with another language's import instead of `use`.
 
 ## Why Jadpo refuses it
 
-`import … from`, `from … import` and `import a.b.C` bring names in in other
-languages, and Rust's paths are written with `::`. A Jadpo file brings names
-in from a folder with `use <folder> { Names }`, so where each name comes
-from reads the same in every file, and `jadpo fmt` writes those lines for
-you.
+`import … from`, `from … import` and `import a.b.C` bring names in in
+other languages, and Rust's paths are written with `::`. A Jadpo file
+brings names in from a folder with `use <folder> { Names }`, so where
+each name comes from reads the same in every file. `jadpo fmt` writes
+those lines for you.
 
 ## What it looks like
 

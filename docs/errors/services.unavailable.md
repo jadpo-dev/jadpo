@@ -4,18 +4,20 @@ The running app couldn't be asked about its services, because it isn't running o
 
 ## Why Jadpo refuses it
 
-`jadpo services` asks the running app about the containers it runs, never
-the container engine: in development the project's running `jadpo dev`,
-and with `--deployable <name>` a native deployable running on this
-machine, which supervises its services itself. Each listens on a socket
-only the app's user can reach while it runs services. When nothing
-answers there, there is nothing to ask, and Jadpo won't go to the engine
-behind the app's back, since the app would undo what it was told.
+`jadpo services` asks the running app about the containers it runs,
+never the container engine. In development that is the project's running
+`jadpo dev`. With `--deployable <name>`, it is a native deployable
+running on this machine, which looks after its services itself.
 
-A running app can also refuse what it was asked: a service whose image
-waits for a person's acceptance, or one `jadpo dev --fake` keeps faked,
-isn't running to restart, and an engine that can't be reached can't
-start one.
+The app listens on a socket only its own user can reach, while it runs
+services. When nothing answers there, Jadpo won't go to the engine
+behind the app's back, since the app would undo what the engine was
+told.
+
+A running app can also refuse what it was asked. A service isn't running
+to restart while its image waits for a person's acceptance, or while
+`jadpo dev --fake` keeps it faked. And a container engine that can't be
+reached can't start one.
 
 ## What it looks like
 

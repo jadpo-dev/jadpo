@@ -71,10 +71,10 @@ action complete(note: Note) -> Note {
 }
 ```
 
-Callers of `complete` no longer handle `Refused`. A caller that matched
-on the call to handle it is then an error of its own, such as
-[`failure.outcome_infallible`](../errors/failure.outcome_infallible.md)
-when the call can no longer fail at all, which says what to remove.
+Callers of `complete` no longer handle `Refused`. A caller with a
+`match` that handles it now gets an error of its own, which says what to
+remove. When the call can no longer fail at all, that error is
+[`failure.outcome_infallible`](../errors/failure.outcome_infallible.md).
 
 **If `complete` was meant to refuse some notes**, write the `reject` the
 list promises, under the condition that refuses:

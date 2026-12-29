@@ -6,15 +6,22 @@ Code builds a `Matter.Endpoint` from its parts, or reads one from a request, a d
 
 A `Matter.Endpoint` is the address a command goes to: one part of a
 device on the fabric. Jadpo makes one for each part of each device it
-pairs, in the device's record and in each event the device sends, so a
-command can only reach a device your records name. One built from a
-device id and a number, or one read from outside, could point a command at
-any device on the fabric, a lock or a heater as easily as a lamp. So a
-type that holds one, however deep, is refused wherever Jadpo reads a value
-from outside: an `Input` or a route's placeholder, `json.read` and a
-token's claims, `ai.generate`'s `as:`, and an event a queue or a topic
-carries. A record of yours keeps an endpoint Jadpo gave it, and a request
-names that record by its id. Your own records, events and later runs hold
+pairs, in the device's record and in each event the device sends. So a
+command can only reach a device your records name. An endpoint built
+from a device id and a number, or read from outside, could point a
+command at any device on the fabric, a lock or a heater as easily as a
+lamp.
+
+So a type that holds one, however deep, is refused wherever Jadpo reads
+a value from outside:
+
+- an `Input` or a route's placeholder
+- `json.read` and a token's claims
+- `ai.generate`'s `as:`
+- an event a queue or a topic carries
+
+A record of yours keeps an endpoint Jadpo gave it, and a request names
+that record by its id. Your own records, events and later runs hold
 endpoints as they hold any value.
 
 ## What it looks like

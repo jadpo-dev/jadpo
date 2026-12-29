@@ -4,13 +4,17 @@ A subscriber holds an item it doesn't take, gives one twice or leaves out `on:` 
 
 ## Why Jadpo refuses it
 
-A subscriber holds three things: the one event it listens for, `on:`,
-the action it runs, `run:`, and, if its retries differ from the
-default, `retry: { attempts: within: }`. Everything else about a
-delivery is the same for every subscriber, so Jadpo refuses an item it
-would ignore, such as `timeout:`, rather than let it look like it
-changes something. A subscriber without `on:` or `run:` has nothing to
-react to or nothing to do.
+A subscriber holds three things:
+
+- `on:` is the one event it listens for.
+- `run:` is the action it runs.
+- `retry: { attempts: within: }` is there only if its retries differ
+  from the default.
+
+Everything else about a delivery is the same for every subscriber. So
+Jadpo refuses an item it would ignore, such as `timeout:`, rather than
+let it look like it changes something. A subscriber without `on:` or
+`run:` has nothing to react to or nothing to do.
 
 ## What it looks like
 
@@ -172,9 +176,10 @@ subscriber send_due {
 }
 ```
 
-A `ReminderDue` whose delivery keeps failing is tried at most 5 times,
-and fails once a further try would fall more than an hour after it was
-emitted, instead of the default 10 tries within 24 hours.
+A `ReminderDue` whose delivery keeps failing is now tried at most 5
+times, instead of the default 10. It fails sooner if the next try would
+come more than an hour after the event was emitted, instead of the
+default 24 hours.
 
 ## Related
 

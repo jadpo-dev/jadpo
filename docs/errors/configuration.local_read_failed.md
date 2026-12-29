@@ -5,10 +5,10 @@ The `.env.local` file is there, but it couldn't be read: it is a folder, or you 
 ## Why Jadpo refuses it
 
 `.env.local` holds this machine's values for the settings in
-`config.jadpo`. When it is there but can't be read, carrying on without
-it would start the app with other values, or report settings as missing
-that the file sets, so every command that reads it stops instead and
-says why reading failed.
+`config.jadpo`. If it is there but can't be read, carrying on would
+start the app with other values, or report settings as missing that the
+file does set. So every command that reads it stops instead, and says
+why reading failed.
 
 Jadpo won't fix it for you: making the file readable or removing it
 changes your files, and only you know whether what is there should be

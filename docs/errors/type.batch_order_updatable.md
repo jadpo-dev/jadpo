@@ -4,20 +4,21 @@ A batch's `from:` is a query ordered by a field an update can change.
 
 ## Why Jadpo refuses it
 
-A run walks live records a page at a time, each page starting after the
-record the one before ended on. If an update changes the field the query
-orders by while the run is going, a record can move behind that place
-and be missed, or ahead of it and be met twice. An order no update
-changes meets every record exactly once: `id`, a field marked
-`immutable: true`, or a time generated as the record is created, then
-`id`.
+A run walks live records a page at a time, and each page starts after
+the last record of the one before. Suppose an update changes the field
+the query orders by while the run is going. A record can then move
+behind that place and be missed, or ahead of it and be met twice.
+
+An order no update changes meets every record exactly once. That is
+`id`, a field marked `immutable: true`, or a time generated as the
+record is created, then `id`.
 
 Jadpo doesn't look at which updates the program makes, so adding one
 later never makes a run's order wrong after the fact. A run can still be
-safe in an order an update changes, when every change moves a record
-the same way along the walk and meeting a record twice does no harm.
-That is a judgement call, so you can decline it with a reason, which
-review reads.
+safe in an order an update changes. That needs every change to move a
+record the same way along the walk, and meeting a record twice to do no
+harm. Only you can judge that, so you can decline this error with a
+reason, which review reads.
 
 ## What it looks like
 
@@ -270,11 +271,13 @@ the items were made in the same way.
 
 **If the order is safe for what the run does**, keep it, and write a
 decline line with the reason directly above the action that starts the
-run. Here the walk goes from the most stock to the least, while sales
-only ever lower an item's stock: a sale moves an item further along the
-walk, so it can be met twice but never missed, and marking an item seen
-twice does no harm. main.jadpo, beside a `stock.jadpo` whose `Item` has
-a `stock` field:
+run.
+
+Here the walk goes from the most stock to the least, while sales only
+ever lower an item's stock. A sale moves an item further along the walk,
+so it can be met twice but never missed, and marking an item seen twice
+does no harm. main.jadpo, beside a `stock.jadpo` whose `Item` has a
+`stock` field:
 
 ```jadpo check project=batch-order-declined file=stock.jadpo hidden
 type StockCount = Int {

@@ -4,7 +4,12 @@ A query or action was run with `jadpo call` against a database that isn't on thi
 
 ## Why Jadpo refuses it
 
-`jadpo call` runs a query or action as a caller you name, and an action may write. It is for trying things on your machine, so it reaches only a database on this machine, through a Unix socket, `localhost`, `127.0.0.1` or `::1`, and refuses any other before it runs anything, since one elsewhere may hold real people's data. `--rollback` doesn't change this, and no flag skips it.
+`jadpo call` runs a query or action as a caller you name, and an action
+may write. It is for trying things on your machine, so it reaches only a
+database on this machine, through a Unix socket, `localhost`,
+`127.0.0.1` or `::1`. A database anywhere else may hold real people's
+data, so the command refuses it before it runs anything. `--rollback`
+doesn't change this, and no flag skips it.
 
 Jadpo won't decide that a database elsewhere is safe to run against. Only you know whether it is a server you can throw away.
 

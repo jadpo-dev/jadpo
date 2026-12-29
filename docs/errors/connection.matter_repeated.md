@@ -6,11 +6,12 @@ An app declares more than one Matter connection, when it runs one fabric.
 
 A Matter connection is the app's fabric: the keys that sign each device
 in, and the devices that trust them. Every device the app controls is
-paired on that one fabric, held by one server, and a device that another
-app controls too holds that app's fabric beside yours. A second Matter
-connection would be a second fabric of the same app, whose devices the
-first can't see or command. Jadpo won't pick which one to keep, since a
-device paired with the other has to be paired again.
+paired on that one fabric, held by one server. A device that another app
+controls too holds that app's fabric beside yours.
+
+A second Matter connection would be a second fabric of the same app,
+with devices the first can't see or command. Jadpo won't pick which one
+to keep, since a device paired with the other has to be paired again.
 
 ## What it looks like
 

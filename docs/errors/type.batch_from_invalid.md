@@ -10,14 +10,15 @@ commits. The run keeps the cursor of the next page, so a crash or a
 deploy carries on where it stopped. A query that gives a `List`, or a page already read, has no
 cursor to keep, so the run couldn't keep its place.
 
-`from:` may also call a provider's list operation, walked by the cursor
-each page gives. Its input needs one `PageCursor` field to send that
-cursor in, and its package must mark it `changes: false`, since a page
-may be asked for again. When `each:`'s action makes outside calls, the
-run takes the list one item at a time, keying each item's calls and
-keeping its place on the page by the item's `id`, so the list's item
-type needs an `id` field that every item has, holding text, a whole
-number or a `Uuid`.
+`from:` may also call a provider's list operation, which gives a cursor
+with each page. Its input needs one `PageCursor` field to send that
+cursor in. Its package must mark it `changes: false`, since a page may
+be asked for again.
+
+When `each:`'s action makes outside calls, the run takes the list one
+item at a time. It uses the item's `id` to key each item's calls and to
+keep its place on the page. So the list's item type needs an `id` field
+that every item has, holding text, a whole number or a `Uuid`.
 
 ## What it looks like
 
@@ -167,12 +168,13 @@ The run now reads `Item`s in pages of the size `page.page_size` gives, 25
 by default, and calls `mark_seen` for each. It orders them by `id`, which
 no update changes, so each item is seen exactly once.
 
-When there is only a list's query, make it give a `Page` instead: an
-`order:` it can page through and a `page:` with its size and cursor, in
-place of `limit:`. That is the shape of `items` in `stock.jadpo`.
+When there is only a list's query, make it give a `Page` instead. In
+place of `limit:`, it needs an `order:` it can page through and a
+`page:` with its size and cursor. That is the shape of `items` in
+`stock.jadpo`.
 
 **If a provider's list's items have no `id`**, give the item type in the
-package an `id` field holding the provider's own ID for each item, with
+package an `id` field holding the provider's own ID for each item. Add
 `wire_name:` when the provider spells it another way. In
 `shared/providers/acme_clubs/v1/types/member.jadpo`:
 

@@ -6,10 +6,10 @@ The Rust `jadpo build` wrote for a deployable didn't compile, because the machin
 
 `jadpo build` turns each deployable into Rust and has cargo compile it
 with the toolchain this Jadpo pins. Your project has already passed
-`jadpo check` by then, so a failure here is not in your code: either the
+`jadpo check` by then, so a failure here is not in your code. Either the
 machine lacks something the build needs, or Jadpo wrote Rust that
-doesn't compile, which is Jadpo's own mistake. The build stops, the
-deployable's folder in `build/target/` is left as it was, and the reason
+doesn't compile, which is Jadpo's own mistake. The build stops and
+leaves the deployable's folder in `build/target/` as it was. The reason
 ends with the last lines cargo printed.
 
 Jadpo won't install anything on your machine for you, and it won't
@@ -68,8 +68,9 @@ On Debian or Ubuntu, `sudo apt install build-essential` installs one.
 The build then links the program and writes it to `build/target/`.
 
 **If the reason names a Thread radio**, the deployable's Matter
-connection has one of its own (`radio:`), and Jadpo compiles OpenThread
-into it, which takes CMake, a C++ compiler and libclang. On macOS:
+connection has one of its own (`radio:`). Jadpo compiles OpenThread into
+that deployable, which takes CMake, a C++ compiler and libclang. On
+macOS:
 
 ```sh
 xcode-select --install
@@ -81,8 +82,8 @@ On Debian or Ubuntu, `sudo apt install cmake g++ libclang-dev` installs
 them.
 
 **If they name a compiler error in the Rust Jadpo wrote**, run
-`jadpo build` once more, and if it fails the same way, report it to
-Jadpo's maintainers with the whole output:
+`jadpo build` once more. If it fails the same way, report it to Jadpo's
+maintainers with the whole output:
 
 ```sh
 jadpo build

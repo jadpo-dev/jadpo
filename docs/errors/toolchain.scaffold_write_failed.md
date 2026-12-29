@@ -6,8 +6,8 @@ You ran `jadpo new` or `jadpo package new`, and writing its files failed, usuall
 
 `jadpo new` writes a whole project or none of it. When the operating
 system refuses one of its files, it removes what it had already written
-and says which file and why, so you are never left with half a project
-that doesn't check.
+and says which file and why. You are never left with half a project that
+doesn't check.
 
 Jadpo won't change permissions or pick another folder for you: both are
 decisions about your files.

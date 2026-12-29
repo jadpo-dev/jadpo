@@ -4,8 +4,8 @@ An object value is built without one of the fields its type declares.
 
 ## Why Jadpo refuses it
 
-An object value is written with its type name and every field, so a
-value always has what its type promises and nothing reads a field that
+An object value is written with its type name and every field. So a
+value always has what its type promises, and nothing reads a field that
 was never set. A field that may hold nothing is declared `T?` and still
 given, as `none`, so leaving it empty is a choice you can see.
 
@@ -83,12 +83,13 @@ function incomplete_receipt() -> Receipt {
 
 Code that reads `email` now handles both cases, usually with `match`.
 
-A missing field that holds a related record's field, such as a
-customer's name added to a ticket's `Output`, is given by an action from
+The missing field may hold a related record's field, such as a
+customer's name added to a ticket's `Output`. An action gives it from
 the record it read. A query fills it only through an include, as a
-nested record, for a page's items as for any result
-([A field from a related record on a page's items](../language/06-reads-and-writes.md#a-field-from-a-related-record-on-a-pages-items),
-`jadpo help topic order-and-pages`), and `next:` says so.
+nested record, and `next:` says so. That goes for a page's items as for
+any result ([A field from a related record on a page's
+items](../language/06-reads-and-writes.md#a-field-from-a-related-record-on-a-pages-items),
+`jadpo help topic order-and-pages`).
 
 ## Related
 

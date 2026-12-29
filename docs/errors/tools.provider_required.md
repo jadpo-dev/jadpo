@@ -4,11 +4,11 @@ An app serves tools but doesn't act as an OAuth provider, which is how an agent 
 
 ## Why Jadpo refuses it
 
-MCP's authorization is OAuth: an agent signs in to an app's MCP endpoint as
-an OAuth client, and the person it acts for approves it on the app's
-consent page, with the scopes the app declares. So an app that serves tools
-acts as an OAuth provider, and its tools are called only by someone who
-signed in and agreed to it.
+MCP's authorization is OAuth. An agent signs in to an app's MCP endpoint
+as an OAuth client. The person it acts for approves it on the app's
+consent page, with the scopes the app declares. So an app that serves
+tools acts as an OAuth provider, and its tools are called only by
+someone who signed in and agreed to it.
 
 ## What it looks like
 

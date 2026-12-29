@@ -5,11 +5,11 @@ A declaration that other domains can't use is marked `public`.
 ## Why Jadpo refuses it
 
 `public` is a promise to keep offering a declaration to the rest of the
-project, so it means something only on what another domain can use: types,
-entities, queries, libraries and actions, and fixtures for their tests. A route
-or a schedule is a trigger that nothing calls, so there is nothing to offer. A
-plain function belongs beside the code that calls it, and a helper for several
-domains goes in a library in `shared/`.
+project. So it means something only on what another domain can use:
+types, entities, queries, libraries and actions, and fixtures for their
+tests. A route or a schedule is a trigger that nothing calls, so there
+is nothing to offer. A plain function belongs beside the code that calls
+it, and a helper for several domains goes in a library in `shared/`.
 
 ## What it looks like
 

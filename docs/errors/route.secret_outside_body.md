@@ -5,14 +5,15 @@ A route reads a secret value from a URL or a header.
 ## Why Jadpo refuses it
 
 A URL is written to access logs and proxies' logs, kept in a browser's
-history and passed on in a `Referer` header. A `Password` in a path or a
-query string is read by people it was never meant for, whatever the app
-does next, so a secret arrives in a request's JSON body.
+history and passed on in a `Referer` header. People it was never meant
+for would read a `Password` in a path or a query string, whatever the
+app did next. So a secret arrives in a request's JSON body.
 
-A header is for credentials sent on every request. A `BearerToken`, a
-`Jwt` and an `ApiKey` may be read from one; a `Password`, a `TotpSecret`, a
-`SecretText` and a `OneTimeCode` are typed once into a form, so they are
-not. `Authorization` and cookies are read by sign-in whatever the type
+A header is for credentials sent on every request, so a `BearerToken`, a
+`Jwt` and an `ApiKey` may be read from one. A `Password`, a
+`TotpSecret`, a `SecretText` and a `OneTimeCode` are typed once into a
+form, so they may not. Sign-in reads `Authorization` and cookies, so a
+route's own field never does, whatever its type
 ([`route.header_credential`](route.header_credential.md)).
 
 ## What it looks like

@@ -5,27 +5,32 @@ A file helper's rows can't be read as the `Input` its `as:` names or written as 
 ## Why Jadpo refuses it
 
 A file helper reads each row of a file as the `Input` its `as:` names,
-and writes each as the `Output` its `each:` gives, by the same rules a
-route reads its input and writes its output. A CSV or TSV row holds one
-value a cell, so a row type with a field holding a list, a map, an
-object, or a standard type with no one text form has no cell to read
-from or write to. Two fields reading or writing one column would
-disagree about what is in it. Each of these is caught while compiling,
-rather than turning every row of a file into a problem once the run
-starts. JSON Lines rows hold any JSON value, so a row with a list is
-read from a JSON Lines file.
+and writes each as the `Output` its `each:` gives. It follows the same
+rules a route reads its input and writes its output by. These are caught
+while compiling, rather than turning every row of a file into a problem
+once the run starts:
 
-The same rule holds `json.read`'s `items_at:` to member names written
-out between dots, such as `"data.items"`, and a reader's
-`max_unpacked_size:` to a size, such as `200mb`, so where the list sits
-and how far a packed file may unpack are known before the run starts.
+- A CSV or TSV row holds one value a cell. A field holding a list, a
+  map, an object, or a standard type with no one text form has no cell
+  to read from or write to.
+- Two fields reading or writing one column would disagree about what is
+  in it.
+
+JSON Lines rows hold any JSON value, so a row with a list is read from a
+JSON Lines file.
+
+The same rule checks two settings, so where the list sits and how far a
+packed file may unpack are known before the run starts. `json.read`'s
+`items_at:` holds member names written out between dots, such as
+`"data.items"`. A reader's `max_unpacked_size:` holds a size, such as
+`200mb`.
 
 ## What it looks like
 
-An order row with a list of lines, `domains/bakery/types/order_row.jadpo`,
-read from a CSV file by `domains/bakery/actions/read_orders.jadpo`, in an
-app whose `OrderSheet` keeps an uploaded sheet as a `File` in its
-`sheets` store:
+Here an order row with a list of lines,
+`domains/bakery/types/order_row.jadpo`, is read from a CSV file by
+`domains/bakery/actions/read_orders.jadpo`. The app's `OrderSheet` keeps
+an uploaded sheet as a `File` in its `sheets` store:
 
 ```jadpo check project=e-batch-row-invalid file=app.jadpo hidden
 application {
@@ -261,8 +266,8 @@ The sheet is now read a line at a time, each line one order with its
 `OrderRow`, becomes a problem in the run's summary, and the rest carry
 on.
 
-**If the file stays a CSV**, give each row a type one cell holds: here
-one line of an order a row, so an order with three lines is three rows
+**If the file stays a CSV**, give each row a type one cell holds. Here a
+row is one line of an order, so an order with three lines is three rows
 with the same `reference`. In `domains/bakery/types/order_row.jadpo`:
 
 ```jadpo fragment

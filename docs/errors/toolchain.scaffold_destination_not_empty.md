@@ -5,11 +5,10 @@ You ran `jadpo new` or `jadpo package new` on a folder that already has files in
 ## Why Jadpo refuses it
 
 `jadpo new <name>` writes a whole project: `app.jadpo`, a first route,
-its records and the rest. Writing it into a folder that holds anything
-could overwrite your files or mix them with the new project's, so it
-writes only into a folder that doesn't exist yet or is empty. A hidden
-file, such as `.git` or `.env.local`, counts. It refuses and changes
-nothing.
+its records and the rest. In a folder that holds anything, it could
+overwrite your files or mix them with the new project's. So it writes
+only into a folder that doesn't exist yet or is empty, and otherwise
+changes nothing. A hidden file, such as `.git` or `.env.local`, counts.
 
 Jadpo won't pick another folder or empty this one for you: a new name
 gives you a second project, and emptying the folder deletes what was in

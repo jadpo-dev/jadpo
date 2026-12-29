@@ -4,12 +4,16 @@ A write could be refused by a unique rule or a reference, and its `conflict:` bl
 
 ## Why Jadpo refuses it
 
-Jadpo knows which rules each write can break. A create can break every
-unique rule of its entity, and its identity when it gives a supplied `id`
-([Ids the client makes](../language/05-data.md#ids-the-client-makes)), and
-a delete can be blocked by a `restricted` reference to the record. When one does, the caller needs a failure it
-can handle, such as "that email is already registered", rather than the
-database's own error.
+Jadpo knows which rules each write can break:
+
+- A create can break every unique rule of its entity. When it gives a
+  supplied `id`, it can also clash with a record that has that `id`
+  ([Ids the client makes](../language/05-data.md#ids-the-client-makes)).
+- A delete can be blocked by a `restricted` reference to the record.
+
+When that happens, the caller needs a failure it can handle, such as
+"that email is already registered", rather than the database's own
+error.
 
 There is no catch-all, because each rule means something different to
 the caller. So each rule the write can break needs its own arm in
@@ -56,8 +60,8 @@ the fix itself.
 ## How to fix it
 
 **If the write can clash with an existing record**, declare a failure of
-kind `conflict`, map the rule to it in `conflict:`, and pass it on with
-`attempt`, saying in `fails` that the action can fail with it:
+kind `conflict` and map the rule to it in `conflict:`. Then pass it on
+with `attempt`, and say in `fails` that the action can fail with it:
 
 ```jadpo fragment
 type EmailTaken = Failure {
@@ -101,8 +105,8 @@ action register(email: Customer.email) fails EmailTaken -> Customer {
 ```
 
 Registering an email that another customer already has now fails with
-`EmailTaken`, and a client calling it through a route gets a 409, the
-status of its kind, `conflict`.
+`EmailTaken`. A client calling the action through a route gets a 409,
+the status for failures of kind `conflict`.
 
 ## Related
 

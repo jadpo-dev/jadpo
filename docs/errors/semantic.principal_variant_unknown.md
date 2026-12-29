@@ -5,8 +5,8 @@ A principal declares a kind of caller other than `user:` or `service:`.
 ## Why Jadpo refuses it
 
 A caller is a person or another system. A role or a tenant is a field of
-the user's entity, which policy reads, never a kind of caller: two kinds
-of person signing in the same way should go through the same checks.
+the user's entity, which policy reads, never a kind of caller. Two kinds
+of person who sign in the same way should go through the same checks.
 
 ## What it looks like
 

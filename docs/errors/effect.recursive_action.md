@@ -4,15 +4,15 @@ An action calls itself, or calls other actions that end up calling it again.
 
 ## Why Jadpo refuses it
 
-Only functions may call themselves. A function only works out a value, so
-calling itself again is how it walks a thread of replies or counts down.
-An action reads and changes stored data and calls outside services, and
-each pass round a cycle does all of that again, with nothing in the data
-saying how many times. A cycle with no end never finishes.
+Only functions may call themselves. A function only works out a value,
+so calling itself is how it walks a thread of replies or counts down. An
+action reads and changes stored data and calls outside services. Each
+pass round a cycle would do all of that again, with nothing in the data
+saying how many times, and a cycle with no end never finishes.
 
 Jadpo won't choose the fix for you, because the two fixes do different
-things: one keeps the repeated work but takes the effects out of it, and
-the other runs the effects once for each item of a list you give.
+things. One keeps the repeated work but takes the effects out of it. The
+other runs the effects once for each item of a list you give.
 
 ## What it looks like
 

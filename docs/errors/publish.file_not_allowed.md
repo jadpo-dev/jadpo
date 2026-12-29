@@ -4,18 +4,25 @@ A commit holds a file a release can't: anything but Jadpo source and the package
 
 ## Why Jadpo refuses it
 
-Nothing in a package runs when it is installed or built, and everything an
-app receives from one can be read and reviewed in its pull request. A
-script, a binary or a data file would be something an app commits without
-anyone being able to tell what it does, so a release holds only `.jadpo`
-source, its generated records, `GUIDE.md`, `CHANGELOG.md`, the recordings
-under `recordings/` and, in a `sample/` app, its `jadpo.lock`. Every one of
-them has to be text, and none of them a symbolic link or a submodule.
+Nothing in a package runs when it is installed or built, and everything
+an app receives from one can be read and reviewed in its pull request.
+With a script, a binary or a data file, an app would commit something
+without anyone being able to tell what it does. So a release holds only
+these:
 
-What a repository needs for itself isn't refused. Hidden files and folders
-such as `.gitignore` and `.github/`, and a `README`, `LICENSE`, `LICENCE`,
-`COPYING` or `NOTICE` at the root, are left out of the release: nobody who installs
-the package receives them, and they aren't in its digest.
+- `.jadpo` source and its generated records
+- `GUIDE.md` and `CHANGELOG.md`
+- the recordings under `recordings/`
+- in a `sample/` app, its `jadpo.lock`
+
+Every one of them has to be text, and none a symbolic link or a
+submodule.
+
+What a repository needs for itself isn't refused. Hidden files and
+folders, such as `.gitignore` and `.github/`, are left out of the
+release. So is a `README`, `LICENSE`, `LICENCE`, `COPYING` or `NOTICE`
+at the root. Nobody who installs the package receives them, and they
+aren't in its digest.
 
 ## What it looks like
 

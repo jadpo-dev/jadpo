@@ -4,11 +4,11 @@ A `jadpo client` command names no language or one it doesn't write, no app or AP
 
 ## Why Jadpo refuses it
 
-`jadpo client ts` writes a TypeScript client of one app's API into a folder
-the frontend commits. It needs to know which app to read and where to write,
-and it writes TypeScript only. Writing a client replaces everything in its
-folder, so it writes only into a new folder or one a client was written into
-before, never over the frontend's own files.
+`jadpo client ts` writes a TypeScript client of one app's API into a
+folder the frontend commits. It needs to know which app to read and
+where to write, and it writes TypeScript only. Writing a client replaces
+everything in its folder. So it writes only into a new folder, or one
+that already holds a client, and never over the frontend's own files.
 
 ## What it looks like
 

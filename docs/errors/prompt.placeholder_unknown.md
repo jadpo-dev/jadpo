@@ -5,13 +5,13 @@ A prompt's text writes a placeholder that names no field of its type, or a brace
 ## Why Jadpo refuses it
 
 A prompt is two files: a type whose fields are the values it is given,
-and a `.prompt` file of text, where each `{field}` writes one of them,
-as a translation's placeholders do. A placeholder that names no field
-has no value to write, so the model would be sent the braces and the
-misspelt name, or nothing. A brace on its own, a `}` not doubled or a
-`{` never closed on its line, is read the same way, since `{{` and `}}`
-are how the text writes a brace. Jadpo refuses it rather than send the
-model text the reviewer didn't mean.
+and a `.prompt` file of text, where each `{field}` writes one of them. A
+placeholder that names no field has no value to write, so the model
+would be sent the braces and the misspelt name, or nothing.
+
+A single brace is refused the same way, whether a `}` or a `{` that is
+never closed on its line. To write a brace in the text, double it, as
+`{{` or `}}`.
 
 ## What it looks like
 

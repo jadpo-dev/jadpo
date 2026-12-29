@@ -4,13 +4,13 @@ A schedule's `at:` isn't a clock time to the minute, or, over records, a `LocalT
 
 ## Why Jadpo refuses it
 
-A schedule with `at:` runs when the clock in its zone shows that time,
-and the tick that runs it comes on whole minutes, so the time is hours
-and minutes: `"23:00"`. A time with seconds, one past `23:59`, or
-something that isn't a time at all has no minute of the day for the
-schedule to fall on, so Jadpo refuses it rather than round it to another
-time. Over records, `at:` may instead read each record's own time, a
-`LocalTime` field such as `timer.time`.
+A schedule with `at:` runs when the clock in its zone shows that time.
+Schedules start on whole minutes, so the time is hours and minutes:
+`"23:00"`. A time with seconds, one past `23:59`, or something that
+isn't a time at all never comes up, so Jadpo refuses it rather than
+round it to another time. When the schedule runs over records, `at:` may
+instead read each record's own time, from a `LocalTime` field such as
+`timer.time`.
 
 ## What it looks like
 

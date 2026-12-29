@@ -5,11 +5,11 @@ An `==` or `!=` compares two values of different types, neither of which stands 
 ## Why Jadpo refuses it
 
 A named type says what a value means, so a `Stock` of 3 and a `Quantity`
-of 3 are different things, and asking whether they are equal is usually
-a mistake: one side is the wrong variable. Comparing with `none` a value
-whose type says it is never `none` always gives the same answer. Jadpo
-won't convert one side for you, because only you know which value you
-meant.
+of 3 are different things. Asking whether they are equal is usually a
+mistake, where one side is the wrong variable. Comparing with `none` is
+a mistake too when a value's type says it is never `none`, because the
+answer is always the same. Jadpo won't convert one side for you, because
+only you know which value you meant.
 
 ## What it looks like
 

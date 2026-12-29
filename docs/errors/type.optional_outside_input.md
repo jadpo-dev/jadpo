@@ -5,9 +5,9 @@ A field has `optional:` or `default:` in a type that isn't an `Input`.
 ## Why Jadpo refuses it
 
 An `Input` describes a request arriving from outside, which may leave a
-field out or have Jadpo fill it in. An object built inside your app states
-every field each time, so `optional:` and `default:` have nothing to do
-there, and nobody reading the code has to wonder what a missing field
+field out or have Jadpo fill it in. An object built inside your app
+states every field each time, so `optional:` and `default:` have nothing
+to do there. Nobody reading the code has to wonder what a missing field
 would hold.
 
 ## What it looks like

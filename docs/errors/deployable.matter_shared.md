@@ -4,15 +4,16 @@ More than one deployable reaches the Matter connection, whose fabric one server 
 
 ## Why Jadpo refuses it
 
-A Matter connection's fabric is held by one server at a time, by a lock
-in the events store, and that server keeps a session with each device
-and runs each pairing. A deployable reaches the connection when a route
-it serves, or a subscriber or schedule it runs, calls `home.devices` or
-another of the connection's calls. Two deployables that both reached it
-would each try to hold the fabric, and one of them would wait as a
-standby, so its calls to the devices would never be answered. Jadpo
-won't move the routes or the background work for you, since which
-server runs them is a choice about where your app runs.
+One server at a time holds a Matter connection's fabric, by a lock in
+the events store. That server keeps a session with each device and runs
+each pairing. A deployable reaches the connection when a route it
+serves, or a subscriber or schedule it runs, calls `home.devices` or
+another of the connection's calls.
+
+If two deployables reached it, each would try to hold the fabric. One of
+them would wait as a standby, and its calls to the devices would never
+be answered. Which server runs the routes and the background work is a
+choice about where your app runs, so Jadpo won't move them for you.
 
 ## What it looks like
 

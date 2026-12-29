@@ -4,12 +4,12 @@ An entity's field holds `PresentationText`, text already formatted for one reade
 
 ## Why Jadpo refuses it
 
-`PresentationText` is text formatted for one reader, in their language and
-their zone. Another reader, a change of locale or a correction to the zone
-database would show the same moment differently, and the text can't be
-read back as a time. So a record keeps the value itself. An entity's field
-is refused whether it holds `PresentationText` directly or through a named
-type, a list, an object or a variant's data.
+`PresentationText` is text formatted for one reader, in their language
+and their zone. Another reader, a change of locale or a correction to
+the zone database would show the same moment differently, and the text
+can't be read back as a time. So a record keeps the value itself. An
+entity's field may not hold `PresentationText` directly, or through a
+named type, a list, an object or a variant's data.
 
 ## What it looks like
 

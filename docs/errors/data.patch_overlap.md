@@ -4,10 +4,10 @@ A `when_supplied:` block sets a field that the patch or another of its entries a
 
 ## Why Jadpo refuses it
 
-`when_supplied:` sets further fields when a request supplied a given one.
-A field the patch already supplies would have two values, the request's
-and this one, and the same goes for a field set under two supplied fields
-when the request supplies both.
+`when_supplied:` sets further fields when a request supplied a given
+one. If the patch already supplies one of those further fields, it would
+have two values, the request's and this one. The same goes for a field
+set under two supplied fields, when the request supplies both.
 
 ## What it looks like
 

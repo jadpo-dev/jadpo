@@ -5,15 +5,18 @@ The Rust toolchain or the crates `jadpo build` compiles with couldn't be fetched
 ## Why Jadpo refuses it
 
 `jadpo build` compiles your app with the one Rust toolchain this Jadpo
-is pinned to, so every build of the same code is the same. The first
-build on a machine fetches that toolchain from Rust's download server,
-or from the mirror `JADPO_RUST_DIST_SERVER` names, checks each archive
-against the digest this Jadpo pins, and keeps it in your cache folder.
-The runtime's crates come the same way, the first time cargo's cache
-lacks them: from crates.io, or the registry cargo's own configuration
-puts in its place, each checked against the lock's checksum. When either
-fetch fails, the build stops before it compiles anything, and nothing is
-kept that wasn't checked.
+is pinned to, so every build of the same code is the same. It fetches
+two things, and keeps nothing it hasn't checked:
+
+- **The toolchain**, the first time a machine builds. It comes from
+  Rust's download server, or from the mirror `JADPO_RUST_DIST_SERVER`
+  names. Each archive is checked against the digest this Jadpo pins, and
+  kept in your cache folder.
+- **The runtime's crates**, the first time cargo's cache lacks them.
+  They come from crates.io, or the registry cargo's own configuration
+  puts in its place. Each is checked against the lock's checksum.
+
+When either fetch fails, the build stops before it compiles anything.
 
 Jadpo won't build with another toolchain instead: a build that used
 whatever Rust is on the machine could differ from the one you tested.
@@ -106,9 +109,9 @@ The mirror's manifest is checked against the `.sha256` beside it, so a
 mirror can't hand the build a different toolchain.
 
 **If it is the crates that can't be fetched**, build again once
-crates.io can be reached, or put a mirror it can reach in crates.io's
-place in cargo's configuration, `~/.cargo/config.toml` or the
-`config.toml` in `CARGO_HOME`:
+crates.io can be reached. Or put a mirror this machine can reach in
+crates.io's place in cargo's configuration, `~/.cargo/config.toml` or
+the `config.toml` in `CARGO_HOME`:
 
 ```toml
 [source.crates-io]

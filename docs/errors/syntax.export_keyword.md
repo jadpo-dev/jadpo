@@ -4,11 +4,11 @@ A declaration is marked `export` or `pub`.
 
 ## Why Jadpo refuses it
 
-`export` opens a name to other files in JavaScript and TypeScript, and `pub`
-opens it outside its module in Rust. Every Jadpo declaration is already
-visible across its domain, and `public` is the one word that opens it to
-other domains, so what can see a declaration is one fact, written in one
-place.
+`export` opens a name to other files in JavaScript and TypeScript, and
+`pub` opens it outside its module in Rust. Every Jadpo declaration is
+already visible across its domain, and `public` is the one word that
+opens it to other domains. So what can see a declaration is written in
+one place.
 
 ## What it looks like
 

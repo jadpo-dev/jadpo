@@ -4,12 +4,12 @@ A subscriber's `on:` names something other than an event, such as an entity or a
 
 ## Why Jadpo refuses it
 
-A subscriber runs an action each time an event is committed, and only
-events are committed and delivered: an action announces one with `emit`,
-and it reaches each subscriber after the action's writes commit. An
-entity, or any type whose base isn't `Event`, is never delivered, so a
-subscriber listening for one would never run. Jadpo refuses it rather
-than leave a subscriber that silently does nothing.
+A subscriber runs an action each time an event is committed. An action
+announces the event with `emit`, and it reaches each subscriber after
+the action's writes commit. An entity, or any other type whose base
+isn't `Event`, is never delivered, so a subscriber listening for one
+would never run. Jadpo refuses it rather than leave a subscriber that
+silently does nothing.
 
 ## What it looks like
 
@@ -117,10 +117,10 @@ subscriber send_due {
 emits, after that action commits. Inside `run:`, `event` is the
 `ReminderDue`, so `event.reminder_id` is the reminder it names.
 
-When there is no event for what happened yet, declare one as a type
-whose base is `Event`, have the action where it happens `emit` it, and
+When there is no event yet for what happened, declare one as a type
+whose base is `Event`. Have the action where it happens `emit` it, and
 name it in `on:`. A subscriber can't listen for a record changing on its
-own: the action that changes it announces the change.
+own, so the action that changes it announces the change.
 
 ## Related
 

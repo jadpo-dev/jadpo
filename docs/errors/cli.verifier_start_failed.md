@@ -4,12 +4,12 @@ The verifier won't start, for want of its credential or a sandbox to run package
 
 ## Why Jadpo refuses it
 
-The verifier runs code from anyone: a package's tests and examples, and its
-last release's. It runs them only in a sandbox with no network, no files of
-the machine it is on and limits on what they can use, and it answers only
-the registry, which proves itself with a credential. Without either it
-doesn't serve at all, since serving with less would be a way in that looks
-like the real thing.
+The verifier runs code from anyone: a package's tests and examples, and
+those of its last release. It runs them only in a sandbox, with no
+network, no access to the machine's files and limits on what they can
+use. It answers only the registry, which proves itself with a
+credential. Without the sandbox or the credential, it doesn't serve at
+all, since anyone could then use it as a way in.
 
 So it checks both before it listens: the credential is there and long
 enough, and a program in the sandbox really has no network. It serves only

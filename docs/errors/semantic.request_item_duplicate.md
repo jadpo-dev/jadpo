@@ -4,13 +4,16 @@ A route test's `request { }` gives an item, or a placeholder in `params:`, twice
 
 ## Why Jadpo refuses it
 
-A request says once each thing it sends: its `method:`, its `path:`, the
-placeholders in `params:`, its `input:`, its `idempotency_key:`, who it
-is `as:`, and how they signed in with `sign_in:` and `strength:`. Given
-twice, one of the two would be ignored, and a reader can't tell which,
-so the test might prove something other than what it says. The second
-line is usually a leftover from copying a request, and only you know
-which value the test means, but either way the fix is to keep one.
+A request says each thing it sends once: `method:`, `path:`, the
+placeholders in `params:`, `input:` and `idempotency_key:`. The same
+goes for who it is `as:`, and for how they signed in, with `sign_in:`
+and `strength:`.
+
+If one were given twice, Jadpo would have to ignore one of the two. A
+reader couldn't tell which, so the test might prove something other than
+what it says. The second line is usually left over from copying a
+request. Only you know which value the test means, but either way the
+fix is to keep one.
 
 ## What it looks like
 

@@ -7,8 +7,8 @@ A package's code reaches out of the package, to `shared/`, a domain, a root file
 A package is code many apps install, so it has to mean the same in each
 of them. Code that read the app's `shared/` folder, a domain or another
 installed package would compile against whatever that app happens to
-hold, and the verifier, which checks a package with no app at all, would
-be checking something no app runs. The app's own integration in
+hold. The verifier checks a package with no app at all, so it would be
+checking something no app runs. The app's own integration in
 `shared/providers/` is held to the same rule, so it can be published
 unchanged.
 
@@ -64,11 +64,13 @@ check failed: 1 error, 4 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The line is the one report: `ParcelLabel`, which it brought in, isn't reported
-again. A `use` line naming a domain, a root file or another package is
-refused the same way, and so is a name only the app declares, written with
-no `use` line, or one written through another installed package: packages
-have no dependencies, so one can't count on another being there.
+The line is reported once, so `ParcelLabel`, which it brought in, isn't
+reported again. These are refused the same way:
+
+- a `use` line naming a domain, a root file or another package
+- a name only the app declares, written with no `use` line
+- a name written through another installed package, because packages
+  have no dependencies and can't count on another being there
 
 ## How to fix it
 

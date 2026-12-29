@@ -6,7 +6,7 @@ A type built on `Decimal` doesn't say its `scale`, the number of decimal places 
 
 A `Decimal` is exact, with a fixed number of decimal places. That
 number, its `scale`, decides how the value is stored and sent, and how
-far a result is rounded. There is no default: a price kept to 2 places
+far a result is rounded. There is no default. A price kept to 2 places
 and a rate kept to 4 are different types, and guessing would store
 values other than the ones you meant.
 

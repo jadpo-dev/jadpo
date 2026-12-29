@@ -4,14 +4,15 @@ A `tools` declaration lists an action a route confirms with a passkey or holds t
 
 ## Why Jadpo refuses it
 
-A route with `confirm: Confirmation.passkey` has the signed-in person
-approve each request with one of their own passkeys, so a stolen session
-or token isn't enough to run its action. An agent calls a tool with its
-access token alone, and has no passkey or challenge widget to answer
-with, so serving the action as a tool would let that token do what the
-route keeps for the person. The same holds for a route with
-`bot_check: true`, which runs its action only for a request carrying a
-challenge widget's token.
+On a route with `confirm: Confirmation.passkey`, the signed-in person
+approves each request with one of their own passkeys, so a stolen
+session or token isn't enough to run its action. An agent calls a tool
+with its access token alone, and has no passkey. Serving the action as a
+tool would let that token do what the route keeps for the person.
+
+The same holds for a route with `bot_check: true`, which runs its action
+only for a request carrying a challenge widget's token. An agent has no
+widget to answer with.
 
 ## What it looks like
 

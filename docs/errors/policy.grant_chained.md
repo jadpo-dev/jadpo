@@ -5,10 +5,10 @@ A grant goes through another record whose own grants go through a record of thei
 ## Why Jadpo refuses it
 
 An entry such as `Item.read(item_id)` lets in whoever passes another
-record's own grant list. It goes one hop: the entity it names holds no
-such entry itself. So who may reach a record is always written on it or on
-the one record beside it, and someone reviewing it reads two policies, not
-a chain of them that could grow with every change.
+record's own grant list. It goes one step only: the entity it names
+can't hold such an entry itself. So who may reach a record is always
+written on it or on the one record beside it. Someone reviewing it reads
+two policies, not a chain that could grow with every change.
 
 Naming the record's own entity, `Folder.read(parent_id)`, is the same
 chain: it follows the reference again from each record it reaches.

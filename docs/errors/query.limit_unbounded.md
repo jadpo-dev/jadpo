@@ -10,8 +10,8 @@ A `limit:` or a page `size:` is a number, or a value whose type has a
 ask for everything.
 
 To read every record that matches, write `limit: every`. It reads up to
-10,000, and when more match it gives none of them and the action stops
-with a fault, so a list is never cut short without anyone knowing.
+10,000. When more match, it gives none of them and the action stops with
+a fault, so a list is never cut short without anyone knowing.
 
 ## What it looks like
 

@@ -6,11 +6,13 @@ The id given to `jadpo deliveries` matches no delivery or schedule run in the da
 
 `retry`, `dismiss`, `cancel`, `resolve`, `show` and `abandon` act on one
 delivery or schedule run, named by the last 8 hex digits of its id, as
-`jadpo deliveries` lists it. When nothing in the database has an id
-ending that way, there is nothing to act on. The id may be mistyped, the
-item may be gone (a delivery every subscriber has had is deleted after
-24 hours, and a schedule's run after 30 days), or the command may be
-reading another database than the one the id came from.
+`jadpo deliveries` lists it. When no id in the database ends that way,
+there is nothing to act on. It can happen for three reasons:
+
+- The id was mistyped.
+- The item is gone. A delivery every subscriber has had is deleted after
+  24 hours, and a schedule's run after 30 days.
+- The command is reading another database than the one the id came from.
 
 Jadpo won't act on the nearest id instead: retrying or dismissing the
 wrong delivery changes what the app does for someone.

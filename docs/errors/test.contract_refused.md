@@ -5,19 +5,19 @@ A contract run sent nothing to the provider's sandbox, because a connection it g
 ## Why Jadpo refuses it
 
 `jadpo test --kind contract` runs the tests that reach a provider
-against its sandbox: each call a test's `fakes:` doesn't script goes
+against its sandbox. Each call a test's `fakes:` doesn't script goes
 through the connection, with the credential, environment and address
-`jadpo dev` reads, from the environment and then `.env.local`. It is
-the run that shows the provider still answers as the package's types
-say, so it has to reach the real sandbox with a real key.
+`jadpo dev` reads, from the environment and then `.env.local`. This run
+shows that the provider still answers as the package's types say, so it
+has to reach the real sandbox with a real key.
 
 A connection whose environment chooses `live` would send the tests'
 calls to the provider's live API, where a call can cost money or change
-real data, and a connection with nothing set would send a stand-in key,
-whose refusal proves nothing. So the run checks every connection it
-goes through before it sends anything. Jadpo won't choose the
-environment or set a key for you: which of your accounts at the
-provider the calls reach is yours to decide.
+real data. A connection with nothing set would send a stand-in key, and
+the refusal it got would prove nothing. So the run checks every
+connection it goes through before it sends anything. Which of your
+accounts at the provider the calls reach is yours to decide, so Jadpo
+won't choose the environment or set a key for you.
 
 ## What it looks like
 

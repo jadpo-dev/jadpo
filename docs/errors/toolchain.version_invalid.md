@@ -5,10 +5,10 @@ An application's `jadpo:` isn't a major and minor version as text.
 ## Why Jadpo refuses it
 
 `jadpo:` names the Jadpo release line the project is written for, so the
-right compiler runs it. It is a line and not a release: while Jadpo is at
-0.x a minor release may break apps, so the line is what must match, and a
-release that only fixes something stays on its line. A patch number would
-say something the line doesn't mean.
+right compiler runs it. While Jadpo is at 0.x, a minor release may break
+apps, so the line is what must match. A release that only fixes
+something stays on its line, so a patch number would say something the
+line doesn't mean.
 
 ## What it looks like
 

@@ -4,12 +4,12 @@ The app's unfinished runs couldn't be read from their database, because it can't
 
 ## Why Jadpo refuses it
 
-`jadpo runs unfinished` is run against production before a deploy. It
-reads the unfinished multi-step runs and batch runs from the tables
-Jadpo keeps them in, and lists those the new build changes, so you know
-what will stop. Those tables come with the project's migrations. When
-the database can't be reached, or has no such table, the command can't
-say what the deploy changes, so it stops rather than list nothing.
+You run `jadpo runs unfinished` against production before a deploy. It
+lists the unfinished multi-step runs and batch runs that the new build
+changes, so you know what will stop. It reads them from tables that come
+with the project's migrations. When the database can't be reached, or
+has no such table, the command can't say what the deploy changes, so it
+stops rather than list nothing.
 
 Jadpo won't apply the migrations for you here or try another address.
 The database is likely production's, and whether it is the right one

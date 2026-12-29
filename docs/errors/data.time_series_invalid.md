@@ -10,24 +10,24 @@ is dropped at once. A hypertable can't keep everything a table can, so
 each of these is refused where it is written:
 
 - **`time:`** naming no field, a field that can be `none`, a sealed
-  field, or one that isn't an `Instant` or a `CalendarDate`; and an
-  update, or a lifecycle, that would change it, since a record's time
-  decides its partition.
+  field, or one that isn't an `Instant` or a `CalendarDate`. An update,
+  or a lifecycle, that would change the time field is refused too, since
+  a record's time decides its partition.
 - **`partition:`** shorter than `1h` or longer than `365d`.
-- **A store that isn't PostgreSQL**: TimescaleDB is a PostgreSQL
+- **A store that isn't PostgreSQL**. TimescaleDB is a PostgreSQL
   extension.
 - **A supplied `id`**, a field that is `unique: true` other than the
-  time field, or a unique rule without it: a hypertable's unique
-  indexes must hold the time field, so its primary key is `id` and the
-  time field together.
-- **A reference to it**, from any entity: a foreign key can't point
-  into a hypertable.
+  time field, or a unique rule without it. A hypertable's unique indexes
+  must hold the time field, so its primary key is `id` and the time
+  field together.
+- **A reference to it**, from any entity. A foreign key can't point into
+  a hypertable.
 - **A `File` field, an `audit:` section or a `total:` counting its
-  records**, since dropping a partition removes rows without the writes
-  that keep those.
+  records**. Dropping a partition removes rows without the writes that
+  keep those up to date.
 - **The entity the principal's `user:` or `service:` names.**
 - **Removing `time_series:`**, or **changing `time:`**, once a migration
-  has made the hypertable: TimescaleDB can't turn one back into a table
+  has made the hypertable. TimescaleDB can't turn one back into a table
   or partition it by another column.
 
 ## What it looks like

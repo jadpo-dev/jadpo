@@ -5,8 +5,8 @@ Code outside an action redeems an invitation with `<Entity>.redeem`.
 ## Why Jadpo refuses it
 
 `<Entity>.redeem(token)` uses an invitation once, for the person signed
-in who holds its token, and the membership it lets in is created in the
-same action from what it gives back. A function, a query, a test and a
+in who holds its token. The same action creates the membership it lets
+in, from what it gives back. A function, a query, a test and a
 schedule's code have no one signed in to join, and can't create the
 membership, so only an action calls it.
 

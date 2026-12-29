@@ -4,10 +4,10 @@ A deployable is written in a form `deployables:` doesn't take.
 
 ## Why Jadpo refuses it
 
-`deployables:` names each program the app is built into, each with a block
-holding `serves:`, a list of APIs, `runs:`, a list of triggers, and
-`target:`, and nothing else. Anything else leaves Jadpo not knowing what to
-build, and it won't guess at a program you'd then deploy.
+`deployables:` names each program the app is built into. Each has a
+block that holds `serves:`, a list of APIs, `runs:`, a list of triggers,
+and `target:`, and nothing else. With anything else there, Jadpo doesn't
+know what to build, and it won't guess at a program you'd then deploy.
 
 ## What it looks like
 

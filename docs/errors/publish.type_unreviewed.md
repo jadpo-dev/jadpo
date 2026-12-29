@@ -5,14 +5,16 @@ A provider package's public type isn't in its `reviewed:` list.
 ## Why Jadpo refuses it
 
 A provider package describes someone else's API, and only that API's
-documentation says what each field really is: whether a number is pence or
-seconds, whether text is an email address or a message a person wrote.
-`package.standard_candidate` catches the fields whose names give them away,
-but names can't tell it everything. So before a provider package is
-published, a coding agent goes through each public type against the
-provider's documentation, and lists each one it has gone through in
-`reviewed:` in `provider.jadpo`. Any public type can reach an app that
-installs the package, so the publishing bar holds every one of them to it.
+documentation says what each field really is. A number may be pence or
+seconds, and text may be an email address or a message a person wrote.
+`package.standard_candidate` catches the fields whose names give them
+away, but a name can't always tell.
+
+So before a provider package is published, a coding agent checks each
+public type against the provider's documentation, and lists the ones it
+has checked in `reviewed:` in `provider.jadpo`. Any public type can
+reach an app that installs the package, so every one of them has to be
+listed.
 
 Jadpo can't do the review for you, because it hasn't read the provider's
 documentation.
@@ -49,19 +51,20 @@ package check failed: 1 failed, 8 passed
 ```
 
 `jadpo package verify --json`, which the registry runs, gives the row's
-whole detail, so the page of a refused release names each type and the step:
-"`DeliveryQuery` isn't reviewed: go through it against the provider's
-documentation, then add it to `reviewed:` in `provider.jadpo`".
+whole detail. So the page of a refused release names each type and what
+to do: "`DeliveryQuery` isn't reviewed: go through it against the
+provider's documentation, then add it to `reviewed:` in
+`provider.jadpo`".
 
 `(agent)` at the end of the `next:` line means your coding agent can make the
 fix itself.
 
 ## How to fix it
 
-**If the package was written by hand**, have your agent read the type's fields
-against the provider's documentation, use the standard type wherever one fits,
-mark free text `personal:`, then add the type to `reviewed:` in
-`provider { }`:
+**If the package was written by hand**, have your agent check the type's
+fields against the provider's documentation. It should use the standard
+type wherever one fits and mark free text `personal:`. Then add the type
+to `reviewed:` in `provider { }`:
 
 ```text
 provider {

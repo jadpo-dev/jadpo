@@ -79,9 +79,9 @@ error: Package `AcmeCouriers.v1` has no description
 check failed: 1 error, 2 files
 ```
 
-A package with no `package.jadpo`, one that declares no package or a
-second one, and one missing `licence:` or `jadpo:` are each this error,
-with a message of their own.
+The same error, each time with its own message, reports a package with
+no `package.jadpo`, one that declares no package or a second one, and
+one missing `licence:` or `jadpo:`.
 
 ## How to fix it
 

@@ -9,9 +9,9 @@ the route doesn't look for a session or token. So it never knows who is
 calling, and `current_principal`, the signed-in caller, has nothing in
 it. A query or action that takes a caller would be handed nobody.
 
-Jadpo won't choose the fix for you. Either callers sign in, so the route
-knows who they are, or the route stays open and stops depending on who
-is calling, and that decides who can reach the data it reads.
+Jadpo won't choose the fix for you, because it decides who can reach the
+data the route reads. Either callers sign in, so the route knows who
+they are, or the route stays open and stops depending on who is calling.
 
 ## What it looks like
 

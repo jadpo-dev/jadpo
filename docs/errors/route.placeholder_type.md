@@ -4,11 +4,12 @@ A placeholder in a path isn't a whole segment typed with a named scalar or an `X
 
 ## Why Jadpo refuses it
 
-A placeholder is decoded from the URL once and checked. It needs a type that
-says what the value means, so it is a named type over a scalar, or an
-entity's id (`X.id`), written where the placeholder appears. It fills a whole
-segment between `/`s and is always there, so it is never optional, and
-Jadpo can't tell what a bare or partial segment should be.
+A placeholder is decoded from the URL once and checked, so it needs a
+type that says what the value means. That is a named type over a scalar,
+or an entity's id (`X.id`), written where the placeholder appears. A
+placeholder fills a whole segment between two `/`s and is always there,
+so it is never optional. Jadpo can't tell what a segment with no type,
+or a placeholder in part of one, should be.
 
 ## What it looks like
 

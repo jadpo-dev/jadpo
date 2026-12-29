@@ -4,12 +4,13 @@ A bulk email's template doesn't write its unsubscribe link.
 
 ## Why Jadpo refuses it
 
-Bulk mail carries a one-click unsubscribe in its headers, which Jadpo adds
-for you, and Gmail and Yahoo also ask bulk senders to show a way out in the
-message itself. A reader who can't find one marks the mail as spam, and
-enough of those send every mail from your domain to spam. Each part of a
-bulk email, its HTML and its text, writes `{{ unsubscribe_link }}`,
-which Jadpo fills with a link to your frontend's unsubscribe page.
+Bulk mail carries a one-click unsubscribe in its headers, which Jadpo
+adds for you. Gmail and Yahoo also ask bulk senders to show a way out in
+the message itself. A reader who can't find one marks the mail as spam,
+and enough of those send every mail from your domain to spam. So each
+part of a bulk email, its HTML and its text, writes
+`{{ unsubscribe_link }}`. Jadpo fills it with a link to your frontend's
+unsubscribe page.
 
 ## What it looks like
 
@@ -256,9 +257,9 @@ type NewsIssue = BulkEmailMessage {
 
 The text part now shows its reader the way out, as the HTML does.
 
-A mail a person needs whether or not they want newsletters, such as a
-receipt, isn't bulk mail: declare it on `EmailMessage`, and it goes through
-`email:`'s connection with no unsubscribe.
+Some mail a person needs whether or not they want newsletters, such as a
+receipt. That isn't bulk mail, so declare it on `EmailMessage`, and it
+goes through `email:`'s connection with no unsubscribe.
 
 ## Related
 

@@ -6,14 +6,16 @@ A schedule run by hand ended in a failure, or its run on the app never ended.
 
 `jadpo schedules run` runs a schedule now and shows how the run went.
 When the schedule's action ends with a failure, as `send_digest` does
-here, the run is recorded as failed, like one at its own time, and the
-schedule's next due time is its retry. The command exits 1, and
-`--json` gives the failure as this rule, so a script that ran it knows.
-A run asked of a deployment's tick that holds its lease past the lease's
-length was lost with its worker, and fails the same way.
+here, the run is recorded as failed, like one at its own time. The
+schedule's next due time is its retry. The command exits 1, and `--json`
+gives the failure as this rule, so a script that ran it knows.
 
-Jadpo won't run it again, or change what the action does: whether the
-cause is in the code, in a setting or in a service the action reaches,
+A run asked of a deployment's tick can also be lost with its worker,
+which shows when it holds its lease past the lease's length. That fails
+the same way.
+
+Jadpo won't run it again, or change what the action does. The cause may
+be in the code, in a setting or in a service the action reaches, and
 only you can tell.
 
 ## What it looks like
@@ -85,11 +87,11 @@ failed: `morning_digest`
 next: jadpo why morning_digest  explains the run
 ```
 
-The screen shows the failed run; with `--json`, the diagnostic's next
+The screen shows the failed run. With `--json`, the diagnostic's next
 step is to fix the cause, then run `jadpo schedules run morning_digest`
-again. `(human)` at the end of the `next:` line tells your coding agent to stop
-and ask you which fix you want, because the choice is yours to make: it
-decides how `send_digest` gets the digest out.
+again. `(human)` at the end of the `next:` line tells your coding agent
+to stop and ask you which fix you want, because the choice is yours to
+make: it decides how `send_digest` gets the digest out.
 
 ## How to fix it
 

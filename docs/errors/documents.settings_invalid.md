@@ -5,17 +5,17 @@ An application's `documents:` holds something it doesn't take, a `layout:` that 
 ## Why Jadpo refuses it
 
 `documents:` names the layout every document is wrapped in, a `.html`
-file in `shared/documents/`. A layout that isn't there would leave every
-document unwrapped without a word, and a setting `documents:` doesn't
-take, a misspelt `layout:` among them, would be dropped the same way, so
-Jadpo refuses both where they are written.
+file in `shared/documents/`. If the layout isn't there, every document
+would go out unwrapped, with nothing to say so. The same would happen
+with a setting `documents:` doesn't take, such as a misspelt `layout:`.
+So Jadpo refuses both where they are written.
 
 `connection:` names the connection that turns each document's HTML into
-a PDF, a package that maps the `documents` capability in
-`provides/documents.jadpo`. One whose package has no such mapping, or a
-name that is no package's connection, could make no PDF, and neither can
-a `documents.pdf` call in an app whose `documents:` names no connection,
-so each is refused too.
+a PDF. Its package has to map the `documents` capability in
+`provides/documents.jadpo`. Without that mapping, or with a name that
+isn't a package's connection, no PDF could be made. Nor could one be
+made by a `documents.pdf` call in an app whose `documents:` names no
+connection. Each of these is refused too.
 
 ## What it looks like
 

@@ -6,14 +6,14 @@ A `restricted` reference into records that erasing a person deletes doesn't say 
 
 Erasing a person deletes their record and decides what happens to every
 record that refers to them. A reference marked `OnDelete.restricted`
-stops ordinary code deleting the record it points at while it does,
-which is the right rule for a mistaken click: a user who still has todos
-can't be deleted. A person's legal request to be forgotten can't be
-refused that way, so the reference must say what erasure does instead.
+stops ordinary code deleting the record it points at. That is the right
+rule for a mistaken click: a user who still has todos can't be deleted.
+But a person's legal request to be forgotten can't be refused that way,
+so the reference must say what erasure does instead.
 
-Jadpo won't choose for you: whether a todo goes with its owner, stays
-without them, or is kept as it is for a legal reason is a decision about
-your records.
+Jadpo won't choose for you. A todo could go with its owner, stay without
+them, or be kept as it is for a legal reason, and that is a decision
+about your records.
 
 ## What it looks like
 
@@ -151,9 +151,9 @@ entity Todo {
 Erasing a user now keeps each of their todos with `owner_id` set to
 `none` and every field marked `personal:` cleared.
 
-**If the law makes you keep it as it is**, as with an invoice, make the
-reference one that can be `none`, say `Erasure.retained`, and give the
-entity a `retention:` saying when it goes:
+**If the law makes you keep it as it is**, as with an invoice, make
+three changes. Let the reference be `none`, say `Erasure.retained`, and
+give the entity a `retention:` saying when the record goes:
 
 ```jadpo fragment
 entity Todo {
@@ -210,8 +210,9 @@ entity Todo {
 ```
 
 Erasing a user now keeps each of their todos as it is, with `owner_id`
-set to `none`, until a year after it was made
-([Keeping a record without the person](../language/15-personal-data.md#keeping-a-record-without-the-person-erasureretained)).
+set to `none`. Each todo then goes a year after it was made ([Keeping a
+record without the
+person](../language/15-personal-data.md#keeping-a-record-without-the-person-erasureretained)).
 
 ## Related
 

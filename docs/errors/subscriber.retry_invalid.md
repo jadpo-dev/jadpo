@@ -4,12 +4,12 @@ A subscriber's `retry:` holds something other than 1 to 100 tries and up to 30 d
 
 ## Why Jadpo refuses it
 
-`retry:` sets how many times a delivery is tried, `attempts:` from 1 to
-100, and how long after the event was emitted it may keep trying,
-`within:` up to 30 days. A value outside those limits can't be kept as
-written, and Jadpo won't cut it down to the nearest limit for you: the
-budget decides how long a failing delivery keeps trying before it fails
-and someone has to look at it.
+`retry:` sets how hard a delivery is tried. `attempts:` is how many
+times, from 1 to 100, and `within:` is how long after the event was
+emitted it may keep trying, up to 30 days. Jadpo won't cut a value
+outside those limits down to the nearest one for you, because it decides
+how long a failing delivery keeps trying before someone has to look at
+it.
 
 ## What it looks like
 

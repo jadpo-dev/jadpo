@@ -5,10 +5,10 @@ A membership's `requires:` leaves out one of its roles.
 ## Why Jadpo refuses it
 
 `requires:` says how each role's holder must have signed in for the role
-to count. Once it says so of one role, it says so of every role, so a
-role nobody has decided about doesn't count however its holder signed
-in, and a value added to the role's enum later is decided too rather
-than open by default. Here `StaffRole.admin` needs Google, and
+to count. Once it has a line for one role, it needs one for every role.
+A role nobody has decided about doesn't count, however its holder signed
+in. A value added to the role's enum later has to be decided too, rather
+than being open by default. Here `StaffRole.admin` needs Google, and
 `StaffRole.front_desk` has no line.
 
 Jadpo won't choose for you: whether the front desk must sign in through

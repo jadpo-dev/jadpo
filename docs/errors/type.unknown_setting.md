@@ -41,11 +41,11 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-`personal:` is a setting of a field where Jadpo keeps or sends its value:
-an entity's, an event's or an email's, or an object's, an input's or an
-output's that a package declares. An app's own type holds what a marked
-field gave it, and the value is followed back to that field, so it is
-refused there.
+`personal:` is a setting of a field where Jadpo keeps or sends its
+value. That is a field of an entity, an event or an email, or of an
+object, an input or an output that a package declares. An app's own type
+holds what a marked field gave it, and Jadpo follows the value back to
+that field, so the setting is refused there.
 
 main.jadpo:
 

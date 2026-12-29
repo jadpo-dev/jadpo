@@ -4,19 +4,19 @@ SIGTERM and ctrl-c couldn't be watched, so `jadpo dev` runs without them, and a 
 
 ## Why Jadpo refuses it
 
-`jadpo dev` watches SIGTERM and ctrl-c so that stopping it is clean: the
-server finishes the requests it has, and its background work gives back
-what it holds, so the next session runs that work straight away. Watching
-them needs a thread and a file descriptor of the process's own, and when
-the process can't have either, as when it has every file descriptor its
-limit allows open, the signals go unwatched.
+`jadpo dev` watches for SIGTERM and ctrl-c so that it can stop cleanly.
+The server finishes the requests it has, and its background work is
+released, so the next session can run that work straight away. Watching
+for them takes a thread and a file descriptor. When the process can't
+have either, such as when it has already opened every file its limit
+allows, the signals go unwatched.
 
 Jadpo still starts the app, since you can work with it all the same, and
-says so once, as it starts. Without the signals, ctrl-c or SIGTERM ends
-`jadpo dev` at once: a delivery, a batch run or a schedule's run that was
-under way keeps its lease until the lease ends, and a tick runs it again
-after that. Whether to carry on like that, or restart where the signals
-can be watched, is yours to decide.
+says so once as it starts. But ctrl-c or SIGTERM then ends `jadpo dev`
+at once. Any delivery, batch run or schedule's run that was under way
+stays reserved until its lease ends, and runs again after that. You
+decide whether to carry on like that, or restart where the signals can
+be watched.
 
 ## What it looks like
 

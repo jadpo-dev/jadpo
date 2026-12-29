@@ -4,11 +4,12 @@ An application's `bot_check:`, or a route's, is invalid, or a route asks for a c
 
 ## Why Jadpo refuses it
 
-A route with `bot_check: true` has the challenge widget's token checked
-before it runs, through the package `application { bot_check: }` names,
-such as Cloudflare Turnstile's. With no connection named, or one that
-can't check a token, every request would get through unchecked while
-the route looks protected, so Jadpo stops at the setting instead.
+On a route with `bot_check: true`, the token from the challenge widget
+is checked before the route runs. The check goes through the package
+`application { bot_check: }` names, such as Cloudflare Turnstile's. With
+no connection named, or one that can't check a token, every request
+would get through unchecked while the route looked protected. So Jadpo
+stops at the setting instead.
 
 ## What it looks like
 
@@ -282,11 +283,11 @@ provide bot_check {
 ```
 
 The browser now shows the provider's widget and sends its token in the
-`X-Bot-Check` header, and a request without one, or with one the
-provider doesn't pass, is refused with `bot_check_failed` before the
-action runs. A route that needs no check leaves `bot_check:` out: every
-public route already has a rate limit, which slows a script but doesn't
-stop one.
+`X-Bot-Check` header. A request with no token, or one the provider
+doesn't pass, is refused with `bot_check_failed` before the action runs.
+
+A route that needs no check leaves `bot_check:` out. Every public route
+already has a rate limit, which slows a script but doesn't stop one.
 
 ## Related
 

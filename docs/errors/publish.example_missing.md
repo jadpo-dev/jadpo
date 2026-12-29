@@ -4,15 +4,16 @@ A function of a package's public library has no example in its description, or c
 
 ## Why Jadpo refuses it
 
-An example in a function's `///` description is what `jadpo package
-show` and the registry's page show of how it is called, and it runs as a
-test, so it always says what the code does. A function without one
-leaves whoever installs the package to work out the call from its
-signature. Each failure a function can raise is something an app has to
-handle, so an example or one of the package's tests shows when it
-happens, by asserting it with `fails`. `jadpo package check` fails its
-`examples` row until every function has an example and every failure is
-shown.
+An example in a function's `///` description shows how the function is
+called, in `jadpo package show` and on the registry's page. It runs as a
+test, so it always says what the code does. Without one, whoever
+installs the package has to work out the call from the function's
+signature.
+
+An app has to handle each failure a function can raise. So an example or
+one of the package's tests shows when each one happens, by asserting it
+with `fails`. `jadpo package check` fails its `examples` row until every
+function has an example and every failure is shown.
 
 ## What it looks like
 

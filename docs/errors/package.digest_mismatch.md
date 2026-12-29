@@ -83,7 +83,7 @@ release is newer, it shows what changed in the package's surface for
 review. The lock holds the installed release's digest.
 
 **If the app is to keep its own changed copy**, move it to where the
-app's own integrations live, change each `use packages/postcodes` to
+app's own integrations live. Change each `use packages/postcodes` to
 `use shared/providers/postcodes`, and remove the installed package:
 
 ```sh

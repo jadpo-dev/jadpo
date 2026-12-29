@@ -6,10 +6,10 @@ A query leaves out a section its result type needs, such as `from:`, or the `lim
 
 A query's result type says how many records come back, and each kind of
 result needs sections of its own. Every query names the entity it reads
-in `from:`. A list needs `order:` and `limit:`, because every list is
-bounded: a query that could read a whole table would grow slower as the
-table grows, with nothing in the code to show it. `limit: every` bounds
-it at every record that matches, up to 10,000.
+in `from:`. A list also needs `order:` and `limit:`, because every list
+is bounded. A query that could read a whole table would grow slower as
+the table grows, with nothing in the code to show it. `limit: every`
+bounds it at every record that matches, up to 10,000.
 
 ## What it looks like
 

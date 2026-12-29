@@ -4,17 +4,24 @@ Erasing a person would clear a field that can't be `none`: a reference whose rec
 
 ## Why Jadpo refuses it
 
-Erasure keeps some records without the person. One kept with
-`Erasure.anonymised`, which an `OnDelete.cleared` reference means, loses
-its reference to the person and every field marked `personal:` or typed
-`Email`, `EmailWithName`, `PhoneNumber`, `PersonName`, `GivenName`, `FamilyName`
-or `PostalAddress`. One kept
-with `Erasure.retained` loses only the reference. A field whose type
-doesn't end in `?` must always hold a value, so erasure couldn't clear
-it, and the person's data would stay. A person's own record kept with
-`erase: Erasure.retained` on one of its fields loses every other marked
-field the same way. Here a comment is kept when its author is erased, but
-the name it was signed with can't be cleared.
+Erasure keeps some records without the person. A record kept with
+`Erasure.anonymised`, which is also what an `OnDelete.cleared` reference
+means, loses two things:
+
+- its reference to the person
+- every field marked `personal:`, or typed `Email`, `EmailWithName`,
+  `PhoneNumber`, `PersonName`, `GivenName`, `FamilyName` or
+  `PostalAddress`
+
+A record kept with `Erasure.retained` loses only the reference. When a
+person's own record is kept, because one of its fields says
+`erase: Erasure.retained`, it loses every other marked field in the same
+way.
+
+A field whose type doesn't end in `?` must always hold a value, so
+erasure couldn't clear it, and the person's data would stay. Here a
+comment is kept when its author is erased, but the name it was signed
+with can't be cleared.
 
 Jadpo won't choose for you: whether the comment is kept without the
 name, or deleted with its author, is a decision about your records.

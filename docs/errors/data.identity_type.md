@@ -4,12 +4,12 @@ An entity's `id` isn't a required `Uuid`, has data settings of its own, or is su
 
 ## Why Jadpo refuses it
 
-An entity's `id` is the one thing every link to its records is built on,
-so it is always a `Uuid`, or a named type built on one, and it always
-exists. It is also always unique and generated on create, so there is
-nothing for `unique:`, `generated:` or `on_delete:` to add. An `id` a
-client makes is a version 7 UUID, so records sort by when they were made
-([Ids the client makes](../language/05-data.md#ids-the-client-makes)).
+Every link to an entity's records is built on its `id`. So it is always
+a `Uuid`, or a named type built on one, and always there. It is also
+always unique and generated on create, which leaves nothing for
+`unique:`, `generated:` or `on_delete:` to add. An `id` a client makes
+is a version 7 UUID, so records sort by when they were made ([Ids the
+client makes](../language/05-data.md#ids-the-client-makes)).
 
 ## What it looks like
 

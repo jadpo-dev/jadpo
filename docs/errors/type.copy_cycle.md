@@ -6,7 +6,7 @@ A type's `include` leads back to the type itself, directly or through another ty
 
 `include` copies every field of the types it lists. When `TodoView`
 includes `ListView` and `ListView` includes `TodoView`, each type's
-fields would be copied from its own, so neither has a list of fields
+fields would be copied from its own. So neither has a list of fields
 that could ever be written out. Jadpo won't break the loop for you,
 because which type builds on which decides what each one holds.
 

@@ -13,9 +13,8 @@ only works when the retry has the same key as the first try.
 A subscriber's delivery keeps its key across retries, and so does a
 route whose API requires the client's `Idempotency-Key`. A route of an
 API that doesn't require it gets a new key each time its client tries
-again, so a retry would make every call a second time. Jadpo won't
-choose between the fixes for you, because each changes what the route's
-clients see.
+again, so a retry would make every call a second time. Each fix changes
+what the route's clients see, so Jadpo won't choose one for you.
 
 ## What it looks like
 

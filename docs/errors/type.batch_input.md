@@ -4,13 +4,17 @@ An `Input` or a route's placeholder holds a batch type such as `BatchRun`, a `Fi
 
 ## Why Jadpo refuses it
 
-`batches.status` and `batches.cancel` find a run by its `id` alone, so a
-request that could name a `BatchRun` could read or stop anyone's run. A
-`File` names a stored file's store and key, so a request that carried
-one could reach any stored file, and a `FileContents` is only ever what
-`store.read` gives. So only the runtime builds them. A request reaches a
-run or a file through the record that keeps it, and bytes from outside
-arrive as `Bytes`.
+A request can't be allowed to name any of these itself:
+
+- `batches.status` and `batches.cancel` find a run by its `id` alone, so
+  a request that could name a `BatchRun` could read or stop anyone's
+  run.
+- A `File` names a stored file's store and key, so a request that
+  carried one could reach any stored file.
+- A `FileContents` is only ever what `store.read` gives.
+
+So only Jadpo builds them. A request reaches a run or a file through the
+record that keeps it, and bytes from outside arrive as `Bytes`.
 
 That holds however deep the type is: in a list, a map or an option, in
 an object, or through an entity a field holds. The same goes for what
@@ -102,8 +106,8 @@ the fix itself.
 ## How to fix it
 
 **If the request is about a run the application started**, keep the run
-on a record when it starts, and have the request name that record by its
-`id`. The action reads the `BatchRun` from the record's field:
+on a record when it starts. Have the request name that record by its
+`id`, and the action read the `BatchRun` from the record's field:
 
 ```jadpo fragment
 entity Stocktake {
@@ -194,7 +198,7 @@ action sweep_shelf(page: ItemPage) -> BatchRun {
 ```
 
 A request can now stop only a run the application kept on a stocktake,
-which it names by the stocktake's `id`; an `id` with no stocktake fails
+which it names by the stocktake's `id`. An `id` with no stocktake fails
 with `StocktakeNotFound`.
 
 ## Related

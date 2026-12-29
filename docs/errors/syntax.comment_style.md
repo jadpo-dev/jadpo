@@ -4,10 +4,10 @@ A comment is written with `#` or `/* */` instead of `//`.
 
 ## Why Jadpo refuses it
 
-`#` starts a comment in Python, Ruby, shell scripts and YAML, and `/* */`
-encloses one in the C family and SQL. Jadpo has one form, `//` to the end of
-the line, and `///` for a comment that documents a declaration, so what a
-comment is for can be read from how it starts.
+`#` starts a comment in Python, Ruby, shell scripts and YAML, and
+`/* */` encloses one in the C family and SQL. Jadpo writes a comment as
+`//` to the end of the line, and one that documents a declaration as
+`///`. So you can tell what a comment is for from how it starts.
 
 ## What it looks like
 

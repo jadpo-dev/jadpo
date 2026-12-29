@@ -5,13 +5,15 @@ A cache connection keeps its cache in each server's own memory.
 ## Why Jadpo refuses it
 
 `driver: Driver.memory` keeps a cache in each server's own memory
-([Cache drivers and what a cache may hold](../language/16-built-in-services.md#cache-drivers-and-what-a-cache-may-hold)).
-Each server then has a cache of its own, emptied on every restart, and a
-change one server clears from its cache is still served by the others
-until their entries reach their `keep:`. On one server that is fine; on
-several it serves stale pages. Whether the app runs on one server is a
-judgement call, so Jadpo reports it and lets a person decline it with a
-reason.
+([Cache drivers and what a cache may
+hold](../language/16-built-in-services.md#cache-drivers-and-what-a-cache-may-hold)).
+Each server then has its own cache, emptied on every restart. When one
+server clears a changed record from its cache, the others still serve
+the old one until it reaches its `keep:`.
+
+On one server that is fine, but on several it serves stale pages. Jadpo
+can't tell how many servers the app runs on, so it reports the setting
+and lets a person decline the rule with a reason.
 
 ## What it looks like
 

@@ -4,16 +4,21 @@ A field a provider package sends carries no personal-data label: a category, a s
 
 ## Why Jadpo refuses it
 
-A provider package says, for every field it sends to its provider, whether
-the field can hold personal data, so an app sees where its people's data
-goes before it calls the package. Each field of a type an operation sends,
-however deep, carries one of three labels: a category, `personal:
-PersonalData.contact`, when it holds personal data or may, as free text
-holds whatever an app puts in it; a standard type that is personal data
-whatever holds it, such as `Email` or `PersonName`, which needs no label; or
-`personal: none` when it never holds any, such as an amount or the
-provider's own id for a product. A field holding an object the package
-declares needs no label of its own: that object's fields carry theirs.
+A provider package says, for every field it sends to its provider,
+whether the field can hold personal data. An app can then see where its
+people's data goes before it calls the package. Each field of a type an
+operation sends, however deep, is one of these:
+
+- It has a category, such as `personal: PersonalData.contact`, when it
+  holds personal data or may. Free text counts, since it holds whatever
+  an app puts in it.
+- It has `personal: none` when it never holds any, such as an amount or
+  the provider's own id for a product.
+- It needs no label when its type is a standard one that is always
+  personal data, such as `Email` or `PersonName`.
+
+A field holding an object the package declares needs no label of its
+own, because that object's fields carry theirs.
 
 A field with no label says nothing, so nothing could refuse personal data
 sent into a field the provider treats as plain. The publishing bar refuses

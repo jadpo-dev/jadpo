@@ -4,11 +4,12 @@ A wording writes an amount of money or a percentage without its style, or a styl
 
 ## Why Jadpo refuses it
 
-An amount of money is written with its style, `{total, number, currency}`,
-and a percentage with its own, `{rate, number, percent}`, so a translator
-can see what the value is and that it is formatted for the reader. A style
-on a field of another kind is the same mistake the other way round, since
-the value isn't what the wording claims.
+An amount of money is written with its style,
+`{total, number, currency}`, and a percentage with its own,
+`{rate, number, percent}`. A translator can then see what the value is
+and that it is formatted for the reader. A style on a field of another
+kind is the opposite mistake, since the value isn't what the wording
+claims.
 
 ## What it looks like
 

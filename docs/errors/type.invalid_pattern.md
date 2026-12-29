@@ -4,11 +4,11 @@ A type's `pattern:` is a regular expression Jadpo can't use, because it has a ba
 
 ## Why Jadpo refuses it
 
-A pattern checks text that a request or a file sends, so it has to run in
-time that grows only with the text's length, and give the same answer on
-every target. Backreferences and lookaround can take exponential time on
-text made to be slow, and engines disagree about them. A pattern always
-matches the whole text, so it needs no `^` or `$`.
+A pattern checks text that a request or a file sends. So it has to run
+in time that grows only with the text's length, and give the same answer
+on every target. Backreferences and lookaround can take exponential time
+on text made to be slow, and engines disagree about them. A pattern
+always matches the whole text, so it needs no `^` or `$`.
 
 ## What it looks like
 
@@ -52,7 +52,7 @@ type VoucherCode = Text {
 ```
 
 A `VoucherCode` is still eight or more lower-case letters and digits, at
-least one of them a digit, and the pattern checks it in one pass over the
+least one of them a digit. The pattern checks it in one pass over the
 text.
 
 ## Related

@@ -10,11 +10,11 @@ then fails for good, Jadpo rolls back the action's own writes, but it
 can't take back what the call did. A retry fails the same way, so the
 effect stays with nothing pointing at it.
 
-A failure that ends an action for good is any point after the first
-changing call that passes on a failure whose kind isn't `unavailable` or
-`rate_limited`: an `attempt` whose call or write can fail that way, a
-`reject`, or a `propagate`. Those two kinds are retried instead, and a
-failure handled with `match` doesn't end the action.
+An action ends for good when, after its first changing call, it passes
+on a failure whose kind isn't `unavailable` or `rate_limited`. It can do
+that with an `attempt` whose call or write can fail that way, a
+`reject`, or a `propagate`. Failures of those two kinds are retried
+instead, and a failure handled with `match` doesn't end the action.
 
 ## What it looks like
 
@@ -265,10 +265,11 @@ type ShopClosed = Failure {
 The action is unchanged, and the reason stays on it for whoever reads it
 next. One decline answers every such point in the action.
 
-When the effect must not be left behind and the condition can only be
-known afterwards, the next step names two more fixes: record what
-happened and finish in a subscriber of an event the action emits, or
-undo the call as another changing call in a `match` arm.
+Sometimes the condition can only be known afterwards, and the effect
+must not be left behind. The next step then names two more fixes. One is
+to record what happened and finish in a subscriber of an event the
+action emits. The other is to undo the call, with another changing call
+in a `match` arm.
 
 ## Related
 

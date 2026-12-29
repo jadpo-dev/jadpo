@@ -5,10 +5,10 @@ Code looks a record up by an email field that isn't `unique: true` across the wh
 ## Why Jadpo refuses it
 
 A lookup gives one record or none. If several records could hold one
-address, which came back would show more than one person's. So the field
-must be `unique: true`, and its entity one every tenant shares: a
-tenant's unique rule holds only within the tenant, so two tenants'
-records may hold the same address.
+address, a lookup could show one person's record to another. So the
+field must be `unique: true`. Its entity must also be one every tenant
+shares, because a tenant's unique rule holds only within that tenant,
+and two tenants' records may hold the same address.
 
 ## What it looks like
 

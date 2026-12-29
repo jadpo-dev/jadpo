@@ -4,11 +4,11 @@ A setting's `default:` or `test:` value isn't a literal.
 
 ## Why Jadpo refuses it
 
-A `default:` is checked while compiling and read when the app starts, so it
-has to be a literal of the setting's type: nothing runs before the
-application starts that could work one out. A constant isn't allowed
-either, because a value is a constant or a setting, never both. Code that
-read the constant would quietly ignore what a deployment set.
+A `default:` is checked while compiling and read when the app starts.
+Nothing runs before then that could work a value out, so it has to be a
+literal of the setting's type. A constant isn't allowed either, because
+a value is a constant or a setting, never both. Code that read the
+constant would quietly ignore what a deployment set.
 
 ## What it looks like
 

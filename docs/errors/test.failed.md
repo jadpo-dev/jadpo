@@ -5,13 +5,14 @@ A test failed under `jadpo test`, or among a package's own tests under `jadpo pa
 ## Why Jadpo refuses it
 
 A test says what the code should do, so one that fails means the code
-and the test disagree. The run fails, exiting 1, so CI and a coding
-agent never read a failed run as a pass. Its screen reports each
-failure under its own rule, such as `test.assertion_failed`, with the
-values in the assertion and the command that reruns it; `test.failed`
-is the run's own, in `--json`'s `diagnostics`, beside each test's report
-in `data.tests`. Jadpo doesn't decide which side is wrong: that is what
-the code is for.
+and the test disagree. The run fails and exits 1, so CI and a coding
+agent never read a failed run as a pass. Its screen reports each failure
+under its own rule, such as `test.assertion_failed`, with the values in
+the assertion and the command that reruns it.
+
+`test.failed` is the run's own error. In `--json` it is in
+`diagnostics`, beside each test's report in `data.tests`. Jadpo doesn't
+decide which side is wrong, because only you know what the code is for.
 
 ## What it looks like
 

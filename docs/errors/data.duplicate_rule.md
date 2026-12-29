@@ -5,11 +5,12 @@ A unique rule or an index covers the same fields as another, or an index gives o
 ## Why Jadpo refuses it
 
 A unique rule is a set of fields. Two rules over the same fields, in
-whatever order, refuse exactly the same writes, and a write's `conflict:`
-block couldn't say which of them was broken. Two indexes listing the same
-fields in the same order are one index the database would keep up to date
-twice; the same fields in a different order are a different index, and are
-allowed.
+whatever order, refuse exactly the same writes, and a write's
+`conflict:` block couldn't say which of them was broken.
+
+Two indexes that list the same fields in the same order are one index,
+which the database would keep up to date twice. The same fields in a
+different order make a different index, so that is allowed.
 
 ## What it looks like
 

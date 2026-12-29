@@ -5,11 +5,11 @@ The migrations a database has applied don't match the project's: one has changed
 ## Why Jadpo refuses it
 
 A database's `jadpo_migrations` table records each migration it has
-applied, with a digest of it. `jadpo migrate apply` compares that
-record with the project's migrations before it runs anything. When they
-disagree, the database holds what other SQL did, and applying this
-project's migrations on top could undo a change, repeat one, or build on
-a schema they weren't written for. So nothing is applied.
+applied, with a digest of it. `jadpo migrate apply` compares that record
+with the project's migrations before it runs anything. When they
+disagree, other SQL has changed the database. Applying this project's
+migrations on top could undo a change, repeat one, or build on a schema
+they weren't written for. So nothing is applied.
 
 Jadpo won't rewrite the record or the database to make them agree.
 Which is right, the database or the project, only you know.
@@ -72,9 +72,9 @@ error: `20261020T1400_initial` changed after `main` applied it
 and ask you which fix you want, because the choice is yours to make: it
 decides what the database's schema is from here on.
 
-A database that has applied a migration the project doesn't have, as
-one migrated by a newer version of the code has, gives the same error
-naming that migration. Here the project's second migration is applied,
+A database may have applied a migration the project doesn't have,
+because a newer version of the code migrated it. The same error then
+names that migration. Here the project's second migration is applied,
 then its folder is removed, as checking out an older commit would:
 
 ```jadpo check project=e-store-diverged-unknown file=app.jadpo hidden
@@ -139,7 +139,7 @@ error: `main` has applied `20261020T1401_add_pinned`, which this project doesn't
 ```
 
 A migration added before one the database has already applied, as
-merging two branches can, is refused the same way: it would run after
+merging two branches can do, is refused the same way. It would run after
 the later one, on a schema it wasn't written for.
 
 ## How to fix it
