@@ -69,7 +69,7 @@ impl Server {
             return Some(Arc::clone(plan));
         }
         let loaded = self.loaded()?;
-        if !jadpo_check::check(&loaded.db, loaded.project).is_empty() {
+        if !self.problems().is_empty() {
             return None;
         }
         let plan = Arc::new(Plan::build(&loaded.db, loaded.project));

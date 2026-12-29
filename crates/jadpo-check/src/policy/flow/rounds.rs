@@ -161,10 +161,17 @@ mod tests {
     /// Every function's summaries, the cycle solved from the one at
     /// `first`.
     fn solved_from(first: usize) -> Vec<String> {
+        let loaded = loaded();
+        assert_eq!(body_problems(&loaded.db, loaded.project), 0);
+        solve(&loaded.db, loaded.project, first)
+    }
+
+    fn loaded() -> jadpo_db::Loaded {
         let files = FileSet::of(FILES.iter().copied());
-        let loaded = jadpo_db::load_files("/project".into(), &files);
-        let (db, project) = (&loaded.db, loaded.project);
-        assert_eq!(body_problems(db, project), 0);
+        jadpo_db::load_files("/project".into(), &files)
+    }
+
+    fn solve(db: &dyn Db, project: Project, first: usize) -> Vec<String> {
         let callables: Vec<_> = (project.files(db).iter())
             .flat_map(|&file| callables_of(db, file))
             .collect();
@@ -200,6 +207,47 @@ mod tests {
         assert!(from_first[0].contains("Param"), "{}", from_first[0]);
         for first in 1..3 {
             assert_eq!(solved_from(first), from_first, "solved from {first}");
+        }
+    }
+    /// The editor's answers and its check share one database, on a thread
+    /// each (docs/compiler-runtime.md §2.4), and may enter the cycle
+    /// together from different functions: they agree, and none waits for
+    /// another for ever.
+    #[test]
+    fn threads_that_enter_a_cycle_together_find_what_one_does() {
+        let alone = solved_from(0);
+        let (done, ended) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for round in 0..300 {
+                let loaded = loaded();
+                let together = std::sync::Barrier::new(3);
+                let found: Vec<Vec<String>> = std::thread::scope(|scope| {
+                    let threads: Vec<_> = (0..3)
+                        .map(|first| {
+                            let snapshot = loaded.snapshot();
+                            let together = &together;
+                            scope.spawn(move || {
+                                together.wait();
+                                solve(&snapshot.db, snapshot.project, first)
+                            })
+                        })
+                        .collect();
+                    (threads.into_iter())
+                        .map(|thread| thread.join().expect("no panic"))
+                        .collect()
+                });
+                if done.send((round, found)).is_err() {
+                    return;
+                }
+            }
+        });
+        for _ in 0..300 {
+            let (round, found) = ended
+                .recv_timeout(std::time::Duration::from_secs(60))
+                .expect("the threads end");
+            for found in found {
+                assert_eq!(found, alone, "round {round}");
+            }
         }
     }
 }
