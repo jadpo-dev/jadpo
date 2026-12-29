@@ -494,6 +494,319 @@ block, it also goes back to that answer.
 The compiler can't tell which failure `needs:` prevents, so it takes your word
 for one.
 
+## Leaving for another site
+<!-- topic: leaving-for-another-site -->
+
+A button can send someone to another site, such as one that takes payments,
+and they come back to the same page. Here a shop holds a cake while its buyer
+pays for it:
+
+```jadpo fragment
+journey BuyCake {
+    path: /orders/{order_id}
+    load: GET /api/orders/{order_id}
+
+    stages: Order.stage {
+        to_pay: {
+            waits_for: {
+                customer: 1h
+            }
+            actions: {
+                pay: {
+                    on_press: POST /api/orders/{order_id}/pay
+                    leaves_for: OrderView.pay_at {
+                        only: config.pay_site
+                    }
+                }
+            }
+        }
+        paying: {
+            waits_for: {
+                customer: 1h
+            }
+            actions: {
+                carry_on: {
+                    leaves_for: OrderView.pay_at {
+                        only: config.pay_site
+                    }
+                }
+            }
+        }
+        ...
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `on_press: POST /api/orders/{order_id}/pay` | Calls the route first. Its action asks the payment site for a payment, and returns the address to pay at. |
+| `leaves_for: OrderView.pay_at {` | Then sends the browser to that address, a `Url` in what the route returned. |
+| `only: config.pay_site` | The one site the address may be on: a `Url` setting that isn't secret. |
+
+`carry_on` has no `on_press:`, so it changes nothing. It leaves for the
+address the page's own route returns, for someone who came back without
+paying. Such a button takes no `fields:` or `if_refused:`, and everyone who
+can open the page sees it. A row's button always needs its `on_press:`, since the
+page's route says nothing of one row's address.
+
+- **It goes to that site and no other.** The address has to be `https://`, and
+  its host and port have to be those of `only:`. The rest of the setting, such
+  as a path, isn't compared. For anything else the page says "We can't open the
+  other site just now.", and the server logs a fault. An `http://` address on
+  this machine works in `jadpo dev` and `jadpo test`, for a stand-in.
+- **An empty address goes nowhere.** When the field is `none`, the page opens
+  again at the stage the order has reached.
+- **The page never holds the address.** Jadpo reads it when the button is
+  pressed, so an old tab can't lead to a payment for an order that has moved
+  on.
+- **It works with no JavaScript,** as every button does. On a page with [Jadpo's
+  script](#pages-with-a-script), the browser still sends this one itself.
+
+### Coming back
+
+Give the payment site the page's own address to send people back to. Whatever
+happened there, the page shows the stage the order is at.
+
+- **Coming back doesn't mean they paid.** Anyone can open that address. Only
+  the payment site's own signed message moves the order on
+  ([Receiving from outside](11-integrations.md#receiving-from-outside)), and it still
+  arrives when someone pays and closes the browser.
+- **They are still signed in.** A browser leaves the session's cookie out when
+  another site sends someone here, so the page opens itself once more and is
+  then sent it. It needs no JavaScript.
+- **They are often back before the message is.** Have a stage for it, as
+  `paying` is here, and say in its words that you're waiting to hear.
+- **Refused or given up** are stages too, or go back to `to_pay`, so the page
+  offers to try again.
+- **Pressing twice** calls the route once. Two tabs call it twice, so have the
+  action return the payment already open, as this one does for an order that is
+  `paying`. Payment sites also take a reference, such as the order's `id`, and
+  open one payment for it.
+
+### Putting back what nobody paid for
+
+An order that holds stock has to let it go again if nobody pays.
+[`later.run`](12-jobs-and-events.md#running-an-action-later-laterrun) does it,
+asked for as the order is made:
+
+```jadpo check project=pay-hold file=app.jadpo hidden
+application {}
+```
+
+```jadpo check project=pay-hold file=domains/shop/types/cakes.jadpo hidden
+/// How many cakes.
+type Cakes = Int {
+    min: 0
+    max: 1000
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/failures/sold_out.jadpo hidden
+/// Every cake is sold or held.
+type SoldOut = Failure {
+    kind: FailureKind.conflict
+    message: "That cake is sold out."
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/failures/order_moved.jadpo hidden
+/// The order has moved on.
+type OrderMoved = Failure {
+    kind: FailureKind.conflict
+    message: "This order has already moved on."
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/fixtures/one_cake.jadpo hidden
+use shop/entities { Cake }
+use shop/types { Cakes }
+
+/// The last cake.
+fixture one_cake() -> Cake {
+    return Cake.create {
+        set: {
+            left: Cakes(1)
+        }
+    }
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/types/order_stage.jadpo hidden
+/// Where an order has got to.
+type OrderStage = Enum {
+    to_pay
+    paid
+    let_go
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/entities/cake.jadpo hidden
+use shop/types { Cakes }
+
+/// A cake, and how many are left.
+entity Cake {
+    id: Uuid
+    left: Cakes
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+```jadpo check project=pay-hold file=domains/shop/entities/order.jadpo hidden
+use shop/entities { Cake }
+use shop/types { OrderStage }
+
+/// One cake, held back until it is paid for or let go.
+entity Order {
+    id: Uuid
+    cake_id: Cake.id {
+        on_delete: OnDelete.restricted
+    }
+    stage: OrderStage
+
+    lifecycle: {
+        initial: {
+            stage: OrderStage.to_pay
+        }
+        transitions: {
+            take: {
+                when: stage == OrderStage.to_pay
+                set: {
+                    stage: OrderStage.paid
+                }
+            }
+            let_go: {
+                when: stage == OrderStage.to_pay
+                set: {
+                    stage: OrderStage.let_go
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.system]
+        read: [Access.system]
+        update: [Access.system]
+    }
+}
+```
+
+`domains/shop/actions/place_order.jadpo`:
+
+```jadpo check project=pay-hold file=domains/shop/actions/place_order.jadpo
+use shop/entities { Cake, CakeNotFound, Order }
+use shop/types { Cakes }
+use shop/failures { SoldOut }
+use shop/actions { let_go_order }
+
+/// Holds a cake for an hour, for someone to pay for.
+action place_order(cake_id: Cake.id) fails CakeNotFound, SoldOut -> Order {
+    attempt Cake.update(cake_id) {
+        set: {
+            left: Cakes(Cake.left - 1) {
+                min: SoldOut
+            }
+        }
+    }
+    var order: Order = attempt Order.create {
+        set: {
+            cake_id: cake_id
+        }
+    }
+    later.run(after: 1h, key: order.id, run: let_go_order(order.id))
+    return order
+}
+```
+
+`domains/shop/actions/let_go_order.jadpo`:
+
+```jadpo check project=pay-hold file=domains/shop/actions/let_go_order.jadpo
+use shop/entities { Cake, CakeNotFound, Order, OrderNotFound }
+use shop/types { Cakes, OrderStage }
+use shop/failures { OrderMoved, SoldOut }
+
+/// Puts a cake nobody paid for back on sale.
+action let_go_order(order_id: Order.id) fails CakeNotFound, OrderMoved, OrderNotFound, SoldOut {
+    var order: Order = attempt Order.get(order_id)
+    if (order.stage == OrderStage.to_pay) {
+        attempt Order.let_go(order) {
+            conflict: {
+                Order.let_go: OrderMoved
+            }
+        }
+        attempt Cake.update(order.cake_id) {
+            set: {
+                left: Cakes(Cake.left + 1) {
+                    max: SoldOut
+                }
+            }
+        }
+    }
+}
+```
+
+`domains/shop/actions/keep_taken.jadpo`:
+
+```jadpo check project=pay-hold file=domains/shop/actions/keep_taken.jadpo migrate=initial
+use shop/entities { Order, OrderNotFound }
+use shop/failures { OrderMoved }
+
+/// The money came, so the cake is theirs.
+action keep_taken(order_id: Order.id) fails OrderMoved, OrderNotFound {
+    attempt Order.take(order_id) {
+        conflict: {
+            Order.take: OrderMoved
+        }
+    }
+    later.cancel(order_id)
+}
+```
+
+`domains/shop/actions/place_order.test.jadpo`:
+
+```jadpo check project=pay-hold file=domains/shop/actions/place_order.test.jadpo
+use shop/entities { Cake, Order }
+use shop/types { OrderStage }
+use shop/actions { keep_taken }
+use shop/fixtures { one_cake }
+
+test "a cake nobody pays for goes back on sale after an hour" {
+    clock: "2026-12-25T18:00:00Z"
+    var cake: Cake = one_cake()
+    var unpaid: Order = attempt place_order(cake.id)
+    clock.advance(59m)
+    var while_held: Cake = attempt Cake.get(cake.id)
+    assert while_held.left == 0
+    clock.advance(1m)
+    var after_hour: Cake = attempt Cake.get(cake.id)
+    assert after_hour.left == 1
+    var let_go: Order = attempt Order.get(unpaid.id)
+    assert let_go.stage == OrderStage.let_go
+}
+
+test "a cake someone paid for stays theirs" {
+    clock: "2026-12-25T18:00:00Z"
+    var cake: Cake = one_cake()
+    var unpaid: Order = attempt place_order(cake.id)
+    attempt keep_taken(unpaid.id)
+    clock.advance(2h)
+    var sold: Cake = attempt Cake.get(cake.id)
+    assert sold.left == 0
+}
+```
+
+- `later.run(after: 1h, …)` lets the order go an hour after it was made.
+- `let_go_order` puts the cake back only for an order nobody has paid for.
+- `later.cancel(order_id)` withdraws that once the money comes.
+
+Have the payment site close its own payment sooner than that, or someone could
+pay for a cake you have already put back on sale.
+
 ## Who sees what
 <!-- topic: journey-people -->
 
@@ -2660,7 +2973,7 @@ shown in UTC, and says so. Someone `only:` leaves out gets 403
 | Header | What it does |
 |---|---|
 | `Cache-Control: no-store` | No cache keeps a page, which may show one person's record. |
-| `Content-Security-Policy` | No script runs but [Jadpo's own](#pages-with-a-script), on a page that has it, no style but Jadpo's is used, nothing loads from another site, and no other site can put the page in a frame. |
+| `Content-Security-Policy` | No script runs but [Jadpo's own](#pages-with-a-script), on a page that has it, no style but Jadpo's is used, nothing loads from another site, a button leads only to this site or the one its [`only:`](#leaving-for-another-site) names, and no other site can put the page in a frame. |
 | `X-Content-Type-Options: nosniff` | A browser reads the page only as HTML. |
 | `Referrer-Policy: same-origin` | Another site isn't told the page's address. |
 
@@ -2726,8 +3039,8 @@ journey SeeOverhaul {
 - **Leave it off** where a late press would be wrong or surprising: paying,
   or anything with a deadline.
 
-A button with `goes_to:` can't have it, since the page it opens would appear
-long after the press. Without JavaScript nothing is kept, and neither is
+A button with `goes_to:` or `leaves_for:` can't have it, since the page it opens
+would appear long after the press. Without JavaScript nothing is kept, and neither is
 [a component's call](#what-a-call-does), which fails for its script to handle.
 
 ## Filling in a form
@@ -3048,6 +3361,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A journey's words, in each language | Built, and drawn. |
 | A journey's form, with choices and baskets | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
+| A button that leaves for another site, `leaves_for:` | Built. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
@@ -3086,6 +3400,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.form_invalid`](../errors/journey.form_invalid.md)
 - [`journey.form_refusal`](../errors/journey.form_refusal.md)
 - [`journey.item_invalid`](../errors/journey.item_invalid.md)
+- [`journey.leave_address_invalid`](../errors/journey.leave_address_invalid.md)
+- [`journey.leave_site_required`](../errors/journey.leave_site_required.md)
 - [`journey.only_invalid`](../errors/journey.only_invalid.md)
 - [`journey.path_invalid`](../errors/journey.path_invalid.md)
 - [`journey.path_taken`](../errors/journey.path_taken.md)

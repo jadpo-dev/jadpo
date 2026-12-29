@@ -418,8 +418,13 @@ pub struct PageRefusal {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageButton {
     pub name: String,
-    /// The route a press calls, by its number.
-    pub route: u32,
+    /// The route a press calls, by its number; `None` for one that only
+    /// leaves for the address the page's own route answered with.
+    pub route: Option<u32>,
+    /// The other site it leaves for once its route has answered (chunk
+    /// PG11).
+    #[serde(default)]
+    pub leaves_for: Option<PageLeave>,
     /// Whether it is the one most people want.
     pub primary: bool,
     /// The people it is shown to, by place in the page's `people`; `None`
@@ -459,6 +464,17 @@ pub struct PageKept {
     pub seconds: u64,
     /// The code of each failure after which it is let go of.
     pub renewed_on: Vec<String>,
+}
+
+/// Where a button leaves for (area 22, "Leaving for another site").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageLeave {
+    /// The field of the route's answer that holds the address.
+    pub field: String,
+    /// The setting that holds the one site it may be on, by its number and
+    /// its name.
+    pub only: u32,
+    pub setting: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -545,19 +561,20 @@ impl PageStage {
 }
 
 impl PagePlan {
-    /// Whether a press of one of its buttons may be kept, to send later.
-    pub fn keeps_presses(&self) -> bool {
+    /// Each of its buttons, at every stage and in every row.
+    pub fn buttons(&self) -> impl Iterator<Item = &PageButton> {
         let stages = self.stages.iter().map(|stage| &stage.buttons);
         let rows = self.list.iter().map(|list| &list.buttons);
         let cards = self.board.iter().flat_map(|board| {
             let rows = board.rows.iter().map(|rows| &rows.buttons);
             std::iter::once(&board.buttons).chain(rows)
         });
-        stages
-            .chain(rows)
-            .chain(cards)
-            .flatten()
-            .any(|button| button.keep_offline)
+        stages.chain(rows).chain(cards).flatten()
+    }
+
+    /// Whether a press of one of its buttons may be kept, to send later.
+    pub fn keeps_presses(&self) -> bool {
+        self.buttons().any(|button| button.keep_offline)
     }
 
     /// Whether something on it is sent to its own address.

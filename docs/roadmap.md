@@ -441,10 +441,6 @@ them to be built without waiting for a look at each (2026-12-28).
   Rows: area 22, "`only:` on a general page"; "Finding a lifecycle move that no
   page offers"; "A component on a journey's page, or of a route that returns a
   `Page`".
-- [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
-  one named site, and coming back paid, refused, given up or before the
-  payment is known. Pressing twice pays once. Stock held by an order nobody
-  pays for goes back. Names to confirm.
 
 ## Without a chunk yet
 

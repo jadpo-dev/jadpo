@@ -282,8 +282,10 @@ impl Reader<'_> {
     fn is_uuid(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Prim(Prim::Uuid) => true,
-            Ty::Field(entity, name) => self.lookup.fields(entity).is_some_and(|fields| {
-                let mut held = fields.iter().filter(|field| field.name == *name);
+            Ty::Field(entity, path) => self.lookup.fields(entity).is_some_and(|fields| {
+                let mut held = fields
+                    .iter()
+                    .filter(|field| path.as_slice() == [field.name.as_str()]);
                 held.any(|field| field.declared == Ty::Prim(Prim::Uuid))
             }),
             _ => false,

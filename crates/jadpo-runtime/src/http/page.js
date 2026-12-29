@@ -529,9 +529,10 @@
 
   document.addEventListener('submit', (event) => {
     const { target: form, submitter: button } = event;
-    // Any other form, and one of several steps, whose Back button goes from
-    // step to step, is the browser's to send.
-    if (event.defaultPrevented || !up(form, '[data-press]')
+    // Any other form is the browser's to send. So is one of several steps, whose
+    // Back button goes from step to step, and one that ends at another site,
+    // whose answer this could never read.
+    if (event.defaultPrevented || !up(form, '[data-press]') || form.hasAttribute('data-leaves')
       || form.getAttribute('method')?.toLowerCase() !== 'post'
       || ['action', 'enctype', 'target'].some((name) => form.hasAttribute(name) || button?.hasAttribute('form' + name))
       || Element.prototype.querySelector.call(form, '[name="_step"]')) return;

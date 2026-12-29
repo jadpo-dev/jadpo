@@ -6,7 +6,7 @@
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+    PageButton, PageField, PageLeave, PageNeed, PagePlan, PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -16,14 +16,15 @@ use jadpo_value::{Fault, Value};
 use super::component;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::kept::{self, Reads};
+use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, policy};
 use super::script::{Added, added};
 use super::trie::{Found, Methods, segments};
 use super::{
-    App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading, Request,
-    Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode, placeholders,
-    runtime_failure,
+    App, BODY_LIMIT, INTERNAL_FAULT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading,
+    Request, Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode,
+    placeholders, runtime_failure,
 };
 use crate::ctx::PageReader;
 use crate::{Ctx, Executor};
@@ -49,25 +50,48 @@ pub(super) async fn answer(
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let searched = Searched::of(page, request);
     let mut refused = None;
+    // The sites its buttons leave for.
+    let sites = leaving::sites(ctx, page);
     if sent && page.component.is_some() && component::is_call(request, &form(request)) {
         let mut answered =
             component::call(app, executor, ctx, request, request_id, page, locale).await;
         answered.route = label;
         return answered;
     }
+    let mut fault = None;
     if sent {
-        match pressed(app, executor, ctx, request, request_id, page, reader).await {
+        match pressed(
+            app,
+            executor,
+            ctx,
+            request,
+            request_id,
+            (number, page),
+            reader,
+        )
+        .await
+        {
             Ok(mut answered) => {
                 answered.route = label;
                 return answered;
             }
-            Err(why) => refused = Some(why),
+            Err(mut why) => {
+                fault = why.response.fault.take();
+                refused = Some(why);
+            }
         }
     }
     let given = match kept::reads(app.table, &page.segments, page.load, request) {
         Reads::With(given) => given,
         Reads::Nothing => {
-            let mut response = nothing(app, locales, page, locale, refused.as_deref(), request_id);
+            let mut response = nothing(
+                app,
+                locales,
+                page,
+                locale,
+                (refused.as_deref(), &sites),
+                request_id,
+            );
             response.route = label;
             return response;
         }
@@ -87,7 +111,14 @@ pub(super) async fn answer(
         .take_page()
         .map_or_else(Vec::new, |reader| reader.people);
     if let Some(over) = kept::over(app.table, &page.segments, page.load, &[], &response) {
-        let mut response = nothing(app, locales, page, locale, refused.as_deref(), request_id);
+        let mut response = nothing(
+            app,
+            locales,
+            page,
+            locale,
+            (refused.as_deref(), &sites),
+            request_id,
+        );
         response.headers.extend(over);
         response.route = label;
         return response;
@@ -169,6 +200,7 @@ pub(super) async fn answer(
         element,
         searched: &searched,
         listed: &listed,
+        sites: &sites,
         offered: offered.as_ref(),
         people: &people,
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
@@ -183,6 +215,9 @@ pub(super) async fn answer(
             .cloned(),
     );
     response.route = label;
+    if response.fault.is_none() {
+        response.fault = fault;
+    }
     response
 }
 
@@ -208,7 +243,7 @@ async fn pressed(
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
-    page: &PagePlan,
+    (number, page): (u32, &PagePlan),
     reader: Option<Reader<'_>>,
 ) -> Result<Response, Box<Refusal>> {
     if request.too_large || request.body.len() > BODY_LIMIT {
@@ -241,7 +276,16 @@ async fn pressed(
                 .collect::<Option<Vec<(String, String)>>>()?;
             Some((Pressed::new(stage, name, row), button))
         });
-    let Some((press, button)) = pressed else {
+    if let Some((press, button)) = &pressed
+        && button.route.is_none()
+        && let Some(leave) = &button.leaves_for
+    {
+        let from = (press.stage.as_str(), *button, leave);
+        let asked = (request, request_id);
+        return left(app, executor, ctx, asked, (number, page), reader, from).await;
+    }
+    let pressed = pressed.and_then(|(press, button)| Some((press, button, button.route?)));
+    let Some((press, button, route)) = pressed else {
         return Err(Refusal::of(runtime_failure(
             INVALID_REQUEST,
             request_id,
@@ -252,7 +296,7 @@ async fn pressed(
     let input = app
         .table
         .routes
-        .get(button.route as usize)
+        .get(route as usize)
         .filter(|route| route.method != HttpMethod::Delete)
         .and_then(|route| route.input.as_ref());
     let mut body = Vec::new();
@@ -292,6 +336,7 @@ async fn pressed(
                 answers,
                 wrong,
                 offered,
+                says: None,
             }));
         }
         body = serde_json::Value::Object(forms::body(app, button.fields.iter(), &answers))
@@ -300,7 +345,7 @@ async fn pressed(
     }
     let calling = Calling {
         address: &page.segments,
-        number: button.route,
+        number: route,
         row: &press.row,
         body: input.map(|_| body),
         key: field(KEY),
@@ -324,27 +369,106 @@ async fn pressed(
             answers,
             wrong,
             offered: None,
+            says: None,
         }));
     }
-    let to = match &button.goes_to {
-        Some(to) => filled(to, page, request),
-        None => own_path(&request.path) + &Searched::of(page, request).address(page),
+    let stay = || own_path(&request.path) + &Searched::of(page, request).address(page);
+    let to = match (&button.leaves_for, &button.goes_to) {
+        (Some(leave), _) => match leaving::leaving(app, ctx, leave, route, &answered) {
+            Leaving::To(address) => address,
+            Leaving::Stay => stay(),
+            Leaving::Refused(why) => {
+                let mut refusal = cant_leave(reader, request_id, why);
+                refusal.response.headers.extend(answered.headers);
+                return Err(refusal);
+            }
+        },
+        (None, Some(to)) => filled(to, page, request),
+        (None, None) => stay(),
     };
-    let mut headers = vec![
-        ("location".to_string(), to),
-        ("cache-control".to_string(), "no-store".to_string()),
-    ];
-    headers.extend(
+    let mut response = redirect(to);
+    response.headers.extend(
         answered
             .headers
             .into_iter()
             .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie")),
     );
-    Ok(Response {
+    Ok(response)
+}
+
+/// A button that calls no route, pressed: the page's own route is read
+/// again for the address, so none is ever in the page, and one the record
+/// has moved on from is never followed: its reader sees where it is now.
+async fn left(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    (request, request_id): (&Request, &str),
+    (number, page): (u32, &PagePlan),
+    reader: Option<Reader<'_>>,
+    (at, button, leave): (&str, &PageButton, &PageLeave),
+) -> Result<Response, Box<Refusal>> {
+    let searched = Searched::of(page, request);
+    let stay = || redirect(own_path(&request.path) + &searched.address(page));
+    let Reads::With(given) = kept::reads(app.table, &page.segments, page.load, request) else {
+        return Ok(stay());
+    };
+    let Some((mut call, found)) = asked(app.table, &page.segments, page.load, request, &given)
+    else {
+        return Ok(stay());
+    };
+    call.query = searched.query(page);
+    // Whoever `only:` leaves out is refused here as they are the page.
+    ctx.set_page(Some(Box::new(PageReader {
+        page: number,
+        people: Vec::new(),
+    })));
+    let answered =
+        crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
+    ctx.take_page();
+    // What refused it, the page says when it is opened again.
+    let still = answered.status == 200
+        && stage(app, page, &answered.body).is_some_and(|(record, stage)| {
+            stage.name == at
+                && button
+                    .needs
+                    .as_ref()
+                    .is_none_or(|needs| met(needs, &record) == Some(true))
+        });
+    if !still {
+        return Ok(stay());
+    }
+    match leaving::leaving(app, ctx, leave, page.load, &answered) {
+        Leaving::To(address) => Ok(redirect(address)),
+        Leaving::Stay => Ok(stay()),
+        Leaving::Refused(why) => Err(cant_leave(reader, request_id, why)),
+    }
+}
+
+/// Why a button led nowhere: its address isn't one the page may follow.
+fn cant_leave(
+    reader: Option<Reader<'_>>,
+    request_id: &str,
+    fault: Box<crate::Fault>,
+) -> Box<Refusal> {
+    let mut refusal = Refusal::of(Response {
+        fault: Some(fault),
+        ..runtime_failure(INTERNAL_FAULT, request_id, None)
+    });
+    refusal.says = reader.and_then(|reader| reader.own("page_cant_leave", &[]));
+    refusal
+}
+
+/// A redirect a browser follows with a `GET`, and never keeps.
+fn redirect(to: String) -> Response {
+    Response {
         status: 303,
-        headers,
+        headers: vec![
+            ("location".to_string(), to),
+            ("cache-control".to_string(), "no-store".to_string()),
+        ],
         ..Response::default()
-    })
+    }
 }
 
 /// The button `name` of `page` where it says it is, at `stage`.
@@ -456,7 +580,7 @@ fn nothing(
     locales: Option<&LocalePlan>,
     page: &PagePlan,
     locale: u32,
-    refused: Option<&Refusal>,
+    (refused, sites): (Option<&Refusal>, &[String]),
     request_id: &str,
 ) -> Response {
     let drawn = locales
@@ -491,6 +615,7 @@ fn nothing(
         &drawn,
         locale,
         Cache::Never,
+        sites,
     )
 }
 
@@ -525,6 +650,8 @@ struct Refusal {
     wrong: Vec<Wrong>,
     /// What its choices may be, when that was asked before refusing it.
     offered: Option<Listed>,
+    /// What Jadpo itself says of it, ahead of the failure's own words.
+    says: Option<String>,
 }
 
 impl Refusal {
@@ -541,6 +668,7 @@ impl Refusal {
             answers: Answers::default(),
             wrong: Vec::new(),
             offered: None,
+            says: None,
         })
     }
 }
@@ -735,6 +863,8 @@ pub(super) struct Shown<'a> {
     refused: Option<&'a Refusal>,
     /// What its buttons' answers are chosen from.
     listed: &'a Listed,
+    /// The sites its buttons leave for.
+    sites: &'a [String],
     /// The same for the button just pressed, when some of its answers depend
     /// on others.
     offered: Option<&'a Listed>,
@@ -769,7 +899,7 @@ fn drawn(
                     let beside = reader
                         .filter(|_| !refused.wrong.is_empty())
                         .and_then(|reader| reader.own("page_check_answers", &[]));
-                    let why = beside.unwrap_or_else(|| {
+                    let why = refused.says.clone().or(beside).unwrap_or_else(|| {
                         let json = serde_json::from_slice(&sent.body).ok();
                         why(app, api, json.as_ref(), locale, locales)
                     });
@@ -801,6 +931,7 @@ fn drawn(
         &body,
         locale,
         Cache::Never,
+        shown.sites,
     )
 }
 
@@ -857,7 +988,8 @@ pub(super) enum Cache {
     Back,
 }
 
-/// `response` with `body` drawn as a page of the journey `name`.
+/// `response` with `body` drawn as a page of the journey `name`, whose
+/// buttons leave for `sites`.
 pub(super) fn finish(
     table: &RouteTable,
     name: &str,
@@ -865,9 +997,10 @@ pub(super) fn finish(
     body: &Body,
     locale: u32,
     cache: Cache,
+    sites: &[String],
 ) -> Response {
     let theme = table.theme.as_deref();
-    let script = added(table, name, locale, policy(theme), &response);
+    let script = added(table, name, locale, policy(theme, sites), &response);
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));
@@ -1080,10 +1213,14 @@ fn press(
     } else {
         "secondary"
     };
-    let mut out = match button.keep_offline {
-        true => "<form method=\"post\" data-keep>".to_string(),
-        false => "<form method=\"post\">".to_string(),
+    // The page's script leaves the sending of one that leads to another site
+    // to the browser: it could read no answer from there.
+    let how = match (button.keep_offline, &button.leaves_for) {
+        (true, _) => " data-keep",
+        (false, Some(_)) => " data-leaves",
+        (false, None) => "",
     };
+    let mut out = format!("<form method=\"post\"{how}>");
     let mut held = String::new();
     let mut waits = String::new();
     let mut says = label.clone();

@@ -846,6 +846,10 @@ rules! {
         "A form doesn't say which answer to go back to when its route refuses it, or names a refusal the route never gives";
     JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
         "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
+    JOURNEY_LEAVE_ADDRESS_INVALID: "journey.leave_address_invalid", area 22, Error, Agent,
+        "A page's button leaves for something its route doesn't return, or that isn't a web address";
+    JOURNEY_LEAVE_SITE_REQUIRED: "journey.leave_site_required", area 22, Error, Agent,
+        "A page's button leaves for another site without naming the setting that holds the only one it may be";
     JOURNEY_ONLY_INVALID: "journey.only_invalid", area 22, Error, Human,
         "A page's `only:` names something that isn't a role, or people its routes refuse, or is on a page anyone may open";
     JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,

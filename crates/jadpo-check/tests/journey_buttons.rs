@@ -231,8 +231,14 @@ journey FollowParcel {
 
 /// The problems with each change made in the one file that holds it.
 fn with(changes: &[(&str, &str)]) -> Vec<String> {
+    with_files(&[], changes)
+}
+
+/// The same, with `more` files.
+fn with_files(more: &[(&str, &str)], changes: &[(&str, &str)]) -> Vec<String> {
     let mut files: Vec<(&str, String)> = FILES
         .iter()
+        .chain(more)
         .map(|(path, text)| (*path, (*text).to_string()))
         .collect();
     for (from, to) in changes {
@@ -396,4 +402,126 @@ fn a_button_and_why_it_is_held_back_are_worded() {
             )]
         );
     }
+}
+
+/// The shop with a button that leaves to pay for posting a parcel, written
+/// as `button`, and what is wrong with it.
+fn leaving(button: &str) -> Vec<String> {
+    with_files(
+        &[(
+            "config.jadpo",
+            "config {\n    post_office: Url\n    counter: Text {\n        default: \"one\"\n    }\n}\n",
+        )],
+        &[
+            (
+                "    note: Text?\n    stage: ParcelStage\n",
+                "    note: Text?\n    postage_at: Url?\n    stage: ParcelStage\n",
+            ),
+            (
+                "type ParcelView = Output {\n",
+                "type ParcelView = Output {\n    postage_at: Url?\n",
+            ),
+            (
+                "            actions: {\n                hand_over: {\n",
+                &format!(
+                    "            actions: {{\n                post: {{\n                    {button}\n                }}\n                hand_over: {{\n"
+                ),
+            ),
+            (
+                "                    hand_over: \"Hand it over\"",
+                "                    post: \"Pay to post it\"\n                    hand_over: \"Hand it over\"",
+            ),
+        ],
+    )
+    .into_iter()
+    .filter(|problem| !problem.contains("isn't used"))
+    .collect()
+}
+
+const ONLY: &str = " {\n                        only: config.post_office\n                    }";
+
+#[test]
+fn a_button_may_leave_for_one_other_site() {
+    assert_eq!(
+        leaving(&format!("leaves_for: ParcelView.postage_at{ONLY}")),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn it_leaves_for_an_address_its_route_returns() {
+    for address in [
+        "ParcelView.packed",
+        "ParcelView.nowhere",
+        "Parcel.postage_at",
+    ] {
+        assert_eq!(
+            leaving(&format!("leaves_for: {address}{ONLY}")),
+            [format!(
+                "{JOURNEY} journey.leave_address_invalid: `GET /api/parcels/{{parcel_id}}` doesn't return the address `post` leaves for"
+            )],
+            "{address}"
+        );
+    }
+    // Its own route answers after the page's, and this one returns nothing.
+    let found = leaving(&format!(
+        "on_press: POST /api/parcels/{{parcel_id}}/ready\n                    leaves_for: ParcelView.postage_at{ONLY}"
+    ));
+    assert!(
+        found.contains(&format!(
+            "{JOURNEY} journey.leave_address_invalid: `POST /api/parcels/{{parcel_id}}/ready` doesn't return the address `post` leaves for"
+        )),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn it_names_the_one_site_it_may_leave_for() {
+    for only in [
+        "",
+        " {\n                        only: config.counter\n                    }",
+        " {\n                        only: \"https://post.example\"\n                    }",
+    ] {
+        assert_eq!(
+            leaving(&format!("leaves_for: ParcelView.postage_at{only}")),
+            [format!(
+                "{JOURNEY} journey.leave_site_required: `post` could send people to any site"
+            )],
+            "{only}"
+        );
+    }
+}
+
+/// The other site's page would open long after the press.
+#[test]
+fn a_press_that_leaves_is_never_kept_for_later() {
+    let found = leaving(&format!(
+        "on_press: POST /api/parcels/{{parcel_id}}/ready\n                    leaves_for: ParcelView.postage_at{ONLY}\n                    keep_offline: true"
+    ));
+    assert!(
+        found.contains(&format!(
+            "{JOURNEY} journey.button_invalid: `post` is kept for later, and `leaves_for:` leaves the page"
+        )),
+        "{found:?}"
+    );
+    assert_eq!(
+        leaving(&format!(
+            "leaves_for: ParcelView.postage_at{ONLY}\n                    keep_offline: true"
+        )),
+        [format!(
+            "{JOURNEY} journey.button_invalid: `post` calls no route, so `keep_offline:` has nothing to do"
+        )]
+    );
+}
+
+#[test]
+fn a_button_that_calls_no_route_asks_for_nothing() {
+    assert_eq!(
+        leaving(&format!(
+            "leaves_for: ParcelView.postage_at{ONLY}\n                    fields: [taken_by]"
+        )),
+        [format!(
+            "{JOURNEY} journey.button_invalid: `post` calls no route, so `fields:` has nothing to do"
+        )]
+    );
 }

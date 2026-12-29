@@ -10,7 +10,12 @@ const APP: &str = "application {\n    apis: {\n        main: {\n            pref
 const ROUTES: &str = "use picnic/actions { clear_hamper, start_hamper }\nuse picnic/entities { Hamper }\nuse picnic/types { HamperMade }\n\n/// Hampers.\nroutes ApiHampers {\n    prefix: /api/hampers\n\n    /// A new one.\n    POST / {\n        authentication: RouteAuthentication.none\n        output: HamperMade\n        run: start_hamper()\n    }\n\n    /// Takes everything out.\n    POST /{hamper_id: Hamper.id}/clear {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: clear_hamper(hamper_id)\n    }\n}\n";
 
 fn problems(app: &str, routes: &str) -> Vec<String> {
-    with_id(app, routes, "Uuid", "Uuid(\"00000000-0000-4000-8000-000000000001\")")
+    with_id(
+        app,
+        routes,
+        "Uuid",
+        "Uuid(\"00000000-0000-4000-8000-000000000001\")",
+    )
 }
 
 fn with_id(app: &str, routes: &str, ty: &str, value: &str) -> Vec<String> {
@@ -24,18 +29,12 @@ fn with_id(app: &str, routes: &str, ty: &str, value: &str) -> Vec<String> {
         Layout::Project,
         &[
             ("app.jadpo", app),
-            (
-                "domains/picnic/entities/hamper.jadpo",
-                &entity,
-            ),
+            ("domains/picnic/entities/hamper.jadpo", &entity),
             (
                 "domains/picnic/types/hamper_made.jadpo",
                 "use picnic/entities { Hamper }\n\n/// A new hamper.\ntype HamperMade = Output {\n    id: Hamper.id\n}\n",
             ),
-            (
-                "domains/picnic/actions/start_hamper.jadpo",
-                &makes,
-            ),
+            ("domains/picnic/actions/start_hamper.jadpo", &makes),
             (
                 "domains/picnic/actions/clear_hamper.jadpo",
                 "use picnic/entities { Hamper }\n\n/// Takes everything out.\naction clear_hamper(hamper_id: Hamper.id) -> Unit {}\n",

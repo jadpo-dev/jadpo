@@ -224,6 +224,70 @@ fn a_rows_button_is_about_that_row() {
     );
 }
 
+/// A page about one record may leave for another site by itself, and a row
+/// only for an address its own route returns.
+#[test]
+fn a_record_may_leave_for_another_site_and_a_row_needs_a_route() {
+    const SETTING: (&str, &str, &str) = (
+        "app.jadpo",
+        "locales {\n",
+        "config {\n    shop: Url\n}\n\nlocales {\n",
+    );
+    let button = |ty: &str| {
+        format!(
+            "    actions: {{\n        buy: {{\n            leaves_for: {ty}.shop_at {{\n                only: config.shop\n            }}\n        }}\n    }}\n"
+        )
+    };
+    let found = |changes: &[(&str, &str, &str)]| -> Vec<String> {
+        let shop = [
+            SETTING,
+            (
+                "domains/cooking/entities/recipe.jadpo",
+                "    tags: List<Text>\n",
+                "    tags: List<Text>\n    shop_at: Url?\n",
+            ),
+            (
+                "domains/cooking/types/recipe_view.jadpo",
+                "Recipe.tags]",
+                "Recipe.tags, Recipe.shop_at]",
+            ),
+        ];
+        with(&[&shop, changes].concat())
+    };
+    assert_eq!(
+        found(&[
+            (
+                RECORD,
+                "/// One recipe.\n",
+                "use cooking/types { RecipeView }\n\n/// One recipe.\n",
+            ),
+            (
+                RECORD,
+                "    links: {\n",
+                &(button("RecipeView") + "    links: {\n")
+            ),
+            (
+                WORDS,
+                "        links: {\n",
+                "        actions: {\n            buy: \"Buy what it needs\"\n        }\n        links: {\n",
+            ),
+        ]),
+        Vec::<String>::new()
+    );
+    let row = button("RecipeRow").replace("\n    ", "\n        ");
+    let refused = found(&[(
+        LIST,
+        "        goes_to: /recipes/{recipe_id}\n",
+        &format!("        goes_to: /recipes/{{recipe_id}}\n    {row}"),
+    )]);
+    assert!(
+        refused.contains(&format!(
+            "{LIST} journey.button_invalid: `buy` is on a row, and calls no route"
+        )),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn a_records_rows_are_a_list_of_its_own() {
     one(

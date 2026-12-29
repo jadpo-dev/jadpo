@@ -91,6 +91,7 @@ impl Reader<'_> {
         }
         let card = button::Page {
             segments: path,
+            load: None,
             output: item,
             moving: None,
             row: true,

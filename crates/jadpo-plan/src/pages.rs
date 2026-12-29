@@ -22,9 +22,9 @@ use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
-    PageFact, PageField, PageFind, PageForm, PageKept, PageLeft, PageList, PageNeed, PageOpens,
-    PagePerson, PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep, PageWords,
-    SignInByEmail, SignInPage,
+    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageList, PageNeed,
+    PageOpens, PagePerson, PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep,
+    PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -118,6 +118,7 @@ pub(crate) fn pages(
     table: &RouteTable,
     mut people: BTreeMap<String, Vec<PagePerson>>,
     components: &Components<'_>,
+    setting: &dyn Fn(&str) -> Option<u32>,
     pruned: bool,
 ) -> (Vec<PagePlan>, Vec<PageForm>) {
     let mut pages = Vec::new();
@@ -137,6 +138,7 @@ pub(crate) fn pages(
                 api,
                 record,
                 table,
+                setting,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
                 components,
             })
@@ -168,6 +170,7 @@ pub(crate) fn pages(
                 api: group.api.clone(),
                 record: 0,
                 table,
+                setting,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
                 components,
             }
@@ -380,11 +383,14 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
         .collect()
 }
 
-/// What Jadpo says around a form, when any page of `table` asks for
-/// something.
+/// What Jadpo itself says on a page, when any of `table` asks for something
+/// or leaves for another site.
 pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
     let drawn = !(table.pages.is_empty() && table.forms.is_empty());
-    let asks = table.sign_in.is_some() || (drawn && jadpo_check::journeys::any_asks(db, project));
+    let asks = table.sign_in.is_some()
+        || (drawn
+            && (jadpo_check::journeys::any_asks(db, project)
+                || jadpo_check::journeys::any_leaves(db, project)));
     asks.then(|| FormWords {
         app_name: jadpo_check::emails::settings(db, project)
             .display_name
@@ -406,6 +412,8 @@ struct Page<'a> {
     api: String,
     record: u32,
     table: &'a RouteTable,
+    /// The number of the setting of this name.
+    setting: &'a dyn Fn(&str) -> Option<u32>,
     words: &'a [TranslationEntry],
     components: &'a Components<'a>,
 }
@@ -680,20 +688,31 @@ impl Page<'_> {
         let key = format!("{at}.actions.{}", button.name);
         Some(PageButton {
             name: button.name.clone(),
-            route: self.route(&button.on_press)?,
-            fields: self.fields(&button.on_press, &key, &button.fields)?,
+            route: match &button.on_press {
+                Some(route) => Some(self.route(route)?),
+                None => None,
+            },
+            leaves_for: match &button.leaves_for {
+                Some(leave) => Some(PageLeave {
+                    field: leave.field.clone(),
+                    only: (self.setting)(&leave.only)?,
+                    setting: leave.only.clone(),
+                }),
+                None => None,
+            },
+            fields: match &button.on_press {
+                Some(route) => self.fields(route, &key, &button.fields)?,
+                None => Vec::new(),
+            },
             refused: button
                 .refused
                 .iter()
                 .filter_map(|(failure, field)| Some((self.code(failure), field.clone()?)))
                 .collect(),
             primary: button.look == Look::Primary,
-            people: match pressers {
-                Some(pressers) if !pressers.everyone => {
-                    Some(pressers.people.iter().filter_map(place).collect())
-                }
-                _ => None,
-            },
+            people: pressers
+                .filter(|pressers| !pressers.everyone)
+                .map(|pressers| pressers.people.iter().filter_map(place).collect()),
             needs: match &button.needs {
                 Some((list, field)) => Some(PageNeed {
                     list: list.clone(),
@@ -756,8 +775,11 @@ impl Page<'_> {
                         .iter()
                         .filter_map(|button| {
                             let mut held = model.people.pressers.iter();
-                            let pressers = held.find(|held| held.route == button.on_press)?;
-                            self.button(&at, button, Some(pressers), place)
+                            let pressers = match &button.on_press {
+                                Some(route) => Some(held.find(|held| held.route == *route)?),
+                                None => None,
+                            };
+                            self.button(&at, button, pressers, place)
                         })
                         .collect(),
                 })

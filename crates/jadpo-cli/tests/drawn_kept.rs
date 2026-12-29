@@ -368,7 +368,8 @@ fn what_is_no_more_use_is_let_go_of() {
     let gone = opened(&root, "/hamper", &old);
     at(&gone, 200, "Your hamper is empty");
     assert!(
-        header(&gone, "set-cookie")[0].starts_with("__Host-jadpo_kept_hamper_id=; Path=/; Max-Age=0;"),
+        header(&gone, "set-cookie")[0]
+            .starts_with("__Host-jadpo_kept_hamper_id=; Path=/; Max-Age=0;"),
         "{:?}",
         gone.headers
     );
