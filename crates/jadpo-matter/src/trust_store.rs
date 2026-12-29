@@ -24,6 +24,7 @@ use p256::ecdsa::VerifyingKey;
 use rs_matter_cert::x509::cert::PaaCert;
 use serde::{Deserialize, Serialize};
 
+use crate::attestation::{Certificates, Issued};
 use crate::x509::{Cert, KEY_ID_LEN, hex, unhex};
 
 /// The production half as the last release read it from the CSA's ledger.
@@ -59,7 +60,7 @@ pub struct StoreFile {
     /// The certificates revoked, under each issuer.
     pub revoked: Vec<Revoked>,
     /// The revocation lists the ledger names that couldn't be read when
-    /// this was, each with why; an issuer's entries read earlier are kept.
+    /// this was, or were read and out of date, each with why; an issuer's entries read earlier are kept.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<Unread>,
 }
@@ -87,7 +88,8 @@ pub struct Revoked {
     pub serials: Vec<String>,
 }
 
-/// A revocation list the ledger names that the release couldn't read.
+/// A revocation list the ledger names that the release couldn't read, or
+/// read out of date.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Unread {
@@ -95,6 +97,16 @@ pub struct Unread {
     pub label: String,
     pub url: String,
     pub why: String,
+    /// The subject key id of the issuer whose certificates it revokes, in
+    /// hexadecimal, as the ledger names it. Missing from a half read before
+    /// this was kept, and from a point whose own doesn't read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_key_id: Option<String>,
+    /// Whether the list was read, its entries kept, and only a later one
+    /// was already due: for whoever makes a release, and never a reason to
+    /// warn of a device. Missing means it wasn't read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub out_of_date: bool,
 }
 
 /// Why a store didn't read.
@@ -132,6 +144,9 @@ pub struct Authorities {
     authorities: Vec<Authority>,
     certification_keys: BTreeMap<Vec<u8>, VerifyingKey>,
     revoked: Revocations,
+    /// Each revocation list that couldn't be read, by its issuer's key id
+    /// when the file has it; one read out of date is left out.
+    unread: Vec<(Option<Vec<u8>>, Unread)>,
 }
 
 impl Authorities {
@@ -191,12 +206,27 @@ impl Authorities {
                 );
             }
         }
+        let mut unread = Vec::new();
+        for list in &file.unread {
+            let issuer = match &list.issuer_key_id {
+                Some(text) => Some(
+                    unhex(text)
+                        .filter(|id| id.len() == KEY_ID_LEN)
+                        .ok_or_else(|| StoreError(format!("`{text}` isn't an issuer's key id")))?,
+                ),
+                None => None,
+            };
+            if !list.out_of_date {
+                unread.push((issuer, list.clone()));
+            }
+        }
         Ok(Authorities {
             source: file.source.clone(),
             read_at: file.read_at.clone(),
             authorities,
             certification_keys,
             revoked,
+            unread,
         })
     }
 
@@ -252,6 +282,24 @@ impl Authorities {
             .get(&(key_id.to_vec(), issuer.to_vec()))
             .is_some_and(|serials| serials.contains(serial))
     }
+
+    /// The revocation lists that couldn't be read which may name a
+    /// certificate issued by one of `issuers`, key ids: a list's issuer is
+    /// one of them, or, for a list whose issuer the file doesn't give, its
+    /// vendor is one of `vendors`.
+    pub(crate) fn unread_for<'a>(
+        &'a self,
+        issuers: &'a [Vec<u8>],
+        vendors: &'a [u16],
+    ) -> impl Iterator<Item = &'a Unread> {
+        self.unread
+            .iter()
+            .filter(|(issuer, list)| match issuer {
+                Some(issuer) => issuers.contains(issuer),
+                None => vendors.contains(&list.vendor_id),
+            })
+            .map(|(_, list)| list)
+    }
 }
 
 /// The whole store: production and test, kept apart.
@@ -261,7 +309,53 @@ pub struct TrustStore {
     pub test: Authorities,
 }
 
+/// What a store says of a paired device's certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// No list the store has names one, and every list that may was read.
+    Clear,
+    /// A list that may name one couldn't be read.
+    Unknown,
+    /// A list names one.
+    Revoked,
+}
+
 impl TrustStore {
+    /// What this store's lists say of the device whose certificates are
+    /// `certificates`, as they were kept when it paired: the revocation
+    /// check of [`crate::attestation::verify`], asked again without the
+    /// device. `None` when they don't read.
+    pub fn revocation(&self, certificates: &Certificates) -> Option<Revocation> {
+        let read = |issued: &Issued| {
+            Some((
+                unhex(&issued.issuer_key_id).filter(|id| id.len() == KEY_ID_LEN)?,
+                Base64::decode_vec(&issued.issuer).ok()?,
+                unhex(&issued.serial).filter(|serial| !serial.is_empty())?,
+            ))
+        };
+        let both = [
+            read(&certificates.device)?,
+            read(&certificates.intermediate)?,
+        ];
+        let halves = [&self.production, &self.test];
+        if halves.iter().any(|half| {
+            both.iter()
+                .any(|(key_id, issuer, serial)| half.is_revoked(key_id, issuer, serial))
+        }) {
+            return Some(Revocation::Revoked);
+        }
+        let issuers = both.map(|(key_id, _, _)| key_id);
+        let vendors = [certificates.vendor_id];
+        let unread = halves
+            .iter()
+            .any(|half| half.unread_for(&issuers, &vendors).next().is_some());
+        Some(if unread {
+            Revocation::Unknown
+        } else {
+            Revocation::Clear
+        })
+    }
+
     /// The store this release carries.
     pub fn built_in() -> Result<TrustStore, StoreError> {
         TrustStore::read(PRODUCTION, TEST)

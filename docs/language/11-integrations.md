@@ -11494,7 +11494,7 @@ action add_device(pairing: DevicePairing) -> Matter.PairingId {
 | `test_device` | Its certificates are a test authority's, and the connection doesn't allow test devices |
 | `revoked` | Its certificate is on the CSA's list of revoked ones |
 | `no_network` | It needs Wi-Fi or Thread credentials the connection doesn't have |
-| `refused` | The device refused a step, as its status said, or asked for one Matter doesn't allow |
+| `refused` | The device refused a step, as its status said, or asked for one Matter doesn't allow. Or it was still busy pairing with someone else after a minute or more |
 | `timed_out` | It stopped answering |
 | `interrupted` | The server stopped while pairing, or lost the fabric or its store, or too many pairings were waiting |
 
@@ -11662,6 +11662,43 @@ to be a certified lock never gets onto your fabric. It checks that:
 The lists come with each Jadpo release ([The trust store](#the-trust-store)). A
 device that fails any check is refused, and no setting turns a check off.
 
+#### When a revocation list is missing
+
+Makers publish lists of the certificates they have withdrawn, or **revoked**.
+Sometimes one of these lists can't be read when a Jadpo release is made. A
+device that the missing list might name still pairs, if it passes every check.
+The log then warns once, as `matter.revocation_unknown`, with the device, each
+missing list and why it wasn't read. A device named on a list Jadpo does have
+is always refused.
+
+#### A device revoked after it pairs
+
+A certificate can be revoked after its device has paired. So each time a server
+takes the fabric, it first checks every paired device against the lists in its
+own release. It does this before it sends a command or listens to a device.
+
+A device that a list names is revoked for every server, and for good:
+
+- The log says so once, as `matter.device_revoked`, and `jadpo matter devices`
+  shows it.
+- Commands, writes and reads fail as `refused`, including deliveries already
+  waiting. The device can't be shared.
+- Nothing it reports is kept or becomes an event.
+- It stays on the fabric until you remove it, with `jadpo matter remove` or
+  `home.devices.remove`.
+
+A running app doesn't download lists. It learns of a new revocation when you
+deploy a newer release of Jadpo. While the lists can't be read, no server takes
+the fabric.
+
+A device paired by an older Jadpo may have no record of what a list would name
+it by. It isn't refused, and `jadpo matter devices show` says its revocation is
+unknown.
+
+A Thread network is yours, not the app's. So a [border
+router](#jadpo-as-a-border-router) still publishes a revoked device and passes
+on its traffic.
+
 #### Test devices
 
 Devices you build yourself from Matter's open-source code have test
@@ -11755,7 +11792,7 @@ A call can fail in these ways, which you map as you do a provider's
 |---|---|---|
 | `unreachable` | `unavailable` | No session could be opened, or the device didn't answer, and the command surely did nothing or is safe to send again |
 | `unsupported` | `rejected` | The endpoint has no such cluster, command, attribute or feature. Jadpo checks its record of the device first, and sends nothing |
-| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits. Also a read the device answered with a value Matter doesn't allow |
+| `refused` | `rejected` | The device refused it; its `internal` field `status`, a `Matter.Status`, says why, such as `constraint_error` for a setpoint past its limits. Also a read the device answered with a value Matter doesn't allow, and any call to a [revoked](#a-device-revoked-after-it-pairs) device, which is sent nothing |
 | `device_gone` | `not_found` | The device is no longer on the fabric |
 
 `rate_limited`, `timed_out` and `outcome_unknown` can happen too, as on any
@@ -12268,7 +12305,7 @@ config {
 }
 ```
 
-```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden migrate=initial
+```jadpo check project=matter-border-router file=domains/lighting/entities/lamp.jadpo hidden
 /// A lamp, and the part of a Matter device that switches it.
 entity Lamp {
     id: Uuid
@@ -12283,6 +12320,38 @@ entity Lamp {
 }
 ```
 
+```jadpo check project=matter-border-router file=policy.jadpo hidden
+use lighting
+
+policy {
+    actions: {
+        lighting.check_devices: [Access.system]
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/actions/check_devices.jadpo hidden
+use app { home }
+
+/// Looks over the fabric's devices.
+action check_devices() -> Unit {
+    var page: Page<Matter.Device> = home.devices.list()
+    if (list.count(page.items) == 0) {
+        return
+    }
+}
+```
+
+```jadpo check project=matter-border-router file=domains/lighting/schedules/nightly_check.jadpo hidden migrate=initial
+use lighting/actions { check_devices }
+
+/// Looks over the devices each night.
+schedule nightly_check {
+    every: 1d
+    run: check_devices()
+}
+```
+
 Jadpo then:
 
 - announces a route to the Thread network on your network, and an address range
@@ -12294,6 +12363,10 @@ Write `true` or `false`, not a setting. It needs `radio:`
 (`connection.key_missing`). Because it changes how your network routes, a
 person must accept `home: NetworkChange.border_router`, and the network report
 lists it.
+
+Some code the app runs must reach the connection. Otherwise nothing would route,
+and `border_router: true` is refused
+([`connection.border_router_unused`](../errors/connection.border_router_unused.md)).
 
 ### What the machine needs
 
@@ -12472,10 +12545,20 @@ to add a device.
    network (`_matterc._udp`) and over Bluetooth at once. It tries up to 16
    devices with that discriminator, one at a time, those on the network first.
    One that another code opens, or that doesn't answer within 30 seconds, is
-   passed over. Then it searches for 12 seconds more.
+   passed over. Then it searches for 12 seconds more. If it finds none, the
+   pairing fails for the last one's reason.
+
+   A device can be busy for up to a minute after someone else's pairing with it
+   went quiet. Jadpo asks a busy one again up to seven times, after 2 seconds at
+   first and 15 at most, and goes on searching for others meanwhile. A device
+   that ends the session for another reason, before the passcode was tried, is
+   asked twice more. All of this ends two minutes after the pairing began, apart
+   from a try already under way.
 2. **Opening a session** with the code's passcode. This is Matter's PASE
    session, used only for pairing. Jadpo accepts 1,000 to 100,000 rounds of key
-   derivation, the range Matter allows.
+   derivation, the range Matter allows. The pairing fails as `wrong_code` only
+   when the device's answer shows that its passcode is a different one. A device
+   that refuses before that has said nothing about the code.
 3. **Arming the fail-safe.** The device agrees to undo everything unless
    pairing finishes within 60 seconds.
 4. **Checking the device** ([Attestation](#attestation), [The trust
@@ -12509,7 +12592,7 @@ These tables are in the database that `events: { store: }` names:
 
 | Table | Holds |
 |---|---|
-| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, and whether it is reachable |
+| `jadpo_matter_devices` | Each device's record, its certificate, its state, `pairing`, `paired` or `removing`, whether it is reachable, the issuer and serial number of the two certificates its attestation was checked by, and when it was found revoked |
 | `jadpo_matter_state` | Each subscribed endpoint's last state, by cluster, with the device's data version |
 | `jadpo_matter_log` | The command log |
 | `jadpo_matter_pairings` | Each pairing under way, never its code |
@@ -12579,9 +12662,19 @@ two separate halves:
 
 The production half is read from the ledger when a release is made, not when a
 device pairs, so pairing doesn't depend on the CSA's service. Each authority,
-key and list is checked by its signature. A list that can't be read is named in
-the store, with the reason. A certificate that was once withdrawn stays
-withdrawn. A release can't be made with a store more than 30 days old.
+key and list is checked by its signature. A certificate that was once withdrawn
+stays withdrawn. A release can't be made with a store more than 30 days old, so
+its lists and makers are never older than that.
+
+A list that can't be read, fails a check or is out of date is named in the
+store, with the reason and the key id of the issuer it is for:
+
+- **An out-of-date list** still counts, and causes no warning.
+- **Any other list named there** refuses nothing. A device it may name pairs
+  with a warning ([When a revocation list is
+  missing](#when-a-revocation-list-is-missing)). It may name a device when its
+  issuer's key id is in either of the device's certificates. If the store has no
+  key id for the list, it may name any device from that vendor.
 
 The checks run in this order, and the first that fails refuses the device:
 
@@ -13014,7 +13107,7 @@ Inside a package, its own names have nothing in front.
 | The MQTT driver | Built ([The MQTT driver](#the-mqtt-driver)). |
 | The Matter connection and its fabric | Built ([Matter devices](#matter-devices)). |
 | Pairing and removing a Matter device on the network | Built, and tested with virtual devices: a light, a plug, a metering plug, a thermostat, a radiator valve, and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
-| Matter device attestation | Partly built. All the checks are built ([Attestation](#attestation)). Not done yet: trying them on a real certified device. |
+| Matter device attestation | Partly built. All the checks are built, with the warning when a revocation list couldn't be read ([Attestation](#attestation)). Not done yet: trying them on a real certified device. |
 | Pairing a new Matter device over Bluetooth | Partly built. It works with a virtual device ([Pairing a new device](#pairing-a-new-device)). Not done yet: trying it with a real one, on a Mac with Apple's profile. |
 | Sharing a Matter device, and a fabric's new intermediate key | Built ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Built ([Controlling Matter devices](#controlling-matter-devices)). |
@@ -13297,6 +13390,7 @@ public type SlotTaken = Failure {
 - [`connection.asks_not_granted`](../errors/connection.asks_not_granted.md)
 - [`connection.scope_not_requested`](../errors/connection.scope_not_requested.md)
 - [`connection.on_behalf_of_missing`](../errors/connection.on_behalf_of_missing.md)
+- [`connection.border_router_unused`](../errors/connection.border_router_unused.md)
 
 
 ### Time limit errors

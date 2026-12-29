@@ -69,6 +69,13 @@ pub struct Report {
     pub network: &'static str,
     /// `Matter.Attestation`'s value: `production` or `test`.
     pub attestation: &'static str,
+    /// Its attestation certificates by issuer and serial number, as JSON
+    /// the controller writes and reads: what a later release's revocation
+    /// lists are asked by. `None` for a simulated device, which has none.
+    pub attested_by: Option<String>,
+    /// Each revocation list this release couldn't read that may name one
+    /// of them: its name, and why it wasn't read.
+    pub unread: Vec<(String, String)>,
     pub description: Description,
 }
 
@@ -139,7 +146,7 @@ pub enum Happening {
     Paired {
         pairing: [u8; 16],
         node_id: i64,
-        report: Report,
+        report: Box<Report>,
         certificate: Vec<u8>,
     },
     /// It didn't, for `refusal`, a `Matter.PairingRefusal`'s value. `holds`:
@@ -209,6 +216,19 @@ pub enum Radio {
     /// Nothing passes between the Thread network and the home's by IPv6, for
     /// `message` (chunk MT19).
     Unreached { message: String },
+}
+
+/// What this release's revocation lists say of a paired device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// None names one of its certificates.
+    Clear,
+    /// Whether one does isn't known: a list that may couldn't be read as
+    /// the release was made, or the device paired before Jadpo kept what a
+    /// list names it by.
+    Unknown,
+    /// One does.
+    Revoked,
 }
 
 /// How a removal went.
@@ -320,6 +340,21 @@ pub trait Controller {
     /// The fabric's id, as its setting holds it, in 16 hexadecimal digits;
     /// `None` for `jadpo dev`'s stand-in, which has no fabric to hold.
     fn fabric_id(&self) -> Option<String>;
+
+    /// What this release's revocation lists say of each device, given what
+    /// was kept of its certificates as it paired ([`Report::attested_by`]),
+    /// in the same order: `Err` why the lists can't be read, and the fabric
+    /// isn't taken.
+    fn revocations(&self, attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String>;
+
+    /// The devices with the node ids `nodes` are revoked, and no others:
+    /// told as this server takes the fabric, before it starts.
+    fn revoked(&self, _nodes: Vec<i64>) {}
+
+    /// Whether the device with node id `node_id` is one of those.
+    fn is_revoked(&self, _node_id: i64) -> bool {
+        false
+    }
 
     /// This server holds the fabric now, which the store keeps as `kept`.
     fn took(&self, kept: Kept);
@@ -566,6 +601,8 @@ pub async fn hold(executor: Rc<dyn Executor>, host: Rc<dyn Host>) {
     let lanes = Rc::new(Lanes::default());
     // Whether this server has looked at its radio since it began to wait.
     let mut looked = false;
+    // Why it had the lock and didn't take the fabric, as last logged.
+    let mut untaken: Option<String> = None;
     loop {
         let Some(database) = host.database(&store) else {
             return;
@@ -603,8 +640,18 @@ pub async fn hold(executor: Rc<dyn Executor>, host: Rc<dyn Host>) {
             // The lock is kept until the controller has stopped, so the
             // server that takes it next never runs beside it.
             controller.lost().await;
-            if let First::Left(()) = ended {
-                return;
+            match ended {
+                First::Left(()) => return,
+                First::Right(First::Right(Some(why))) => {
+                    if untaken.as_ref() != Some(&why) {
+                        let fields =
+                            serde_json::Map::from_iter([("message".into(), why.clone().into())]);
+                        host.log("matter.controller_failed", fields);
+                        heard_now(&*host);
+                        untaken = Some(why);
+                    }
+                }
+                First::Right(_) => {}
             }
         }
         if let First::Left(()) = race(
@@ -644,16 +691,15 @@ async fn losing(host: &dyn Host, held: &dyn crate::HeldLock) {
     }
 }
 
-/// While this server has the lock: the fabric's row made and read, the
+/// While this server has the lock: the fabric's row made and read, each
+/// paired device asked about in this release's revocation lists, the
 /// controller started, the pairings a stopped server left tidied, then each
 /// pairing's steps, each device's reports and each operator's request
 /// handled ([`crate::devices`]). Ends only when the store can't say what it
-/// keeps of the fabric.
-async fn holding(fabric: &Fabric<'_>) {
+/// keeps of the fabric, or, giving why, when the lists can't be read.
+async fn holding(fabric: &Fabric<'_>) -> Option<String> {
     let host = fabric.host.as_ref();
-    let Some(database) = host.database(fabric.store) else {
-        return;
-    };
+    let database = host.database(fabric.store)?;
     let now = host.now_ms().unwrap_or_default();
     let made = database
         .query_once(
@@ -666,13 +712,20 @@ async fn holding(fabric: &Fabric<'_>) {
         )
         .await;
     if made.is_err() {
-        return;
+        return None;
+    }
+    let work = crate::devices::Work::new(fabric);
+    // Before a command is served or a device listened to.
+    match work.recheck().await {
+        Ok(()) => {}
+        Err(crate::devices::Unchecked::Store) => return None,
+        Err(crate::devices::Unchecked::Lists(why)) => return Some(why),
     }
     let Ok(rows) = database
         .query_once(READ, &[SqlValue::Text(fabric.fabric_id.to_string())])
         .await
     else {
-        return;
+        return None;
     };
     let int = |at: usize| {
         rows.first().and_then(|row| match row.get(at) {
@@ -682,9 +735,8 @@ async fn holding(fabric: &Fabric<'_>) {
         })
     };
     let (Some(next_node_id), Some(devices), Some(reachable)) = (int(0), int(1), int(2)) else {
-        return;
+        return None;
     };
-    let work = crate::devices::Work::new(fabric);
     // Started before the server serves, so its first request finds it.
     work.begin().await;
     fabric.controller.took(Kept {
@@ -699,6 +751,7 @@ async fn holding(fabric: &Fabric<'_>) {
         vec![Duty::Check],
     )
     .await;
+    None
 }
 
 /// The fabric id a test's simulated fabric has: no fabric's but its own.
@@ -766,6 +819,11 @@ impl Controller for SimulatedFabric {
         Some(SIMULATED_FABRIC_ID.to_string())
     }
 
+    /// A simulated device has no certificates.
+    fn revocations(&self, attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String> {
+        Ok(vec![Revocation::Clear; attested_by.len()])
+    }
+
     fn took(&self, _kept: Kept) {}
 
     fn lost(&self) -> crate::LocalFuture<'_, ()> {
@@ -796,6 +854,8 @@ impl Controller for SimulatedFabric {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+
     use super::*;
 
     /// A fabric this server holds or waits for, whose controller runs or
@@ -809,6 +869,10 @@ mod tests {
 
         fn fabric_id(&self) -> Option<String> {
             None
+        }
+
+        fn revocations(&self, _attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String> {
+            Err("no lists".into())
         }
 
         fn running(&self) -> bool {
@@ -836,6 +900,201 @@ mod tests {
         fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
             Box::pin(async { None })
         }
+    }
+
+    /// A server with the lock, its store and its controller at once: three
+    /// devices, the last marked revoked by an earlier release.
+    struct Rechecking {
+        found: Result<Vec<Revocation>, String>,
+        /// Whether the store keeps a mark.
+        marks: bool,
+        asked: RefCell<Vec<String>>,
+        logged: RefCell<Vec<(String, serde_json::Value)>>,
+        told: RefCell<Option<Vec<i64>>>,
+        took: Cell<bool>,
+    }
+
+    impl Rechecking {
+        fn new(found: Result<Vec<Revocation>, String>, marks: bool) -> Rc<Rechecking> {
+            Rc::new(Rechecking {
+                found,
+                marks,
+                asked: RefCell::default(),
+                logged: RefCell::default(),
+                told: RefCell::default(),
+                took: Cell::new(false),
+            })
+        }
+
+        /// Takes the fabric as far as it can be: what `holding` gives.
+        fn takes(self: &Rc<Self>) -> Option<String> {
+            let executor: Rc<dyn Executor> = Rc::new(Nothing(crate::Places::default()));
+            let host: Rc<dyn Host> = Rc::new(Of(Rc::clone(self)));
+            let controller: Rc<dyn Controller> = Rc::new(Of(Rc::clone(self)));
+            crate::block_on(holding(&Fabric {
+                executor: &executor,
+                host: &host,
+                store: "main",
+                fabric_id: "0000000000000001",
+                controller: &controller,
+                lanes: &Rc::default(),
+            }))
+            .expect("it ends")
+        }
+    }
+
+    struct Of(Rc<Rechecking>);
+
+    struct Nothing(crate::Places);
+
+    impl Executor for Nothing {
+        fn places(&self) -> &crate::Places {
+            &self.0
+        }
+
+        fn run<'a, 'p: 'a>(
+            &'a self,
+            _: &'a mut crate::Ctx<'p>,
+            _: u32,
+            _: Vec<jadpo_value::Value>,
+        ) -> crate::LocalFuture<'a, crate::Outcome> {
+            Box::pin(async { crate::Outcome::Value(jadpo_value::Value::Unit) })
+        }
+    }
+
+    impl crate::Database for Of {
+        fn begin_at(
+            &self,
+            _: crate::Isolation,
+        ) -> crate::LocalFuture<'_, Result<Box<dyn crate::Transaction>, crate::StoreError>>
+        {
+            Box::pin(async { Err(crate::StoreError::Unavailable) })
+        }
+
+        fn query_once<'a>(
+            &'a self,
+            sql: &'a str,
+            params: &'a [SqlValue],
+        ) -> crate::LocalFuture<'a, Result<Vec<crate::Row>, crate::StoreError>> {
+            Box::pin(async move {
+                self.0.asked.borrow_mut().push(sql.to_string());
+                if sql == crate::devices::JOINED {
+                    let row = |node: i64, revoked: bool| {
+                        vec![
+                            SqlValue::Int8(node),
+                            SqlValue::Uuid([1; 16]),
+                            SqlValue::Json("{}".into()),
+                            SqlValue::Bool(revoked),
+                            SqlValue::Json(r#"{"id":"its id","vendor_id":65521}"#.into()),
+                        ]
+                    };
+                    return Ok(vec![row(1, false), row(2, false), row(3, true)]);
+                }
+                if sql == crate::devices::MARK_REVOKED {
+                    if !self.0.marks {
+                        return Err(crate::StoreError::Unavailable);
+                    }
+                    return Ok(vec![vec![params[1].clone()]]);
+                }
+                if sql == READ {
+                    return Err(crate::StoreError::Unavailable);
+                }
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    impl Host for Of {
+        fn database(&self, _: &str) -> Option<&dyn crate::Database> {
+            Some(self)
+        }
+
+        fn random(&self, _: &mut [u8]) -> bool {
+            false
+        }
+
+        fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {
+            let line = (event.to_string(), fields.into());
+            self.0.logged.borrow_mut().push(line);
+        }
+    }
+
+    impl Controller for Of {
+        fn standing(&self) -> Standing {
+            Standing::Standby
+        }
+
+        fn fabric_id(&self) -> Option<String> {
+            None
+        }
+
+        fn revocations(&self, attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String> {
+            assert_eq!(attested_by.len(), 3);
+            self.0.found.clone()
+        }
+
+        fn revoked(&self, nodes: Vec<i64>) {
+            *self.0.told.borrow_mut() = Some(nodes);
+        }
+
+        fn took(&self, _kept: Kept) {
+            self.0.took.set(true);
+        }
+
+        fn devices(&self) -> (u64, u64) {
+            (0, 3)
+        }
+
+        fn lost(&self) -> crate::LocalFuture<'_, ()> {
+            Box::pin(async {})
+        }
+
+        fn remove(&self, _node_id: i64) -> crate::LocalFuture<'_, Removed> {
+            Box::pin(async { Removed::Removed })
+        }
+
+        fn route(&self, _node_id: i64) -> crate::LocalFuture<'_, Option<bool>> {
+            Box::pin(async { None })
+        }
+    }
+
+    /// A server whose lists don't read, or say less than was asked, or
+    /// whose store doesn't keep a mark, doesn't take the fabric.
+    #[test]
+    fn a_fabric_whose_devices_cant_be_checked_isnt_taken() {
+        let unread = Rechecking::new(Err("no lists".into()), true);
+        assert_eq!(unread.takes().as_deref(), Some("no lists"));
+        let short = Rechecking::new(Ok(vec![Revocation::Clear]), true);
+        assert!(short.takes().is_some());
+        let found = vec![Revocation::Revoked, Revocation::Clear, Revocation::Clear];
+        let unkept = Rechecking::new(Ok(found), false);
+        assert_eq!(unkept.takes(), None);
+        for server in [unread, short, unkept] {
+            assert!(!server.took.get());
+            assert_eq!(*server.told.borrow(), None);
+            assert!(server.logged.borrow().is_empty());
+            assert!(!server.asked.borrow().iter().any(|sql| sql == READ));
+        }
+    }
+
+    /// A device found revoked is marked and logged; one marked before is
+    /// neither, and stays revoked though the lists no longer say so.
+    #[test]
+    fn a_device_found_revoked_is_marked_and_one_marked_stays_so() {
+        let found = vec![Revocation::Revoked, Revocation::Unknown, Revocation::Clear];
+        let server = Rechecking::new(Ok(found), true);
+        server.takes();
+        assert_eq!(*server.told.borrow(), Some(vec![1, 3]));
+        let marks = |sql: &&String| sql.as_str() == crate::devices::MARK_REVOKED;
+        assert_eq!(server.asked.borrow().iter().filter(marks).count(), 1);
+        let logged = server.logged.borrow();
+        let [(event, fields)] = &logged[..] else {
+            panic!("one line: {logged:?}");
+        };
+        assert_eq!(event, "matter.device_revoked");
+        assert_eq!(fields["node_id"], 1);
+        assert_eq!(fields["device_id"], "its id");
+        assert_eq!(fields["vendor_id"], 65521);
     }
 
     #[test]

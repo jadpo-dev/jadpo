@@ -106,7 +106,7 @@ impl<C: Crypto> Node<'_, C> {
             Ok(None) => Err(Unopened::Unconnected),
             Err(Failure::Stopped) => Err(Unopened::Stopped),
             Err(Failure::Late) => Err(Unopened::Unanswered),
-            Err(Failure::Matter(error)) => Err(unopened(&error, crypto.refused())),
+            Err(Failure::Matter(error)) => Err(unopened(&error, &crypto)),
         }
     }
 

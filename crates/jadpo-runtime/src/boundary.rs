@@ -145,6 +145,9 @@ pub(crate) struct Boundary {
     /// G2): the graph proved it writes nothing, so its transaction is begun
     /// `READ ONLY` and asking to write is a fault, never a write.
     read_only: bool,
+    /// Whether one statement is all its body asks of its read-only
+    /// transaction ([`ActionBody::one_read`]).
+    one_read: bool,
     /// Whether its transaction sends each write as it comes: a fixture's
     /// ([`ActionBody::each_alone`]).
     each_alone: bool,
@@ -191,6 +194,12 @@ impl Boundary {
 
     pub(crate) fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether the statement its body is about to run, once what admits
+    /// its caller has been read, ends its transaction.
+    pub(crate) fn one_read(&self) -> bool {
+        self.one_read
     }
 
     /// Answers a `HEAD` from here on: what it emits is dropped.
@@ -642,6 +651,14 @@ pub trait ActionBody<'p> {
         None
     }
 
+    /// Whether it is one read of a store made by one statement, after which
+    /// nothing is asked of its transaction: then, run as a `GET` runs, that
+    /// statement takes the transaction's `COMMIT` with it
+    /// ([`Transaction::last`]).
+    fn one_read(&self) -> bool {
+        false
+    }
+
     /// Whether it is a fixture, which sets up a test's database: on D1
     /// its writes are sent as they come rather than as one batch at its
     /// end (area 5, "Actions on D1"; chunk Q20b).
@@ -850,6 +867,8 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         ctx.open_boundary(isolation, own_store.clone());
         if read_only && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_read_only();
+            // One held open is ended by whoever takes it.
+            boundary.one_read = body.one_read() && !hold;
         }
         if serves_nothing && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_serves_nothing();
@@ -2599,6 +2618,49 @@ mod tests {
         let places = Places::new();
         let mut ctx = Ctx::new(&places, host, Env::default());
         block_on(action(&mut ctx, body)).expect("nothing waits")
+    }
+
+    /// A body of one read, noting whether its boundary lets that read end
+    /// the transaction.
+    struct OneRead(Option<bool>);
+
+    impl<'p> ActionBody<'p> for OneRead {
+        fn isolation(&self) -> Isolation {
+            Isolation::RepeatableRead
+        }
+
+        fn one_read(&self) -> bool {
+            true
+        }
+
+        fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
+            self.0 = ctx.boundary().map(Boundary::one_read);
+            Box::pin(async { ok() })
+        }
+    }
+
+    /// A read ends its transaction only where nothing could follow it: not
+    /// where the transaction may write, nor where another takes it open.
+    #[test]
+    fn one_read_ends_only_a_transaction_that_is_its_own_and_only_reads() {
+        let host = TwoStores::new();
+        let ends = |asked: fn(&mut Ctx<'_>)| {
+            let places = Places::new();
+            let mut ctx = Ctx::new(&places, &host, Env::default());
+            asked(&mut ctx);
+            let mut body = OneRead(None);
+            block_on(action(&mut ctx, &mut body)).expect("nothing waits");
+            body.0
+        };
+        assert_eq!(ends(|ctx| ctx.read_only()), Some(true));
+        assert_eq!(ends(|_| ()), Some(false));
+        assert_eq!(
+            ends(|ctx| {
+                ctx.read_only();
+                ctx.hold();
+            }),
+            Some(false)
+        );
     }
 
     #[test]
