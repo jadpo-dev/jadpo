@@ -2262,6 +2262,25 @@ body; and each placeholder given its type's text and other text. The
 first difference fails the compiled step with the request and both
 results.
 
+*Strings.* Both write text through one function
+(`jadpo_value::json::write_string`), which finds what JSON must escape
+eight bytes at a time and copies what lies between whole. Pushed a
+character at a time, a 64 KB text took over half the CPU of the request
+that read it. It uses ordinary arithmetic rather than vector
+instructions, so a Worker's Wasm gains too, and writes a word with three
+or more characters to escape byte by byte, since the runs in JSON or CSV
+held as text are too short to be worth copying. The one realistic text
+known to lose is CSV of short fields, all quoted, where about half the
+characters are escaped: as Wasm it takes some 15% longer than a character
+at a time. Finding such stretches and writing each whole byte by byte won
+back up to 10%, but the check cost prose, code and ordinary CSV about as
+much, so it was left out. A UUID's and an
+instant's digits likewise go straight into the text they are part of
+(`uuid_text`, `jadpo_std::format_instant`): formatted a part at a time,
+they were about a quarter of the CPU of a request that lists 50 rows. A
+text's characters are counted for its length rules only when its number
+of bytes leaves the answer open (`Rules::length_holds`).
+
 *Why:* reading a request by its entry makes about a third of the codec
 walk's allocations and takes under half its time; writing gains less,
 since both share each scalar's canonical text and the body's growth.
@@ -9038,6 +9057,7 @@ other work:
 |---|---|---|---|
 | Native against Bun and Node | Golden todo read / write / signed 50-row list, 64 connections, 2,048 owners (`golden.py`) | CPU a request: native 0.11 / 0.12 / 0.35 ms, Bun 0.19 / 0.47 / 1.06, Node 0.20 / 0.39 / 2.18; p95: native 4.5 / 6.4 / 11.3 ms, Bun 13.2 / 26.5 / 65.1, Node 14.1 / 24.4 / 97.4; native 34,141 / 25,295 / 13,656 req/s, Bun 5,751 / 2,756 / 1,063, Node 5,606 / 3,051 / 707 | Local |
 | Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool; on an Apple M6, six rounds of Jadpo and three of TypeScript | CPU a request, pool included: Jadpo 0.25 / 0.31 / 0.46 ms, TypeScript 0.49 / 0.74 / 1.25; p95: Jadpo 3.4 / 4.3 / 5.6 ms, TypeScript 10.3 / 14.0 / 20.2; Jadpo 5,363 / 4,182 / 3,296 req/s, TypeScript 2,724 / 1,926 / 1,071 | Local workerd |
+| Native against Bun and Node, large rows | Focused todo `large`, one row holding a 64 KB text, 1 / 64 connections; on an Apple M6, medians of four 6-second samples of Jadpo and two of Bun and Node (`todo.py`) | CPU a request: native 0.048 / 0.115 ms, Bun 0.086 / 0.081, Node 0.073 at 64; p95: native 0.11 / 2.6 ms, Bun 0.18 / 6.2, Node 5.2 at 64; native 10,130 / 39,210 req/s, Bun 7,382 / 14,230, Node 13,880 at 64 | Local |
 | Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; on an Apple M6, Jadpo on workerd about 40 ms, TypeScript on workerd 35 ms | Local |
 | Wasm on workerd against Bun, background | 10,000 durable deliveries in 100 ticks, four lanes, warm services (`deliveries.py --mode warm`) | workerd 2,239 deliveries/s, tick p95 55 ms; Bun 4,017/s, 29 ms | Local workerd |
 | Wasm on workerd against Bun, connected subscriber | 10,000 deliveries, each one HTTP call (`connected_deliveries.py`) | workerd 1,435 deliveries/s, 63% of Bun's | Local workerd |
@@ -9051,7 +9071,11 @@ thread per core while workerd, Bun and Node serve on one, so CPU a
 request matters as well as throughput; the load is closed loop, so these
 are not open-loop latency targets or production capacity; the host was
 not isolated. Native is ahead of Bun and Node on CPU a request, p95 and
-cold start in every golden cell, and Jadpo's Wasm build ahead of
+cold start in every golden cell. On large rows at 64 connections it uses
+more CPU a request than either, 42% more than Bun and 57% more than Node,
+while serving about 2.8 times as many requests a second; why is open work
+on [the roadmap](roadmap.md). Node's two samples at 1 connection were too
+far apart to give. Jadpo's Wasm build is ahead of
 TypeScript on workerd on CPU a request and p95 in every cell; its cold
 start is about 5 ms behind, and closing that is open work on [the
 roadmap](roadmap.md). The TypeScript side of the workerd rows is partial:

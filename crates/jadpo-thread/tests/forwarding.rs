@@ -570,13 +570,31 @@ fn unread() {
     let limits = run(&format!(
         "prlimit --pid {id} --nofile --noheadings --output SOFT"
     ));
-    run(&format!("prlimit --pid {id} --nofile=3:"));
-    assert_eq!(tells(&mut router, &sends), hello);
+    let lifts = format!("prlimit --pid {id} --nofile={}:", limits.trim());
+    // It asks for its addresses at any word the kernel has of them, and one
+    // said just as the limit comes down stops it as the one added below
+    // does. So it has a few goes at passing still, with nothing changed.
+    let mut goes = 0;
+    loop {
+        run(&format!("prlimit --pid {id} --nofile=3:"));
+        let heard = tells(&mut router, &sends);
+        if heard == hello {
+            break;
+        }
+        goes += 1;
+        assert!(goes < 5 && heard == "heard nothing", "{heard}, {goes} goes");
+        run(&lifts);
+        until(
+            "passed again",
+            || tells(&mut router, &sends),
+            |heard| (heard == hello).then_some(()),
+        );
+    }
     router.ip("address add 198.51.100.7/24 dev vpn");
     for _ in 0..3 {
         assert_eq!(tells(&mut router, &sends), "heard nothing");
     }
-    run(&format!("prlimit --pid {id} --nofile={}:", limits.trim()));
+    run(&lifts);
     until(
         "passes again",
         || tells(&mut router, &sends),
