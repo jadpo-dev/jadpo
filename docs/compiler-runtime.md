@@ -1841,8 +1841,14 @@ numbered plans moved into it as the plan is finished), and an executor
 hands the runtime a view of it, `jadpo_runtime::Plan`, through
 `Executor::plan`. Each thread loads it once (`jadpo_runtime::Loaded`):
 its validators compiled once for the process and shared behind an `Arc`
-(`Loaded::compile`, so a project's patterns are compiled once), its
-shapes made per thread, since values never cross threads (§2.6). The
+(`Loaded::compile`, so a project's patterns are compiled once: natively
+as it loads, on Workers when a value is first checked against one, since
+every isolate loads its own), its shapes made per thread, since values
+never cross threads (§2.6). The patterns written in the standard types
+(phone and postal metadata, object parts) are compiled once too, and each
+thread matches with a clone of its own, at most 128 of them (`jadpo-std`'s
+`patterns`; chunk 9.6): about 7 MB a thread at most, beside up to 170 MB
+of compiled patterns should phone numbers reach every region. The
 interpreter's `Program` is such a thread, and reads its own validators
 and shapes from the same `Loaded`. Compiled code holds the plan as a
 constant in its canonical bytes (`RuntimePlan::encode`: a header naming
@@ -6454,8 +6460,12 @@ which deallocates each time the connection goes idle) it fails with `26000`,
 each `RowDescription` as the built-in `unknown`, with its real number in the
 column's table number, tokio-postgres then looks nothing up, and the driver
 asks for the types' names itself in one unnamed statement (`names_of`, kept
-for the store's life) and reads those columns by name. The test holds that no
-statement is named. That this ends the failures on Hyperdrive itself awaits a
+for the store's life) and reads those columns by name. A Worker's store
+lasts one request, so a thread remembers which statements needed a name,
+and a later store asks in such a statement's own round trip
+(`send_asking`); it keeps no name or number between stores, so an
+extension made again, or another database, is read right at once (chunk
+9.6). The test holds that no statement is named. That this ends the failures on Hyperdrive itself awaits a
 redeploy (the roadmap's 8.2n). *Rejected:* a patched copy of tokio-postgres,
 which every deployable's workspace would have to carry and follow upstream;
 casting such columns in the generated SQL, at each of the runtime's and the
@@ -9171,16 +9181,24 @@ request matters as well as throughput; the load is closed loop, so these
 are not open-loop latency targets or production capacity; the host was
 not isolated. Native is ahead of Bun and Node on CPU a request, p95 and
 cold start in every golden cell. On large rows at 64 connections it uses
-more CPU a request than either, 42% more than Bun and 57% more than Node,
-while serving about 2.8 times as many requests a second; why is open work
-on [the roadmap](roadmap.md). Node's two samples at 1 connection were too
-far apart to give. Jadpo's Wasm build is ahead of TypeScript on workerd on
-CPU a request and p95 in every cell, and starts 1 to 2 ms sooner, though a
-start takes more CPU: 54 ms against 35. The TypeScript side of the workerd
-rows is partial: 5 of its 14 runs failed, three for reasons not found, and
-were run again. A start's wait on the database grows with the distance to
-it: with a 20 ms round trip added, Jadpo's start on workerd takes about 90
-ms and TypeScript's 63, and closing that is open work on [the
+more CPU a request than either, 42% more than Bun and 57% more than
+Node, while serving about 2.8 times as many requests a second. That
+isn't more work (chunk 9.6, on the M6): flat out, native runs half of
+Bun's instructions a request and two fifths of Node's, and with all
+three held to 8,000 requests a second each uses 0.082 to 0.086 ms of CPU
+in the same cycles. The difference flat out is where and how it runs:
+the kernel counts only a tenth of native's CPU time as on performance
+cores there, against 87 to 97% of Bun's and Node's, and about half of
+native's time is the kernel's own, moving the rows through sockets.
+Node's two samples at 1 connection were too far apart to give. Jadpo's
+Wasm build is ahead of TypeScript on workerd on CPU a request and p95 in
+every cell, and starts 1 to 2 ms sooner, though a start takes more CPU:
+54 ms against 35. The TypeScript side of the workerd rows is partial: 5
+of its 14 runs failed, three for reasons not found, and were run again.
+A start's wait on the database grows with the distance to it: with a 20
+ms round trip added, Jadpo's start on workerd takes about 90 ms and
+TypeScript's 63, and closing that is open work on [the
 roadmap](roadmap.md). The benchmark has one store, so comparing several
 together isn't measured. Reproduce a row with its harness's commands in
-`benchmarks/README.md`, from a clean checkout with nothing else building.
+`benchmarks/README.md`, from a clean checkout with nothing else
+building.
