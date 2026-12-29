@@ -4,7 +4,10 @@
 //!
 //! A deployment that sets `JADPO_RECORD_FAILING_REQUESTS=true` logs each
 //! failing request it answers as a `request.recorded` event
-//! (`jadpo_runtime::recording`). The command reads the log text it is given,
+//! (`jadpo_runtime::recording`), and every deployment logs a page's that
+//! ended in a fault. A page's is replayed by the route it called that went
+//! wrong; one the page itself went wrong in says what the page did, and
+//! that there is no route to send again (chunk PG12). The command reads the log text it is given,
 //! a file or standard input, finds that event, and writes the route test
 //! `jadpo test new --from` would write from it: its clock, the records it
 //! read as fixtures, each provider call's answer in `fakes:`, personal data
@@ -39,6 +42,7 @@ use jadpo_term::{Block, Fact, Json, Outcome, Screen};
 use serde_json::Value;
 
 use crate::fmt::project_needed;
+use crate::page_report::{OnPage, is_fingerprint};
 use crate::run::{Call, Reply};
 
 fn arguments(message: String, reason: String, next: String) -> Diagnostic {
@@ -58,7 +62,7 @@ pub fn replay(call: &Call) -> Reply {
         [] => {
             return Reply::failed(arguments(
                 "`jadpo replay` takes the log a recording is in".to_string(),
-                "A deployment that records its failing requests logs each as a `request.recorded` event; the command reads it from a file, or from standard input with `-`.".to_string(),
+                "A deployment logs a page's request that ends in a fault, and each failing request when it records them, as a `request.recorded` event; the command reads it from a file, or from standard input with `-`.".to_string(),
                 "Run `jadpo replay <file>`, or pipe the log in with `jadpo replay -`".to_string(),
             ));
         }
@@ -94,10 +98,22 @@ pub fn replay(call: &Call) -> Reply {
             }
         }
     };
-    let event = match chosen(&recordings(&text), call.value("--request"), &source) {
+    let mut found = recordings(&text);
+    // A page's fault logged again is one report, unless it is asked for by
+    // its request.
+    if call.value("--request").is_none() {
+        found = once_each(found);
+    }
+    let event = match chosen(&found, call.value("--request"), &source) {
         Ok(event) => event,
         Err(diagnostic) => return Reply::failed(*diagnostic),
     };
+    let page = OnPage::read(&event);
+    if let Some(page) = &page
+        && page.replays().is_none()
+    {
+        return not_replayed(&event, page);
+    }
     let started = std::time::Instant::now();
     crate::run::say("Replaying");
     let loaded = jadpo_db::load(&root);
@@ -125,7 +141,11 @@ pub fn replay(call: &Call) -> Reply {
     let jadpo_test::Ran::Done(run) = ran else {
         return crate::test::reply(ran);
     };
-    let route = event["route"].as_str().unwrap_or_default().to_string();
+    let called = page.as_ref().and_then(OnPage::replays);
+    let route = match called {
+        Some(called) => called.route.clone(),
+        None => event["route"].as_str().unwrap_or_default().to_string(),
+    };
     let answered = run
         .results
         .iter()
@@ -141,14 +161,22 @@ pub fn replay(call: &Call) -> Reply {
     let Some(answered) = answered else {
         return crate::test::reply(jadpo_test::Ran::Done(run));
     };
-    let recorded = Results {
-        status: event["status"]
-            .as_u64()
-            .and_then(|status| u16::try_from(status).ok())
-            .unwrap_or(0),
-        code: event["code"].as_str().map(str::to_string),
-        path: event["path"].as_str().map(str::to_string),
-        key: event["path_key"].as_str().map(str::to_string),
+    let recorded = match called {
+        Some(called) => Results {
+            status: called.status,
+            code: called.code.clone(),
+            path: called.path.clone(),
+            key: called.path_key.clone(),
+        },
+        None => Results {
+            status: event["status"]
+                .as_u64()
+                .and_then(|status| u16::try_from(status).ok())
+                .unwrap_or(0),
+            code: event["code"].as_str().map(str::to_string),
+            path: event["path"].as_str().map(str::to_string),
+            key: event["path_key"].as_str().map(str::to_string),
+        },
     };
     let replayed = Results {
         status: answered.status,
@@ -158,6 +186,7 @@ pub fn replay(call: &Call) -> Reply {
     };
     let found = Found {
         event: &event,
+        page: page.as_ref(),
         source: &source,
         route: &route,
         replaying: &replaying,
@@ -211,6 +240,8 @@ impl Results {
 /// What the replay found, beside the results it compares.
 struct Found<'a> {
     event: &'a Value,
+    /// What was done on the page, when it was a page's request.
+    page: Option<&'a OnPage>,
     /// The log's file as given, or `-`.
     source: &'a str,
     route: &'a str,
@@ -229,14 +260,23 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
     let mut screen = Screen::new();
     screen.push(Block::header(
         "jadpo replay",
-        [found.route.to_string(), request.clone(), at.to_string()]
-            .into_iter()
-            .filter(|fact| !fact.is_empty()),
+        [
+            found
+                .page
+                .map_or(found.route, |page| page.address.as_str())
+                .to_string(),
+            request.clone(),
+            at.to_string(),
+        ]
+        .into_iter()
+        .filter(|fact| !fact.is_empty()),
     ));
-    let mut rows: Vec<(String, String)> = vec![
-        ("recorded".to_string(), recorded.line()),
-        ("replayed".to_string(), replayed.line()),
-    ];
+    let mut rows: Vec<(String, String)> = found.page.map(OnPage::rows).unwrap_or_default();
+    if found.page.is_some() {
+        rows.push(("sent again".to_string(), found.route.to_string()));
+    }
+    rows.push(("recorded".to_string(), recorded.line()));
+    rows.push(("replayed".to_string(), replayed.line()));
     let build = match (text("build"), text("commit")) {
         (Some(build), Some(commit)) => {
             format!("{build} at {commit} recorded it; replayed on the source now")
@@ -246,6 +286,12 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
     };
     rows.push(("build".to_string(), build));
     let replaying = found.replaying;
+    if replaying.records == 0 && replaying.records_dropped {
+        rows.push((
+            "records".to_string(),
+            "one the request read or changed wasn't kept, so none is made".to_string(),
+        ));
+    }
     if replaying.records > 0 {
         rows.push((
             "records".to_string(),
@@ -253,7 +299,7 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
                 "{} the request read, made in a throwaway database{}",
                 replaying.records,
                 if replaying.records_dropped {
-                    ", and more it read that weren't kept"
+                    ", and others it read or changed weren't kept"
                 } else {
                     ""
                 }
@@ -301,6 +347,14 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
     let data = Json::object([
         ("request", Json::from(request.as_str())),
         ("route", Json::from(found.route)),
+        ("page", found.page.map_or(Json::Null, OnPage::json)),
+        (
+            "fingerprint",
+            found
+                .page
+                .and_then(|page| page.fingerprint.as_deref())
+                .map_or(Json::Null, Json::from),
+        ),
         ("at", Json::from(at)),
         ("build", text("build").map_or(Json::Null, Json::from)),
         ("commit", text("commit").map_or(Json::Null, Json::from)),
@@ -390,6 +444,79 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
     }
 }
 
+/// A page's report with no route to send again: what the page did, and why
+/// that is all there is.
+fn not_replayed(event: &Value, page: &OnPage) -> Reply {
+    let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
+    let request = text("request_id");
+    let at = event["recording"]["at"].as_str().unwrap_or_default();
+    let mut screen = Screen::new();
+    screen.push(Block::header(
+        "jadpo replay",
+        [page.address.clone(), request.clone(), at.to_string()]
+            .into_iter()
+            .filter(|fact| !fact.is_empty()),
+    ));
+    let mut rows = page.rows();
+    let status = event["status"]
+        .as_u64()
+        .and_then(|status| u16::try_from(status).ok())
+        .unwrap_or(0);
+    let recorded = Results {
+        status,
+        code: event["code"].as_str().map(str::to_string),
+        path: None,
+        key: None,
+    };
+    rows.push(("recorded".to_string(), recorded.answer()));
+    screen.push(Block::Fields(rows));
+    let reason = if page.calls.is_empty() {
+        "The page went wrong before it called any of the app's routes. A replay sends a request to one of those, so there is none to send again."
+    } else {
+        "Each route the page called answered it, and the page still couldn't be drawn. A replay sends a request to one of the app's routes, so there is none to send again."
+    };
+    let diagnostic = arguments(
+        "This page's request can't be replayed".to_string(),
+        reason.to_string(),
+        "Open the page under `jadpo dev` with a record at the same stage; its `operation.failed` event, with the same request id, says what went wrong".to_string(),
+    );
+    screen.push(Block::diagnostic(&diagnostic, &()));
+    let data = Json::object([
+        ("request", Json::from(request.as_str())),
+        ("route", Json::Null),
+        ("page", page.json()),
+        (
+            "fingerprint",
+            page.fingerprint.as_deref().map_or(Json::Null, Json::from),
+        ),
+        ("at", Json::from(at)),
+        ("recorded", recorded.json()),
+        ("replayed", Json::Null),
+        ("same", Json::Null),
+    ]);
+    Reply::Report {
+        screen,
+        data,
+        diagnostics: vec![diagnostic],
+        sources: std::collections::BTreeMap::new(),
+    }
+}
+
+/// `events` with each page's fault once, the first: a restart, and each of
+/// several instances, can log the same one again.
+fn once_each(events: Vec<Value>) -> Vec<Value> {
+    let mut seen = std::collections::BTreeSet::new();
+    events
+        .into_iter()
+        .filter(|event| match event["fingerprint"].as_str() {
+            Some(fingerprint) if is_fingerprint(fingerprint) => {
+                seen.insert(fingerprint.to_string())
+            }
+            _ => true,
+        })
+        .collect()
+}
+
 /// Every `request.recorded` event in `text`: log text with a JSON object
 /// on each line, words before it allowed, or one JSON document.
 fn recordings(text: &str) -> Vec<Value> {
@@ -424,7 +551,7 @@ fn chosen(found: &[Value], request: Option<&str>, source: &str) -> Result<Value,
         return Err(Box::new(arguments(
             format!("{given} holds no recording"),
             format!(
-                "A deployment that sets `{}=true` logs each failing request it answers as a `{}` event, one JSON object a line, and none is here.",
+                "A deployment logs a page's request that ends in a fault, and with `{}=true` each failing request it answers, as a `{}` event, one JSON object a line, and none is here.",
                 jadpo_runtime::recording::VARIABLE,
                 jadpo_runtime::recording::EVENT
             ),

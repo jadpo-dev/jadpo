@@ -450,8 +450,6 @@ them to be built without waiting for a look at each (2026-12-28).
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody
   pays for goes back. Names to confirm.
-- [ ] **PG12 Reports of what went wrong** `opus · high`: a page that goes wrong
-  saves a report that replays it, with personal data left out.
 
 ## Without a chunk yet
 

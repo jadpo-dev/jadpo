@@ -37,6 +37,10 @@ log holds no `request.recorded` event, when it holds several and
 `--request` doesn't name one of them, naming the ids it holds, and when
 `--request` names none it holds.
 
+It says so too of a page's report with no route to send again: every route the
+page called answered it, or none was called. The command still shows what the
+page did.
+
 ## How to fix it
 
 **If the log was saved elsewhere**, give its file, or pipe it in:
@@ -49,8 +53,8 @@ The command reads the log as text, one JSON event a line, and finds the
 recording in it.
 
 **If the log holds no recording**, the deployment doesn't record its
-failing requests. Set the variable in its environment, as here for a
-native deployable:
+failing requests, other than a page's that end in a fault. Set the variable in
+its environment, as here for a native deployable:
 
 ```sh
 JADPO_RECORD_FAILING_REQUESTS=true build/target/app/app
@@ -66,6 +70,15 @@ jadpo replay production.log --request req_0b1e
 ```
 
 That request alone is replayed.
+
+**If no route can be sent again**, open the page yourself, with a record at the
+same stage:
+
+```sh
+jadpo dev
+```
+
+The request's `operation.failed` event says what went wrong.
 
 ## Related
 

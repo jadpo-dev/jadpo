@@ -3170,7 +3170,8 @@ pub static COMMANDS: &[Command] = &[
                       whether it gets the same results (Debugging, \"Replaying a production \
                       request\"): the same status, code and path. A deployment that sets \
                       JADPO_RECORD_FAILING_REQUESTS=true logs each failing request as a \
-                      `request.recorded` event, its personal data as keyed hashes. The command \
+                      `request.recorded` event, its personal data as keyed hashes, and every \
+                      deployment logs a page's fault as one. The command \
                       reads that event from a file of the deployment's log, or from standard \
                       input with `-`, and runs the request as a route test it never saves: the \
                       records it read made in a throwaway database, its providers' answers given \

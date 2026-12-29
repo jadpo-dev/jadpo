@@ -1658,6 +1658,84 @@ fn a_deployable_signs_people_in_from_a_page() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// What goes wrong on a page compiled (area 17, "A page's report"; chunk
+/// PG12): the workshop of `page_reports.rs`, its requests sent at once so
+/// several worker threads answer some, logs each fault's report once.
+#[test]
+fn a_deployable_reports_each_fault_on_a_page_once() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/page_reports");
+    super::sockets::write_at(&root, &super::page_reports::deployed_files("native"));
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("page_reports").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    super::drawn_people::changed(&url, &super::page_reports::repairs());
+    let (mut child, lines) = start(
+        &root.join("build/target/workshop/workshop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    // Eight at once of each, one kind after another.
+    for (method, path, body) in super::page_reports::going_wrong() {
+        std::thread::scope(|scope| {
+            for sender in 0..8 {
+                let (address, path) = (&address, &path);
+                scope.spawn(move || {
+                    let origin = format!("http://{address}");
+                    let headers = [
+                        ("Host", address.as_str()),
+                        ("Origin", origin.as_str()),
+                        ("Content-Type", "application/x-www-form-urlencoded"),
+                    ];
+                    // Eight people's, not one sent eight times.
+                    let body = body.replace("typed-key-", &format!("typed-key-{sender}-"));
+                    let (status, _, text) = exchanged_with(address, method, path, &headers, &body);
+                    assert_eq!(status, 500, "{method} {path}: {text}");
+                });
+            }
+        });
+    }
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+    let logged: Vec<Value> = lines.iter().collect();
+    let text = super::page_reports::log_text(&logged);
+    super::page_reports::says_nothing_private(&text);
+    let reports = super::page_reports::reports(&logged);
+    assert_eq!(reports.len(), 4, "{reports:#?}");
+    super::page_reports::says_what_was_done(&reports);
+    let failed: Vec<Value> = logged
+        .into_iter()
+        .filter(|event| event["event"] == "operation.failed")
+        .collect();
+    assert_eq!(failed.len(), 32);
+    super::page_reports::events_name_the_route(&root, &failed, &reports);
+    super::page_reports::captured_from_event(&failed[0]);
+    super::page_reports::replays_each(&root, &reports, &text);
+}
+
 /// Channels on a native deployable (area 12, "Channels"; chunk WS2): two
 /// servers of one compiled deployable on one database, a lamp's socket
 /// held by one and its commands switched on the other, do what `jadpo dev`

@@ -86,6 +86,7 @@ mod package_recipe;
 mod package_record;
 mod package_release;
 mod package_search;
+mod page_report;
 mod path;
 mod privacy;
 mod production;

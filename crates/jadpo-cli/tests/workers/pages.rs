@@ -3,12 +3,16 @@
 //! to each person as `jadpo dev` and a native deployable have it speak
 //! (`drawn_people.rs`).
 
+use std::path::Path;
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use crate::deployable::{apply, migrations};
 use crate::drawn_lists;
 use crate::drawn_people::{built, built_from, changed, reads_as_on_every_host};
 use crate::drawn_sign_in;
+use crate::page_reports;
 use crate::support::fake_smtp::FakeSmtp;
 
 use super::{Database, Workerd, jadpo};
@@ -127,4 +131,57 @@ fn workerd_signs_people_in_from_a_page() {
         &mail,
         &database.native,
     );
+}
+
+/// What goes wrong on a page on Workers (area 17, "A page's report"; chunk
+/// PG12): the workshop of `page_reports.rs` logs each fault's report once
+/// from an isolate, and says nothing anybody typed.
+#[test]
+fn a_worker_reports_each_fault_on_a_page_once() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/workers/page_reports");
+    crate::sockets::write_at(&root, &page_reports::deployed_files("wasm"));
+    crate::deployable::migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/workshop");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    let database = Database::on_tcp();
+    apply(&database.native, &migrations(&root));
+    changed(&database.native, &page_reports::repairs());
+    let worker = Workerd::start(
+        &out,
+        &wrangler,
+        &[("DATABASE_URL", database.worker.as_str())],
+    );
+    for (method, path, body) in page_reports::going_wrong() {
+        for _ in 0..2 {
+            let headers = [
+                ("CF-Connecting-IP", "203.0.113.9"),
+                ("Origin", "http://kiosk"),
+                ("Content-Type", "application/x-www-form-urlencoded"),
+            ];
+            let (status, _, _) = worker.exchange(method, &path, &headers, body);
+            assert_eq!(status, 500, "{method} {path}\n{}", worker.log());
+        }
+    }
+    // The console's lines reach workerd's log as they are written.
+    let until = Instant::now() + Duration::from_secs(30);
+    while worker.events("operation.failed").len() < 8 {
+        assert!(Instant::now() < until, "{}", worker.log());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reports = worker.events("request.recorded");
+    assert_eq!(reports.len(), 4, "{reports:#?}");
+    page_reports::says_what_was_done(&reports);
+    page_reports::says_nothing_private(&worker.log());
 }

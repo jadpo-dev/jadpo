@@ -209,6 +209,7 @@ mod package_translation_versions;
 mod package_translations;
 mod package_upgrades;
 mod packages;
+mod page_reports;
 mod passkey_tokens;
 mod passkeys;
 mod password_snapshots;

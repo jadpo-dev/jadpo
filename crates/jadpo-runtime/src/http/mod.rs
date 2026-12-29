@@ -76,6 +76,7 @@ pub(crate) mod passkeys;
 pub mod privacy;
 pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
+pub(crate) mod reports;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;
@@ -597,7 +598,7 @@ async fn served(
         crate::recording::finish(&ctx, app, host, &id, &response);
     }
     if ctx.watching() && host.keeps_timelines() {
-        hand_on_timeline(&ctx, host, &id, response.path());
+        hand_on_timeline(&ctx, app, host, &id, response.path());
     }
     response
 }
@@ -684,12 +685,14 @@ async fn socket_checked(
 #[inline(never)]
 fn hand_on_timeline(
     ctx: &Ctx<'_>,
+    app: &App<'_>,
     host: &dyn Host,
     id: &str,
     path: Option<&crate::path_ids::PathId>,
 ) {
     if let Some(mut timeline) = ctx.timeline() {
         timeline.path = path.cloned();
+        timeline.page = reports::shown(ctx, app).map(Box::new);
         host.timeline_kept(id, timeline);
     }
 }
@@ -759,6 +762,13 @@ async fn answer_request(
         crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
+    if ctx.trail().is_some() {
+        reports::settle(ctx, app, request, &mut response);
+        // Only for a report about to be written, and never on the answer.
+        if reports::recovers(ctx) {
+            crate::boxed(|| reports::recover(ctx, app)).await;
+        }
+    }
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
     if scope != cors::Scope::None {
@@ -972,10 +982,16 @@ async fn respond(
     // A page is what its route answers this request, drawn, and what is
     // sent to it goes to one of its buttons' routes (area 22).
     if let Found::Page(number) = found {
+        if ready.is_some() {
+            reports::start(ctx, reports::Drawn::Page(number));
+        }
         return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
             .await;
     }
     if let Found::Form(number) = found {
+        if ready.is_some() {
+            reports::start(ctx, reports::Drawn::Form(number));
+        }
         return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
             .await;
     }
@@ -998,6 +1014,14 @@ async fn limited_request(
     request_id: &str,
     found: Found,
 ) -> Response {
+    // Which route a page's request calls, for its report (chunk PG12).
+    let called = match found {
+        Found::Route { route, .. } if ctx.trail().is_some() => route,
+        _ => None,
+    };
+    if called.is_some() {
+        reports::calling(ctx);
+    }
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against
     // its address, here. A route with a limit of its own (`rate_limit:`,
@@ -1015,6 +1039,9 @@ async fn limited_request(
         _ => None,
     };
     if let Some(response) = limited {
+        if let Some(number) = called {
+            reports::called(ctx, app, number, &response);
+        }
         return response;
     }
     let mut response =
@@ -1026,6 +1053,9 @@ async fn limited_request(
         response = limited;
     }
     response.counted = false;
+    if let Some(number) = called {
+        reports::called(ctx, app, number, &response);
+    }
     response
 }
 

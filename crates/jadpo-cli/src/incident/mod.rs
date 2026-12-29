@@ -421,6 +421,7 @@ fn grouped(found: Vec<Event>) -> Vec<Group> {
                 && kept.code == event.code
                 && kept.place() == event.place()
                 && kept.route == event.route
+                && kept.page == event.page
                 && kept.build == event.build
                 && kept.commit == event.commit
         };
@@ -512,7 +513,7 @@ impl Explained<'_> {
 
     fn subject(&self) -> String {
         let event = self.event();
-        match (event.place(), &event.route) {
+        match (event.place(), event.route.as_ref().or(event.page.as_ref())) {
             (Some(place), _) => format!("{} in {}", event.code, place.label),
             (None, Some(route)) => format!("{} in {route}", event.code),
             (None, None) => event.code.clone(),
@@ -546,6 +547,9 @@ impl Explained<'_> {
             && path.first() != Some(route)
         {
             path.insert(0, route.clone());
+        }
+        if let Some(page) = &event.page {
+            path.insert(0, page.clone());
         }
         path.dedup();
         path
@@ -888,6 +892,7 @@ impl Explained<'_> {
             "in": event.place().map(|place| place.label.clone()),
             "runtime": event.runtime(),
             "route": event.route,
+            "page": event.page,
             "requests": self.group.requests,
             "count": self.group.count,
             "build": {

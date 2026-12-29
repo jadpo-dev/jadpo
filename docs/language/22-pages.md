@@ -963,6 +963,30 @@ own sign-in page.
 The words come in `en_gb` and `en_us`, and you change them as you do [a form's
 own](#filling-in-a-form).
 
+## When a page goes wrong
+<!-- topic: when-a-page-goes-wrong -->
+
+When opening a page, pressing a button or sending a form ends in a fault, Jadpo
+saves a report of it, with nothing to turn on. It is one line in the
+deployment's log, and holds what an agent who wasn't there needs to make the
+fault happen again:
+
+- which page it was, and what someone did on it
+- each of the app's routes the page called, and what each answered
+- what the one that went wrong read, so `jadpo replay` can run it again
+
+Text is never in it as it was, whether typed or in a record: a stand-in of the
+same shape is. So is one for each number and date typed for that request, and for
+each in a field with the name of one your pages ask for. Two kinds of number and
+date can still be there, and `personal:` hides them: [what is
+hidden](17-debugging-and-review.md#a-pages-report) says which. The same fault is
+reported once, not once a visitor. A refusal the app meant, such as "that time
+is taken", isn't reported.
+
+Set `JADPO_RECORD_FAILING_REQUESTS=false` to turn reports off, or `true` to
+record refusals too. [A page's report](17-debugging-and-review.md#a-pages-report)
+says what is in one and how to replay it.
+
 ## How pages look
 <!-- topic: how-pages-look -->
 
@@ -1119,6 +1143,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page, and buttons in a list's rows | Not built yet. |
 | Drawing lists and baskets | Not built yet: a form or a button that asks for one isn't drawn. |
+| A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
