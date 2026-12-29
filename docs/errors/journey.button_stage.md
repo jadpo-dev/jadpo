@@ -274,6 +274,308 @@ check failed: 1 error, 13 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
+On a board, a button with no `at:` is on every card, whatever stage it is at:
+
+```jadpo check project=e-board-button-stage file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/types/overhaul_stage.jadpo hidden
+/// Where an overhaul is.
+type OverhaulStage = Enum {
+    queued
+    underway
+    mended
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/entities/overhaul.jadpo hidden
+use cycles/types { OverhaulStage }
+
+/// A bicycle to put right.
+entity Overhaul {
+    id: Uuid
+    cyclist: Text
+    due: CalendarDate
+    stage: OverhaulStage
+
+    lifecycle: {
+        initial: {
+            stage: OverhaulStage.queued
+        }
+        transitions: {
+            begin: {
+                when: stage == OverhaulStage.queued
+                set: {
+                    stage: OverhaulStage.underway
+                }
+            }
+            sign_off: {
+                when: stage == OverhaulStage.underway
+                set: {
+                    stage: OverhaulStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/entities/bike_part.jadpo hidden migrate=initial
+use cycles/entities { Overhaul }
+
+/// A part an overhaul needs.
+entity BikePart {
+    id: Uuid
+    overhaul_id: Overhaul.id {
+        on_delete: OnDelete.cascade
+    }
+    label: Text
+    fitted: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/types/bike_part_row.jadpo hidden
+use cycles/entities { BikePart }
+
+/// A part on a card.
+type BikePartRow = Output {
+    pick: [BikePart.id, BikePart.label, BikePart.fitted]
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/types/overhaul_row.jadpo hidden
+use cycles/entities { Overhaul }
+use cycles/types { BikePartRow }
+
+/// An overhaul on the board.
+type OverhaulRow = Output {
+    pick: [Overhaul.id, Overhaul.cyclist, Overhaul.due, Overhaul.stage]
+    bike_parts: List<BikePartRow>
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/queries/overhauls_to_do.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+
+/// The overhauls the workshop has, soonest first.
+query overhauls_to_do() -> List<OverhaulRow> {
+    from: Overhaul
+    order: [Overhaul.due asc]
+    limit: 200
+    include: {
+        bike_parts: {
+            via: BikePart.overhaul_id
+            order: [BikePart.label asc]
+            limit: 20
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/failures/overhaul_moved.jadpo hidden
+/// Someone else moved it on first.
+type OverhaulMoved = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/actions/begin_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Starts an overhaul.
+action begin_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.begin(overhaul_id) {
+        conflict: {
+            Overhaul.begin: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/actions/sign_off_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Says an overhaul is done.
+action sign_off_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.sign_off(overhaul_id) {
+        conflict: {
+            Overhaul.sign_off: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/actions/fit_bike_part.jadpo hidden migrate=initial
+use cycles/entities { BikePart, BikePartNotFound }
+
+/// Says a part is on the bicycle.
+action fit_bike_part(bike_part_id: BikePart.id) fails BikePartNotFound {
+    attempt BikePart.update(bike_part_id) {
+        set: {
+            fitted: true
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/routes/api_overhauls.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+use cycles/actions { begin_overhaul, fit_bike_part, sign_off_overhaul }
+use cycles/queries { overhauls_to_do }
+
+/// Overhauls.
+routes ApiOverhauls {
+    prefix: /api/overhauls
+
+    /// What the workshop has to do.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<OverhaulRow>
+        run: overhauls_to_do()
+    }
+
+    /// Starts one.
+    POST /{overhaul_id: Overhaul.id}/begin {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: begin_overhaul(overhaul_id)
+    }
+
+    /// Says one is done.
+    POST /{overhaul_id: Overhaul.id}/sign-off {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: sign_off_overhaul(overhaul_id)
+    }
+
+    /// Says a part is on.
+    POST /bike_parts/{bike_part_id: BikePart.id}/fit {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: fit_bike_part(bike_part_id)
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/translations/en_gb.jadpo hidden
+translations {
+    workshop_board: "Workshop" {
+        all: "All"
+        sort: "Sort by" {
+            due: "Due first"
+            cyclist: "Name"
+        }
+        card: "{cyclist}'s bicycle"
+        show: {
+            stage: "Stage"
+            due: "Due"
+        }
+        each: "{label}" {
+            show: {
+                fitted: "Fitted"
+            }
+            actions: {
+                fit: "Fit the {label}"
+            }
+        }
+        actions: {
+            begin: "Begin"
+            sign_off: "Sign off" {
+                needs: "Fit every part first."
+            }
+        }
+        none: "Nothing to put right."
+    }
+    overhaul_stage: {
+        queued: "Waiting"
+        underway: "On the stand"
+        mended: "Ready to collect"
+    }
+    overhaul_moved: "Someone has already moved this one on."
+    overhaul_not_found: "That overhaul is gone."
+    bike_part_not_found: "That part is gone."
+}
+```
+
+```jadpo check project=e-board-button-stage file=domains/cycles/pages/workshop_board.jadpo expect=journey.button_stage
+use cycles/types { BikePartRow, OverhaulRow, OverhaulStage }
+
+/// What the workshop has to put right.
+board WorkshopBoard {
+    path: /workshop
+    load: GET /api/overhauls
+    count: OverhaulRow.stage
+    sort: {
+        due: [OverhaulRow.due asc]
+        cyclist: [OverhaulRow.cyclist asc]
+    }
+    show: [stage, due]
+    rows: OverhaulRow.bike_parts
+    each: {
+        show: [fitted]
+        actions: {
+            fit: {
+                on_press: POST /api/overhauls/bike_parts/{bike_part_id}/fit
+                at: OverhaulStage.underway
+                button: Button.secondary
+            }
+        }
+    }
+    actions: {
+        begin: {
+            on_press: POST /api/overhauls/{overhaul_id}/begin
+        }
+        sign_off: {
+            on_press: POST /api/overhauls/{overhaul_id}/sign-off
+            at: OverhaulStage.underway
+            needs: BikePartRow.fitted
+        }
+    }
+}
+```
+
+```text output
+error: `begin` can never work at `underway` and `mended`
+ --> domains/cycles/pages/workshop_board.jadpo:26:23
+   |
+26 |             on_press: POST /api/overhauls/{overhaul_id}/begin
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ always refused there
+  reason: `POST /api/overhauls/{overhaul_id}/begin` moves the `Overhaul` on, and its lifecycle doesn't let it from there.
+  next: Write `at: OverhaulStage.queued` (agent)
+  rule: journey.button_stage
+  help: https://jadpo.dev/docs/errors/journey.button_stage
+
+check failed: 1 error, 14 files
+```
+
 ## How to fix it
 
 **If the button calls the wrong route**, name the one that works at this
@@ -529,7 +831,299 @@ journey FollowParcel {
 Each button now makes a move its stage allows. If the move should be allowed
 from there, change the transition's `when:` instead.
 
+**On a board**, name the stage the button is for in `at:`, or a list of them:
+
+```jadpo check project=e-board-button-stage-fixed file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/types/overhaul_stage.jadpo hidden
+/// Where an overhaul is.
+type OverhaulStage = Enum {
+    queued
+    underway
+    mended
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/entities/overhaul.jadpo hidden
+use cycles/types { OverhaulStage }
+
+/// A bicycle to put right.
+entity Overhaul {
+    id: Uuid
+    cyclist: Text
+    due: CalendarDate
+    stage: OverhaulStage
+
+    lifecycle: {
+        initial: {
+            stage: OverhaulStage.queued
+        }
+        transitions: {
+            begin: {
+                when: stage == OverhaulStage.queued
+                set: {
+                    stage: OverhaulStage.underway
+                }
+            }
+            sign_off: {
+                when: stage == OverhaulStage.underway
+                set: {
+                    stage: OverhaulStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/entities/bike_part.jadpo hidden migrate=initial
+use cycles/entities { Overhaul }
+
+/// A part an overhaul needs.
+entity BikePart {
+    id: Uuid
+    overhaul_id: Overhaul.id {
+        on_delete: OnDelete.cascade
+    }
+    label: Text
+    fitted: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/types/bike_part_row.jadpo hidden
+use cycles/entities { BikePart }
+
+/// A part on a card.
+type BikePartRow = Output {
+    pick: [BikePart.id, BikePart.label, BikePart.fitted]
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/types/overhaul_row.jadpo hidden
+use cycles/entities { Overhaul }
+use cycles/types { BikePartRow }
+
+/// An overhaul on the board.
+type OverhaulRow = Output {
+    pick: [Overhaul.id, Overhaul.cyclist, Overhaul.due, Overhaul.stage]
+    bike_parts: List<BikePartRow>
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/queries/overhauls_to_do.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+
+/// The overhauls the workshop has, soonest first.
+query overhauls_to_do() -> List<OverhaulRow> {
+    from: Overhaul
+    order: [Overhaul.due asc]
+    limit: 200
+    include: {
+        bike_parts: {
+            via: BikePart.overhaul_id
+            order: [BikePart.label asc]
+            limit: 20
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/failures/overhaul_moved.jadpo hidden
+/// Someone else moved it on first.
+type OverhaulMoved = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/actions/begin_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Starts an overhaul.
+action begin_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.begin(overhaul_id) {
+        conflict: {
+            Overhaul.begin: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/actions/sign_off_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Says an overhaul is done.
+action sign_off_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.sign_off(overhaul_id) {
+        conflict: {
+            Overhaul.sign_off: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/actions/fit_bike_part.jadpo hidden migrate=initial
+use cycles/entities { BikePart, BikePartNotFound }
+
+/// Says a part is on the bicycle.
+action fit_bike_part(bike_part_id: BikePart.id) fails BikePartNotFound {
+    attempt BikePart.update(bike_part_id) {
+        set: {
+            fitted: true
+        }
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/routes/api_overhauls.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+use cycles/actions { begin_overhaul, fit_bike_part, sign_off_overhaul }
+use cycles/queries { overhauls_to_do }
+
+/// Overhauls.
+routes ApiOverhauls {
+    prefix: /api/overhauls
+
+    /// What the workshop has to do.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<OverhaulRow>
+        run: overhauls_to_do()
+    }
+
+    /// Starts one.
+    POST /{overhaul_id: Overhaul.id}/begin {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: begin_overhaul(overhaul_id)
+    }
+
+    /// Says one is done.
+    POST /{overhaul_id: Overhaul.id}/sign-off {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: sign_off_overhaul(overhaul_id)
+    }
+
+    /// Says a part is on.
+    POST /bike_parts/{bike_part_id: BikePart.id}/fit {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: fit_bike_part(bike_part_id)
+    }
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/translations/en_gb.jadpo hidden
+translations {
+    workshop_board: "Workshop" {
+        all: "All"
+        sort: "Sort by" {
+            due: "Due first"
+            cyclist: "Name"
+        }
+        card: "{cyclist}'s bicycle"
+        show: {
+            stage: "Stage"
+            due: "Due"
+        }
+        each: "{label}" {
+            show: {
+                fitted: "Fitted"
+            }
+            actions: {
+                fit: "Fit the {label}"
+            }
+        }
+        actions: {
+            begin: "Begin"
+            sign_off: "Sign off" {
+                needs: "Fit every part first."
+            }
+        }
+        none: "Nothing to put right."
+    }
+    overhaul_stage: {
+        queued: "Waiting"
+        underway: "On the stand"
+        mended: "Ready to collect"
+    }
+    overhaul_moved: "Someone has already moved this one on."
+    overhaul_not_found: "That overhaul is gone."
+    bike_part_not_found: "That part is gone."
+}
+```
+
+```jadpo check project=e-board-button-stage-fixed file=domains/cycles/pages/workshop_board.jadpo
+use cycles/types { BikePartRow, OverhaulRow, OverhaulStage }
+
+/// What the workshop has to put right.
+board WorkshopBoard {
+    path: /workshop
+    load: GET /api/overhauls
+    count: OverhaulRow.stage
+    sort: {
+        due: [OverhaulRow.due asc]
+        cyclist: [OverhaulRow.cyclist asc]
+    }
+    show: [stage, due]
+    rows: OverhaulRow.bike_parts
+    each: {
+        show: [fitted]
+        actions: {
+            fit: {
+                on_press: POST /api/overhauls/bike_parts/{bike_part_id}/fit
+                at: OverhaulStage.underway
+                button: Button.secondary
+            }
+        }
+    }
+    actions: {
+        begin: {
+            on_press: POST /api/overhauls/{overhaul_id}/begin
+            at: OverhaulStage.queued
+        }
+        sign_off: {
+            on_press: POST /api/overhauls/{overhaul_id}/sign-off
+            at: OverhaulStage.underway
+            needs: BikePartRow.fitted
+        }
+    }
+}
+```
+
+`begin` is now only on the cards that are waiting.
+
 ## Related
 
 - [Buttons](../language/22-pages.md#buttons)
+- [Boards](../language/22-pages.md#boards)
 - [Lifecycle](../language/05-data.md#lifecycle)

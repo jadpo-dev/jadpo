@@ -53,7 +53,7 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 /// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
 /// `provide`, `tools`, `journey` and `page`.
 pub const CONTEXTUAL_DECLARATIONS: &[&str] = &[
-    "test", "seed", "package", "resource", "provide", "tools", "journey", "page",
+    "test", "seed", "package", "resource", "provide", "tools", "journey", "page", "board",
 ];
 
 /// The reserved words that start a statement ([`block_item`]).
@@ -471,7 +471,7 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
         "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
         "journey" if next == IDENT && p.nth(n + 2) == L_BRACE => JOURNEY_DECL,
-        "page" if next == IDENT && p.nth(n + 2) == L_BRACE => PAGE_DECL,
+        "page" | "board" if next == IDENT && p.nth(n + 2) == L_BRACE => PAGE_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -592,6 +592,7 @@ fn decl(p: &mut Parser<'_>) {
                     PROVIDE_DECL => PROVIDE_KW,
                     TOOLS_DECL => TOOLS_KW,
                     JOURNEY_DECL => JOURNEY_KW,
+                    _ if p.at_word("board") => BOARD_KW,
                     _ => PAGE_KW,
                 });
                 name(p, "this declaration");

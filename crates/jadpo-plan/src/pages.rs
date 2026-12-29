@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    ButtonModel, JourneyModel, Listing, Look, Opens, PageModel, People, Person, Pressers, Shows,
-    journeys_in, pages_in,
+    Board, ButtonModel, JourneyModel, Listing, Look, Opens, PageModel, People, Person, Pressers,
+    Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -21,9 +21,10 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageBasket, PageButton, PageChoices, PageFact, PageField, PageFind, PageForm,
-    PageKept, PageLeft, PageList, PageNeed, PageOpens, PagePerson, PagePlan, PageRefusal,
-    PageSegment, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    Asks, FormWords, PageBasket, PageBoard, PageButton, PageChoices, PageCounts, PageFact,
+    PageField, PageFind, PageForm, PageKept, PageLeft, PageList, PageNeed, PageOpens, PagePerson,
+    PagePlan, PageRefusal, PageSegment, PageSort, PageStage, PageStep, PageWords, SignInByEmail,
+    SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -358,6 +359,13 @@ fn read_from(db: &dyn Db, project: Project, model: &JourneyModel) -> Option<(Str
     Some((group.api.clone(), at))
 }
 
+fn opened(opens: &Opens) -> PageOpens {
+    PageOpens {
+        segments: address(&opens.segments),
+        from: opens.from.clone(),
+    }
+}
+
 fn address(segments: &[Segment]) -> Vec<PageSegment> {
     segments
         .iter()
@@ -675,6 +683,8 @@ impl Page<'_> {
             },
             words: self.entry(&key)?,
             from: button.from.clone(),
+            above: button.above.clone(),
+            at: button.at.clone(),
             goes_to: button.goes_to.as_deref().map(address),
         })
     }
@@ -754,6 +764,7 @@ impl Page<'_> {
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
             list: None,
+            board: None,
             nothing: None,
             find: None,
             links: Vec::new(),
@@ -789,15 +800,84 @@ impl Page<'_> {
             .collect()
     }
 
+    /// What each row of the list `held` is read with.
+    fn item(&self, held: CodecId) -> Option<CodecId> {
+        match self.table.codecs.get(held.0 as usize)? {
+            Codec::List { item, .. } | Codec::Page { item } => Some(*item),
+            _ => None,
+        }
+    }
+
+    /// The cards of a board (area 22, "Boards").
+    fn board(&self, key: &str, board: &Board) -> Option<PageBoard> {
+        let word = |name: &str| self.entry(&format!("{key}.{name}"));
+        let item = self.item(self.table.routes.get(self.load as usize)?.output?)?;
+        let lookup = Lookup::new(self.db, self.project);
+        Some(PageBoard {
+            item,
+            card: self.words(&format!("{key}.card"))?,
+            none: word("none")?,
+            opens: board.opens.as_ref().map(opened),
+            facts: self.facts(key, &board.item, &board.facts)?,
+            buttons: self.pressed(key, &board.buttons),
+            rows: match &board.rows {
+                Some(rows) => Some(self.list(key, &board.item, rows, item, None, None)?),
+                None => None,
+            },
+            count: match &board.count {
+                Some(field) => {
+                    let ty = jadpo_check::journeys::asked_type(&lookup, &board.item, field)?;
+                    let Ty::Named(ty) = &ty else { return None };
+                    let Some(jadpo_check::types::Def::Enum { variants }) = lookup.def(ty) else {
+                        return None;
+                    };
+                    Some(PageCounts {
+                        field: field.clone(),
+                        values: variants.iter().map(|held| held.name.clone()).collect(),
+                        words: jadpo_check::translations::enum_words(self.db, self.project, ty)?
+                            .clone(),
+                        all: word("all")?,
+                    })
+                }
+                None => None,
+            },
+            sort: match board.sort.is_empty() {
+                true => None,
+                false => Some((
+                    word("sort")?,
+                    board
+                        .sort
+                        .iter()
+                        .map(|order| {
+                            Some(PageSort {
+                                name: order.name.clone(),
+                                field: order.field.clone(),
+                                desc: order.desc,
+                                words: word(&format!("sort.{}", order.name))?,
+                            })
+                        })
+                        .collect::<Option<_>>()?,
+                )),
+            },
+            more: match &board.after {
+                Some(after) => Some((after.clone(), word("more")?)),
+                None => None,
+            },
+        })
+    }
+
+    /// The rows of the list `rows.field` of `output`, which `held` reads, or
+    /// of `held` itself.
     fn list(
         &self,
         key: &str,
         output: &str,
         rows: &Listing,
+        mut held: CodecId,
+        none: Option<TranslationEntry>,
         after: Option<&String>,
     ) -> Option<PageList> {
         let codec = |id: CodecId| self.table.codecs.get(id.0 as usize);
-        let mut held = self.table.routes.get(self.load as usize)?.output?;
         if let Some(field) = &rows.field {
             let Codec::Object { fields, .. } = codec(held)? else {
                 return None;
@@ -807,23 +887,15 @@ impl Page<'_> {
             let at = declared.iter().position(|held| held.name == *field)?;
             held = *fields.get(at)?;
         }
-        let item = match codec(held)? {
-            Codec::List { item, .. } | Codec::Page { item } => *item,
-            _ => return None,
-        };
+        let item = self.item(held)?;
         let each = format!("{key}.each");
         Some(PageList {
             field: rows.field.clone(),
             item,
             each: self.words(&each)?,
-            none: self.entry(&format!("{key}.none"))?,
-            opens: rows
-                .opens
-                .as_ref()
-                .map(|Opens { segments, from }| PageOpens {
-                    segments: address(segments),
-                    from: from.clone(),
-                }),
+            none,
+            opens: rows.opens.as_ref().map(opened),
+            facts: self.facts(&each, &rows.item, &rows.facts)?,
             buttons: self.pressed(&each, &rows.buttons),
             more: match after {
                 Some(after) => Some((after.clone(), self.entry(&format!("{key}.more"))?)),
@@ -838,6 +910,8 @@ impl Page<'_> {
     fn general(&self, model: &PageModel) -> Option<PagePlan> {
         let key = jadpo_check::translations::page_key(&model.name);
         let word = |name: &str| self.entry(&format!("{key}.{name}"));
+        let load = self.table.routes.get(self.load as usize)?.output;
+        let mut board = None;
         let (facts, buttons, list) = match &model.shows {
             Shows::Record {
                 output,
@@ -846,7 +920,9 @@ impl Page<'_> {
                 rows,
             } => {
                 let list = match rows {
-                    Some(rows) => Some(self.list(&key, output, rows, None)?),
+                    Some(rows) => {
+                        Some(self.list(&key, output, rows, load?, Some(word("none")?), None)?)
+                    }
                     None => None,
                 };
                 (
@@ -858,8 +934,19 @@ impl Page<'_> {
             Shows::List { rows, after } => (
                 Vec::new(),
                 Vec::new(),
-                Some(self.list(&key, &rows.item, rows, after.as_ref())?),
+                Some(self.list(
+                    &key,
+                    &rows.item,
+                    rows,
+                    load?,
+                    Some(word("none")?),
+                    after.as_ref(),
+                )?),
             ),
+            Shows::Board(held) => {
+                board = Some(self.board(&key, held)?);
+                (Vec::new(), Vec::new(), None)
+            }
         };
         let find = match model.find_by.is_empty() {
             true => None,
@@ -896,6 +983,7 @@ impl Page<'_> {
             only: Vec::new(),
             facts,
             list,
+            board,
             nothing: match model.keeps {
                 true => Some(word("none")?),
                 false => None,

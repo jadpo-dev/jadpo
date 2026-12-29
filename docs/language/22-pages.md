@@ -20,8 +20,7 @@ A page reads from and sends to the app's routes, and never names a query or
 an action. So a route's sign-in, checks, limits and business logic apply to
 a page as they do to every other caller.
 
-So far Jadpo draws a page's words and buttons, with no form or styling
-([What is built](#what-is-built)).
+Some parts aren't built yet ([What is built](#what-is-built)).
 
 ## Journeys
 <!-- topic: journeys -->
@@ -1500,6 +1499,375 @@ title, with its links, so a page that loads something kept always has them.
 placeholders come from the page's own address. A journey's button can't have
 one: its page shows the record's next stage.
 
+## Boards
+<!-- topic: boards -->
+
+A `board` is a page people work from, such as the orders a kitchen has to
+cook. It shows a card for each record its route returns, with what can be done
+to it at the stage it is at. It goes in `pages/`, one to a file, and takes no
+JavaScript.
+
+```jadpo check project=workshop-board file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/types/overhaul_stage.jadpo hidden
+/// Where an overhaul is.
+type OverhaulStage = Enum {
+    queued
+    underway
+    mended
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/entities/overhaul.jadpo hidden
+use cycles/types { OverhaulStage }
+
+/// A bicycle to put right.
+entity Overhaul {
+    id: Uuid
+    cyclist: Text
+    due: CalendarDate
+    stage: OverhaulStage
+
+    lifecycle: {
+        initial: {
+            stage: OverhaulStage.queued
+        }
+        transitions: {
+            begin: {
+                when: stage == OverhaulStage.queued
+                set: {
+                    stage: OverhaulStage.underway
+                }
+            }
+            sign_off: {
+                when: stage == OverhaulStage.underway
+                set: {
+                    stage: OverhaulStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/entities/bike_part.jadpo hidden migrate=initial
+use cycles/entities { Overhaul }
+
+/// A part an overhaul needs.
+entity BikePart {
+    id: Uuid
+    overhaul_id: Overhaul.id {
+        on_delete: OnDelete.cascade
+    }
+    label: Text
+    fitted: Bool
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/types/bike_part_row.jadpo hidden
+use cycles/entities { BikePart }
+
+/// A part on a card.
+type BikePartRow = Output {
+    pick: [BikePart.id, BikePart.label, BikePart.fitted]
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/types/overhaul_row.jadpo hidden
+use cycles/entities { Overhaul }
+use cycles/types { BikePartRow }
+
+/// An overhaul on the board.
+type OverhaulRow = Output {
+    pick: [Overhaul.id, Overhaul.cyclist, Overhaul.due, Overhaul.stage]
+    bike_parts: List<BikePartRow>
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/queries/overhauls_to_do.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+
+/// The overhauls the workshop has, soonest first.
+query overhauls_to_do() -> List<OverhaulRow> {
+    from: Overhaul
+    order: [Overhaul.due asc]
+    limit: 200
+    include: {
+        bike_parts: {
+            via: BikePart.overhaul_id
+            order: [BikePart.label asc]
+            limit: 20
+        }
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/failures/overhaul_moved.jadpo hidden
+/// Someone else moved it on first.
+type OverhaulMoved = Failure {
+    kind: FailureKind.conflict
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/actions/begin_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Starts an overhaul.
+action begin_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.begin(overhaul_id) {
+        conflict: {
+            Overhaul.begin: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/actions/sign_off_overhaul.jadpo hidden
+use cycles/entities { Overhaul, OverhaulNotFound }
+use cycles/failures { OverhaulMoved }
+
+/// Says an overhaul is done.
+action sign_off_overhaul(overhaul_id: Overhaul.id) fails OverhaulMoved, OverhaulNotFound {
+    attempt Overhaul.sign_off(overhaul_id) {
+        conflict: {
+            Overhaul.sign_off: OverhaulMoved
+        }
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/actions/fit_bike_part.jadpo hidden migrate=initial
+use cycles/entities { BikePart, BikePartNotFound }
+
+/// Says a part is on the bicycle.
+action fit_bike_part(bike_part_id: BikePart.id) fails BikePartNotFound {
+    attempt BikePart.update(bike_part_id) {
+        set: {
+            fitted: true
+        }
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/routes/api_overhauls.jadpo hidden
+use cycles/entities { BikePart, Overhaul }
+use cycles/types { OverhaulRow }
+use cycles/actions { begin_overhaul, fit_bike_part, sign_off_overhaul }
+use cycles/queries { overhauls_to_do }
+
+/// Overhauls.
+routes ApiOverhauls {
+    prefix: /api/overhauls
+
+    /// What the workshop has to do.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<OverhaulRow>
+        run: overhauls_to_do()
+    }
+
+    /// Starts one.
+    POST /{overhaul_id: Overhaul.id}/begin {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: begin_overhaul(overhaul_id)
+    }
+
+    /// Says one is done.
+    POST /{overhaul_id: Overhaul.id}/sign-off {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: sign_off_overhaul(overhaul_id)
+    }
+
+    /// Says a part is on.
+    POST /bike_parts/{bike_part_id: BikePart.id}/fit {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: fit_bike_part(bike_part_id)
+    }
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/translations/en_gb.jadpo hidden
+translations {
+    workshop_board: "Workshop" {
+        all: "All"
+        sort: "Sort by" {
+            due: "Due first"
+            cyclist: "Name"
+        }
+        card: "{cyclist}'s bicycle"
+        show: {
+            stage: "Stage"
+            due: "Due"
+        }
+        each: "{label}" {
+            show: {
+                fitted: "Fitted"
+            }
+            actions: {
+                fit: "Fit the {label}"
+            }
+        }
+        actions: {
+            begin: "Begin"
+            sign_off: "Sign off" {
+                needs: "Fit every part first."
+            }
+        }
+        none: "Nothing to put right."
+    }
+    overhaul_stage: {
+        queued: "Waiting"
+        underway: "On the stand"
+        mended: "Ready to collect"
+    }
+    overhaul_moved: "Someone has already moved this one on."
+    overhaul_not_found: "That overhaul is gone."
+    bike_part_not_found: "That part is gone."
+}
+```
+
+```jadpo check project=workshop-board file=domains/cycles/pages/workshop_board.jadpo
+use cycles/types { BikePartRow, OverhaulRow, OverhaulStage }
+
+/// What the workshop has to put right.
+board WorkshopBoard {
+    path: /workshop
+    load: GET /api/overhauls
+    count: OverhaulRow.stage
+    sort: {
+        due: [OverhaulRow.due asc]
+        cyclist: [OverhaulRow.cyclist asc]
+    }
+    show: [stage, due]
+    rows: OverhaulRow.bike_parts
+    each: {
+        show: [fitted]
+        actions: {
+            fit: {
+                on_press: POST /api/overhauls/bike_parts/{bike_part_id}/fit
+                at: OverhaulStage.underway
+                button: Button.secondary
+            }
+        }
+    }
+    actions: {
+        begin: {
+            on_press: POST /api/overhauls/{overhaul_id}/begin
+            at: OverhaulStage.queued
+        }
+        sign_off: {
+            on_press: POST /api/overhauls/{overhaul_id}/sign-off
+            at: OverhaulStage.underway
+            needs: BikePartRow.fitted
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `load: GET /api/overhauls` | The route the cards come from, which returns a list. `find_by:` narrows it down, as on [any list](#general-pages). |
+| `count: OverhaulRow.stage` | Says how many cards there are at each value of an enum. Pressing one shows only those. |
+| `sort: { … }` | The orders the cards can be put in, each by one field, `asc` or `desc`. The first is the one they start in. |
+| `show: [stage, due]` | The fields each card shows beside their names. |
+| `rows: OverhaulRow.bike_parts` | The list each card holds: a field that is a `List` of an `Output`. |
+| `each: { … }` | What a row of that list shows, opens and can have done with it. |
+| `actions: { … }` | What can be done with a card. |
+| `at: OverhaulStage.queued` | The stage a button is offered at, or a list of them. Without it, the button is on every card. |
+| `goes_to: /overhauls/{overhaul_id}` | The page a card opens, if it opens one. |
+
+A button takes everything [any button](#buttons) does. Its placeholders come
+from the row it is in, then from the card. `needs: BikePartRow.fitted` waits until
+that is yes for every row on the card.
+
+The words are under the board's name:
+
+```jadpo fragment
+workshop_board: "Workshop" {
+    all: "All"
+    sort: "Sort by" {
+        due: "Due first"
+        cyclist: "Name"
+    }
+    card: "{cyclist}'s bicycle"
+    show: {
+        stage: "Stage"
+        due: "Due"
+    }
+    each: "{label}" {
+        show: {
+            fitted: "Fitted"
+        }
+        actions: {
+            fit: "Fit the {label}"
+        }
+    }
+    actions: {
+        begin: "Begin"
+        sign_off: "Sign off" {
+            needs: "Fit every part first."
+        }
+    }
+    none: "Nothing to put right."
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| the board's own, and its `say:` | Its title, and the text under it. | `say:` is optional |
+| `card:`, and its `say:` | What a card is called, and the text under it. | yes; `say:` is optional |
+| `all:` | What every card is called, beside how many there are. | yes, with `count:` |
+| `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
+| `none:` | What a board with no cards says. | yes |
+
+`show:`, `each:`, `actions:`, `find_by:`'s words and `links:` are worded as on
+[any page](#general-pages). A card whose list is empty says nothing of it.
+
+- **A button only goes where it can work.** When its action moves a record's
+  [lifecycle](05-data.md#lifecycle) on, offering it at a stage that move doesn't
+  start from is
+  [`journey.button_stage`](../errors/journey.button_stage.md), which says what
+  to write in `at:`.
+- **What was picked is in the address,** as in
+  `/workshop?_only=underway&_sort=due`. A press comes back to the same cards in
+  the same order, and two people can each keep a view of their own.
+- **Counts are of what the route returned,** so `count:` and `sort:` need a
+  `List`, not a `Page`. Give its query a `limit:` that covers a busy day.
+- **Two people may press at once.** The second is told what the failure's words
+  say, and sees the card as it is now.
+- **The board is as it was when it was opened.** It doesn't change by itself
+  yet: opening it again shows what is new.
+
 ## Drawing pages
 <!-- topic: drawing-pages -->
 
@@ -1771,6 +2139,7 @@ classes, which stay the same from release to release:
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
 | `.links` | A page's links to other pages |
+| `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
 
 **What `jadpo check` refuses:**
 
@@ -1806,6 +2175,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `only:` on a general page | Not built yet. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
+| Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
+| A board that changes by itself, and a press made offline | Not built yet. |
+| Finding a lifecycle move that no page offers | Not built yet. |
 | Choices that depend on an earlier answer, and a price that changes before paying | Not built yet. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |

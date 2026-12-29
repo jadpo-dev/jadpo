@@ -21,6 +21,7 @@ mod at_the_cause;
 mod audit;
 mod batch_write_order;
 mod batches;
+mod boards;
 mod bodies;
 mod bot_check;
 mod bulk_mail;

@@ -69,6 +69,7 @@ pub enum SyntaxKind {
     TYPE_KW,
     VAR_KW,
     ASC_KW,
+    BOARD_KW,
     DESC_KW,
     EMITTED_KW,
     END_KW,
@@ -207,7 +208,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 197] = [
+const ALL: [SyntaxKind; 198] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -271,6 +272,7 @@ const ALL: [SyntaxKind; 197] = [
     TYPE_KW,
     VAR_KW,
     ASC_KW,
+    BOARD_KW,
     DESC_KW,
     EMITTED_KW,
     END_KW,
@@ -536,6 +538,7 @@ impl SyntaxKind {
     pub fn from_contextual_keyword(text: &str) -> Option<SyntaxKind> {
         let kind = match text {
             "asc" => ASC_KW,
+            "board" => BOARD_KW,
             "desc" => DESC_KW,
             "emitted" => EMITTED_KW,
             "end" => END_KW,
@@ -624,6 +627,7 @@ impl SyntaxKind {
             TYPE_KW => "type",
             VAR_KW => "var",
             ASC_KW => "asc",
+            BOARD_KW => "board",
             DESC_KW => "desc",
             EMITTED_KW => "emitted",
             END_KW => "end",
@@ -713,6 +717,7 @@ macro_rules! T {
     [type] => { $crate::SyntaxKind::TYPE_KW };
     [var] => { $crate::SyntaxKind::VAR_KW };
     [asc] => { $crate::SyntaxKind::ASC_KW };
+    [board] => { $crate::SyntaxKind::BOARD_KW };
     [desc] => { $crate::SyntaxKind::DESC_KW };
     [emitted] => { $crate::SyntaxKind::EMITTED_KW };
     [end] => { $crate::SyntaxKind::END_KW };

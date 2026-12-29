@@ -269,6 +269,7 @@ opening
 order
 other
 outcome
+board
 page
 pair
 party
@@ -403,6 +404,7 @@ currency
 # `InvoiceNumber` and `UkCompanyNumber` (area 19, chunk 5.5i)
 payment
 card
+cards
 card_number
 invoice
 company

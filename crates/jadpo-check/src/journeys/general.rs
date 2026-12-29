@@ -12,6 +12,7 @@ use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, Decl, Expr};
 
+use super::board::{self, Board};
 use super::button::{self, ButtonModel};
 use super::form::{FieldModel, required};
 use super::{LOAD, Reader, form_address, journeys_in, params};
@@ -51,6 +52,8 @@ pub struct Listing {
     pub item: String,
     /// The page each row opens.
     pub opens: Option<Opens>,
+    /// The fields each shows beside their names.
+    pub facts: Vec<String>,
     /// What can be done with each.
     pub buttons: Vec<ButtonModel>,
 }
@@ -71,6 +74,8 @@ pub enum Shows {
         /// ones shown, when the route returns a `Page`.
         after: Option<String>,
     },
+    /// A board's cards.
+    Board(Board),
 }
 
 /// One page, without positions.
@@ -241,7 +246,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
 }
 
 /// Whether a page can show a field's value beside its name.
-fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
+pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
     if let Ty::Named(name) = lookup.structure(ty)
         && let Some(Def::Enum { variants }) = lookup.def(&name)
     {
@@ -277,7 +282,11 @@ impl<'a> Reader<'a> {
             leads: Vec::new(),
             problems: Vec::new(),
         };
-        let items = self.items(decl.member_list(), "a page", &ITEMS, &LATER);
+        let boards = decl.kind().is_some_and(|word| word.text() == "board");
+        let items = match boards {
+            true => self.items(decl.member_list(), "a board", &board::ITEMS, &board::LATER),
+            false => self.items(decl.member_list(), "a page", &ITEMS, &LATER),
+        };
         let get = |item: &str| {
             items
                 .iter()
@@ -363,6 +372,23 @@ impl<'a> Reader<'a> {
             _ => None,
         };
         let shows = match (listed, &route.output) {
+            (Some((Ty::Named(item), paged)), _) if boards => {
+                let after = match paged {
+                    true => self.after(route, load_at),
+                    false => None,
+                };
+                Shows::Board(self.board(&get, item, &path, &load, (paged, after)))
+            }
+            _ if boards => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{load}` doesn't return a list"),
+                    (load_at, "nothing to make cards of"),
+                    "A board shows a card for each record its route returns.",
+                    "Name a route whose `output:` is a `List` of an `Output`, or write a `page`",
+                );
+                return read;
+            }
             (Some((Ty::Named(item), paged)), _) => {
                 for item in ["show", "actions", "rows"] {
                     if let Some((_, span)) = get(item) {
@@ -383,14 +409,14 @@ impl<'a> Reader<'a> {
                     false => None,
                 };
                 Shows::List {
-                    rows: self.each(get("each"), None, item, &path),
+                    rows: self.each(get("each"), None, item, &path, None),
                     after,
                 }
             }
             (None, Some(Ty::Named(output))) => {
                 let rows = get("rows")
                     .and_then(|(member, key)| self.rows(member, key, output))
-                    .map(|(field, item)| self.each(get("each"), Some(field), &item, &path));
+                    .map(|(field, item)| self.each(get("each"), Some(field), &item, &path, None));
                 if let Some((_, span)) = get("each")
                     && get("rows").is_none()
                 {
@@ -411,6 +437,7 @@ impl<'a> Reader<'a> {
                     output,
                     moving: None,
                     row: false,
+                    card: None,
                 };
                 Shows::Record {
                     output: output.clone(),
@@ -563,7 +590,12 @@ impl<'a> Reader<'a> {
 
     /// `rows: BasketView.lines`: the list the page's record holds, as its
     /// field and what each row is.
-    fn rows(&mut self, member: &ast::Member, key: Span, output: &str) -> Option<(String, String)> {
+    pub(super) fn rows(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        output: &str,
+    ) -> Option<(String, String)> {
         let value = member.value();
         let span = value.as_ref().map_or(key, |value| self.span(value));
         let named = value
@@ -615,18 +647,21 @@ impl<'a> Reader<'a> {
     }
 
     /// `each: { goes_to: /styles/{style_id} actions: { } }`: the page a row
-    /// opens, and what can be done with it.
-    fn each(
+    /// opens, what it shows and what can be done with it. `card` is the
+    /// board's card that holds the list.
+    pub(super) fn each(
         &mut self,
         given: Option<(&ast::Member, Span)>,
         field: Option<String>,
         item: &str,
         path: &[Segment],
+        card: Option<&str>,
     ) -> Listing {
         let mut out = Listing {
             field,
             item: item.to_string(),
             opens: None,
+            facts: Vec::new(),
             buttons: Vec::new(),
         };
         let Some((member, _)) = given else {
@@ -635,11 +670,15 @@ impl<'a> Reader<'a> {
         for (what, entry, key) in self.items(
             member.block(),
             "a list's `each:`",
-            &["goes_to", "actions"],
+            &["goes_to", "show", "actions"],
             &[],
         ) {
             if what == "goes_to" {
                 out.opens = self.opened(&entry, key, item);
+                continue;
+            }
+            if what == "show" {
+                out.facts = self.facts(&entry, item);
                 continue;
             }
             let page = button::Page {
@@ -647,13 +686,14 @@ impl<'a> Reader<'a> {
                 output: item,
                 moving: None,
                 row: true,
+                card,
             };
             out.buttons = self.buttons("", &entry, &page);
         }
         out
     }
 
-    fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
+    pub(super) fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
         let (segments, span) = self.leads_to("goes_to", member, key)?;
         let mut from = Vec::new();
         for name in params(&segments) {

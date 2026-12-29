@@ -37,6 +37,8 @@ pub struct PagePlan {
     pub facts: Vec<PageFact>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
+    /// The cards of a board.
+    pub board: Option<PageBoard>,
     /// Its title while the browser keeps nothing for it to show.
     pub nothing: Option<TranslationEntry>,
     /// What it is searched by.
@@ -62,15 +64,58 @@ pub struct PageList {
     pub item: CodecId,
     /// What each row is called, and the text under that.
     pub each: PageWords,
-    /// What is said when there are none.
-    pub none: TranslationEntry,
+    /// What is said when there are none; a board's card with no rows says
+    /// nothing.
+    pub none: Option<TranslationEntry>,
     /// The page a row opens.
     pub opens: Option<PageOpens>,
+    /// The fields each shows beside their names.
+    pub facts: Vec<PageFact>,
     /// What can be done with each.
     pub buttons: Vec<PageButton>,
     /// The field of the route's input that asks for the rows after, and the
     /// link to them.
     pub more: Option<(String, TranslationEntry)>,
+}
+
+/// What staff work from (area 22, "Boards"; chunk PG9): a card for each
+/// record the page's route returns.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageBoard {
+    pub item: CodecId,
+    /// What each card is called, and the text under that.
+    pub card: PageWords,
+    /// What is said when there are none.
+    pub none: TranslationEntry,
+    pub opens: Option<PageOpens>,
+    pub facts: Vec<PageFact>,
+    pub buttons: Vec<PageButton>,
+    /// The list each card holds.
+    pub rows: Option<PageList>,
+    pub count: Option<PageCounts>,
+    /// What is said before the orders it can be put in, and each; the first
+    /// is the one it starts in.
+    pub sort: Option<(TranslationEntry, Vec<PageSort>)>,
+    /// As [`PageList::more`].
+    pub more: Option<(String, TranslationEntry)>,
+}
+
+/// How many cards there are at each value of an enum.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageCounts {
+    pub field: String,
+    pub values: Vec<String>,
+    /// What each value is called, and all of them.
+    pub words: TranslationEntry,
+    pub all: TranslationEntry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSort {
+    pub name: String,
+    pub field: String,
+    pub desc: bool,
+    pub words: TranslationEntry,
 }
 
 /// An address each row fills in for itself.
@@ -260,8 +305,11 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 30] = [
+pub const LOOK_CLASSES: [&str; 33] = [
     "basket",
+    "board",
+    "counts",
+    "sorts",
     "count",
     "first",
     "line",
@@ -352,6 +400,11 @@ pub struct PageButton {
     /// The field of its row that gives each placeholder of the route which
     /// the page's own address doesn't.
     pub from: Vec<(String, String)>,
+    /// Those the board's card that holds its row fills, the same way.
+    pub above: Vec<(String, String)>,
+    /// The field of its board's card that holds a stage, and the stages it
+    /// is offered at.
+    pub at: Option<(String, Vec<String>)>,
     /// The page it opens once it has worked, its placeholders the page's
     /// own; `None` for the same page again.
     pub goes_to: Option<Vec<PageSegment>>,
@@ -455,8 +508,13 @@ impl PageStage {
 impl PagePlan {
     /// Whether something on it is sent to its own address.
     pub fn is_sent_to(&self) -> bool {
-        let rows = self.list.iter().any(|list| !list.buttons.is_empty());
-        rows || self.stages.iter().any(|stage| !stage.buttons.is_empty())
+        let board = self.board.iter();
+        let offers = board.clone().any(|board| !board.buttons.is_empty());
+        let rows = board
+            .filter_map(|board| board.rows.as_ref())
+            .chain(&self.list)
+            .any(|list| !list.buttons.is_empty());
+        offers || rows || self.stages.iter().any(|stage| !stage.buttons.is_empty())
     }
 
     /// `GET /orders/{order_id}`, as a route's label is written.

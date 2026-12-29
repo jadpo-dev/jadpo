@@ -1537,8 +1537,8 @@ impl AstNode for PageDecl {
 }
 
 impl PageDecl {
-    pub fn page_kw_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, PAGE_KW)
+    pub fn kind(&self) -> Option<SyntaxToken> {
+        support::token_in(&self.syntax, &[PAGE_KW, BOARD_KW])
     }
     pub fn name(&self) -> Option<Name> {
         support::child(&self.syntax)

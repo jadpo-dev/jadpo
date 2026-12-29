@@ -435,13 +435,14 @@ them to be built without waiting for a look at each (2026-12-28).
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
   is given, the routes it may call and its settings. Its script can reach the
   app only through those. Names to confirm.
-- [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
-  `load_one:`. Changes reach open pages through channels (area 12), and a
-  press made offline is kept or refused as the page says. A lifecycle move that
+- [ ] **PG9 Boards** `opus · xhigh`: `board` is built, without a script. Left:
+  `load_one:`, so that changes reach open boards through channels (area 12), and
+  a press made offline, kept or refused as the page says. A lifecycle move that
   no page or board offers is found here, since until then the staff half of an
-  app has nowhere to offer its moves. A general page's `only:` comes with
-  them.
-  Rows: area 22, "`only:` on a general page".
+  app has nowhere to offer its moves. A general page's `only:` comes with them.
+  Names to confirm.
+  Rows: area 22, "`only:` on a general page"; "A board that changes by itself,
+  and a press made offline"; "Finding a lifecycle move that no page offers".
 - [ ] **PG10 Baskets** `opus · high`: a basket in a form, and one kept
   between visits, are built. Left: choices that depend on each other, and a
   price that changes before paying. Names to confirm.

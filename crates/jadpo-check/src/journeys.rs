@@ -8,6 +8,7 @@
 //! lifecycle: a stage the app gains later is an error here until the page
 //! covers it.
 
+mod board;
 mod button;
 mod form;
 mod general;
@@ -33,6 +34,7 @@ use crate::types::{Const, Def, Ty, TypeView};
 pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show", "stages"];
 
 pub use self::kept::{KeptModel, kept_records};
+pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
@@ -205,6 +207,7 @@ impl PageModel {
         match &self.shows {
             Shows::Record { rows, .. } => rows.as_ref(),
             Shows::List { rows, .. } => Some(rows),
+            Shows::Board(board) => board.rows.as_ref(),
         }
     }
 
@@ -213,6 +216,7 @@ impl PageModel {
         let own: &[ButtonModel] = match &self.shows {
             Shows::Record { buttons, .. } => buttons,
             Shows::List { .. } => &[],
+            Shows::Board(board) => &board.buttons,
         };
         own.iter()
             .chain(self.rows().into_iter().flat_map(|rows| &rows.buttons))
@@ -231,12 +235,27 @@ impl PageModel {
         out
     }
 
-    /// The fields it shows beside their names, and of what.
-    fn facts(&self) -> (&str, &[String]) {
-        match &self.shows {
-            Shows::Record { output, facts, .. } => (output, facts),
-            Shows::List { rows, .. } => (&rows.item, &[]),
+    /// The fields it shows beside their names or counts by, and of what.
+    fn facts(&self) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        let (own, facts, count) = match &self.shows {
+            Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
+            Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
+            Shows::Board(board) => (
+                board.item.as_str(),
+                board.facts.as_slice(),
+                board.count.as_ref(),
+            ),
+        };
+        out.extend(facts.iter().map(|name| (own, name.as_str())));
+        if let Some(count) = count.filter(|count| !facts.contains(count)) {
+            out.push((own, count));
         }
+        if let Some(rows) = self.rows() {
+            let facts = rows.facts.iter();
+            out.extend(facts.map(|name| (rows.item.as_str(), name.as_str())));
+        }
+        out
     }
 }
 
@@ -254,17 +273,14 @@ pub fn form_address(segments: &[Segment]) -> &[Segment] {
 /// has the words for.
 pub fn any_asks(db: &dyn Db, project: Project) -> bool {
     let lookup = Lookup::new(db, project);
-    let says_yes = |of: &str, facts: &[String]| {
-        facts.iter().any(|name| {
-            asked_type(&lookup, of, name)
-                .is_some_and(|ty| lookup.representation(&ty) == Some(crate::types::Prim::Bool))
-        })
+    let says_yes = |of: &str, name: &str| {
+        asked_type(&lookup, of, name)
+            .is_some_and(|ty| lookup.representation(&ty) == Some(crate::types::Prim::Bool))
     };
     if models(db, project).any(|page| {
-        let (of, facts) = page.facts();
         !page.find_by.is_empty()
             || page.buttons().any(|button| !button.fields.is_empty())
-            || says_yes(of, facts)
+            || page.facts().iter().any(|(of, name)| says_yes(of, name))
     }) {
         return true;
     }
@@ -272,7 +288,7 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
         journeys_in(db, project, *file).iter().any(|read| {
             read.model.as_ref().is_some_and(|model| {
                 model.form.is_some()
-                    || says_yes(&model.output, &model.facts)
+                    || model.facts.iter().any(|name| says_yes(&model.output, name))
                     || model
                         .stages
                         .iter()
@@ -324,7 +340,10 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
             if let Some(model) = &read.model {
                 let asked = model.asked(db, project);
-                let facts = (model.output.as_str(), model.facts.as_slice());
+                let facts = model.facts.iter();
+                let facts = facts
+                    .map(|name| (model.output.as_str(), name.as_str()))
+                    .collect();
                 let page = (read.name.as_str(), &read.stages_span);
                 out.extend(unworded(db, project, page, asked, facts));
             }
@@ -405,14 +424,14 @@ fn unworded(
     project: Project,
     (page, at): (&str, &Span),
     asked: Vec<(&str, &FieldModel)>,
-    (output, facts): (&str, &[String]),
+    facts: Vec<(&str, &str)>,
 ) -> Vec<Diagnostic> {
     let lookup = Lookup::new(db, project);
     let mut out: Vec<Diagnostic> = Vec::new();
     let asked = asked
         .into_iter()
         .map(|(input, field)| (input, field.name.as_str(), "asks for"));
-    let shown = facts.iter().map(|name| (output, name.as_str(), "shows"));
+    let shown = facts.into_iter().map(|(of, name)| (of, name, "shows"));
     for (of, field, does) in asked.chain(shown) {
         let Some(name) = asked_type(&lookup, of, field) else {
             continue;
@@ -740,6 +759,7 @@ impl<'a> Reader<'a> {
                         lifecycle: &followed.lifecycle,
                     }),
                     row: false,
+                    card: None,
                 };
                 let mut stages: Vec<StageModel> = followed
                     .stages

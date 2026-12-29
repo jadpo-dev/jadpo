@@ -6,7 +6,7 @@
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageList, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+    PageButton, PageField, PageNeed, PagePlan, PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -89,7 +89,14 @@ pub(super) async fn answer(
     if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
         let stage = stage(app, page, &response.body);
         let found = page.find.iter().flat_map(|find| &find.fields);
-        let rows = page.list.iter().flat_map(|list| &list.buttons);
+        let board = page.board.iter();
+        let lists = board
+            .clone()
+            .filter_map(|board| board.rows.as_ref())
+            .chain(&page.list);
+        let rows = lists
+            .flat_map(|list| &list.buttons)
+            .chain(board.flat_map(|board| &board.buttons));
         let found = found.chain(rows.flat_map(|button| &button.fields));
         let fields = stage.into_iter().flat_map(|(_, stage)| {
             stage
@@ -133,6 +140,8 @@ pub(super) async fn answer(
 const PRESS: &str = "_press";
 /// Where a button of a list's row says it is, in place of a stage.
 const EACH: &str = "each";
+/// Where a button of a board's card says it is.
+const CARD: &str = "card";
 /// What a row's button is about: each placeholder the row fills, after its
 /// name.
 const ROW: &str = "_row.";
@@ -172,10 +181,12 @@ async fn pressed(
     let pressed = field(PRESS)
         .and_then(|press| press.split_once('.'))
         .and_then(|(stage, name)| {
-            let rows = page.list.as_ref().filter(|_| stage == EACH);
-            let buttons = match rows {
-                Some(list) => &list.buttons,
-                None => {
+            let board = page.board.as_ref();
+            let rows = board.map_or(&page.list, |board| &board.rows);
+            let buttons = match (rows, board) {
+                (Some(list), _) if stage == EACH => &list.buttons,
+                (_, Some(board)) if stage == CARD => &board.buttons,
+                _ => {
                     let held = page.stages.iter().find(|held| held.name == stage)?;
                     &held.buttons
                 }
@@ -184,6 +195,7 @@ async fn pressed(
             let row = button
                 .from
                 .iter()
+                .chain(&button.above)
                 .map(|(param, _)| Some((param.clone(), field(&format!("{ROW}{param}"))?.into())))
                 .collect::<Option<Vec<(String, String)>>>()?;
             Some((Pressed::new(stage, name, row), button))
@@ -723,7 +735,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
     Some(Body {
         above: alert(&above),
         title: escape_html(&title),
-        inside: listing::find(reader, find, &shown.searched.answers, &wrong, shown.listed)?,
+        inside: listing::find(reader, find, shown.searched, &wrong, shown.listed)?,
     })
 }
 
@@ -834,7 +846,8 @@ pub(super) fn message(text: &str) -> Body {
 fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
     let json = serde_json::from_slice(answered).ok()?;
     // A list has nothing of its own to say.
-    if page.list.as_ref().is_some_and(|list| list.field.is_none()) {
+    let listed = page.list.as_ref().is_some_and(|list| list.field.is_none());
+    if listed || page.board.is_some() {
         return Some((Value::None, page.stages.first()?));
     }
     let output = app.table.routes.get(page.load as usize)?.output?;
@@ -874,12 +887,21 @@ fn body(
         inside = format!("<p>{}</p>", escape_html(&say));
     }
     if let Some(find) = &page.find {
-        let answers = &shown.searched.answers;
-        inside.push_str(&listing::find(reader, find, answers, &[], shown.listed)?);
+        inside.push_str(&listing::find(
+            reader,
+            find,
+            shown.searched,
+            &[],
+            shown.listed,
+        )?);
     }
     if let Some(list) = &page.list {
         let answered = serde_json::from_slice(answered).ok()?;
-        inside.push_str(&listing::rows(reader, shown, list, &answered)?);
+        inside.push_str(&listing::rows(reader, shown, list, &answered, None)?);
+    }
+    if let Some(board) = &page.board {
+        let answered = serde_json::from_slice(answered).ok()?;
+        inside.push_str(&super::board::drawn(reader, shown, board, &answered)?);
     }
     inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();
@@ -905,7 +927,7 @@ fn press(
     stage: &str,
     button: &PageButton,
     record: &Value,
-    row: Option<(usize, Vec<(String, String)>)>,
+    row: Option<(&str, Vec<(String, String)>)>,
 ) -> Option<String> {
     let Reader { locale, plan, .. } = reader;
     let name = &button.name;
@@ -964,23 +986,47 @@ fn press(
     Some(out)
 }
 
-/// The buttons of the row `item`, the `at`th of the list, sent as `sent`.
+/// One row of a list, or a board's card: its place in it, what it holds,
+/// and that as it was sent.
+#[derive(Clone, Copy)]
+pub(super) struct Row<'a> {
+    pub at: &'a str,
+    pub item: &'a Value,
+    pub sent: &'a serde_json::Value,
+}
+
+/// The buttons of `row`, which the board's `card` holds when that is
+/// another: those offered at the stage the card is at.
 pub(super) fn row_buttons(
     reader: Reader<'_>,
     shown: &Shown<'_>,
-    list: &PageList,
-    at: usize,
-    item: &Value,
-    sent: &serde_json::Value,
+    buttons: &[PageButton],
+    row: Row<'_>,
+    card: Option<Row<'_>>,
 ) -> Option<String> {
     let mut out = String::new();
-    for button in &list.buttons {
-        let row = button
-            .from
-            .iter()
-            .map(|(param, held)| Some((param.clone(), listing::text(sent.get(held)?))))
+    let holds = card.unwrap_or(row);
+    let stage = match card.is_none() && shown.page.board.is_some() {
+        true => CARD,
+        false => EACH,
+    };
+    for button in buttons {
+        if let Some((held, stages)) = &button.at {
+            let Value::Variant(at) = field(holds.item, held)? else {
+                return None;
+            };
+            if !stages.iter().any(|stage| **stage == *at.name) {
+                continue;
+            }
+        }
+        let own = button.from.iter().map(|from| (from, row.sent));
+        let above = button.above.iter().map(|from| (from, holds.sent));
+        let filled = own
+            .chain(above)
+            .map(|((param, held), sent)| Some((param.clone(), listing::text(sent.get(held)?))))
             .collect::<Option<_>>()?;
-        out.push_str(&press(reader, shown, EACH, button, item, Some((at, row)))?);
+        let about = Some((row.at, filled));
+        out.push_str(&press(reader, shown, stage, button, row.item, about)?);
     }
     Some(match out.is_empty() {
         true => out,

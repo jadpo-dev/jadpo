@@ -151,7 +151,11 @@ pub fn posted_with(
     )
 }
 
-fn answer(root: &Path, request: jadpo_runtime::http::Request) -> jadpo_runtime::http::Response {
+fn answer(root: &Path, mut request: jadpo_runtime::http::Request) -> jadpo_runtime::http::Response {
+    if let Some((path, query)) = request.path.clone().split_once('?') {
+        request.path = path.to_string();
+        request.query = Some(query.to_string());
+    }
     let loaded = jadpo_db::load(root);
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
     let host = Harness::new(NoStore);

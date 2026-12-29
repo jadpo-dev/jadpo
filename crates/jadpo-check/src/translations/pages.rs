@@ -28,7 +28,7 @@ use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
-    ButtonModel, FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in,
+    Board, ButtonModel, FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
@@ -261,7 +261,7 @@ fn general_words(
     };
     let about = match &model.shows {
         Shows::Record { output, .. } => written(lookup, output),
-        Shows::List { .. } => Shown {
+        Shows::List { .. } | Shows::Board(_) => Shown {
             of: page.clone(),
             fields: Vec::new(),
         },
@@ -330,7 +330,10 @@ fn general_words(
             &row,
             format!("The text under each row of the page `{page}`."),
         );
+        fact_words(&format!("{key}.each"), page, &rows.facts, say);
         presses(&format!("{key}.each"), &rows.buttons, &row, say);
+    }
+    if model.rows().is_some() || matches!(model.shows, Shows::Board(_)) {
         say(
             format!("{key}.none"),
             Kind::PageWords,
@@ -338,7 +341,7 @@ fn general_words(
             format!("What the page `{page}` says when its list is empty."),
         );
     }
-    if model.keeps && model.rows().is_none() {
+    if model.keeps && matches!(model.shows, Shows::Record { rows: None, .. }) {
         say(
             format!("{key}.none"),
             Kind::PageWords,
@@ -346,16 +349,25 @@ fn general_words(
             format!("The title of the page `{page}` while there is nothing to show."),
         );
     }
+    let after = match &model.shows {
+        Shows::List { after, .. } => after.as_ref(),
+        Shows::Board(board) => board.after.as_ref(),
+        Shows::Record { .. } => None,
+    };
+    if after.is_some() {
+        say(
+            format!("{key}.more"),
+            Kind::PageWords,
+            &nothing,
+            format!("The link to the rows after those the page `{page}` shows."),
+        );
+    }
     match &model.shows {
-        Shows::List { after, .. } => {
-            if after.is_some() {
-                say(
-                    format!("{key}.more"),
-                    Kind::PageWords,
-                    &nothing,
-                    format!("The link to the rows after those the page `{page}` shows."),
-                );
-            }
+        Shows::List { .. } => {}
+        Shows::Board(board) => {
+            let card = written(lookup, &board.item);
+            board_words(key, page, board, &card, say);
+            presses(key, &board.buttons, &card, say);
         }
         Shows::Record { facts, buttons, .. } => {
             fact_words(key, page, facts, say);
@@ -368,6 +380,58 @@ fn general_words(
             Kind::PageWords,
             &nothing,
             format!("The link `{name}` on the page `{page}`."),
+        );
+    }
+}
+
+/// What a board says of its cards, but for their buttons (area 22,
+/// "Boards").
+fn board_words(
+    key: &str,
+    page: &str,
+    board: &Board,
+    card: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+    };
+    say(
+        format!("{key}.card"),
+        Kind::PageWords,
+        card,
+        format!("What each card of the board `{page}` is called."),
+    );
+    say(
+        format!("{key}.card.{SAY}"),
+        Kind::PageText,
+        card,
+        format!("The text under the name of each card of the board `{page}`."),
+    );
+    fact_words(key, page, &board.facts, say);
+    if board.count.is_some() {
+        say(
+            format!("{key}.all"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the board `{page}` calls every one of them, beside how many there are."),
+        );
+    }
+    if !board.sort.is_empty() {
+        say(
+            format!("{key}.sort"),
+            Kind::PageWords,
+            &nothing,
+            format!("What is said before the orders the board `{page}` can be put in."),
+        );
+    }
+    for order in &board.sort {
+        say(
+            format!("{key}.sort.{}", order.name),
+            Kind::PageWords,
+            &nothing,
+            format!("The order `{}` on the board `{page}`.", order.name),
         );
     }
 }

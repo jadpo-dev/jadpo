@@ -32,6 +32,17 @@ const ITEMS: [&str; 6] = [
     "goes_to",
 ];
 
+/// What a board's button holds.
+const ON_A_CARD: [&str; 7] = [
+    "on_press",
+    "at",
+    "button",
+    "fields",
+    "needs",
+    "if_refused",
+    "goes_to",
+];
+
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
 /// app may still have a `Button` of its own.
 const LOOKS: &str = "Button";
@@ -72,6 +83,11 @@ pub struct ButtonModel {
     /// Each placeholder of the route that the button's row fills, and the
     /// field that does.
     pub from: Vec<(String, String)>,
+    /// Those the card that holds its row fills, the same way.
+    pub above: Vec<(String, String)>,
+    /// The field of its card that holds the stage, and those it is offered
+    /// at; `None` for all of them.
+    pub at: Option<(String, Vec<String>)>,
     /// The page it opens once it has worked, when that isn't its own again.
     pub goes_to: Option<Vec<Segment>>,
 }
@@ -145,6 +161,8 @@ pub(super) struct Page<'m> {
     pub moving: Option<Moving<'m>>,
     /// Whether `output` is one row of its list.
     pub row: bool,
+    /// The board's card it is on, which holds the row when that is another.
+    pub card: Option<&'m str>,
 }
 
 /// The entity whose lifecycle a page follows, and its stage field.
@@ -193,7 +211,10 @@ impl Reader<'_> {
         page: &Page<'_>,
     ) -> Option<ButtonModel> {
         let before = self.out.len();
-        let items = self.items(entry.block(), "a button", &ITEMS, &[]);
+        let items = match page.card {
+            Some(_) => self.items(entry.block(), "a board's button", &ON_A_CARD, &[]),
+            None => self.items(entry.block(), "a button", &ITEMS, &[]),
+        };
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
         let Some((_, press, key)) = get("on_press") else {
             // A misspelt item has said so already.
@@ -215,9 +236,23 @@ impl Reader<'_> {
         let has = params(page.segments);
         let kept = super::kept_records(self.db, self.project);
         let mut from = Vec::new();
+        let mut above = Vec::new();
+        let holder = page.card.filter(|card| *card != page.output);
         let mut unfilled = None;
         for name in params(&route.segments) {
             if has.contains(&name) || kept.fills(route, name) {
+                continue;
+            }
+            // What a card's row doesn't say, its card does.
+            if let Some(card) = holder
+                && self
+                    .filled(page.output, name)
+                    .is_none_or(|field| !self.fills(route, name, page.output, &field))
+                && let Some(field) = self
+                    .filled(card, name)
+                    .filter(|field| self.fills(route, name, card, field))
+            {
+                above.push((name.to_string(), field));
                 continue;
             }
             match self.filled(page.output, name).filter(|_| page.row) {
@@ -275,6 +310,21 @@ impl Reader<'_> {
         if let (Some(moves), Some(moving)) = (action, page.moving) {
             self.can_run(stage, &name, press_at.clone(), &label, moves, moving);
         }
+        let offered = get("at")
+            .zip(page.card)
+            .and_then(|((_, member, key), card)| self.at(member, key.clone(), card));
+        if let (Some(moves), Some(card)) = (action, page.card)
+            && self.out.len() == before
+        {
+            self.can_run_at(
+                &name,
+                press_at.clone(),
+                route,
+                moves,
+                offered.as_ref(),
+                card,
+            );
+        }
         let fields = self.asked(get("fields"), route, press_at);
         let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
         let refused = self.button_refused(
@@ -303,6 +353,8 @@ impl Reader<'_> {
             needs,
             refused,
             from,
+            above,
+            at: offered,
             goes_to,
         })
     }
@@ -499,7 +551,11 @@ impl Reader<'_> {
                 .fields(ty)
                 .unwrap_or_default()
                 .iter()
-                .filter(|field| field.declared == Ty::Prim(Prim::Bool))
+                // A `Bool` picked from a record is still one.
+                .filter(|field| {
+                    !matches!(self.lookup.structure(&field.declared), Ty::Nullable(_))
+                        && self.lookup.representation(&field.declared) == Some(Prim::Bool)
+                })
                 .map(|field| field.name.clone())
                 .collect()
         };
