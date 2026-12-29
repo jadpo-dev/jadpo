@@ -434,7 +434,9 @@ them to be built without waiting for a look at each (2026-12-28).
   you choose the new one".
 - [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
   is given, the routes it may call and its settings. Its script can reach the
-  app only through those. Names to confirm.
+  app only through those, and starts from Jadpo's own, which is built
+  ([Pages with a script](language/22-pages.md#pages-with-a-script)). Names to
+  confirm.
 - [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
   `load_one:`. Changes reach open pages through channels (area 12), and a
   press made offline is kept or refused as the page says. A lifecycle move that

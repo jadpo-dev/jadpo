@@ -851,7 +851,7 @@ shown in UTC, and says so. Someone `only:` leaves out gets 403
 | Header | What it does |
 |---|---|
 | `Cache-Control: no-store` | No cache keeps a page, which may show one person's record. |
-| `Content-Security-Policy` | No script runs, no style but Jadpo's is used, nothing loads from another site, and no other site can put the page in a frame. |
+| `Content-Security-Policy` | No script runs but [Jadpo's own](#pages-with-a-script), on a page that has it, no style but Jadpo's is used, nothing loads from another site, and no other site can put the page in a frame. |
 | `X-Content-Type-Options: nosniff` | A browser reads the page only as HTML. |
 | `Referrer-Policy: same-origin` | Another site isn't told the page's address. |
 
@@ -986,6 +986,45 @@ is taken", isn't reported.
 Set `JADPO_RECORD_FAILING_REQUESTS=false` to turn reports off, or `true` to
 record refusals too. [A page's report](17-debugging-and-review.md#a-pages-report)
 says what is in one and how to replay it.
+
+## Pages with a script
+<!-- topic: pages-with-a-script -->
+
+Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
+when something on it can stay up to date, or be sent, without loading the page
+again. Nothing built so far needs that, so no page has the script yet.
+
+Every page works without it. If JavaScript is off or the file doesn't arrive,
+each button is still an ordinary form and each link an ordinary link.
+
+A page with the script is sent, besides [what every page
+is](#drawing-pages):
+
+| What | Why |
+|---|---|
+| One file, `/_jadpo/page-<hash>.js`, about 5 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| `script-src` in its policy, with that file's hash | That file runs and nothing else does, whatever else your app serves. |
+| `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
+| `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
+| `jadpo-unsettled`, a header on some refusals | What was pressed may still be done, so pressing again sends the same key. |
+
+**When the page brings itself up to date,** the person keeps their place, the
+text they have marked, and whatever they have typed. Everything else is
+the server's. If there is no longer anywhere to put what they typed, the page
+says there is a newer version and leaves it to them to load it.
+
+**When a button is pressed,** the page sends what the browser would have sent,
+and shows what the server answers, a refusal included. It can't be pressed
+twice while that runs. If the connection drops, the page says so and keeps what
+was typed, and pressing again does it once.
+
+What changes is read out by a screen reader when it next pauses, and the focus
+stays where it is unless the person pressed something. What the script says is
+[Jadpo's own words](10-configuration-and-time.md#jadpos-and-packages-text), which
+you can reword.
+
+A form of several steps is always sent by the browser, so its Back button goes
+from step to step.
 
 ## How pages look
 <!-- topic: how-pages-look -->
@@ -1147,6 +1186,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
+| Jadpo's script, on a page that needs it | Built. No page needs it yet. |
 | Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
 
 ### Errors
