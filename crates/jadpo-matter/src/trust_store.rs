@@ -24,6 +24,7 @@ use p256::ecdsa::VerifyingKey;
 use rs_matter_cert::x509::cert::PaaCert;
 use serde::{Deserialize, Serialize};
 
+use crate::attestation::{Certificates, Issued};
 use crate::x509::{Cert, KEY_ID_LEN, hex, unhex};
 
 /// The production half as the last release read it from the CSA's ledger.
@@ -308,7 +309,53 @@ pub struct TrustStore {
     pub test: Authorities,
 }
 
+/// What a store says of a paired device's certificates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Revocation {
+    /// No list the store has names one, and every list that may was read.
+    Clear,
+    /// A list that may name one couldn't be read.
+    Unknown,
+    /// A list names one.
+    Revoked,
+}
+
 impl TrustStore {
+    /// What this store's lists say of the device whose certificates are
+    /// `certificates`, as they were kept when it paired: the revocation
+    /// check of [`crate::attestation::verify`], asked again without the
+    /// device. `None` when they don't read.
+    pub fn revocation(&self, certificates: &Certificates) -> Option<Revocation> {
+        let read = |issued: &Issued| {
+            Some((
+                unhex(&issued.issuer_key_id).filter(|id| id.len() == KEY_ID_LEN)?,
+                Base64::decode_vec(&issued.issuer).ok()?,
+                unhex(&issued.serial).filter(|serial| !serial.is_empty())?,
+            ))
+        };
+        let both = [
+            read(&certificates.device)?,
+            read(&certificates.intermediate)?,
+        ];
+        let halves = [&self.production, &self.test];
+        if halves.iter().any(|half| {
+            both.iter()
+                .any(|(key_id, issuer, serial)| half.is_revoked(key_id, issuer, serial))
+        }) {
+            return Some(Revocation::Revoked);
+        }
+        let issuers = both.map(|(key_id, _, _)| key_id);
+        let vendors = [certificates.vendor_id];
+        let unread = halves
+            .iter()
+            .any(|half| half.unread_for(&issuers, &vendors).next().is_some());
+        Some(if unread {
+            Revocation::Unknown
+        } else {
+            Revocation::Clear
+        })
+    }
+
     /// The store this release carries.
     pub fn built_in() -> Result<TrustStore, StoreError> {
         TrustStore::read(PRODUCTION, TEST)
