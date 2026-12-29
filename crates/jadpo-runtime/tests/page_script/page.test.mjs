@@ -778,11 +778,12 @@ test('a page nobody is looking at waits, and one replaced by a page that does no
 });
 
 const keeps = (row, key) => `<form method="post" data-keep><input type="hidden" name="_key" value="${key}"><input type="hidden" name="_row.id" value="${row}"><button type="submit" name="_press" value="card.start" id="${row}">Start ${row}</button></form>`;
-// A board of two cards, whose server is out of reach while `away`.
+// A board of two cards, whose server is out of reach while `away`, and loses
+// presses while `deaf`.
 function board() {
   const held = { away: false, done: [], turn: 0 };
   held.draws = ({ method, body }, response) => {
-    if (held.away) { response.destroy(); return; }
+    if (held.away || (held.deaf && method === 'POST')) { response.destroy(); return; }
     const sent = new URLSearchParams(body);
     if (method === 'POST') {
       if (held.refuses) { drawn(response, held.cards(), { status: 409, above: refused('Moved on'), live: ' data-press' }); return; }
@@ -823,7 +824,9 @@ test('a kept press outlives the page being loaded again, and one that is refused
     await tab.sees(HELD('a'));
     // The first try has gone, so it can't be answered once this is back.
     await until(() => asked.some(({ method }) => method === 'POST'), 'the first try');
-    // Held back from sending while the page loads.
+    // Pages load again before a press is heard, so it can't be sent by the
+    // page being left.
+    held.deaf = true;
     held.away = false;
     held.refuses = true;
     await tab.loaded(async () => {
@@ -831,6 +834,7 @@ test('a kept press outlives the page being loaded again, and one that is refused
       // The browser asks first, since it would be lost with the tab.
       await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
     });
+    held.deaf = false;
     await tab.sees("document.querySelector('.refused')?.textContent === 'Moved on'");
     assert.equal(await tab.see(HELD('a')), false);
     const sent = asked.filter(({ method }) => method === 'POST').map(({ body }) => new URLSearchParams(body).get('_key'));
