@@ -15,15 +15,24 @@ use crate::tree;
 use crate::types::{Def, Ty, TypeView, transition_key};
 
 /// What a `board` holds.
-pub(super) const ITEMS: [&str; 11] = [
-    "path", "load", "find_by", "count", "sort", "show", "rows", "each", "goes_to", "actions",
+pub(super) const ITEMS: [&str; 12] = [
+    "path",
+    "load",
+    "refresh_on",
+    "find_by",
+    "count",
+    "sort",
+    "show",
+    "rows",
+    "each",
+    "goes_to",
+    "actions",
     "links",
 ];
 
 /// What a board will hold, each a later chunk's.
-pub(super) const LATER: [&str; 5] = [
+pub(super) const LATER: [&str; 4] = [
     "only",
-    "load_one",
     "component",
     "supported_platforms",
     "platform_overrides",

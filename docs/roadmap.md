@@ -437,14 +437,13 @@ them to be built without waiting for a look at each (2026-12-28).
   app only through those, and starts from Jadpo's own, which is built
   ([Pages with a script](language/22-pages.md#pages-with-a-script)). Names to
   confirm.
-- [ ] **PG9 Boards** `opus · xhigh`: `board` is built, without a script. Left:
-  `load_one:`, so that changes reach open boards through channels (area 12), and
-  a press made offline, kept or refused as the page says. A lifecycle move that
-  no page or board offers is found here, since until then the staff half of an
-  app has nowhere to offer its moves. A general page's `only:` comes with them.
-  Names to confirm.
-  Rows: area 22, "`only:` on a general page"; "A board that changes by itself,
-  and a press made offline"; "Finding a lifecycle move that no page offers".
+- [ ] **PG9 Boards** `opus · xhigh`: `board` is built, and so are pages that
+  update by themselves. Left: a press made offline, kept or refused as the
+  page says. A lifecycle move that no page or board offers is found here,
+  since until then the staff half of an app has nowhere to offer its moves. A
+  general page's `only:` comes with them. Names to confirm.
+  Rows: area 22, "`only:` on a general page"; "A press made offline";
+  "Finding a lifecycle move that no page offers".
 - [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody

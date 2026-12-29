@@ -275,6 +275,45 @@ policy {
         workshop.list_repairs: [Access.public]
         workshop.start: [Access.public]
     }
+    channels: {
+        workshop.WorkshopChanged: [Access.public]
+    }
+}
+",
+    ),
+    (
+        "domains/workshop/channels/workshop_changed.jadpo",
+        r"use workshop/types { RepairMark }
+
+/// Something on the board has changed.
+type WorkshopChanged = Channel {
+    message: RepairMark
+}
+",
+    ),
+    (
+        "domains/workshop/types/repair_mark.jadpo",
+        r"use workshop/entities { Repair }
+
+/// The repair that changed.
+type RepairMark = Output {
+    id: Repair.id
+}
+",
+    ),
+    (
+        "domains/workshop/routes/api_live.jadpo",
+        r"use workshop/channels { WorkshopChanged }
+
+/// What is happening in the workshop.
+routes ApiLive {
+    prefix: /api/live
+
+    /// Hears each change.
+    WEBSOCKET /workshop {
+        authentication: RouteAuthentication.none
+        subscribe: WorkshopChanged
+    }
 }
 ",
     ),
@@ -286,6 +325,7 @@ policy {
 board RepairBoard {
     path: /workshop
     load: GET /api/repairs
+    refresh_on: WEBSOCKET /api/live/workshop
     count: RepairRow.stage
     sort: {
         due: [RepairRow.due asc]
@@ -492,4 +532,63 @@ fn every_word_a_board_shows_is_asked_for() {
         let found = with(&[(words, from, "")]);
         assert!(found.len() == 1 && found[0].contains(key), "{found:?}");
     }
+}
+
+/// `refresh_on:` names a `WEBSOCKET` route that sends something, whose path
+/// the page's address can fill.
+#[test]
+fn a_page_listens_only_where_something_is_sent() {
+    const RULE: &str = "journey.route_invalid";
+    let from = "refresh_on: WEBSOCKET /api/live/workshop";
+    for (to, message) in [
+        (
+            "refresh_on: GET /api/repairs",
+            "`refresh_on:` listens for messages, and `GET` sends none",
+        ),
+        (
+            "refresh_on: WEBSOCKET /api/live/worksop",
+            "The app has no route `WEBSOCKET /api/live/worksop`",
+        ),
+        ("refresh_on: true", "`refresh_on:` doesn't name a route"),
+    ] {
+        one(from, to, RULE, message);
+    }
+    one(
+        "load: GET /api/repairs",
+        "load: WEBSOCKET /api/live/workshop",
+        RULE,
+        "`load:` reads once, and `WEBSOCKET` stays open",
+    );
+    one(
+        "on_press: POST /api/repairs/{repair_id}/start",
+        "on_press: WEBSOCKET /api/live/workshop",
+        RULE,
+        "`on_press:` sends one request, and `WEBSOCKET` stays open",
+    );
+
+    let live = "domains/workshop/routes/api_live.jadpo";
+    let told = with(&[
+        (
+            live,
+            "use workshop/channels { WorkshopChanged }",
+            "use workshop/entities { Repair }\nuse workshop/channels { WorkshopChanged }",
+        ),
+        (
+            live,
+            "WEBSOCKET /workshop",
+            "WEBSOCKET /workshop/{repair_id: Repair.id}",
+        ),
+        (
+            BOARD,
+            from,
+            "refresh_on: WEBSOCKET /api/live/workshop/{repair_id}",
+        ),
+    ]);
+    assert_eq!(
+        told,
+        [format!(
+            "{BOARD} {RULE}: Nothing gives `refresh_on:` its `{repair}`",
+            repair = "{repair_id}"
+        )]
+    );
 }

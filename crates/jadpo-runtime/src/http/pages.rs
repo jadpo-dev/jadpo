@@ -118,6 +118,7 @@ pub(super) async fn answer(
     }
     let shown = Shown {
         page,
+        refresh_on: page.refresh_on.as_ref().map(|to| filled(to, page, request)),
         searched: &searched,
         listed: &listed,
         people: &people,
@@ -385,6 +386,7 @@ fn nothing(
         .and_then(|(plan, words)| {
             let title = said(words, &Value::None, locale, plan).ok()?;
             Some(Body {
+                refresh_on: None,
                 above: String::new(),
                 title: escape_html(&title),
                 inside: listing::links(Reader { app, locale, plan }, page)?,
@@ -627,6 +629,8 @@ const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't f
 /// What a page is drawn with besides its route's answer.
 pub(super) struct Shown<'a> {
     pub page: &'a PagePlan,
+    /// Its `refresh_on:`, with what its address gives it.
+    refresh_on: Option<String>,
     /// What its address says it is searched by.
     pub searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
@@ -734,6 +738,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
         false => reader.own("page_check_answers", &[])?,
     };
     Some(Body {
+        refresh_on: None,
         above: alert(&above),
         title: escape_html(&title),
         inside: listing::find(reader, find, shown.searched, &wrong, shown.listed)?,
@@ -824,6 +829,8 @@ const OWN: [&str; 7] = [
 
 /// A page's title and what is above and under it, escaped.
 pub(super) struct Body {
+    /// The address of the socket that brings it up to date while it is open.
+    pub refresh_on: Option<String>,
     pub above: String,
     pub title: String,
     pub inside: String,
@@ -839,6 +846,7 @@ pub(super) fn alert(why: &str) -> String {
 
 pub(super) fn message(text: &str) -> Body {
     Body {
+        refresh_on: None,
         above: String::new(),
         title: escape_html(text),
         inside: String::new(),
@@ -876,7 +884,12 @@ fn body(
     locale: u32,
     plan: &LocalePlan,
 ) -> Option<Body> {
-    let Shown { page, people, .. } = *shown;
+    let Shown {
+        page,
+        people,
+        ref refresh_on,
+        ..
+    } = *shown;
     let (record, stage) = stage(app, page, answered)?;
     let reader = Reader { app, locale, plan };
     let words = stage.words_for(people, page.made_for);
@@ -916,6 +929,7 @@ fn body(
     }
     inside.push_str(&listing::links(reader, page)?);
     Some(Body {
+        refresh_on: refresh_on.clone(),
         above: String::new(),
         title: escape_html(&title),
         inside,
@@ -1162,13 +1176,21 @@ fn document(name: &str, body: &Body, locale: u32, theme: Option<&str>, script: &
     // What an app's own CSS calls the page (area 22, "Your own CSS").
     let class = page_class(name);
     let Body {
+        refresh_on,
         above,
         title,
         inside,
     } = body;
     let Added { style, after, .. } = script;
+    // Its buttons are sent without leaving it, so it keeps listening.
+    let live = refresh_on.as_ref().map_or_else(String::new, |address| {
+        format!(
+            " data-press data-start=\"live\" data-live=\"{}\"",
+            escape_html(address)
+        )
+    });
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\"><main>{above}<h1>{title}</h1>{inside}</main>{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\"><main{live}>{above}<h1>{title}</h1>{inside}</main>{after}</body></html>\n"
     )
 }
 

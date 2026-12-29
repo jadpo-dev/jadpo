@@ -13,7 +13,7 @@ use jadpo_graph::body::{Expr as BodyExpr, Node};
 use jadpo_syntax::ast;
 
 use super::form::{FieldModel, put_right, required};
-use super::{Named, Reader, holds, params};
+use super::{Named, Reader, Takes, holds, params};
 use crate::data::lifecycle::LifecycleModel;
 use crate::lookups::Name;
 use crate::routes::{RouteModel, Segment};
@@ -49,7 +49,7 @@ const LOOKS: &str = "Button";
 
 const ON_PRESS: Named = Named {
     item: "on_press",
-    reads: false,
+    takes: Takes::Change,
     example: "POST",
     reason: "A button calls one of the app's routes, so the route's sign-in, checks and logic always apply to it.",
 };

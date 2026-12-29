@@ -771,6 +771,7 @@ impl Page<'_> {
             name: model.name.clone(),
             segments: address(&model.segments),
             load: self.load,
+            refresh_on: model.refresh_on.as_deref().map(address),
             stage: Some(model.field.clone()),
             stages,
             people,
@@ -983,6 +984,7 @@ impl Page<'_> {
             name: model.name.clone(),
             segments: address(&model.segments),
             load: self.load,
+            refresh_on: model.refresh_on.as_deref().map(address),
             stage: None,
             stages: vec![PageStage {
                 name: String::new(),

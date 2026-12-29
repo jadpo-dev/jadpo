@@ -1608,8 +1608,7 @@ one: its page shows the record's next stage.
 
 A `board` is a page people work from, such as the orders a kitchen has to
 cook. It shows a card for each record its route returns, with what can be done
-to it at the stage it is at. It goes in `pages/`, one to a file, and takes no
-JavaScript.
+to it at the stage it is at. It goes in `pages/`, one to a file.
 
 ```jadpo check project=workshop-board file=app.jadpo hidden
 application {
@@ -1969,8 +1968,214 @@ workshop_board: "Workshop" {
   `List`, not a `Page`. Give its query a `limit:` that covers a busy day.
 - **Two people may press at once.** The second is told what the failure's words
   say, and sees the card as it is now.
-- **The board is as it was when it was opened.** It doesn't change by itself
-  yet: opening it again shows what is new.
+- **The board is as it was when it was opened,** until it has `refresh_on:`
+  ([Pages that update by themselves](#pages-that-update-by-themselves)).
+
+## Pages that update by themselves
+<!-- topic: live-pages -->
+
+With `refresh_on:`, a page someone has open changes by itself when something
+happens. It names a [WebSocket route](07-http.md#websockets) that sends the
+messages of a [channel](12-jobs-and-events.md#channels), and each message
+brings the page up to date. A journey, a page and a board can each have it.
+
+```jadpo check project=ferry-times file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/types/minutes_late.jadpo hidden
+/// How late a ferry will be.
+type MinutesLate = Int {
+    min: 0
+    max: 720
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/entities/sailing.jadpo hidden
+use harbour/types { MinutesLate }
+
+/// A ferry leaving today.
+entity Sailing {
+    id: Uuid
+    ferry: Text
+    minutes_late: MinutesLate
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/types/sailing_row.jadpo hidden
+use harbour/entities { Sailing }
+
+/// A sailing on the quay's screen.
+type SailingRow = Output {
+    pick: [Sailing.id, Sailing.ferry, Sailing.minutes_late]
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/types/sailing_changed.jadpo hidden
+use harbour/entities { Sailing }
+
+/// Which sailing changed.
+type SailingChanged = Output {
+    id: Sailing.id
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/queries/todays_sailings.jadpo hidden
+use harbour/entities { Sailing }
+use harbour/types { SailingRow }
+
+/// Every sailing, by ferry.
+query todays_sailings() -> List<SailingRow> {
+    from: Sailing
+    order: [Sailing.ferry asc]
+    limit: 100
+}
+```
+
+```jadpo check project=ferry-times file=domains/harbour/translations/en_gb.jadpo hidden
+translations {
+    quay_screen: "Today's sailings" {
+        each: "{ferry}" {
+            show: {
+                minutes_late: "Minutes late"
+            }
+        }
+        none: "No sailings today."
+    }
+}
+```
+
+`domains/harbour/pages/quay_screen.jadpo`:
+
+```jadpo check project=ferry-times file=domains/harbour/pages/quay_screen.jadpo
+/// What the screen on the quay shows.
+page QuayScreen {
+    path: /quay
+    load: GET /api/sailings
+    refresh_on: WEBSOCKET /api/sailings/live
+    each: {
+        show: [minutes_late]
+    }
+}
+```
+
+`domains/harbour/routes/api_sailings.jadpo`:
+
+```jadpo check project=ferry-times file=domains/harbour/routes/api_sailings.jadpo
+use harbour/types { SailingRow }
+use harbour/queries { todays_sailings }
+use harbour/channels { SailingsChanged }
+
+/// Sailings.
+routes ApiSailings {
+    prefix: /api/sailings
+
+    /// Today's.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<SailingRow>
+        run: todays_sailings()
+    }
+
+    /// Hears each change to them.
+    WEBSOCKET /live {
+        authentication: RouteAuthentication.none
+        subscribe: SailingsChanged
+    }
+}
+```
+
+`domains/harbour/channels/sailings_changed.jadpo`:
+
+```jadpo check project=ferry-times file=domains/harbour/channels/sailings_changed.jadpo
+use harbour/types { SailingChanged }
+
+/// A sailing has changed.
+type SailingsChanged = Channel {
+    message: SailingChanged
+}
+```
+
+An action that changes a sailing sends to the channel, and every open screen
+shows it once the change is saved:
+
+`domains/harbour/actions/delay_sailing.jadpo`:
+
+```jadpo check project=ferry-times file=domains/harbour/actions/delay_sailing.jadpo
+use harbour/entities { Sailing, SailingNotFound }
+use harbour/types { MinutesLate, SailingChanged }
+use harbour/channels { SailingsChanged }
+
+/// Says how late a ferry will be, and tells the quay.
+action delay_sailing(sailing_id: Sailing.id, minutes: MinutesLate) fails SailingNotFound -> Unit {
+    var sailing: Sailing = attempt Sailing.update(sailing_id) {
+        set: {
+            minutes_late: minutes
+        }
+    }
+    SailingsChanged.send(
+        SailingChanged {
+            id: sailing.id
+        }
+    )
+}
+```
+
+```jadpo check project=ferry-times file=policy.jadpo hidden migrate=initial
+use harbour
+
+policy {
+    channels: {
+        harbour.SailingsChanged: [Access.public]
+    }
+}
+```
+
+A placeholder in `refresh_on:` comes from the page's own address, so a page
+about one order hears only that order:
+`refresh_on: WEBSOCKET /api/orders/{order_id}/live`.
+
+- **A message only says that something changed.** The page never shows what it
+  holds. It is asked for again from its own route, as whoever is looking at it,
+  so nobody sees more than the route gives them. Send as little as you like.
+- **Only a change that sends a message is shown.** An action that doesn't send
+  one leaves open pages as they are until the next message.
+- **Each open page asks for itself again,** at most about once a second however
+  many messages come. A channel whose messages reach 500 open pages is 500
+  requests, so give the channel a `key:` where people look at different things.
+- **What someone is doing is kept,** as [a page with a
+  script](#pages-with-a-script) keeps it: their place, what they have typed,
+  and what they have picked on a board. Its buttons are pressed without
+  leaving it.
+- **A page nobody is looking at waits,** and is brought up to date when someone
+  comes back to it.
+- **After a dropped connection** the page listens again by itself, waiting
+  longer after each failed try, up to a minute. Then it shows whatever it
+  missed.
+- **Whoever can open the page should be able to open the socket.** Someone it
+  refuses still has the page, which then changes only when they open it again.
+- **Without JavaScript,** the page works, and changes when it is opened again.
+
+A `refresh_on:` that names anything but one of the app's `WEBSOCKET` routes with
+a `subscribe:`, or whose placeholder isn't in the page's `path:`, is
+[`journey.route_invalid`](../errors/journey.route_invalid.md).
 
 ## Drawing pages
 <!-- topic: drawing-pages -->
@@ -2159,7 +2364,8 @@ says what is in one and how to replay it.
 
 Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
-again. Nothing built so far needs that, so no page has the script yet.
+again. So far that is a page with
+[`refresh_on:`](#pages-that-update-by-themselves).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
 each button is still an ordinary form and each link an ordinary link.
@@ -2169,7 +2375,7 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 5 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 6 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | `script-src` in its policy, with that file's hash | That file runs and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
 | `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
@@ -2354,7 +2560,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
-| A board that changes by itself, and a press made offline | Not built yet. |
+| Pages that update by themselves, `refresh_on:` | Built, in `jadpo dev`, native deployables and Workers. |
+| A press made offline | Not built yet. |
 | Finding a lifecycle move that no page offers | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Choices that depend on an earlier answer, and a price that changes before paying | Built, and drawn. |

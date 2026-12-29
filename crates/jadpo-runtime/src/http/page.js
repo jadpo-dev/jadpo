@@ -1,6 +1,7 @@
 // The script of a page that has something for it to do (area 22, "Pages with
 // a script"). It is sent as it is written here, and every page works without
-// it. No value of the page's is ever read as HTML, a selector or an address.
+// it. No value of the page's is ever read as HTML or a selector, and none but
+// `data-live` as an address, which is always one of this site.
 //
 // - `data-start="name"`: work of the feature `name`, begun by the function it
 //   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it.
@@ -396,6 +397,74 @@
   addEventListener('pageshow', (event) => {
     left = false;
     if (event.persisted) refresh();
+  });
+
+  // ---- Pages that update by themselves
+
+  // `data-live`, on `main`, is the address of a socket of this site. Every
+  // message on it only says that something changed: what it holds is never
+  // read, and the page is asked for again as whoever is looking at it.
+  const sockets = new Map();
+  function listen(address) {
+    let socket;
+    let ping;
+    let again;
+    let due;
+    let tries = 0;
+    let last = 0;
+    let missed = false;
+    const tell = () => {
+      // Nobody is looking, so it waits until somebody is.
+      if (document.hidden) missed = true;
+      else due ??= setTimeout(() => {
+        [due, last, missed] = [undefined, Date.now(), false];
+        refresh();
+      }, Math.max(0, last + 1000 - Date.now()));
+    };
+    const seen = () => { if (missed && !document.hidden) tell(); };
+    const open = () => {
+      clearTimeout(again);
+      socket = new WebSocket(location.origin.replace(/^http/, 'ws') + address);
+      socket.onopen = () => {
+        tries = 0;
+        ping = setInterval(() => socket.send('{"type":"ping"}'), 30000);
+        tell(); // Something may have changed before it was listening.
+      };
+      socket.onmessage = ({ data }) => { if (data !== '{"type":"pong"}') tell(); };
+      socket.onclose = ({ code }) => {
+        clearInterval(ping);
+        socket = undefined;
+        // They may no longer hear it, so the page says what is so now.
+        if (code === 1008) tell();
+        else if (!left) again = setTimeout(open, Math.min(60000, 1000 * 2 ** tries++) * (0.5 + Math.random() / 2));
+      };
+    };
+    const back = () => { if (!socket) open(); };
+    document.addEventListener('visibilitychange', seen);
+    // On a connection that is back, or a page that is shown again.
+    for (const name of ['online', 'pageshow']) addEventListener(name, back);
+    open();
+    return () => {
+      for (const timer of [again, due]) clearTimeout(timer);
+      clearInterval(ping);
+      document.removeEventListener('visibilitychange', seen);
+      for (const name of ['online', 'pageshow']) removeEventListener(name, back);
+      if (!socket) return;
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      socket.close();
+    };
+  }
+  start('live', (el) => {
+    const address = el.dataset.live;
+    if (!sockets.has(address)) sockets.set(address, listen(address));
+    // A newer page has a `main` of its own, begun just after this one stops.
+    return () => {
+      setTimeout(() => {
+        if (page().dataset.live === address) return;
+        sockets.get(address)?.();
+        sockets.delete(address);
+      });
+    };
   });
 
   keep(page());

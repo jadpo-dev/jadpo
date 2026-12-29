@@ -46,10 +46,35 @@ before(async () => {
       answer({ method: request.method, url: request.url, body, count: asked.length }, response);
     });
   });
+  server.on('upgrade', upgrade);
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
   site = `http://127.0.0.1:${server.address().port}`;
   chrome = await launch();
 });
+
+// The sockets the page has open, and what each address was asked for.
+let sockets = [];
+let upgrades = [];
+let admits = () => true;
+function upgrade(request, socket) {
+  upgrades.push(request.url);
+  if (!admits()) {
+    socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n');
+    return;
+  }
+  const accept = createHash('sha1').update(`${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+  socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);
+  const held = {
+    tell: (text) => socket.write(Buffer.concat([Buffer.from([0x81, text.length]), Buffer.from(text)])),
+    close: (code) => socket.end(Buffer.from([0x88, 2, code >> 8, code & 255])),
+    drop: () => socket.destroy(),
+  };
+  sockets.push(held);
+  const gone = () => { sockets = sockets.filter((other) => other !== held); };
+  socket.on('error', gone);
+  socket.on('close', gone);
+  socket.on('data', (bytes) => { if ((bytes[0] & 15) === 8) socket.end(); });
+}
 
 after(async () => {
   await chrome?.close();
@@ -58,7 +83,7 @@ after(async () => {
 });
 
 // Sends a page as Jadpo draws it, holding `inside`.
-function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {} } = {}) {
+function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '' } = {}) {
   const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
   response.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
@@ -67,7 +92,7 @@ function drawn(response, inside, { status = 200, title = 'Order', above = '', by
     'jadpo-page': by,
     ...headers,
   });
-  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script></body></html>`);
+  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script></body></html>`);
 }
 const refused = (why) => `<p class="refused" role="alert">${why}</p>`;
 const form = (inside, name = 'note', key = 'key-1') => `<div data-press><form method="post">${inside}<input type="hidden" name="_key" value="${key}"><input type="hidden" name="_csrf" value="token"><button type="submit" name="_press" value="placed.${name}" id="send">Send</button></form></div>`;
@@ -566,4 +591,88 @@ test('leaving the page while it asks says nothing', async () => {
     await tab.loaded(() => tab.see('void location.assign("/next")'));
     assert.notEqual(await tab.see('sessionStorage.getItem("fresh")'), `false ${WORDS.stale}`);
   });
+});
+
+const LIVE = ' data-press data-start="live" data-live="/api/live"';
+// Waits shortened: how long before listening again, and between two updates.
+const QUICK = 'const wait = setTimeout; window.setTimeout = (work, ms, ...rest) => wait(work, ms / 10, ...rest);';
+async function live(work, { draws, ...options } = {}) {
+  [sockets, upgrades, admits] = [[], [], () => true];
+  let turn = 0;
+  const draw = draws ?? ((_, response) => { turn += 1; drawn(response, `<p id="turn">${turn}</p>${form(field('note'))}`, { live: LIVE }); });
+  await on(draw, async (tab) => {
+    await until(() => sockets.length === 1, 'a socket');
+    // Whatever changed before it was listening.
+    await until(() => asked.length === 2, 'the page again');
+    await wait(150);
+    await work(tab);
+  }, { before: QUICK, ...options });
+}
+
+test('a page that listens is brought up to date by each message, on one socket', async () => {
+  await live(async (tab) => {
+    await tab.click('#note');
+    await tab.type('half');
+    sockets[0].tell('{"type":"pong"}');
+    await wait(250);
+    assert.equal(asked.length, 2);
+    for (const turn of [3, 4]) {
+      sockets[0].tell('{"type":"workshop.Changed","data":{"html":"<b>no</b>"}}');
+      await tab.sees(`document.getElementById('turn').textContent === '${turn}'`);
+      await wait(150);
+    }
+    assert.equal(await tab.see(value('note')), 'half');
+    assert.equal(await tab.see('document.querySelector("b")'), null);
+    // Many at once are one or two updates.
+    for (let n = 0; n < 20; n += 1) sockets[0].tell('{}');
+    await wait(500);
+    assert.ok(asked.length <= 6, String(asked.length));
+    assert.deepEqual(upgrades, ['/api/live']);
+    assert.equal(tab.loads(), 1);
+  });
+});
+
+test('it listens again after a drop, and catches up, but not once it may not hear', async () => {
+  await live(async (tab) => {
+    sockets[0].drop();
+    await until(() => upgrades.length === 2, 'another socket');
+    await until(() => asked.length === 3, 'the page again');
+    // Refused a while, it goes on asking, more and more slowly.
+    admits = () => false;
+    sockets[0].drop();
+    await until(() => upgrades.length === 5, 'three more tries');
+    admits = () => true;
+    await until(() => sockets.length === 1, 'a socket again');
+    await until(() => asked.length === 4, 'the page again');
+    await wait(150);
+    const tries = upgrades.length;
+    sockets[0].close(1008);
+    await until(() => asked.length === 5, 'what is so now');
+    await wait(400);
+    assert.equal(upgrades.length, tries);
+  });
+});
+
+test('a page nobody is looking at waits, and one replaced by a page that does not listen stops', async () => {
+  let listens = true;
+  const draws = (_, response) => drawn(response, '<p>Here</p>', { live: listens ? LIVE : '' });
+  await live(async (tab) => {
+    const look = (hidden) => tab.see(`(() => {
+      Object.defineProperty(document, 'hidden', { value: ${hidden}, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    })()`);
+    await look(true);
+    for (let n = 0; n < 3; n += 1) sockets[0].tell('{}');
+    await wait(300);
+    assert.equal(asked.length, 2);
+    await look(false);
+    await until(() => asked.length === 3, 'the page again');
+    await wait(150);
+    assert.equal(asked.length, 3);
+    listens = false;
+    sockets[0].tell('{}');
+    await until(() => sockets.length === 0, 'the socket to close');
+    await wait(300);
+    assert.deepEqual(upgrades, ['/api/live']);
+  }, { draws });
 });

@@ -22,8 +22,16 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 8] = [
-    "path", "load", "find_by", "rows", "each", "show", "actions", "links",
+pub const ITEMS: [&str; 9] = [
+    "path",
+    "load",
+    "refresh_on",
+    "find_by",
+    "rows",
+    "each",
+    "show",
+    "actions",
+    "links",
 ];
 
 /// What a page will hold, each a later chunk's.
@@ -85,6 +93,8 @@ pub struct PageModel {
     pub segments: Vec<Segment>,
     /// The route it reads, as `jadpo routes` prints it.
     pub load: String,
+    /// The `WEBSOCKET` route whose messages bring it up to date.
+    pub refresh_on: Option<Vec<Segment>>,
     /// The type that route is searched by.
     pub input: Option<String>,
     /// The answers it is searched by: fields of the route's input.
@@ -363,6 +373,8 @@ impl<'a> Reader<'a> {
             .iter()
             .flat_map(|(segments, _)| segments.clone())
             .collect();
+        let refresh_on =
+            get("refresh_on").and_then(|(member, key)| self.refresh_on(member, key, Some(&path)));
         let find_by = self.find_by(get("find_by"), route, load_at.clone());
         let listed = match &route.output {
             Some(Ty::List(item)) => Some((item.as_ref(), false)),
@@ -464,6 +476,7 @@ impl<'a> Reader<'a> {
                 name: name.to_string(),
                 segments: segments.clone(),
                 load,
+                refresh_on,
                 input: route.input.clone(),
                 find_by,
                 keeps,

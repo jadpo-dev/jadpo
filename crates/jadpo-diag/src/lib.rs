@@ -843,7 +843,7 @@ rules! {
     JOURNEY_PERSON_INVALID: "journey.person_invalid", area 22, Error, Agent,
         "A page doesn't say whom its words are for, or names someone who can't open it or can't do what it waits for";
     JOURNEY_ROUTE_INVALID: "journey.route_invalid", area 22, Error, Agent,
-        "A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage";
+        "A page names a route the app doesn't have, one its address can't give what it needs, or one that doesn't return or send what the page needs";
     JOURNEY_STAGE_MISSING: "journey.stage_missing", area 22, Error, Agent,
         "A journey leaves out a stage its record can be at";
     JOURNEY_STAGE_NEXT_REQUIRED: "journey.stage_next_required", area 22, Error, Agent,

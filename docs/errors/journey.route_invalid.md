@@ -1,12 +1,15 @@
 # `journey.route_invalid`
 
-A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage.
+A page names a route the app doesn't have, one its address can't give what it needs, or one that doesn't return or send what the page needs.
 
 ## Why Jadpo refuses it
 
 A page shows what one of the app's `GET` routes returns, so the route's
 sign-in, checks and logic always apply to it. The route has to exist, take
 what the page's address can give it, and return the stage the page shows.
+
+A page's `refresh_on:` names a `WEBSOCKET` route in the same way. That route
+needs a `subscribe:`, since without one nothing is ever sent on it.
 
 ## What it looks like
 

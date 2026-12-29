@@ -225,6 +225,45 @@ policy {
         workshop.list_repairs: [Access.public]
         workshop.start: [Access.public]
     }
+    channels: {
+        workshop.WorkshopChanged: [Access.public]
+    }
+}
+",
+    ),
+    (
+        "domains/workshop/channels/workshop_changed.jadpo",
+        r"use workshop/types { RepairMark }
+
+/// Something on the board has changed.
+type WorkshopChanged = Channel {
+    message: RepairMark
+}
+",
+    ),
+    (
+        "domains/workshop/types/repair_mark.jadpo",
+        r"use workshop/entities { Repair }
+
+/// The repair that changed.
+type RepairMark = Output {
+    id: Repair.id
+}
+",
+    ),
+    (
+        "domains/workshop/routes/api_live.jadpo",
+        r"use workshop/channels { WorkshopChanged }
+
+/// What is happening in the workshop.
+routes ApiLive {
+    prefix: /api/live
+
+    /// Hears each change.
+    WEBSOCKET /workshop {
+        authentication: RouteAuthentication.none
+        subscribe: WorkshopChanged
+    }
 }
 ",
     ),
@@ -236,6 +275,7 @@ policy {
 board RepairBoard {
     path: /workshop
     load: GET /api/repairs
+    refresh_on: WEBSOCKET /api/live/workshop
     count: RepairRow.stage
     sort: {
         due: [RepairRow.due asc]
@@ -352,6 +392,15 @@ fn a_board_counts_sorts_and_acts_on_its_cards() {
             "<a href=\"?_only=waiting\">Waiting <span>2</span></a>",
             "<a href=\"?_only=done\">Done <span>0</span></a>",
             "<a href=\"?_sort=due\" aria-current=\"true\">Due first</a>",
+        ],
+    );
+
+    // It listens for changes, and its buttons are sent without leaving it.
+    has(
+        &html,
+        &[
+            "<main data-press data-start=\"live\" data-live=\"/api/live/workshop\">",
+            "<script src=\"/_jadpo/page-",
         ],
     );
 

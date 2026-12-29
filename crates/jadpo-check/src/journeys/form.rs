@@ -9,7 +9,7 @@ use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
-use super::{Named, Reader, params};
+use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
@@ -39,21 +39,21 @@ const PUT_RIGHT: [&str; 4] = ["conflict", "invalid_value", "not_found", "rejecte
 
 const ON_SUBMIT: Named = Named {
     item: "on_submit",
-    reads: false,
+    takes: Takes::Change,
     example: "POST",
     reason: "A form is sent to one of the app's routes, so the route's sign-in, checks and logic always apply to it.",
 };
 
 const FROM: Named = Named {
     item: "from",
-    reads: true,
+    takes: Takes::Get,
     example: "GET",
     reason: "The choices are what one of the app's `GET` routes returns, so nobody is offered one they may not see.",
 };
 
 const AGREED: Named = Named {
     item: "from",
-    reads: true,
+    takes: Takes::Get,
     example: "GET",
     reason: "What someone agrees to is what one of the app's `GET` routes returns as they look over their answers.",
 };

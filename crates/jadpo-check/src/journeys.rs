@@ -31,7 +31,16 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show", "stages"];
+pub const ITEMS: [&str; 8] = [
+    "path",
+    "load",
+    "refresh_on",
+    "only",
+    "made_for",
+    "form",
+    "show",
+    "stages",
+];
 
 pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
@@ -83,6 +92,8 @@ pub struct JourneyModel {
     pub segments: Vec<Segment>,
     /// The route it reads, as `jadpo routes` prints it.
     pub load: String,
+    /// The `WEBSOCKET` route whose messages bring its page up to date.
+    pub refresh_on: Option<Vec<Segment>>,
     /// What the route returns, which is all the page can show.
     pub output: String,
     /// What it asks before there is a record, when it asks anything.
@@ -553,15 +564,43 @@ fn leaves<'m>(
 /// doesn't.
 struct Named {
     item: &'static str,
-    /// Whether it takes a `GET`, or anything but.
-    reads: bool,
+    takes: Takes,
     example: &'static str,
     reason: &'static str,
 }
 
+/// The kind of route an item names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// A `GET`.
+    Get,
+    /// A route that changes something.
+    Change,
+    /// A `WEBSOCKET`.
+    Socket,
+}
+
+impl Takes {
+    /// The kind a route written with `method` is.
+    fn of(method: &str) -> Takes {
+        match method {
+            jadpo_std::http::WEBSOCKET => Takes::Socket,
+            method if method == HttpMethod::Get.word() => Takes::Get,
+            _ => Takes::Change,
+        }
+    }
+}
+
+const REFRESH_ON: Named = Named {
+    item: "refresh_on",
+    takes: Takes::Socket,
+    example: "WEBSOCKET",
+    reason: "An open page listens to one of the app's `WEBSOCKET` routes, so the route's sign-in and its channel's policy decide who hears it.",
+};
+
 const LOAD: Named = Named {
     item: "load",
-    reads: true,
+    takes: Takes::Get,
     example: "GET",
     reason: "A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.",
 };
@@ -744,6 +783,13 @@ impl<'a> Reader<'a> {
                     .map(|((segments, _), (load, _))| (segments.as_slice(), load.as_str()));
                 self.form(member, span.clone(), opens)
             });
+        let refresh_on = items
+            .iter()
+            .find(|(held, _, _)| *held == "refresh_on")
+            .and_then(|(_, member, span)| {
+                let address = address.as_ref().map(|(segments, _)| segments.as_slice());
+                self.refresh_on(member, span.clone(), address)
+            });
         let form = match form {
             Some(None) => return (address, None),
             form => form.flatten(),
@@ -791,6 +837,7 @@ impl<'a> Reader<'a> {
                     name: name.to_string(),
                     segments: segments.clone(),
                     load,
+                    refresh_on,
                     output,
                     form,
                     facts,
@@ -928,20 +975,34 @@ impl<'a> Reader<'a> {
             );
             return None;
         };
-        let reads = method == HttpMethod::Get.word();
-        if reads != named.reads {
-            let (message, label, next) = if named.reads {
-                (
+        let takes = Takes::of(&method);
+        if takes != named.takes {
+            let (message, label, next) = match (named.takes, takes) {
+                (Takes::Socket, _) => (
+                    format!("`{item}:` listens for messages, and `{method}` sends none"),
+                    "not a `WEBSOCKET`",
+                    "Name a `WEBSOCKET` route that has `subscribe:`",
+                ),
+                (Takes::Get, Takes::Socket) => (
+                    format!("`{item}:` reads once, and `{method}` stays open"),
+                    "not a `GET`",
+                    "Name a `GET` route",
+                ),
+                (Takes::Get, _) => (
                     format!("`{item}:` only reads, and `{method}` may change something"),
                     "not a `GET`",
                     "Name a `GET` route",
-                )
-            } else {
-                (
+                ),
+                (Takes::Change, Takes::Socket) => (
+                    format!("`{item}:` sends one request, and `{method}` stays open"),
+                    "a `WEBSOCKET`",
+                    "Name a route that changes something, such as a `POST`",
+                ),
+                (Takes::Change, _) => (
                     format!("`{item}:` calls a route that changes something, and `GET` only reads"),
                     "a `GET`",
                     "Name a route that changes something, such as a `POST`",
-                )
+                ),
             };
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
@@ -958,7 +1019,7 @@ impl<'a> Reader<'a> {
             groups
                 .routes()
                 .map(|(_, route)| route)
-                .filter(|route| (route.method == HttpMethod::Get) == named.reads && !route.socket)
+                .filter(|route| Takes::of(route.word()) == named.takes)
         };
         if let Some(route) = fitting().find(|route| route.label() == label) {
             return Some((label, route));
@@ -972,7 +1033,7 @@ impl<'a> Reader<'a> {
         let labels: Vec<String> = fitting().map(RouteModel::label).collect();
         let near = fitting()
             .find(|route| {
-                route.method.word() == method && crate::routes::overlaps(&route.segments, &segments)
+                route.word() == method && crate::routes::overlaps(&route.segments, &segments)
             })
             .map(RouteModel::label)
             .or_else(|| nearest(&label, labels.iter().map(String::as_str)).map(str::to_string));
@@ -1040,6 +1101,46 @@ impl<'a> Reader<'a> {
             return None;
         }
         Some((label, output?.clone()))
+    }
+
+    /// `refresh_on:`: a `WEBSOCKET` route with `subscribe:`, given what it
+    /// needs by the page's address. What a message holds is never shown: the
+    /// page is read again from its own route.
+    fn refresh_on(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        address: Option<&[Segment]>,
+    ) -> Option<Vec<Segment>> {
+        let span = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(member, key, &REFRESH_ON)?;
+        if route.subscribe.is_none() {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing is ever sent on `{label}`"),
+                (span, "no `subscribe:`"),
+                "A page is brought up to date by the messages the app puts on a channel, and a route sends those when it has `subscribe:`.",
+                "Add `subscribe: <Channel>` to the route, or name one that has it",
+            );
+            return None;
+        }
+        let has = params(address?);
+        if let Some(missing) = params(&route.segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `refresh_on:` its `{{{missing}}}`"),
+                (span, "needs a value"),
+                "What a route needs in its path comes from the page's own address.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or name a route that doesn't need it"),
+            );
+            return None;
+        }
+        Some(route.segments.clone())
     }
 
     /// `stages:`: the entity, its stage field and what happens at each.

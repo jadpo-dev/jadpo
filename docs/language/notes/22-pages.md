@@ -24,6 +24,7 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | What a page can't tell | A grant through another record, or a user field of one, counts as letting someone in, so the page refuses only what is always refused. |
 | `say:`, and that a stage may leave it out | From the prototype. A title is always there, so every page says something; text one language has and another lacks would tell some readers less, so then every language has it. |
 | Names (Richard, 2026-12-28) | `load:`, `form:` with `on_submit:`, `if_refused:` with `back_to:`, `on_press:`, `button:`, `stages: Order.stage`, `load_one:` on a board, `only:`, `supported_platforms:` and `platform_overrides:`. |
+| Pages that update by themselves | `refresh_on:` names a `WEBSOCKET` route of the app. A message only says that something changed, and the page is read again from its own route, so policy and the route's output apply to everything shown, and no second way of drawing one card is needed. That is why a board takes no `load_one:`. To confirm. |
 | Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |
 | Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |

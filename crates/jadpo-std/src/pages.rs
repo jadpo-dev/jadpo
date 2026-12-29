@@ -17,6 +17,9 @@ pub struct PagePlan {
     pub segments: Vec<PageSegment>,
     /// The route it reads, by its number in the table.
     pub load: u32,
+    /// The address of the `WEBSOCKET` route whose messages bring it up to
+    /// date while it is open.
+    pub refresh_on: Option<Vec<PageSegment>>,
     /// The field of the route's answer that holds the record's stage; `None`
     /// for a general page.
     pub stage: Option<String>,

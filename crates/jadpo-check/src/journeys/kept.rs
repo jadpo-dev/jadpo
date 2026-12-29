@@ -9,7 +9,7 @@ use jadpo_diag::{Diagnostic, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode};
 
 use super::form::required;
-use super::{Named, Reader, params};
+use super::{Named, Reader, Takes, params};
 use crate::emails::application;
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment};
@@ -26,7 +26,7 @@ const MOST: u64 = 400 * 24 * 60 * 60;
 
 const MADE_BY: Named = Named {
     item: "made_by",
-    reads: false,
+    takes: Takes::Change,
     example: "POST",
     reason: "The first press that needs one makes it, through one of the app's own routes.",
 };
