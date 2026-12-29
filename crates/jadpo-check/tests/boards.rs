@@ -592,3 +592,27 @@ fn a_page_listens_only_where_something_is_sent() {
         )]
     );
 }
+
+/// `keep_offline:` is a yes or no, and never with a page to go to.
+#[test]
+fn a_press_is_kept_only_where_it_stays_on_its_page() {
+    const RULE: &str = "journey.button_invalid";
+    let from = "start\n            at: RepairStage.waiting\n";
+    let held = |more: &str| format!("{from}            {more}\n");
+    assert_eq!(
+        with(&[(BOARD, from, &held("keep_offline: true"))]),
+        Vec::<String>::new()
+    );
+    one(
+        from,
+        &held("keep_offline: soon"),
+        RULE,
+        "`keep_offline:` is `true` or `false`",
+    );
+    one(
+        from,
+        &held("keep_offline: true\n            goes_to: /workshop"),
+        RULE,
+        "`start` is kept for later, and `goes_to:` leaves the page",
+    );
+}

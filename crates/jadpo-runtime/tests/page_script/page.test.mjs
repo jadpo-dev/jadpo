@@ -15,6 +15,7 @@ const HASH = `sha256-${createHash('sha256').update(SCRIPT).digest('base64')}`;
 const WORDS = {
   sending: 'Sending',
   lost: 'It may not have been sent',
+  waiting: 'It waits for a connection',
   stale: 'It couldn’t be updated',
   changed: 'There’s a newer page',
   updated: 'Updated',
@@ -675,4 +676,80 @@ test('a page nobody is looking at waits, and one replaced by a page that does no
     await wait(300);
     assert.deepEqual(upgrades, ['/api/live']);
   }, { draws });
+});
+
+const keeps = (row, key) => `<form method="post" data-keep><input type="hidden" name="_key" value="${key}"><input type="hidden" name="_row.id" value="${row}"><button type="submit" name="_press" value="card.start" id="${row}">Start ${row}</button></form>`;
+// A board of two cards, whose server is out of reach while `away`.
+function board() {
+  const held = { away: false, done: [], turn: 0 };
+  held.draws = ({ method, body }, response) => {
+    if (held.away) { response.destroy(); return; }
+    const sent = new URLSearchParams(body);
+    if (method === 'POST') {
+      if (held.refuses) { drawn(response, held.cards(), { status: 409, above: refused('Moved on'), live: ' data-press' }); return; }
+      if (!held.done.some(([key]) => key === sent.get('_key'))) held.done.push([sent.get('_key'), sent.get('_row.id')]);
+    }
+    held.turn += 1;
+    drawn(response, held.cards(), { live: ' data-press' });
+  };
+  held.cards = () => ['a', 'b'].filter((row) => !held.done.some(([, done]) => done === row)).map((row) => keeps(row, `${row}-${held.turn}`)).join('') + '<p>End</p>';
+  return held;
+}
+const HELD = (row) => `document.getElementById('${row}').form.hasAttribute('data-kept')`;
+
+test('presses made with no connection are kept, and each is done once when there is one', async () => {
+  const held = board();
+  await on(held.draws, async (tab) => {
+    held.away = true;
+    await tab.click('#a');
+    await tab.sees(`${SAID} === '${WORDS.waiting}' && ${HELD('a')}`);
+    // Another is taken meanwhile, and the same one again is still one.
+    await tab.click('#b');
+    await tab.click('#a');
+    await tab.sees(HELD('b'));
+    held.away = false;
+    await tab.sees("!document.querySelector('form')");
+    assert.deepEqual(held.done, [['a-1', 'a'], ['b-1', 'b']]);
+    assert.equal(await tab.see(SHOWN), false);
+    assert.equal(await tab.see('sessionStorage.length'), 0);
+    assert.equal(tab.loads(), 1);
+  }, { before: QUICK });
+});
+
+test('a kept press outlives the page being loaded again, and one that is refused says why', async () => {
+  const held = board();
+  await on(held.draws, async (tab) => {
+    held.away = true;
+    await tab.click('#a');
+    await tab.sees(HELD('a'));
+    // Held back from sending while the page loads.
+    held.away = false;
+    held.refuses = true;
+    await tab.loaded(async () => {
+      tab.see('location.reload()').catch(() => {});
+      // The browser asks first, since it would be lost with the tab.
+      await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
+    });
+    await tab.sees("document.querySelector('.refused')?.textContent === 'Moved on'");
+    assert.equal(await tab.see(HELD('a')), false);
+    const sent = asked.filter(({ method }) => method === 'POST').map(({ body }) => new URLSearchParams(body).get('_key'));
+    assert.deepEqual([...new Set(sent)], ['a-1']);
+  });
+});
+
+test('a lost press of one row never gives its key to another row', async () => {
+  let away = true;
+  const rows = () => ['a', 'b'].map((row) => keeps(row, `${row}-${asked.length}`).replace(' data-keep', '')).join('');
+  await on(({ method }, response) => {
+    if (method === 'POST' && away) response.destroy();
+    else drawn(response, rows(), { live: ' data-press' });
+  }, async (tab) => {
+    await tab.click('#a');
+    await tab.sees(`${SAID} === '${WORDS.lost}'`);
+    away = false;
+    await tab.see('jadpo.refresh()');
+    const keys = await tab.see('[...document.querySelectorAll("[name=_key]")].map((key) => key.value)');
+    assert.equal(keys[0], 'a-1');
+    assert.notEqual(keys[1], 'a-1');
+  });
 });

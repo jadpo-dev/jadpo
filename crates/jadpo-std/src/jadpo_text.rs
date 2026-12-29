@@ -311,7 +311,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 104] = [
+pub static MESSAGES: [Message; 105] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -974,6 +974,13 @@ pub static MESSAGES: [Message; 104] = [
         &[],
         "A page sent what was pressed and got no answer. It may have been done, and sending it again does it once.",
         "We couldn't reach the server. What you typed is still here, so try again.",
+    ),
+    message(
+        "page_waiting",
+        Feature::PageScript,
+        &[],
+        "What was pressed is kept on the page, because there is no connection, and is sent once there is one.",
+        "We can't connect right now. This will be sent once we can, so keep this page open.",
     ),
     message(
         "page_stale",

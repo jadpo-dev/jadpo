@@ -386,7 +386,7 @@ fn nothing(
         .and_then(|(plan, words)| {
             let title = said(words, &Value::None, locale, plan).ok()?;
             Some(Body {
-                refresh_on: None,
+                main: String::new(),
                 above: String::new(),
                 title: escape_html(&title),
                 inside: listing::links(Reader { app, locale, plan }, page)?,
@@ -738,7 +738,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
         false => reader.own("page_check_answers", &[])?,
     };
     Some(Body {
-        refresh_on: None,
+        main: String::new(),
         above: alert(&above),
         title: escape_html(&title),
         inside: listing::find(reader, find, shown.searched, &wrong, shown.listed)?,
@@ -829,8 +829,8 @@ const OWN: [&str; 7] = [
 
 /// A page's title and what is above and under it, escaped.
 pub(super) struct Body {
-    /// The address of the socket that brings it up to date while it is open.
-    pub refresh_on: Option<String>,
+    /// What its `main` tells the page's script, as attributes.
+    pub main: String,
     pub above: String,
     pub title: String,
     pub inside: String,
@@ -846,7 +846,7 @@ pub(super) fn alert(why: &str) -> String {
 
 pub(super) fn message(text: &str) -> Body {
     Body {
-        refresh_on: None,
+        main: String::new(),
         above: String::new(),
         title: escape_html(text),
         inside: String::new(),
@@ -929,11 +929,28 @@ fn body(
     }
     inside.push_str(&listing::links(reader, page)?);
     Some(Body {
-        refresh_on: refresh_on.clone(),
+        main: scripted(page, refresh_on.as_deref()),
         above: String::new(),
         title: escape_html(&title),
         inside,
     })
+}
+
+/// What a page with something for its script to do says on its `main`: its
+/// buttons are sent without leaving it, so it goes on listening at `live`
+/// and holds the presses it has kept.
+fn scripted(page: &PagePlan, live: Option<&str>) -> String {
+    let mut out = String::new();
+    if live.is_some() || page.keeps_presses() {
+        out.push_str(" data-press");
+    }
+    if let Some(address) = live {
+        out.push_str(&format!(
+            " data-start=\"live\" data-live=\"{}\"",
+            escape_html(address)
+        ));
+    }
+    out
 }
 
 /// One button, a form of its own: it is sent to the page's own address,
@@ -959,7 +976,10 @@ fn press(
     } else {
         "secondary"
     };
-    let mut out = "<form method=\"post\">".to_string();
+    let mut out = match button.keep_offline {
+        true => "<form method=\"post\" data-keep>".to_string(),
+        false => "<form method=\"post\">".to_string(),
+    };
     let mut held = String::new();
     let mut waits = String::new();
     if let Some(needs) = &button.needs
@@ -1176,21 +1196,14 @@ fn document(name: &str, body: &Body, locale: u32, theme: Option<&str>, script: &
     // What an app's own CSS calls the page (area 22, "Your own CSS").
     let class = page_class(name);
     let Body {
-        refresh_on,
+        main,
         above,
         title,
         inside,
     } = body;
     let Added { style, after, .. } = script;
-    // Its buttons are sent without leaving it, so it keeps listening.
-    let live = refresh_on.as_ref().map_or_else(String::new, |address| {
-        format!(
-            " data-press data-start=\"live\" data-live=\"{}\"",
-            escape_html(address)
-        )
-    });
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\"><main{live}>{above}<h1>{title}</h1>{inside}</main>{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\"><main{main}>{above}<h1>{title}</h1>{inside}</main>{after}</body></html>\n"
     )
 }
 

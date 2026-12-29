@@ -260,7 +260,7 @@ impl At<'_> {
                 .reader
                 .own("page_sign_in_with", &[("provider", name)])
                 .map(|with| Body {
-                    refresh_on: None,
+                    main: String::new(),
                     above: String::new(),
                     inside: format!(
                         "<p><a class=\"link\" href=\"{}\">{}</a></p>",
@@ -371,7 +371,7 @@ impl At<'_> {
             ));
         }
         Some(Body {
-            refresh_on: None,
+            main: String::new(),
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in")?,
             inside,
@@ -392,7 +392,7 @@ impl At<'_> {
         };
         let back = hidden(RETURN_TO, back);
         Some(Body {
-            refresh_on: None,
+            main: String::new(),
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in_sent")?,
             inside: format!(
@@ -410,7 +410,7 @@ impl At<'_> {
     fn of_link(&self, token: &str, refused: Option<&str>) -> Option<Body> {
         let title = self.own("page_sign_in")?;
         Some(Body {
-            refresh_on: None,
+            main: String::new(),
             above: refused.map_or_else(String::new, alert),
             inside: format!(
                 "<form method=\"post\">{}{BUTTONS}<button type=\"submit\" class=\"primary\">{title}</button></div></form>",

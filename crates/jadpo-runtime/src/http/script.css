@@ -6,5 +6,6 @@
 [data-report]:empty{display:none}
 html:has([data-shown]){scroll-padding-bottom:9rem}
 [aria-busy=true] [aria-disabled=true]{opacity:.6;cursor:default}
+[data-kept] button[aria-disabled=true]{background:var(--panel);border-color:var(--line);color:var(--muted);cursor:default;transform:none}
 [tabindex="-1"]:focus{outline:0}
 }

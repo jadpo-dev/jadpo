@@ -6,6 +6,8 @@
 // - `data-start="name"`: work of the feature `name`, begun by the function it
 //   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it.
 // - `data-press`: the forms in it are sent from the page, without leaving it.
+// - `data-keep`, on such a form: a press the connection loses is kept, and sent
+//   once there is one again.
 // - `jadpo.refresh()`: brings the page up to date.
 (() => {
   'use strict';
@@ -163,8 +165,9 @@
   // ---- Putting a newer page in place of this one
 
   const owed = new Map(); // The key of each press nobody knows the end of.
-  const pressed = (button) => button.name + ' ' + button.value;
   const keyOf = (form) => Element.prototype.querySelector.call(form, 'input[name="_key"]');
+  // Which button it is: rows of a list have the same one, each for its row.
+  const pressed = (button) => [button.name, button.value, ...[...Element.prototype.querySelectorAll.call(button.form, 'input[name^="_row."]')].map((row) => `${row.name}=${row.value}`)].join(' ');
 
   function focus(el, options) {
     if (!el) return false;
@@ -242,15 +245,16 @@
 
     const news = next.textContent !== text && !why && !(mine && heading !== newer);
     say(news && (heading === newer ? words.updated : newer));
+    waiting();
     sweep();
   }
 
   // ---- Asking the server
 
-  async function ask(stop, sent) {
+  async function ask(stop, sent, to = here()) {
     const timer = setTimeout(() => stop.abort(), LIMIT);
     try {
-      const answer = await fetch(here(), {
+      const answer = await fetch(to, {
         headers: { accept: 'text/html' },
         mode: 'same-origin', // Another site's answer is never read.
         credentials: 'same-origin',
@@ -266,7 +270,7 @@
       return {
         address,
         by,
-        moved: address !== here(),
+        moved: address !== to,
         refused: answer.status >= 400,
         failed: answer.status >= 500,
         unsettled: answer.headers.has('jadpo-unsettled'),
@@ -315,13 +319,16 @@
       if (left) return false;
       if (pressing || busy()) continue;
       stale = !got || got.refused;
-      if (stale) say(words.stale, true);
+      if (stale) {
+        if (!waiting()) say(words.stale, true);
+      }
       else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
       else {
         const pair = pairs(page(), got.main);
         const lost = fields(page()).some((field) => halfway(field) || (changed(field) && !pair(field)));
         if (!lost) {
           swap(got);
+          flush(); // There is a connection.
           return true;
         }
         say(words.changed, true, here());
@@ -368,6 +375,100 @@
     else swap(got, form);
   }
 
+  // ---- Presses kept until there is a connection
+
+  // Each has the key it was first pressed with, so whichever try arrives, and
+  // however many do, it is done once. They outlive the page being loaded again,
+  // and are the tab's own.
+  const HELD = 'jadpo-kept ' + location.pathname;
+  // A key is remembered for 24 hours: later, the same press might be done again.
+  const fresh = ({ at }) => Date.now() - at < 72000000;
+  let kept = [];
+  try {
+    kept = (JSON.parse(sessionStorage.getItem(HELD)) || []).filter(fresh);
+  } catch { /* Nothing was kept, or this browser keeps nothing. */ }
+  function store() {
+    try {
+      if (kept.length) sessionStorage.setItem(HELD, JSON.stringify(kept));
+      else sessionStorage.removeItem(HELD);
+    } catch { /* It is kept until the page is left. */ }
+  }
+  // Says that some wait, and on which buttons.
+  function waiting() {
+    for (const form of page().querySelectorAll('form[data-keep]')) {
+      const button = Element.prototype.querySelector.call(form, 'button[name="_press"]');
+      const held = !!button && kept.some(({ which }) => which === pressed(button));
+      if (held === form.hasAttribute('data-kept')) continue;
+      form.toggleAttribute('data-kept', held);
+      if (held) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+    if (kept.length && !flushing) say(words.waiting, true);
+    return kept.length > 0;
+  }
+  function hold(form, button) {
+    const which = pressed(button);
+    if (!kept.some((held) => held.which === which)) {
+      kept.push({ which, to: here(), at: Date.now(), body: String(body(form, button)), tries: 0 });
+      for (const field of fields(form)) base.set(field, now(field));
+      store();
+    }
+    waiting();
+    flush();
+  }
+  let flushing = false;
+  let again;
+  let pause = 1000;
+  async function flush() {
+    if (flushing || left || !kept.length) return;
+    flushing = true;
+    clearTimeout(again);
+    let over = true;
+    try {
+      while (over && kept.length && !left) {
+        if (!fresh(kept[0])) {
+          kept.shift();
+          say(words.lost, true);
+        } else if (pressing) await pressing;
+        else {
+          pressing = deliver(kept[0]).catch((error) => { later(error); return false; });
+          over = await pressing;
+          pressing = null;
+        }
+      }
+    } finally {
+      flushing = false;
+      store();
+    }
+    if (over) pause = 1000;
+    else if (!left) {
+      waiting();
+      again = setTimeout(flush, pause);
+      pause = Math.min(60000, pause * 2);
+    }
+  }
+  // Whether it is known what became of it.
+  async function deliver(press) {
+    const slow = setTimeout(() => say(words.sending, true), 1000);
+    const got = await ask(new AbortController(), { method: 'POST', body: new URLSearchParams(press.body) }, press.to);
+    clearTimeout(slow);
+    if (left || !got) return false;
+    if (!got.moved && (got.unsettled || (got.refused && !got.main))) {
+      press.tries += 1;
+      if (press.tries < 5) return false;
+    }
+    kept.shift();
+    store();
+    if (got.moved || !got.main) say(words.lost, true, got.address);
+    else if (got.by !== drawn) leave(got.address);
+    else if (press.to === here()) {
+      swap(got);
+      keep(page());
+    }
+    waiting();
+    return true;
+  }
+
   document.addEventListener('submit', (event) => {
     const { target: form, submitter: button } = event;
     // Any other form, and one of several steps, whose Back button goes from
@@ -377,6 +478,10 @@
       || ['action', 'enctype', 'target'].some((name) => form.hasAttribute(name) || button?.hasAttribute('form' + name))
       || Element.prototype.querySelector.call(form, '[name="_step"]')) return;
     event.preventDefault();
+    if (button && form.hasAttribute('data-keep')) {
+      hold(form, button);
+      return;
+    }
     if (pressing) {
       say(words.sending, true);
       return;
@@ -389,7 +494,11 @@
     document.addEventListener(name, () => { composed = Date.now() + 3000; });
   }
   document.addEventListener('compositionend', () => { composed = 0; });
-  addEventListener('online', () => { if (stale) refresh(); });
+  addEventListener('online', () => {
+    if (kept.length) flush();
+    else if (stale) refresh();
+  });
+  addEventListener('beforeunload', (event) => { if (kept.length && !left) event.preventDefault(); });
   addEventListener('pagehide', () => {
     left = true;
     loading?.abort();
@@ -468,5 +577,7 @@
   });
 
   keep(page());
+  waiting();
+  flush();
   Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh }) });
 })();

@@ -702,6 +702,7 @@ impl Page<'_> {
             above: button.above.clone(),
             at: button.at.clone(),
             goes_to: button.goes_to.as_deref().map(address),
+            keep_offline: button.keep_offline,
         })
     }
 

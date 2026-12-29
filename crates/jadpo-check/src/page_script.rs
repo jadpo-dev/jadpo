@@ -8,24 +8,28 @@ use jadpo_db::{Db, Project};
 /// pages are sent the script, whether a deployable holds it, and whether the
 /// app is asked for its words.
 pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
-    let mut names: Vec<String> = refreshed(db, project);
+    let mut names: Vec<String> = helped(db, project);
     names.sort();
     names.dedup();
     names
 }
 
 /// Those that bring themselves up to date (area 22, "Pages that update by
-/// themselves"; chunk PG9).
-fn refreshed(db: &dyn Db, project: Project) -> Vec<String> {
+/// themselves"; chunk PG9), and those with a button whose press is kept while
+/// there is no connection ("Pressing with no connection").
+fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     let pages = crate::journeys::models(db, project)
-        .filter(|page| page.refresh_on.is_some())
+        .filter(|page| page.refresh_on.is_some() || page.buttons().any(|held| held.keep_offline))
         .map(|page| page.name.clone());
     let journeys = project
         .files(db)
         .iter()
         .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
         .filter_map(|read| read.model.as_ref())
-        .filter(|journey| journey.refresh_on.is_some())
+        .filter(|journey| {
+            let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);
+            journey.refresh_on.is_some() || buttons.any(|held| held.keep_offline)
+        })
         .map(|journey| journey.name.clone());
     pages.chain(journeys).collect()
 }

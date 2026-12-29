@@ -10,7 +10,7 @@ use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_graph::Key;
 use jadpo_graph::body::{Expr as BodyExpr, Node};
-use jadpo_syntax::ast;
+use jadpo_syntax::ast::{self, AstNode};
 
 use super::form::{FieldModel, put_right, required};
 use super::{Named, Reader, Takes, holds, params};
@@ -23,17 +23,18 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 6] = [
+const ITEMS: [&str; 7] = [
     "on_press",
     "button",
     "fields",
     "needs",
     "if_refused",
     "goes_to",
+    "keep_offline",
 ];
 
 /// What a board's button holds.
-const ON_A_CARD: [&str; 7] = [
+const ON_A_CARD: [&str; 8] = [
     "on_press",
     "at",
     "button",
@@ -41,6 +42,7 @@ const ON_A_CARD: [&str; 7] = [
     "needs",
     "if_refused",
     "goes_to",
+    "keep_offline",
 ];
 
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
@@ -90,6 +92,8 @@ pub struct ButtonModel {
     pub at: Option<(String, Vec<String>)>,
     /// The page it opens once it has worked, when that isn't its own again.
     pub goes_to: Option<Vec<Segment>>,
+    /// Whether a press the connection loses is kept, to send later.
+    pub keep_offline: bool,
 }
 
 /// What the action called `name` does to records, itself or through the
@@ -342,6 +346,9 @@ impl Reader<'_> {
         };
         let goes_to = get("goes_to")
             .and_then(|(_, member, key)| self.goes_to(&name, member, key.clone(), page));
+        let keep_offline = get("keep_offline").is_some_and(|(_, member, key)| {
+            self.keep_offline(&name, member, key, goes_to.is_some())
+        });
         if self.out.len() > before {
             return None;
         }
@@ -356,7 +363,40 @@ impl Reader<'_> {
             above,
             at: offered,
             goes_to,
+            keep_offline,
         })
+    }
+
+    /// `keep_offline: true`: a press made with no connection is kept, and
+    /// sent once there is one.
+    fn keep_offline(&mut self, name: &str, member: &ast::Member, key: &Span, leaves: bool) -> bool {
+        const REASON: &str = "A press made with no connection is kept on the page and sent once there is one, which may be minutes later.";
+        let written = member.value().map(|value| tree::written(value.syntax()));
+        let keeps = match written.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    "`keep_offline:` is `true` or `false`",
+                    (key.clone(), "neither"),
+                    REASON,
+                    "Write `keep_offline: true`, or remove it",
+                );
+                return false;
+            }
+        };
+        if keeps && leaves {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` is kept for later, and `goes_to:` leaves the page"),
+                (key.clone(), "can't have both"),
+                REASON,
+                "Remove `goes_to:`, or `keep_offline:`",
+            );
+            return false;
+        }
+        keeps
     }
 
     /// `goes_to: /basket`: the page a button opens once it has worked.

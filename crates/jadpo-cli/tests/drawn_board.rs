@@ -297,6 +297,7 @@ board RepairBoard {
         start: {
             on_press: POST /api/repairs/{repair_id}/start
             at: RepairStage.waiting
+            keep_offline: true
         }
         finish: {
             on_press: POST /api/repairs/{repair_id}/finish
@@ -406,7 +407,14 @@ fn a_board_counts_sorts_and_acts_on_its_cards() {
 
     // Only what can be done at its stage is offered.
     let ada = card(&html, "Ada &lt;A&gt;");
-    has(ada, &[">Start</button>", "<dt>Fitted</dt>"]);
+    has(
+        ada,
+        &[
+            "<form method=\"post\" data-keep>",
+            ">Start</button>",
+            "<dt>Fitted</dt>",
+        ],
+    );
     assert!(
         !ada.contains(">Finish<") && !ada.contains("Fit the"),
         "{ada}"

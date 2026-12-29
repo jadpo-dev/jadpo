@@ -432,6 +432,8 @@ pub struct PageButton {
     /// The page it opens once it has worked, its placeholders the page's
     /// own; `None` for the same page again.
     pub goes_to: Option<Vec<PageSegment>>,
+    /// Whether a press the connection loses is kept, to send later.
+    pub keep_offline: bool,
 }
 
 /// Something each browser holds between visits, with nobody signed in.
@@ -530,6 +532,21 @@ impl PageStage {
 }
 
 impl PagePlan {
+    /// Whether a press of one of its buttons may be kept, to send later.
+    pub fn keeps_presses(&self) -> bool {
+        let stages = self.stages.iter().map(|stage| &stage.buttons);
+        let rows = self.list.iter().map(|list| &list.buttons);
+        let cards = self.board.iter().flat_map(|board| {
+            let rows = board.rows.iter().map(|rows| &rows.buttons);
+            std::iter::once(&board.buttons).chain(rows)
+        });
+        stages
+            .chain(rows)
+            .chain(cards)
+            .flatten()
+            .any(|button| button.keep_offline)
+    }
+
     /// Whether something on it is sent to its own address.
     pub fn is_sent_to(&self) -> bool {
         let board = self.board.iter();

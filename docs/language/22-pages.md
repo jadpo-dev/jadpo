@@ -2238,6 +2238,40 @@ route makes of any caller, then opens the page again at its new stage.
 - **What a button asks for** is above it, and a mistake is shown beside the
   answer it is about, with everything typed still there.
 
+## Pressing with no connection
+<!-- topic: pressing-offline -->
+
+A press needs an answer from the server. With no connection, the page says so
+and nothing is sent, and the person presses again when they are back. For
+something that can wait, such as ticking off a job in a basement, let the page
+keep the press and send it later:
+
+```jadpo fragment
+actions: {
+    begin: {
+        on_press: POST /api/overhauls/{overhaul_id}/begin
+        at: OverhaulStage.queued
+        keep_offline: true
+    }
+}
+```
+
+- **The page sends it once it can.** Until then the button can't be pressed
+  again, and the page says that it is waiting. Other buttons still can be, and
+  what is kept is sent in the order it was pressed.
+- **It is done once,** however many times it had to be sent.
+- **The page never says it is done before it is.** If the server refuses it, the
+  page shows why, as for any press.
+- **It is kept in that tab,** with whatever the button asked for, through
+  loading the page again. The browser asks before the tab is closed, though a
+  phone's may not. It is kept for 20 hours at most, then the page says it may
+  not have been sent.
+- **Leave it off** where a late press would be wrong or surprising: paying,
+  or anything with a deadline.
+
+A button with `goes_to:` can't have it, since the page it opens would appear
+long after the press. Without JavaScript nothing is kept.
+
 ## Filling in a form
 <!-- topic: filling-in-forms -->
 
@@ -2364,8 +2398,8 @@ says what is in one and how to replay it.
 
 Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
-again. So far that is a page with
-[`refresh_on:`](#pages-that-update-by-themselves).
+again: a page with [`refresh_on:`](#pages-that-update-by-themselves), or with a
+button that has [`keep_offline: true`](#pressing-with-no-connection).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
 each button is still an ordinary form and each link an ordinary link.
@@ -2375,7 +2409,7 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 6 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 7 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | `script-src` in its policy, with that file's hash | That file runs and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
 | `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
@@ -2561,7 +2595,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
 | Pages that update by themselves, `refresh_on:` | Built, in `jadpo dev`, native deployables and Workers. |
-| A press made offline | Not built yet. |
+| A press made offline, `keep_offline:` | Built, in `jadpo dev`, native deployables and Workers. |
 | Finding a lifecycle move that no page offers | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Choices that depend on an earlier answer, and a price that changes before paying | Built, and drawn. |
