@@ -489,6 +489,25 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
     // What a route refuses is left out, and the page is there without it.
     assert!(!html.contains("Rare ones"), "{html}");
 
+    // Folded, each section keeps its picture, its records and its links.
+    let page = root.join("domains/picnic/pages/front.jadpo");
+    let written = std::fs::read_to_string(&page).expect("the page");
+    let folded = written.replacen(
+        "    sections: {",
+        "    layout: Layout.accordion\n    sections: {",
+        1,
+    );
+    std::fs::write(&page, folded).expect("the page is written");
+    let folded = at(&opened(&root, "/front", ""), 200, "Good pots");
+    has(
+        &folded,
+        &[
+            "<details><summary><h2>New in</h2></summary><div><ul class=\"rows\"><li><span>Chutney</span></li><li><span>Honey</span></li></ul><ul class=\"links\">",
+            "<details><summary><h2>How it began</h2></summary><div><p>With clay.</p><picture><img class=\"picture\"",
+        ],
+    );
+    assert!(!folded.contains("Rare ones"), "{folded}");
+
     let address = html.split("src=\"").nth(1).expect("a picture");
     let address = address.split('"').next().expect("its address");
     let picture = opened(&root, address, "");
