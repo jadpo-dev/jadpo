@@ -99,8 +99,8 @@ use std::collections::BTreeMap;
 
 pub use jadpo_std::http::BODY_LIMIT;
 use jadpo_std::http::{
-    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, RateLimit, RouteLimit, RoutePlan,
-    RouteRateLimit, RouteTable, Run, Segment,
+    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, PICTURE_LIMIT, RateLimit, RouteLimit,
+    RoutePlan, RouteRateLimit, RouteTable, Run, Segment,
 };
 use jadpo_std::types::FailurePlan;
 use jadpo_std::{HttpMethod, Idempotency, RateLimitKey};
@@ -1073,12 +1073,19 @@ async fn limited_request(
 /// counts it: an IPv6 client by its /64 ([`address::counted_as`]), on
 /// every route this guards, the magic-link and passkey routes among them.
 async fn by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
-    let key = format!(
-        "address {}",
-        ctx.client()
-            .map_or_else(|| "unknown".to_string(), address::counted_as)
-    );
+    let key = format!("address {}", client_address(ctx));
     counted(ctx, &key, ADDRESS_LIMIT, request_id).await
+}
+
+/// 429 when `request`'s address has loaded its allowance of pictures.
+async fn pictures_by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
+    let key = format!("pictures address {}", client_address(ctx));
+    counted(ctx, &key, PICTURE_LIMIT, request_id).await
+}
+
+fn client_address(ctx: &Ctx<'_>) -> String {
+    ctx.client()
+        .map_or_else(|| "unknown".to_string(), address::counted_as)
 }
 
 /// The limit the found route writes with `rate_limit:`, its own or its
@@ -1097,12 +1104,7 @@ fn own_limit<'a>(app: &App<'a>, found: &Found) -> Option<&'a RouteLimit> {
 
 /// 429 when `request`'s address has used `own`'s allowance.
 async fn own_by_address(ctx: &Ctx<'_>, own: &RouteRateLimit, request_id: &str) -> Option<Response> {
-    let key = format!(
-        "{} address {}",
-        own.counted,
-        ctx.client()
-            .map_or_else(|| "unknown".to_string(), address::counted_as)
-    );
+    let key = format!("{} address {}", own.counted, client_address(ctx));
     counted(ctx, &key, own.limit, request_id).await
 }
 

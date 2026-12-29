@@ -3513,6 +3513,7 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.links` | A page's links to other pages |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |

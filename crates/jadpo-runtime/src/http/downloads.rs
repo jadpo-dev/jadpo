@@ -513,9 +513,21 @@ async fn answered(
     link: &str,
     key: &[u8; 32],
 ) -> Response {
-    // Counted against its address before anything in it is read, as any
-    // request is.
-    if let Some(response) = super::by_address(ctx, request_id).await {
+    let said = open(key, link).ok_or(LINK_INVALID).and_then(|said| {
+        let ended = ctx.env().clock.now() > said.expires;
+        if ended { Err(LINK_EXPIRED) } else { Ok(said) }
+    });
+    // Counted against its address before any file is read, as any request
+    // is. A page's pictures load with it, so a link that opens one is
+    // counted apart, or a few pages of them would use up what the address
+    // has for everything else.
+    let picture = matches!(request.method.as_str(), "GET" | "HEAD")
+        && said.as_ref().is_ok_and(|said| shown_inline(said.media));
+    let limited = match picture {
+        true => super::pictures_by_address(ctx, request_id).await,
+        false => super::by_address(ctx, request_id).await,
+    };
+    if let Some(response) = limited {
         return response;
     }
     if !headers_readable(request) {
@@ -541,12 +553,10 @@ async fn answered(
             return response;
         }
     }
-    let Some(said) = open(key, link) else {
-        return runtime_failure(LINK_INVALID, request_id, None);
+    let said = match said {
+        Ok(said) => said,
+        Err(failure) => return runtime_failure(failure, request_id, None),
     };
-    if ctx.env().clock.now() > said.expires {
-        return runtime_failure(LINK_EXPIRED, request_id, None);
-    }
     let (status, from, length) = match asked_of(request, said.size, said.hash.as_deref()) {
         Asked::Whole => (200, 0, said.size),
         Asked::Part { from, length } => (206, from, length),

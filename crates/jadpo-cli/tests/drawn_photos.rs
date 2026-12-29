@@ -541,4 +541,20 @@ fn jadpo_dev_shows_a_picture() {
         (reply.status, reply.head(), reply.body().to_string())
     };
     each_page_shows_its_picture(send, &|sql| crate::drawn_people::changed(&url, sql), None);
+    pictures_leave_a_visitor_their_requests(send);
+}
+
+/// Pictures load with their page, so they aren't counted among the requests
+/// an address may make in a minute; a link that opens nothing is.
+fn pictures_leave_a_visitor_their_requests(send: Send<'_>) {
+    let (_, _, html) = send("GET", "/prints", &[], "");
+    let (src, _) = pictures(&html).remove(0);
+    let status = |path: &str| send("GET", path, &[], "").0;
+    let most = jadpo_std::http::ADDRESS_LIMIT.requests;
+    assert!((0..=most).all(|_| status(&src) == 200));
+    assert_eq!(status("/prints"), 200);
+    let broken = format!("{src}x");
+    let last = (0..=most).fold(0, |_, _| status(&broken));
+    assert_eq!(last, 429);
+    assert_eq!((status("/prints"), status(&src)), (429, 200));
 }

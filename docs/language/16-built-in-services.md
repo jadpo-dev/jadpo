@@ -1635,8 +1635,10 @@ when the link expires, so answering one reads no record.
 | Altered or expired | `403`, `link_invalid` or `link_expired` |
 | To a file whose bytes have gone | `404` `file_not_found` |
 
-These answers count against the default rate limits as any request does. A
-route that repeats its answer for an `Idempotency-Key` repeats the link it
+These answers count against the default rate limits as any request does, and so
+does a file that isn't a picture. A link that opens a `png`, `jpeg` or `webp`
+is counted apart, up to 2,400 a minute for each address, since a page's
+pictures load with it. A route that repeats its answer for an `Idempotency-Key` repeats the link it
 first gave, which may have expired by then.
 
 **On the disk driver** your app serves downloads from its own origin:

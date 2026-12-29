@@ -346,6 +346,21 @@ fn a_choice_is_named_by_something_to_read() {
 }
 
 #[test]
+fn a_choice_is_named_by_presentation_text() {
+    let views = FILES
+        .iter()
+        .find(|(_, text)| text.contains("type MechanicView"));
+    let (path, text) = views.expect("the type of a choice");
+    let text = text.replace("name: Text", "name: PresentationText");
+    let mut files = FILES.to_vec();
+    files.retain(|(held, _)| held != path);
+    files.push((path, &text));
+    let found = support::problems(Layout::Project, &files);
+    let about_the_page = found.iter().filter(|problem| problem.starts_with(JOURNEY));
+    assert_eq!(about_the_page.count(), 0, "{found:?}");
+}
+
+#[test]
 fn choices_come_from_a_route_that_lists_them() {
     one(
         &[(

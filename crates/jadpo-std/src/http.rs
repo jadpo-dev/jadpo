@@ -2577,6 +2577,15 @@ pub const ADDRESS_LIMIT: RateLimit = RateLimit {
     window_ms: 60_000,
 };
 
+/// The limit on the pictures an address loads from the app's own files, 20
+/// for each page [`ADDRESS_LIMIT`] lets it open: a page's pictures load with
+/// it, so they are counted apart from its requests. The driver whose files
+/// the app serves itself is a disk's, so no Cloudflare binding counts it.
+pub const PICTURE_LIMIT: RateLimit = RateLimit {
+    requests: 2_400,
+    window_ms: 60_000,
+};
+
 /// The shortest window a `rate_limit:` may count over: `Retry-After` and
 /// `RateLimit-Policy` say seconds.
 pub const SHORTEST_LIMIT_WINDOW_MS: u32 = 1_000;

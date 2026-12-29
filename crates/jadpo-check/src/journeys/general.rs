@@ -276,6 +276,7 @@ pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
         lookup.representation(ty),
         Some(
             Prim::Text
+                | Prim::PresentationText
                 | Prim::Int
                 | Prim::Decimal
                 | Prim::Money
