@@ -1,10 +1,12 @@
 //! [`Postgres`]: the runtime's `Database` over tokio-postgres.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::error::Error as _;
 use std::fmt;
 use std::future::Future;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::task::{Poll, Waker};
 use std::time::Instant;
@@ -1258,14 +1260,15 @@ impl Postgres {
             let before = conn.written.get();
             let running = Running::alone(&self.pool, &conn);
             let op = Op::Query(sql, &typed);
-            let ((), answered) = both(conn.settle(), send(&conn, &op, true)).await;
+            let asking = send_asking(&conn, &self.pool, &op, true);
+            let ((), answered) = both(conn.settle(), asking).await;
             running.done();
             match answered {
                 // Outside a transaction, failing to prepare it for the
                 // next time undoes nothing.
                 Ok(done) | Err(Refused::Unprepared(done, _)) => {
                     let read = match done {
-                        Done::Rows(rows) => read_rows(&conn.client, &self.pool, &rows).await,
+                        Done::Rows(rows) => read_rows(&conn.client, &self.pool, sql, &rows).await,
                         Done::Count(_) | Done::Ran => Ok(Vec::new()),
                     };
                     self.pool.give_back(conn);
@@ -1478,7 +1481,8 @@ impl PgTransaction {
             let done = match &self.conn {
                 Some(conn) => {
                     let running = Running::within(&self.pool, conn);
-                    let (sent, ended) = both(send(conn, &op, named), ends(conn, last)).await;
+                    let asking = send_asking(conn, &self.pool, &op, named);
+                    let (sent, ended) = both(asking, ends(conn, last)).await;
                     if let Some(ended) = ended {
                         self.ending = Ending::Ended(ended);
                     }
@@ -1498,7 +1502,7 @@ impl PgTransaction {
                 conn.settle(),
                 both(
                     conn.client.batch_execute(begin),
-                    both(send(conn, &op, named), ends(conn, last)),
+                    both(send_asking(conn, &self.pool, &op, named), ends(conn, last)),
                 ),
             )
             .await;
@@ -1573,9 +1577,23 @@ impl PgTransaction {
             .collect();
         let named = !self.batched;
         let running = Running::within(&self.pool, conn);
+        // One of them asks for the types' names, if any expects to need them.
+        let asking = reads
+            .iter()
+            .position(|reading| expects_names(&self.pool, reading.sql));
         let sent = all_of(
             ops.iter()
-                .map(|op| Box::pin(send(conn, op, named)) as std::pin::Pin<Box<_>>)
+                .enumerate()
+                .map(|(at, op)| {
+                    let pool = &self.pool;
+                    Box::pin(async move {
+                        if asking == Some(at) {
+                            send_asking(conn, pool, op, named).await
+                        } else {
+                            send(conn, op, named).await
+                        }
+                    }) as std::pin::Pin<Box<_>>
+                })
                 .collect(),
         )
         .await;
@@ -1592,10 +1610,10 @@ impl PgTransaction {
                 }
             }
         }
-        for rows in &found {
+        for (rows, reading) in found.iter().zip(reads) {
             // The names of an extension's types can't be asked for in a
             // transaction a later read aborted: that read's error is why.
-            let rows = match names_of(&conn.client, &self.pool, rows).await {
+            let rows = match names_of(&conn.client, &self.pool, reading.sql, rows).await {
                 Ok(()) => read_named(&self.pool, rows),
                 Err(error) => Err(refused.take().unwrap_or(error)),
             };
@@ -1672,7 +1690,7 @@ impl Transaction for PgTransaction {
             match self.run(Op::Query(sql, &typed)).await? {
                 Done::Rows(rows) => {
                     let read = match &self.conn {
-                        Some(conn) => read_rows(&conn.client, &self.pool, &rows).await,
+                        Some(conn) => read_rows(&conn.client, &self.pool, sql, &rows).await,
                         None => Err(StoreError::Unavailable),
                     };
                     self.note(read)
@@ -1884,12 +1902,94 @@ impl<'a> FromSql<'a> for Raw<'a> {
     }
 }
 
-/// The name of each type a column of `rows` has that only the database
-/// knows, by its number: from the store's, or asked for in one unnamed
-/// statement, which any of a pooler's connections answers alike.
+// The names of extensions' types (chunk 8.2n). A connection pool asks for
+// each once, so on Workers, where a pool lasts one request, a request that
+// reads one paid a round trip for it. What a thread remembers across pools
+// is only which statements needed a name, never a name or a number, so
+// that the next pool asks beside such a statement, in its round trip, and
+// reads the answer the database gives then (chunk 9.6). A memory that is
+// out of date costs one small query, or the round trip it would have
+// saved, and no value is read by it.
+
+thread_local! {
+    /// The statements, by hash, whose rows had a column of a type only the
+    /// database knows: an isolate's, on Workers.
+    static TYPED: RefCell<HashSet<u64>> = RefCell::default();
+}
+
+/// How many statements [`TYPED`] holds before it starts again.
+const TYPED_KEPT: usize = 512;
+
+fn statement_key(sql: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    sql.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Notes whether `sql`'s rows had such a column.
+fn note_typed(sql: &str, typed: bool) {
+    TYPED.with(|statements| {
+        let mut statements = statements.borrow_mut();
+        if typed {
+            if statements.len() >= TYPED_KEPT {
+                statements.clear();
+            }
+            statements.insert(statement_key(sql));
+        } else if !statements.is_empty() {
+            statements.remove(&statement_key(sql));
+        }
+    });
+}
+
+/// Whether `pool` has no names yet and `sql` needed one before.
+fn expects_names(pool: &Pool, sql: &str) -> bool {
+    pool.type_names.borrow().is_empty()
+        && TYPED.with(|statements| {
+            let statements = statements.borrow();
+            !statements.is_empty() && statements.contains(&statement_key(sql))
+        })
+}
+
+/// [`send`], asking in the same round trip for the names of the extensions'
+/// types the runtime reads when `op` is expected to need one. The question
+/// failing fails the statement, since in a transaction it aborts it.
+async fn send_asking(conn: &Conn, pool: &Pool, op: &Op<'_>, named: bool) -> Result<Done, Refused> {
+    if !matches!(op, Op::Query(sql, _) if expects_names(pool, sql)) {
+        return send(conn, op, named).await;
+    }
+    let ask = conn.client.query_typed(EXTENSION_TYPES, &[]);
+    let (sent, answer) = both(send(conn, op, named), ask).await;
+    match (sent, answer) {
+        (sent, Ok(rows)) => match keep_names(pool, &rows) {
+            Ok(()) => sent,
+            Err(error) => sent.and(Err(Refused::Store(error))),
+        },
+        (sent, Err(error)) => sent.and(Err(Refused::Store(store_error(&error)))),
+    }
+}
+
+/// The numbers and names of the types [`read_extension_cell`] reads.
+const EXTENSION_TYPES: &str =
+    "SELECT oid, typname FROM pg_catalog.pg_type WHERE typname IN ('vector', 'geography')";
+
+/// Keeps each row's number and name in `pool`.
+fn keep_names(pool: &Pool, rows: &[tokio_postgres::Row]) -> Result<(), StoreError> {
+    let mut names = pool.type_names.borrow_mut();
+    for row in rows {
+        let oid: u32 = row.try_get(0).map_err(|error| store_error(&error))?;
+        let name: String = row.try_get(1).map_err(|error| store_error(&error))?;
+        names.insert(oid, name);
+    }
+    Ok(())
+}
+
+/// The name of each type a column of `rows`, from `sql`, has that only the
+/// database knows, by its number: from the store's, or asked for in one
+/// unnamed statement, which any of a pooler's connections answers alike.
 async fn names_of(
     client: &Client,
     pool: &Pool,
+    sql: &str,
     rows: &[tokio_postgres::Row],
 ) -> Result<(), StoreError> {
     let Some(row) = rows.first() else {
@@ -1899,8 +1999,9 @@ async fn names_of(
         .columns()
         .iter()
         .filter_map(extension_types::hidden_oid)
-        .filter(|oid| !pool.type_names.borrow().contains_key(oid))
         .collect();
+    note_typed(sql, !asked.is_empty());
+    asked.retain(|oid| !pool.type_names.borrow().contains_key(oid));
     if asked.is_empty() {
         return Ok(());
     }
@@ -1913,23 +2014,18 @@ async fn names_of(
         )
         .await
         .map_err(|error| store_error(&error))?;
-    let mut names = pool.type_names.borrow_mut();
-    for row in &named {
-        let oid: u32 = row.try_get(0).map_err(|error| store_error(&error))?;
-        let name: String = row.try_get(1).map_err(|error| store_error(&error))?;
-        names.insert(oid, name);
-    }
-    Ok(())
+    keep_names(pool, &named)
 }
 
-/// `rows` as the runtime reads them, after finding the names of any
-/// extension's types among their columns.
+/// `rows`, from `sql`, as the runtime reads them, after finding the names of
+/// any extension's types among their columns.
 async fn read_rows(
     client: &Client,
     pool: &Pool,
+    sql: &str,
     rows: &[tokio_postgres::Row],
 ) -> Result<Vec<Row>, StoreError> {
-    names_of(client, pool, rows).await?;
+    names_of(client, pool, sql, rows).await?;
     read_named(pool, rows)
 }
 
@@ -2759,5 +2855,322 @@ mod tests {
             other.as_mut().poll(cx).map(Err)
         })
         .await
+    }
+
+    /// What a played database says of one column: its type's number, the
+    /// name `pg_type` gives that number, and a value as it sends one.
+    #[derive(Clone)]
+    struct Column {
+        oid: u32,
+        name: &'static str,
+        value: Vec<u8>,
+    }
+
+    /// `[1.0, 2.0]` as pgvector sends it.
+    fn a_vector(oid: u32) -> Column {
+        let mut value = vec![0, 2, 0, 0];
+        value.extend_from_slice(&1.0f32.to_be_bytes());
+        value.extend_from_slice(&2.0f32.to_be_bytes());
+        Column {
+            oid,
+            name: "vector",
+            value,
+        }
+    }
+
+    /// A point as PostGIS sends one, in SRID 4326.
+    fn a_geography(oid: u32) -> Column {
+        let mut value = vec![1, 1, 0, 0, 0x20, 0xe6, 0x10, 0, 0];
+        value.extend_from_slice(&1.0f64.to_le_bytes());
+        value.extend_from_slice(&2.0f64.to_le_bytes());
+        Column {
+            oid,
+            name: "geography",
+            value,
+        }
+    }
+
+    fn reply(out: &mut Vec<u8>, kind: u8, body: &[u8]) {
+        out.push(kind);
+        out.extend_from_slice(&(body.len() as u32 + 4).to_be_bytes());
+        out.extend_from_slice(body);
+    }
+
+    /// A statement's answer: one row of `fields`, each a column's name,
+    /// type and value.
+    fn one_row(out: &mut Vec<u8>, fields: &[(&str, u32, &[u8])]) {
+        reply(out, b'1', b"");
+        reply(out, b'2', b"");
+        let mut described = (fields.len() as u16).to_be_bytes().to_vec();
+        let mut row = described.clone();
+        for (name, oid, value) in fields {
+            described.extend_from_slice(name.as_bytes());
+            described.push(0);
+            described.extend_from_slice(&[0; 6]);
+            described.extend_from_slice(&oid.to_be_bytes());
+            described.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0, 1]);
+            row.extend_from_slice(&(value.len() as u32).to_be_bytes());
+            row.extend_from_slice(value);
+        }
+        reply(out, b'T', &described);
+        reply(out, b'D', &row);
+        reply(out, b'C', b"SELECT 1\0");
+    }
+
+    /// What a played database was asked.
+    #[derive(Default)]
+    struct Asked {
+        /// The client's writes, each a round trip.
+        trips: std::cell::Cell<usize>,
+        /// The questions about types' names.
+        names: std::cell::Cell<usize>,
+        /// Whether it refuses the next such question.
+        refuses: std::cell::Cell<bool>,
+    }
+
+    /// One connection to a database whose column is `column`, answering
+    /// statement by statement.
+    async fn catalog(mut server: DuplexStream, column: Column, asked: Rc<Asked>) {
+        if started(&mut server).await.is_none() {
+            return;
+        }
+        let mut read = vec![0u8; 1 << 16];
+        loop {
+            let Ok(count @ 1..) = server.read(&mut read).await else {
+                return;
+            };
+            asked.trips.set(asked.trips.get() + 1);
+            let mut rest = &read[..count];
+            let mut out = Vec::new();
+            let mut sql = String::new();
+            while rest.len() >= 5 {
+                let kind = rest[0];
+                let length = u32::from_be_bytes(rest[1..5].try_into().expect("four")) as usize;
+                let body = &rest[5..=length];
+                rest = &rest[length + 1..];
+                match kind {
+                    b'P' => {
+                        sql = String::from_utf8_lossy(body).into_owned();
+                    }
+                    b'Q' => {
+                        reply(&mut out, b'C', b"DONE\0");
+                        reply(&mut out, b'Z', b"T");
+                    }
+                    b'S' => {
+                        if sql.contains("pg_type") {
+                            asked.names.set(asked.names.get() + 1);
+                            if asked.refuses.replace(false) {
+                                reply(&mut out, b'E', b"SERROR\0C57014\0Mcancelled\0\0");
+                            } else {
+                                let oid = column.oid.to_be_bytes();
+                                one_row(
+                                    &mut out,
+                                    &[("oid", 26, &oid), ("typname", 19, column.name.as_bytes())],
+                                );
+                            }
+                        } else if sql.contains("plain") {
+                            one_row(&mut out, &[("n", 23, &7i32.to_be_bytes())]);
+                        } else {
+                            one_row(&mut out, &[("v", column.oid, &column.value)]);
+                        }
+                        reply(&mut out, b'Z', b"I");
+                    }
+                    _ => {}
+                }
+            }
+            if server.write_all(&out).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    /// What `work` does with a store of its own, as a request on Workers
+    /// has, against a database whose column is `column`.
+    fn on_a_store<T>(
+        column: &Column,
+        asked: &Rc<Asked>,
+        work: impl AsyncFnOnce(&Postgres) -> T,
+    ) -> T {
+        let host = Rc::new(Played::default());
+        let store = Postgres::new(
+            "postgres://app@localhost/app",
+            Rc::clone(&host) as Rc<dyn Transport>,
+        )
+        .expect("a store");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let column = column.clone();
+            let asked = Rc::clone(asked);
+            let server = tokio::task::spawn_local(async move {
+                loop {
+                    let next = host.servers.borrow_mut().pop();
+                    match next {
+                        Some(server) => {
+                            tokio::task::spawn_local(catalog(
+                                server,
+                                column.clone(),
+                                Rc::clone(&asked),
+                            ));
+                        }
+                        None => tokio::task::yield_now().await,
+                    }
+                }
+            });
+            let done = work(&store).await;
+            server.abort();
+            done
+        })
+    }
+
+    /// One read of `column` by `sql`, and how many round trips it took.
+    fn request(column: &Column, sql: &'static str) -> (Result<Vec<Row>, StoreError>, usize) {
+        let asked = Rc::default();
+        let read = on_a_store(column, &asked, async |store: &Postgres| {
+            store.query_once(sql, &[]).await
+        });
+        (read, asked.trips.get())
+    }
+
+    fn first_value(read: &Result<Vec<Row>, StoreError>) -> &SqlValue {
+        &read.as_ref().expect("read")[0][0]
+    }
+
+    /// A statement known to read an extension's type has the type's name
+    /// asked for in its own round trip, and the name is the database's
+    /// answer then: an extension made again, or another database behind the
+    /// same pooler, is read right by the next request (chunk 9.6).
+    #[test]
+    fn a_later_requests_extension_type_costs_no_round_trip_and_is_never_stale() {
+        const SQL: &str = "SELECT v FROM t";
+        let (read, trips) = request(&a_vector(16_500), SQL);
+        assert!(
+            matches!(first_value(&read), SqlValue::Vector(_)),
+            "{read:?}"
+        );
+        assert_eq!(trips, 2, "the read, then its type's name");
+
+        let (read, trips) = request(&a_vector(16_500), SQL);
+        assert!(
+            matches!(first_value(&read), SqlValue::Vector(_)),
+            "{read:?}"
+        );
+        assert_eq!(trips, 1, "both in one");
+
+        // The extension dropped and created again: a new number.
+        let (read, trips) = request(&a_vector(16_600), SQL);
+        assert!(
+            matches!(first_value(&read), SqlValue::Vector(_)),
+            "{read:?}"
+        );
+        assert_eq!(trips, 1);
+
+        // Another database, where that number is another extension's type.
+        let (read, trips) = request(&a_geography(16_500), SQL);
+        assert!(
+            matches!(first_value(&read), SqlValue::Geography(_)),
+            "{read:?}"
+        );
+        assert_eq!(trips, 1);
+
+        // The column is an ordinary one now: one question too many, once.
+        let number = Column {
+            oid: 23,
+            name: "int4",
+            value: 7i32.to_be_bytes().to_vec(),
+        };
+        let (read, trips) = request(&number, SQL);
+        assert_eq!(first_value(&read), &SqlValue::Int4(7));
+        assert_eq!(trips, 1);
+        let (_, trips) = request(&a_vector(16_500), SQL);
+        assert_eq!(trips, 2, "the statement was forgotten");
+
+        // Another statement has asked for nothing.
+        let (_, trips) = request(&a_vector(16_500), "SELECT v FROM u");
+        assert_eq!(trips, 2);
+    }
+
+    /// In a transaction too, the name is asked for with the statement, the
+    /// first one with the `BEGIN` before it; statements sent together ask
+    /// once between them; and a question the database refuses fails the
+    /// statement, whose transaction it aborted.
+    #[test]
+    fn a_transaction_asks_for_extension_types_names_with_its_statements() {
+        const SQL: &str = "SELECT v FROM w";
+        let column = a_vector(16_500);
+        let both_reads = || {
+            [SQL, SQL, SQL].map(|sql| Reading {
+                sql,
+                params: Vec::new(),
+                loads: None,
+                variants: Vec::new(),
+            })
+        };
+        let run = |asked: &Rc<Asked>| {
+            on_a_store(&column, asked, async |store: &Postgres| {
+                let mut transaction = store
+                    .begin_at(Isolation::ReadCommitted)
+                    .await
+                    .expect("begins");
+                let first = transaction.query(SQL, &[]).await;
+                let after_one = asked.trips.get();
+                let second = transaction.query(SQL, &[]).await;
+                let reads = both_reads();
+                let each = transaction.query_each(&reads).await;
+                (first, after_one, second, each)
+            })
+        };
+        // Nothing known yet: asked after the first statement.
+        let asked = Rc::default();
+        let (first_read, after_one, ..) = run(&asked);
+        assert!(first_read.is_ok(), "{first_read:?}");
+        assert_eq!(after_one, 2);
+
+        // Known: with the `BEGIN` and the statement, and not again.
+        let asked = Rc::default();
+        let (first_read, after_one, second, each) = run(&asked);
+        assert!(first_read.is_ok() && second.is_ok(), "{first_read:?}");
+        assert_eq!(each.len(), 3);
+        assert!(each.iter().all(Result::is_ok), "{each:?}");
+        assert_eq!(after_one, 1);
+        assert_eq!(asked.names.get(), 1);
+
+        // With a later statement, where the first needs no name.
+        let asked = Rc::default();
+        let later = on_a_store(&column, &asked, async |store: &Postgres| {
+            let mut transaction = store
+                .begin_at(Isolation::ReadCommitted)
+                .await
+                .expect("begins");
+            transaction
+                .query("SELECT n FROM plain", &[])
+                .await
+                .expect("read");
+            transaction.query(SQL, &[]).await
+        });
+        assert!(later.is_ok(), "{later:?}");
+        assert_eq!((asked.trips.get(), asked.names.get()), (2, 1));
+
+        // Statements sent together on a store that has asked nothing.
+        let asked = Rc::default();
+        let each = on_a_store(&column, &asked, async |store: &Postgres| {
+            let mut transaction = store
+                .begin_at(Isolation::ReadCommitted)
+                .await
+                .expect("begins");
+            transaction.batch("SET LOCAL x = 1").await.expect("begun");
+            let reads = both_reads();
+            transaction.query_each(&reads).await
+        });
+        assert!(each.iter().all(Result::is_ok), "{each:?}");
+        assert_eq!((asked.trips.get(), asked.names.get()), (2, 1));
+
+        // Refused.
+        let asked = Rc::new(Asked::default());
+        asked.refuses.set(true);
+        let (first_read, ..) = run(&asked);
+        assert!(first_read.is_err(), "{first_read:?}");
     }
 }
