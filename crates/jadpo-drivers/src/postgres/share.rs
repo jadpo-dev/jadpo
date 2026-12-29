@@ -67,8 +67,9 @@ pub(super) const HOLDING_MS: u64 = 30_000;
 pub(super) const RESTED: Duration = Duration::from_secs(1);
 
 /// How long a connection of a server's total may be idle before it is
-/// closed, all but its store's last, so that a quiet server gives them back. Long enough that a load
-/// that comes and goes doesn't open them again each time.
+/// closed, all but its store's last, so that a quiet server gives them
+/// back. Long enough that a load that comes and goes doesn't open them
+/// again each time.
 pub(super) const IDLE_FOR: Duration = Duration::from_secs(5 * 60);
 
 /// The connections one worker's stores may have open.
