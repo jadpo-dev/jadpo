@@ -51,7 +51,7 @@ pub(super) async fn element(
     let output = app
         .table
         .routes
-        .get(page.load as usize)
+        .get(page.load.ok_or(None)? as usize)
         .and_then(|route| route.output)
         .ok_or(None)?;
     let mut value = app

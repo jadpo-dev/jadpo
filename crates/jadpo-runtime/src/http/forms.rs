@@ -1810,6 +1810,7 @@ impl Drawing<'_> {
         }
         out.push_str("</form>");
         Some(Body {
+            about: String::new(),
             main: String::new(),
             above,
             title: escape_html(&title),

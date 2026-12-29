@@ -2791,6 +2791,9 @@ pub struct RouteTable {
     /// `application { theme: }` gives one (area 22; chunk PG6c).
     #[serde(default)]
     pub theme: Option<String>,
+    /// What every page has at its top and its foot.
+    #[serde(default)]
+    pub site: Option<crate::pages::PageSite>,
     /// What each browser holds between visits for its pages' routes.
     #[serde(default)]
     pub keeps: Vec<crate::pages::PageKept>,

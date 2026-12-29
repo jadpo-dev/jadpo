@@ -166,6 +166,31 @@ For the owner to confirm:
 | When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
 | Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
 
+## What a page is about
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Whether every page must have a `description:` | No. Its `say:` is used without one, so most pages need nothing written twice. |
+| Whether a journey has one | No. It is one person's, and a card that says what they ordered would tell whoever they send the link to. |
+
+## A page of words
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How it is written | A `page` with no `load:`. Another word for it would be one more to learn, for something that differs only in what it leaves out. |
+| How a long page is divided | `sections:`, names whose headings and text are in the language files, as every other word is. |
+| Bold, lists and links within the text | Not yet. A language file is translated, and markup in it is easily broken. An app that wants a page laid out its own way has components. |
+
+## A header and footer
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where they are declared | `application { site: }`, with `header:` and `footer:`. They belong to the whole app, as its brand colour does. |
+| Where their words are | `shared/translations/`, under `site`. A domain's file would make one domain the owner of every page. |
+| What a phone shows | The same links, on more lines. A button that opens a menu hides where someone can go, and needs a script. |
+| Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
+| Something in the header that changes, such as how many are in a basket | Not yet. Every page would then load it, so it needs a route of its own and a way to fail without taking the page with it. |
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

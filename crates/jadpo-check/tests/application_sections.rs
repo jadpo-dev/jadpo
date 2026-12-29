@@ -159,6 +159,7 @@ fn the_list_is_every_section_the_area_pages_give() {
             "revocation_delay",
             "scanning",
             "schedules",
+            "site",
             "steps",
             "telemetry",
             "theme",

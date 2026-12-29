@@ -382,6 +382,71 @@ fn a_browser_keeps_what_its_first_press_made() {
 }
 
 #[test]
+fn a_page_of_words_is_drawn() {
+    let mut files = FILES.to_vec();
+    let at_words = files
+        .iter()
+        .position(|(path, _)| path.ends_with("translations/en_gb.jadpo"))
+        .expect("the words");
+    let words = files[at_words].1.trim_end();
+    let words = words.strip_suffix('}').expect("the end").to_string()
+        + "    about: \"About <us>\" {\n        say: \"We make pots.\"\n        sections: {\n            story: \"How it began\" {\n                say: \"With clay.\\nAnd a wheel.\"\n            }\n        }\n        links: {\n            browse: \"See the pots\"\n        }\n    }\n}\n";
+    files[at_words].1 = &words;
+    let page = files[at_words]
+        .0
+        .replace("translations/en_gb", "pages/about");
+    files.push((
+        &page,
+        "/// About us.\npage About {\n    path: /about\n    sections: [story]\n    links: {\n        browse: {\n            goes_to: /\n            button: Button.primary\n        }\n    }\n}\n",
+    ));
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/about", ""), 200, "About &lt;us&gt;");
+    has(
+        &html,
+        &[
+            "<meta name=\"description\" content=\"We make pots.\">",
+            "<meta property=\"og:title\" content=\"About &lt;us&gt;\">",
+            "<p>We make pots.</p><div class=\"buttons\"><a class=\"primary\" href=\"/\">See the pots</a></div>",
+            "<section><h2>How it began</h2><p>With clay.</p><p>And a wheel.</p></section>",
+        ],
+    );
+}
+
+#[test]
+fn every_page_has_the_same_top_and_foot() {
+    let mut files = FILES.to_vec();
+    let app = files[0].1.replacen(
+        "application {\n",
+        "application {\n    site: {\n        header: {\n            pots: /\n            hamper: /hamper\n        }\n        footer: {\n            send: /deliveries\n        }\n    }\n",
+        1,
+    );
+    files[0].1 = &app;
+    files.push((
+        "shared/translations/en_gb.jadpo",
+        "translations {\n    site: \"Pots & co\" {\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\"\n        }\n        footer: {\n            send: \"Send one\"\n        }\n    }\n}\n",
+    ));
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/", ""), 200, "Pots");
+    has(
+        &html,
+        &[
+            "<title>Pots \u{b7} Pots &amp; co</title>",
+            "<header class=\"site\"><div><a class=\"home\" href=\"/\">Pots &amp; co</a>",
+            "<li><a href=\"/\" aria-current=\"page\">Pots</a></li><li><a href=\"/hamper\">Hamper</a></li>",
+            "</main><footer class=\"foot\"><ul><li><a href=\"/deliveries\">Send one</a></li></ul></footer>",
+        ],
+    );
+    // One with nothing to show has them too, and so has a form.
+    let html = at(&opened(&root, "/hamper", ""), 200, "Your hamper is empty");
+    has(&html, &["href=\"/hamper\" aria-current=\"page\""]);
+    let html = at(&opened(&root, "/deliveries", ""), 200, "Where to?");
+    has(
+        &html,
+        &["<header class=\"site\">", "<footer class=\"foot\">"],
+    );
+}
+
+#[test]
 fn what_is_no_more_use_is_let_go_of() {
     let (_dir, root) = project(FILES);
     let old = format!("__Host-jadpo_kept_hamper_id={SENT}");

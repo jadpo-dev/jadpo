@@ -334,6 +334,16 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
 /// The other pages `page` leads to: those that look like buttons first,
 /// unless it is `empty`, when there is nothing yet to go on with.
 pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<String> {
+    let (buttons, links) = link_parts(reader, page, empty)?;
+    Some(buttons + &links)
+}
+
+/// Those that look like buttons, and the rest.
+pub(super) fn link_parts(
+    reader: Reader<'_>,
+    page: &PagePlan,
+    empty: bool,
+) -> Option<(String, String)> {
     let (mut buttons, mut links) = (String::new(), String::new());
     for link in &page.links {
         let to = escape_html(&link.to);
@@ -346,14 +356,13 @@ pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<
             None => links.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>")),
         }
     }
-    let mut out = String::new();
     if !buttons.is_empty() {
-        out = format!("<div class=\"buttons\">{buttons}</div>");
+        buttons = format!("<div class=\"buttons\">{buttons}</div>");
     }
     if !links.is_empty() {
-        out.push_str(&format!("<ul class=\"links\">{links}</ul>"));
+        links = format!("<ul class=\"links\">{links}</ul>");
     }
-    Some(out)
+    Some((buttons, links))
 }
 
 #[cfg(test)]

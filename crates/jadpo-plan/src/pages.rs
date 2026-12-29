@@ -23,8 +23,8 @@ use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep,
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
     PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageLink, PageList,
-    PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSort,
-    PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSite,
+    PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -134,7 +134,7 @@ pub(crate) fn pages(
             Some(Page {
                 db,
                 project,
-                load: u32::try_from(load).ok()?,
+                load: Some(u32::try_from(load).ok()?),
                 api,
                 record,
                 table,
@@ -160,14 +160,21 @@ pub(crate) fn pages(
         let page = (|| {
             let scope = jadpo_check::translations::scope_of(&symbol.ownership)?;
             let groups = jadpo_check::routes::groups(db, project);
-            let (group, _) = groups
-                .routes()
-                .find(|(_, route)| route.label() == model.load)?;
+            let (load, api) = match &model.load {
+                Some(load) => {
+                    let mut routes = groups.routes();
+                    let (group, _) = routes.find(|(_, route)| route.label() == *load)?;
+                    (Some(number(table, load)?), group.api.clone())
+                }
+                // One that serves a part of the app has it with the others.
+                None if pruned && table.routes.is_empty() => return None,
+                None => (None, String::new()),
+            };
             Page {
                 db,
                 project,
-                load: number(table, &model.load)?,
-                api: group.api.clone(),
+                load,
+                api,
                 record: 0,
                 table,
                 setting,
@@ -211,6 +218,32 @@ pub(crate) fn enums(
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// What every page has at its top and its foot, when the app says.
+pub(crate) fn site(db: &dyn Db, project: Project) -> Option<PageSite> {
+    let site = jadpo_check::journeys::site(db, project).as_ref()?;
+    let scope = jadpo_check::translations::SHARED.to_string();
+    let words = &analyse(db, project, Name::new(db, scope)).pages;
+    let word = |key: String| words.iter().find(|entry| entry.key == key).cloned();
+    let links = |place: &str, links: &[jadpo_check::journeys::Link]| {
+        links
+            .iter()
+            .map(|link| {
+                Some(PageLink {
+                    words: word(format!("site.{place}.{}", link.name))?,
+                    to: jadpo_check::routes::path_text(&link.segments),
+                    primary: None,
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(PageSite {
+        name: word("site".to_string())?,
+        header: links("header", &site.header)?,
+        footer: links("footer", &site.footer)?,
+        locales: jadpo_check::locales::locales(db, project).plan.clone()?,
+    })
 }
 
 /// The stores the app's records keep files in, in name order.
@@ -261,7 +294,9 @@ pub(crate) fn sign_in(
             .get(number as usize)
             .is_some_and(|route| route.authentication.needs_caller())
     };
-    if !pages.iter().any(|page| needs(page.load)) && !forms.iter().any(|form| needs(form.submit)) {
+    if !pages.iter().filter_map(|page| page.load).any(needs)
+        && !forms.iter().any(|form| needs(form.submit))
+    {
         return None;
     }
     let identity = identity?;
@@ -442,7 +477,8 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
 struct Page<'a> {
     db: &'a dyn Db,
     project: Project,
-    load: u32,
+    /// `None` on a page of words alone.
+    load: Option<u32>,
     api: String,
     record: u32,
     table: &'a RouteTable,
@@ -837,6 +873,8 @@ impl Page<'_> {
             refresh_on: model.refresh_on.as_deref().map(address),
             stage: Some(model.field.clone()),
             stages,
+            description: None,
+            sections: Vec::new(),
             people,
             api: self.api.clone(),
             record: self.record,
@@ -846,7 +884,7 @@ impl Page<'_> {
             photo: self.photo(&key, model.photo.as_ref())?,
             list: match &model.rows {
                 Some(rows) => {
-                    let held = self.table.routes.get(self.load as usize)?.output?;
+                    let held = self.table.routes.get(self.load? as usize)?.output?;
                     let none = self.entry(&format!("{key}.none"))?;
                     Some(self.list(&key, &model.output, rows, held, Some(none), None)?)
                 }
@@ -916,7 +954,7 @@ impl Page<'_> {
     /// The cards of a board (area 22, "Boards").
     fn board(&self, key: &str, board: &Board) -> Option<PageBoard> {
         let word = |name: &str| self.entry(&format!("{key}.{name}"));
-        let item = self.item(self.table.routes.get(self.load as usize)?.output?)?;
+        let item = self.item(self.table.routes.get(self.load? as usize)?.output?)?;
         let lookup = Lookup::new(self.db, self.project);
         Some(PageBoard {
             item,
@@ -1017,7 +1055,10 @@ impl Page<'_> {
     fn general(&self, model: &PageModel) -> Option<PagePlan> {
         let key = jadpo_check::translations::page_key(&model.name);
         let word = |name: &str| self.entry(&format!("{key}.{name}"));
-        let load = self.table.routes.get(self.load as usize)?.output;
+        let load = match self.load {
+            Some(load) => self.table.routes.get(load as usize)?.output,
+            None => None,
+        };
         let mut board = None;
         let mut photo = None;
         let (facts, buttons, list) = match &model.shows {
@@ -1041,7 +1082,7 @@ impl Page<'_> {
                     list,
                 )
             }
-            Shows::Drawn { .. } => (Vec::new(), Vec::new(), None),
+            Shows::Drawn { .. } | Shows::Words { .. } => (Vec::new(), Vec::new(), None),
             Shows::List { rows, after } => (
                 Vec::new(),
                 Vec::new(),
@@ -1072,10 +1113,17 @@ impl Page<'_> {
             }
             None => None,
         };
+        let sections = match &model.shows {
+            Shows::Words { sections } => sections
+                .iter()
+                .map(|section| self.words(&format!("{key}.sections.{section}")))
+                .collect::<Option<Vec<_>>>()?,
+            _ => Vec::new(),
+        };
         let find = match model.find_by.is_empty() {
             true => None,
             false => Some(PageFind {
-                fields: self.fields(&model.load, &key, &model.find_by)?,
+                fields: self.fields(model.load.as_ref()?, &key, &model.find_by)?,
                 any: model
                     .find_by
                     .iter()
@@ -1106,6 +1154,8 @@ impl Page<'_> {
             record: self.record,
             made_for: None,
             only: Vec::new(),
+            description: word("description"),
+            sections,
             facts,
             photo,
             list,

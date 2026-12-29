@@ -373,6 +373,97 @@ fn a_button_opens_a_page_the_app_has() {
 }
 
 /// The recipes, each with a picture, shown in the list and on its own page.
+/// The problems once `app.jadpo` has `site`, with `words` for it in the
+/// shared English file.
+fn on_every_page(site: &str, words: &str) -> Vec<String> {
+    let app = FILES.iter().find(|(path, _)| *path == "app.jadpo");
+    let (_, app) = app.expect("app.jadpo");
+    let app = app.replacen("application {\n", &format!("application {{\n{site}"), 1);
+    let words = format!("translations {{\n{words}}}\n");
+    let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+    files.retain(|(path, _)| *path != "app.jadpo");
+    files.push(("app.jadpo", &app));
+    if words.contains("site") {
+        files.push(("shared/translations/en_gb.jadpo", &words));
+    }
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| !problem.contains("`api/main.jadpo_record` is missing"));
+    found
+}
+
+/// The problems of a page of words that holds `items`, none of them about
+/// its own words.
+fn of_words(items: &str) -> Vec<String> {
+    let page = format!("/// About us.\npage About {{\n{items}}}\n");
+    let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+    files.push(("domains/cooking/pages/about.jadpo", &page));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| !problem.contains("`api/main.jadpo_record` is missing"));
+    found
+}
+
+#[test]
+fn a_page_of_words_loads_nothing() {
+    let path = "    path: /about\n";
+    let found = of_words(&format!("{path}    sections: [story, sending]\n")).join("\n");
+    for key in ["about`", "about.sections.story`", "about.sections.sending`"] {
+        assert!(found.contains(key), "{key}\n{found}");
+    }
+    assert!(!found.contains("journey."), "{found}");
+    for (items, told) in [
+        (
+            format!("{path}    sections: [story, story]\n"),
+            "page.part_invalid: The section `story` is listed twice",
+        ),
+        (
+            format!("{path}    sections: story\n"),
+            "page.part_invalid: `sections:` doesn't list the page's sections",
+        ),
+        (
+            "    path: /about/{topic}\n".to_string(),
+            "journey.route_invalid: Nothing uses `{topic}` in the path of `About`",
+        ),
+        (
+            format!("{path}    show: [name]\n"),
+            "journey.item_invalid: `About` has no `load:`",
+        ),
+        (
+            format!("{path}    load: GET /recipes\n    sections: [story]\n"),
+            "page.part_invalid: `sections:` is for a page that loads nothing",
+        ),
+    ] {
+        let found = of_words(&items).join("\n");
+        assert!(found.contains(told), "{items}\n{found}");
+    }
+}
+
+#[test]
+fn every_page_has_the_same_links() {
+    let site = "    site: {\n        header: {\n            all: /recipes\n        }\n        footer: {\n            all: /recipes\n        }\n    }\n";
+    let words = "    site: \"The Recipe Box\" {\n        header: {\n            all: \"Recipes\"\n        }\n        footer: {\n            all: \"All of them\"\n        }\n    }\n";
+    assert_eq!(on_every_page(site, words), Vec::<String>::new());
+    let unsaid = on_every_page(site, "").join("\n");
+    assert!(unsaid.contains("no language file for `site`"), "{unsaid}");
+    let half = on_every_page(site, "    site: \"The Recipe Box\"\n").join("\n");
+    for word in ["header", "footer"] {
+        assert!(half.contains(&format!("site.{word}.all`")), "{half}");
+    }
+    let lost = on_every_page(&site.replacen("/recipes", "/recipe", 1), words);
+    assert_eq!(
+        lost,
+        ["app.jadpo page.link_invalid: No page of the app is at `/recipe`"]
+    );
+    let pushy = site.replacen(
+        "all: /recipes",
+        "all: {\n                goes_to: /recipes\n                button: Button.primary\n            }",
+        1,
+    );
+    assert_eq!(
+        on_every_page(&pushy, words),
+        ["app.jadpo page.link_invalid: `all` can't look like a button here"]
+    );
+}
+
 const PICTURED: [(&str, &str, &str); 7] = [
     (
         "app.jadpo",

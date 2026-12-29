@@ -6,7 +6,8 @@
 
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageLeave, PageNeed, PagePlan, PageSegment, PageStage, page_class,
+    PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageStage,
+    page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -49,6 +50,11 @@ pub(super) async fn answer(
     let locales = executor.plan().locales;
     let locale = locale(locales, request);
     let reader = locales.map(|plan| Reader { app, locale, plan });
+    let Some(load) = page.load else {
+        let mut response = plain(app, reader, page, sent, request_id);
+        response.route = label;
+        return response;
+    };
     let searched = Searched::of(page, request);
     let mut refused = None;
     let sites = Sites {
@@ -84,7 +90,7 @@ pub(super) async fn answer(
             }
         }
     }
-    let given = match kept::reads(app.table, &page.segments, page.load, request) {
+    let given = match kept::reads(app.table, &page.segments, load, request) {
         Reads::With(given) => given,
         Reads::Nothing => {
             let mut response = nothing(
@@ -99,8 +105,7 @@ pub(super) async fn answer(
             return response;
         }
     };
-    let Some((mut asked, route)) = asked(app.table, &page.segments, page.load, request, &given)
-    else {
+    let Some((mut asked, route)) = asked(app.table, &page.segments, load, request, &given) else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
     asked.query = searched.query(page);
@@ -113,7 +118,7 @@ pub(super) async fn answer(
     let people = ctx
         .take_page()
         .map_or_else(Vec::new, |reader| reader.people);
-    if let Some(over) = kept::over(app.table, &page.segments, page.load, &[], &response) {
+    if let Some(over) = kept::over(app.table, &page.segments, load, &[], &response) {
         let mut response = nothing(
             app,
             locales,
@@ -413,11 +418,13 @@ async fn left(
 ) -> Result<Response, Box<Refusal>> {
     let searched = Searched::of(page, request);
     let stay = || redirect(own_path(&request.path) + &searched.address(page));
-    let Reads::With(given) = kept::reads(app.table, &page.segments, page.load, request) else {
+    let Some(load) = page.load else {
         return Ok(stay());
     };
-    let Some((mut call, found)) = asked(app.table, &page.segments, page.load, request, &given)
-    else {
+    let Reads::With(given) = kept::reads(app.table, &page.segments, load, request) else {
+        return Ok(stay());
+    };
+    let Some((mut call, found)) = asked(app.table, &page.segments, load, request, &given) else {
         return Ok(stay());
     };
     call.query = searched.query(page);
@@ -441,7 +448,7 @@ async fn left(
     if !still {
         return Ok(stay());
     }
-    match leaving::leaving(app, ctx, leave, page.load, &answered) {
+    match leaving::leaving(app, ctx, leave, load, &answered) {
         Leaving::To(address) => Ok(redirect(address)),
         Leaving::Stay => Ok(stay()),
         Leaving::Refused(why) => Err(cant_leave(reader, request_id, why)),
@@ -591,6 +598,7 @@ fn nothing(
         .and_then(|(plan, words)| {
             let title = Reader { app, locale, plan }.says(words)?;
             Some(Body {
+                about: String::new(),
                 main: String::new(),
                 above: String::new(),
                 title: escape_html(&title),
@@ -620,6 +628,82 @@ fn nothing(
         Cache::Never,
         sites,
     )
+}
+
+/// A page of words alone (area 22, "A page of words"): nothing is loaded,
+/// and it has nothing to press.
+fn plain(
+    app: &App<'_>,
+    reader: Option<Reader<'_>>,
+    page: &PagePlan,
+    sent: bool,
+    request_id: &str,
+) -> Response {
+    let drawn = reader.filter(|_| !sent).and_then(|reader| {
+        let words = &page.stages.first()?.words;
+        let say = match &words.say {
+            Some(say) => reader.says(say)?,
+            None => String::new(),
+        };
+        let mut inside = paragraphs(&say);
+        let (buttons, links) = listing::link_parts(reader, page, false)?;
+        inside.push_str(&buttons);
+        for section in &page.sections {
+            let title = escape_html(&reader.says(&section.title)?);
+            inside.push_str(&format!("<section><h2>{title}</h2>"));
+            if let Some(say) = &section.say {
+                inside.push_str(&paragraphs(&reader.says(say)?));
+            }
+            inside.push_str("</section>");
+        }
+        inside.push_str(&links);
+        Some(Body {
+            about: about(reader, page, &Value::None, &say)?,
+            main: String::new(),
+            above: String::new(),
+            title: escape_html(&reader.says(&words.title)?),
+            inside,
+        })
+    });
+    let Some(drawn) = drawn else {
+        return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
+    };
+    let locale = reader.map_or(0, |reader| reader.locale);
+    let response = Response {
+        status: 200,
+        ..Response::default()
+    };
+    // It says the same to everyone, so Back shows it without asking again.
+    finish(
+        app.table,
+        &page.name,
+        response,
+        &drawn,
+        locale,
+        Cache::Back,
+        &Sites::default(),
+    )
+}
+
+/// What a general page is about, escaped: its `description:`, and without one
+/// the text under its title. A journey is its reader's own, so it says
+/// nothing of itself.
+fn about(reader: Reader<'_>, page: &PagePlan, record: &Value, say: &str) -> Option<String> {
+    let text = match &page.description {
+        Some(entry) => reader.said(entry, record)?,
+        None if page.stage.is_some() => String::new(),
+        None => say.to_string(),
+    };
+    let lines: Vec<&str> = text.split_whitespace().collect();
+    Some(escape_html(&lines.join(" ")))
+}
+
+/// `text`, a paragraph for each of its lines.
+fn paragraphs(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| format!("<p>{}</p>", escape_html(line)))
+        .collect()
 }
 
 /// One button of a page: its stage, its name, and what its row filled in.
@@ -814,12 +898,15 @@ pub(super) async fn read_by(
     let Some(page) = app.table.pages.get(reader.page as usize) else {
         return response;
     };
-    if response.status != 200 || page.people.is_empty() {
+    let Some(load) = page
+        .load
+        .filter(|_| response.status == 200 && !page.people.is_empty())
+    else {
         ctx.set_page(Some(reader));
         return response;
-    }
+    };
     let mut reading = Reading::new(app.codecs, Vec::new());
-    let key = placeholders(app, page.load, request, &mut reading)
+    let key = placeholders(app, load, request, &mut reading)
         .into_iter()
         .nth(page.record as usize)
         .flatten();
@@ -962,6 +1049,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
         false => reader.own("page_check_answers", &[])?,
     };
     Some(Body {
+        about: String::new(),
         main: String::new(),
         above: alert(&above),
         title: escape_html(&title),
@@ -1017,7 +1105,8 @@ pub(super) fn finish(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    response.body = document(name, body, locale, theme, &script).into_bytes();
+    let around = Around::of(table, name, locale).unwrap_or_default();
+    response.body = document(name, body, locale, theme, &script, &around).into_bytes();
     response.headers.extend(script.headers);
     response
 }
@@ -1055,6 +1144,9 @@ const OWN: [&str; 7] = [
 
 /// A page's title and what is above and under it, escaped.
 pub(super) struct Body {
+    /// What it is about, for search engines and wherever it is shared;
+    /// empty for one only its reader can open.
+    pub about: String,
     /// What its `main` tells the page's script, as attributes.
     pub main: String,
     pub above: String,
@@ -1072,6 +1164,7 @@ pub(super) fn alert(why: &str) -> String {
 
 pub(super) fn message(text: &str) -> Body {
     Body {
+        about: String::new(),
         main: String::new(),
         above: String::new(),
         title: escape_html(text),
@@ -1087,7 +1180,7 @@ fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Valu
     if listed || page.board.is_some() {
         return Some((Value::None, page.stages.first()?));
     }
-    let output = app.table.routes.get(page.load as usize)?.output?;
+    let output = app.table.routes.get(page.load? as usize)?.output?;
     let record = app
         .codecs
         .read(output, &json, &Path::default(), &mut Vec::new())?;
@@ -1170,6 +1263,7 @@ fn body(
     }
     inside.push_str(&listing::links(reader, page, false)?);
     Some(Body {
+        about: about(reader, page, &record, &say)?,
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
         above: String::new(),
         title: escape_html(&title),
@@ -1431,7 +1525,100 @@ pub(super) fn called(
     translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
-fn document(name: &str, body: &Body, locale: u32, theme: Option<&str>, script: &Added) -> String {
+/// What every page of an app has around it, once `application { site: }`
+/// says (area 22, "On every page"): outside `main`, so a page brought up to
+/// date by its script leaves it be.
+#[derive(Default)]
+struct Around {
+    /// What follows a page's title in the browser's tab.
+    named: String,
+    /// The site's name.
+    called: String,
+    top: String,
+    foot: String,
+}
+
+impl Around {
+    fn of(table: &RouteTable, name: &str, locale: u32) -> Option<Around> {
+        let site = table.site.as_ref()?;
+        let says = |words: &TranslationEntry| {
+            Some(escape_html(
+                &translated(words, &[], locale, &site.locales).ok()?,
+            ))
+        };
+        let page = table.pages.iter().find(|page| page.name == name);
+        // The page shown is marked where a link leads to it.
+        let here = |to: &str| {
+            page.is_some_and(|page| {
+                let mut at = String::new();
+                for segment in &page.segments {
+                    let PageSegment::Fixed(text) = segment else {
+                        return false;
+                    };
+                    at.push('/');
+                    at.push_str(text);
+                }
+                to == if at.is_empty() { "/" } else { &at }
+            })
+        };
+        let links = |links: &[PageLink]| {
+            let mut out = String::new();
+            for link in links {
+                let mark = if here(&link.to) {
+                    " aria-current=\"page\""
+                } else {
+                    ""
+                };
+                out.push_str(&format!(
+                    "<li><a href=\"{}\"{mark}>{}</a></li>",
+                    escape_html(&link.to),
+                    says(&link.words)?
+                ));
+            }
+            Some(out)
+        };
+        let called = says(&site.name)?;
+        // Its name leads home, in an app with a page there.
+        let home = match table.pages.iter().any(|page| page.segments.is_empty()) {
+            true => format!("<a class=\"home\" href=\"/\">{called}</a>"),
+            false => format!("<span class=\"home\">{called}</span>"),
+        };
+        let mut top = format!("<header class=\"site\"><div>{home}");
+        if !site.header.is_empty() {
+            let nav = links(&site.header)?;
+            top.push_str(&format!("<nav><ul class=\"nav\">{nav}</ul></nav>"));
+        }
+        top.push_str("</div></header>");
+        let mut foot = String::new();
+        if !site.footer.is_empty() {
+            foot = format!(
+                "<footer class=\"foot\"><ul>{}</ul></footer>",
+                links(&site.footer)?
+            );
+        }
+        Some(Around {
+            named: format!(" \u{b7} {called}"),
+            called,
+            top,
+            foot,
+        })
+    }
+}
+
+fn document(
+    name: &str,
+    body: &Body,
+    locale: u32,
+    theme: Option<&str>,
+    script: &Added,
+    around: &Around,
+) -> String {
+    let Around {
+        named,
+        called,
+        top,
+        foot,
+    } = around;
     let lang = tag(locale);
     let dir = match jadpo_value::locale::direction(locale) {
         Value::Variant(direction) if direction.ordinal == 1 => " dir=\"rtl\"",
@@ -1441,14 +1628,27 @@ fn document(name: &str, body: &Body, locale: u32, theme: Option<&str>, script: &
     // What an app's own CSS calls the page (area 22, "Your own CSS").
     let class = page_class(name);
     let Body {
+        about,
         main,
         above,
         title,
         inside,
     } = body;
+    // Who shares it is shown its title too, without the site's name.
+    let mut described = String::new();
+    if !about.is_empty() {
+        described = format!(
+            "<meta name=\"description\" content=\"{about}\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:title\" content=\"{title}\"><meta property=\"og:description\" content=\"{about}\">"
+        );
+        if !called.is_empty() {
+            described.push_str(&format!(
+                "<meta property=\"og:site_name\" content=\"{called}\">"
+            ));
+        }
+    }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\"><main{main}>{above}<h1>{title}</h1>{inside}</main>{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{main}>{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

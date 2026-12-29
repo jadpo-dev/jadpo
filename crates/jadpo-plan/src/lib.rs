@@ -1417,6 +1417,7 @@ impl Plan {
             routes.keeps = pages::keeps(db, project, &routes);
             routes.files = pages::files(db, project);
             routes.enums = pages::enums(db, project, &routes);
+            routes.site = pages::site(db, project);
             routes.script = page_script::script(db, project, &routes.pages);
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),

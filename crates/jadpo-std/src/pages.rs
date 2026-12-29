@@ -16,8 +16,16 @@ pub struct PagePlan {
     /// As its file declares it: `PlaceOrder`.
     pub name: String,
     pub segments: Vec<PageSegment>,
-    /// The route it reads, by its number in the table.
-    pub load: u32,
+    /// The route it reads, by its number in the table; `None` for a page of
+    /// words alone.
+    pub load: Option<u32>,
+    /// What search engines and shares say of it, in place of the text
+    /// under its title.
+    #[serde(default)]
+    pub description: Option<TranslationEntry>,
+    /// What such a page says after its own words, in order.
+    #[serde(default)]
+    pub sections: Vec<PageWords>,
     /// The address of the `WEBSOCKET` route whose messages bring it up to
     /// date while it is open.
     pub refresh_on: Option<Vec<PageSegment>>,
@@ -53,6 +61,17 @@ pub struct PagePlan {
     pub component: Option<PageComponent>,
     /// The other pages it leads to.
     pub links: Vec<PageLink>,
+}
+
+/// What every page of the app has (area 22, "On every page").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSite {
+    /// What the site is called.
+    pub name: TranslationEntry,
+    pub header: Vec<PageLink>,
+    pub footer: Vec<PageLink>,
+    /// The languages its words are in, as the app's are.
+    pub locales: crate::locale::LocalePlan,
 }
 
 /// One of the other pages a page leads to.
@@ -356,7 +375,11 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 34] = [
+pub const LOOK_CLASSES: [&str; 38] = [
+    "site",
+    "home",
+    "nav",
+    "foot",
     "basket",
     "board",
     "counts",

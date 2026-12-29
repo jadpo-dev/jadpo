@@ -593,6 +593,8 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(theme::theme(db, project).problems.iter().cloned());
         out.extend(journeys::kept_records(db, project).problems.iter().cloned());
+        let site = journeys::site(db, project).iter();
+        out.extend(site.flat_map(|site| site.problems.iter().cloned()));
         out.extend(app_css::app_css(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(

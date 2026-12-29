@@ -19,17 +19,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
+use jadpo_db::{Db, Folder, ItemKind, Ownership, Place, Project, Symbol, symbols};
 use jadpo_diag::Span;
 use jadpo_std::translation::ParamKind;
 
-use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, subjects};
+use super::declared::{Class, Kind, Mode, SHARED, Subject, Subjects, classify, scope_of, subjects};
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
-    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PageModel, Shows, asked_type,
-    components, components_in, journeys_in, pages_in,
+    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Shows, asked_type,
+    components, components_in, journeys_in, pages_in, site,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -74,7 +74,55 @@ pub(super) fn scopes(db: &dyn Db, project: Project) -> BTreeSet<String> {
         .flatten()
         .filter(|symbol| has_words(symbol))
         .filter_map(|symbol| scope_of(&symbol.ownership))
+        .chain(site(db, project).as_ref().map(|_| SHARED.to_string()))
         .collect()
+}
+
+/// The member that nests what every page says.
+pub const SITE: &str = "site";
+
+/// What `application { site: }` says on every page: the site's name, and
+/// each link's. It is in no declaration, so its words stand at `site:`.
+fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
+    let Some(read) = site(db, project) else {
+        return;
+    };
+    let symbol = Symbol {
+        name: SITE.to_string(),
+        kind: ItemKind::Page,
+        public: false,
+        path: read.at.path.clone(),
+        index: Symbol::PROVIDED,
+        library: None,
+        ownership: Ownership::Shared,
+        place: Place::Folder(Folder::Translations),
+        test: false,
+        transitions: Vec::new(),
+        provided: None,
+        scope: None,
+        canonical: SITE.to_string(),
+    };
+    let nothing = Shown {
+        of: SITE.to_string(),
+        fields: Vec::new(),
+    };
+    let mut say = sayer(&mut out.list, &symbol, &read.at);
+    say(
+        SITE.to_string(),
+        Kind::PageWords,
+        &nothing,
+        "What the site is called, at the top of every page.".to_string(),
+    );
+    for (place, links) in PLACES.iter().zip([&read.header, &read.footer]) {
+        for link in links {
+            say(
+                format!("{SITE}.{place}.{}", link.name),
+                Kind::PageWords,
+                &nothing,
+                format!("The link `{}` in the {place} of every page.", link.name),
+            );
+        }
+    }
 }
 
 /// The members of a scope's language files that nest a journey's words.
@@ -87,6 +135,12 @@ pub(super) fn journey_keys<'db>(
     journeys(db, project, scope.text(db))
         .into_iter()
         .map(|symbol| to_snake(&symbol.name))
+        .chain(
+            site(db, project)
+                .as_ref()
+                .filter(|_| scope.text(db) == SHARED)
+                .map(|_| SITE.to_string()),
+        )
         .collect()
 }
 
@@ -96,6 +150,9 @@ pub(super) fn journey_keys<'db>(
 #[salsa::tracked(returns(ref))]
 pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subjects {
     let mut out = subjects(db, project, scope).clone();
+    if scope.text(db) == SHARED && out.get(SITE).is_none() {
+        site_words(db, project, &mut out);
+    }
     for symbol in journeys(db, project, scope.text(db)) {
         let key = to_snake(&symbol.name);
         // A name another subject of the scope took is the naming rules' to
@@ -358,7 +415,7 @@ fn general_words(
     };
     let about = match &model.shows {
         Shows::Record { output, .. } => written(lookup, output),
-        Shows::List { .. } | Shows::Board(_) | Shows::Drawn { .. } => Shown {
+        Shows::List { .. } | Shows::Board(_) | Shows::Drawn { .. } | Shows::Words { .. } => Shown {
             of: page.clone(),
             fields: Vec::new(),
         },
@@ -374,6 +431,12 @@ fn general_words(
         Kind::PageText,
         &about,
         format!("The text under the title of the page `{page}`."),
+    );
+    say(
+        format!("{key}.description"),
+        Kind::PageText,
+        &about,
+        format!("What search engines, and wherever it is shared, say of the page `{page}`."),
     );
     if !model.find_by.is_empty() {
         field_words(lookup, key, page, &model.find_by, say);
@@ -435,7 +498,7 @@ fn general_words(
     let after = match &model.shows {
         Shows::List { after, .. } | Shows::Drawn { after, .. } => after.as_ref(),
         Shows::Board(board) => board.after.as_ref(),
-        Shows::Record { .. } => None,
+        Shows::Record { .. } | Shows::Words { .. } => None,
     };
     if after.is_some() {
         say(
@@ -454,6 +517,23 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
+        Shows::Words { sections } => {
+            for section in sections {
+                let key = format!("{key}.sections.{section}");
+                say(
+                    key.clone(),
+                    Kind::PageWords,
+                    &nothing,
+                    format!("The heading of the section `{section}` of the page `{page}`."),
+                );
+                say(
+                    format!("{key}.{SAY}"),
+                    Kind::PageText,
+                    &nothing,
+                    format!("The text of the section `{section}` of the page `{page}`."),
+                );
+            }
+        }
         Shows::Record {
             photo,
             facts,

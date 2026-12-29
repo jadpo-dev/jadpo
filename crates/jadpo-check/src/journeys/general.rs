@@ -23,9 +23,10 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 11] = [
+pub const ITEMS: [&str; 12] = [
     "path",
     "load",
+    "sections",
     "refresh_on",
     "find_by",
     "rows",
@@ -35,6 +36,18 @@ pub const ITEMS: [&str; 11] = [
     "actions",
     "component",
     "links",
+];
+
+/// What a page has only when it loads something.
+const LOADED: [&str; 8] = [
+    "refresh_on",
+    "find_by",
+    "rows",
+    "each",
+    "photo",
+    "show",
+    "actions",
+    "component",
 ];
 
 /// What a page will hold, each a later chunk's.
@@ -97,6 +110,8 @@ pub enum Shows {
     /// A list its component draws: what each item is, and what asks for the
     /// items after those shown.
     Drawn { item: String, after: Option<String> },
+    /// Words alone, and the name of each section of them under its own.
+    Words { sections: Vec<String> },
 }
 
 /// One page, without positions.
@@ -104,8 +119,9 @@ pub enum Shows {
 pub struct PageModel {
     pub name: String,
     pub segments: Vec<Segment>,
-    /// The route it reads, as `jadpo routes` prints it.
-    pub load: String,
+    /// The route it reads, as `jadpo routes` prints it; `None` for a page
+    /// of words alone.
+    pub load: Option<String>,
     /// The `WEBSOCKET` route whose messages bring it up to date.
     pub refresh_on: Option<Vec<Segment>>,
     /// The type that route is searched by.
@@ -202,7 +218,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             if let Some((segments, _)) = &read.address {
                 known.push((
                     segments,
-                    read.model.as_ref().map(|model| model.load.as_str()),
+                    read.model.as_ref().and_then(|model| model.load.as_deref()),
                 ));
             }
         }
@@ -216,7 +232,8 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             .map(|read| &read.leads)
             .chain(pages.map(|read| &read.leads))
     });
-    for leads in leads {
+    let every_page = super::site(db, project).iter().map(|site| &site.leads);
+    for leads in leads.chain(every_page) {
         for (opens, item, span) in leads {
             let Some((_, load)) = known
                 .iter()
@@ -337,7 +354,9 @@ impl<'a> Reader<'a> {
                 "Add `load: GET /<path>`",
             ),
         ] {
-            if get(item).is_none() {
+            // A page of words alone loads nothing.
+            let plain = item == "load" && !boards && LOADED.iter().all(|item| get(item).is_none());
+            if get(item).is_none() && !plain {
                 self.report(
                     &rule::JOURNEY_ITEM_INVALID,
                     format!("`{name}` has no `{item}:`"),
@@ -353,8 +372,44 @@ impl<'a> Reader<'a> {
             None => Vec::new(),
         };
         let Some((member, key)) = get("load") else {
+            let sections = match get("sections") {
+                Some((member, _)) => self.sections(member),
+                None => Vec::new(),
+            };
+            if let Some((segments, span)) = read.address.clone() {
+                if let Some(param) = params(&segments).first() {
+                    self.report(
+                        &rule::JOURNEY_ROUTE_INVALID,
+                        format!("Nothing uses `{{{param}}}` in the path of `{name}`"),
+                        (span, "the page loads nothing"),
+                        "A page with no `load:` says the same whatever its address holds, so an address that names nothing would look like a page.",
+                        format!("Remove `{{{param}}}`, or add the `load:` that needs it"),
+                    );
+                }
+                read.model = Some(Arc::new(PageModel {
+                    name: name.to_string(),
+                    segments,
+                    load: None,
+                    refresh_on: None,
+                    input: None,
+                    find_by: Vec::new(),
+                    keeps: false,
+                    shows: Shows::Words { sections },
+                    component: None,
+                    links,
+                }));
+            }
             return read;
         };
+        if let Some((_, span)) = get("sections") {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` is for a page that loads nothing",
+                (span, "this page has a `load:`"),
+                "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
+                "Remove `sections:`, or put them on a page of their own and link to it",
+            );
+        }
         read.at = member
             .value()
             .map_or_else(|| key.clone(), |value| self.span(&value));
@@ -526,7 +581,7 @@ impl<'a> Reader<'a> {
             read.model = Some(Arc::new(PageModel {
                 name: name.to_string(),
                 segments: segments.clone(),
-                load,
+                load: Some(load),
                 refresh_on,
                 input: route.input.clone(),
                 find_by,
@@ -537,6 +592,46 @@ impl<'a> Reader<'a> {
             }));
         }
         read
+    }
+
+    /// The name of each section of a page of words, in order.
+    fn sections(&mut self, member: &ast::Member) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let Some(Expr::ListExpr(list)) = member.value() else {
+            let span = self.span(member);
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` doesn't list the page's sections",
+                (span, "not a list of names"),
+                "Each section has a name, and its heading and text are under that name in the language files.",
+                "Write `sections: [<name>]`",
+            );
+            return out;
+        };
+        for name in list.exprs() {
+            let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&name));
+            let span = self.span(&name);
+            if !matches!(name, Expr::NameRef(_)) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` doesn't name a section"),
+                    (span, "not a name"),
+                    "A section's heading and text are in the language files, under its name.",
+                    "Write a name, such as `sending`",
+                );
+            } else if out.contains(&written) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("The section `{written}` is listed twice"),
+                    (span, "listed again"),
+                    "Its words would be on the page twice.",
+                    format!("Remove one `{written}`"),
+                );
+            } else {
+                out.push(written);
+            }
+        }
+        out
     }
 
     /// What a page that loads a list can't have.
@@ -866,7 +961,7 @@ impl<'a> Reader<'a> {
     /// `links: { book: /repairs }`: other pages, whose address is always
     /// the same. One that looks like a button is written
     /// `book: { goes_to: /repairs button: Button.primary }`.
-    fn links(&mut self, member: &ast::Member) -> Vec<Link> {
+    pub(super) fn links(&mut self, member: &ast::Member) -> Vec<Link> {
         let mut out: Vec<Link> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
             let Some(text) = tree::name_text(&name) else {

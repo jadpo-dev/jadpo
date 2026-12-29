@@ -233,7 +233,7 @@ pub(super) fn called(ctx: &mut Ctx<'_>, app: &App<'_>, number: u32, response: &R
             .table
             .pages
             .get(page as usize)
-            .is_some_and(|page| page.load == number),
+            .is_some_and(|page| page.load == Some(number)),
         Drawn::Form(_) => false,
     };
     if loads && response.status == 200 && response.body.len() <= MOST_ANSWER {

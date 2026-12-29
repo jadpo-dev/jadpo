@@ -11,6 +11,7 @@
 mod board;
 mod button;
 pub mod components;
+mod every_page;
 mod form;
 mod general;
 mod kept;
@@ -52,6 +53,7 @@ pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
+pub use every_page::{PLACES, Site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use leave::LeaveModel;
@@ -246,7 +248,7 @@ impl PageModel {
             Shows::Record { rows, .. } => rows.as_ref(),
             Shows::List { rows, .. } => Some(rows),
             Shows::Board(board) => board.rows.as_ref(),
-            Shows::Drawn { .. } => None,
+            Shows::Drawn { .. } | Shows::Words { .. } => None,
         }
     }
 
@@ -254,7 +256,7 @@ impl PageModel {
     pub fn buttons(&self) -> impl Iterator<Item = &ButtonModel> {
         let own: &[ButtonModel] = match &self.shows {
             Shows::Record { buttons, .. } => buttons,
-            Shows::List { .. } | Shows::Drawn { .. } => &[],
+            Shows::List { .. } | Shows::Drawn { .. } | Shows::Words { .. } => &[],
             Shows::Board(board) => &board.buttons,
         };
         own.iter()
@@ -282,6 +284,7 @@ impl PageModel {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
             Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
             Shows::Drawn { item, .. } => (item.as_str(), [].as_slice(), None),
+            Shows::Words { .. } => return out,
             Shows::Board(board) => (
                 board.item.as_str(),
                 board.facts.as_slice(),

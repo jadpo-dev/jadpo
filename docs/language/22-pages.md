@@ -1012,6 +1012,14 @@ its recipes and one for each of them. This is the list, in
 
 ```jadpo check project=recipe-box file=app.jadpo hidden
 application {
+    site: {
+        header: {
+            recipes: /recipes
+        }
+        footer: {
+            about: /about
+        }
+    }
     apis: {
         main: {
             prefix: /api
@@ -1096,7 +1104,7 @@ query recipe_by_id(recipe_id: Recipe.id) fails RecipeNotFound -> RecipeView {
 }
 ```
 
-```jadpo check project=recipe-box file=domains/cooking/queries/find_recipes_by.jadpo hidden migrate=initial
+```jadpo check project=recipe-box file=domains/cooking/queries/find_recipes_by.jadpo hidden
 use cooking/entities { Recipe }
 use cooking/types { FindRecipes, RecipeRow }
 
@@ -1167,6 +1175,20 @@ translations {
         }
     }
     recipe_not_found: "We don't have that recipe."
+    about: "About us" {
+        say: "Recipes cooks sent us, each tried twice."
+        sections: {
+            story: "How it began" {
+                say: "With a tin of cards.\nNobody could read the writing."
+            }
+            sending: "Sending us yours" {
+                say: "Write it as you would tell a friend."
+            }
+        }
+        links: {
+            browse: "Find a recipe"
+        }
+    }
 }
 ```
 
@@ -1239,6 +1261,7 @@ show_recipe: "{name}" {
 | Words | What they are | Needed |
 |---|---|---|
 | the page's own, and its `say:` | Its title, and the text under it. | `say:` is optional |
+| `description:` | What a search engine shows of the page, and wherever someone shares it. | no; without it, they show its `say:` |
 | `fields:` | What each answer in `find_by:` is called, with an optional `hint:`. | yes, with `find_by:` |
 | `any:` | What leaving a choice open is called. | yes, for an enum or a `Bool` |
 | `find:` | The button that searches. | yes, with `find_by:` |
@@ -1271,6 +1294,114 @@ show_recipe: "{name}" {
   ordinary link.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+### What a page is about
+
+Search engines, and the card a message shows when someone shares a link, are
+given a page's title and what it is about. That is its `say:`, unless
+`description:` says something else:
+
+```jadpo fragment
+show_recipe: "{name}" {
+    say: "Tried twice."
+    description: "How to make {name}, step by step."
+}
+```
+
+- **It can use the record's fields,** as the title does.
+- **A journey isn't described,** nor is a form, since they are about one person's
+  order or request.
+- **There is no picture on the card yet.** A picture's link ends after a few
+  minutes, and a card is often drawn later.
+
+### A page of words
+
+A page with no `load:` shows words alone, such as who you are or how to send
+something back. `sections:` names its parts:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/about.jadpo
+/// Who collects the recipes.
+page About {
+    path: /about
+    sections: [story, sending]
+    links: {
+        browse: {
+            goes_to: /recipes
+            button: Button.primary
+        }
+    }
+}
+```
+
+Its words are with the others. Each section has a heading, and the text under it:
+
+```jadpo fragment
+about: "About us" {
+    say: "Recipes cooks sent us, each tried twice."
+    sections: {
+        story: "How it began" {
+            say: "With a tin of cards.\nNobody could read the writing."
+        }
+        sending: "Sending us yours" {
+            say: "Write it as you would tell a friend."
+        }
+    }
+    links: {
+        browse: "Find a recipe"
+    }
+}
+```
+
+- **Anyone may open it,** since it shows nothing of anyone's.
+- **A new line in a text** (`\n`) starts a new paragraph.
+- **Links that look like buttons** come before the sections, and the rest after
+  them.
+- **Its address names no record.** `/help/{topic}` with nothing loaded would show
+  the same page for every topic, so it is an error.
+
+### A header and footer
+
+A site has the same links at the top and the foot of every page. `site:` in
+`app.jadpo` lists them:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            recipes: /recipes
+        }
+        footer: {
+            about: /about
+        }
+    }
+}
+```
+
+What the site and its links are called is in `shared/translations/`, since no one
+domain has every page:
+
+```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
+translations {
+    site: "The Recipe Box" {
+        header: {
+            recipes: "Recipes"
+        }
+        footer: {
+            about: "About us"
+        }
+    }
+}
+```
+
+- **They are on every page Jadpo draws,** a form's steps and signing in among
+  them. An app without `site:` has neither.
+- **The site's name** is at the top of each page, and after the page's title in
+  the browser's tab. It leads to the page at `/`, when the app has one.
+- **The link to the page someone is on** is marked, for whoever sees the page and
+  whoever hears it read out.
+- **On a narrow screen** the links go onto the next line. There is no menu to
+  open, so nothing is hidden and no script is needed.
+- **Both parts are optional.** `site: {}` gives every page the name alone.
 
 ### Photos
 
@@ -3536,6 +3667,7 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.links` | A page's links to other pages |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
@@ -3576,6 +3708,10 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | General pages: a list to search, or one record | Built, and drawn. |
 | `only:` on a general page | Not built yet. |
 | A picture of a record, `photo:` | Built, and drawn. |
+| What a page is about, for search engines and sharing, `description:` | Built. |
+| A picture for sharing | Not built yet. |
+| A page of words that loads nothing, `sections:` | Built, and drawn. |
+| The same header and footer on every page, `site:` | Built, and drawn. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |

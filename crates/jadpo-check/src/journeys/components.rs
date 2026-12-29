@@ -296,7 +296,8 @@ pub fn words(
 /// The key of the template of each component on a page whose routes are all
 /// `served`.
 pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> Vec<Key> {
-    let pages = super::models(db, project).map(|page| (&page.load, &page.component));
+    let pages =
+        super::models(db, project).filter_map(|page| Some((page.load.as_ref()?, &page.component)));
     let journeys = project
         .files(db)
         .iter()
