@@ -169,8 +169,8 @@ fn rows(html: &str) -> Vec<(&str, &str)> {
         .split("<li><a href=\"")
         .skip(1)
         .filter_map(|row| {
-            let (to, rest) = row.split_once("\">")?;
-            Some((to, rest.split_once("</a>")?.0))
+            let (to, rest) = row.split_once('>')?;
+            Some((to.split('"').next()?, rest.split_once("</a>")?.0))
         })
         .collect()
 }
@@ -339,7 +339,7 @@ fn buttons_ask_first(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
         "command=\"close\" commandfor=\"dialog-cook\">Go back</button><button type=\"submit\" class=\"destructive\" name=\"_press\" value=\"",
         "<dialog class=\"dialog side\" id=\"dialog-time\"",
         // What is short is beside its name, and each text is a tab.
-        "<dl class=\"facts\"><div><dt><span id=\"show-minutes\">Minutes</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-minutes\" aria-labelledby=\"show-minutes\"></button><span popover id=\"hint-minutes\">Not counting &lt;washing up&gt;.</span></dt><dd>45</dd></div></dl><div class=\"buttons\">",
+        "<dl class=\"facts\"><div><dt><span id=\"show-minutes\">Minutes</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-minutes\" aria-labelledby=\"show-minutes\" aria-describedby=\"hint-minutes\"></button><span popover id=\"hint-minutes\">Not counting &lt;washing up&gt;.</span></dt><dd>45</dd></div></dl><div class=\"buttons\">",
         "<div class=\"tabs\"><details name=\"tabs\" open><summary>Called</summary><div><p>Curry</p></div></details><details name=\"tabs\"><summary>From</summary><div><p>Gran &amp; co</p></div></details></div>",
         // It isn't beside anything in there.
         "commandfor=\"dialog-time\">Go back</button><button type=\"submit\" class=\"primary\"",

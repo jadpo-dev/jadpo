@@ -96,6 +96,10 @@ pub enum Feature {
     Places,
     /// Pages in several languages: the list a reader picks one from.
     Languages,
+    /// A page that leads to a file its record holds.
+    PageFiles,
+    /// A page that leads to where a place is.
+    Map,
     /// `site: { breadcrumbs: true }`.
     Trail,
 }
@@ -131,6 +135,8 @@ impl Feature {
             Feature::Menu => "A menu on every page",
             Feature::Places => "Getting around",
             Feature::Languages => "Choosing a language",
+            Feature::PageFiles => "Files on a page",
+            Feature::Map => "Places on a map",
             Feature::Trail => "Where a page is",
         }
     }
@@ -164,6 +170,8 @@ impl Feature {
             Feature::Menu => "menu",
             Feature::Places => "places",
             Feature::Languages => "languages",
+            Feature::PageFiles => "page_files",
+            Feature::Map => "map",
             Feature::Trail => "trail",
         }
     }
@@ -197,11 +205,13 @@ impl Feature {
             Feature::Menu => "the header of every page has links to fold away",
             Feature::Places => "the application says what every page has",
             Feature::Languages => "pages are read in more than one language",
+            Feature::PageFiles => "a page shows a file",
+            Feature::Map => "a page shows a place",
             Feature::Trail => "every page shows what is above it",
         }
     }
 
-    pub const ALL: [Feature; 27] = [
+    pub const ALL: [Feature; 29] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -228,6 +238,8 @@ impl Feature {
         Feature::Menu,
         Feature::Places,
         Feature::Languages,
+        Feature::PageFiles,
+        Feature::Map,
         Feature::Trail,
     ];
 }
@@ -366,7 +378,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 120] = [
+pub static MESSAGES: [Message; 122] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1162,6 +1174,20 @@ pub static MESSAGES: [Message; 120] = [
         &[],
         "What a screen reader calls the list of languages at the foot of a page.",
         "Language",
+    ),
+    message(
+        "page_file",
+        Feature::PageFiles,
+        &[],
+        "The link to a file that has no name of its own.",
+        "Open the file",
+    ),
+    message(
+        "page_map",
+        Feature::Map,
+        &[],
+        "The link that opens a map where a place is.",
+        "Open a map",
     ),
     message(
         "page_breadcrumbs",

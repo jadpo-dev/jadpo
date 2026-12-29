@@ -112,7 +112,9 @@ fn under(
         let Some(answered) = answered else {
             return Some(None);
         };
-        let rows = listing::laid(reader, list, answered, None, &|_| Some(String::new()))?;
+        let rows = listing::laid(reader, list, answered, (None, None), &|_| {
+            Some(String::new())
+        })?;
         inside.push_str(&rows);
     }
     if let Some(held) = &section.picture {
@@ -140,7 +142,9 @@ fn part(
         let Some(answered) = answered else {
             return Some(String::new());
         };
-        let rows = listing::laid(reader, list, answered, None, &|_| Some(String::new()))?;
+        let rows = listing::laid(reader, list, answered, (None, None), &|_| {
+            Some(String::new())
+        })?;
         return Some(format!(
             "<section class=\"picked\">{words}{rows}{buttons}{links}</section>"
         ));

@@ -1666,8 +1666,39 @@ pub(crate) fn unseal(token: &[u8; 32], sealed: &[u8]) -> Option<String> {
         .filter(|address| jadpo_std::is_email(address))
 }
 
+/// The start of a name that has browsers take a cookie from its own site
+/// alone.
+const OWN_SITE: &str = "__Host-";
+
+/// Whether `request` came to the machine it was sent from, as in `jadpo
+/// dev`. Safari takes no `__Host-` cookie over plain HTTP, even there, so
+/// there the name has no such start.
+fn on_this_machine(request: &Request) -> bool {
+    let host = request.header("host");
+    host.is_some_and(super::account_chooser::this_machine)
+}
+
+/// Names the cookies `response` sets as the browser that sent `request`
+/// takes them.
+pub(super) fn named_for(request: &Request, response: &mut super::Response) {
+    if !on_this_machine(request) {
+        return;
+    }
+    for (name, value) in &mut response.headers {
+        if name.eq_ignore_ascii_case("set-cookie")
+            && let Some(rest) = value.strip_prefix(OWN_SITE)
+        {
+            *value = rest.to_string();
+        }
+    }
+}
+
 /// The value of cookie `name`, when the request sends it exactly once.
 pub(crate) fn cookie_value<'r>(request: &'r Request, name: &str) -> Option<&'r str> {
+    let name = match name.strip_prefix(OWN_SITE) {
+        Some(rest) if on_this_machine(request) => rest,
+        _ => name,
+    };
     let mut found = request
         .headers
         .iter()

@@ -1004,6 +1004,11 @@ fn with_a_header() -> Vec<(&'static str, String)> {
             "    sessions.start(person.id)\n    return SignedUp {\n",
         ),
         (
+            "policy.jadpo",
+            "    actions: {\n",
+            "    actions: {\n        claims.talk: [Access.authenticated]\n",
+        ),
+        (
             "app.jadpo",
             "application {\n",
             "application {\n    site: {\n        header: {\n            about: /about\n            claim: {\n                goes_to: /claims\n                shown_to: Viewer.signed_in\n            }\n            join: {\n                goes_to: /join\n                shown_to: Viewer.signed_out\n            }\n            leave: {\n                on_press: POST /api/session/end\n                goes_to: /join\n                shown_to: Viewer.signed_in\n            }\n        }\n        footer: {\n            help: {\n                goes_to: /about\n                shown_to: Viewer.signed_out\n            }\n        }\n    }\n",
@@ -1011,7 +1016,7 @@ fn with_a_header() -> Vec<(&'static str, String)> {
         (
             ENGLISH,
             "    claim_moved_on:",
-            "    about: \"About us\"\n    join: \"Join us\"\n    claim_moved_on:",
+            "    about: \"About us\"\n    see_talk: \"Talk\" {\n        each: \"{name}\" {\n            say: \"{body}\"\n        }\n        none: \"Nobody has said anything.\"\n    }\n    join: \"Join us\"\n    claim_moved_on:",
         ),
     ]);
     for (path, text) in [
@@ -1032,8 +1037,20 @@ fn with_a_header() -> Vec<(&'static str, String)> {
             "/// Signs someone out of this browser.\naction sign_out() -> Unit {\n    sessions.end()\n}\n",
         ),
         (
+            "domains/claims/types/said.jadpo",
+            "use claims/entities { Person }\n\n/// What someone wrote.\ntype Said = Output {\n    written_by: Person.id\n    name: Text\n    body: Text\n}\n",
+        ),
+        (
+            "domains/claims/actions/talk.jadpo",
+            "use claims/entities { Person }\nuse claims/types { Said }\n\n/// What was said, by whoever asks and by someone else.\naction talk(principal: Principal.user) -> List<Said> {\n    return [\n        Said {\n            written_by: principal.id\n            name: \"Ann\"\n            body: \"Is it paid?\"\n        },\n        Said {\n            written_by: Person.id(\"00000000-0000-4000-8000-0000000000b0\")\n            name: \"Bo\"\n            body: \"Not <yet>\"\n        }\n    ]\n}\n",
+        ),
+        (
+            "domains/claims/pages/see_talk.jadpo",
+            "/// What was said.\npage SeeTalk {\n    path: /talk\n    load: GET /api/session/talk\n    layout: Layout.messages\n}\n",
+        ),
+        (
             "domains/claims/routes/api_session.jadpo",
-            "use claims/actions { sign_out }\n\n/// Being signed in.\nroutes ApiSession {\n    prefix: /api/session\n\n    /// Signs out.\n    POST /end {\n        status: SuccessStatus.no_content\n        run: sign_out()\n    }\n}\n",
+            "use claims/actions { sign_out, talk }\nuse claims/types { Said }\n\n/// Being signed in.\nroutes ApiSession {\n    prefix: /api/session\n\n    /// Signs out.\n    POST /end {\n        status: SuccessStatus.no_content\n        run: sign_out()\n    }\n\n    /// What was said.\n    GET /talk {\n        output: List<Said>\n        run: talk(current_principal.user)\n    }\n}\n",
         ),
     ] {
         files.push((path, text.to_string()));
@@ -1113,6 +1130,15 @@ fn a_header_knows_who_is_signed_in() {
     ] {
         assert_eq!(around(&open("/about", cookie)), unknown, "{cookie}");
     }
+
+    // Their own message is told from someone else's.
+    let talk = open("/talk", &cookies);
+    assert!(
+        talk.contains(
+            "<ul class=\"rows messages\"><li class=\"own\"><span>Ann</span><p>Is it paid?</p></li><li><span>Bo</span><p>Not &lt;yet&gt;</p></li></ul>"
+        ),
+        "{talk}"
+    );
 
     // The menu is one that opens with no script.
     assert!(

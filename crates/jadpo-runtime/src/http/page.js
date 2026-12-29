@@ -70,6 +70,17 @@
       else if (!dialog.open) askIn(dialog);
     });
   }
+  // Nor does every browser close one when what is around it is pressed.
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const around = ({ target, clientX: x, clientY: y }) => {
+      if (target.localName !== 'dialog') return false;
+      const { left, right, top, bottom } = target.getBoundingClientRect();
+      return x < left || x > right || y < top || y > bottom;
+    };
+    let began = false; // Not one that was let go of there, having begun inside.
+    document.addEventListener('pointerdown', (event) => { began = around(event); });
+    document.addEventListener('click', (event) => { if (began && around(event)) event.target.close(); });
+  }
   const menuButton = (menu) => [...document.querySelectorAll('button[popovertarget]')].find((el) => el.getAttribute('popovertarget') === menu.id);
   document.addEventListener('close', ({ target }) => {
     if (target.localName !== 'dialog') return;
@@ -396,7 +407,8 @@
     const told = form && next.querySelector(':scope>.done');
     if (told) told.removeAttribute('role'); // It is said here.
     say(told ? told.textContent : news && (heading === newer ? words.updated : newer));
-    if (told) document.cookie = '__Host-jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax';
+    // On the machine it is developed on, its name starts without `__Host-`.
+    if (told) for (const start of ['__Host-', '']) document.cookie = `${start}jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
     waiting();
     sweep();
   }

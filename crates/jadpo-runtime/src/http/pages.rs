@@ -132,12 +132,11 @@ pub(super) async fn answer(
     ctx.set_page(Some(Box::new(PageReader {
         page: number,
         people: Vec::new(),
+        user: None,
     })));
     let mut response =
         crate::boxed(|| limited_request(app, executor, ctx, &asked, request_id, route)).await;
-    let people = ctx
-        .take_page()
-        .map_or_else(Vec::new, |reader| reader.people);
+    let PageReader { people, user, .. } = ctx.take_page().map_or_else(Default::default, |b| *b);
     if let Some(over) = kept::over(app.table, &page.segments, load, &[], &response) {
         let mut response = nothing(
             app,
@@ -260,6 +259,7 @@ pub(super) async fn answer(
         sites: &sites,
         offered: offered.as_ref(),
         people: &people,
+        user: user.as_ref(),
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
         csrf,
         refused: refused.as_deref(),
@@ -482,6 +482,7 @@ async fn left(
     ctx.set_page(Some(Box::new(PageReader {
         page: number,
         people: Vec::new(),
+        user: None,
     })));
     let answered =
         crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
@@ -740,13 +741,19 @@ fn about(reader: Reader<'_>, page: &PagePlan, record: &Value, say: &str) -> Opti
 /// narrow screen, or in a browser that can't put them side by side, they are
 /// one above the other.
 pub(super) fn laid_out(layout: PageLayout, parts: &[(String, String)]) -> String {
-    let (class, name) = match layout {
-        PageLayout::Accordion => ("accordion", ""),
-        PageLayout::Tabs => ("tabs", " name=\"tabs\""),
-    };
     if parts.is_empty() {
         return String::new();
     }
+    let (class, name) = match layout {
+        PageLayout::Columns => {
+            let parts = parts
+                .iter()
+                .map(|(title, text)| format!("<section>{title}{text}</section>"));
+            return format!("<div class=\"columns\">{}</div>", parts.collect::<String>());
+        }
+        PageLayout::Accordion => ("accordion", ""),
+        PageLayout::Tabs => ("tabs", " name=\"tabs\""),
+    };
     let mut out = format!("<div class=\"{class}\">");
     for (at, (title, text)) in parts.iter().enumerate() {
         let open = match layout {
@@ -983,6 +990,10 @@ pub(super) async fn read_by(
     let Some(page) = app.table.pages.get(reader.page as usize) else {
         return response;
     };
+    reader.user = ctx
+        .caller()
+        .filter(|by| by.key.starts_with("user "))
+        .and_then(|by| field(&by.value, "id").cloned());
     let Some(load) = page
         .load
         .filter(|_| response.status == 200 && !page.people.is_empty())
@@ -1033,6 +1044,8 @@ pub(super) struct Shown<'a> {
     pub searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
     people: &'a [u32],
+    /// Their own `id`, when they are signed in.
+    pub user: Option<&'a Value>,
     /// What this drawing's buttons are pressed with once.
     key: Option<String>,
     csrf: Option<&'a str>,
@@ -1406,8 +1419,12 @@ fn body(
                         Some(hint) => paragraphs(&reader.says(hint)?),
                         None => String::new(),
                     };
+                    let title = escape_html(&reader.says(&fact.label)?);
                     parts.push((
-                        escape_html(&reader.says(&fact.label)?),
+                        match layout {
+                            PageLayout::Columns => format!("<h2>{title}</h2>"),
+                            _ => title,
+                        },
                         paragraphs(&reader.shows(value)?) + &hint,
                     ));
                 }
@@ -1521,9 +1538,13 @@ fn press(
 ) -> Option<Drawn> {
     let name = &button.name;
     // What keeps its ids and its key apart from every other button's.
-    let (own, row) = match row {
-        Some((at, row)) => (format!("{name}-{at}"), row),
-        None => (name.clone(), Vec::new()),
+    let (own, about, row) = match row {
+        Some((at, row)) => (format!("{name}-{at}"), format!("row-{at}"), row),
+        None => (name.clone(), String::new(), Vec::new()),
+    };
+    let mut told = match about.is_empty() {
+        true => String::new(),
+        false => format!(" aria-describedby=\"{about}\""),
     };
     let label = escape_html(&reader.said(&button.words, record)?);
     let look = button.look.class();
@@ -1546,7 +1567,9 @@ fn press(
     {
         let why = escape_html(&reader.said(&needs.words, record)?);
         waits = format!("<p class=\"needs\" id=\"needs-{own}\">{why}</p>");
-        held = format!(" disabled aria-describedby=\"needs-{own}\"");
+        held = " disabled".to_string();
+        let which = format!("needs-{own} {about}");
+        told = format!(" aria-describedby=\"{}\"", which.trim_end());
         dialog = None;
     } else {
         // What was filled in to press this button is drawn again.
@@ -1614,7 +1637,7 @@ fn press(
         }
         .class();
         let press = format!(
-            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\">{label}</button>"
+            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\"{told}>{label}</button>"
         );
         let dialog = format!(
             "<dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
@@ -1626,7 +1649,7 @@ fn press(
         });
     }
     let press = format!(
-        "<form method=\"post\"{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
+        "<form method=\"post\"{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}{told}>{says}</button>{waits}</form>"
     );
     Some(Drawn {
         press,
@@ -1693,7 +1716,8 @@ pub(super) fn row_buttons(
         let id = format!("others-{stage}-{}", row.at);
         let more = escape_html(&reader.own("page_others", &[])?);
         beside.push_str(&format!(
-            "<button type=\"button\" class=\"secondary\" popovertarget=\"{id}\">{more}</button><div popover class=\"others\" id=\"{id}\">{others}</div>"
+            "<button type=\"button\" class=\"secondary\" popovertarget=\"{id}\" aria-describedby=\"row-{}\">{more}</button><div popover class=\"others\" id=\"{id}\">{others}</div>",
+            row.at
         ));
     }
     Some(match beside.is_empty() {

@@ -10,11 +10,11 @@ use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
     Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageLink, PageList, PageOpens,
-    PagePlan, PageSegment, PageSort, PageTone, PageWords,
+    PagePlan, PageRows, PageSegment, PageSort, PageTone, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
-use jadpo_value::{Value, order as value_order};
+use jadpo_value::{Decimal, Record, Value, order as value_order};
 
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
@@ -375,7 +375,7 @@ pub(super) fn rows(
     let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
     let mut out = match card {
         None if table::is_one(list) => table::drawn(reader, shown, list, answered, &pressed)?,
-        _ => laid(reader, list, answered, card, &pressed)?,
+        _ => laid(reader, list, answered, (card, shown.user), &pressed)?,
     };
     out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
     Some(out)
@@ -393,12 +393,13 @@ pub(super) fn held<'a>(
 }
 
 /// The rows of `list`, each with what `pressed` gives it, or what is said
-/// when there are none.
+/// when there are none. `user` is its reader's own `id`, by which their own
+/// messages are told from the rest.
 pub(super) fn laid(
     reader: Reader<'_>,
     list: &PageList,
     answered: &serde_json::Value,
-    card: Option<Row<'_>>,
+    (card, user): (Option<Row<'_>>, Option<&Value>),
     pressed: &dyn Fn(Row<'_>) -> Option<String>,
 ) -> Option<String> {
     let rows = held(list, answered)?;
@@ -406,7 +407,11 @@ pub(super) fn laid(
     if let (true, Some(words)) = (rows.is_empty(), &list.none) {
         out.push_str(&none(reader, words)?);
     } else if !rows.is_empty() {
-        out.push_str("<ul class=\"rows\">");
+        out.push_str(match &list.laid_out {
+            None => "<ul class=\"rows\">",
+            Some(PageRows::Grid) => "<ul class=\"rows grid\">",
+            Some(PageRows::Messages(_)) => "<ul class=\"rows messages\">",
+        });
         for (at, sent) in rows.iter().enumerate() {
             let at = match card {
                 Some(card) => format!("{}-{at}", card.at),
@@ -418,11 +423,21 @@ pub(super) fn laid(
                 item: &item,
                 sent,
             };
-            out.push_str("<li>");
+            let own = match &list.laid_out {
+                Some(PageRows::Messages(by)) => user.is_some() && user == field(&item, by),
+                _ => false,
+            };
+            out.push_str(if own { "<li class=\"own\">" } else { "<li>" });
             if let Some(photo) = &list.photo {
                 out.push_str(&photo::drawn(reader, photo, &item, true)?);
             }
-            out.push_str(&name(reader, &list.each, list.opens.as_ref(), row, "span")?);
+            out.push_str(&name(
+                reader,
+                &list.each,
+                list.opens.as_ref(),
+                row,
+                ("span", !list.buttons.is_empty()),
+            )?);
             if let Some(price) = &list.price {
                 out.push_str(&price::drawn(reader, price, &item)?);
             }
@@ -446,26 +461,31 @@ fn read(app: &App<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value
 }
 
 /// What `row` is called, a link when it opens a page and in `element` when
-/// it doesn't, and the text under that.
+/// it doesn't, and the text under that. It has an `id` when its buttons need
+/// one, so a screen reader can say which row each is for.
 pub(super) fn name(
     reader: Reader<'_>,
     each: &PageWords,
     opens: Option<&PageOpens>,
     row: Row<'_>,
-    element: &str,
+    (element, id): (&str, bool),
 ) -> Option<String> {
     let words = |entry| reader.said(entry, row.item);
     let title = escape_html(&words(&each.title)?);
+    let id = match id {
+        true => format!(" id=\"row-{}\"", row.at),
+        false => String::new(),
+    };
     let mut out = match opens {
         Some(opens) => {
             let to = escape_html(&address(&opens.segments, &opens.from, row.sent)?);
-            let link = format!("<a href=\"{to}\">{title}</a>");
+            let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
             match element {
-                "span" => link,
-                _ => format!("<{element}>{link}</{element}>"),
+                "span" => link(&id),
+                _ => format!("<{element}{id}>{}</{element}>", link("")),
             }
         }
-        None => format!("<{element}>{title}</{element}>"),
+        None => format!("<{element}{id}>{title}</{element}>"),
     };
     if let Some(say) = &each.say {
         out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
@@ -527,7 +547,7 @@ pub(super) fn address(
 /// button.
 fn explained(field: &str, label: &str, hint: &str) -> String {
     format!(
-        "<span id=\"show-{field}\">{label}</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-{field}\" aria-labelledby=\"show-{field}\"></button><span popover id=\"hint-{field}\">{hint}</span>"
+        "<span id=\"show-{field}\">{label}</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-{field}\" aria-labelledby=\"show-{field}\" aria-describedby=\"hint-{field}\"></button><span popover id=\"hint-{field}\">{hint}</span>"
     )
 }
 
@@ -563,6 +583,15 @@ pub(super) fn value(reader: Reader<'_>, fact: &PageFact, record: &Value) -> Opti
             return Some(Some(tag(&fact.tones, &at.name, &escape_html(&said))));
         }
         Value::None => return Some(None),
+        Value::Record(link) if link.get("url").is_some() => return Some(Some(file(reader, held)?)),
+        Value::Record(place) if place.get("latitude").is_some() => {
+            return Some(Some(on_a_map(reader, place)?));
+        }
+        Value::List(files) if files.is_empty() => return Some(None),
+        Value::List(files) => {
+            let links = files.iter().map(|held| file(reader, held));
+            return Some(Some(links.collect::<Option<Vec<_>>>()?.join("<br>")));
+        }
         Value::Bool(true) => reader.own("page_yes", &[])?,
         Value::Bool(false) => reader.own("page_no", &[])?,
         value => reader.shows(value)?,
@@ -588,6 +617,53 @@ pub(super) fn tone(tones: &[(String, PageTone)], value: &str) -> &'static str {
         Some((_, PageTone::Stopped)) => " data-tone=\"stopped\"",
         None => "",
     }
+}
+
+/// The link to `held`, a file as its route wrote it: its name, and how big it
+/// is, so nobody on a slow connection opens a large one unwarned.
+fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
+    let Value::Record(link) = held else {
+        return None;
+    };
+    let (Some(Value::Text(url)), Some(Value::Int(size))) = (link.get("url"), link.get("size"))
+    else {
+        return None;
+    };
+    let name = match link.get("name") {
+        Some(Value::Text(name)) => name.to_string(),
+        _ => reader.own("page_file", &[])?,
+    };
+    // Tenths of a megabyte, or whole kilobytes, never none of them.
+    let (many, unit) = match i128::from(*size) {
+        size if size >= 1_000_000 => {
+            let tenths = (size + 50_000) / 100_000;
+            let whole = tenths % 10 == 0;
+            let many = if whole { (tenths / 10, 0) } else { (tenths, 1) };
+            (Decimal::new(many.0, many.1), "MB")
+        }
+        size => (Decimal::new((size + 999) / 1000, 0), "KB"),
+    };
+    let many = reader.shows(&Value::Decimal(many))?;
+    Some(format!(
+        "<a class=\"file\" href=\"{}\">{}</a> <small>{many}&nbsp;{unit}</small>",
+        escape_html(url),
+        escape_html(&name)
+    ))
+}
+
+/// The link to a map with `place` in the middle of it. The map's site is told
+/// nothing of the page it was opened from.
+fn on_a_map(reader: Reader<'_>, place: &Record) -> Option<String> {
+    let part = |name| match place.get(name)? {
+        Value::Int(degrees) => Some(degrees.to_string()),
+        Value::Decimal(degrees) => Some(degrees.to_string()),
+        _ => None,
+    };
+    let (latitude, longitude) = (part("latitude")?, part("longitude")?);
+    Some(format!(
+        "<a href=\"https://www.openstreetmap.org/?mlat={latitude}&amp;mlon={longitude}#map=16/{latitude}/{longitude}\" rel=\"noreferrer\">{}</a>",
+        escape_html(&reader.own("page_map", &[])?)
+    ))
 }
 
 /// The moment `at`, `said` already. The page's script writes it in its

@@ -114,6 +114,7 @@ mod drawn_board;
 mod drawn_choices;
 mod drawn_forms;
 mod drawn_kept;
+mod drawn_layouts;
 mod drawn_leaving;
 mod drawn_lists;
 mod drawn_pages;

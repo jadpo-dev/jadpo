@@ -14,7 +14,7 @@ use super::{listing, photo, price};
 /// Whether `list` is drawn as one: a fact alone reads well under its row's
 /// name.
 pub(super) fn is_one(list: &PageList) -> bool {
-    list.facts.len() > 1
+    list.facts.len() > 1 && list.laid_out.is_none()
 }
 
 /// `list` as a table, each row ending with what `pressed` gives it.
@@ -88,7 +88,7 @@ pub(super) fn drawn(
             &list.each,
             list.opens.as_ref(),
             row,
-            "span",
+            ("span", !list.buttons.is_empty()),
         )?);
         if let Some(price) = &list.price {
             out.push_str(&price::drawn(reader, price, item)?);

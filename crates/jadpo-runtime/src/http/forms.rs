@@ -1379,7 +1379,9 @@ async fn answered_now(
 /// `answered`.
 fn listed_above(reader: Reader<'_>, shows: &PageChecked, answered: &[u8]) -> Option<String> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
-    super::listing::laid(reader, &shows.list, &json, None, &|_| Some(String::new()))
+    super::listing::laid(reader, &shows.list, &json, (None, None), &|_| {
+        Some(String::new())
+    })
 }
 
 /// What `answered` says of `agreed`, or nothing when that is empty.

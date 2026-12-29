@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    Board, ButtonModel, DialogPlace, JourneyModel, Layout, Link, Listing, Look, Next, Opens,
-    PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
+    Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link, Listing, Look, Next,
+    Opens, PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
     journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
@@ -27,8 +27,8 @@ use jadpo_std::pages::{
     PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind,
     PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount,
     PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan,
-    PagePrice, PageRefusal, PageSearch, PageSection, PageSegment, PageSite, PageSort, PageStage,
-    PageStep, PageTimeline, PageTone, PageWords, SignInByEmail, SignInPage,
+    PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite, PageSort,
+    PageStage, PageStep, PageTimeline, PageTone, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -595,7 +595,10 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
     let asks = table.sign_in.is_some()
         || (drawn
             && (jadpo_check::journeys::any_asks(db, project)
-                || jadpo_check::journeys::any_leaves(db, project)));
+                || jadpo_check::journeys::any_leaves(db, project)
+                || [LeadsOut::File, LeadsOut::Map]
+                    .into_iter()
+                    .any(|what| jadpo_check::journeys::any_leads_out(db, project, what))));
     asks.then(|| own_words(db, project, |key| key.starts_with("jadpo.page_")))
 }
 
@@ -1300,6 +1303,7 @@ impl Page<'_> {
         Some(PageList {
             field: rows.field.clone(),
             item,
+            laid_out: None,
             each: self.words(&each)?,
             none,
             opens: rows.opens.as_ref().map(opened),
@@ -1327,7 +1331,7 @@ impl Page<'_> {
         let mut board = None;
         let mut photo = None;
         let mut price = None;
-        let (facts, buttons, list) = match &model.shows {
+        let (facts, buttons, mut list) = match &model.shows {
             Shows::Record {
                 output,
                 photo: held,
@@ -1423,6 +1427,13 @@ impl Page<'_> {
                 find: word("find")?,
             }),
         };
+        if let Some(list) = &mut list {
+            list.laid_out = match (model.layout, &model.written_by) {
+                (Some(Layout::Grid), _) => Some(PageRows::Grid),
+                (Some(Layout::Messages), Some(by)) => Some(PageRows::Messages(by.clone())),
+                _ => None,
+            };
+        }
         Some(PagePlan {
             name: model.name.clone(),
             segments: address(&model.segments),
@@ -1444,9 +1455,11 @@ impl Page<'_> {
             only: Vec::new(),
             description: word("description"),
             sections,
-            layout: model.layout.map(|layout| match layout {
-                Layout::Accordion => PageLayout::Accordion,
-                Layout::Tabs => PageLayout::Tabs,
+            layout: model.layout.and_then(|layout| match layout {
+                Layout::Accordion => Some(PageLayout::Accordion),
+                Layout::Tabs => Some(PageLayout::Tabs),
+                Layout::Columns => Some(PageLayout::Columns),
+                Layout::Grid | Layout::Messages => None,
             }),
             picture,
             facts,

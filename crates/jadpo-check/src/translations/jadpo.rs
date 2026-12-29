@@ -143,6 +143,14 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
             out.insert(Feature::Languages);
         }
     }
+    for (what, feature) in [
+        (crate::journeys::LeadsOut::File, Feature::PageFiles),
+        (crate::journeys::LeadsOut::Map, Feature::Map),
+    ] {
+        if crate::journeys::any_leads_out(db, project, what) {
+            out.insert(feature);
+        }
+    }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);
     }

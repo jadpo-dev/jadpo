@@ -157,6 +157,8 @@ pub(crate) struct PageReader {
     pub(crate) page: u32,
     /// Each of the page's people the reader is, by place.
     pub(crate) people: Vec<u32>,
+    /// The reader's own `id`, when they are signed in.
+    pub(crate) user: Option<Value>,
 }
 
 /// What a generated test gives the request it sends (area 13, "Generated

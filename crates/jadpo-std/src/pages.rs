@@ -312,6 +312,16 @@ pub struct PageChart {
 pub enum PageLayout {
     Accordion,
     Tabs,
+    Columns,
+}
+
+/// How a list's rows are laid out, when it isn't one under the other.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageRows {
+    /// Cards side by side.
+    Grid,
+    /// What people wrote to each other: the field that says who wrote each.
+    Messages(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -320,6 +330,9 @@ pub struct PageList {
     /// are all its route returns.
     pub field: Option<String>,
     pub item: CodecId,
+    /// How the rows are laid out.
+    #[serde(default)]
+    pub laid_out: Option<PageRows>,
     /// What each row is called, and the text under that.
     pub each: PageWords,
     /// What is said when there are none; a board's card with no rows says
@@ -656,7 +669,11 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 77] = [
+pub const LOOK_CLASSES: [&str; 81] = [
+    "columns",
+    "grid",
+    "messages",
+    "own",
     "breadcrumbs",
     "languages",
     "search",

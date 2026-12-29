@@ -360,7 +360,7 @@ page ShowPrint {
     photo: PrintView.picture {
         follows: print_id
     }
-    show: [artist, price]
+    show: [artist, price, picture]
     actions: {
         visit: {
             on_press: POST /api/prints/visits
@@ -517,6 +517,7 @@ routes ApiPrints {
         show: {
             artist: "Artist"
             price: "Price"
+            picture: "The file"
         }
         actions: {
             visit: "Come and see one" {
@@ -735,6 +736,20 @@ pub(crate) fn each_page_shows_its_picture(
         assert_eq!((status, file.as_str()), (200, "hello"));
         assert!(head.contains("image/png"), "{head}");
     }
+    // A file that `show:` names is a link to it, with how big it is.
+    let html = get(&format!("/prints/{id}"));
+    let (_, file) = html
+        .split_once("<dt>The file</dt><dd><a class=\"file\" href=\"")
+        .unwrap_or_else(|| panic!("no file: {html}"));
+    let (src, rest) = file.split_once("\">").expect("its name");
+    assert!(src.contains("/pictures/"), "{src}");
+    assert!(
+        rest.contains("</a> <small>1&nbsp;KB</small></dd>"),
+        "{rest}"
+    );
+    // Its record with none says nothing of one.
+    let bare = get(&format!("/prints/{BARE}"));
+    assert!(!bare.contains("The file"), "{bare}");
     // A component of the app's own draws one by the same link.
     let html = get("/covers");
     let found = pictures(&html);

@@ -606,6 +606,7 @@ async fn served(
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
             .await;
+    magic_links::named_for(request, &mut response);
     crate::stream::abandon_left(&mut ctx).await;
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();

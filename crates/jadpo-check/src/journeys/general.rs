@@ -55,16 +55,46 @@ pub enum Layout {
     Accordion,
     /// Side by side, one of them open.
     Tabs,
+    /// All open, side by side.
+    Columns,
+    /// A list's rows as cards side by side, each under its picture.
+    Grid,
+    /// A list's rows as what people wrote to each other.
+    Messages,
+}
+
+impl Layout {
+    /// Whether it lays out the rows of a list, and not what a page says at
+    /// length.
+    pub fn of_rows(self) -> bool {
+        matches!(self, Layout::Grid | Layout::Messages)
+    }
+
+    fn written(self) -> &'static str {
+        match self {
+            Layout::Accordion => "Layout.accordion",
+            Layout::Tabs => "Layout.tabs",
+            Layout::Columns => "Layout.columns",
+            Layout::Grid => "Layout.grid",
+            Layout::Messages => "Layout.messages",
+        }
+    }
 }
 
 const LAYOUT: OneOf<'static, Layout> = OneOf {
     rule: &rule::PAGE_PART_INVALID,
     kind: "Layout",
-    names: &[("accordion", Layout::Accordion), ("tabs", Layout::Tabs)],
+    names: &[
+        ("accordion", Layout::Accordion),
+        ("tabs", Layout::Tabs),
+        ("columns", Layout::Columns),
+        ("grid", Layout::Grid),
+        ("messages", Layout::Messages),
+    ],
     usual: "accordion",
     says: "how the page is laid out",
     not: "not a layout",
-    reason: "`Layout.accordion` closes each part under its heading until someone opens it, and `Layout.tabs` puts their headings side by side with one part open.",
+    reason: "`Layout.accordion` closes each part under its heading until someone opens it, `Layout.tabs` puts their headings side by side with one part open, and `Layout.columns` puts the parts themselves side by side. `Layout.grid` and `Layout.messages` are for a list's rows.",
 };
 
 /// What a page has only when it loads something.
@@ -265,6 +295,9 @@ pub struct PageModel {
     pub links: Vec<Link>,
     /// How its sections, or the texts it shows, are laid out.
     pub layout: Option<Layout>,
+    /// The field of each row that says who wrote it, when they are laid out
+    /// as messages.
+    pub written_by: Option<String>,
 }
 
 /// One page read from its file.
@@ -451,6 +484,34 @@ pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
     )
 }
 
+/// What a page has a link to in place of a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadsOut {
+    /// A `File`, or a `List` of them.
+    File,
+    /// A `Point`, on a map.
+    Map,
+}
+
+/// What a page leads to for a value of `ty`, when it isn't one people read.
+pub fn leads_out(lookup: &Lookup<'_>, ty: &Ty) -> Option<LeadsOut> {
+    let mut held = lookup.structure(ty.strip_nullable());
+    if let Ty::List(item) = &held {
+        held = lookup.structure(item);
+        if !matches!(&held, Ty::Opaque(name, _) if name == jadpo_std::files::FILE) {
+            return None;
+        }
+    }
+    match held {
+        Ty::Opaque(name, args) if args.is_empty() => match name.as_str() {
+            jadpo_std::files::FILE => Some(LeadsOut::File),
+            "Point" => Some(LeadsOut::Map),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl<'a> Reader<'a> {
     fn general(&mut self, decl: &ast::PageDecl, name: &str) -> PageRead {
         let at = decl
@@ -512,7 +573,8 @@ impl<'a> Reader<'a> {
                 Some((member, _)) => self.sections(member),
                 None => Vec::new(),
             };
-            let layout = self.layout(get("layout"), sections.len(), "sections");
+            let layout = self.layout(get("layout"), sections.len(), "sections", None);
+            let layout = layout.map(|(layout, _)| layout);
             if let Some((segments, span)) = read.address.clone() {
                 if let Some(param) = params(&segments).first() {
                     self.report(
@@ -539,6 +601,7 @@ impl<'a> Reader<'a> {
                     component: None,
                     links,
                     layout,
+                    written_by: None,
                 }));
             }
             return read;
@@ -772,20 +835,27 @@ impl<'a> Reader<'a> {
             self.chart(member, key, item)
         });
         let layout = match &shows {
-            Shows::Record { output, facts, .. } => {
+            Shows::Record {
+                output,
+                facts,
+                rows,
+                ..
+            } => {
                 let texts = facts
                     .iter()
                     .filter(|name| is_text(self.lookup, output, name))
                     .count();
-                self.layout(get("layout"), texts, "show")
+                let item = rows.as_ref().map(|rows| rows.item.as_str());
+                self.layout(get("layout"), texts, "show", item)
             }
+            Shows::List { rows, .. } => self.layout(get("layout"), 0, "show", Some(&rows.item)),
             _ => {
                 if let Some((_, span)) = get("layout") {
                     self.report(
                         &rule::PAGE_PART_INVALID,
-                        format!("`layout:` is about one record or a page of words, and `{load}` returns a list"),
-                        (span, "nothing to lay out"),
-                        "`layout:` says how a page's sections, or the texts it shows of a record, are laid out.",
+                        "`layout:` has nothing to lay out",
+                        (span, "a board or a component is laid out already"),
+                        "`layout:` says how a page's sections, the texts it shows of a record, or the rows of a list are laid out.",
                         "Remove `layout:`",
                     );
                 }
@@ -849,24 +919,54 @@ impl<'a> Reader<'a> {
                 sort,
                 component,
                 links,
-                layout,
+                layout: layout.as_ref().map(|(layout, _)| *layout),
+                written_by: layout.and_then(|(_, by)| by),
             }));
         }
         read
     }
 
-    /// `layout: Layout.tabs`, for `parts` of what `item` lists.
+    /// `layout: Layout.tabs`, for `parts` of what `item` lists, or for rows
+    /// that are each a `row`; with the field that says who wrote each, for
+    /// messages.
     fn layout(
         &mut self,
         written: Option<(&ast::Member, Span)>,
         parts: usize,
         item: &str,
-    ) -> Option<Layout> {
+        row: Option<&str>,
+    ) -> Option<(Layout, Option<String>)> {
         let (member, key) = written?;
         let layout = self.one_of(member, key.clone(), &LAYOUT)?;
-        let needs = match layout {
-            Layout::Accordion => 1,
-            Layout::Tabs => 2,
+        let needs = match (layout, row) {
+            (Layout::Grid, Some(_)) => return Some((layout, None)),
+            (Layout::Messages, Some(row)) => {
+                return Some((layout, Some(self.written_by(key, row)?)));
+            }
+            (Layout::Grid | Layout::Messages, None) => {
+                let written = layout.written();
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` is for a list, and this page has none"),
+                    (key, "no rows to lay out"),
+                    "It lays out the rows of a page whose route returns a list, or those a record's page has under `rows:`.",
+                    "Remove `layout:`, or write `Layout.columns`, `Layout.tabs` or `Layout.accordion`",
+                );
+                return None;
+            }
+            (_, Some(_)) if parts == 0 => {
+                let written = layout.written();
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` is for words, and this page is a list"),
+                    (key, "not how rows are laid out"),
+                    "A list's rows can be `Layout.grid`, cards side by side, or `Layout.messages`, what people wrote to each other.",
+                    "Write `layout: Layout.grid`, or remove it",
+                );
+                return None;
+            }
+            (Layout::Accordion, _) => 1,
+            (Layout::Tabs | Layout::Columns, _) => 2,
         };
         if parts < needs {
             let kind = if item == "show" { " `Text` field" } else { "" };
@@ -874,12 +974,54 @@ impl<'a> Reader<'a> {
                 &rule::PAGE_PART_INVALID,
                 "`layout:` has too little to lay out",
                 (key, "nothing to move between"),
-                "`layout:` is for the sections of a page of words, or for the texts a page shows of a record. An accordion needs one of them, and tabs need two.",
+                "`layout:` is for the sections of a page of words, or for the texts a page shows of a record. An accordion needs one of them, and tabs and columns need two.",
                 format!("Add another{kind} to `{item}:`, or remove `layout:`"),
             );
             return None;
         }
-        Some(layout)
+        Some((layout, None))
+    }
+
+    /// The field of `row` that says who wrote it: the one that is the `id`
+    /// of someone who can sign in.
+    fn written_by(&mut self, key: Span, row: &str) -> Option<String> {
+        let callers = &crate::identity::identity(self.db, self.project).variants;
+        let user = callers
+            .iter()
+            .find(|caller| caller.kind == jadpo_std::http::PrincipalKind::User)
+            .map(|caller| caller.entity.clone());
+        let fields = self.lookup.fields(row).unwrap_or_default();
+        let by: Vec<String> = fields
+            .iter()
+            .filter(|field| {
+                matches!(
+                    field.declared.strip_nullable(),
+                    Ty::Field(entity, named) if Some(entity) == user.as_ref() && *named == ["id"]
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if let [by] = by.as_slice() {
+            return Some(by.clone());
+        }
+        let who = user.unwrap_or_else(|| "User".to_string());
+        self.report(
+            &rule::PAGE_PART_INVALID,
+            format!("`Layout.messages` can't tell who wrote each `{row}`"),
+            (
+                key,
+                match by.is_empty() {
+                    true => "nothing says whose each is",
+                    false => "more than one field could say it",
+                },
+            ),
+            "Someone's own messages are on the other side from everyone else's. Jadpo tells by the one field of each row that is the `id` of someone who can sign in.",
+            match by.is_empty() {
+                true => format!("Add `written_by: {who}.id` to `{row}`"),
+                false => format!("Leave one field of `{row}` that is `{who}.id`"),
+            },
+        );
+        None
     }
 
     /// What a page that loads a list can't have.
@@ -1803,7 +1945,10 @@ impl<'a> Reader<'a> {
                     );
                     continue;
                 }
-                Some(field) if shown(self.lookup, &field.declared) => {
+                Some(field)
+                    if shown(self.lookup, &field.declared)
+                        || leads_out(self.lookup, &field.declared).is_some() =>
+                {
                     out.push(written);
                     continue;
                 }
@@ -1812,7 +1957,7 @@ impl<'a> Reader<'a> {
                     format!("A page can't show `{output}.{written}` yet"),
                 )
                 .at(span.clone(), "not a single value people read")
-                .reason("`show:` takes text, numbers, money, dates, times, yes or no, and an enum whose values hold nothing."),
+                .reason("`show:` takes text, numbers, money, dates, times, yes or no, an enum whose values hold nothing, a `Point`, and a `File` or a `List` of them."),
                 None => Diagnostic::new(
                     &rule::PAGE_PART_INVALID,
                     format!("`{output}` has no field `{written}`"),

@@ -60,8 +60,8 @@ pub use every_page::{PLACES, Site, has_site, searched_by, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
 pub use general::{
-    Count, Layout, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows, Viewer,
-    is_text, models, pages_in,
+    Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
+    Viewer, is_text, leads_out, models, pages_in,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
@@ -328,6 +328,27 @@ pub fn form_address(segments: &[Segment]) -> &[Segment] {
         .take_while(|segment| matches!(segment, Segment::Fixed(_)))
         .count();
     segments.get(..fixed).unwrap_or_default()
+}
+
+/// Whether any page leads to `what` in place of showing a value.
+pub fn any_leads_out(db: &dyn Db, project: Project, what: LeadsOut) -> bool {
+    let lookup = Lookup::new(db, project);
+    let leads = |of: &str, name: &str| {
+        let fields = lookup.fields(of).unwrap_or_default();
+        let mut fields = fields.iter().filter(|field| field.name == name);
+        fields.any(|field| general::leads_out(&lookup, &field.declared) == Some(what))
+    };
+    models(db, project).any(|page| page.facts().iter().any(|(of, name)| leads(of, name)))
+        || project.files(db).iter().any(|file| {
+            journeys_in(db, project, *file).iter().any(|read| {
+                read.model.as_ref().is_some_and(|model| {
+                    model.facts.iter().any(|name| leads(&model.output, name))
+                        || model.rows.as_ref().is_some_and(|rows| {
+                            rows.facts.iter().any(|name| leads(&rows.item, name))
+                        })
+                })
+            })
+        })
 }
 
 /// Whether any page asks for something, or answers yes or no, which Jadpo

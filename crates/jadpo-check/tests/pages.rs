@@ -436,12 +436,24 @@ fn a_page_of_words_loads_nothing() {
             "page.part_invalid: `layout:` has too little to lay out",
         ),
         (
+            format!("{path}    sections: [story]\n    layout: Layout.columns\n"),
+            "page.part_invalid: `layout:` has too little to lay out",
+        ),
+        (
+            format!("{path}    sections: [story, sending]\n    layout: Layout.grid\n"),
+            "page.part_invalid: `Layout.grid` is for a list, and this page has none",
+        ),
+        (
+            format!("{path}    load: GET /api/recipes\n    layout: Layout.messages\n"),
+            "page.part_invalid: `Layout.messages` can't tell who wrote each `RecipeRow`",
+        ),
+        (
             format!("{path}    sections: [story]\n    layout: Layout.pile\n"),
             "page.part_invalid: `layout:` doesn't say how the page is laid out",
         ),
         (
             format!("{path}    load: GET /api/recipes\n    layout: Layout.tabs\n"),
-            "page.part_invalid: `layout:` is about one record or a page of words, and `GET /api/recipes` returns a list",
+            "page.part_invalid: `Layout.tabs` is for words, and this page is a list",
         ),
         (
             format!("{path}    show: [name]\n"),

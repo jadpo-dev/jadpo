@@ -352,7 +352,8 @@ board RepairBoard {
 fn card<'h>(html: &'h str, owner: &str) -> &'h str {
     let (_, cards) = html.split_once("<ul class=\"board\">").expect("cards");
     cards
-        .split("<li><h2>")
+        .split("<li><h2")
+        .filter_map(|card| Some(card.split_once('>')?.1))
         .find(|card| {
             card.starts_with(&format!("{owner}'s bicycle"))
                 || card.starts_with(&format!("{owner}&#39;s bicycle"))
@@ -362,8 +363,9 @@ fn card<'h>(html: &'h str, owner: &str) -> &'h str {
 
 /// The owners of the cards `html` shows, in its order.
 fn owners(html: &str) -> Vec<String> {
-    html.split("<h2>")
+    html.split("<li><h2")
         .skip(1)
+        .filter_map(|card| Some(card.split_once('>')?.1))
         .map(|card| {
             card.chars()
                 .take_while(|c| *c != '\'' && *c != '&')
