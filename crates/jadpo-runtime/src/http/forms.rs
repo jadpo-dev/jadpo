@@ -630,8 +630,15 @@ impl Reader<'_> {
                 None => self.own("page_choose", &[])?,
             };
             let choose = escape_html(&choose);
+            let nothing = match options.len() > fields::SEARCHED {
+                true => format!(
+                    " data-search=\"{}\"",
+                    escape_html(&self.own("page_nothing_found", &[])?)
+                ),
+                false => String::new(),
+            };
             let mut out = format!(
-                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<select id=\"{id}\" name=\"{name}\"{more}><option value=\"\">{choose}</option>"
+                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<div class=\"combo\"><select id=\"{id}\" name=\"{name}\"{nothing}{more}><option value=\"\">{choose}</option>"
             );
             for (value, words, gone, _) in options {
                 let words = plain(&words);
@@ -642,7 +649,7 @@ impl Reader<'_> {
                     "<option value=\"{value}\"{picked}{held}>{words}</option>"
                 ));
             }
-            out.push_str("</select></div>");
+            out.push_str("</select></div></div>");
             return Some(out);
         }
         let mut out = format!(

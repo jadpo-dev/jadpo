@@ -12,8 +12,8 @@ use super::forms::{Answers, Reader};
 /// The script. A page with nothing in it to help is sent none.
 pub(super) const FIELDS: &str = include_str!("fields.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
-pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-207aca4a.js";
-pub(super) const FIELDS_HASH: &str = "sha256-IHrKSiV8yOFbXhELw1G+AAG6+VU+/AgGVyi4br0QYbc=";
+pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-61158257.js";
+pub(super) const FIELDS_HASH: &str = "sha256-YRWCV9oNHo4QBak1W26VwA1ObxZPLckLZ9URpi4zoR0=";
 
 /// Text that may be longer than this is written in a box of several lines,
 /// and says how much more there is room for.
@@ -22,6 +22,9 @@ const ONE_LINE: u64 = 200;
 /// The most steps between a number's limits for there to be buttons that
 /// step it: past that, typing is quicker.
 const STEPS: i64 = 100;
+
+/// More choices than this in a list that opens can be searched.
+pub(super) const SEARCHED: usize = 15;
 
 /// The limits of the whole number `asked` takes, when they are few enough
 /// steps apart to step between.
@@ -40,7 +43,13 @@ pub(super) fn long(asked: &PageField) -> Option<u64> {
 
 /// Whether the script makes `asked` easier to answer.
 fn helped(asked: &PageField) -> bool {
-    steps(asked).is_some() || long(asked).is_some()
+    let listed = match &asked.asks {
+        Asks::Value { values, .. } => values.len() > SEARCHED,
+        // How many there are is known once they are listed.
+        Asks::Record(choices) => choices.component.is_none() && choices.photo.is_none(),
+        _ => false,
+    };
+    listed || steps(asked).is_some() || long(asked).is_some()
 }
 
 /// Whether the pages of the journey or page `name` have such an answer.

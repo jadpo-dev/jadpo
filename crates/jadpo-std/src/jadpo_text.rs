@@ -321,7 +321,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 107] = [
+pub static MESSAGES: [Message; 108] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -907,6 +907,13 @@ pub static MESSAGES: [Message; 107] = [
         &[("count", ParamKind::Text)],
         "Under a long answer as it is typed: how many more characters it may have, less than none once it has too many.",
         "Characters left: {count}",
+    ),
+    message(
+        "page_nothing_found",
+        Feature::Forms,
+        &[],
+        "Under a long list to choose from, when what was typed is in none of it.",
+        "Nothing matches that.",
     ),
     message(
         "page_answer_invalid",

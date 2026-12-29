@@ -82,11 +82,121 @@
     return draw;
   }
 
+  // ---- A long list to search
+
+  // Without its accents and capitals, so either finds the other.
+  const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+
+  function searched(select) {
+    const id = `${select.id}-search`;
+    const field = make('input', { type: 'text', id, role: 'combobox', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', 'aria-autocomplete': 'list', 'aria-expanded': 'false', 'aria-controls': `${id}-list` });
+    for (const name of ['aria-describedby', 'aria-invalid']) {
+      if (select.hasAttribute(name)) field.setAttribute(name, select.getAttribute(name));
+    }
+    const list = make('ul', { id: `${id}-list`, role: 'listbox', hidden: '' });
+    const none = make('p', { role: 'status', class: 'none', hidden: '' });
+    const [first, ...choices] = select.options;
+    const label = select.labels[0];
+    list.setAttribute('aria-label', label.textContent);
+    field.placeholder = first.text;
+    let at = -1; // Which of those shown the arrow keys are on.
+
+    // The answer stays in the browser's own list, which is what is sent.
+    const draw = () => {
+      field.value = select.value ? select.selectedOptions[0].text : '';
+      field.defaultValue = field.value;
+    };
+    const mark = (to) => {
+      list.children[at]?.classList.remove('at');
+      at = to;
+      const item = list.children[at];
+      item?.classList.add('at');
+      item?.scrollIntoView({ block: 'nearest' });
+      if (item) field.setAttribute('aria-activedescendant', item.id);
+      else field.removeAttribute('aria-activedescendant');
+    };
+    const close = () => {
+      mark(-1);
+      list.hidden = none.hidden = true;
+      list.textContent = none.textContent = '';
+      field.setAttribute('aria-expanded', 'false');
+    };
+    const pick = (choice) => {
+      const changed = select.value !== choice.value;
+      select.value = choice.value;
+      draw();
+      close();
+      if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const open = (typed) => {
+      const words = plain(typed).split(/\s+/);
+      const found = choices.filter((choice) => words.every((word) => plain(choice.text).includes(word)));
+      mark(-1);
+      list.replaceChildren(...found.map((choice, place) => {
+        const item = make('li', { id: `${id}-${place}`, role: 'option', 'aria-selected': choice.selected });
+        item.textContent = choice.text;
+        if (choice.disabled) item.setAttribute('aria-disabled', 'true');
+        else item.addEventListener('click', () => pick(choice));
+        return item;
+      }));
+      list.hidden = !found.length;
+      none.hidden = !!found.length;
+      none.textContent = found.length ? '' : select.dataset.search;
+      field.setAttribute('aria-expanded', String(!!found.length));
+      if (!typed) list.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
+    };
+    // Those that can be chosen, from where the arrow keys are.
+    const move = (by) => {
+      const items = [...list.children];
+      let to = at < 0 && by < 0 ? items.length : at;
+      do to += by; while (items[to]?.hasAttribute('aria-disabled'));
+      if (items[to]) mark(to);
+    };
+
+    // Pressing in the list leaves the focus where it is.
+    list.addEventListener('mousedown', (event) => event.preventDefault());
+    field.addEventListener('click', () => { if (list.hidden) open(''); });
+    field.addEventListener('input', () => open(field.value));
+    field.addEventListener('focus', () => field.select());
+    field.addEventListener('blur', () => {
+      // What was typed whole is chosen, and nothing takes the answer away.
+      const typed = plain(field.value);
+      const choice = typed ? choices.find((choice) => !choice.disabled && plain(choice.text) === typed) : first;
+      if (choice && choice.value !== select.value) pick(choice);
+      else draw();
+      close();
+    });
+    field.addEventListener('keydown', (event) => {
+      const opened = !list.hidden;
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (!opened) open('');
+        move(event.key === 'ArrowDown' ? 1 : -1);
+      } else if (event.key === 'Enter' && opened) {
+        event.preventDefault();
+        if (at >= 0) list.children[at].click();
+      } else if (event.key === 'Escape' && (opened || !none.hidden)) {
+        event.preventDefault();
+        draw();
+        close();
+      }
+    });
+
+    const inside = document.activeElement === select;
+    select.after(field, list, none);
+    select.hidden = true;
+    label.htmlFor = id;
+    draw();
+    if (inside) field.focus();
+    return draw;
+  }
+
   // ---- Beginning each, once
 
   const KINDS = [
     ['textarea[data-counted]', counted],
     ['input[data-min]', stepped],
+    ['select[data-search]', searched],
   ];
   const begun = new WeakMap();
   const each = (work) => {

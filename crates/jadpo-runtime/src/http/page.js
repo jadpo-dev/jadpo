@@ -369,7 +369,8 @@
   // Whether taking the field away would break off what someone is doing.
   let composed = 0;
   const open = CSS.supports('selector(:open)') && ':is(select,input):open';
-  const busy = () => Date.now() < composed || (open && document.activeElement?.matches(open));
+  const listed = '[role=combobox][aria-expanded=true]'; // A long list being searched.
+  const busy = () => Date.now() < composed || !!document.activeElement?.matches(open ? `${open},${listed}` : listed);
 
   async function renew() {
     for (;;) {
