@@ -1392,7 +1392,7 @@ async fn stepped(
     let locales = executor.plan().locales;
     let locale = super::pages::locale(locales, request);
     let sites = Sites {
-        counts: super::counts::counted(app, executor, ctx, request, request_id, locale).await,
+        around: super::counts::around(app, executor, ctx, request, request_id, locale).await,
         ..Sites::new(ctx, app.table)
     };
     // A refusal that no step can put right is a page of its own.

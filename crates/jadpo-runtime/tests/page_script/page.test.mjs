@@ -1165,7 +1165,7 @@ test('a page with no photo of its own shows the one picked', async () => {
 
 test('what the header counts is brought up to date with the page', async () => {
   let many = 1;
-  const top = () => `<header class="site"><nav><a href="/coats">Coats</a> <a id="basket" href="/basket" data-count>Basket (${many})</a></nav></header>`;
+  const top = () => `<header class="site"><nav><a href="/coats">Coats</a> <a id="basket" href="/basket">Basket (${many})</a></nav></header>`;
   await on((request, response) => drawn(response, `<p>${many}</p>`, { top: top() }), async (tab) => {
     await tab.see('document.getElementById("basket").focus(); window.link = document.activeElement');
     many = 2;
@@ -1174,5 +1174,58 @@ test('what the header counts is brought up to date with the page', async () => {
     // The link itself stays, with whatever was on it.
     assert.equal(await tab.see('document.activeElement === window.link'), true);
     assert.equal(await tab.see('document.querySelector("header a").textContent'), 'Coats');
+  });
+});
+
+test('who is signed in is brought up to date in the header, and a menu stays open', async () => {
+  let known = true;
+  const top = () => `<header class="site"><nav><details class="opens menu"><summary id="menu">Menu</summary><ul><li><a href="/coats">Coats</a></li>${known
+    ? '<li><a href="/account">Your account</a></li><li><form method="post" action="/_jadpo/press"><input type="hidden" name="_csrf" value="t"><button name="_press" value="header.sign_out">Sign out</button></form></li>'
+    : '<li><a href="/sign-in">Sign in</a></li>'}</ul></details></nav></header>`;
+  await on((request, response) => drawn(response, `<p>${known}</p>`, { top: top() }), async (tab) => {
+    const ends = '[...document.querySelectorAll("header a, header button")].map((el) => el.textContent).join()';
+    assert.equal(await tab.see(ends), 'Coats,Your account,Sign out');
+    await tab.see('document.querySelector("details").open = true; document.getElementById("menu").focus()');
+    known = false;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see(ends), 'Coats,Sign in');
+    assert.equal(await tab.see('document.querySelector("details").open'), true);
+    assert.equal(await tab.see('document.activeElement.id'), 'menu');
+  });
+});
+
+test('a time is written where its reader is, and again when the page is brought up to date', async () => {
+  let at = ['2026-12-29T23:30:00Z', '29 December 2026 at 23:30 UTC'];
+  const inside = () => `<p><time data-local datetime="${at[0]}">${at[1]}</time></p><p id="day">29 December 2026</p><time id="own" datetime="${at[0]}">theirs</time>`;
+  const said = 'document.querySelector("time[data-local]").textContent';
+  await on((request, response) => drawn(response, inside()), async (tab) => {
+    await tab.call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+    await tab.loaded(() => tab.see('location.reload()').catch(() => {}));
+    await tab.sees(`${said}.startsWith('30 December 2026')`);
+    assert.match(await tab.see(said), /^30 December 2026 at 0?8:30 GMT\+9$/);
+    // A day with no time is the same day everywhere, and an app's own
+    // component writes its own.
+    assert.equal(await tab.see('document.getElementById("day").textContent'), '29 December 2026');
+    assert.equal(await tab.see('document.getElementById("own").textContent'), 'theirs');
+    at = ['2026-07-01T10:00:00Z', '1 July 2026 at 10:00 UTC'];
+    await tab.see('jadpo.refresh()');
+    assert.match(await tab.see(said), /^1 July 2026 at 19:00 GMT\+9$/);
+  });
+});
+
+test('Escape and a press elsewhere close what is open behind a button', async () => {
+  const top = '<header class="site"><nav><details class="opens menu"><summary id="menu">Menu</summary><ul><li><a id="coats" href="/coats">Coats</a></li></ul></details></nav></header>';
+  await on((request, response) => drawn(response, '<p id="text">Hello</p>', { top }), async (tab) => {
+    const open = 'document.querySelector("details").open';
+    await tab.click('#menu');
+    assert.equal(await tab.see(open), true);
+    await tab.see('document.getElementById("coats").focus()');
+    await tab.see('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+    assert.equal(await tab.see(open), false);
+    assert.equal(await tab.see('document.activeElement.id'), 'menu');
+    await tab.click('#menu');
+    assert.equal(await tab.see(open), true);
+    await tab.click('#text');
+    assert.equal(await tab.see(open), false);
   });
 });

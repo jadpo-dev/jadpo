@@ -1482,102 +1482,6 @@ about: "About us" {
 - **Its address names no record.** `/help/{topic}` with nothing loaded would show
   the same page for every topic, so it is an error.
 
-### A header and footer
-
-A site has the same links at the top and the foot of every page. `site:` in
-`app.jadpo` lists them:
-
-```jadpo fragment
-application {
-    site: {
-        header: {
-            recipes: /recipes
-        }
-        footer: {
-            about: /about
-        }
-    }
-}
-```
-
-What the site and its links are called is in `shared/translations/`, since no one
-domain has every page:
-
-```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
-translations {
-    site: "The Recipe Box" {
-        header: {
-            recipes: "Recipes"
-        }
-        footer: {
-            about: "About us"
-        }
-    }
-}
-```
-
-- **They are on every page Jadpo draws,** a form's steps and signing in among
-  them. An app without `site:` has neither.
-- **The site's name** is at the top of each page, and after the page's title in
-  the browser's tab. It leads to the page at `/`, when the app has one.
-- **The link to the page someone is on** is marked, for whoever sees the page and
-  whoever hears it read out.
-- **On a narrow screen** the links go onto the next line. There is no menu to
-  open, so nothing is hidden and no script is needed.
-- **Both parts are optional.** `site: {}` gives every page the name alone.
-
-A link can say how many there are of what it leads to, such as the things in
-someone's basket. The number comes from one of the app's own `GET` routes:
-
-```jadpo fragment
-application {
-    site: {
-        header: {
-            basket: {
-                goes_to: /basket
-                count: {
-                    from: GET /api/baskets/{basket_id}
-                    name: BasketView.thing_count
-                }
-            }
-        }
-    }
-}
-```
-
-| Line | What it does |
-|---|---|
-| `goes_to: /basket` | The page the link opens, as `basket: /basket` alone would say. |
-| `from: GET /api/baskets/{basket_id}` | The route that says how many. `{basket_id}` is what this browser [keeps](#kept-between-visits). |
-| `name: BasketView.thing_count` | The field of what it returns that holds the number, an `Int`. |
-
-The link then has words for both, with and without a number:
-
-```jadpo fragment
-translations {
-    site: "The Coat Shop" {
-        header: {
-            basket: "Basket" {
-                count: "Basket ({thing_count})"
-            }
-        }
-    }
-}
-```
-
-- **With none, it says its plain words,** "Basket". It does the same while the
-  browser keeps no basket, and when the route refuses or fails, so no page is
-  lost for want of a number.
-- **Looking makes nothing.** A visitor who has added nothing still has no basket.
-- **Every page asks the route once more,** a form's steps, signing in and a page
-  of words among them. Each counts among the requests a visitor may make in a
-  minute, so name a route that answers quickly.
-- **It is as new as the page.** A page that [brings itself up to
-  date](#pages-that-update-by-themselves) brings the number up to date with it.
-- **Its route needs nothing from the page.** Its placeholders can only be what
-  the browser keeps, as every page has the same link. Anything else is
-  [`page.link_invalid`](../errors/page.link_invalid.md).
-
 ### Photos
 
 `photo:` shows a picture of a record, from a `File` field of what the page's
@@ -1994,6 +1898,162 @@ page ChooseCoat {
 - **Only a page about one record** has a photo that follows a choice. Naming an
   answer the page doesn't ask for, or one whose choices have no `photo:`, is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+## A header and footer
+<!-- topic: header-and-footer -->
+
+A site has the same links at the top and the foot of every page. `site:` in
+`app.jadpo` lists them:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            recipes: /recipes
+        }
+        footer: {
+            about: /about
+        }
+    }
+}
+```
+
+What the site and its links are called is in `shared/translations/`, since no one
+domain has every page:
+
+```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
+translations {
+    site: "The Recipe Box" {
+        header: {
+            recipes: "Recipes"
+        }
+        footer: {
+            about: "About us"
+        }
+    }
+}
+```
+
+- **They are on every page Jadpo draws,** a form's steps and signing in among
+  them. An app without `site:` has neither.
+- **The site's name** is at the top of each page, and after the page's title in
+  the browser's tab. It leads to the page at `/`, when the app has one.
+- **The link to the page someone is on** is marked, for whoever sees the page and
+  whoever hears it read out.
+- **On a narrow screen** the header's links are behind a button, "Menu", when
+  there are two or more. It opens with no script and from a keyboard. A link that
+  [counts something](#how-many-a-link-leads-to) comes after it and stays in view.
+  The word is [one of Jadpo's own](10-configuration-and-time.md#jadpos-and-packages-text),
+  `page_menu`, which you can reword.
+- **Both parts are optional.** `site: {}` gives every page the name alone.
+
+### Links for whoever is signed in
+
+A link can be for people who are signed in, or only for those who aren't. A
+button can be there too, which is how someone signs out:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            coats: /coats
+            sign_in: {
+                goes_to: /account
+                shown_to: Viewer.signed_out
+            }
+            account: {
+                goes_to: /account
+                shown_to: Viewer.signed_in
+            }
+            sign_out: {
+                on_press: POST /api/session/end
+                goes_to: /
+                shown_to: Viewer.signed_in
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `shown_to: Viewer.signed_out` | Only people who aren't signed in see the link. Without `shown_to:`, everyone does. |
+| `goes_to: /account`, under `sign_in:` | A page only someone signed in may open. Opening it signed out [asks them to sign in](#signing-in-from-a-page), then brings them to it. |
+| `shown_to: Viewer.signed_in` | Only people who are signed in see it. |
+| `on_press: POST /api/session/end` | Makes it a button, which calls this route. The route is the app's own, and its action calls [`sessions.end()`](08-identity.md#starting-and-ending-a-session). |
+| `goes_to: /` | On a button, the page whoever pressed it is taken to. It is needed, since the button is on every page. |
+
+Its words are where the others are, such as `sign_out: "Sign out"`.
+
+- **Hiding a link protects nothing.** Anyone can type an address. What a page
+  shows is kept by its route's sign-in and policy, whoever sees a link to it.
+- **Signed in means a browser session that still works.** One that has ended or
+  run out is signed out, and so is an API token. An app with no
+  `browser_session:` can't use `shown_to:`.
+- **Nobody is shown someone else's.** No page is ever kept by a cache that people
+  share. With `shown_to:` or a button there, no browser keeps one either, but for
+  a form's steps, so that its Back button still works.
+- **Each page checks the session once more** when a link asks who is signed in,
+  which takes one read.
+- **A button here needs nothing said.** Its route has no placeholders and no input
+  that must be given, as the same button is on every page. Anything else is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
+- **Pressing it is safe from other sites,** as
+  [any button is](#pressing-a-button). If its route refuses, a page says why.
+
+### How many a link leads to
+
+A link can say how many there are of what it leads to, such as the things in
+someone's basket. The number comes from one of the app's own `GET` routes:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            basket: {
+                goes_to: /basket
+                count: {
+                    from: GET /api/baskets/{basket_id}
+                    name: BasketView.thing_count
+                }
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `goes_to: /basket` | The page the link opens, as `basket: /basket` alone would say. |
+| `from: GET /api/baskets/{basket_id}` | The route that says how many. `{basket_id}` is what this browser [keeps](#kept-between-visits). |
+| `name: BasketView.thing_count` | The field of what it returns that holds the number, an `Int`. |
+
+The link then has words for both, with and without a number:
+
+```jadpo fragment
+translations {
+    site: "The Coat Shop" {
+        header: {
+            basket: "Basket" {
+                count: "Basket ({thing_count})"
+            }
+        }
+    }
+}
+```
+
+- **With none, it says its plain words,** "Basket". It does the same while the
+  browser keeps no basket, and when the route refuses or fails, so no page is
+  lost for want of a number.
+- **Looking makes nothing.** A visitor who has added nothing still has no basket.
+- **Every page asks the route once more,** a form's steps, signing in and a page
+  of words among them. Each counts among the requests a visitor may make in a
+  minute, so name a route that answers quickly.
+- **It is as new as the page.** A page that [brings itself up to
+  date](#pages-that-update-by-themselves) brings the number up to date with it.
+- **Its route needs nothing from the page.** Its placeholders can only be what
+  the browser keeps, as every page has the same link. Anything else is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -3617,6 +3677,16 @@ Jadpo fills in the failure's fields itself. A time with no zone of its own is
 shown in UTC, and says so. Someone `only:` leaves out gets 403
 `not_permitted`.
 
+**A time is shown where its reader is.** No browser tells a server its time zone,
+so an `Instant` a page or journey shows in `show:` is sent in UTC, as
+"4 December 2026 at 23:05 UTC", and [the page's script](#pages-with-a-script)
+writes it again in the reader's own, as "5 December 2026 at 08:05 GMT+9". Either
+way it names the zone. These stay as they were sent:
+
+- **A `CalendarDate`,** which is the same day everywhere.
+- **A time inside a sentence or a choice,** such as "Come back at {ready_at}",
+  which says UTC. Show the time in `show:` when its reader's own matters.
+
 **What every page is sent with:**
 
 | Header | What it does |
@@ -3824,8 +3894,9 @@ Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
-button that has [`keep_offline: true`](#pressing-with-no-connection), or with a
-[photo that follows a choice](#choosing-before-a-press).
+button that has [`keep_offline: true`](#pressing-with-no-connection), with a
+[photo that follows a choice](#choosing-before-a-press), or with a
+[time to write in its reader's zone](#drawing-pages).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
 each button is still an ordinary form and each link an ordinary link.
@@ -4036,6 +4107,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
+| Links there for whoever is signed in, `shown_to:`, and a button to sign out | Built, and drawn. |
+| A menu for them on a narrow screen | Built, and drawn. |
+| A time in its reader's own time zone | Built, for what `show:` shows. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |

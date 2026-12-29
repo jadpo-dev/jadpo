@@ -81,6 +81,9 @@ pub enum Feature {
     /// A page's button leaves for another site (area 22; chunk PG11): what
     /// is said when it can't.
     Leaving,
+    /// The links at the top of every page go behind a menu on a narrow
+    /// screen (area 22, "A header and footer").
+    Menu,
 }
 
 impl Feature {
@@ -108,6 +111,7 @@ impl Feature {
             Feature::PageSignIn => "Signing in from a page",
             Feature::PageScript => "Pages with a script",
             Feature::Leaving => "Leaving for another site",
+            Feature::Menu => "A menu on every page",
         }
     }
 
@@ -134,6 +138,7 @@ impl Feature {
             Feature::PageSignIn => "page_sign_in",
             Feature::PageScript => "page_script",
             Feature::Leaving => "leaving",
+            Feature::Menu => "menu",
         }
     }
 
@@ -160,6 +165,7 @@ impl Feature {
             Feature::PageSignIn => "a page signs people in",
             Feature::PageScript => "a page has something for a script to do",
             Feature::Leaving => "a page's button leaves for another site",
+            Feature::Menu => "the header of every page has links to fold away",
         }
     }
 
@@ -321,7 +327,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 106] = [
+pub static MESSAGES: [Message; 107] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1026,6 +1032,13 @@ pub static MESSAGES: [Message; 106] = [
         &[],
         "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
         "We can't open the other site just now. Try again later.",
+    ),
+    message(
+        "page_menu",
+        Feature::Menu,
+        &[],
+        "The button that shows a site's links on a narrow screen.",
+        "Menu",
     ),
 ];
 

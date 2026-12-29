@@ -1410,7 +1410,14 @@ impl Plan {
         );
         routes.components = components.scripts();
         routes.sign_in = pages::sign_in(&routes, identity.as_ref(), &pages, &forms);
-        routes.refusals = pages::refusals(db, project, &pages, &forms, routes.sign_in.as_ref());
+        routes.refusals = pages::refusals(
+            db,
+            project,
+            &pages,
+            &forms,
+            routes.sign_in.as_ref(),
+            &routes,
+        );
         (routes.pages, routes.forms) = (pages, forms);
         routes.form_words = pages::form_words(db, project, &routes);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {

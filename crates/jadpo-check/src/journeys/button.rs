@@ -52,7 +52,7 @@ const ON_A_CARD: [&str; 8] = [
 /// app may still have a `Button` of its own.
 const LOOKS: &str = "Button";
 
-const ON_PRESS: Named = Named {
+pub(super) const ON_PRESS: Named = Named {
     item: "on_press",
     takes: Takes::Change,
     example: "POST",

@@ -3,7 +3,9 @@
 
 use jadpo_db::{Db, Project};
 
-use crate::journeys::Shows;
+use crate::journeys::{Listing, Shows};
+use crate::lookups::Lookup;
+use crate::types::{Prim, TypeView};
 
 /// The journeys, pages and boards that need the script, each by name once.
 /// This is where a feature that needs it says so: it alone decides which
@@ -20,8 +22,18 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
 /// themselves"; chunk PG9), and those with a button whose press is kept while
 /// there is no connection ("Pressing with no connection"), and those drawn with
 /// a component of the app's own, to begin its script and make its calls, and
-/// those whose photo follows a choice, to change it at once.
+/// those whose photo follows a choice, to change it at once, and those that
+/// show a time, to write it in its reader's own time zone.
 fn helped(db: &dyn Db, project: Project) -> Vec<String> {
+    let lookup = Lookup::new(db, project);
+    let timed = |(item, shown): (&str, &str)| {
+        let mut fields = lookup.fields(item).unwrap_or_default().iter();
+        fields.any(|field| {
+            field.name == shown && lookup.representation(&field.declared) == Some(Prim::Instant)
+        })
+    };
+    let of = |item: &str, facts: &[String]| facts.iter().any(|name| timed((item, name)));
+    let listed = |rows: &Listing| of(&rows.item, &rows.facts);
     let pages = crate::journeys::models(db, project)
         .filter(|page| {
             page.component.is_some()
@@ -34,6 +46,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
                 )
                 || page.refresh_on.is_some()
                 || page.buttons().any(|held| held.keep_offline)
+                || page.facts().into_iter().any(timed)
         })
         .map(|page| page.name.clone());
     let journeys = project
@@ -45,7 +58,12 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
             let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);
             let mut forms = journey.form.iter();
             journey.component.is_some()
-                || forms.any(|form| form.components().next().is_some())
+                || forms.any(|form| {
+                    form.components().next().is_some()
+                        || form.check.as_ref().is_some_and(|check| listed(&check.rows))
+                })
+                || of(&journey.output, &journey.facts)
+                || journey.rows.as_ref().is_some_and(listed)
                 || journey.refresh_on.is_some()
                 || buttons.any(|held| held.keep_offline)
         })

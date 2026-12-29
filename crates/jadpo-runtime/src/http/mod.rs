@@ -76,6 +76,7 @@ mod look;
 pub mod magic_links;
 mod mcp;
 pub mod oauth_provider;
+mod opens;
 mod pages;
 pub(crate) mod passkeys;
 mod photo;
@@ -939,6 +940,10 @@ async fn respond(
     }
     if let Some(script) = script::file(request, app.table, executor.plan().script) {
         return script;
+    }
+    // A button that is on every page belongs to none of them.
+    if counts::is_press(request, app.table) {
+        return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything

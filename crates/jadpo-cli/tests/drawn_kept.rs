@@ -564,8 +564,8 @@ fn a_link_on_every_page_says_how_many_there_are() {
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
     let (_dir, root) = project(&files);
-    let plain = ["data-count>Hamper</a>"];
-    let counted = ["data-count>Hamper &lt;3&gt;</a>"];
+    let plain = [">Hamper</a>"];
+    let counted = [">Hamper &lt;3&gt;</a>"];
     let pages = [
         ("/", "Pots"),
         ("/deliveries", "Where to?"),
@@ -617,6 +617,6 @@ fn a_link_that_counts_none_says_no_number() {
     let mine = format!("__Host-jadpo_kept_hamper_id={MADE}");
     has(
         &at(&opened(&root, "/", &mine), 200, "Pots"),
-        &["data-count>Hamper</a>"],
+        &[">Hamper</a>"],
     );
 }

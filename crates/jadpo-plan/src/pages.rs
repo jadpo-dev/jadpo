@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
     Board, ButtonModel, JourneyModel, Link, Listing, Look, Opens, PageModel, People, Person,
-    Pressers, Shows, journeys_in, pages_in,
+    Pressers, Shows, Viewer, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -18,7 +18,6 @@ use jadpo_check::translations::failures::texts;
 use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
-use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked, PageChoices,
@@ -28,6 +27,7 @@ use jadpo_std::pages::{
     SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
+use jadpo_std::{AuthenticationMethod, Builtin};
 
 use crate::components::Components;
 use crate::types::Types;
@@ -241,20 +241,43 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
     let links = |place: &str, links: &[Link]| {
         links
             .iter()
+            // Nor is a button there when its route isn't.
+            .filter(|link| match &link.on_press {
+                Some(route) => number(table, route).is_some(),
+                None => true,
+            })
             .map(|link| {
                 Some(PageLink {
                     words: word(format!("site.{place}.{}", link.name))?,
                     to: jadpo_check::routes::path_text(&link.segments),
                     primary: None,
                     count: counted(place, link),
+                    press: link
+                        .on_press
+                        .as_ref()
+                        .and_then(|route| number(table, route)),
+                    signed_in: link.shown_to.map(|who| who == Viewer::SignedIn),
                 })
             })
             .collect::<Option<Vec<_>>>()
     };
+    let asks = |links: &[Link]| links.iter().any(|link| link.shown_to.is_some());
+    let session = (asks(&site.header) || asks(&site.footer)).then(|| {
+        table.routes.iter().position(|route| {
+            table
+                .apis
+                .get(route.api as usize)
+                .is_some_and(|api| api.methods.contains(&AuthenticationMethod::BrowserSession))
+        })
+    });
     Some(PageSite {
         name: word("site".to_string())?,
         header: links("header", &site.header)?,
         footer: links("footer", &site.footer)?,
+        menu: site
+            .folds()
+            .then(|| own_words(db, project, |key| key == "jadpo.page_menu")),
+        session: session.flatten().and_then(|at| u32::try_from(at).ok()),
         locales: jadpo_check::locales::locales(db, project).plan.clone()?,
     })
 }
@@ -375,17 +398,30 @@ pub(crate) fn refusals(
     pages: &[PagePlan],
     forms: &[PageForm],
     sign_in: Option<&SignInPage>,
+    table: &RouteTable,
 ) -> Vec<PageRefusal> {
     if pages.is_empty() {
         return Vec::new();
     }
     let lookup = Lookup::new(db, project);
+    // Those of the buttons on every page.
+    let site = jadpo_check::journeys::site(db, project).as_ref();
+    let pressed: Vec<&str> = site
+        .iter()
+        .flat_map(|site| site.header.iter().chain(&site.footer))
+        .filter_map(|link| {
+            let route = number(table, link.on_press.as_ref()?)?;
+            let route = table.routes.get(route as usize)?;
+            Some(table.apis.get(route.api as usize)?.name.as_str())
+        })
+        .collect();
     texts(db, project)
         .into_iter()
         .filter(|(api, _)| {
             pages.iter().any(|page| page.api == *api)
                 || forms.iter().any(|form| form.api == *api)
                 || sign_in.is_some_and(|sign_in| sign_in.api == *api)
+                || pressed.contains(&api.as_str())
         })
         .flat_map(|(api, texts)| texts.into_iter().map(move |text| (api.clone(), text)))
         .map(|(api, text)| {
@@ -473,7 +509,12 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
         || (drawn
             && (jadpo_check::journeys::any_asks(db, project)
                 || jadpo_check::journeys::any_leaves(db, project)));
-    asks.then(|| FormWords {
+    asks.then(|| own_words(db, project, |key| key.starts_with("jadpo.page_")))
+}
+
+/// Jadpo's own messages whose keys are `wanted`, and what they may name.
+fn own_words(db: &dyn Db, project: Project, wanted: impl Fn(&str) -> bool) -> FormWords {
+    FormWords {
         app_name: jadpo_check::emails::settings(db, project)
             .display_name
             .clone()
@@ -481,10 +522,10 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
         entries: jadpo_check::translations::jadpo::analysis(db, project)
             .entries
             .iter()
-            .filter(|entry| entry.key.starts_with("jadpo.page_"))
+            .filter(|entry| wanted(&entry.key))
             .cloned()
             .collect(),
-    })
+    }
 }
 
 struct Page<'a> {
@@ -1225,6 +1266,8 @@ impl Page<'_> {
                         to: jadpo_check::routes::path_text(&link.segments),
                         primary: link.look.map(|look| look == Look::Primary),
                         count: None,
+                        press: None,
+                        signed_in: None,
                     })
                 })
                 .collect::<Option<_>>()?,

@@ -120,7 +120,14 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
                 format!("{SITE}.{place}.{}", link.name),
                 Kind::PageWords,
                 &nothing,
-                format!("The link `{}` in the {place} of every page.", link.name),
+                format!(
+                    "The {} `{}` in the {place} of every page.",
+                    match link.on_press {
+                        Some(_) => "button",
+                        None => "link",
+                    },
+                    link.name
+                ),
             );
             let Some(count) = &link.count else {
                 continue;

@@ -7,8 +7,8 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageStage,
-    page_class,
+    PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageSite,
+    PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -16,7 +16,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::component;
-use super::counts::counted;
+use super::counts::{self, around};
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::kept::{self, Reads};
 use super::leaving::{self, Leaving};
@@ -54,7 +54,7 @@ pub(super) async fn answer(
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let Some(load) = page.load else {
         let sites = Sites {
-            counts: counted(app, executor, ctx, request, request_id, locale).await,
+            around: around(app, executor, ctx, request, request_id, locale).await,
             ..Sites::default()
         };
         let mut response = plain(app, reader, page, (sent, &sites), request_id);
@@ -96,8 +96,9 @@ pub(super) async fn answer(
             }
         }
     }
-    // After the press, which may have changed how many there are.
-    sites.counts = counted(app, executor, ctx, request, request_id, locale).await;
+    // After the press, which may have changed how many there are, or who is
+    // signed in.
+    sites.around = around(app, executor, ctx, request, request_id, locale).await;
     let given = match kept::reads(app.table, &page.segments, load, request) {
         Reads::With(given) => given,
         Reads::Nothing => {
@@ -268,7 +269,7 @@ pub(super) async fn answer(
 
 /// What a page's button sends: which one, `<stage>.<name>`, the key that
 /// makes pressing it twice do it once, and the session's CSRF token.
-const PRESS: &str = "_press";
+pub(super) const PRESS: &str = "_press";
 /// Where a button of a list's row says it is, in place of a stage.
 const EACH: &str = "each";
 /// Where a button of a board's card says it is.
@@ -507,7 +508,7 @@ fn cant_leave(
 }
 
 /// A redirect a browser follows with a `GET`, and never keeps.
-fn redirect(to: String) -> Response {
+pub(super) fn redirect(to: String) -> Response {
     Response {
         status: 303,
         headers: vec![
@@ -712,18 +713,18 @@ fn plain(
         ..Response::default()
     };
     // It says the same to everyone, so Back shows it without asking again,
-    // but for a number in its header that may have changed since.
-    let counts = app.table.site.as_ref().is_some_and(|site| {
-        let mut links = site.header.iter().chain(&site.footer);
-        links.any(|link| link.count.is_some())
-    });
+    // but for a number in its header that may have changed since, or a link
+    // for whoever is signed in.
     finish(
         app.table,
         &page.name,
         response,
         &drawn,
         locale,
-        if counts { Cache::Never } else { Cache::Back },
+        match counts::differs(app.table.site.as_ref()) {
+            true => Cache::Never,
+            false => Cache::Back,
+        },
         sites,
     )
 }
@@ -1173,9 +1174,16 @@ pub(super) fn finish(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    let around = Around::of(table, name, locale, &sites.counts).unwrap_or_default();
+    let around = Around::of(table, name, locale, &sites.around).unwrap_or_default();
     response.body = document(name, body, locale, theme, &script, &around).into_bytes();
     response.headers.extend(script.headers);
+    // Its route has renewed the session already when it read who this is.
+    let set = |(name, _): &(String, String)| name.eq_ignore_ascii_case("set-cookie");
+    if !response.headers.iter().any(set) {
+        response
+            .headers
+            .extend(sites.around.renewed.iter().cloned());
+    }
     response
 }
 
@@ -1663,6 +1671,67 @@ pub(super) fn called(
     translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
+/// The header's links. On a narrow screen those that count nothing are behind
+/// a button, when there is more than one: a `details`, which opens with no
+/// script and by keyboard. Those that count something come after them, and
+/// stay in view.
+fn navigation(links: Vec<(String, bool)>, menu: impl FnOnce() -> Option<String>) -> String {
+    let list = |links: Vec<(String, bool)>| {
+        let links: String = links.into_iter().map(|(link, _)| link).collect();
+        format!("<ul class=\"nav\">{links}</ul>")
+    };
+    if links.is_empty() {
+        return String::new();
+    }
+    let many = links.iter().filter(|(_, counts)| !counts).count() > 1;
+    let Some(menu) = many.then(menu).flatten() else {
+        return format!("<nav>{}</nav>", list(links));
+    };
+    let (kept, folded): (Vec<_>, Vec<_>) = links.into_iter().partition(|(_, counts)| *counts);
+    let folded = list(folded);
+    let kept = match kept.is_empty() {
+        true => String::new(),
+        false => list(kept),
+    };
+    format!(
+        "<nav>{}{kept}</nav>",
+        super::opens::opens("menu", &menu, &folded)
+    )
+}
+
+/// What the button that shows a narrow screen the header's links is called,
+/// escaped.
+fn menu(site: &PageSite, locale: u32) -> Option<String> {
+    let words = site.menu.as_ref()?;
+    let entry = words.entries.first()?;
+    // It may name the app, as any of Jadpo's words may, and nothing else.
+    let args: Vec<Value> = entry
+        .params
+        .iter()
+        .map(|_| Value::text(&words.app_name))
+        .collect();
+    let said = translated(entry, &args, locale, &site.locales).ok()?;
+    Some(escape_html(&said))
+}
+
+/// A button on every page, whose words are `words`, escaped.
+fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> String {
+    let mut out = format!("<li><form method=\"post\" action=\"{}\">", counts::PRESSED);
+    for (name, value) in [(KEY, &now.key), (CSRF, &now.csrf)] {
+        if let Some(value) = value {
+            out.push_str(&format!(
+                "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
+                escape_html(value)
+            ));
+        }
+    }
+    out.push_str(&format!(
+        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{words}</button></form></li>",
+        escape_html(counts::pressed_as(link))
+    ));
+    out
+}
+
 /// What every page of an app has around it, once `application { site: }`
 /// says (area 22, "On every page"): outside `main`, so a page brought up to
 /// date by its script leaves it be.
@@ -1677,12 +1746,7 @@ struct Around {
 }
 
 impl Around {
-    fn of(
-        table: &RouteTable,
-        name: &str,
-        locale: u32,
-        counts: &[Option<String>],
-    ) -> Option<Around> {
+    fn of(table: &RouteTable, name: &str, locale: u32, now: &counts::Around) -> Option<Around> {
         let site = table.site.as_ref()?;
         let says = |words: &TranslationEntry| {
             Some(escape_html(
@@ -1704,30 +1768,29 @@ impl Around {
                 to == if at.is_empty() { "/" } else { &at }
             })
         };
+        // Those of `links`, the first of which is number `first` of all, that
+        // whoever opened the page sees: each, and whether it counts something.
         let links = |links: &[PageLink], first: usize| {
-            let mut out = String::new();
-            for (at, link) in links.iter().enumerate() {
-                let mark = if here(&link.to) {
-                    " aria-current=\"page\""
-                } else {
-                    ""
-                };
-                // The page's script finds what it brings up to date by this.
-                let counted = if link.count.is_some() {
-                    " data-count"
-                } else {
-                    ""
-                };
-                let words = match counts.get(first + at) {
-                    Some(Some(words)) => escape_html(words),
-                    _ => says(&link.words)?,
-                };
-                out.push_str(&format!(
-                    "<li><a href=\"{}\"{mark}{counted}>{words}</a></li>",
-                    escape_html(&link.to),
-                ));
-            }
-            Some(out)
+            let seen = links.iter().zip(first..);
+            seen.filter(|(link, _)| now.shows(link))
+                .map(|(link, at)| {
+                    let to = escape_html(&link.to);
+                    let words = match now.counts.get(at) {
+                        Some(Some(words)) => escape_html(words),
+                        _ => says(&link.words)?,
+                    };
+                    let mark = if here(&link.to) {
+                        " aria-current=\"page\""
+                    } else {
+                        ""
+                    };
+                    let drawn = match link.press {
+                        Some(_) => every_page_button(link, &words, now),
+                        None => format!("<li><a href=\"{to}\"{mark}>{words}</a></li>"),
+                    };
+                    Some((drawn, link.count.is_some()))
+                })
+                .collect::<Option<Vec<(String, bool)>>>()
         };
         let called = says(&site.name)?;
         // Its name leads home, in an app with a page there.
@@ -1737,16 +1800,14 @@ impl Around {
         };
         let mut top = format!("<header class=\"site\"><div>{home}");
         if !site.header.is_empty() {
-            let nav = links(&site.header, 0)?;
-            top.push_str(&format!("<nav><ul class=\"nav\">{nav}</ul></nav>"));
+            top.push_str(&navigation(links(&site.header, 0)?, || menu(site, locale)));
         }
         top.push_str("</div></header>");
         let mut foot = String::new();
-        if !site.footer.is_empty() {
-            foot = format!(
-                "<footer class=\"foot\"><ul>{}</ul></footer>",
-                links(&site.footer, site.header.len())?
-            );
+        let last = links(&site.footer, site.header.len())?;
+        if !last.is_empty() {
+            let last: String = last.into_iter().map(|(link, _)| link).collect();
+            foot = format!("<footer class=\"foot\"><ul>{last}</ul></footer>");
         }
         Some(Around {
             named: format!(" \u{b7} {called}"),

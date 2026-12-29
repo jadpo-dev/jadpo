@@ -22,7 +22,7 @@
   const load = notice.querySelector('button');
   const FIELDS = 'input:not([type=hidden]),select,textarea';
 
-  const COUNTS = ':is(.site,.foot) a[data-count]'; // Outside `main`.
+  const AROUND = ['.site', '.foot']; // What every page has, outside `main`.
 
   const page = () => document.querySelector('main');
   const here = () => location.href.split('#')[0];
@@ -206,6 +206,20 @@
     return twin && fields(next).find((field) => field.form === twin.form && !had.has(field.name));
   }
 
+  // A time is drawn in UTC, since only the browser knows where its reader is.
+  // It is written as the server writes it, so only the hour and zone change.
+  function local(root) {
+    let format;
+    for (const el of root.querySelectorAll('time[data-local]')) {
+      try {
+        format ??= new Intl.DateTimeFormat(document.documentElement.lang, {
+          day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+        });
+        el.textContent = format.format(new Date(el.dateTime));
+      } catch { /* It says it is in UTC. */ }
+    }
+  }
+
   // The photo that follows a choice shows what someone has chosen, or the
   // page's own while that is nothing or has no picture.
   function follow(root) {
@@ -222,8 +236,35 @@
     }
   }
 
+  // What every page has is replaced only when someone signs in or out. A link
+  // that only counts more says so where it is.
+  function surround(theirs, at) {
+    const mine = document.querySelector(AROUND[at]);
+    if (!mine || !theirs) return;
+    const [old, next] = [mine, theirs].map((root) => [...root.querySelectorAll('a,button,summary,[name=_csrf]')]);
+    if (old.length === next.length && old.every((el, n) => el.cloneNode().isEqualNode(next[n].cloneNode()))) {
+      old.forEach((el, n) => { if (el.textContent !== next[n].textContent) el.textContent = next[n].textContent; });
+      return;
+    }
+    const on = old.indexOf(document.activeElement);
+    if (mine.querySelector('.opens')?.open) theirs.querySelector('.opens')?.setAttribute('open', '');
+    mine.replaceWith(theirs);
+    if (on >= 0) next[Math.min(on, next.length - 1)]?.focus({ preventScroll: true });
+  }
+
+  // What is open behind a button closes on Escape, which leaves whoever was in
+  // it on the button, and on a press anywhere else.
+  const shut = (keep) => document.querySelectorAll('.opens[open]').forEach((el) => { if (!keep?.(el)) el.open = false; });
+  document.addEventListener('click', (event) => shut((el) => el.contains(event.target)));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const on = document.activeElement?.closest('.opens[open]');
+    shut();
+    on?.querySelector('summary').focus();
+  });
+
   // `form` is the one just sent, when that is what brought `next`.
-  function swap({ main: next, title, counts }, form) {
+  function swap({ main: next, title, around }, form) {
     const old = page();
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
@@ -280,7 +321,7 @@
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     old.replaceWith(next);
     document.title = title;
-    document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });
+    around.forEach(surround);
     if (form) keep(next);
     for (const [el, x, y] of scrolled) if (el) [el.scrollLeft, el.scrollTop] = [x, y];
     scrollTo({ left, top, behavior: 'instant' });
@@ -328,6 +369,7 @@
       const by = answer.headers.get('jadpo-page');
       // Nothing in it runs or loads until it is part of this page.
       const next = by && new DOMParser().parseFromString(html, 'text/html');
+      if (next) local(next);
       return {
         address,
         by,
@@ -337,7 +379,7 @@
         unsettled: answer.headers.has('jadpo-unsettled'),
         main: next && next.querySelector('main'),
         title: next && next.title,
-        counts: next && [...next.querySelectorAll(COUNTS)].map((link) => link.textContent),
+        around: next && AROUND.map((what) => next.querySelector(what)),
       };
     } catch {
       return null;
@@ -775,6 +817,7 @@
   document.addEventListener('change', () => follow(page()));
   keep(page());
   follow(page());
+  local(page());
   waiting();
   flush();
   Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh, component }) });

@@ -2788,6 +2788,7 @@ code:
 | Signing in from a page | a page signs people in ([Signing in from a page](22-pages.md#signing-in-from-a-page)) | `page_sign_in`, `page_sign_in_with`, `page_sign_in_address`, `page_sign_in_address_wrong`, `page_sign_in_send`, `page_sign_in_sent`, `page_sign_in_sent_to`, `page_sign_in_code`, `page_sign_in_again`, `page_continue` |
 | Pages with a script | a page has something for [Jadpo's script](22-pages.md#pages-with-a-script) to do | `page_sending`, `page_lost`, `page_waiting`, `page_stale`, `page_changed`, `page_load`, `page_updated` |
 | Leaving for another site | a page's button [leaves for another site](22-pages.md#leaving-for-another-site) | `page_cant_leave` |
+| A menu on every page | the header has [links to fold away](22-pages.md#a-header-and-footer) on a narrow screen | `page_menu` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.
