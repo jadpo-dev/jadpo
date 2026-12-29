@@ -877,7 +877,7 @@ fn every_page_has_a_way_round() {
             "<form method=\"get\" action=\"/\" role=\"search\" class=\"search\"><input type=\"search\" name=\"words\" aria-label=\"Search\" placeholder=\"Search\">",
             // The side's links are in a narrow screen's menu too.
             "<li><a href=\"/\">All pots</a></li><li class=\"aside\"><a href=\"/hamper\">Hamper</a></li>",
-            "<nav class=\"side\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
+            "<nav class=\"sidebar\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
             "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">All pots</a></li></ol></nav><h1>",
             "<input type=\"hidden\" name=\"back\" value=\"/about\"><button type=\"submit\" name=\"to\" value=\"en-GB\" lang=\"en-GB\" aria-current=\"true\">British English</button><button type=\"submit\" name=\"to\" value=\"en-US\" lang=\"en-US\">American English</button></form></footer>",
         ],

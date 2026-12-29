@@ -116,3 +116,45 @@ fn a_button_on_every_page_needs_nothing_said() {
     assert_eq!(reads.len(), 1, "{reads:?}");
     assert!(reads[0].contains("journey.route_invalid"), "{reads:?}");
 }
+
+#[test]
+fn a_way_round_leads_to_pages_there_are() {
+    let site = "    site: {\n";
+    let with = |more: &str| format!("    site: {{\n{more}");
+    let sidebar = with("        sidebar: {\n            more: /about\n        }\n");
+    let words = (
+        "site: \"Claims\" {\n",
+        "site: \"Claims\" {\n        sidebar: {\n            more: \"More\"\n        }\n",
+    );
+    assert_eq!(
+        problems(&[(site, sidebar.as_str()), words]),
+        Vec::<String>::new()
+    );
+    for (more, told) in [
+        (
+            "        breadcrumbs: Viewer.signed_in\n",
+            "app.jadpo page.link_invalid: `breadcrumbs:` is `true` or `false`",
+        ),
+        (
+            "        search: /nowhere\n",
+            "app.jadpo page.link_invalid: The page at `/nowhere` can't be searched from the others",
+        ),
+        (
+            "        search: /about\n",
+            "app.jadpo page.link_invalid: The page at `/about` can't be searched from the others",
+        ),
+        (
+            "        sidebar: {\n            more: /nowhere\n        }\n",
+            "app.jadpo page.link_invalid: No page of the app is at `/nowhere`",
+        ),
+    ] {
+        let site_with = with(more);
+        let found = problems(&[(site, site_with.as_str())]);
+        assert!(
+            found.iter().any(|line| line.starts_with(told)),
+            "{more}: {found:?}"
+        );
+    }
+    let on = with("        breadcrumbs: true\n");
+    assert_eq!(problems(&[(site, on.as_str())]), Vec::<String>::new());
+}

@@ -560,7 +560,7 @@ pub const LOOK_CLASSES: [&str; 60] = [
     "breadcrumbs",
     "languages",
     "search",
-    "side",
+    "sidebar",
     "skip",
     "done",
     "notice",

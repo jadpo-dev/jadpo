@@ -2792,6 +2792,9 @@ code:
 | More buttons | a row or a card has [more than two buttons](22-pages.md#buttons-in-a-list) | `page_others` |
 | Filters | a page is [searched by three things or more](22-pages.md#general-pages) | `page_filters` |
 | A menu on every page | the header has [links to fold away](22-pages.md#a-header-and-footer) on a narrow screen | `page_menu` |
+| Getting around | the application says [what every page has](22-pages.md#a-header-and-footer) | `page_skip` |
+| Choosing a language | there is [a language to pick](22-pages.md#getting-around) | `page_language` |
+| Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.

@@ -235,6 +235,19 @@ words, since most presses lead to a page that is plainly the answer.
 There is no word for asking about cookies: Jadpo sets none that need asking
 about, and a banner nobody needs is one more thing in the way.
 
+## Getting around
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What links down the side are called | `sidebar:`, beside `header:` and `footer:`, the name most sets of components use. |
+| How breadcrumbs are written | `breadcrumbs: true` once for the app. Addresses already say what is above what, but not every site wants them. |
+| How a search on every page is written | `search:` with the address of a page that is searched already, so there is one search and not two. |
+| Whether a choice of language is written | No. An app finished in two languages has it, since nobody could otherwise change what their browser asks for. |
+| Whether it changes the address | No. A link someone shares opens in the language of whoever follows it. Search engines are then shown one language, which an app that needs more will say. |
+
+A list of commands under a key press, as some apps have, is left out. It needs a
+script on every page and helps people who already know the app.
+
 ## Menus, filters and hints
 
 | Question | Recommendation, to confirm |

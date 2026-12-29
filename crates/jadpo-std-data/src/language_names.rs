@@ -1,3 +1,4 @@
+// @generated
 //! What each language is called in itself, for the list a reader picks one
 //! from (area 22), generated once and committed: Unicode CLDR 48.0,
 //! as Node 24.18.1's `Intl.DisplayNames` gives them, each starting with a

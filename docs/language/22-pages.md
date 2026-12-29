@@ -2372,7 +2372,8 @@ translations {
   [counts something](#how-many-a-link-leads-to) comes after it and stays in view.
   The word is [one of Jadpo's own](10-configuration-and-time.md#jadpos-and-packages-text),
   `page_menu`, which you can reword.
-- **Both parts are optional.** `site: {}` gives every page the name alone.
+- **Both parts are optional.** `site: {}` gives every page the name alone. What
+  else `site:` can hold is under [Getting around](#getting-around).
 
 ### Links for whoever is signed in
 
@@ -2481,6 +2482,86 @@ translations {
 - **Its route needs nothing from the page.** Its placeholders can only be what
   the browser keeps, as every page has the same link. Anything else is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+## Getting around
+<!-- topic: getting-around -->
+
+A site with many pages needs more than a header. `site:` in `app.jadpo` can also
+hold these:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            help: /help
+        }
+        sidebar: {
+            orders: /orders
+            coats: /coats
+        }
+        breadcrumbs: true
+        search: /coats
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `sidebar:` | Links down the side of every page, written as [the header's](#a-header-and-footer) are. |
+| `breadcrumbs: true` | Each page leads to those above it, over its title: "Home / Coats /". |
+| `search: /coats` | A search at the top of every page, which opens this page with what was typed. |
+
+### A sidebar
+
+The links are down the side on a wide screen, in a row under the header on a
+tablet, and in the header's menu on a phone. Their words are under `sidebar:`,
+beside `header:`. They can count things and be for whoever is signed in, as any
+link there can.
+
+### Breadcrumbs
+
+Jadpo tells which pages are above another by their addresses. Above
+`/coats/{coat_id}/sizes` are `/coats/{coat_id}`, `/coats` and `/`, each when the
+app has a page there. A page with none above it has no breadcrumbs.
+
+Each is called what a link on every page to the same address calls it. With no
+such link it is the page's own title. A title that writes a field, such as
+`"{name}"`, is left out, because the page above hasn't been loaded.
+
+### A search on every page
+
+`search:` is the address of a page with [`find_by:`](#general-pages). That page
+asks for one text, among whatever else it is searched by, and what someone types
+is that answer. A page that asks for no text, or for several, is
+[`page.link_invalid`](../errors/page.link_invalid.md).
+
+What it is for, such as `search: "Search coats"`, is among the site's words. It is
+in the box until someone types, and is read out by a screen reader.
+
+It opens a page of results and needs no script. A list that changes with each
+letter would be [a component](#an-apps-own-components) of your own.
+
+### Choosing a language
+
+When the app is finished in more than one language, the foot of every page lists
+them, each in its own words: "English", "Français". There is nothing to write.
+
+- **Until someone picks one,** a page is in the language the browser asks for.
+- **What they pick is kept for a year** in that browser, and used by every page
+  and by the email with a [sign-in link](#signing-in-from-a-page).
+- **They stay where they are.** The same page opens again, in the other language.
+- **One in `in_progress:`** isn't listed, as it isn't finished.
+- **Two of the same language** say which is which: "Português (Brasil)".
+
+### Going past what every page has
+
+The first thing on every page is a link past the header and the sidebar, "Skip to
+main content". It shows once someone reaches it from a keyboard, and a screen
+reader reads it out. Every app with `site:` has it.
+
+The words Jadpo says here are [its own](10-configuration-and-time.md#jadpos-and-packages-text),
+which you can reword: `page_skip`, and what a screen reader calls the breadcrumbs
+and the languages, `page_breadcrumbs` and `page_language`.
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -4494,6 +4575,7 @@ classes, which stay the same from release to release:
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
 | `.done`, `.notice` | What a press did, and what every page says above the site's name |
 | `.filters` | What folds a list's search away on a phone |
+| `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.photos` | Several pictures of a record, and the small ones under them |
@@ -4536,6 +4618,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What is about to be sent, listed as the answers are checked, `check:` | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | A button that leaves for another site, `leaves_for:` | Built. |
+| `sidebar:`, `breadcrumbs:` and `search:` on every page, choosing a language, and the link past them | Built, and drawn. |
 | What a button says once it has worked, `done:`, and a line for everyone, `notice:` | Built, and drawn. |
 | A button that asks in a dialog, `dialog:`, and one that deletes, `Button.destructive` | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. |

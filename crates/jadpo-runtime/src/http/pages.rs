@@ -2000,7 +2000,7 @@ impl Around {
         if !side.is_empty() {
             let side: String = side.into_iter().map(|(link, _)| link).collect();
             top.push_str(&format!(
-                "<nav class=\"side\"><ul class=\"nav\">{side}</ul></nav>"
+                "<nav class=\"sidebar\"><ul class=\"nav\">{side}</ul></nav>"
             ));
         }
         let mut foot = String::new();

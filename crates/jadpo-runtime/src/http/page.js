@@ -22,7 +22,7 @@
   const load = notice.querySelector('button');
   const FIELDS = 'input:not([type=hidden]),select,textarea';
 
-  const AROUND = ['.site', '.side', '.foot']; // What every page has, outside `main`.
+  const AROUND = ['.site', '.sidebar', '.foot']; // What every page has, outside `main`.
 
   const page = () => document.querySelector('main');
   const here = () => location.href.split('#')[0];
