@@ -7724,7 +7724,9 @@ every two seconds looks at the machine's interfaces.
   them all again then, before `relay` takes another packet, and passes nothing
   while they can't be read. `relay` also asks the kernel for its route to each
   new host, 256 of them remembered until an address changes, and sends
-  nothing to one that is local.
+  nothing to one that is local. A packet taken just before the machine gains
+  the address it is to can still be sent there: one at most, since `relay`
+  looks for a change before it takes the next.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms
