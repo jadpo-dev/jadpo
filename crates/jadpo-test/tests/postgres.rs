@@ -1277,3 +1277,145 @@ fn what_runs_left_long_ago_is_dropped() {
     );
     server.admin(&format!("DROP DATABASE \"{new}\"")).unwrap();
 }
+
+/// How many sessions a server has of the databases `names`, read each
+/// millisecond until `done`: the most at once.
+fn most_sessions(names: &[String], done: &std::sync::atomic::AtomicBool) -> i64 {
+    let runtime = Runtime::new().unwrap();
+    let watcher = postgres(&server().create_database("watcher").unwrap()).unwrap();
+    let names: Vec<SqlValue> = names.iter().cloned().map(SqlValue::Text).collect();
+    runtime.block_on(async {
+        let mut most = 0;
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            let read = rows(
+                &watcher,
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = ANY($1)",
+                &[SqlValue::Array(SqlType::Text, names.clone())],
+            )
+            .await;
+            if let Some(SqlValue::Int8(now)) = read.first().and_then(|row| row.first()) {
+                most = most.max(*now);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        most
+    })
+}
+
+/// A database's name in a connection string the test server gives.
+fn name_in(url: &str) -> String {
+    url.split_whitespace()
+        .find_map(|part| part.strip_prefix("dbname="))
+        .or_else(|| url.split(['/', '?']).nth(3))
+        .expect("a name")
+        .trim_matches('\'')
+        .to_string()
+}
+
+/// Runs `actions` actions at once on each of a server's workers, half
+/// reading `one` first and half `two`, each with a transaction in both at
+/// once, and each worker keeping one connection that listens: how many
+/// finished, and the most sessions PostgreSQL had of them.
+fn served(
+    shares: &jadpo_host_native::connections::Shares,
+    databases: &[String; 2],
+    actions: usize,
+) -> (usize, i64) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let done = AtomicBool::new(false);
+    let names = databases.clone().map(|url| name_in(&url));
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| most_sessions(&names, &done));
+        let workers: Vec<_> = (0..shares.workers)
+            .map(|at| {
+                scope.spawn(move || {
+                    let share = shares.share(at);
+                    let stores = databases.clone().map(|url| {
+                        std::rc::Rc::new(
+                            Postgres::sharing(
+                                &url,
+                                std::rc::Rc::new(jadpo_host_native::NativeTransport),
+                                jadpo_host_native::Security::Roots,
+                                share.clone(),
+                            )
+                            .unwrap(),
+                        )
+                    });
+                    Runtime::new().unwrap().block_on(async {
+                        let listening = stores[0].listen("jadpo_total").await.unwrap();
+                        let running: Vec<_> = (0..actions)
+                            .map(|action| {
+                                let first = std::rc::Rc::clone(&stores[action % 2]);
+                                let second = std::rc::Rc::clone(&stores[(action + 1) % 2]);
+                                tokio::task::spawn_local(tokio::time::timeout(
+                                    std::time::Duration::from_secs(20),
+                                    async move {
+                                        let mut one = first.begin().await.unwrap();
+                                        one.query("SELECT pg_sleep(0.002)::text", &[]).await.unwrap();
+                                        let mut two = second
+                                            .begin_holding(
+                                                jadpo_runtime::Isolation::RepeatableRead,
+                                                true,
+                                                1,
+                                            )
+                                            .await
+                                            .unwrap();
+                                        two.query("SELECT pg_sleep(0.002)::text", &[]).await.unwrap();
+                                        two.rollback().await.unwrap();
+                                        one.commit().await.unwrap();
+                                    },
+                                ))
+                            })
+                            .collect();
+                        let mut finished = 0;
+                        for action in running {
+                            finished += usize::from(action.await.unwrap().is_ok());
+                        }
+                        drop(listening);
+                        finished
+                    })
+                })
+            })
+            .collect();
+        // The watch ends whether or not a worker failed.
+        let finished: Vec<_> = workers.into_iter().map(|worker| worker.join()).collect();
+        done.store(true, Ordering::SeqCst);
+        let most = watching.join().unwrap();
+        let finished = finished.into_iter().map(|finished| finished.unwrap());
+        (finished.sum(), most)
+    })
+}
+
+/// A server's workers keep within its total between them, whatever they
+/// open connections for, and every action ends, with as few as the app can
+/// be served on and with more cores than connections (chunk 9.8).
+#[test]
+fn a_servers_workers_stay_within_its_total_of_connections() {
+    use jadpo_host_native::connections::{Needs, Shares};
+    if !jadpo_test::live() {
+        return;
+    }
+    let needs = Needs {
+        stores: 2,
+        standing: jadpo_runtime::serve::Standing {
+            each_worker: 1,
+            first_worker: 0,
+        },
+    };
+    let databases = ["total_one", "total_two"].map(|name| server().create_database(name).unwrap());
+    for (total, cores, workers) in [(3, 6, 1), (7, 6, 2), (20, 6, 6), (31, 4, 4)] {
+        let shares = Shares::new(Some(total), cores, needs).unwrap();
+        assert_eq!(shares.workers, workers);
+        let (finished, most) = served(&shares, &databases, 40);
+        assert_eq!(finished, 40 * workers, "of a total of {total}");
+        assert!(
+            most <= i64::try_from(total).unwrap(),
+            "{most} sessions of a total of {total}"
+        );
+        // It was reached, so the test would see it passed.
+        assert!(
+            most >= i64::try_from(total).unwrap() - 1,
+            "only {most} sessions of a total of {total}"
+        );
+    }
+}
