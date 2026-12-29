@@ -293,6 +293,90 @@ type LineInput = Input {
 At least one thing has to be added, unless the field is optional. With `left:`,
 nobody goes on with more than there are.
 
+### Choices that depend on an earlier answer
+
+What someone can choose may depend on what they chose before, as the sizes of
+a coat depend on its colour. Put the earlier answer in the address of `from:`,
+by its field's name:
+
+```jadpo fragment
+steps: {
+    colour: {
+        fields: {
+            dye_id: {
+                from: GET /api/coats/dyes
+                name: DyeView.name
+            }
+        }
+    }
+    size: {
+        fields: {
+            cut_id: {
+                from: GET /api/coats/dyes/{dye_id}/cuts
+                name: CutView.name
+                left: CutView.in_stock
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `dye_id: {` | Asks which colour, in the first step. |
+| `from: GET /api/coats/dyes/{dye_id}/cuts` | Lists the sizes of the colour they chose. |
+
+The earlier answer has to be from an earlier step, since a step is drawn whole
+before anyone answers it.
+
+### A price that may change before they pay
+
+`agrees_to:` shows someone what they agree to as they look over their answers,
+such as a price, and sends it with them. The route can then refuse it when it
+is out of date, so nobody pays a price they were never shown:
+
+```jadpo fragment
+form: {
+    on_submit: POST /api/coats/purchases
+    steps: {
+        ...
+    }
+    agrees_to: {
+        cost: {
+            from: GET /api/coats/cuts/{cut_id}/cost
+            name: CostView.cost
+        }
+    }
+    if_refused: {
+        CostChanged: {
+            back_to: check
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `agrees_to: {` | What they are shown and agree to by sending the form. |
+| `cost: {` | The field of the route's input it is sent as. No step asks for it. |
+| `from: GET /api/coats/cuts/{cut_id}/cost` | The route that gives it, which can use any of their answers. |
+| `name: CostView.cost` | The field of that route's output to show. |
+| `back_to: check` | Goes back to their answers, which show the new price to agree to. |
+
+Jadpo sends what was shown and never decides whether it still holds. That is
+the action's to do, by comparing it with the price now:
+
+```jadpo fragment
+var agreed_cost: Money = input.cost
+var current_cost: Money = show_cost(input.cut_id).cost
+if (agreed_cost != current_cost) {
+    reject CostChanged
+}
+```
+
+What someone sends can be changed on its way, so an action never charges
+`input.cost` without this comparison.
+
 ### What the compiler checks in a form
 
 - **Every answer the route needs is asked for once, and nothing else is.** A
@@ -303,6 +387,13 @@ nobody goes on with more than there are.
   the route's failures whose kind is `conflict`, `invalid_value`, `not_found`
   or `rejected`
   ([Failure kinds](04-failures.md#failure-kinds)).
+- **A choice depends only on an answer that is there.** The placeholder in its
+  `from:` is a field of the same type that an earlier step asks for and that
+  can't be left out, or something the browser
+  [keeps](#kept-between-visits). When both have the name, the answer is used.
+- **What someone agrees to can be read and sent.** It is text, a number, money
+  or a date that is never empty, and the route takes the same type.
+- **`back_to: check` shows something new,** so the form has `agrees_to:`.
 - **Sending it opens the page.** The route returns what the page's address
   needs: a field with the placeholder's name, or the only one of its type.
 - **Every value of an enum it asks for has words**, so nobody chooses between
@@ -521,6 +612,7 @@ form: {
 | `add:`, `count:`, `remove:` | A basket's buttons, and what the number of one is called. | yes, in a basket |
 | `total:` | What the price of them all is called. | yes, in a basket with `price:` |
 | `left: { some: none: short: }` | How many are left, that none are, and in a basket, that too few are. | yes, with `left:` |
+| `agrees_to:` | What each thing they agree to is called, by its field: `agrees_to: { cost: "To pay" }`. | yes, with `agrees_to:` |
 | `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
 
 A choice's words may write what its route returns for it, as in
@@ -1581,6 +1673,17 @@ that answer and shows the failure's words beside it. Any other refusal is shown
 above the answers, which are all kept, so it can be sent again. Sending twice
 does it once.
 
+When what someone can choose depends on an earlier answer:
+
+- **Changing the earlier answer** keeps the later one if it is still offered.
+  Otherwise they are asked for it again.
+- **If the route refuses the earlier answer**, as when a colour is no longer
+  made, the form goes back to that answer with the failure's words.
+
+What someone agrees to is read from its route each time their answers are
+shown. What was on the page is what is sent, so after `back_to: check` they see
+what it is now, and sending again agrees to that.
+
 What each answer's type is asked with:
 
 | Type | What someone sees |
@@ -1806,7 +1909,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `only:` on a general page | Not built yet. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
-| Choices that depend on an earlier answer, and a price that changes before paying | Not built yet. |
+| Choices that depend on an earlier answer, and a price that changes before paying | Built, and drawn. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |

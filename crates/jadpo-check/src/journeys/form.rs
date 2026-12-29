@@ -13,16 +13,23 @@ use super::{Named, Reader, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
-use crate::types::{FieldDef, FieldsBase, Ty, TypeView};
+use crate::types::{FieldDef, FieldsBase, Prim, Ty, TypeView};
 
 /// What a `form:` holds.
-const ITEMS: [&str; 3] = ["on_submit", "steps", "if_refused"];
+const ITEMS: [&str; 4] = ["on_submit", "steps", "agrees_to", "if_refused"];
 
 /// What a step holds.
 const STEP_ITEMS: [&str; 1] = ["fields"];
 
 /// What a field with choices holds.
 const CHOICE_ITEMS: [&str; 4] = ["from", "name", "price", "left"];
+
+/// What something agreed to holds.
+const AGREED_ITEMS: [&str; 2] = ["from", "name"];
+
+/// Where a form's answers are looked over before they are sent, as
+/// `back_to:` names it.
+const CHECK: &str = "check";
 
 /// The kinds of failure a person can put right by changing an answer. A
 /// form's route has no record in its path, so what isn't found is one they
@@ -44,6 +51,13 @@ const FROM: Named = Named {
     reason: "The choices are what one of the app's `GET` routes returns, so nobody is offered one they may not see.",
 };
 
+const AGREED: Named = Named {
+    item: "from",
+    reads: true,
+    example: "GET",
+    reason: "What someone agrees to is what one of the app's `GET` routes returns as they look over their answers.",
+};
+
 /// Where a field's choices come from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Choices {
@@ -51,6 +65,8 @@ pub struct Choices {
     /// each one is.
     pub from: String,
     pub item: String,
+    /// The route's placeholders that earlier answers fill.
+    pub given: Vec<String>,
     /// The field that names each one, and those that say what it costs
     /// and how many are left.
     pub name: String,
@@ -76,6 +92,19 @@ pub struct FieldModel {
     pub choices: Option<Choices>,
 }
 
+/// A field of the form's input that nobody fills in: what a route returns
+/// as the answers are looked over, sent as it was shown.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AgreedModel {
+    pub name: String,
+    /// The route that says it, as `jadpo routes` prints it, and the field
+    /// of what it returns.
+    pub from: String,
+    pub shows: String,
+    /// The route's placeholders that answers fill.
+    pub given: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct StepModel {
     pub name: String,
@@ -88,7 +117,9 @@ pub struct FormModel {
     /// The route it is sent to, as `jadpo routes` prints it.
     pub on_submit: String,
     pub steps: Vec<StepModel>,
-    /// Each failure the person can put right, and the field to go back to.
+    pub agreed: Vec<AgreedModel>,
+    /// Each failure the person can put right, and the field to go back to,
+    /// or `check`, where the answers are looked over.
     pub refused: Vec<(String, String)>,
     /// The page's placeholders, and the field of the route's answer that
     /// gives each.
@@ -97,6 +128,13 @@ pub struct FormModel {
 
 /// An answer already asked for, and where.
 pub(super) type Asked = Vec<(String, Span)>;
+
+/// The answers a route's placeholders may be filled from.
+struct Answers<'f> {
+    input: &'f str,
+    fields: &'f [FieldDef],
+    before: &'f [(String, Span)],
+}
 
 impl<'a> Reader<'a> {
     /// `form:`, given the page's address and the route it reads once both
@@ -187,16 +225,26 @@ impl<'a> Reader<'a> {
             return None;
         }
         let opens = page.and_then(|page| self.opens(route, page, submit_at));
+        let agrees = get("agrees_to").map(|(member, key)| (tree::members(member.block()), key));
+        let shown: Vec<String> = agrees
+            .iter()
+            .flat_map(|(entries, _)| entries)
+            .filter_map(|(name, _)| tree::name_text(name))
+            .collect();
         let (steps, asked) = get("steps")
-            .map(|(steps, key)| self.steps(&steps, key, input, fields))
+            .map(|(steps, key)| self.steps(&steps, key, (input, fields), &shown))
             .unwrap_or_default();
-        let refused = self.refused(get("if_refused"), key, route, &asked);
+        let agreed = agrees.map_or_else(Vec::new, |(entries, key)| {
+            self.agreed(entries, key, (input, fields), &asked)
+        });
+        let refused = self.refused(get("if_refused"), key, route, (&asked, !shown.is_empty()));
         if self.out.len() > before {
             return None;
         }
         Some(FormModel {
             on_submit: label,
             steps,
+            agreed,
             refused,
             opens: opens?,
         })
@@ -250,13 +298,14 @@ impl<'a> Reader<'a> {
         Some(out)
     }
 
-    /// `steps:`: what each asks, and every answer asked for.
+    /// `steps:`: what each asks, and every answer asked for, where what is
+    /// in `shown` needs no asking.
     fn steps(
         &mut self,
         member: &ast::Member,
         key: Span,
-        input: &str,
-        fields: &[FieldDef],
+        (input, fields): (&str, &[FieldDef]),
+        shown: &[String],
     ) -> (Vec<StepModel>, Asked) {
         let before = self.out.len();
         let mut out: Vec<StepModel> = Vec::new();
@@ -298,6 +347,7 @@ impl<'a> Reader<'a> {
         let missing: Vec<String> = fields
             .iter()
             .filter(|field| field.header.is_none() && required(field))
+            .filter(|field| !shown.contains(&field.name))
             .filter(|field| !asked.iter().any(|(held, _)| *held == field.name))
             .map(|field| format!("`{}`", field.name))
             .collect();
@@ -340,6 +390,8 @@ impl<'a> Reader<'a> {
             }
         }
         let mut out = Vec::new();
+        // The answers to earlier steps, which a choice's list may depend on.
+        let earlier = asked.len();
         for (name, span, block) in named {
             let Some(field) = fields
                 .iter()
@@ -379,7 +431,15 @@ impl<'a> Reader<'a> {
             }
             asked.push((name.clone(), span.clone()));
             let choices = match (block, self.chosen(&field.declared)) {
-                (Some(block), true) => match self.choices(block, span.clone()) {
+                (Some(block), true) => match self.choices(
+                    block,
+                    span.clone(),
+                    &Answers {
+                        input,
+                        fields,
+                        before: &asked[..earlier],
+                    },
+                ) {
                     Some(choices) => Some(choices),
                     None => continue,
                 },
@@ -489,7 +549,12 @@ impl<'a> Reader<'a> {
     }
 
     /// A field's choices: the route that lists them and what each shows.
-    fn choices(&mut self, block: ast::MemberList, at: Span) -> Option<Choices> {
+    fn choices(
+        &mut self,
+        block: ast::MemberList,
+        at: Span,
+        answers: &Answers<'_>,
+    ) -> Option<Choices> {
         let before = self.out.len();
         let items = self.items(Some(block), "a field's choices", &CHOICE_ITEMS, &[]);
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
@@ -512,16 +577,7 @@ impl<'a> Reader<'a> {
             .value()
             .map_or_else(|| key.clone(), |value| self.span(&value));
         let (label, route) = self.route(from, key.clone(), &FROM)?;
-        if let Some(needs) = params(&route.segments).first() {
-            self.report(
-                &rule::JOURNEY_ROUTE_INVALID,
-                format!("Nothing gives `from:` its `{{{needs}}}`"),
-                (from_at, "needs a value"),
-                "A form is filled in before there is a record, so the route's path can't need one.",
-                "Name a route that lists the choices",
-            );
-            return None;
-        }
+        let given = self.given(route, from_at.clone(), answers)?;
         let listed = match &route.output {
             Some(Ty::List(inner)) => Some(inner.as_ref()),
             Some(Ty::Opaque(name, args)) if name == "Page" && args.len() == 1 => Some(&args[0]),
@@ -548,13 +604,221 @@ impl<'a> Reader<'a> {
         Some(Choices {
             from: label,
             item: item.clone(),
+            given,
             name: name?,
             price,
             left,
         })
     }
 
-    /// `name: ItemView.name`: a field of what the route lists.
+    /// The placeholders of `route` that answers fill; the rest are what the
+    /// browser keeps. `None` once it is said why one has nothing to fill it.
+    fn given(
+        &mut self,
+        route: &RouteModel,
+        at: Span,
+        answers: &Answers<'_>,
+    ) -> Option<Vec<String>> {
+        let kept = super::kept_records(self.db, self.project);
+        let mut out = Vec::new();
+        for segment in &route.segments {
+            let Segment::Param { name, ty } = segment else {
+                continue;
+            };
+            let field = answers
+                .fields
+                .iter()
+                .find(|field| field.name == *name && field.header.is_none());
+            let before = answers.before.iter().any(|(held, _)| held == name);
+            let (label, reason, next) = match field {
+                Some(field)
+                    if before && field.declared.strip_nullable() != ty && *ty != Ty::Error =>
+                {
+                    (
+                        "another kind of value",
+                        "An answer fills the placeholder of its name only when both are of the same type.",
+                        format!(
+                            "Give `{}.{name}` the type the route gives `{{{name}}}`",
+                            answers.input
+                        ),
+                    )
+                }
+                Some(field) if before && !required(field) => (
+                    "may have no answer",
+                    "An answer that can be left out can't be what the next one depends on.",
+                    format!("Make `{}.{name}` one that has to be given", answers.input),
+                ),
+                Some(_) if before => {
+                    out.push(name.clone());
+                    continue;
+                }
+                _ if kept.fills(route, name) => continue,
+                Some(_) => (
+                    "not answered yet",
+                    "A step is drawn whole, so what it offers can depend only on the answers to the steps before it.",
+                    format!("Ask for `{name}` in an earlier step of a form"),
+                ),
+                None => (
+                    "needs a value",
+                    "A form is filled in before there is a record, so the route's path can need only an earlier answer or what the browser keeps.",
+                    "Name a route that needs neither, or ask for it in an earlier step".to_string(),
+                ),
+            };
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `from:` its `{{{name}}}`"),
+                (at, label),
+                reason,
+                next,
+            );
+            return None;
+        }
+        Some(out)
+    }
+
+    /// `agrees_to:`: what the page shows beside the answers as they are
+    /// looked over, each a field of the input, sent as it was shown.
+    fn agreed(
+        &mut self,
+        entries: Vec<(ast::Name, ast::Member)>,
+        key: Span,
+        (input, fields): (&str, &[FieldDef]),
+        asked: &Asked,
+    ) -> Vec<AgreedModel> {
+        if entries.is_empty() {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                "`agrees_to:` shows nothing",
+                (key, "nothing to agree to"),
+                "`agrees_to:` names what someone is shown before they send the form, such as what they will pay.",
+                "Write `agrees_to: { <field>: { from: GET /<path> name: <Output>.<field> } }`, or remove `agrees_to:`",
+            );
+        }
+        let mut out: Vec<AgreedModel> = Vec::new();
+        for (name, entry) in entries {
+            let Some(text) = tree::name_text(&name) else {
+                continue;
+            };
+            let span = self.span(&name);
+            let field = fields
+                .iter()
+                .find(|field| field.name == text && field.header.is_none());
+            let Some(field) = field else {
+                self.report(
+                    &rule::JOURNEY_FORM_INVALID,
+                    format!("`{input}` has no field `{text}`"),
+                    (span, "nothing takes this"),
+                    "What someone agreed to is sent with their answers, so the route can refuse it when it has changed.",
+                    format!("Add `{text}` to `{input}`, or remove it"),
+                );
+                continue;
+            };
+            let twice = out.iter().any(|held| held.name == text);
+            if twice || asked.iter().any(|(held, _)| *held == text) {
+                self.report(
+                    &rule::JOURNEY_FORM_INVALID,
+                    format!("`{text}` is asked for twice"),
+                    (span, "given again"),
+                    "What someone agrees to is only shown, so no step asks for it and it is given once.",
+                    format!("Remove one `{text}`"),
+                );
+                continue;
+            }
+            let answers = Answers {
+                input,
+                fields,
+                before: asked,
+            };
+            out.extend(self.agrees(text, entry.block(), span, field, &answers));
+        }
+        out
+    }
+
+    /// One thing agreed to: the route that says it, and which field.
+    fn agrees(
+        &mut self,
+        name: String,
+        block: Option<ast::MemberList>,
+        at: Span,
+        field: &FieldDef,
+        answers: &Answers<'_>,
+    ) -> Option<AgreedModel> {
+        let items = self.items(block, "something agreed to", &AGREED_ITEMS, &[]);
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        let (Some((_, from, from_key)), Some((_, shows, shows_key))) = (get("from"), get("name"))
+        else {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{name}` doesn't say what is shown"),
+                (at, "needs `from:` and `name:`"),
+                AGREED.reason,
+                format!("Write `{name}: {{ from: GET /<path> name: <Output>.<field> }}`"),
+            );
+            return None;
+        };
+        let from_at = from
+            .value()
+            .map_or_else(|| from_key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(from, from_key.clone(), &AGREED)?;
+        let given = self.given(route, from_at.clone(), answers)?;
+        let output = match &route.output {
+            Some(Ty::Named(output)) if self.lookup.fields(output).is_some() => output,
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{label}` doesn't return one record"),
+                    (from_at, "nothing to show"),
+                    AGREED.reason,
+                    "Name a route whose output is one type with fields",
+                );
+                return None;
+            }
+        };
+        let shows_at = shows
+            .value()
+            .map_or_else(|| shows_key.clone(), |value| self.span(&value));
+        let shows = self.shown(shows, shows_key.clone(), "name", output)?;
+        let returned = self
+            .lookup
+            .fields(output)?
+            .iter()
+            .find(|held| held.name == shows)?;
+        let read = matches!(
+            self.lookup.representation(&field.declared),
+            Some(Prim::Text | Prim::Int | Prim::Decimal | Prim::Money | Prim::CalendarDate)
+        );
+        if !read || self.chosen(&field.declared) {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("Nobody could agree to `{name}`"),
+                (at, "not something people read"),
+                "What someone agrees to is money, a number, a date or text.",
+                format!("Ask for `{name}` in a step, or give it one of those types"),
+            );
+            return None;
+        }
+        let same =
+            self.lookup.structure(&returned.declared) == self.lookup.structure(&field.declared);
+        let empty = matches!(returned.declared, Ty::Nullable(_)) && required(field);
+        if !same || empty {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                format!("`{output}.{shows}` isn't what `{name}` takes"),
+                (shows_at, if same { "may be empty" } else { "another kind of value" }),
+                "What was shown is sent as it is, so the route has to take what the other one returns.",
+                format!("Give `{output}.{shows}` and `{}.{name}` the same type", answers.input),
+            );
+            return None;
+        }
+        Some(AgreedModel {
+            name,
+            from: label,
+            shows,
+            given,
+        })
+    }
+
+    /// `name: ItemView.name`: a field of what the route returns.
     fn shown(&mut self, member: &ast::Member, key: Span, item: &str, of: &str) -> Option<String> {
         let value = member.value();
         let span = value.as_ref().map_or(key, |value| self.span(value));
@@ -584,8 +848,8 @@ impl<'a> Reader<'a> {
                 self.report(
                     &rule::JOURNEY_FORM_INVALID,
                     format!("`{item}:` isn't a field of `{of}`"),
-                    (span, "not in the list"),
-                    "Each choice shows only what the route that lists them returns.",
+                    (span, "not what the route returns"),
+                    "A page shows only what its route returns.",
                     format!("Write `{item}: {of}.{near}`"),
                 );
                 None
@@ -600,7 +864,7 @@ impl<'a> Reader<'a> {
         given: Option<(ast::Member, Span)>,
         form: Span,
         route: &RouteModel,
-        asked: &Asked,
+        (asked, agrees): (&Asked, bool),
     ) -> Vec<(String, String)> {
         let before = self.out.len();
         let mut out: Vec<(String, String)> = Vec::new();
@@ -643,6 +907,14 @@ impl<'a> Reader<'a> {
                 Some((field, _)) if asked.iter().any(|(held, _)| *held == field) => {
                     out.push((failure, field));
                 }
+                Some((field, _)) if field == CHECK && agrees => out.push((failure, field)),
+                Some((field, at)) if field == CHECK => self.report(
+                    &rule::JOURNEY_FORM_REFUSAL,
+                    "Nothing on the page `check` could have changed",
+                    (at, "the same answers again"),
+                    "`check` is where someone looks over their answers. Going back there helps only when it shows something new, such as a price.",
+                    "Add `agrees_to:` to the form, or write `back_to: <field>`",
+                ),
                 back => {
                     let (message, at) = match back {
                         Some((field, at)) => (format!("The form never asks for `{field}`"), at),

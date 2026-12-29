@@ -7,7 +7,7 @@ use std::path::Path;
 
 use jadpo_runtime::http::Response;
 
-use crate::drawn_forms::{at, filled, has};
+use crate::drawn_forms::{at, escaped, filled, has};
 use crate::served_openapi::{get_with, posted_with, project};
 
 const FILES: &[(&str, &str)] = &[
@@ -279,7 +279,12 @@ fn opened(root: &Path, path: &str, cookie: &str) -> Response {
     get_with(root, path, &[("host", "picnic.test"), ("cookie", cookie)])
 }
 
-fn posted(root: &Path, path: &str, cookie: &str, fields: &[(String, String)]) -> Response {
+pub(crate) fn posted(
+    root: &Path,
+    path: &str,
+    cookie: &str,
+    fields: &[(String, String)],
+) -> Response {
     let headers = [
         ("host", "picnic.test"),
         ("origin", "http://picnic.test"),
@@ -292,7 +297,7 @@ fn posted(root: &Path, path: &str, cookie: &str, fields: &[(String, String)]) ->
 fn encoded(fields: &[(String, String)]) -> String {
     let pairs: Vec<String> = fields
         .iter()
-        .map(|(name, value)| format!("{name}={}", value.replace(':', "%3A").replace(' ', "+")))
+        .map(|(name, value)| format!("{name}={}", escaped(value)))
         .collect();
     pairs.join("&")
 }

@@ -397,9 +397,15 @@ fn text(response: &Response) -> String {
 
 /// What a browser reads `html` as.
 fn read(html: &str) -> String {
-    [("&lt;", "<"), ("&gt;", ">"), ("&#39;", "'"), ("&amp;", "&")]
-        .iter()
-        .fold(html.to_string(), |text, (from, to)| text.replace(from, to))
+    [
+        ("&quot;", "\""),
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&#39;", "'"),
+        ("&amp;", "&"),
+    ]
+    .iter()
+    .fold(html.to_string(), |text, (from, to)| text.replace(from, to))
 }
 
 /// Everything a browser would send of `html`'s form but its buttons: what
@@ -476,7 +482,7 @@ pub(crate) fn posted(root: &Path, path: &str, fields: &[(String, String)]) -> Re
     )
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.bytes().map(|byte| format!("%{byte:02X}")).collect()
 }
 

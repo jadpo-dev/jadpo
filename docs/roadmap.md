@@ -442,11 +442,6 @@ them to be built without waiting for a look at each (2026-12-28).
   app has nowhere to offer its moves. A general page's `only:` comes with
   them.
   Rows: area 22, "`only:` on a general page".
-- [ ] **PG10 Baskets** `opus · high`: a basket in a form, and one kept
-  between visits, are built. Left: choices that depend on each other, and a
-  price that changes before paying. Names to confirm.
-  Rows: area 22, "Choices that depend on an earlier answer, and a price that
-  changes before paying".
 - [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody
