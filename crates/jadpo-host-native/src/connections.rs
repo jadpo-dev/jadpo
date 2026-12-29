@@ -270,4 +270,32 @@ mod tests {
         let shares = Shares::new(Some(1), 12, needs(0, 0, 0)).expect("enough");
         assert_eq!(shares.workers, 12);
     }
+    /// The total is for PostgreSQL connections, so an app with no such
+    /// store has a worker for every core, however many there are or low the
+    /// total is: read from its plan, as a server reads it.
+    #[test]
+    fn an_app_with_no_postgresql_store_has_a_worker_for_every_core() {
+        let needs = Needs::of(Plan::NONE);
+        assert_eq!(needs, Needs::default());
+        for given in [None, Some(1)] {
+            let shares = Shares::new(given, 200, needs).expect("enough");
+            assert_eq!(shares.workers, 200);
+            assert!(!shares.any());
+        }
+        // One store is held to it.
+        let store = [jadpo_std::connections::Connection::new(
+            "main",
+            ConnectionDriver::Postgres {
+                url: None,
+                tls: jadpo_std::connections::DatabaseTls::Roots,
+            },
+        )];
+        let needs = Needs::of(Plan {
+            connections: &store,
+            ..Plan::NONE
+        });
+        assert_eq!((needs.stores, needs.at_once), (1, 1));
+        let shares = Shares::new(None, 200, needs).expect("enough");
+        assert_eq!(shares.workers, DEFAULT_TOTAL);
+    }
 }
