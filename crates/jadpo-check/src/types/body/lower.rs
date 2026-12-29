@@ -749,7 +749,7 @@ impl Lower<'_> {
         ))
     }
 
-    /// `{{ if (...) }} ... {{ else if (...) }} ... {{ else }} ... {{ end }}`
+    /// `{{ if (...) }} ... {{ else if (...) }} ... {{ else }} ... {{ /if }}`
     /// as one `if` chain.
     fn template_if(&mut self, branch: &ast::TemplateIf, writing: &Writing) -> SiteId {
         let id = self.alloc();

@@ -4563,8 +4563,8 @@ Inside `{{ }}` a template may write:
 | To write | Use |
 |---|---|
 | One of the email's fields, `to` and `locale` among them | `{{ display_name }}` |
-| Something only when a `Bool` is true | `{{ if (...) }} ... {{ else if (...) }} ... {{ else }} ... {{ end }}` |
-| Something for each item of a list | `{{ for item in list }} ... {{ end }}` |
+| Something only when a `Bool` is true | `{{ if (...) }} ... {{ else if (...) }} ... {{ else }} ... {{ /if }}` |
+| Something for each item of a list | `{{ for item in list }} ... {{ /for }}` |
 | Translated words, or a formatted date or amount | Translations and `text.format`, both in the email's locale without a `locale:` |
 | The text direction, for a `dir=` attribute | `{{ locale.direction }}`, which is `ltr` or `rtl` in the locale of Jadpo's wording |
 

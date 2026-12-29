@@ -99,7 +99,7 @@ page SeeBoard {
 ```jadpo check project=e-component-file-missing file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 `domains/errands/components/piles.jadpo`:
@@ -230,7 +230,7 @@ component Piles {
 ```jadpo check project=e-component-file-missing-fixed file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 `domains/errands/components/piles.js`:

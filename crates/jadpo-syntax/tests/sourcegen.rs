@@ -88,7 +88,6 @@ const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "component",
     "desc",
     "emitted",
-    "end",
     "include",
     "journey",
     "matches",

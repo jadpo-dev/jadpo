@@ -608,7 +608,7 @@ impl Body<'_> {
         }
         Err((
             format!("this is `{ty}`"),
-            "Write one of its fields, or compare it in `{{ if (...) }} ... {{ end }}`; the script has all of it in `data`".to_string(),
+            "Write one of its fields, or compare it in `{{ if (...) }} ... {{ /if }}`; the script has all of it in `data`".to_string(),
         ))
     }
 
@@ -669,9 +669,9 @@ impl Body<'_> {
         }
         let shown = ty.to_string();
         let next = if self.table.representation(ty) == Some(Prim::Bool) {
-            "Use it as a condition: `{{ if (...) }} ... {{ end }}`".to_string()
+            "Use it as a condition: `{{ if (...) }} ... {{ /if }}`".to_string()
         } else if matches!(self.table.structure(ty), Ty::List(_) | Ty::Set(_)) {
-            "Walk it with `{{ for item in ... }} ... {{ end }}`, writing each item".to_string()
+            "Walk it with `{{ for item in ... }} ... {{ /for }}`, writing each item".to_string()
         } else if let Ty::Named(name) = ty
             && let Some(Def::Fields { .. }) = self.table.def(name)
         {

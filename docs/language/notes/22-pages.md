@@ -136,7 +136,7 @@ For the owner to confirm:
 |---|---|
 | Its names | `component`, with `takes:`, `calls:` and `settings:`, and `component:` on a page. |
 | Whether `calls:` lists the id in the route's path | Yes. The declaration then says all a script sends, and the page's route is checked against it. |
-| How its HTML loops | `{{ for }}` and `{{ end }}`, as emails do. A second way to write the same thing would be one more to learn. |
+| How its HTML loops | `{{ for }}` and `{{ /for }}`, as emails do. Richard chose the closing words over `{{ end }}`, which didn't say what it ended. A second way to write the same thing would be one more to learn. |
 | Who draws the title | The page, so every page has one heading in the same place. |
 | Where a journey has one | On the journey, at every stage. A stage of its own would say the same component again at each stage that shows it, and what a component shows already depends on what it is given. |
 | How its script starts | `function start(...)`, not `export default`. An export needs a module, or the file rewritten, and what is served should be what was written. |

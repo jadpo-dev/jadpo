@@ -114,7 +114,7 @@ function start(el) {
 ```jadpo check project=e-component-template-invalid file=domains/errands/components/piles.html expect=component.template_invalid
 {{ for pile in data }}
 <h2 title={{ pile.title }}>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 ```text output
@@ -241,7 +241,7 @@ function start(el) {
 ```jadpo check project=e-component-template-invalid-fixed file=domains/errands/components/piles.html
 {{ for pile in data }}
 <h2 title="{{ pile.title }}">{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 Whatever the title holds, it stays the title.

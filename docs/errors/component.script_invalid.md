@@ -109,7 +109,7 @@ component Piles {
 ```jadpo check project=e-component-script-invalid file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 `domains/errands/components/piles.js`:
@@ -236,7 +236,7 @@ component Piles {
 ```jadpo check project=e-component-script-invalid-fixed file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 `domains/errands/components/piles.js`:

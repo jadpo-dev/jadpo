@@ -73,7 +73,6 @@ pub enum SyntaxKind {
     COMPONENT_KW,
     DESC_KW,
     EMITTED_KW,
-    END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
     MATCHES_KW,
@@ -210,7 +209,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 200] = [
+const ALL: [SyntaxKind; 199] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -278,7 +277,6 @@ const ALL: [SyntaxKind; 200] = [
     COMPONENT_KW,
     DESC_KW,
     EMITTED_KW,
-    END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
     MATCHES_KW,
@@ -546,7 +544,6 @@ impl SyntaxKind {
             "component" => COMPONENT_KW,
             "desc" => DESC_KW,
             "emitted" => EMITTED_KW,
-            "end" => END_KW,
             "include" => INCLUDE_KW,
             "journey" => JOURNEY_KW,
             "matches" => MATCHES_KW,
@@ -636,7 +633,6 @@ impl SyntaxKind {
             COMPONENT_KW => "component",
             DESC_KW => "desc",
             EMITTED_KW => "emitted",
-            END_KW => "end",
             INCLUDE_KW => "include",
             JOURNEY_KW => "journey",
             MATCHES_KW => "matches",
@@ -727,7 +723,6 @@ macro_rules! T {
     [component] => { $crate::SyntaxKind::COMPONENT_KW };
     [desc] => { $crate::SyntaxKind::DESC_KW };
     [emitted] => { $crate::SyntaxKind::EMITTED_KW };
-    [end] => { $crate::SyntaxKind::END_KW };
     [include] => { $crate::SyntaxKind::INCLUDE_KW };
     [journey] => { $crate::SyntaxKind::JOURNEY_KW };
     [matches] => { $crate::SyntaxKind::MATCHES_KW };

@@ -359,7 +359,7 @@ impl Walk<'_> {
                 self.report(
                     "This opens or closes something it doesn't finish".to_string(),
                     at,
-                    "not whole by its `{{ end }}`",
+                    "not whole where its block closes",
                     WHY,
                     NEXT.to_string(),
                 );

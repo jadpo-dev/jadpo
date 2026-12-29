@@ -169,8 +169,8 @@ type VisitLine = EmailPartial {
         "domains/members/emails/welcome_email.html",
         r#"<h1>{{ translations.members.welcome_heading(name: name) }}</h1>
 {{ include visit_line(plan: plan, visits: visits) }}
-{{ if (visits > 1) }}<p>Back again</p>{{ else }}<p>First visit</p>{{ end }}
-<ul>{{ for perk in perks }}<li>{{ perk }}</li>{{ end }}</ul>
+{{ if (visits > 1) }}<p>Back again</p>{{ else }}<p>First visit</p>{{ /if }}
+<ul>{{ for perk in perks }}<li>{{ perk }}</li>{{ /for }}</ul>
 "#,
     ),
     (

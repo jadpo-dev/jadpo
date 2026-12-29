@@ -4480,8 +4480,14 @@ impl TemplateEndTag {
     pub fn l_dbrace_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, L_DBRACE)
     }
-    pub fn end_kw_token(&self) -> Option<SyntaxToken> {
-        support::token(&self.syntax, END_KW)
+    pub fn slash_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, SLASH)
+    }
+    pub fn if_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, IF_KW)
+    }
+    pub fn for_kw_token(&self) -> Option<SyntaxToken> {
+        support::token(&self.syntax, FOR_KW)
     }
     pub fn r_dbrace_token(&self) -> Option<SyntaxToken> {
         support::token(&self.syntax, R_DBRACE)

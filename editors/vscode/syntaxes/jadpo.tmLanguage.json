@@ -447,8 +447,8 @@
       ]
     },
     "contextual-keywords": {
-      "comment": "`include: [Todo]` names a member, and `{{ end }}` closes a template block.",
-      "match": "\\b(include)\\b(?=\\s*:)|\\b(end)\\b(?=\\s*\\}\\})",
+      "comment": "`include: [Todo]` names a member, and `{{ /if }}` closes a template block.",
+      "match": "\\b(include)\\b(?=\\s*:)|(?<=\\{\\{)\\s*(/\\s*(?:if|for))\\b",
       "captures": {
         "1": {
           "name": "keyword.other.jadpo"

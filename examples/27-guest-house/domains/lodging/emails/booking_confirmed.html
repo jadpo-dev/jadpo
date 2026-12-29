@@ -5,10 +5,10 @@
 <p>{{ translations.lodging.breakfast_line() }}</p>
 {{ else }}
 <p>{{ translations.lodging.no_breakfast_line() }}</p>
-{{ end }}
+{{ /if }}
 <ul>
 {{ for item in to_bring }}
   <li>{{ item }}</li>
-{{ end }}
+{{ /for }}
 </ul>
 {{ include button(label: translations.lodging.see_stay(), url: stay_page) }}

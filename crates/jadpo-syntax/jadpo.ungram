@@ -554,7 +554,7 @@ TemplateForTag =
   '{{' 'for' Name 'in' Expr '}}'
 
 TemplateEndTag =
-  '{{' 'end' '}}'
+  '{{' '/' ('if' | 'for') '}}'
 
 TemplateInclude =
   '{{' 'include' Expr '}}'

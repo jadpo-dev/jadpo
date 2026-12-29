@@ -46,8 +46,8 @@ type InvoiceDocument = Document {
         (
             "domains/billing/documents/invoice_document.html",
             r#"<h1 title="{{ customer_name }}">{{ translations.billing.invoice_heading(number: number) }}</h1>
-<ul>{{ for line in lines }}<li>{{ line }}</li>{{ end }}</ul>
-{{ if (paid) }}<p>Paid</p>{{ else }}<p>{{ total }}</p>{{ end }}
+<ul>{{ for line in lines }}<li>{{ line }}</li>{{ /for }}</ul>
+{{ if (paid) }}<p>Paid</p>{{ else }}<p>{{ total }}</p>{{ /if }}
 {{ note }}
 "#,
         ),

@@ -2895,16 +2895,16 @@ runs, and without it:
     <ul data-pile="{{ pile.id }}" aria-labelledby="pile-{{ pile.id }}">
       {{ for errand in pile.errands }}
       <li data-errand="{{ errand.id }}" draggable="true" tabindex="0">{{ errand.title }}</li>
-      {{ end }}
+      {{ /for }}
     </ul>
   </section>
-  {{ end }}
+  {{ /for }}
 </div>
 <p role="status"></p>
 ```
 
 It is written as [an email's template](16-built-in-services.md#templates) is: `data`
-is what the page loaded, `{{ for }}` and `{{ if }}` end with `{{ end }}`, and
+is what the page loaded, `{{ for }}` ends with `{{ /for }}` and `{{ if }}` with `{{ /if }}`, and
 the compiler checks every name against `PileView`. `{{ words.<name> }}` writes
 one of the component's words.
 

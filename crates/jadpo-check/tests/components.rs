@@ -60,7 +60,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/components/piles.html",
-        "<div class=\"piles\">\n  {{ for pile in data }}\n  <section>\n    <h2 id=\"pile-{{ pile.id }}\">{{ pile.title }}</h2>\n    <ul data-pile=\"{{ pile.id }}\" aria-labelledby=\"pile-{{ pile.id }}\">\n      {{ for errand in pile.errands }}\n      <li data-errand=\"{{ errand.id }}\" draggable=\"true\" tabindex=\"0\">{{ errand.title }}</li>\n      {{ end }}\n    </ul>\n  </section>\n  {{ end }}\n</div>\n<p role=\"status\"></p>\n",
+        "<div class=\"piles\">\n  {{ for pile in data }}\n  <section>\n    <h2 id=\"pile-{{ pile.id }}\">{{ pile.title }}</h2>\n    <ul data-pile=\"{{ pile.id }}\" aria-labelledby=\"pile-{{ pile.id }}\">\n      {{ for errand in pile.errands }}\n      <li data-errand=\"{{ errand.id }}\" draggable=\"true\" tabindex=\"0\">{{ errand.title }}</li>\n      {{ /for }}\n    </ul>\n  </section>\n  {{ /for }}\n</div>\n<p role=\"status\"></p>\n",
     ),
     (
         "domains/errands/components/piles.js",
@@ -364,7 +364,7 @@ fn a_template_is_whole_html_with_values_where_they_are_safe() {
     for to in [
         "<h2 title=\"{{ pile.title }}\" hidden>{{ pile.title }}</h2><hr><br/>",
         "<a href=\"/piles/{{ pile.id }}?of={{ pile.title }}\">{{ pile.title }}</a>",
-        "{{ if (pile.title == \"x\") }}<b>x</b>{{ else }}<i>y</i>{{ end }}",
+        "{{ if (pile.title == \"x\") }}<b>x</b>{{ else }}<i>y</i>{{ /if }}",
         "<!-- a note --><img src=\"/pictures/{{ pile.id }}\" alt=\"{{ pile.title }}\">",
     ] {
         assert_eq!(of(TEMPLATE, TITLE, to), Vec::<String>::new(), "{to}");

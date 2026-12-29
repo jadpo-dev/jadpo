@@ -99,7 +99,7 @@ page SeeBoard {
 ```jadpo check project=e-component-declaration-invalid file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 ```jadpo check project=e-component-declaration-invalid file=domains/errands/components/piles.js hidden
@@ -230,7 +230,7 @@ page SeeBoard {
 ```jadpo check project=e-component-declaration-invalid-fixed file=domains/errands/components/piles.html hidden
 {{ for pile in data }}
 <h2>{{ pile.title }}</h2>
-{{ end }}
+{{ /for }}
 ```
 
 ```jadpo check project=e-component-declaration-invalid-fixed file=domains/errands/components/piles.js hidden
