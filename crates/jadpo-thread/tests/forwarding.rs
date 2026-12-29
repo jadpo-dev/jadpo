@@ -181,7 +181,11 @@ fn router() {
                 let sent = bare(device, there(to, nat64), 6, &[0; 20]);
                 say(&hears(&side, &heard, sent));
             }
-            ["gains", v6, v4] => {
+            [how @ ("gains" | "soon"), v6, v4] => {
+                let (before, after) = match how {
+                    "gains" => (500, 4000),
+                    _ => (60, 60),
+                };
                 while heard.try_recv().is_ok() {}
                 let to: [Ipv6Addr; 2] = [v6, v4].map(|to| there(to, nat64));
                 let (stop, stopped) = channel::<()>();
@@ -195,10 +199,10 @@ fn router() {
                         }
                     }
                 });
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(Duration::from_millis(before));
                 run(&format!("ip -6 address add {v6}/64 dev eth0 nodad"));
                 run(&format!("ip address add {v4}/24 dev eth0"));
-                std::thread::sleep(Duration::from_secs(4));
+                std::thread::sleep(Duration::from_millis(after));
                 drop(stop);
                 sends.join().unwrap();
                 let mut all: Vec<String> = heard.try_iter().collect();
@@ -553,6 +557,13 @@ fn gains() {
     let heard = tells(&mut router, &format!("gains {near} 192.0.2.77"));
     // It is said to be refused, once it is the machine's.
     assert!(heard.contains("error 1 1 from "), "{heard}");
+    assert_eq!(tells(&mut router, "echoed"), "echoed 0");
+    // And given many more, one after another: the device sends to each as it
+    // comes.
+    for n in 0x80..0xA0 {
+        let near = network(1).range.address(n);
+        tells(&mut router, &format!("soon {near} 192.0.2.{n}"));
+    }
     assert_eq!(tells(&mut router, "echoed"), "echoed 0");
 }
 
