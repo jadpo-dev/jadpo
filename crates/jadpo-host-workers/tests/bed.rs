@@ -43,7 +43,7 @@ pub struct Bed {
     /// The same, signed by the authority workerd doesn't trust.
     pub postgres_untrusted: u16,
     /// workerd's output.
-    log: PathBuf,
+    folder: PathBuf,
     _workerd: Mutex<Child>,
 }
 
@@ -98,30 +98,21 @@ impl Bed {
             dir.join("ratelimit-binding.mjs"),
         )
         .expect("the stand-in rate-limiting binding");
-        let port = free_port();
         // The local D1's databases, on disk, where a Durable Object keeps
         // SQLite.
         let d1 = dir.join("d1");
         std::fs::create_dir_all(&d1).expect("the local D1's folder");
         std::fs::write(
             dir.join("config.capnp"),
-            config(port, https, plain, &d1.display().to_string()),
+            config(https, plain, &d1.display().to_string()),
         )
         .expect("the config");
 
-        let log = dir.join("workerd.log");
-        let out = std::fs::File::create(&log).expect("workerd's log");
-        let child = Command::new(workerd())
-            .args(["serve", "config.capnp", "--experimental"])
-            .current_dir(&dir)
-            .stdin(Stdio::null())
-            .stdout(out.try_clone().expect("the log"))
-            .stderr(out)
-            .spawn()
-            .expect("workerd starts");
+        let (child, ports) = workerd_install::serve(&dir, &["--experimental"], &["http"])
+            .unwrap_or_else(|why| panic!("{why}"));
         watchdog(child.id(), &dir);
-        let bed = Bed {
-            port,
+        Bed {
+            port: ports[0],
             echo: plain,
             echo_tls,
             echo_untrusted,
@@ -129,33 +120,14 @@ impl Bed {
             https,
             postgres_tls,
             postgres_untrusted,
-            log,
+            folder: dir,
             _workerd: Mutex::new(child),
-        };
-        bed.wait_until_listening();
-        bed
-    }
-
-    fn wait_until_listening(&self) {
-        let until = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", self.port)).is_err() {
-            if let Ok(mut child) = self._workerd.lock()
-                && let Ok(Some(status)) = child.try_wait()
-            {
-                panic!("workerd ended ({status}):\n{}", self.log());
-            }
-            assert!(
-                Instant::now() < until,
-                "workerd didn't listen within a minute:\n{}",
-                self.log()
-            );
-            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
     /// What workerd has printed.
     pub fn log(&self) -> String {
-        std::fs::read_to_string(&self.log).unwrap_or_default()
+        workerd_install::logged(&self.folder)
     }
 
     /// The probe's answer to `GET path`, which must be a 200.
@@ -171,7 +143,8 @@ impl Bed {
     }
 }
 
-/// workerd's configuration: the probe, served on `port`, reaching this
+/// workerd's configuration: the probe, served on a port
+/// workerd picks, reaching this
 /// machine through a network that trusts the test's authority, given two
 /// text bindings, a Hyperdrive binding whose service is the echo on
 /// `echo`, as a database's would be its server, and three stand-ins for
@@ -179,7 +152,8 @@ impl Bed {
 /// one allowing a request a minute, one that throws, and one that never
 /// answers (chunk 8.4b); and a D1 binding, `MAIN`, to a local D1 database
 /// kept in the bed's folder (chunk Q20).
-fn config(port: u16, https: u16, echo: u16, d1: &str) -> String {
+fn config(https: u16, echo: u16, d1: &str) -> String {
+    let any = workerd_install::ANY_PORT;
     format!(
         r#"using Workerd = import "/workerd/workerd.capnp";
 
@@ -208,7 +182,7 @@ const config :Workerd.Config = (
       ],
     )),
   ],
-  sockets = [(name = "http", address = "127.0.0.1:{port}", http = (), service = "probe")],
+  sockets = [(name = "http", address = "{any}", http = (), service = "probe")],
   extensions = [(modules = [
     (name = "jadpo-test:ratelimit", internal = true, esModule = embed "ratelimit-binding.mjs"),
   ])],
@@ -337,12 +311,6 @@ fn probe(root: &Path) -> PathBuf {
 #[path = "../../jadpo-test/src/workerd_install.rs"]
 mod workerd_install;
 
-/// workerd: `JADPO_WORKERD`, else the one pinned in tools/fixtures/workers/,
-/// installed there by `npm ci` when it isn't yet, one process at a time.
-fn workerd() -> PathBuf {
-    workerd_install::workerd().unwrap_or_else(|why| panic!("{why}"))
-}
-
 /// A process that stops workerd and removes the bed's folder once this
 /// process has ended, however it ended: the bed lives in a static, which
 /// is never dropped.
@@ -363,13 +331,6 @@ rm -rf "$2""#;
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|listener| listener.local_addr())
-        .expect("a port on this machine")
-        .port()
 }
 
 /// A stream a server answers on, plain or TLS.
