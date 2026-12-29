@@ -2180,6 +2180,7 @@ mod tests {
             send: entry(),
             refused: Vec::new(),
             agreed: Vec::new(),
+            shows: None,
         };
         let opened = opens(&form, br#"{"id":"a/../b"}"#);
         assert_eq!(opened.as_deref(), Some("/orders/a%2F..%2Fb"));
