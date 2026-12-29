@@ -66,7 +66,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
     (
         "domains/cooking/entities/shelf.jadpo",
@@ -91,6 +91,10 @@ const FILES: &[(&str, &str)] = &[
     (
         "domains/cooking/routes/api_picks.jadpo",
         "use cooking/actions { time_recipe }\nuse cooking/entities { Recipe }\nuse cooking/queries { picked_recipes, shelves }\nuse cooking/types { PickRecipes, RecipeRow, ShelfView, RecipeTime }\n\n/// Recipes, by several things at once.\nroutes ApiPicks {\n    prefix: /api/picks\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: PickRecipes\n        output: List<RecipeRow>\n        run: picked_recipes(input)\n    }\n\n    /// What they are kept on.\n    GET /shelves {\n        authentication: RouteAuthentication.none\n        output: List<ShelfView>\n        run: shelves()\n    }\n\n    /// Says how long one really takes, and when it is eaten.\n    POST /{recipe_id: Recipe.id}/time {\n        authentication: RouteAuthentication.none\n        input: RecipeTime\n        status: SuccessStatus.no_content\n        run: time_recipe(recipe_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/pages/ask_first.jadpo",
+        "/// One recipe, whose buttons ask before they do anything.\npage AskFirst {\n    path: /careful/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n            button: Button.destructive\n            dialog: Dialog.middle\n        }\n        time: {\n            on_press: POST /api/picks/{recipe_id}/time\n            button: Button.secondary\n            dialog: Dialog.side\n            fields: [minutes, course]\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/see_picks.jadpo",
@@ -292,6 +296,57 @@ fn several_are_ticked(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
     assert!(!html.contains("class=\"cards\""), "{html}");
 }
 
+/// Buttons that ask first: closed until pressed, and open again beside why
+/// it was refused.
+fn buttons_ask_first(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
+    const RECIPE: &str = "0b9e6b1e-3f0a-4d8c-9a55-1f2f3c4d5e6f";
+    sql(&format!(
+        "UPDATE recipe SET id = '{RECIPE}' WHERE name = 'Curry';"
+    ));
+    let at = format!("/careful/{RECIPE}");
+    let (status, html) = send("GET", &at, &[], "");
+    assert_eq!(status, 200, "{html}");
+    for drawn in [
+        "<button type=\"button\" class=\"destructive\" command=\"show-modal\" commandfor=\"dialog-cook\" aria-haspopup=\"dialog\">Use it up</button><dialog class=\"dialog\" id=\"dialog-cook\" aria-labelledby=\"dialog-cook-title\" closedby=\"any\"><form method=\"post\"><h2 id=\"dialog-cook-title\">Use up Curry?</h2><p>It can&#39;t be undone.</p><p>Nobody else can cook it.</p>",
+        "command=\"close\" commandfor=\"dialog-cook\">Go back</button><button type=\"submit\" class=\"destructive\" name=\"_press\" value=\"",
+        "<dialog class=\"dialog side\" id=\"dialog-time\"",
+        // It isn't beside anything in there.
+        "commandfor=\"dialog-time\">Go back</button><button type=\"submit\" class=\"primary\"",
+        "/_jadpo/page-",
+    ] {
+        assert!(html.contains(drawn), "{drawn}\n{html}");
+    }
+    let (_, form) = html.split_once("id=\"dialog-time\"").expect("its dialog");
+    let held = |name: &str| {
+        let (_, rest) = form
+            .split_once(&format!("name=\"{name}\" value=\""))
+            .expect("the field");
+        rest.split_once('"').expect("its value").0
+    };
+    let press = |minutes: &str| {
+        let body = format!(
+            "minutes={minutes}&course=dinner&_key={}{minutes}&_press={}",
+            held("_key"),
+            held("_press"),
+        );
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+        ];
+        send("POST", &at, &headers, &body)
+    };
+    let (status, html) = press("0");
+    assert_eq!(status, 422, "{html}");
+    assert!(
+        html.contains("closedby=\"any\" open><p class=\"refused\" role=\"alert\">"),
+        "{html}"
+    );
+    assert_eq!(html.matches("class=\"refused\"").count(), 1, "{html}");
+    assert_eq!(html.matches("closedby=\"any\">").count(), 1, "{html}");
+    assert!(!html.contains("<!--"), "{html}");
+    assert_eq!(press("45").0, 303);
+}
+
 /// The whole of what someone with no script does: looks, narrows it down,
 /// walks to the end, opens one, presses its button and goes back.
 pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
@@ -462,6 +517,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
             || html.contains("We don&#39;t have that recipe."),
         "{html}"
     );
+    buttons_ask_first(origin, send, sql);
     several_are_ticked(origin, send, sql);
 }
 

@@ -534,6 +534,7 @@ topics = [
   "journeys",
   "journey-forms",
   "journey-buttons",
+  "asking-first",
   "leaving-for-another-site",
   "journey-people",
   "journey-words",

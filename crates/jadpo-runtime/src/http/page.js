@@ -39,6 +39,9 @@
     clearTimeout(saying);
     if (shown && text === said.textContent && address === offered) return;
     offered = address;
+    // Nothing outside an open dialog can be seen or read out.
+    const over = asking();
+    if (notice.parentElement !== over) over.append(notice);
     notice.toggleAttribute('data-shown', !!shown);
     load.hidden = !address;
     // Emptied first, so the same words are announced again.
@@ -46,6 +49,34 @@
     if (text) saying = setTimeout(() => { said.textContent = text; }, 50);
   }
   load.addEventListener('click', () => go(offered));
+
+  // ---- Dialogs
+
+  // The server draws a dialog that asks again already open. Opened from here,
+  // it also keeps the keyboard inside it, and the page behind it still.
+  const asking = () => [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  function askIn(dialog, again) {
+    dialog.toggleAttribute('data-again', !!again); // It is there already, so it doesn't move.
+    dialog.removeAttribute('open');
+    dialog.showModal();
+  }
+  // A browser that knows nothing of `command` is told what it means.
+  if (!('commandForElement' in HTMLButtonElement.prototype)) {
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest?.('button[commandfor]');
+      const dialog = button && document.getElementById(button.getAttribute('commandfor'));
+      if (!dialog) return;
+      if (button.getAttribute('command') === 'close') dialog.close();
+      else if (!dialog.open) askIn(dialog);
+    });
+  }
+  document.addEventListener('close', ({ target }) => {
+    if (target.localName !== 'dialog') return;
+    target.removeAttribute('data-again');
+    if (holds(target, notice)) document.body.append(notice);
+    // What opened it was drawn anew while it was open.
+    if (document.activeElement === document.body) [...document.querySelectorAll('button[commandfor]')].find((el) => el.getAttribute('commandfor') === target.id)?.focus();
+  }, true);
 
   let left = false;
   function go(address) {
@@ -247,6 +278,7 @@
       const twin = pair(list);
       if (twin) twin.open = list.open;
     }
+    const asked = form ? [] : [...old.querySelectorAll('dialog[open]')].map(pair).filter(Boolean);
     const scrolled = [...old.querySelectorAll(`[id],${FIELDS}`)]
       .filter((el) => el.scrollTop || el.scrollLeft)
       .concat(kept.flatMap(([mine]) => [...mine.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft)))
@@ -265,7 +297,8 @@
         if (twin) up(twin, '.field')?.replaceWith(field);
       }
       refused.removeAttribute('role'); // It has been announced.
-      next.prepend(refused);
+      const dialog = up(refused, 'dialog');
+      ((dialog && pair(dialog)) || next).prepend(refused);
     }
 
     follow(next);
@@ -279,7 +312,9 @@
       img.replaceWith(mine);
     }
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
+    if (holds(old, notice)) document.body.append(notice);
     old.replaceWith(next);
+    for (const dialog of new Set([...asked, ...next.querySelectorAll('dialog[open]')])) askIn(dialog, true);
     document.title = title;
     document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });
     if (form) keep(next);
@@ -775,6 +810,7 @@
 
   document.addEventListener('change', () => follow(page()));
   keep(page());
+  for (const dialog of page().querySelectorAll('dialog[open]')) askIn(dialog, true);
   follow(page());
   waiting();
   flush();

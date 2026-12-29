@@ -25,10 +25,11 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 8] = [
+const ITEMS: [&str; 9] = [
     "on_press",
     "leaves_for",
     "button",
+    "dialog",
     "fields",
     "needs",
     "if_refused",
@@ -37,10 +38,11 @@ const ITEMS: [&str; 8] = [
 ];
 
 /// What a board's button holds.
-const ON_A_CARD: [&str; 8] = [
+const ON_A_CARD: [&str; 9] = [
     "on_press",
     "at",
     "button",
+    "dialog",
     "fields",
     "needs",
     "if_refused",
@@ -51,6 +53,9 @@ const ON_A_CARD: [&str; 8] = [
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
 /// app may still have a `Button` of its own.
 const LOOKS: &str = "Button";
+
+/// Where a dialog opens, `Dialog.side`, which only `dialog:` reads.
+const PLACES: &str = "Dialog";
 
 const ON_PRESS: Named = Named {
     item: "on_press",
@@ -64,11 +69,29 @@ const ON_PRESS: Named = Named {
 pub enum Look {
     Primary,
     Secondary,
+    /// One that deletes or cancels.
+    Destructive,
 }
 
 impl Look {
-    const NAMES: [(&'static str, Look); 2] =
-        [("primary", Look::Primary), ("secondary", Look::Secondary)];
+    const NAMES: [(&'static str, Look); 3] = [
+        ("primary", Look::Primary),
+        ("secondary", Look::Secondary),
+        ("destructive", Look::Destructive),
+    ];
+}
+
+/// Where a button's dialog opens on a wide screen; on a phone each comes up
+/// from the bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DialogPlace {
+    Middle,
+    Side,
+}
+
+impl DialogPlace {
+    const NAMES: [(&'static str, DialogPlace); 2] =
+        [("middle", DialogPlace::Middle), ("side", DialogPlace::Side)];
 }
 
 /// One button at a stage.
@@ -81,6 +104,9 @@ pub struct ButtonModel {
     /// The other site it leaves for, once its route has answered.
     pub leaves_for: Option<LeaveModel>,
     pub look: Look,
+    /// Where the dialog opens that asks before the route is called, and
+    /// asks for `fields` when there are any.
+    pub dialog: Option<DialogPlace>,
     /// What it asks for first.
     pub fields: Vec<FieldModel>,
     /// The yes-or-no field that has to be true before it can be pressed,
@@ -380,6 +406,16 @@ impl Reader<'_> {
             .find(|item| get(item).is_some());
         let keep_offline = get("keep_offline")
             .is_some_and(|(_, member, key)| self.keep_offline(&name, member, key, elsewhere));
+        let dialog = get("dialog").and_then(|(_, member, key)| self.dialog(member, key.clone()));
+        if let Some((_, _, key)) = get("dialog").filter(|_| keep_offline) {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` asks in a dialog, so its press can't be kept for later"),
+                (key.clone(), "can't have both"),
+                "A dialog stays open until the server has answered, and a press kept for later may wait minutes for that.",
+                "Remove `dialog:`, or `keep_offline:`",
+            );
+        }
         if self.out.len() > before {
             return None;
         }
@@ -388,6 +424,7 @@ impl Reader<'_> {
             on_press: Some(label),
             leaves_for,
             look,
+            dialog,
             fields,
             needs,
             refused,
@@ -506,13 +543,13 @@ impl Reader<'_> {
     ) -> Option<ButtonModel> {
         let before = self.out.len();
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
-        for item in ["fields", "if_refused", "goes_to", "keep_offline"] {
+        for item in ["dialog", "fields", "if_refused", "goes_to", "keep_offline"] {
             if let Some((_, _, key)) = get(item) {
                 self.report(
                     &rule::JOURNEY_BUTTON_INVALID,
                     format!("`{name}` calls no route, so `{item}:` has nothing to do"),
                     (key.clone(), "no `on_press:`"),
-                    "A button asks for what its route needs, and explains what its route refuses. One with only `leaves_for:` just leaves.",
+                    "A button asks before it calls its route, and explains what its route refuses. One with only `leaves_for:` just leaves.",
                     format!("Remove `{item}:`, or add `on_press: POST /<path>`"),
                 );
             }
@@ -541,6 +578,7 @@ impl Reader<'_> {
             on_press: None,
             leaves_for: Some(leaves_for?),
             look,
+            dialog: None,
             fields: Vec::new(),
             needs,
             refused: Vec::new(),
@@ -808,6 +846,35 @@ impl Reader<'_> {
 
     /// `button: Button.secondary`.
     pub(super) fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
+        self.one_of(member, key, (LOOKS, &Look::NAMES, "secondary"), |(report, span)| {
+            report
+                .at(span, "not a kind of button")
+                .reason("A button is `Button.primary`, the one most people want, `Button.secondary`, beside it, or `Button.destructive`, which deletes or cancels. Left out, it is primary.")
+        })
+    }
+
+    /// `dialog: Dialog.side`.
+    fn dialog(&mut self, member: &ast::Member, key: Span) -> Option<DialogPlace> {
+        self.one_of(
+            member,
+            key,
+            (PLACES, &DialogPlace::NAMES, "middle"),
+            |(report, span)| {
+                report
+                    .at(span, "not a place for a dialog")
+                    .reason("A dialog is `Dialog.middle`, for a short question, or `Dialog.side`, for a longer form. On a phone both come up from the bottom.")
+            },
+        )
+    }
+
+    /// The one of `names` that an item is, written `Kind.name`.
+    fn one_of<T: Copy>(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        (kind, names, usual): (&str, &[(&'static str, T)], &'static str),
+        explain: impl FnOnce((Diagnostic, Span)) -> Diagnostic,
+    ) -> Option<T> {
         let value = member.value();
         let written = value
             .as_ref()
@@ -819,26 +886,29 @@ impl Reader<'_> {
                 Some((tree::name_ref_text(&first)?, tree::name_ref_text(variant)?))
             });
         let found = written.as_ref().and_then(|(first, variant)| {
-            (first == LOOKS)
-                .then(|| Look::NAMES.iter().find(|(name, _)| name == variant))?
-                .map(|(_, look)| *look)
+            (first == kind)
+                .then(|| names.iter().find(|(name, _)| name == variant))?
+                .map(|(_, held)| *held)
         });
         if found.is_none() {
+            let item = kind.to_lowercase();
             let span = value.map_or(key, |value| self.span(&value));
             let near = written
-                .and_then(|(_, variant)| {
-                    nearest(&variant, Look::NAMES.iter().map(|(name, _)| *name))
-                })
-                .unwrap_or("secondary");
+                .and_then(|(_, variant)| nearest(&variant, names.iter().map(|(name, _)| *name)))
+                .unwrap_or(usual);
+            let what = if item == "button" {
+                "how it looks"
+            } else {
+                "where it opens"
+            };
+            let report = Diagnostic::new(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{item}:` doesn't say {what}"),
+            );
             self.out.push(
-                Diagnostic::new(
-                    &rule::JOURNEY_BUTTON_INVALID,
-                    "`button:` doesn't say how it looks",
-                )
-                .at(span.clone(), "not a kind of button")
-                .reason("A button is `Button.primary`, the one most people want, or `Button.secondary`, beside it. Left out, it is primary.")
-                .next(format!("Write `button: Button.{near}`"))
-                .edit(span, format!("Button.{near}")),
+                explain((report, span.clone()))
+                    .next(format!("Write `{item}: {kind}.{near}`"))
+                    .edit(span, format!("{kind}.{near}")),
             );
         }
         found

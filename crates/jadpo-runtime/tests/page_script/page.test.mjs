@@ -430,6 +430,73 @@ test('a press sends what the browser sends, and shows the page it comes to', asy
   assert.deepEqual(bodies[1], bodies[0]);
 });
 
+// A button that asks in a dialog, as Jadpo draws one.
+const dialog = (inside, open = '', key = 'key-1') => `<div data-press><button type="button" id="ask" command="show-modal" commandfor="d">Ask</button><dialog id="d" aria-labelledby="d-title"${open ? ' open' : ''}>${open}<form method="post"><h2 id="d-title">Sure?</h2>${inside}<input type="hidden" name="_key" value="${key}"><button type="button" id="back" command="close" commandfor="d">Go back</button><button type="submit" name="_press" value="placed.x" id="send">Send</button></form></dialog></div>`;
+const MODAL = '!!document.querySelector("dialog:modal")';
+
+test('a dialog asks, stays open while the page is brought up to date and when refused, and closes once done', async () => {
+  // Then with a browser that has never heard of `command`.
+  for (const old of [false, true]) {
+    let turn = 1;
+    let refuse = true;
+    const draws = ({ method }, response) => {
+      const wrong = method === 'POST' && refuse;
+      drawn(response, `<p id="p">${turn}</p>${dialog(field('note', wrong ? 'typed' : ''), wrong ? refused('Too long') : '', `key-${asked.length}`)}`, wrong ? { status: 422 } : {});
+    };
+    await on(draws, async (tab) => {
+      if (old) {
+        await tab.see('delete HTMLButtonElement.prototype.commandForElement');
+        await tab.see('delete HTMLButtonElement.prototype.command');
+      }
+      await tab.click('#ask');
+      await tab.sees(MODAL);
+      assert.equal(await tab.see(ACTIVE), 'note');
+      await tab.click('#back');
+      await tab.sees(`!(${MODAL})`);
+      assert.equal(await tab.see(ACTIVE), 'ask');
+      await tab.click('#ask');
+      await tab.sees(MODAL);
+      await tab.type('typed');
+      turn = 2;
+      await tab.see('jadpo.refresh()');
+      assert.equal(await tab.see('p.textContent'), '2');
+      assert.equal(await tab.see(MODAL), true);
+      assert.equal(await tab.see(ACTIVE), 'note');
+      assert.equal(await tab.see(value('note')), 'typed');
+      // What is said can be heard: it is in the dialog.
+      await tab.click('#send');
+      await tab.sees('!!document.querySelector("dialog:modal > .refused")');
+      assert.equal(await tab.see('document.querySelectorAll(".refused").length'), 1);
+      assert.equal(await tab.see(value('note')), 'typed');
+      turn = 3;
+      await tab.see('jadpo.refresh()');
+      assert.equal(await tab.see('!!document.querySelector("dialog:modal > .refused")'), true);
+      refuse = false;
+      await tab.click('#send');
+      await tab.sees('!document.querySelector(".refused")');
+      assert.equal(await tab.see(MODAL), false);
+      assert.equal(await tab.see('document.querySelector("[data-notice]").parentElement.localName'), 'body');
+    });
+  }
+});
+
+test('a dialog that is still asking opens as one when the page is loaded, and a lost press says so in it', async () => {
+  let lose = false;
+  await on((request, response) => {
+    if (lose) response.destroy();
+    else drawn(response, dialog(field('note'), refused('Too long')));
+  }, async (tab) => {
+    assert.equal(await tab.see(MODAL), true);
+    lose = true;
+    await tab.click('#send');
+    await tab.sees(SHOWN);
+    assert.equal(await tab.see('document.querySelector("[data-notice]").parentElement.id'), 'd');
+    await tab.click('#back');
+    await tab.sees(`!(${MODAL})`);
+    await tab.sees('document.querySelector("[data-notice]").parentElement.localName === "body"');
+  });
+});
+
 test('a press that ends at another address goes there', async () => {
   await on(({ method, url }, response) => {
     if (method === 'POST') response.writeHead(303, { location: '/orders/2' }).end();

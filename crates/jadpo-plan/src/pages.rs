@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    Board, ButtonModel, JourneyModel, Link, Listing, Look, Opens, PageModel, People, Person,
-    Pressers, Price, Shows, journeys_in, pages_in,
+    Board, ButtonModel, DialogPlace, JourneyModel, Link, Listing, Look, Opens, PageModel, People,
+    Person, Pressers, Price, Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -21,11 +21,11 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked, PageChoices,
-    PageCounts, PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLeave, PageLeft,
-    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos,
-    PagePlan, PagePrice, PageRefusal, PageSegment, PageSite, PageSort, PageStage, PageStep,
-    PageWords, SignInByEmail, SignInPage,
+    Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked,
+    PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind, PageForm, PageFound,
+    PageKept, PageLeave, PageLeft, PageLink, PageLinkCount, PageList, PageNeed, PageOpens,
+    PagePerson, PagePhoto, PagePhotos, PagePlan, PagePrice, PageRefusal, PageSegment, PageSite,
+    PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -812,7 +812,18 @@ impl Page<'_> {
                 .iter()
                 .filter_map(|(failure, field)| Some((self.code(failure), field.clone()?)))
                 .collect(),
-            primary: button.look == Look::Primary,
+            look: match button.look {
+                Look::Primary => ButtonLook::Primary,
+                Look::Secondary => ButtonLook::Secondary,
+                Look::Destructive => ButtonLook::Destructive,
+            },
+            dialog: match button.dialog {
+                Some(place) => Some(PageDialog {
+                    words: self.words(&format!("{key}.dialog"))?,
+                    side: place == DialogPlace::Side,
+                }),
+                None => None,
+            },
             people: pressers
                 .filter(|pressers| !pressers.everyone)
                 .map(|pressers| pressers.people.iter().filter_map(place).collect()),

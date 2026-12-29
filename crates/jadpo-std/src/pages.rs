@@ -449,7 +449,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 39] = [
+pub const LOOK_CLASSES: [&str; 42] = [
     "found",
     "site",
     "home",
@@ -467,6 +467,9 @@ pub const LOOK_CLASSES: [&str; 39] = [
     "facts",
     "find",
     "links",
+    "destructive",
+    "dialog",
+    "side",
     "more",
     "rows",
     "answers",
@@ -548,8 +551,11 @@ pub struct PageButton {
     /// PG11).
     #[serde(default)]
     pub leaves_for: Option<PageLeave>,
-    /// Whether it is the one most people want.
-    pub primary: bool,
+    pub look: ButtonLook,
+    /// What it asks in a dialog before its route is called (area 22,
+    /// "Asking first").
+    #[serde(default)]
+    pub dialog: Option<PageDialog>,
     /// The people it is shown to, by place in the page's `people`; `None`
     /// for everyone who opens the page.
     pub people: Option<Vec<u32>>,
@@ -648,6 +654,34 @@ pub struct PageStage {
 pub struct PageWords {
     pub title: TranslationEntry,
     pub say: Option<TranslationEntry>,
+}
+
+/// How a button looks: its class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ButtonLook {
+    /// The one most people want.
+    Primary,
+    Secondary,
+    /// One that deletes or cancels.
+    Destructive,
+}
+
+impl ButtonLook {
+    pub fn class(self) -> &'static str {
+        match self {
+            ButtonLook::Primary => "primary",
+            ButtonLook::Secondary => "secondary",
+            ButtonLook::Destructive => "destructive",
+        }
+    }
+}
+
+/// The dialog a button opens.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageDialog {
+    pub words: PageWords,
+    /// Whether it opens at the side of a wide screen, not in its middle.
+    pub side: bool,
 }
 
 impl PageButton {

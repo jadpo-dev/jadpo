@@ -1374,7 +1374,7 @@ impl<'a> Reader<'a> {
                     match what {
                         "goes_to" => goes_to = Some((member, key)),
                         "count" => count = self.link_count(&text, &member, key),
-                        _ => look = self.look(&member, key),
+                        _ => look = self.link_look(&text, &member, key),
                     }
                 }
             }
@@ -1411,6 +1411,23 @@ impl<'a> Reader<'a> {
             });
         }
         out
+    }
+
+    /// How the link `name` looks: any button but one that deletes, which a
+    /// link never does.
+    fn link_look(&mut self, name: &str, member: &ast::Member, key: Span) -> Option<Look> {
+        let look = self.look(member, key.clone())?;
+        if look == Look::Destructive {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("`{name}` only opens a page, so it can't look like it deletes something"),
+                (key, "for a button"),
+                "`Button.destructive` is for a button whose route deletes or cancels, and a link calls no route.",
+                "Write `button: Button.secondary`",
+            );
+            return None;
+        }
+        Some(look)
     }
 
     /// `count: { from: GET /api/baskets/{basket_id} name: BasketView.lines }`:

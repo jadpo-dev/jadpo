@@ -81,6 +81,8 @@ pub enum Feature {
     /// A page's button leaves for another site (area 22; chunk PG11): what
     /// is said when it can't.
     Leaving,
+    /// A page's button asks in a dialog (area 22, "Asking first").
+    Dialog,
 }
 
 impl Feature {
@@ -108,6 +110,7 @@ impl Feature {
             Feature::PageSignIn => "Signing in from a page",
             Feature::PageScript => "Pages with a script",
             Feature::Leaving => "Leaving for another site",
+            Feature::Dialog => "Asking first",
         }
     }
 
@@ -134,6 +137,7 @@ impl Feature {
             Feature::PageSignIn => "page_sign_in",
             Feature::PageScript => "page_script",
             Feature::Leaving => "leaving",
+            Feature::Dialog => "dialog",
         }
     }
 
@@ -160,10 +164,11 @@ impl Feature {
             Feature::PageSignIn => "a page signs people in",
             Feature::PageScript => "a page has something for a script to do",
             Feature::Leaving => "a page's button leaves for another site",
+            Feature::Dialog => "a page's button asks in a dialog",
         }
     }
 
-    pub const ALL: [Feature; 20] = [
+    pub const ALL: [Feature; 21] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -184,6 +189,7 @@ impl Feature {
         Feature::PageSignIn,
         Feature::PageScript,
         Feature::Leaving,
+        Feature::Dialog,
     ];
 }
 
@@ -321,7 +327,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 106] = [
+pub static MESSAGES: [Message; 107] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1026,6 +1032,13 @@ pub static MESSAGES: [Message; 106] = [
         &[],
         "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
         "We can't open the other site just now. Try again later.",
+    ),
+    message(
+        "page_go_back",
+        Feature::Dialog,
+        &[],
+        "The button that closes a dialog and changes nothing.",
+        "Go back",
     ),
 ];
 

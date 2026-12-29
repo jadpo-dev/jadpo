@@ -199,6 +199,20 @@ For the owner to confirm:
 | Whether every page must have a `description:` | No. Its `say:` is used without one, so most pages need nothing written twice. |
 | Whether a journey has one | No. It is one person's, and a card that says what they ordered would tell whoever they send the link to. |
 
+## Asking first
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a dialog is written | `dialog: Dialog.middle` or `Dialog.side` on the button that opens it. A dialog of its own would be a second thing to name, and what it holds is always what its button does. |
+| How a red button is written | `button: Button.destructive`, the name most sets of components use. |
+| Whether a red button always asks first | No. Whoever writes it knows whether the press can be undone, and a question asked every time stops being read. |
+| Whether a press outside closes one | Yes. What was typed is kept, so nothing is lost. |
+| What the button inside says | What the one outside says, never "Yes" or "OK", so it is clear without reading the question. |
+
+- **The browser opens it,** by `command` and `commandfor`, which Chrome, Firefox
+  and Safari all have since December 2025. Jadpo's script does the same in an
+  older one, so a page with a dialog is sent it.
+
 ## A page of words
 
 | Question | Recommendation, to confirm |

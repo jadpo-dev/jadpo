@@ -7,8 +7,8 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageStage,
-    page_class,
+    ButtonLook, PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment,
+    PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -1060,7 +1060,13 @@ fn drawn(
                         let json = serde_json::from_slice(&sent.body).ok();
                         why(app, api, json.as_ref(), locale, locales)
                     });
-                    drawn.above = alert(&why);
+                    let alert = alert(&why);
+                    // Beside what it is about, when that is a dialog.
+                    if drawn.inside.contains(REFUSED_HERE) {
+                        drawn.inside = drawn.inside.replacen(REFUSED_HERE, &alert, 1);
+                    } else {
+                        drawn.above = alert;
+                    }
                 }
                 drawn
             }
@@ -1426,6 +1432,9 @@ fn scripted(page: &PagePlan, live: Option<&str>, csrf: Option<&str>) -> String {
     out
 }
 
+/// Where a dialog that is open again says why its press was refused.
+const REFUSED_HERE: &str = "<!--refused-->";
+
 /// One button, a form of its own: it is sent to the page's own address,
 /// which an `action` left out means.
 fn press(
@@ -1443,11 +1452,7 @@ fn press(
         None => (name.clone(), Vec::new()),
     };
     let label = escape_html(&reader.said(&button.words, record)?);
-    let look = if button.primary {
-        "primary"
-    } else {
-        "secondary"
-    };
+    let look = button.look.class();
     // The page's script leaves the sending of one that leads to another site
     // to the browser: it could read no answer from there.
     let how = match (button.keep_offline, &button.leaves_for) {
@@ -1455,16 +1460,20 @@ fn press(
         (false, Some(_)) => " data-leaves",
         (false, None) => "",
     };
-    let mut out = format!("<form method=\"post\"{how}>");
+    let mut out = String::new();
+    let mut again = false;
     let mut held = String::new();
     let mut waits = String::new();
     let mut says = label.clone();
+    // The dialog it asks in, open again once a press of it has come back.
+    let mut dialog = button.dialog.as_ref();
     if let Some(needs) = &button.needs
         && !met(needs, record)?
     {
         let why = escape_html(&reader.said(&needs.words, record)?);
         waits = format!("<p class=\"needs\" id=\"needs-{own}\">{why}</p>");
         held = format!(" disabled aria-describedby=\"needs-{own}\"");
+        dialog = None;
     } else {
         // What was filled in to press this button is drawn again.
         let nothing = (Answers::starting(&button.fields, sent), Vec::new());
@@ -1477,6 +1486,7 @@ fn press(
                     .is_some_and(|at| at.stage == stage && at.name == *name && at.row == row)
             })
             .map(|refused| (&refused.answers, &refused.wrong));
+        again = pressed.is_some();
         let (answers, wrong) = pressed.unwrap_or((&nothing.0, &nothing.1));
         let listed = shown.offered.filter(|_| pressed.is_some());
         let listed = listed.unwrap_or(shown.listed);
@@ -1509,10 +1519,33 @@ fn press(
     for (param, value) in &row {
         out.push_str(&forms::hidden(&format!("{ROW}{param}"), value));
     }
-    out.push_str(&format!(
-        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
-    ));
-    Some(out)
+    if let Some(dialog) = dialog {
+        let id = format!("dialog-{own}");
+        let title = escape_html(&reader.said(&dialog.words.title, record)?);
+        let mut top = format!("<h2 id=\"{id}-title\">{title}</h2>");
+        if let Some(say) = &dialog.words.say {
+            top.push_str(&paragraphs(&reader.said(say, record)?));
+        }
+        let back = escape_html(&reader.own("page_go_back", &[])?);
+        let place = if dialog.side { " side" } else { "" };
+        let (open, why) = match (again, shown.refused.is_some_and(Refusal::sent)) {
+            (true, true) => (" open", REFUSED_HERE),
+            (true, false) => (" open", ""),
+            _ => ("", ""),
+        };
+        // In it, the button is what it was opened for.
+        let does = match button.look {
+            ButtonLook::Secondary => ButtonLook::Primary,
+            look => look,
+        }
+        .class();
+        return Some(format!(
+            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\">{label}</button><dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
+        ));
+    }
+    Some(format!(
+        "<form method=\"post\"{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
+    ))
 }
 
 /// One row of a list, or a board's card: its place in it, what it holds,

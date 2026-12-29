@@ -573,6 +573,71 @@ block, it also goes back to that answer.
 The compiler can't tell which failure `needs:` prevents, so it takes your word
 for one.
 
+## Asking first
+<!-- topic: asking-first -->
+
+A button can ask before it does anything. `dialog:` opens a panel over the page
+with what the button is about to do, whatever it has to ask, and a way out:
+
+```jadpo fragment
+actions: {
+    cancel: {
+        on_press: POST /api/orders/{order_id}/cancel
+        button: Button.destructive
+        dialog: Dialog.middle
+    }
+    change: {
+        on_press: POST /api/orders/{order_id}/change
+        button: Button.secondary
+        dialog: Dialog.side
+        fields: [deliver_to, note]
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `button: Button.destructive` | Draws the button in red, for one that deletes or cancels. |
+| `dialog: Dialog.middle` | Asks in the middle of the page, for a short question such as "Cancel this order?" |
+| `dialog: Dialog.side` | Asks in a panel at the side, for a longer form that leaves the page in sight. |
+
+On a phone both come up from the bottom. Their words are the button's:
+
+```jadpo fragment
+actions: {
+    cancel: "Cancel the order" {
+        dialog: "Cancel your order for {total}?" {
+            say: "We'll send your money back today."
+        }
+    }
+    change: "Change it" {
+        dialog: "Change your order"
+        fields: {
+            deliver_to: "Deliver to"
+            note: "Anything we should know"
+        }
+    }
+}
+```
+
+- **The button inside says what the first one did,** beside "Go back", which
+  changes nothing. So do Escape and a press outside the dialog. What someone had
+  typed is there if they open it again.
+- **It stays open until the server has answered.** When a press is refused, it
+  says why in the dialog, with what was typed.
+- **A row's button can have one,** and its title can name the row: "Remove
+  {name}?"
+- **It keeps the keyboard and a screen reader inside it** while it is open, and
+  puts them back on the button they left.
+- **It opens without JavaScript** in browsers from 2026 on. In an older one,
+  [Jadpo's script](#pages-with-a-script) opens it.
+
+`dialog:` can't be with `keep_offline: true`, whose press may wait minutes for
+its answer. A link never has `Button.destructive`, since it only opens a page.
+
+Ask first when someone could lose something. When a press is easily undone, let
+it happen: people stop reading a question they are always asked.
+
 ## Leaving for another site
 <!-- topic: leaving-for-another-site -->
 
@@ -3902,11 +3967,14 @@ Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
-button that has [`keep_offline: true`](#pressing-with-no-connection), or with a
-[photo that follows a choice](#choosing-before-a-press).
+button that has [`keep_offline: true`](#pressing-with-no-connection), with a
+[photo that follows a choice](#choosing-before-a-press), or with a button that
+[asks in a dialog](#asking-first).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
-each button is still an ordinary form and each link an ordinary link.
+each button is still an ordinary form and each link an ordinary link. The one
+exception is a dialog in a browser from before 2026, which only the script can
+open.
 
 A page with the script is sent, besides [what every page
 is](#drawing-pages):
@@ -4053,7 +4121,8 @@ classes, which stay the same from release to release:
 |---|---|
 | `.page-<name>` | Every page of one journey, or a general page: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
-| `.primary`, `.secondary`, `.quiet` | A main button, one beside it, and one that goes back |
+| `.primary`, `.secondary`, `.destructive`, `.quiet` | A main button, one beside it, one that deletes or cancels, and one that goes back |
+| `.dialog`, `.side` | A panel a button opens over the page, and one at its side |
 | `.link` | A button that looks like a link |
 | `.needs` | Why a button can't be pressed yet |
 | `.step` | "Step 1 of 3" |
@@ -4105,6 +4174,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What is about to be sent, listed as the answers are checked, `check:` | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | A button that leaves for another site, `leaves_for:` | Built. |
+| A button that asks in a dialog, `dialog:`, and one that deletes, `Button.destructive` | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |

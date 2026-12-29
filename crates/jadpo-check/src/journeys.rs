@@ -51,7 +51,7 @@ pub const ITEMS: [&str; 12] = [
 
 pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
-pub use button::{ButtonModel, Look, Moves, moves};
+pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use every_page::{PLACES, Site, has_site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
@@ -362,13 +362,21 @@ pub fn signs_in(db: &dyn Db, project: Project) -> bool {
 
 /// Whether any page has a button that leaves for another site.
 pub fn any_leaves(db: &dyn Db, project: Project) -> bool {
-    let leaves = |button: &ButtonModel| button.leaves_for.is_some();
-    models(db, project).any(|page| page.buttons().any(leaves))
+    any_button(db, project, |button| button.leaves_for.is_some())
+}
+
+/// Whether any page has a button that asks in a dialog.
+pub fn any_dialogs(db: &dyn Db, project: Project) -> bool {
+    any_button(db, project, |button| button.dialog.is_some())
+}
+
+fn any_button(db: &dyn Db, project: Project, is: impl Fn(&ButtonModel) -> bool) -> bool {
+    models(db, project).any(|page| page.buttons().any(&is))
         || project.files(db).iter().any(|file| {
             journeys_in(db, project, *file).iter().any(|read| {
                 read.model.as_ref().is_some_and(|model| {
                     let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
-                    buttons.any(leaves)
+                    buttons.any(&is)
                 })
             })
         })

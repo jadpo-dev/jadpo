@@ -375,12 +375,45 @@ fn needs_is_a_yes_or_no_the_page_has() {
 }
 
 #[test]
-fn a_button_looks_one_of_two_ways() {
+fn a_button_looks_one_of_three_ways() {
     one(
         &[("Button.secondary", "Button.small")],
         "journey.button_invalid",
         "`button:` doesn't say how it looks",
     );
+}
+
+/// A dialog is worded, and stays open until the server has answered.
+#[test]
+fn a_button_asks_in_a_dialog() {
+    let hand_over = "button: Button.secondary";
+    let dialog = "button: Button.destructive\n                    dialog: Dialog.side";
+    let worded = (
+        "hand_over: \"Hand it over\" {",
+        "hand_over: \"Hand it over\" {\n                        dialog: \"Hand it over?\" {\n                            say: \"Ask for their name.\"\n                        }",
+    );
+    assert_eq!(with(&[(hand_over, dialog), worded]), Vec::<String>::new());
+    assert_eq!(
+        with(&[(hand_over, dialog)]),
+        [format!(
+            "{ENGLISH} translation.wording_missing: `follow_parcel.stages.ready.actions.hand_over.dialog` has no wording in `{ENGLISH}`"
+        )]
+    );
+    let kept = format!("{dialog}\n                    keep_offline: true");
+    for (written, message) in [
+        ("dialog: Dialog.top", "`dialog:` doesn't say where it opens"),
+        ("dialog: true", "`dialog:` doesn't say where it opens"),
+        (
+            &kept,
+            "`hand_over` asks in a dialog, so its press can't be kept for later",
+        ),
+    ] {
+        let found = with(&[(hand_over, written)]);
+        assert!(
+            found.contains(&format!("{JOURNEY} journey.button_invalid: {message}")),
+            "{found:#?}"
+        );
+    }
 }
 
 #[test]

@@ -317,6 +317,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                         format!("Why {of} can't be pressed yet."),
                     );
                 }
+                dialog_words(&label, &of, button, &shown, &mut say);
                 field_words(&lookup, &label, &symbol.name, &button.fields, &mut say);
             }
         }
@@ -699,7 +700,35 @@ fn button_words(
             format!("Why {of} can't be pressed yet."),
         );
     }
+    dialog_words(&label, &of, button, about, say);
     field_words(lookup, &label, page, &button.fields, say);
+}
+
+/// What the dialog that a button opens says, worded under the button's own
+/// `label`.
+fn dialog_words(
+    label: &str,
+    of: &str,
+    button: &ButtonModel,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if button.dialog.is_none() {
+        return;
+    }
+    let title = format!("{label}.dialog");
+    say(
+        title.clone(),
+        Kind::PageWords,
+        about,
+        format!("The title of the dialog that {of} opens."),
+    );
+    say(
+        format!("{title}.{SAY}"),
+        Kind::PageText,
+        about,
+        format!("The text under the title of the dialog that {of} opens."),
+    );
 }
 
 /// What a wording can write: the fields of the type of this name.
