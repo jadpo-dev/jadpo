@@ -502,7 +502,7 @@ impl<'a> Reader<'a> {
                 return Vec::new();
             }
             (Some((member, key)), Some(input)) => {
-                let found = self.fields(member, input, takes, &mut asked);
+                let found = self.fields(member, input, takes, &mut asked, None);
                 if found.is_empty() && self.out.len() == before {
                     self.report(
                         &rule::PAGE_PART_INVALID,

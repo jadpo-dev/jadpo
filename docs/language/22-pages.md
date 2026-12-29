@@ -334,7 +334,8 @@ journey GetCoat {
 | `from: GET /api/coats/dyes/{dye_id}/cuts` | Lists the sizes of the colour they chose. |
 
 The earlier answer has to be from an earlier step, since a step is drawn whole
-before anyone answers it.
+before anyone answers it. A button has no steps, and [asks a bit at a
+time](#choosing-before-a-press) instead.
 
 ### A price that may change before they pay
 
@@ -486,6 +487,9 @@ block, it also goes back to that answer.
   transition's own `conflict:` means the record has moved on. The page says so,
   and shows its new stage.
 - **It asks for what its route needs**, and for nothing else.
+- **Its choices can be listed.** Each placeholder in a `from:` is one of the
+  page's address, an answer the button asks for earlier and that can't be left
+  out, or something [kept between visits](#kept-between-visits).
 
 The compiler can't tell which failure `needs:` prevents, so it takes your word
 for one.
@@ -1123,6 +1127,52 @@ pack_for_outing: "Packing for {whereabouts}" {
   on the same page of rows.
 - **Say which row it is for.** Someone who hears a page read out goes from
   button to button, and "Pack" ten times tells them nothing.
+
+### Choosing before a press
+
+A button may ask for things that depend on each other. Here a coat has a page
+of its own, where someone chooses a colour, then one of the sizes that colour
+comes in, and puts it in their basket:
+
+```jadpo fragment
+page ChooseCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    actions: {
+        add: {
+            on_press: POST /api/totes/{tote_id}/lines
+            fields: {
+                dye_id: {
+                    from: GET /api/coats/{coat_id}/dyes
+                    name: DyeView.name
+                }
+                cut_id: {
+                    from: GET /api/coats/{coat_id}/dyes/{dye_id}/cuts
+                    name: CutView.name
+                    left: CutView.in_stock
+                }
+            }
+            goes_to: /tote
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `on_press: POST /api/totes/{tote_id}/lines` | Puts the coat in the basket this browser [keeps](#kept-between-visits), making one if there is none. |
+| `from: GET /api/coats/{coat_id}/dyes` | Lists the colours of this coat. `{coat_id}` comes from the page's address. |
+| `from: GET /api/coats/{coat_id}/dyes/{dye_id}/cuts` | Lists the sizes in the colour they chose, once they have chosen one. |
+| `left: CutView.in_stock` | Shows how many are left, and stops someone choosing one that has sold out. |
+| `goes_to: /tote` | Opens the basket afterwards. |
+
+- **It asks a bit at a time.** At first the page asks for the colour, and the
+  button says "Continue". Pressing it asks for the size too, with the colour
+  still chosen, and the button then has its own words. The route is called only
+  once everything is answered.
+- **An answer can be changed.** With another colour, a size it doesn't come in
+  has to be chosen again. One it does come in stays chosen.
+- **An answer comes before what depends on it** in `fields:`.
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -2032,6 +2082,8 @@ route makes of any caller, then opens the page again at its new stage.
 
 - **What a button asks for** is above it, and a mistake is shown beside the
   answer it is about, with everything typed still there.
+- **What depends on an answer** is asked for [once that is
+  given](#choosing-before-a-press).
 
 ## Filling in a form
 <!-- topic: filling-in-forms -->
@@ -2357,7 +2409,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A board that changes by itself, and a press made offline | Not built yet. |
 | Finding a lifecycle move that no page offers | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
-| Choices that depend on an earlier answer, and a price that changes before paying | Built, and drawn. |
+| Choices that depend on an earlier answer, in a form or a button, and a price that changes before paying | Built, and drawn. |
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |

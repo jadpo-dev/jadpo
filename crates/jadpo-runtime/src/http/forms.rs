@@ -5,7 +5,9 @@
 //! leaves nothing behind.
 
 use jadpo_std::http::{Codec, CodecId};
-use jadpo_std::pages::{Asks, PageAgreed, PageBasket, PageChoices, PageField, PageForm, PageStep};
+use jadpo_std::pages::{
+    Asks, PageAgreed, PageBasket, PageChoices, PageField, PageForm, PageSegment, PageStep,
+};
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
@@ -147,6 +149,16 @@ fn chosen_from(asked: &PageField) -> Option<&PageChoices> {
         Asks::Basket(basket) => Some(&basket.choices),
         _ => None,
     }
+}
+
+/// The answers that what `asked` is chosen from depends on.
+fn given(asked: &PageField) -> &[String] {
+    chosen_from(asked).map_or(&[], |choices| &choices.given)
+}
+
+/// Whether what one of `fields` is chosen from depends on another's answer.
+pub(super) fn depends(fields: &[PageField]) -> bool {
+    fields.iter().any(|asked| !given(asked).is_empty())
 }
 
 /// Whether something answered for `asked` isn't there to choose any more.
@@ -772,28 +784,159 @@ fn choices_of<'l>(listed: &'l Listed, name: &str) -> &'l [Choice] {
         .map_or(&[], |(_, choices)| choices)
 }
 
+/// A page whose buttons ask for something, as one caller asked for it.
+#[derive(Clone, Copy)]
+pub(super) struct On<'a> {
+    pub request: &'a Request,
+    pub request_id: &'a str,
+    pub reader: Reader<'a>,
+    pub address: &'a [PageSegment],
+    /// The API whose failures its words are for.
+    pub api: &'a str,
+}
+
 /// What each of `fields` that is chosen from a route may be, each route
-/// called as this caller calls it; the first refusal, when one refuses.
+/// called as this caller calls it; the first refusal, when one refuses. One
+/// that depends on an answer is left out, as nothing is answered yet.
 pub(super) async fn listed<'f>(
     app: &App<'_>,
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
-    request: &Request,
-    request_id: &str,
+    on: On<'_>,
     fields: impl Iterator<Item = &'f PageField>,
-    reader: Reader<'_>,
 ) -> Result<Listed, Box<Response>> {
-    let fields: Vec<&PageField> = fields.collect();
-    let asking = Asking {
-        request,
-        request_id,
-        reader,
-        fields: &fields,
-        answers: &Answers::default(),
-    };
-    offered(app, executor, ctx, asking)
+    let fields: Vec<&PageField> = fields.filter(|asked| given(asked).is_empty()).collect();
+    let answers = Answers::default();
+    offered(app, executor, ctx, on.asking(&fields, &answers))
         .await
         .map_err(|refused| refused.response)
+}
+
+/// What a button's fields may be once some are answered.
+pub(super) struct Offer {
+    pub listed: Listed,
+    /// Each answer that isn't there to choose, or that a route refused.
+    pub wrong: Vec<Wrong>,
+}
+
+impl<'a> On<'a> {
+    fn asking(self, fields: &'a [&'a PageField], answers: &'a Answers) -> Asking<'a> {
+        Asking {
+            request: self.request,
+            request_id: self.request_id,
+            reader: self.reader,
+            fields,
+            answers,
+            address: self.address,
+        }
+    }
+
+    /// What each of a button's `fields` may be with `answers`: one that
+    /// depends on an answer only once that can be taken.
+    pub async fn offer(
+        self,
+        app: &App<'_>,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        fields: &[PageField],
+        answers: &Answers,
+    ) -> Result<Offer, Box<Response>> {
+        let mut wrong: Vec<Wrong> = Vec::new();
+        loop {
+            let ready = ready(fields, answers, &wrong, None);
+            let why = match offered(app, executor, ctx, self.asking(&ready, answers)).await {
+                Ok(listed) => {
+                    let depended = |asked: &PageField| {
+                        !given(asked).is_empty()
+                            || fields.iter().any(|held| given(held).contains(&asked.name))
+                    };
+                    for asked in ready {
+                        if depended(asked)
+                            && gone(asked, answers, &listed)
+                            && let Some(words) = self.reader.wrong(asked, "variant")
+                        {
+                            wrong.push((asked.name.clone(), words));
+                        }
+                    }
+                    return Ok(Offer { listed, wrong });
+                }
+                Err(refused) => refused,
+            };
+            // Said beside the answer it is about, and the rest asked again
+            // without what depends on that.
+            let about = why
+                .answer
+                .filter(|name| fields.iter().any(|asked| asked.name == *name))
+                .filter(|name| !wrong.iter().any(|(held, _)| held == name));
+            let Some(name) = about else {
+                return Err(why.response);
+            };
+            let Reader { app, locale, plan } = self.reader;
+            let json = serde_json::from_slice(&why.response.body).ok();
+            let words = super::pages::why(app, self.api, json.as_ref(), locale, Some(plan));
+            wrong.push((name, words));
+        }
+    }
+}
+
+/// Those of a button's `fields` that can be asked now, in order: one that
+/// depends on others only once each is answered, nothing is `wrong` with
+/// it, and it is still among what is `listed`, when that is known.
+pub(super) fn ready<'f>(
+    fields: &'f [PageField],
+    answers: &Answers,
+    wrong: &[Wrong],
+    listed: Option<&Listed>,
+) -> Vec<&'f PageField> {
+    let mut out: Vec<&PageField> = Vec::new();
+    for asked in fields {
+        let there = given(asked).iter().all(|name| {
+            !answers.get(name).is_empty()
+                && !wrong.iter().any(|(held, _)| held == name)
+                && out.iter().any(|held| {
+                    held.name == *name && !listed.is_some_and(|listed| gone(held, answers, listed))
+                })
+        });
+        if there {
+            out.push(asked);
+        }
+    }
+    out
+}
+
+/// What a button's form says it asked for, of what depends on an answer: a
+/// press without one of those has left it out, and any other has yet to be
+/// asked for it.
+const ASKED: &str = "_asked";
+
+/// What says that a button asked for each of `ready`, of those that depend
+/// on an answer.
+pub(super) fn now_asked(ready: &[&PageField]) -> String {
+    ready
+        .iter()
+        .filter(|asked| !given(asked).is_empty())
+        .map(|asked| hidden(ASKED, &asked.name))
+        .collect()
+}
+
+/// Those of a button's `fields` that whoever sent `form` hasn't been asked
+/// for yet.
+pub(super) fn not_asked<'f>(
+    fields: &'f [PageField],
+    form: &[(String, String)],
+    answers: &Answers,
+) -> Vec<&'f str> {
+    fields
+        .iter()
+        .filter(|asked| {
+            !given(asked).is_empty()
+                && answers.all(asked).next().is_none()
+                && !form
+                    .iter()
+                    .any(|(name, value)| name == ASKED && *value == asked.name)
+        })
+        .map(|asked| asked.name.as_str())
+        .collect()
 }
 
 /// What a page's routes are called with to draw what it asks.
@@ -805,6 +948,8 @@ struct Asking<'a> {
     /// The fields drawn, and those they depend on, in the order asked.
     fields: &'a [&'a PageField],
     answers: &'a Answers,
+    /// The address of the page the fields are on, which fills what it can.
+    address: &'a [PageSegment],
 }
 
 /// A route's refusal, and the answer it was given, when it was given one.
@@ -871,6 +1016,7 @@ async fn offered(
         reader,
         fields,
         answers,
+        address,
     } = asking;
     let mut out: Listed = Vec::new();
     for asked in fields {
@@ -881,7 +1027,7 @@ async fn offered(
             .iter()
             .any(|held| choices.given.contains(&held.name) && gone(held, answers, &out));
         let mut values = asking.values(&choices.given);
-        let kept = super::kept::not_filled(app.table, &[], choices.route, &values, request);
+        let kept = super::kept::not_filled(app.table, address, choices.route, &values, request);
         let super::kept::Reads::With(kept) = kept else {
             out.push((asked.name.clone(), Vec::new()));
             continue;
@@ -892,12 +1038,12 @@ async fn offered(
         }
         let row = values.clone();
         values.extend(kept);
-        let Some((call, found)) = call(app, choices.route, request, &values) else {
+        let Some((call, found)) = call(app, address, choices.route, request, &values) else {
             return Err(asking.cant_ask(&choices.given));
         };
         let answered =
             crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
-        if super::kept::over(app.table, &[], choices.route, &row, &answered).is_some() {
+        if super::kept::over(app.table, address, choices.route, &row, &answered).is_some() {
             out.push((asked.name.clone(), Vec::new()));
             continue;
         }
@@ -1065,15 +1211,16 @@ fn rows(
         .collect()
 }
 
-/// `request` as a caller of route `number`, whose placeholders `values`
-/// fill, would send it.
+/// `request` as a caller of route `number`, whose placeholders the page's
+/// own `address` and then `values` fill, would send it.
 pub(super) fn call(
     app: &App<'_>,
+    address: &[PageSegment],
     number: u32,
     request: &Request,
     values: &[(String, String)],
 ) -> Option<(Request, Found)> {
-    super::pages::asked(app.table, &[], number, request, values).map(|(mut call, found)| {
+    super::pages::asked(app.table, address, number, request, values).map(|(mut call, found)| {
         if call.method == "HEAD" {
             call.method = HttpMethod::Get.name().to_string();
         }
@@ -1305,6 +1452,7 @@ async fn stepped(
             reader,
             fields: &fields,
             answers: &answers,
+            address: &[],
         };
         let refusal = match offered(app, executor, ctx, asking).await {
             Ok(choices) => {

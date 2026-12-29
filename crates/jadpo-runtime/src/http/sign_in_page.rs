@@ -311,7 +311,7 @@ impl At<'_> {
         number: u32,
         body: &Json,
     ) -> Response {
-        let Some((mut asked, found)) = call(self.app, number, request, &[]) else {
+        let Some((mut asked, found)) = call(self.app, &[], number, request, &[]) else {
             return runtime_failure(ROUTE_NOT_FOUND, self.request_id, None);
         };
         asked

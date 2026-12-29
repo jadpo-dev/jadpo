@@ -85,8 +85,10 @@ pub(super) async fn answer(
         response.route = label;
         return response;
     }
-    // What the buttons it draws are chosen from.
+    // What the buttons it draws are chosen from, and for the one pressed,
+    // what depends on what was answered.
     let mut listed = Vec::new();
+    let mut offered = None;
     if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
         let stage = stage(app, page, &response.body);
         let found = page.find.iter().flat_map(|find| &find.fields);
@@ -107,9 +109,38 @@ pub(super) async fn answer(
                 .flat_map(|button| &button.fields)
         });
         let fields = found.chain(fields);
-        match forms::listed(app, executor, ctx, request, request_id, fields, reader).await {
+        let on = forms::On {
+            request,
+            request_id,
+            reader,
+            address: &page.segments,
+            api: &page.api,
+        };
+        match forms::listed(app, executor, ctx, on, fields).await {
             Ok(found) => listed = found,
             Err(why) => response = *why,
+        }
+        offered = refused.as_mut().and_then(|refused| refused.offered.take());
+        let pressed = refused.as_mut().and_then(|refused| {
+            let button = refused.button.as_ref()?.of(page)?;
+            forms::depends(&button.fields).then_some((button, refused))
+        });
+        if response.status == 200
+            && offered.is_none()
+            && let Some((button, refused)) = pressed
+        {
+            let answers = &refused.answers;
+            match on.offer(app, executor, ctx, &button.fields, answers).await {
+                Ok(offer) => {
+                    for (name, words) in offer.wrong {
+                        if !refused.wrong.iter().any(|(held, _)| *held == name) {
+                            refused.wrong.push((name, words));
+                        }
+                    }
+                    offered = Some(offer.listed);
+                }
+                Err(why) => response = *why,
+            }
         }
     }
     if let Some(mut asking) = super::sign_in_page::instead(app, request, &response) {
@@ -120,6 +151,7 @@ pub(super) async fn answer(
         page,
         searched: &searched,
         listed: &listed,
+        offered: offered.as_ref(),
         people: &people,
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
         csrf: identity::csrf_token(app.table, request),
@@ -182,17 +214,7 @@ async fn pressed(
     let pressed = field(PRESS)
         .and_then(|press| press.split_once('.'))
         .and_then(|(stage, name)| {
-            let board = page.board.as_ref();
-            let rows = board.map_or(&page.list, |board| &board.rows);
-            let buttons = match (rows, board) {
-                (Some(list), _) if stage == EACH => &list.buttons,
-                (_, Some(board)) if stage == CARD => &board.buttons,
-                _ => {
-                    let held = page.stages.iter().find(|held| held.name == stage)?;
-                    &held.buttons
-                }
-            };
-            let button = buttons.iter().find(|held| held.name == name)?;
+            let button = button_at(page, stage, name)?;
             let row = button
                 .from
                 .iter()
@@ -217,18 +239,41 @@ async fn pressed(
         .and_then(|route| route.input.as_ref());
     let mut body = Vec::new();
     if let Some(input) = input {
-        let wrong = reader
+        let mut offered = None;
+        let mut wrong = reader
             .and_then(|reader| reader.problems(input.codec, &button.fields, &answers))
             .unwrap_or_default();
-        if !wrong.is_empty() {
+        // One that depends on another answer is asked for once that is
+        // given, and until then nothing is sent.
+        let later = forms::not_asked(&button.fields, &form, &answers);
+        wrong.retain(|(name, _)| !later.contains(&name.as_str()));
+        if wrong.is_empty()
+            && let Some(reader) = reader.filter(|_| forms::depends(&button.fields))
+        {
+            let on = forms::On {
+                request,
+                request_id,
+                reader,
+                address: &page.segments,
+                api: &page.api,
+            };
+            let offer = on
+                .offer(app, executor, ctx, &button.fields, &answers)
+                .await
+                .map_err(|refused| Refusal::of(*refused))?;
+            wrong = offer.wrong;
+            offered = Some(offer.listed);
+        }
+        if !wrong.is_empty() || !later.is_empty() {
             return Err(Box::new(Refusal {
                 response: Response {
-                    status: 422,
+                    status: if wrong.is_empty() { 200 } else { 422 },
                     ..Response::default()
                 },
                 button: Some(press),
                 answers,
                 wrong,
+                offered,
             }));
         }
         body = serde_json::Value::Object(forms::body(app, button.fields.iter(), &answers))
@@ -260,6 +305,7 @@ async fn pressed(
             button: Some(press),
             answers,
             wrong,
+            offered: None,
         }));
     }
     let to = match &button.goes_to {
@@ -281,6 +327,21 @@ async fn pressed(
         headers,
         ..Response::default()
     })
+}
+
+/// The button `name` of `page` where it says it is, at `stage`.
+fn button_at<'p>(page: &'p PagePlan, stage: &str, name: &str) -> Option<&'p PageButton> {
+    let board = page.board.as_ref();
+    let rows = board.map_or(&page.list, |board| &board.rows);
+    let buttons = match (rows, board) {
+        (Some(list), _) if stage == EACH => &list.buttons,
+        (_, Some(board)) if stage == CARD => &board.buttons,
+        _ => {
+            let held = page.stages.iter().find(|held| held.name == stage)?;
+            &held.buttons
+        }
+    };
+    buttons.iter().find(|held| held.name == name)
 }
 
 /// The address `to`, whose placeholders are those of `page`'s own.
@@ -397,7 +458,7 @@ fn nothing(
         status: 200,
         ..Response::default()
     };
-    if let Some(refused) = refused {
+    if let Some(refused) = refused.filter(|refused| refused.sent()) {
         let sent = &refused.response;
         response.status = sent.status;
         response.code.clone_from(&sent.code);
@@ -430,6 +491,10 @@ impl Pressed {
             row,
         }
     }
+
+    fn of<'p>(&self, page: &'p PagePlan) -> Option<&'p PageButton> {
+        button_at(page, &self.stage, &self.name)
+    }
 }
 
 /// Why pressing a button changed nothing, and what was filled in to press
@@ -439,15 +504,24 @@ struct Refusal {
     button: Option<Pressed>,
     answers: Answers,
     wrong: Vec<Wrong>,
+    /// What its choices may be, when that was asked before refusing it.
+    offered: Option<Listed>,
 }
 
 impl Refusal {
+    /// Whether it says why something wasn't done, not that a button has more
+    /// to ask first.
+    fn sent(&self) -> bool {
+        self.response.status != 200
+    }
+
     fn of(response: Response) -> Box<Refusal> {
         Box::new(Refusal {
             response,
             button: None,
             answers: Answers::default(),
             wrong: Vec::new(),
+            offered: None,
         })
     }
 }
@@ -638,6 +712,9 @@ pub(super) struct Shown<'a> {
     refused: Option<&'a Refusal>,
     /// What its buttons' answers are chosen from.
     listed: &'a Listed,
+    /// The same for the button just pressed, when some of its answers depend
+    /// on others.
+    offered: Option<&'a Listed>,
 }
 
 /// `response`, the page's route's answer, drawn. The headers the
@@ -654,7 +731,8 @@ fn drawn(
         let drawn = locales.and_then(|plan| body(app, shown, &response.body, locale, plan));
         match drawn {
             Some(mut drawn) => {
-                if let Some(refused) = shown.refused {
+                // Nothing was refused when there is only more to ask.
+                if let Some(refused) = shown.refused.filter(|refused| refused.sent()) {
                     let sent = &refused.response;
                     response.status = sent.status;
                     response.code.clone_from(&sent.code);
@@ -948,6 +1026,7 @@ fn press(
     let mut out = "<form method=\"post\">".to_string();
     let mut held = String::new();
     let mut waits = String::new();
+    let mut says = label.clone();
     if let Some(needs) = &button.needs
         && !met(needs, record)?
     {
@@ -957,7 +1036,7 @@ fn press(
     } else {
         // What was filled in to press this button is drawn again.
         let nothing = (Answers::default(), Vec::new());
-        let (answers, wrong) = shown
+        let pressed = shown
             .refused
             .filter(|refused| {
                 refused
@@ -965,12 +1044,23 @@ fn press(
                     .as_ref()
                     .is_some_and(|at| at.stage == stage && at.name == *name && at.row == row)
             })
-            .map_or((&nothing.0, &nothing.1), |refused| {
-                (&refused.answers, &refused.wrong)
-            });
-        for asked in &button.fields {
-            let at = format!("{own}-");
-            out.push_str(&reader.control(&at, asked, answers, wrong, shown.listed)?);
+            .map(|refused| (&refused.answers, &refused.wrong));
+        let (answers, wrong) = pressed.unwrap_or((&nothing.0, &nothing.1));
+        let listed = shown.offered.filter(|_| pressed.is_some());
+        let listed = listed.unwrap_or(shown.listed);
+        let at = format!("{own}-");
+        let ready = forms::ready(&button.fields, answers, wrong, Some(listed));
+        for asked in &ready {
+            out.push_str(&reader.control(&at, asked, answers, wrong, listed)?);
+        }
+        if forms::depends(&button.fields) {
+            out.push_str(&forms::now_asked(&ready));
+            // Until it has asked for everything, a press only asks for more.
+            if ready.len() < button.fields.len() {
+                let on = escape_html(&reader.own("page_continue", &[])?);
+                held = format!(" aria-label=\"{on}: {label}\"");
+                says = on;
+            }
         }
     }
     // Each its own key, so trying one button never uses up another's.
@@ -984,7 +1074,7 @@ fn press(
         out.push_str(&forms::hidden(&format!("{ROW}{param}"), value));
     }
     out.push_str(&format!(
-        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{label}</button>{waits}</form>"
+        "<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
     ));
     Some(out)
 }

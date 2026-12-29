@@ -325,7 +325,7 @@ impl Reader<'_> {
                 card,
             );
         }
-        let fields = self.asked(get("fields"), route, press_at);
+        let fields = self.asked(get("fields"), route, press_at, page.segments);
         let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
         let refused = self.button_refused(
             get("if_refused"),
@@ -468,6 +468,7 @@ impl Reader<'_> {
         given: Option<&(&'static str, ast::Member, Span)>,
         route: &RouteModel,
         press: Span,
+        page: &[Segment],
     ) -> Vec<FieldModel> {
         let before = self.out.len();
         let empty: Vec<FieldDef> = Vec::new();
@@ -477,7 +478,9 @@ impl Reader<'_> {
             .unwrap_or(&empty);
         let mut asked = Vec::new();
         let fields = match (given, input) {
-            (Some((_, member, _)), Some(input)) => self.fields(member, input, takes, &mut asked),
+            (Some((_, member, _)), Some(input)) => {
+                self.fields(member, input, takes, &mut asked, Some(page))
+            }
             (Some((_, _, key)), None) => {
                 self.report(
                     &rule::JOURNEY_BUTTON_INVALID,

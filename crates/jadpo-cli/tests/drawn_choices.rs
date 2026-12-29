@@ -267,6 +267,134 @@ routes ApiCoats {
 ",
     ),
     (
+        "domains/coats/entities/coat.jadpo",
+        "/// A coat, in every colour and size.\nentity Coat {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/coats/types/coat_view.jadpo",
+        "use coats/entities { Coat }\n\n/// A coat.\ntype CoatView = Output {\n    id: Coat.id\n    name: Text\n}\n",
+    ),
+    (
+        "domains/coats/types/line_input.jadpo",
+        "use coats/entities { Cut, Dye }\n\n/// What goes in a tote.\ntype LineInput = Input {\n    count: Int {\n        min: 1\n        max: 9\n    }\n    dye_id: Dye.id\n    cut_id: Cut.id\n}\n",
+    ),
+    (
+        "domains/coats/actions/show_coat.jadpo",
+        "use coats/entities { Coat }\nuse coats/types { CoatView }\n\n/// One coat.\naction show_coat(coat_id: Coat.id) -> CoatView {\n    return CoatView {\n        id: coat_id\n        name: \"Harbour coat\"\n    }\n}\n",
+    ),
+    (
+        "domains/coats/actions/list_coat_dyes.jadpo",
+        r#"use coats/actions { list_dyes }
+use coats/entities { Coat, Dye }
+use coats/types { DyeView }
+
+/// The colours one coat comes in.
+action list_coat_dyes(coat_id: Coat.id) -> List<DyeView> {
+    if (coat_id == Coat.id(Uuid("00000000-0000-4000-8000-0000000000e2"))) {
+        return [
+            DyeView {
+                id: Dye.id(Uuid("00000000-0000-4000-8000-0000000000a2"))
+                name: "Slate"
+            }
+        ]
+    }
+    return list_dyes()
+}
+"#,
+    ),
+    (
+        "domains/coats/actions/list_coat_cuts.jadpo",
+        "use coats/actions { list_cuts }\nuse coats/entities { Coat, Dye }\nuse coats/failures { DyeDropped }\nuse coats/types { CutView }\n\n/// The sizes of one coat in one colour.\naction list_coat_cuts(coat_id: Coat.id, dye_id: Dye.id) fails DyeDropped -> List<CutView> {\n    return attempt list_cuts(dye_id)\n}\n",
+    ),
+    (
+        "domains/coats/actions/add_coat.jadpo",
+        r#"use coats/entities { Tote }
+use coats/failures { ToteBought }
+use coats/types { LineInput }
+
+/// Puts coats in a tote.
+action add_coat(tote_id: Tote.id, input: LineInput) fails ToteBought -> Unit {
+    if (tote_id == Tote.id(Uuid("00000000-0000-4000-8000-0000000000b9"))) {
+        reject ToteBought
+    }
+}
+"#,
+    ),
+    (
+        "domains/coats/routes/api_shelf.jadpo",
+        r"use coats/actions { add_coat, list_coat_cuts, list_coat_dyes, show_coat }
+use coats/entities { Coat, Dye, Tote }
+use coats/types { CoatView, CutView, DyeView, LineInput }
+
+/// Looking at a coat, and putting it in a tote.
+routes ApiShelf {
+    prefix: /api/shelf
+
+    /// One coat.
+    GET /{coat_id: Coat.id} {
+        authentication: RouteAuthentication.none
+        output: CoatView
+        run: show_coat(coat_id)
+    }
+
+    /// The colours it comes in.
+    GET /{coat_id: Coat.id}/dyes {
+        authentication: RouteAuthentication.none
+        output: List<DyeView>
+        run: list_coat_dyes(coat_id)
+    }
+
+    /// Its sizes in one of them.
+    GET /{coat_id: Coat.id}/dyes/{dye_id: Dye.id}/cuts {
+        authentication: RouteAuthentication.none
+        output: List<CutView>
+        run: list_coat_cuts(coat_id, dye_id)
+    }
+
+    /// Puts coats in a tote.
+    POST /totes/{tote_id: Tote.id}/lines {
+        authentication: RouteAuthentication.none
+        input: LineInput
+        status: SuccessStatus.no_content
+        run: add_coat(tote_id, input)
+    }
+}
+",
+    ),
+    (
+        "domains/coats/pages/choose_coat.jadpo",
+        r"use coats/types { CutView, DyeView }
+
+/// A coat to choose.
+page ChooseCoat {
+    path: /coats/{coat_id}
+    load: GET /api/shelf/{coat_id}
+    actions: {
+        add: {
+            on_press: POST /api/shelf/totes/{tote_id}/lines
+            fields: {
+                count: {}
+                dye_id: {
+                    from: GET /api/shelf/{coat_id}/dyes
+                    name: DyeView.name
+                }
+                cut_id: {
+                    from: GET /api/shelf/{coat_id}/dyes/{dye_id}/cuts
+                    name: CutView.name
+                    left: CutView.in_stock
+                }
+            }
+            goes_to: /tote
+        }
+    }
+}
+",
+    ),
+    (
+        "domains/coats/pages/see_tote.jadpo",
+        "/// What someone has chosen.\npage SeeTote {\n    path: /tote\n    load: GET /api/coats/totes/{tote_id}\n}\n",
+    ),
+    (
         "domains/coats/journeys/get_coat.jadpo",
         r"use coats/entities { Purchase }
 use coats/types { CostView, CutView, DyeView, ToteView }
@@ -333,6 +461,28 @@ journey GetCoat {
     (
         "domains/coats/translations/en_gb.jadpo",
         r#"translations {
+    choose_coat: "{name}" {
+        actions: {
+            add: "Add it" {
+                fields: {
+                    count: "How many"
+                    dye_id: "Colour" {
+                        none: "No colours today."
+                    }
+                    cut_id: "Size" {
+                        none: "Nothing in that colour."
+                        left: {
+                            some: "{in_stock} left"
+                            none: "Sold out"
+                        }
+                    }
+                }
+            }
+        }
+    }
+    see_tote: "Your tote" {
+        none: "Nothing in your tote"
+    }
     get_coat: {
         form: {
             steps: {
@@ -381,7 +531,7 @@ journey GetCoat {
     ),
     (
         "policy.jadpo",
-        "use coats\n\npolicy {\n    actions: {\n        coats.buy_coat: [Access.public]\n        coats.list_cuts: [Access.public]\n        coats.list_dyes: [Access.public]\n        coats.show_cost: [Access.public]\n        coats.show_purchase: [Access.public]\n        coats.show_tote: [Access.public]\n        coats.start_tote: [Access.public]\n    }\n}\n",
+        "use coats\n\npolicy {\n    actions: {\n        coats.add_coat: [Access.public]\n        coats.buy_coat: [Access.public]\n        coats.list_coat_cuts: [Access.public]\n        coats.list_coat_dyes: [Access.public]\n        coats.list_cuts: [Access.public]\n        coats.list_dyes: [Access.public]\n        coats.show_coat: [Access.public]\n        coats.show_cost: [Access.public]\n        coats.show_purchase: [Access.public]\n        coats.show_tote: [Access.public]\n        coats.start_tote: [Access.public]\n    }\n}\n",
     ),
 ];
 
@@ -615,6 +765,111 @@ pub(crate) fn a_coat_is_chosen_and_bought(origin: &str, send: Send<'_>) {
     has(&html, &["It costs something else now.", "£40.00"]);
     let (status, html) = go(&html, &[], "send");
     assert_eq!(status, 303, "{html}");
+    a_coat_is_put_in_a_tote(origin, send);
+}
+
+const COAT: &str = "/coats/00000000-0000-4000-8000-0000000000e1";
+
+/// Someone with no script chooses a coat on its own page: each press asks
+/// for what depends on the last answer, and only the one that has them all
+/// calls the route.
+fn a_coat_is_put_in_a_tote(origin: &str, send: Send<'_>) {
+    let press = |html: &str, answers: &[(&str, &str)]| {
+        let mut fields = filled(html);
+        for (name, value) in answers {
+            fields.retain(|(held, _)| held != name);
+            fields.push(((*name).to_string(), (*value).to_string()));
+        }
+        fields.push(("_press".to_string(), pressed(html)));
+        let body: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", escaped(value)))
+            .collect();
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+            ("cookie", TOTE),
+        ];
+        send("POST", COAT, &headers, &body.join("&"))
+    };
+    let drawn = |(status, html): (u16, String), expected: u16| {
+        assert_eq!(
+            (status, heading(&html)),
+            (expected, "Harbour coat"),
+            "{html}"
+        );
+        html
+    };
+    let first = drawn(send("GET", COAT, &[("cookie", TOTE)], ""), 200);
+    has(&first, &["Moss", "Slate", "Rust", ">Continue</button>"]);
+    has(&first, &["aria-label=\"Continue: Add it\""]);
+    assert!(!first.contains("cut_id"), "{first}");
+    // Its own mistakes are said first, and the size isn't one of them.
+    let html = drawn(press(&first, &[("count", "")]), 422);
+    has(&html, &["count-wrong", "dye_id-wrong"]);
+    assert!(!html.contains("cut_id"), "{html}");
+    // A colour that was dropped since is chosen again.
+    let html = drawn(press(&first, &[("count", "2"), ("dye_id", RUST)]), 422);
+    has(&html, &["We stopped making that colour.", "value=\"2\""]);
+    assert!(!html.contains("cut_id"), "{html}");
+    let html = drawn(press(&html, &[("dye_id", MOSS)]), 200);
+    has(
+        &html,
+        &[
+            "Small",
+            "2 left",
+            "Large",
+            ">Add it</button>",
+            "value=\"2\"",
+        ],
+    );
+    assert!(
+        !html.contains("-wrong") && !html.contains("Check"),
+        "{html}"
+    );
+    // Asked for now, so a press without it leaves it out.
+    let without = drawn(press(&html, &[]), 422);
+    has(&without, &["cut_id-wrong"]);
+    // Another colour has no Small, so the size is chosen again.
+    let html = drawn(press(&html, &[("dye_id", SLATE), ("cut_id", SMALL)]), 422);
+    has(&html, &["Tiny", "Sold out", "Large", "cut_id-wrong"]);
+    assert!(!html.contains("Small"), "{html}");
+    let (status, html) = press(&html, &[("cut_id", LARGE)]);
+    assert_eq!(status, 303, "{html}");
+}
+
+/// Which button the only one drawn in `html` is.
+fn pressed(html: &str) -> String {
+    let (_, after) = html
+        .split_once("name=\"_press\" value=\"")
+        .expect("a button");
+    after.split('"').next().expect("its name").to_string()
+}
+
+#[test]
+fn a_page_asks_for_what_depends_on_an_answer() {
+    let (_dir, root) = project(FILES);
+    a_coat_is_put_in_a_tote("http://picnic.test", &|method, path, headers, body| {
+        let mut sent = vec![("host", "picnic.test")];
+        sent.extend(headers);
+        let response = match method {
+            "GET" => get_with(&root, path, &sent),
+            _ => crate::served_openapi::posted_with(&root, path, &sent, body),
+        };
+        (
+            response.status,
+            String::from_utf8(response.body).expect("text"),
+        )
+    });
+    // The page's own address says which colours there are.
+    let other = get_with(
+        &root,
+        "/coats/00000000-0000-4000-8000-0000000000e2",
+        &[("host", "picnic.test")],
+    );
+    let html = at(&other, 200, "Harbour coat");
+    has(&html, &["Slate"]);
+    assert!(!html.contains("Moss"), "{html}");
 }
 
 #[test]
