@@ -432,6 +432,18 @@ fn a_page_of_words_loads_nothing() {
             "journey.route_invalid: Nothing uses `{topic}` in the path of `About`",
         ),
         (
+            format!("{path}    sections: [story]\n    layout: Layout.tabs\n"),
+            "page.part_invalid: `layout:` has too little to lay out",
+        ),
+        (
+            format!("{path}    sections: [story]\n    layout: Layout.pile\n"),
+            "page.part_invalid: `layout:` doesn't say how the page is laid out",
+        ),
+        (
+            format!("{path}    load: GET /api/recipes\n    layout: Layout.tabs\n"),
+            "page.part_invalid: `layout:` is about one record or a page of words, and `GET /api/recipes` returns a list",
+        ),
+        (
             format!("{path}    show: [name]\n"),
             "journey.item_invalid: `About` has no `load:`",
         ),

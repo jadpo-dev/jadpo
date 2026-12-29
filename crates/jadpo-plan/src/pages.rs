@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    Board, ButtonModel, DialogPlace, JourneyModel, Link, Listing, Look, Opens, PageModel, People,
-    Person, Pressers, Price, Shows, journeys_in, pages_in,
+    Board, ButtonModel, DialogPlace, JourneyModel, Layout, Link, Listing, Look, Opens, PageModel,
+    People, Person, Pressers, Price, Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -23,9 +23,9 @@ use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep,
 use jadpo_std::pages::{
     Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked,
     PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind, PageForm, PageFound,
-    PageKept, PageLeave, PageLeft, PageLink, PageLinkCount, PageList, PageNeed, PageOpens,
-    PagePerson, PagePhoto, PagePhotos, PagePlan, PagePrice, PageRefusal, PageSegment, PageSite,
-    PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount, PageList, PageNeed,
+    PageOpens, PagePerson, PagePhoto, PagePhotos, PagePlan, PagePrice, PageRefusal, PageSegment,
+    PageSite, PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -918,6 +918,7 @@ impl Page<'_> {
             stages,
             description: None,
             sections: Vec::new(),
+            layout: None,
             people,
             api: self.api.clone(),
             record: self.record,
@@ -995,6 +996,7 @@ impl Page<'_> {
                         }
                         _ => None,
                     },
+                    text: jadpo_check::journeys::is_text(&lookup, output, name),
                 })
             })
             .collect()
@@ -1222,6 +1224,10 @@ impl Page<'_> {
             only: Vec::new(),
             description: word("description"),
             sections,
+            layout: model.layout.map(|layout| match layout {
+                Layout::Accordion => PageLayout::Accordion,
+                Layout::Tabs => PageLayout::Tabs,
+            }),
             facts,
             photo,
             price,

@@ -1550,6 +1550,39 @@ about: "About us" {
   them.
 - **Its address names no record.** `/help/{topic}` with nothing loaded would show
   the same page for every topic, so it is an error.
+- **Its sections can be [folded or put in tabs](#folding-and-tabs).**
+
+### Folding and tabs
+
+`layout:` says how a page lays out what it says at length:
+
+```jadpo fragment
+page Help {
+    path: /help
+    sections: [sending, returning, paying]
+    layout: Layout.accordion
+}
+```
+
+| Line | What it does |
+|---|---|
+| `layout: Layout.accordion` | Closes each section under its heading until someone opens it. Any number can be open. |
+| `layout: Layout.tabs` | Puts the headings side by side, with one section open, the first to begin with. On a phone they are one above the other. |
+
+On a page about one record, it is for the texts under `show:`, such as a
+garment's details and how to wash it. They come after the page's buttons, and
+anything else it shows, such as a number or a date, stays beside its name. Their
+words need nothing more.
+
+- **They open with no JavaScript,** by keyboard as well, and a screen reader says
+  which are open.
+- **Searching the page with the browser** finds words in a closed one, and opens
+  it.
+- **Tabs need two sections or texts,** and a page of a list or a board has
+  nothing for `layout:` to do.
+
+Use them when people come for one part of several. Leave short pages open: a
+heading that has to be pressed hides what is under it.
 
 ### A header and footer
 
@@ -4122,6 +4155,7 @@ classes, which stay the same from release to release:
 | `.page-<name>` | Every page of one journey, or a general page: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
 | `.primary`, `.secondary`, `.destructive`, `.quiet` | A main button, one beside it, one that deletes or cancels, and one that goes back |
+| `.accordion`, `.tabs` | Parts of a page closed under their headings, and parts side by side |
 | `.dialog`, `.side` | A panel a button opens over the page, and one at its side |
 | `.link` | A button that looks like a link |
 | `.needs` | Why a button can't be pressed yet |
@@ -4187,6 +4221,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
+| Sections or texts folded or in tabs, `layout:` | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
 | Something kept between visits, `keeps:` | Built, and drawn. |

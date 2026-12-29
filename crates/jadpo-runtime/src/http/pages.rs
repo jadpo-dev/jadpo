@@ -7,8 +7,8 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    ButtonLook, PageButton, PageField, PageLeave, PageLink, PageNeed, PagePlan, PageSegment,
-    PageStage, page_class,
+    ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
+    PageSegment, PageStage, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -686,13 +686,22 @@ fn plain(
         let mut inside = paragraphs(&say);
         let (buttons, links) = listing::link_parts(reader, page, false)?;
         inside.push_str(&buttons);
+        let mut sections = Vec::new();
         for section in &page.sections {
             let title = escape_html(&reader.says(&section.title)?);
-            inside.push_str(&format!("<section><h2>{title}</h2>"));
-            if let Some(say) = &section.say {
-                inside.push_str(&paragraphs(&reader.says(say)?));
+            let say = match &section.say {
+                Some(say) => paragraphs(&reader.says(say)?),
+                None => String::new(),
+            };
+            sections.push((format!("<h2>{title}</h2>"), say));
+        }
+        match page.layout {
+            Some(layout) => inside.push_str(&laid_out(layout, &sections)),
+            None => {
+                for (title, say) in sections {
+                    inside.push_str(&format!("<section>{title}{say}</section>"));
+                }
             }
-            inside.push_str("</section>");
         }
         inside.push_str(&links);
         Some(Body {
@@ -742,6 +751,32 @@ fn about(reader: Reader<'_>, page: &PagePlan, record: &Value, say: &str) -> Opti
 }
 
 /// `text`, a paragraph for each of its lines.
+/// `parts`, each a heading and what is under it, as HTML. Each is a
+/// `details`, so it opens with no script and from a keyboard, and finding a
+/// word on the page opens the part that has it. Of tabs one is open, and on a
+/// narrow screen, or in a browser that can't put them side by side, they are
+/// one above the other.
+fn laid_out(layout: PageLayout, parts: &[(String, String)]) -> String {
+    let (class, name) = match layout {
+        PageLayout::Accordion => ("accordion", ""),
+        PageLayout::Tabs => ("tabs", " name=\"tabs\""),
+    };
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut out = format!("<div class=\"{class}\">");
+    for (at, (title, text)) in parts.iter().enumerate() {
+        let open = match layout {
+            PageLayout::Tabs if at == 0 => " open",
+            _ => "",
+        };
+        out.push_str(&format!(
+            "<details{name}{open}><summary>{title}</summary><div>{text}</div></details>"
+        ));
+    }
+    out + "</div>"
+}
+
 fn paragraphs(text: &str) -> String {
     text.lines()
         .filter(|line| !line.trim().is_empty())
@@ -1349,7 +1384,27 @@ fn body(
         let more = component.more.as_ref();
         inside.push_str(&listing::more(reader, shown, more, &sent)?);
     }
-    inside.push_str(&listing::facts(reader, &page.facts, &record)?);
+    // What is said at length comes after what can be done.
+    let mut texts_said = String::new();
+    match page.layout {
+        Some(layout) => {
+            let (texts, facts): (Vec<_>, Vec<_>) =
+                page.facts.iter().cloned().partition(|fact| fact.text);
+            inside.push_str(&listing::facts(reader, &facts, &record)?);
+            let mut parts = Vec::new();
+            for fact in &texts {
+                let value = field(&record, &fact.field)?;
+                if !matches!(value, Value::None) {
+                    parts.push((
+                        escape_html(&reader.says(&fact.label)?),
+                        paragraphs(&reader.shows(value)?),
+                    ));
+                }
+            }
+            texts_said = laid_out(layout, &parts);
+        }
+        None => inside.push_str(&listing::facts(reader, &page.facts, &record)?),
+    }
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
         buttons.push_str(&press(
@@ -1364,6 +1419,7 @@ fn body(
     if !buttons.is_empty() {
         inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
     }
+    inside.push_str(&texts_said);
     inside.push_str(&listing::links(reader, page, false)?);
     Some(Body {
         about: about(reader, page, &record, &say)?,

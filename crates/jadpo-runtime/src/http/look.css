@@ -119,6 +119,20 @@ main:has(>.buttons)>:is(img.photo,.photos,[data-follows]:has(>img)){grid-area:1/
 main:has(>.buttons)>[data-follows]>.photo{margin-top:0}
 main:has(>.buttons)>:is(.photo,.photos,[data-follows]) .photo,main:has(>.buttons)>.photo{max-height:52rem}
 }
+.accordion,.tabs{margin-top:2rem;border-top:1px solid var(--line);interpolate-size:allow-keywords}
+:is(.accordion,.tabs)>details{border-bottom:1px solid var(--line)}
+:is(.accordion,.tabs)>details>summary{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.875rem 0;font-weight:600;cursor:pointer;list-style:none}
+:is(.accordion,.tabs)>details>summary::-webkit-details-marker{display:none}
+:is(.accordion,.tabs)>details>summary::after{content:"";flex:none;width:.5rem;height:.5rem;margin:-.25rem .25rem 0;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .16s}
+:is(.accordion,.tabs)>details[open]>summary::after{margin-top:.25rem;transform:rotate(225deg)}
+:is(.accordion,.tabs) summary:hover{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+:is(.accordion,.tabs) summary:focus-visible{border-radius:4px;outline:3px solid var(--text);outline-offset:2px}
+:is(.accordion,.tabs) h2{font:inherit}
+:is(.accordion,.tabs)>details>div{padding-bottom:1.25rem;color:var(--muted);text-wrap:pretty}
+:is(.accordion,.tabs)>details p+p{margin-top:.75rem}
+.accordion>details::details-content{height:0;overflow:clip;transition:height .16s,content-visibility .16s allow-discrete}
+.accordion>details[open]::details-content{height:auto}
+@supports selector(::details-content){@media(min-width:40.0625rem){.tabs{display:flex;flex-wrap:wrap;column-gap:1.5rem;border:0}.tabs>details{display:contents}.tabs>details>summary{padding:.625rem 0;border-bottom:2px solid transparent;color:var(--muted)}.tabs>details>summary::after{content:none}.tabs>details[open]>summary{border-color:var(--mark);color:var(--text);cursor:default;text-decoration:none;pointer-events:none}.tabs>details::details-content{order:1;width:100%;margin-top:-1px;border-top:1px solid var(--line)}.tabs>details>div{padding-top:1.25rem}}}
 .basket{list-style:none;padding:0;margin-top:1rem;border-top:1px solid var(--line)}
 .line{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.25rem 1rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
 .line .name{font-weight:600}
@@ -210,5 +224,5 @@ html:has(.dialog[open]){overflow:hidden}
 .needs{max-width:20rem;margin-top:.5rem;font-size:.875rem;line-height:1.4286;color:var(--muted)}
 button:focus-visible,a:is(.primary,.secondary):focus-visible,[class^=component-] a:focus-visible{outline:3px solid var(--text);outline-offset:2px}
 @media(max-width:40rem){main{padding:2rem 1.25rem}.site>div,.foot>ul{padding-inline:1.25rem}}
-@media(prefers-reduced-motion:reduce){*,.dialog::backdrop{transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,::before,::after,.dialog::backdrop,.accordion>details::details-content{transition:none!important}}
 }

@@ -412,6 +412,18 @@ fn a_page_of_words_is_drawn() {
             "<section><h2>How it began</h2><p>With clay.</p><p>And a wheel.</p></section>",
         ],
     );
+    // The same, folded under its heading.
+    let path = root.join(&page);
+    let written = std::fs::read_to_string(&path).expect("the page");
+    let folded = written.replace("[story]\n", "[story]\n    layout: Layout.accordion\n");
+    std::fs::write(&path, folded).expect("the page is written");
+    let html = at(&opened(&root, "/about", ""), 200, "About &lt;us&gt;");
+    has(
+        &html,
+        &[
+            "<div class=\"accordion\"><details><summary><h2>How it began</h2></summary><div><p>With clay.</p><p>And a wheel.</p></div></details></div>",
+        ],
+    );
 }
 
 #[test]

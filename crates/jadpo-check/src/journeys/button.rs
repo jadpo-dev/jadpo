@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use jadpo_db::{Db, Project};
-use jadpo_diag::{Diagnostic, Span, nearest, rule};
+use jadpo_diag::{Diagnostic, Rule, Span, nearest, rule};
 use jadpo_graph::Key;
 use jadpo_graph::body::{Expr as BodyExpr, Node};
 use jadpo_syntax::ast::{self, AstNode};
@@ -56,6 +56,20 @@ const LOOKS: &str = "Button";
 
 /// Where a dialog opens, `Dialog.side`, which only `dialog:` reads.
 const PLACES: &str = "Dialog";
+
+/// An item that is one of a few names, written `Button.secondary` after the
+/// item's own.
+pub(super) struct OneOf<'a, T> {
+    pub rule: &'static Rule,
+    pub kind: &'static str,
+    pub names: &'a [(&'static str, T)],
+    /// The one to write when what is written is near none of them.
+    pub usual: &'static str,
+    /// What the item is there to say.
+    pub says: &'static str,
+    pub not: &'static str,
+    pub reason: &'static str,
+}
 
 const ON_PRESS: Named = Named {
     item: "on_press",
@@ -846,11 +860,19 @@ impl Reader<'_> {
 
     /// `button: Button.secondary`.
     pub(super) fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
-        self.one_of(member, key, (LOOKS, &Look::NAMES, "secondary"), |(report, span)| {
-            report
-                .at(span, "not a kind of button")
-                .reason("A button is `Button.primary`, the one most people want, `Button.secondary`, beside it, or `Button.destructive`, which deletes or cancels. Left out, it is primary.")
-        })
+        self.one_of(
+            member,
+            key,
+            &OneOf {
+                rule: &rule::JOURNEY_BUTTON_INVALID,
+                kind: LOOKS,
+                names: &Look::NAMES,
+                usual: "secondary",
+                says: "how it looks",
+                not: "not a kind of button",
+                reason: "A button is `Button.primary`, the one most people want, `Button.secondary`, beside it, or `Button.destructive`, which deletes or cancels. Left out, it is primary.",
+            },
+        )
     }
 
     /// `dialog: Dialog.side`.
@@ -858,22 +880,24 @@ impl Reader<'_> {
         self.one_of(
             member,
             key,
-            (PLACES, &DialogPlace::NAMES, "center"),
-            |(report, span)| {
-                report
-                    .at(span, "not a place for a dialog")
-                    .reason("A dialog is `Dialog.center`, for a short question, or `Dialog.side`, for a longer form. On a phone both come up from the bottom.")
+            &OneOf {
+                rule: &rule::JOURNEY_BUTTON_INVALID,
+                kind: PLACES,
+                names: &DialogPlace::NAMES,
+                usual: "center",
+                says: "where it opens",
+                not: "not a place for a dialog",
+                reason: "A dialog is `Dialog.center`, for a short question, or `Dialog.side`, for a longer form. On a phone both come up from the bottom.",
             },
         )
     }
 
-    /// The one of `names` that an item is, written `Kind.name`.
-    fn one_of<T: Copy>(
+    /// The one of its names that an item is.
+    pub(super) fn one_of<T: Copy>(
         &mut self,
         member: &ast::Member,
         key: Span,
-        (kind, names, usual): (&str, &[(&'static str, T)], &'static str),
-        explain: impl FnOnce((Diagnostic, Span)) -> Diagnostic,
+        choice: &OneOf<'_, T>,
     ) -> Option<T> {
         let value = member.value();
         let written = value
@@ -886,29 +910,27 @@ impl Reader<'_> {
                 Some((tree::name_ref_text(&first)?, tree::name_ref_text(variant)?))
             });
         let found = written.as_ref().and_then(|(first, variant)| {
-            (first == kind)
-                .then(|| names.iter().find(|(name, _)| name == variant))?
+            (first == choice.kind)
+                .then(|| choice.names.iter().find(|(name, _)| name == variant))?
                 .map(|(_, held)| *held)
         });
         if found.is_none() {
-            let item = kind.to_lowercase();
             let span = value.map_or(key, |value| self.span(&value));
             let near = written
-                .and_then(|(_, variant)| nearest(&variant, names.iter().map(|(name, _)| *name)))
-                .unwrap_or(usual);
-            let what = if item == "button" {
-                "how it looks"
-            } else {
-                "where it opens"
-            };
-            let report = Diagnostic::new(
-                &rule::JOURNEY_BUTTON_INVALID,
-                format!("`{item}:` doesn't say {what}"),
-            );
+                .and_then(|(_, variant)| {
+                    nearest(&variant, choice.names.iter().map(|(name, _)| *name))
+                })
+                .unwrap_or(choice.usual);
+            let (item, kind) = (choice.kind.to_lowercase(), choice.kind);
             self.out.push(
-                explain((report, span.clone()))
-                    .next(format!("Write `{item}: {kind}.{near}`"))
-                    .edit(span, format!("{kind}.{near}")),
+                Diagnostic::new(
+                    choice.rule,
+                    format!("`{item}:` doesn't say {}", choice.says),
+                )
+                .at(span.clone(), choice.not)
+                .reason(choice.reason)
+                .next(format!("Write `{item}: {kind}.{near}`"))
+                .edit(span, format!("{kind}.{near}")),
             );
         }
         found

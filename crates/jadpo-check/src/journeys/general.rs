@@ -13,7 +13,7 @@ use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, Decl, Expr};
 
 use super::board::{self, Board, SortModel};
-use super::button::{self, ButtonModel, Look};
+use super::button::{self, ButtonModel, Look, OneOf};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
 use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
@@ -23,10 +23,11 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 15] = [
+pub const ITEMS: [&str; 16] = [
     "path",
     "load",
     "sections",
+    "layout",
     "refresh_on",
     "find_by",
     "found",
@@ -40,6 +41,26 @@ pub const ITEMS: [&str; 15] = [
     "component",
     "links",
 ];
+
+/// How a page lays out what it says at length, `Layout.tabs`. Only
+/// `layout:` reads it, so an app may still have a `Layout` of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// Each closed under its heading until it is opened.
+    Accordion,
+    /// Side by side, one of them open.
+    Tabs,
+}
+
+const LAYOUT: OneOf<'static, Layout> = OneOf {
+    rule: &rule::PAGE_PART_INVALID,
+    kind: "Layout",
+    names: &[("accordion", Layout::Accordion), ("tabs", Layout::Tabs)],
+    usual: "accordion",
+    says: "how the page is laid out",
+    not: "not a layout",
+    reason: "`Layout.accordion` closes each part under its heading until someone opens it, and `Layout.tabs` puts their headings side by side with one part open.",
+};
 
 /// What a page has only when it loads something.
 const LOADED: [&str; 11] = [
@@ -206,6 +227,8 @@ pub struct PageModel {
     pub component: Option<UseModel>,
     /// Each link by name, and the address it opens.
     pub links: Vec<Link>,
+    /// How its sections, or the texts it shows, are laid out.
+    pub layout: Option<Layout>,
 }
 
 /// One page read from its file.
@@ -446,6 +469,7 @@ impl<'a> Reader<'a> {
                 Some((member, _)) => self.sections(member),
                 None => Vec::new(),
             };
+            let layout = self.layout(get("layout"), sections.len(), "sections");
             if let Some((segments, span)) = read.address.clone() {
                 if let Some(param) = params(&segments).first() {
                     self.report(
@@ -469,6 +493,7 @@ impl<'a> Reader<'a> {
                     shows: Shows::Words { sections },
                     component: None,
                     links,
+                    layout,
                 }));
             }
             return read;
@@ -672,6 +697,27 @@ impl<'a> Reader<'a> {
                 return read;
             }
         };
+        let layout = match &shows {
+            Shows::Record { output, facts, .. } => {
+                let texts = facts
+                    .iter()
+                    .filter(|name| is_text(self.lookup, output, name))
+                    .count();
+                self.layout(get("layout"), texts, "show")
+            }
+            _ => {
+                if let Some((_, span)) = get("layout") {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`layout:` is about one record or a page of words, and `{load}` returns a list"),
+                        (span, "nothing to lay out"),
+                        "`layout:` says how a page's sections, or the texts it shows of a record, are laid out.",
+                        "Remove `layout:`",
+                    );
+                }
+                None
+            }
+        };
         let sort = match (&shows, listed) {
             (Shows::Record { .. } | Shows::Words { .. }, _) | (_, None) => {
                 if let Some((_, span)) = get("sort") {
@@ -727,9 +773,37 @@ impl<'a> Reader<'a> {
                 sort,
                 component,
                 links,
+                layout,
             }));
         }
         read
+    }
+
+    /// `layout: Layout.tabs`, for `parts` of what `item` lists.
+    fn layout(
+        &mut self,
+        written: Option<(&ast::Member, Span)>,
+        parts: usize,
+        item: &str,
+    ) -> Option<Layout> {
+        let (member, key) = written?;
+        let layout = self.one_of(member, key.clone(), &LAYOUT)?;
+        let needs = match layout {
+            Layout::Accordion => 1,
+            Layout::Tabs => 2,
+        };
+        if parts < needs {
+            let kind = if item == "show" { " `Text` field" } else { "" };
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`layout:` has too little to lay out",
+                (key, "nothing to move between"),
+                "`layout:` is for the sections of a page of words, or for the texts a page shows of a record. An accordion needs one of them, and tabs need two.",
+                format!("Add another{kind} to `{item}:`, or remove `layout:`"),
+            );
+            return None;
+        }
+        Some(layout)
     }
 
     /// The name of each section of a page of words, in order.
@@ -1622,4 +1696,10 @@ fn opened(member: &ast::Member) -> (Option<Expr>, Option<ast::MemberList>) {
         Some(Expr::RecordExpr(record)) => (record.expr(), record.member_list()),
         value => (value, member.block()),
     }
+}
+
+/// Whether the field `name` of `output` is text, which may be long.
+pub fn is_text(lookup: &Lookup<'_>, output: &str, name: &str) -> bool {
+    super::asked_type(lookup, output, name)
+        .is_some_and(|ty| lookup.structure(&ty) == Ty::Prim(Prim::Text))
 }

@@ -26,6 +26,10 @@ pub struct PagePlan {
     /// What such a page says after its own words, in order.
     #[serde(default)]
     pub sections: Vec<PageWords>,
+    /// How those are laid out, or the texts it shows of a record; `None`
+    /// for one after the other.
+    #[serde(default)]
+    pub layout: Option<PageLayout>,
     /// The address of the `WEBSOCKET` route whose messages bring it up to
     /// date while it is open.
     pub refresh_on: Option<Vec<PageSegment>>,
@@ -155,6 +159,16 @@ pub struct PageFact {
     pub label: TranslationEntry,
     /// For an enum, what each of its values is called.
     pub values: Option<TranslationEntry>,
+    /// Whether it is text, which a page may have a layout for.
+    #[serde(default)]
+    pub text: bool,
+}
+
+/// How a page lays out what it says at length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageLayout {
+    Accordion,
+    Tabs,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -449,7 +463,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 42] = [
+pub const LOOK_CLASSES: [&str; 44] = [
     "found",
     "site",
     "home",
@@ -470,6 +484,8 @@ pub const LOOK_CLASSES: [&str; 42] = [
     "destructive",
     "dialog",
     "side",
+    "accordion",
+    "tabs",
     "more",
     "rows",
     "answers",

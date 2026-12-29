@@ -56,7 +56,8 @@ pub use components::{ComponentModel, ComponentRead, SettingValue, components_in}
 pub use every_page::{PLACES, Site, has_site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{
-    Count, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows, models, pages_in,
+    Count, Layout, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows, is_text,
+    models, pages_in,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
