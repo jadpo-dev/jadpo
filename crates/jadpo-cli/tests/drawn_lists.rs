@@ -18,7 +18,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/entities/recipe.jadpo",
-        "use cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+        "use cooking/entities { Shelf }\nuse cooking/types { Course }\n\n/// Something to cook.\nentity Recipe {\n    id: Uuid\n    name: Text\n    course: Course\n    minutes: Int\n    vegetarian: Bool\n    source: Text?\n    times_cooked: Int\n    shelf_id: Shelf.id?\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
     ),
     (
         "domains/cooking/types/find_recipes.jadpo",
@@ -26,7 +26,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/types/recipe_row.jadpo",
-        "use cooking/entities { Recipe }\n\n/// A recipe in the list.\ntype RecipeRow = Output {\n    pick: [Recipe.id, Recipe.name, Recipe.minutes]\n}\n",
+        "use cooking/entities { Recipe }\n\n/// A recipe in the list.\ntype RecipeRow = Output {\n    pick: [Recipe.id, Recipe.name, Recipe.minutes, Recipe.course]\n}\n",
     ),
     (
         "domains/cooking/types/recipe_view.jadpo",
@@ -58,7 +58,55 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+    ),
+    (
+        "domains/cooking/entities/shelf.jadpo",
+        "/// Where its card is kept.\nentity Shelf {\n    id: Uuid\n    label: Text\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/types/pick_recipes.jadpo",
+        "use cooking/entities { Shelf }\nuse cooking/types { Course }\n\n/// What recipes are picked by, several of each.\ntype PickRecipes = Input {\n    courses: List<Course> {\n        optional: true\n    }\n    shelf_ids: List<Shelf.id> {\n        optional: true\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/types/shelf_view.jadpo",
+        "use cooking/entities { Shelf }\n\n/// A shelf to pick.\ntype ShelfView = Output {\n    pick: [Shelf.id, Shelf.label]\n}\n",
+    ),
+    (
+        "domains/cooking/queries/shelves.jadpo",
+        "use cooking/entities { Shelf }\nuse cooking/types { ShelfView }\n\n/// Every shelf.\nquery shelves() -> List<ShelfView> {\n    from: Shelf\n    order: [Shelf.label asc]\n    limit: 20\n}\n",
+    ),
+    (
+        "domains/cooking/queries/picked_recipes.jadpo",
+        "use cooking/entities { Recipe }\nuse cooking/types { PickRecipes, RecipeRow }\n\n/// The recipes that fit any of what was ticked, by name.\nquery picked_recipes(input: PickRecipes) -> List<RecipeRow> {\n    from: Recipe\n    where_present: Recipe.course in input.courses\n    where_present: Recipe.shelf_id in input.shelf_ids\n    order: [Recipe.name asc]\n    limit: 100\n}\n",
+    ),
+    (
+        "domains/cooking/routes/api_picks.jadpo",
+        "use cooking/actions { time_recipe }\nuse cooking/entities { Recipe }\nuse cooking/queries { picked_recipes, shelves }\nuse cooking/types { PickRecipes, RecipeRow, ShelfView, TimeRecipe }\n\n/// Recipes, by several things at once.\nroutes ApiPicks {\n    prefix: /api/picks\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: PickRecipes\n        output: List<RecipeRow>\n        run: picked_recipes(input)\n    }\n\n    /// What they are kept on.\n    GET /shelves {\n        authentication: RouteAuthentication.none\n        output: List<ShelfView>\n        run: shelves()\n    }\n\n    /// Says how long one really takes, and when it is eaten.\n    POST /{recipe_id: Recipe.id}/time {\n        authentication: RouteAuthentication.none\n        input: TimeRecipe\n        status: SuccessStatus.no_content\n        run: time_recipe(recipe_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/pages/pick_recipes.jadpo",
+        "use cooking/types { RecipeRow, ShelfView }\n\n/// Every recipe, by any of several courses and shelves.\npage SeePicks {\n    path: /picks\n    load: GET /api/picks\n    find_by: {\n        courses: {}\n        shelf_ids: {\n            from: GET /api/picks/shelves\n            name: ShelfView.label\n        }\n    }\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            time: {\n                on_press: POST /api/picks/{recipe_id}/time\n                fields: {\n                    minutes: {\n                        starts_at: RecipeRow.minutes\n                    }\n                    course: {\n                        starts_at: RecipeRow.course\n                    }\n                }\n            }\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/pages/see_cards.jadpo",
+        "use cooking/components { Cards }\nuse cooking/types { RecipeRow }\n\n/// The same, as cards.\npage SeeCards {\n    path: /cards\n    load: GET /api/picks\n    find_by: [courses]\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    component: Cards\n}\n",
+    ),
+    (
+        "domains/cooking/components/cards.jadpo",
+        "use cooking/types { RecipeRow }\n\n/// A recipe on each card.\ncomponent Cards {\n    takes: [RecipeRow]\n}\n",
+    ),
+    (
+        "domains/cooking/components/cards.html",
+        "<ul class=\"cards\">\n  {{ for recipe in data }}\n  <li>{{ recipe.name }}</li>\n  {{ end }}\n</ul>\n",
+    ),
+    (
+        "domains/cooking/types/time_recipe.jadpo",
+        "use cooking/types { Course }\n\n/// How long a recipe takes, and when it is eaten.\ntype TimeRecipe = Input {\n    minutes: Int {\n        min: 1\n    }\n    course: Course\n}\n",
+    ),
+    (
+        "domains/cooking/actions/time_recipe.jadpo",
+        "use cooking/entities { Recipe, RecipeNotFound }\nuse cooking/types { TimeRecipe }\n\n/// Changes how long a recipe takes, and when it is eaten.\naction time_recipe(recipe_id: Recipe.id, input: TimeRecipe) fails RecipeNotFound -> Unit {\n    attempt Recipe.update(recipe_id) {\n        set: {\n            minutes: input.minutes\n            course: input.course\n        }\n    }\n}\n",
     ),
 ];
 
@@ -93,6 +141,8 @@ pub(crate) fn files(target: Option<&str>) -> Vec<(&'static str, String)> {
     files
 }
 
+const FREEZER: &str = "00000000-0000-4000-8000-0000000000b1";
+const PANTRY: &str = "00000000-0000-4000-8000-0000000000b2";
 const SOUP: &str = "00000000-0000-4000-8000-0000000000a1";
 
 /// Each row's address and name, in order.
@@ -107,6 +157,127 @@ fn rows(html: &str) -> Vec<(&str, &str)> {
             Some((to, rest.split_once("</a>")?.0))
         })
         .collect()
+}
+
+/// Several courses and shelves ticked at once, by the address alone, in an
+/// order that was picked, as rows and as a component's cards.
+fn several_are_ticked(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
+    let opened = |path: &str| send("GET", path, &[], "");
+    sql(&format!(
+        "INSERT INTO shelf (id, label) VALUES ('{FREEZER}', 'Freezer'), ('{PANTRY}', 'Pantry');
+         UPDATE recipe SET shelf_id = '{FREEZER}' WHERE name IN ('Beef stew', 'Apple pie');
+         UPDATE recipe SET shelf_id = '{PANTRY}' WHERE name = 'Curry';"
+    ));
+    let names = |html: &str| -> Vec<String> {
+        let rows = rows(html);
+        rows.iter().map(|(_, name)| (*name).to_string()).collect()
+    };
+    let ticked = |html: &str, name: &str, value: &str| {
+        let (_, rest) = html
+            .split_once(&format!("name=\"{name}\" value=\"{value}\""))
+            .unwrap_or_else(|| panic!("no box for {name} {value}: {html}"));
+        rest.starts_with(" checked")
+    };
+    // Nothing ticked is everything, with nothing to call that.
+    let (status, all) = opened("/picks");
+    assert_eq!(status, 200, "{all}");
+    assert_eq!(names(&all).len(), 5, "{all}");
+    assert!(all.contains("type=\"checkbox\""), "{all}");
+    assert!(!ticked(&all, "courses", "starter"), "{all}");
+    // As a browser sends two boxes with one name, and as the route takes it.
+    let (status, two) = opened("/picks?courses=starter&courses=pudding");
+    assert_eq!(status, 200, "{two}");
+    assert_eq!(
+        names(&two),
+        ["Apple pie", "Soup &amp; &lt;bread&gt;"],
+        "{two}"
+    );
+    assert!(ticked(&two, "courses", "starter"), "{two}");
+    assert!(ticked(&two, "courses", "pudding"), "{two}");
+    assert!(!ticked(&two, "courses", "dinner"), "{two}");
+    let both = format!("/picks?courses=dinner&shelf_ids={FREEZER}&shelf_ids={PANTRY}");
+    let (_, found) = opened(&both);
+    assert_eq!(names(&found), ["Beef stew", "Curry"], "{found}");
+    assert!(ticked(&found, "shelf_ids", FREEZER), "{found}");
+    // What isn't one of them is said beside the boxes.
+    let (status, wrong) = opened("/picks?courses=dinner&courses=brunch");
+    assert_eq!(status, 422, "{wrong}");
+    assert!(wrong.contains("id=\"find-courses-wrong\""), "{wrong}");
+    assert!(ticked(&wrong, "courses", "dinner"), "{wrong}");
+
+    // Another order keeps what was ticked, and searching again keeps the
+    // order.
+    let to =
+        format!("?courses=dinner&amp;shelf_ids={FREEZER}&amp;shelf_ids={PANTRY}&amp;_sort=slowest");
+    assert!(found.contains(&format!("<a href=\"{to}\">")), "{found}");
+    let (_, slowest) = opened("/picks?courses=dinner&_sort=slowest");
+    assert_eq!(
+        names(&slowest),
+        ["Beef stew", "Fish pie", "Curry"],
+        "{slowest}"
+    );
+    assert!(
+        slowest.contains("<input type=\"hidden\" name=\"_sort\" value=\"slowest\">"),
+        "{slowest}"
+    );
+    assert_eq!(names(&opened("/picks?_sort=other").1), names(&all));
+
+    // A question starts at what the row has already, and at what was sent
+    // when that was refused.
+    let (_, curry) = found.split_once(">Curry</a>").expect("Curry's row");
+    let minutes = |value: &str| {
+        format!("name=\"minutes\" type=\"text\" inputmode=\"numeric\" value=\"{value}\"")
+    };
+    assert!(curry.contains(&minutes("45")), "{curry}");
+    let dinner = "name=\"course\" value=\"dinner\" checked";
+    assert!(curry.contains(dinner), "{curry}");
+    let held = |name: &str| {
+        let (_, rest) = curry
+            .split_once(&format!("name=\"{name}\" value=\""))
+            .expect("the field");
+        rest.split_once('"').expect("its value").0
+    };
+    let press = |minutes: &str| {
+        let body = format!(
+            "minutes={minutes}&course=dinner&_key={}{minutes}&_press={}&_row.recipe_id={}",
+            held("_key"),
+            held("_press"),
+            held("_row.recipe_id"),
+        );
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+        ];
+        send("POST", &both, &headers, &body)
+    };
+    let (status, none) = press("0");
+    assert_eq!(status, 422, "{none}");
+    assert!(none.contains(&minutes("0")), "{none}");
+    assert!(none.contains(&minutes("180")), "{none}");
+    assert_eq!(press("50").0, 303);
+    assert!(opened(&both).1.contains(&minutes("50")));
+
+    // A component is given them in that order, and isn't drawn for none.
+    let cards = |html: &str| -> Vec<String> {
+        let (_, rest) = html.split_once("<ul class=\"cards\">").expect("cards");
+        let (list, _) = rest.split_once("</ul>").expect("its end");
+        let items = list.split("<li>").skip(1);
+        items
+            .map(|item| item.split("</li>").next().unwrap_or_default().to_string())
+            .collect()
+    };
+    let (status, html) = opened("/cards?courses=dinner&_sort=slowest");
+    assert_eq!(status, 200, "{html}");
+    assert_eq!(cards(&html), ["Beef stew", "Fish pie", "Curry"], "{html}");
+    assert!(!html.contains("No card fits."), "{html}");
+    sql("DELETE FROM recipe WHERE course = 'starter';");
+    let (status, html) = opened("/cards?courses=starter");
+    assert_eq!(status, 200, "{html}");
+    assert!(
+        html.contains("<p class=\"none\">No card fits.</p>"),
+        "{html}"
+    );
+    assert!(!html.contains("class=\"cards\""), "{html}");
 }
 
 /// The whole of what someone with no script does: looks, narrows it down,
@@ -270,6 +441,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
             || html.contains("We don&#39;t have that recipe."),
         "{html}"
     );
+    several_are_ticked(origin, send, sql);
 }
 
 #[test]
