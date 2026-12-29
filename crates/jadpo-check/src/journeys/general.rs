@@ -17,6 +17,7 @@ use super::button::{self, ButtonModel, Look, OneOf};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
 use super::front::{Picture, Section};
+use super::records::{Chart, Timeline};
 use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
@@ -24,7 +25,7 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 17] = [
+pub const ITEMS: [&str; 19] = [
     "path",
     "load",
     "picture",
@@ -39,6 +40,8 @@ pub const ITEMS: [&str; 17] = [
     "photo",
     "price",
     "show",
+    "timeline",
+    "chart",
     "actions",
     "component",
     "links",
@@ -65,7 +68,7 @@ const LAYOUT: OneOf<'static, Layout> = OneOf {
 };
 
 /// What a page has only when it loads something.
-const LOADED: [&str; 11] = [
+const LOADED: [&str; 13] = [
     "found",
     "sort",
     "refresh_on",
@@ -75,6 +78,8 @@ const LOADED: [&str; 11] = [
     "photo",
     "price",
     "show",
+    "timeline",
+    "chart",
     "actions",
     "component",
 ];
@@ -247,6 +252,10 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The stages its record has been through.
+    pub timeline: Option<Timeline>,
+    /// A chart of the rows it lists.
+    pub chart: Option<Chart>,
     /// The orders its list can be put in; the first is the one it starts
     /// in.
     pub sort: Vec<SortModel>,
@@ -524,6 +533,8 @@ impl<'a> Reader<'a> {
                     keeps: false,
                     sort: Vec::new(),
                     shows: Shows::Words { picture, sections },
+                    timeline: None,
+                    chart: None,
                     component: None,
                     links,
                     layout,
@@ -743,6 +754,22 @@ impl<'a> Reader<'a> {
                 return read;
             }
         };
+        let timeline = match (&shows, get("timeline")) {
+            (Shows::Record { output, .. }, Some((member, key))) => {
+                self.timeline(member, key, output)
+            }
+            _ => None,
+        };
+        let chart = get("chart").and_then(|(member, key)| {
+            let item = match &shows {
+                Shows::List { rows, after: None }
+                | Shows::Record {
+                    rows: Some(rows), ..
+                } => Some(rows.item.as_str()),
+                _ => None,
+            };
+            self.chart(member, key, item)
+        });
         let layout = match &shows {
             Shows::Record { output, facts, .. } => {
                 let texts = facts
@@ -816,6 +843,8 @@ impl<'a> Reader<'a> {
                 found,
                 keeps,
                 shows,
+                timeline,
+                chart,
                 sort,
                 component,
                 links,
@@ -858,7 +887,7 @@ impl<'a> Reader<'a> {
         get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
         load: &str,
     ) {
-        for item in ["photo", "price", "show", "actions", "rows"] {
+        for item in ["photo", "price", "show", "timeline", "actions", "rows"] {
             if let Some((_, span)) = get(item) {
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -1251,7 +1280,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The field `value` names, when it is one of `of`: `GarmentView.price`.
-    fn field_of(&self, value: Option<&Expr>, of: &str) -> Option<String> {
+    pub(super) fn field_of(&self, value: Option<&Expr>, of: &str) -> Option<String> {
         let (first, rest) = value.and_then(tree::dotted)?;
         let [field] = rest.as_slice() else {
             return None;
@@ -1273,7 +1302,7 @@ impl<'a> Reader<'a> {
 
     /// The field of `output` that `value` names, which holds a list, and
     /// what each in it is.
-    fn listed(
+    pub(super) fn listed(
         &mut self,
         what: &str,
         value: Option<&Expr>,
@@ -1317,6 +1346,7 @@ impl<'a> Reader<'a> {
                 format!("`{what}:` isn't a list the page is given"),
                 (span, "not a list of what its route returns"),
                 match what {
+                    "timeline" => "A timeline shows the stages one of the record's fields lists.",
                     "rows" => {
                         "A page that shows one record can list the rows one of its fields holds."
                     }

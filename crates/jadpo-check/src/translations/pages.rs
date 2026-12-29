@@ -29,7 +29,7 @@ use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
     Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Price, Shows,
-    asked_type, components, components_in, has_site, journeys_in, pages_in, site,
+    Timeline, asked_type, components, components_in, has_site, journeys_in, pages_in, site,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -241,6 +241,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         }
         fact_words(&key, &symbol.name, &model.facts, &mut say);
         fact_hints(&key, &symbol.name, &model.facts, &mut say);
+        timeline_words(&key, &symbol.name, model.timeline.as_ref(), &mut say);
         let shown = written(&lookup, &model.output);
         photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         if let Some(rows) = &model.rows {
@@ -418,6 +419,28 @@ fn fact_words(
     }
 }
 
+/// What the stages a page's record has been through are called together.
+fn timeline_words(
+    key: &str,
+    page: &str,
+    timeline: Option<&Timeline>,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if timeline.is_none() {
+        return;
+    }
+    say(
+        format!("{key}.timeline"),
+        Kind::PageWords,
+        &Shown {
+            of: page.to_string(),
+            fields: Vec::new(),
+            ..Shown::default()
+        },
+        format!("The heading over the stages a record has been through, on the page `{page}`."),
+    );
+}
+
 /// What explains each of a page's facts, which one about a row has no room
 /// for.
 fn fact_hints(
@@ -562,6 +585,21 @@ fn general_words(
     }
     if let Some(rows) = model.rows() {
         row_words(lookup, key, page, rows, say);
+    }
+    timeline_words(key, page, model.timeline.as_ref(), say);
+    if model.chart.is_some() {
+        for (part, what) in [
+            ("chart", "What the chart is of"),
+            ("chart.across", "What the chart goes along"),
+            ("chart.up", "What the chart's numbers are"),
+        ] {
+            say(
+                format!("{key}.{part}"),
+                Kind::PageWords,
+                &nothing,
+                format!("{what}, on the page `{page}`."),
+            );
+        }
     }
     for order in &model.sort {
         say(

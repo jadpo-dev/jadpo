@@ -6,6 +6,7 @@
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
 mod syntax_examples;
 
+mod showing_records;
 mod support;
 
 mod across;

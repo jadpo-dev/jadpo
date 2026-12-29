@@ -506,7 +506,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
     assert_eq!(status, 200, "{html}");
     assert!(html.contains("<h1>Soup &amp; &lt;bread&gt;</h1>"), "{html}");
     for (name, value) in [
-        ("Course", "Starter"),
+        ("Course", "<span class=\"tag\">Starter</span>"),
         ("Minutes", "30"),
         ("Vegetarian", "Yes"),
         ("Times cooked", "0"),

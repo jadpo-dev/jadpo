@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod board;
+mod chart;
 mod client_metadata;
 mod component;
 pub(crate) mod confirmation;
@@ -91,9 +92,11 @@ pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;
 pub mod signed;
+mod table;
 pub mod test_passkeys;
 #[cfg(feature = "testing")]
 pub mod test_providers;
+mod timeline;
 mod trie;
 pub(crate) mod unsubscribe;
 pub mod uploads;

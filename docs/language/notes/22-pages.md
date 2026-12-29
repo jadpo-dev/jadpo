@@ -266,6 +266,20 @@ For the owner to confirm:
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
 | What it costs | One more read on every page. A page view is one request to whoever opens it, however many routes it calls (2026-12-29): a shop's list used three of a visitor's 120 a minute, so an office sharing an address ran out after 40 views. |
 
+## Showing records
+
+| Question | Recommendation, to confirm |
+|---|---|
+| When a list is a table | When `show:` has two fields or more. A page never says "table", since the same list is rows on a phone. |
+| What its headings do | They sort where `sort:` already has an order by that field. A page's words name the orders for a phone, which has no headings. |
+| What colours a tag | The journey that follows the stage. Any other enum is grey: a colour picked by its place in the list would mean nothing, and change when a value is added. |
+| How Jadpo knows a picture is of a person | The `id` beside it is the id of the entity people sign in as. Someone the app only keeps a record of, such as a customer with no account, has a square picture. |
+| `timeline:` | It names the field that lists the stages. Jadpo doesn't keep when each stage was reached, and a page can't show what its route doesn't return. Waiting for Richard to confirm the word. |
+| `chart:` with `across:` and `up:` | They say which field goes which way. Whether it is a line or bars follows from the first. Waiting for Richard to confirm the words. |
+| A chart of more than one set of numbers | Not yet. Two lines need a key and colours that everyone can tell apart, and no page needs one. |
+| Numbered pages | Not yet. A `Page` holds a cursor and no count, so nothing can say how many pages there are or open the ninth. Splitting a `List` into pages would read every row for each. It needs a `Page` that counts, which is area 6's. |
+| A tree of records | No. No page of ours has records inside records of the same kind. A list whose rows open the next page down does it with what there is, and is easier on a phone. |
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.
