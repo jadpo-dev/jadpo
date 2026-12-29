@@ -72,6 +72,73 @@ action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
 "#,
     ),
     (
+        "domains/gallery/actions/show_set.jadpo",
+        r#"use gallery/entities { Print, PrintNotFound }
+use gallery/queries { all_prints, print_by_id }
+use gallery/types { PrintView, SetView }
+
+/// A print beside all the others, which once cost twice as much.
+action show_set(print_id: Print.id) fails PrintNotFound -> SetView {
+    var print: PrintView = attempt print_by_id(print_id)
+    return SetView {
+        title: print.title
+        picture: print.picture
+        price: print.price
+        was_price: print.price * 2
+        others: all_prints()
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/set_view.jadpo",
+        r#"use gallery/entities { Print }
+use gallery/types { PrintView }
+
+/// A print, and the others.
+type SetView = Output {
+    title: Print.title
+    picture: Print.picture
+    price: Print.price
+    was_price: Print.price
+    others: List<PrintView>
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/show_set.jadpo",
+        r#"use gallery/types { PrintView, SetView }
+
+/// A print and the others, to move through.
+page ShowSet {
+    path: /sets/{print_id}
+    load: GET /api/prints/{print_id}/set
+    photo: SetView.picture {
+        follows: print_id
+        more: SetView.others {
+            photo: PrintView.picture
+        }
+    }
+    price: SetView.price {
+        was: SetView.was_price
+    }
+    actions: {
+        visit: {
+            on_press: POST /api/prints/visits
+            fields: {
+                print_id: {
+                    from: GET /api/prints
+                    name: PrintView.stage
+                    photo: PrintView.picture
+                }
+                guest: {}
+            }
+        }
+    }
+}
+"#,
+    ),
+    (
         "domains/gallery/components/covers.html",
         r#"<ul>
   {{ for print in data }}
@@ -277,7 +344,7 @@ page SeePrints {
     each: {
         goes_to: /prints/{print_id}
         photo: PrintView.picture
-        show: [price]
+        price: PrintView.price
     }
 }
 "#,
@@ -352,10 +419,10 @@ query print_by_id(print_id: Print.id) fails PrintNotFound -> PrintView {
     ),
     (
         "domains/gallery/routes/api_prints.jadpo",
-        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print }
+        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print, show_set }
 use gallery/entities { Print }
 use gallery/queries { all_prints, print_by_id }
-use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView }
+use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView, SetView }
 
 /// Prints.
 routes ApiPrints {
@@ -392,6 +459,13 @@ routes ApiPrints {
         run: hold_a_print(input)
     }
 
+    /// One beside the others.
+    GET /{print_id: Print.id}/set {
+        authentication: RouteAuthentication.none
+        output: SetView
+        run: show_set(print_id)
+    }
+
     /// One of them.
     GET /{print_id: Print.id} {
         authentication: RouteAuthentication.none
@@ -415,11 +489,28 @@ routes ApiPrints {
         each: "{title}" {
             say: "By {artist}, {stage}"
             photo: "The print {title}"
-            show: {
-                price: "Price"
-            }
         }
         none: "The wall is bare"
+    }
+    show_set: "{title}" {
+        say: "With all the others."
+        photo: "{title}, on its own" {
+            more: "{title}, by {artist}"
+        }
+        price: {
+            was: "Was {was_price}"
+        }
+        actions: {
+            visit: "Come and see one" {
+                fields: {
+                    print_id: "Which print?" {
+                        none: "The wall is bare"
+                        photo: "The print {title}"
+                    }
+                    guest: "Your name"
+                }
+            }
+        }
     }
     show_print: "{title}" {
         photo: "{title}, a print by {artist}"
@@ -722,9 +813,38 @@ pub(crate) fn each_page_shows_its_picture(
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].1.starts_with("The print Kelp"), "{found:?}");
     assert!(!found.iter().any(|(_, alt)| alt == own), "{found:?}");
+    a_print_among_others(&get(&format!("/sets/{id}")));
+    // One with no picture of its own has only the other's to show.
+    let html = get(&format!("/sets/{BARE}"));
+    assert!(html.contains("<div id=\"photo-1\"><div data-follows=\"print_id\"><template></template></div></div><div id=\"photo-2\"><img "), "{html}");
+    // What each costs is under its name in a list.
+    let html = get("/prints");
+    assert_eq!(html.matches("<p class=\"cost\">£40.00</p>").count(), 2);
     // Nothing is said of a picture there isn't, on its own page.
     let html = get(&format!("/sales/{BARE}"));
     assert!(!html.contains("class=\"photo\""), "{html}");
+}
+
+/// Several pictures to move through, what it costs and used to, and choices
+/// with short names as small buttons.
+fn a_print_among_others(html: &str) {
+    // Its own is first, then each other that has one, and again smaller.
+    let alts: Vec<String> = pictures(html).into_iter().map(|(_, alt)| alt).collect();
+    let (own, other) = (
+        "Kelp & &lt;b&gt;tide&lt;/b&gt;, on its own",
+        "Kelp & &lt;b&gt;tide&lt;/b&gt;, by Una",
+    );
+    // The first is there twice each time, once set aside for the script.
+    assert_eq!(alts[..6], [own, own, other, own, own, other], "{html}");
+    assert!(html.contains("<li><a href=\"#photo-2\"><img "), "{html}");
+    assert!(!html.contains("photo-3"), "{html}");
+    assert!(
+        html.contains(
+            "</h1><p class=\"cost\">£40.00 <s>Was £80.00</s></p><p>With all the others.</p>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("<div class=\"choices brief\">"), "{html}");
 }
 
 #[test]

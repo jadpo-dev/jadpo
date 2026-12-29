@@ -4,7 +4,7 @@
 
 use jadpo_std::email::escape_html;
 use jadpo_std::files::{DOWNLOADS, shown_inline};
-use jadpo_std::pages::PagePhoto;
+use jadpo_std::pages::{PagePhoto, PagePhotos};
 use jadpo_value::Value;
 
 use super::forms::Reader;
@@ -33,6 +33,37 @@ pub(super) fn drawn(
         "<img class=\"photo\" src=\"{}\" alt=\"{}\" decoding=\"async\" data-file=\"{file}\">",
         escape_html(url),
         escape_html(&shows)
+    ))
+}
+
+/// `lead`, the picture drawn already, and those `more` lists after it, in a
+/// strip that is moved along by hand or by the small ones under it. `title`
+/// is what the page is called, escaped. `lead` alone when there are no more.
+pub(super) fn several(
+    reader: Reader<'_>,
+    more: &PagePhotos,
+    record: &Value,
+    lead: String,
+    title: &str,
+) -> Option<String> {
+    let Value::List(rest) = field(record, &more.field)? else {
+        return None;
+    };
+    let mut all = vec![lead];
+    for one in rest.iter() {
+        all.push(drawn(reader, &more.photo, one, false)?);
+    }
+    all.retain(|photo| !photo.is_empty());
+    if all.len() < 2 {
+        return Some(all.concat());
+    }
+    let (mut strip, mut small) = (String::new(), String::new());
+    for (at, photo) in (1..).zip(&all) {
+        strip.push_str(&format!("<div id=\"photo-{at}\">{photo}</div>"));
+        small.push_str(&format!("<li><a href=\"#photo-{at}\">{photo}</a></li>"));
+    }
+    Some(format!(
+        "<div class=\"photos\"><div id=\"photos\" role=\"region\" aria-label=\"{title}\" tabindex=\"0\">{strip}</div><ul>{small}</ul></div>"
     ))
 }
 

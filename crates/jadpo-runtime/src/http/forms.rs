@@ -53,6 +53,10 @@ pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
 
 /// More choices than this are a list that opens, rather than all shown.
 const SHOWN: usize = 7;
+/// Names no longer than this are small buttons side by side, such as sizes,
+/// and there may be this many of those.
+const BRIEF: usize = 12;
+const BRIEF_SHOWN: usize = 16;
 /// Text that may be longer than this is written in a box of several lines.
 const ONE_LINE: u64 = 200;
 
@@ -616,7 +620,14 @@ impl Reader<'_> {
         // A picture has no place in a closed list, nor has a component.
         let pictured = options.iter().any(|(.., photo)| !photo.is_empty())
             || matches!(asks, Asks::Record(choices) if choices.component.is_some());
-        if !many && (any.is_some() || (options.len() > SHOWN && !pictured)) {
+        let brief = !many
+            && any.is_none()
+            && matches!(asks, Asks::Record(choices) if choices.component.is_none())
+            && choices_of(listed, name)
+                .iter()
+                .all(|one| one.price.is_none() && one.name.chars().count() <= BRIEF);
+        let shown = if brief { BRIEF_SHOWN } else { SHOWN };
+        if !many && (any.is_some() || (options.len() > shown && !pictured)) {
             let choose = match any {
                 Some(any) => any,
                 None => self.own("page_choose", &[])?,
@@ -637,8 +648,9 @@ impl Reader<'_> {
             out.push_str("</select></div>");
             return Some(out);
         }
+        let look = if brief { " brief" } else { "" };
         let mut out = format!(
-            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices\">"
+            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices{look}\">"
         );
         for (at, (value, words, gone, photo)) in options.into_iter().enumerate() {
             let held = if gone { " disabled" } else { "" };

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
     Board, ButtonModel, JourneyModel, Link, Listing, Look, Opens, PageModel, People, Person,
-    Pressers, Shows, journeys_in, pages_in,
+    Pressers, Price, Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -23,9 +23,9 @@ use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep,
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked, PageChoices,
     PageCounts, PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLeave, PageLeft,
-    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan,
-    PageRefusal, PageSegment, PageSite, PageSort, PageStage, PageStep, PageWords, SignInByEmail,
-    SignInPage,
+    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos,
+    PagePlan, PagePrice, PageRefusal, PageSegment, PageSite, PageSort, PageStage, PageStep,
+    PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -914,6 +914,7 @@ impl Page<'_> {
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
             photo: self.photo(&key, model.photo.as_ref())?,
+            price: None,
             list: match &model.rows {
                 Some(rows) => {
                     let held = self.table.routes.get(self.load? as usize)?.output?;
@@ -946,6 +947,23 @@ impl Page<'_> {
             field: field.clone(),
             words: self.entry(&format!("{key}.photo"))?,
             follows: None,
+            more: None,
+        }))
+    }
+
+    /// What a record costs, worded under `key`; `None` when what is said of
+    /// its old price has no words.
+    #[allow(clippy::option_option)]
+    fn price(&self, key: &str, price: Option<&Price>) -> Option<Option<PagePrice>> {
+        let Some(price) = price else {
+            return Some(None);
+        };
+        Some(Some(PagePrice {
+            field: price.field.clone(),
+            was: match &price.was {
+                Some(was) => Some((was.clone(), self.entry(&format!("{key}.price.was"))?)),
+                None => None,
+            },
         }))
     }
 
@@ -1057,6 +1075,7 @@ impl Page<'_> {
             none,
             opens: rows.opens.as_ref().map(opened),
             photo: self.photo(&each, rows.photo.as_ref())?,
+            price: self.price(&each, rows.price.as_ref())?,
             facts: self.facts(&each, &rows.item, &rows.facts)?,
             buttons: self.pressed(&each, &rows.buttons),
             more: match after {
@@ -1078,11 +1097,14 @@ impl Page<'_> {
         };
         let mut board = None;
         let mut photo = None;
+        let mut price = None;
         let (facts, buttons, list) = match &model.shows {
             Shows::Record {
                 output,
                 photo: held,
                 follows,
+                more,
+                price: costs,
                 facts,
                 buttons,
                 rows,
@@ -1090,7 +1112,19 @@ impl Page<'_> {
                 photo = self.photo(&key, held.as_ref())?;
                 if let Some(photo) = &mut photo {
                     photo.follows.clone_from(follows);
+                    if let Some(more) = more {
+                        photo.more = Some(Box::new(PagePhotos {
+                            field: more.field.clone(),
+                            photo: PagePhoto {
+                                field: more.photo.clone(),
+                                words: word("photo.more")?,
+                                follows: None,
+                                more: None,
+                            },
+                        }));
+                    }
                 }
+                price = self.price(&key, costs.as_ref())?;
                 let list = match rows {
                     Some(rows) => {
                         Some(self.list(&key, output, rows, load?, Some(word("none")?), None)?)
@@ -1179,6 +1213,7 @@ impl Page<'_> {
             sections,
             facts,
             photo,
+            price,
             list,
             board,
             sort: match model.sort.is_empty() {

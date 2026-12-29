@@ -16,7 +16,7 @@ pub const SCRIPT: &str = include_str!("page.js");
 /// can keep it for good.
 pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-6acb6d6e.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-asttbnKJfsHYEoh1K5omv45PnH+RFu/fjQSzxlJ1+pw=";
+const SCRIPT_HASH: &str = "sha256-uMuuT4T3JpJAKb4s49cvrVv5yYCGy5wMvlyHEFc/5ac=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");

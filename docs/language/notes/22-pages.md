@@ -184,6 +184,11 @@ For the owner to confirm:
 | Whether what it shows must be worded | Yes, always. A picture nobody describes is lost on whoever can't see it, and is the most common fault on the web. |
 | When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
 | How a page's photo changes with a choice (Richard, 2026-12-29) | `follows:` in the photo, naming the answer. Written rather than assumed, since a choice's picture isn't always of the same thing: the paper a present is wrapped in, say. |
+| How a page has several photos (2026-12-29) | `more:` in the photo, naming a list its route returns and the file in each. A `photos:` of its own would leave two ways to write the first one, which `follows:` and a list's rows need alone. |
+| How people move through them | A strip that scrolls, and links to each part of it. It works with no script, by touch, mouse and keyboard. |
+| How a price is written | `price:`, with `was:` inside. As a named fact in `show:`, a price looks like any other detail, and an old one couldn't be crossed out. It is `price:` in a field's choices too. |
+| Whether an old price needs words | Yes. Many screen readers don't say that text is crossed out, so a page would read out two prices. |
+| When choices are small buttons | When every name is 12 characters or fewer and none has a price, up to 16 of them. Decided by Jadpo, so there is nothing to write, and one long name makes them a list again. |
 | Whether the address changes with the choice, so a link opens it chosen | Not yet. |
 | Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
 

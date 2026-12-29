@@ -549,6 +549,44 @@ fn a_photo_is_a_file_its_route_returns_and_is_put_into_words() {
 }
 
 #[test]
+fn a_price_is_money_and_more_photos_are_a_list_its_route_returns() {
+    let told = |from: &str, to: &str| {
+        let mut all = PICTURED.to_vec();
+        all.push((RECORD, from, to));
+        with(&all)
+    };
+    let photo = "photo: RecipeView.picture";
+    for (to, message) in [
+        (
+            "price: RecipeView.name",
+            "`price:` isn't money the page is given",
+        ),
+        (
+            "photo: RecipeView.picture { more: RecipeView.name }",
+            "`more:` isn't a list the page is given",
+        ),
+    ] {
+        let found = told(photo, to);
+        assert!(
+            found.contains(&format!("{RECORD} page.part_invalid: {message}")),
+            "{found:#?}"
+        );
+    }
+    let mut all = PICTURED.to_vec();
+    all.push((
+        LIST,
+        "    each: {",
+        "    price: RecipeRow.name\n    each: {",
+    ));
+    let found = with(&all);
+    assert!(
+        found.iter().any(|told| told
+            .contains("`price:` is about one record, and `GET /api/recipes` returns a list")),
+        "{found:#?}"
+    );
+}
+
+#[test]
 fn a_wording_writes_an_enum_as_the_language_files_call_it() {
     let written = (
         WORDS,

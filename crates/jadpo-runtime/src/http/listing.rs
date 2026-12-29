@@ -18,8 +18,8 @@ use jadpo_value::{Value, order as value_order};
 
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
-use super::photo;
 use super::{App, Request, Response, percent_encode};
+use super::{photo, price};
 use crate::{Ctx, Executor};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -368,6 +368,9 @@ pub(super) fn laid(
                 out.push_str(&photo::drawn(reader, photo, &item, true)?);
             }
             out.push_str(&name(reader, &list.each, list.opens.as_ref(), row, "span")?);
+            if let Some(price) = &list.price {
+                out.push_str(&price::drawn(reader, price, &item)?);
+            }
             out.push_str(&facts(reader, &list.facts, &item)?);
             out.push_str(&pressed(row)?);
             out.push_str("</li>");

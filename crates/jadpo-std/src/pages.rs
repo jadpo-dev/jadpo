@@ -49,6 +49,9 @@ pub struct PagePlan {
     pub facts: Vec<PageFact>,
     /// The picture shown at every stage.
     pub photo: Option<PagePhoto>,
+    /// What its record costs.
+    #[serde(default)]
+    pub price: Option<PagePrice>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
     /// The cards of a board.
@@ -124,6 +127,25 @@ pub struct PagePhoto {
     /// The answer of one of the page's buttons whose choice's picture takes
     /// its place.
     pub follows: Option<String>,
+    /// The pictures after it.
+    #[serde(default)]
+    pub more: Option<Box<PagePhotos>>,
+}
+
+/// The rest of a record's pictures (area 22, "Several photos").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePhotos {
+    /// The record's field that lists them.
+    pub field: String,
+    pub photo: PagePhoto,
+}
+
+/// What a record costs (area 22, "Prices").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePrice {
+    pub field: String,
+    /// The field that holds what it cost before, and what is said of that.
+    pub was: Option<(String, TranslationEntry)>,
 }
 
 /// One field of a page's record, shown beside its name.
@@ -149,6 +171,9 @@ pub struct PageList {
     /// The page a row opens.
     pub opens: Option<PageOpens>,
     pub photo: Option<PagePhoto>,
+    /// What each costs.
+    #[serde(default)]
+    pub price: Option<PagePrice>,
     /// The fields each shows beside their names.
     pub facts: Vec<PageFact>,
     /// What can be done with each.

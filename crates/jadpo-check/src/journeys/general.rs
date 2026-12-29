@@ -23,7 +23,7 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 14] = [
+pub const ITEMS: [&str; 15] = [
     "path",
     "load",
     "sections",
@@ -34,6 +34,7 @@ pub const ITEMS: [&str; 14] = [
     "rows",
     "each",
     "photo",
+    "price",
     "show",
     "actions",
     "component",
@@ -41,7 +42,7 @@ pub const ITEMS: [&str; 14] = [
 ];
 
 /// What a page has only when it loads something.
-const LOADED: [&str; 10] = [
+const LOADED: [&str; 11] = [
     "found",
     "sort",
     "refresh_on",
@@ -49,6 +50,7 @@ const LOADED: [&str; 10] = [
     "rows",
     "each",
     "photo",
+    "price",
     "show",
     "actions",
     "component",
@@ -109,6 +111,23 @@ pub struct Opens {
     pub from: Vec<(String, String)>,
 }
 
+/// What a record costs: the field that says, and the one that holds what it
+/// cost before.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Price {
+    pub field: String,
+    pub was: Option<String>,
+}
+
+/// The pictures after a record's first: the field that lists them, what each
+/// is, and the field of that with the file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Photos {
+    pub field: String,
+    pub item: String,
+    pub photo: String,
+}
+
 /// The rows of a list, and what each is for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Listing {
@@ -121,6 +140,7 @@ pub struct Listing {
     pub opens: Option<Opens>,
     /// The field each has a picture in.
     pub photo: Option<String>,
+    pub price: Option<Price>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     /// What can be done with each.
@@ -137,6 +157,9 @@ pub enum Shows {
         /// The answer of one of its buttons whose choice's picture takes
         /// that one's place.
         follows: Option<String>,
+        /// The pictures after that one.
+        more: Option<Photos>,
+        price: Option<Price>,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
         rows: Option<Listing>,
@@ -613,13 +636,26 @@ impl<'a> Reader<'a> {
                 let photo = get("photo").and_then(|(member, key)| {
                     let (value, held) = opened(member);
                     let field = self.photo_of(value.as_ref(), key, output)?;
-                    Some((field, self.follows(held, &buttons, read)))
+                    let (mut follows, mut more) = (None, None);
+                    for (what, member, key) in
+                        self.items(held, "a photo", &["follows", "more"], &[])
+                    {
+                        match what {
+                            "follows" => follows = self.follows(&member, key, &buttons, read),
+                            _ => more = self.more_photos(&member, key, output),
+                        }
+                    }
+                    Some((field, (follows, more)))
                 });
-                let (photo, follows) = photo.unzip();
+                let (photo, besides) = photo.unzip();
+                let (follows, more) = besides.unwrap_or_default();
+                let price = get("price").and_then(|(member, key)| self.price(member, key, output));
                 Shows::Record {
                     output: output.clone(),
                     photo,
-                    follows: follows.flatten(),
+                    follows,
+                    more,
+                    price,
                     facts,
                     buttons,
                     rows,
@@ -742,7 +778,7 @@ impl<'a> Reader<'a> {
         get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
         load: &str,
     ) {
-        for item in ["photo", "show", "actions", "rows"] {
+        for item in ["photo", "price", "show", "actions", "rows"] {
             if let Some((_, span)) = get(item) {
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -750,7 +786,7 @@ impl<'a> Reader<'a> {
                     (span, "not for a list"),
                     "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
                     match item {
-                        "actions" | "photo" => format!("Put `{item}:` in `each:`"),
+                        "actions" | "photo" | "price" => format!("Put `{item}:` in `each:`"),
                         _ => format!("Remove `{item}:`, or put it on the page a row opens"),
                     },
                 );
@@ -955,7 +991,7 @@ impl<'a> Reader<'a> {
                 &rule::PAGE_PART_INVALID,
                 "`photo:` holds nothing here",
                 (key.clone(), "a field alone"),
-                "Only the photo of a page about one record can follow what someone chooses on it.",
+                "Only the photo of a page about one record can follow what someone chooses on it, or have more after it.",
                 format!("Write `photo: {of}.<field>` alone"),
             );
         }
@@ -967,16 +1003,13 @@ impl<'a> Reader<'a> {
     /// of their own. `read` is whether the buttons had nothing wrong.
     fn follows(
         &mut self,
-        held: Option<ast::MemberList>,
+        held: &ast::Member,
+        key: Span,
         buttons: &[ButtonModel],
         read: bool,
     ) -> Option<String> {
-        let items = self.items(held, "a photo", &["follows"], &[]);
-        let (_, held, key) = items.first()?;
         let value = held.value();
-        let span = value
-            .as_ref()
-            .map_or_else(|| key.clone(), |value| self.span(value));
+        let span = value.as_ref().map_or(key, |value| self.span(value));
         let named = value
             .as_ref()
             .and_then(tree::dotted)
@@ -1069,6 +1102,84 @@ impl<'a> Reader<'a> {
         found.cloned()
     }
 
+    /// `more: GarmentView.others { photo: PhotoView.file }`: the pictures
+    /// after the first.
+    fn more_photos(&mut self, member: &ast::Member, key: Span, output: &str) -> Option<Photos> {
+        let (value, held) = opened(member);
+        let (field, item) = self.listed("more", value.as_ref(), key.clone(), output)?;
+        let items = self.items(held, "more photos", &["photo"], &[]);
+        let Some((_, member, key)) = items.first() else {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`more:` doesn't say where each picture is",
+                (key, "no `photo:`"),
+                "Each of them is a record, and one of its fields holds the file.",
+                format!("Write `more: {output}.{field} {{ photo: {item}.<field> }}`"),
+            );
+            return None;
+        };
+        let photo = self.photo_of(member.value().as_ref(), key.clone(), &item)?;
+        Some(Photos { field, item, photo })
+    }
+
+    /// `price: GarmentView.price { was: GarmentView.was_price }`.
+    fn price(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<Price> {
+        let (value, held) = opened(member);
+        let field = self.money("price", value.as_ref(), key, of)?;
+        let items = self.items(held, "a price", &["was"], &[]);
+        let was = match items.first() {
+            Some((_, member, key)) => {
+                Some(self.money("was", member.value().as_ref(), key.clone(), of)?)
+            }
+            None => None,
+        };
+        Some(Price { field, was })
+    }
+
+    /// The field of `of` that `value` names, which holds money.
+    fn money(&mut self, item: &str, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = self.field_of(value, of);
+        let all: Vec<String> = self
+            .lookup
+            .fields(of)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| {
+                matches!(
+                    self.lookup.structure(field.declared.strip_nullable()),
+                    Ty::Prim(Prim::Money)
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        let found = named.filter(|named| all.contains(named));
+        if found.is_none() {
+            let all: Vec<String> = all.iter().map(|held| format!("`{of}.{held}`")).collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("`{item}:` isn't money the page is given"),
+                (span, "not money its route returns"),
+                "A page says what a record costs from a `Money` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Give `{of}` a `Money` field, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found
+    }
+
+    /// The field `value` names, when it is one of `of`: `GarmentView.price`.
+    fn field_of(&self, value: Option<&Expr>, of: &str) -> Option<String> {
+        let (first, rest) = value.and_then(tree::dotted)?;
+        let [field] = rest.as_slice() else {
+            return None;
+        };
+        (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
+            .then(|| tree::name_ref_text(field))?
+    }
+
     /// `rows: BasketView.lines`: the list the page's record holds, as its
     /// field and what each row is.
     pub(super) fn rows(
@@ -1077,18 +1188,26 @@ impl<'a> Reader<'a> {
         key: Span,
         output: &str,
     ) -> Option<(String, String)> {
-        let value = member.value();
-        let span = value.as_ref().map_or(key, |value| self.span(value));
-        let named = value
-            .as_ref()
-            .and_then(tree::dotted)
-            .and_then(|(first, rest)| {
-                let [field] = rest.as_slice() else {
-                    return None;
-                };
-                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
-                    .then(|| tree::name_ref_text(field))?
-            });
+        self.listed("rows", member.value().as_ref(), key, output)
+    }
+
+    /// The field of `output` that `value` names, which holds a list, and
+    /// what each in it is.
+    fn listed(
+        &mut self,
+        what: &str,
+        value: Option<&Expr>,
+        key: Span,
+        output: &str,
+    ) -> Option<(String, String)> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = value.and_then(tree::dotted).and_then(|(first, rest)| {
+            let [field] = rest.as_slice() else {
+                return None;
+            };
+            (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                .then(|| tree::name_ref_text(field))?
+        });
         let lists: Vec<(String, String)> = self
             .lookup
             .fields(output)
@@ -1115,9 +1234,14 @@ impl<'a> Reader<'a> {
                 .collect();
             self.report(
                 &rule::PAGE_PART_INVALID,
-                "`rows:` isn't a list the page is given",
+                format!("`{what}:` isn't a list the page is given"),
                 (span, "not a list of what its route returns"),
-                "A page that shows one record can list the rows one of its fields holds.",
+                match what {
+                    "rows" => {
+                        "A page that shows one record can list the rows one of its fields holds."
+                    }
+                    _ => "A page about one record can show the pictures one of its fields lists.",
+                },
                 match all.is_empty() {
                     true => format!("Give `{output}` a field that is a `List` of an `Output`"),
                     false => format!("Use {}", crate::or_list(&all)),
@@ -1143,6 +1267,7 @@ impl<'a> Reader<'a> {
             item: item.to_string(),
             opens: None,
             photo: None,
+            price: None,
             facts: Vec::new(),
             buttons: Vec::new(),
         };
@@ -1152,7 +1277,7 @@ impl<'a> Reader<'a> {
         for (what, entry, key) in self.items(
             member.block(),
             "a list's `each:`",
-            &["goes_to", "photo", "show", "actions"],
+            &["goes_to", "photo", "price", "show", "actions"],
             &[],
         ) {
             if what == "goes_to" {
@@ -1161,6 +1286,10 @@ impl<'a> Reader<'a> {
             }
             if what == "photo" {
                 out.photo = self.photo(&entry, key, item);
+                continue;
+            }
+            if what == "price" {
+                out.price = self.price(&entry, key, item);
                 continue;
             }
             if what == "show" {

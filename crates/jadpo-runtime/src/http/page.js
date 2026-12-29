@@ -219,6 +219,7 @@
       }
       mine?.remove();
       if (theirs) el.prepend(theirs.cloneNode());
+      up(el, '#photos')?.scrollTo(0, 0); // It is the first of several.
     }
   }
 

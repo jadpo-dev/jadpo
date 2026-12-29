@@ -28,8 +28,8 @@ use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
-    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Shows, asked_type,
-    components, components_in, has_site, journeys_in, pages_in, site,
+    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Price, Shows,
+    asked_type, components, components_in, has_site, journeys_in, pages_in, site,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -367,6 +367,26 @@ fn photo_words(
     }
 }
 
+/// What is said of the price a record had before, beside the one it has.
+fn price_words(
+    key: &str,
+    page: &str,
+    price: Option<&Price>,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if price.is_some_and(|price| price.was.is_some()) {
+        say(
+            format!("{key}.price.was"),
+            Kind::PageWords,
+            about,
+            format!(
+                "What the old price on the page `{page}` is, for whoever can't see it crossed out."
+            ),
+        );
+    }
+}
+
 /// What each of a page's facts is called.
 fn fact_words(
     key: &str,
@@ -412,6 +432,7 @@ fn row_words(
         format!("The text under each row of the page `{page}`."),
     );
     photo_words(&key, page, rows.photo.as_ref(), &row, say);
+    price_words(&key, page, rows.price.as_ref(), &row, say);
     fact_words(&key, page, &rows.facts, say);
     for button in &rows.buttons {
         button_words(lookup, &key, page, button, &row, say);
@@ -583,11 +604,24 @@ fn general_words(
         }
         Shows::Record {
             photo,
+            more,
+            price,
             facts,
             buttons,
             ..
         } => {
             photo_words(key, page, photo.as_ref(), &about, say);
+            if let Some(more) = more {
+                say(
+                    format!("{key}.photo.more"),
+                    Kind::PageWords,
+                    &written(lookup, &more.item),
+                    format!(
+                        "What each photo after the first on the page `{page}` shows, for whoever can't see it."
+                    ),
+                );
+            }
+            price_words(key, page, price.as_ref(), &about, say);
             fact_words(key, page, facts, say);
             presses(key, buttons, &about, say);
         }

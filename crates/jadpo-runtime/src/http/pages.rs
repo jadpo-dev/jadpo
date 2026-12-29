@@ -22,7 +22,6 @@ use super::kept::{self, Reads};
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, Sites, policy};
-use super::photo;
 use super::script::{Added, added};
 use super::trie::{Found, Methods, segments};
 use super::{
@@ -30,6 +29,7 @@ use super::{
     Request, Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode,
     placeholders, runtime_failure,
 };
+use super::{photo, price};
 use crate::ctx::PageReader;
 use crate::{Ctx, Executor};
 
@@ -1295,15 +1295,22 @@ fn body(
     };
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let mut inside = String::new();
+    if let Some(price) = &page.price {
+        inside = price::drawn(reader, price, &record)?;
+    }
     if !say.is_empty() {
-        inside = format!("<p>{}</p>", escape_html(&say));
+        inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
     }
     if let Some(held) = &page.photo {
         let own = photo::drawn(reader, held, &record, false)?;
         let follows = held.follows.as_ref();
-        inside.push_str(&match follows {
+        let lead = match follows {
             Some(answer) => followed(shown, stage, answer, &own, &sent),
             None => own,
+        };
+        inside.push_str(&match &held.more {
+            Some(more) => photo::several(reader, more, &record, lead, &escape_html(&title))?,
+            None => lead,
         });
     }
     if let Some(find) = &page.find {

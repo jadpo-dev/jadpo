@@ -269,6 +269,10 @@ nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
 values are the choices, by the words the language files give them
 ([Enums with wording](10-configuration-and-time.md#enums-with-wording)).
 
+Choices whose names are all 12 characters or fewer, such as sizes, are small
+buttons side by side, with `left:` underneath and any photo above. With a longer
+name or a `price:`, they are a list, one under another.
+
 An answer can be several things:
 
 | The field's type | What the page shows |
@@ -1721,6 +1725,79 @@ translations {
 - **The whole file is sent.** Jadpo doesn't make a smaller copy yet, so keep
   `max_size:` small.
 - **A `photo:` that isn't a `File`** its route returns is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Several photos
+
+A page about one record can have more photos after its first. `more:` names a
+list its route returns, and the field of each that holds the file:
+
+```jadpo fragment
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    photo: CoatView.photo {
+        more: CoatView.angles {
+            photo: AngleView.photo
+        }
+    }
+}
+```
+
+```jadpo fragment
+translations {
+    show_coat: "{name}" {
+        photo: "{name}, from the front" {
+            more: "{name}, {seen_from}"
+        }
+    }
+}
+```
+
+The words in `more:` say what each one shows, with the fields of what the list
+holds: here, `AngleView`.
+
+- **People swipe through them,** or press the small ones underneath. Neither
+  needs JavaScript.
+- **The first can still change** with what someone chooses:
+  [`follows:`](#choosing-before-a-button-is-pressed) goes beside `more:`.
+- **One with no picture is left out.**
+
+On a wide screen, a page with a photo and buttons has the photos on the left,
+and its title, price and buttons on the right.
+
+### Prices
+
+`price:` names the `Money` a record costs, and `was:` what it cost before:
+
+```jadpo fragment
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    price: CoatView.price {
+        was: CoatView.was_price
+    }
+}
+```
+
+```jadpo fragment
+translations {
+    show_coat: "{name}" {
+        price: {
+            was: "Was {was_price}"
+        }
+    }
+}
+```
+
+The price is under the title, with no label, and the old one is crossed out
+beside it. In `each:`, it is under each row's name.
+
+- **The old price is shown only when it was more.** With no `was_price`, or one
+  that is less or in another currency, the price is on its own.
+- **`was:` needs words,** since someone who can't see the page isn't told that a
+  price is crossed out.
+- **A `price:` that isn't `Money`** its route returns is
   [`page.part_invalid`](../errors/page.part_invalid.md).
 
 ## Buttons in a list
@@ -3990,6 +4067,9 @@ classes, which stay the same from release to release:
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
+| `.photos` | Several pictures of a record, and the small ones under them |
+| `.cost` | What a record costs, with its old price in an `s` |
+| `.brief` | Choices with short names, side by side |
 | `.links` | A page's links to other pages |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
@@ -4032,6 +4112,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | How many a list has, `found:` | Built, and drawn. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
+| Several photos of a record, `more:` | Built, and drawn. |
+| A record's price and its old one, `price:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
