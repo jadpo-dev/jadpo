@@ -1951,12 +1951,25 @@ fn expects_names(pool: &Pool, sql: &str) -> bool {
 }
 
 /// [`send`], asking in the same round trip for the names of the extensions'
-/// types the runtime reads when `op` is expected to need one. The question
-/// failing fails the statement, since in a transaction it aborts it.
+/// types the runtime reads when `op` is expected to need one.
 async fn send_asking(conn: &Conn, pool: &Pool, op: &Op<'_>, named: bool) -> Result<Done, Refused> {
-    if !matches!(op, Op::Query(sql, _) if expects_names(pool, sql)) {
-        return send(conn, op, named).await;
+    if matches!(op, Op::Query(sql, _) if expects_names(pool, sql)) {
+        // Boxed, so that a statement's future is no larger for it: every
+        // statement's was, by some 20,000 instructions a request.
+        Box::pin(send_beside_names(conn, pool, op, named)).await
+    } else {
+        send(conn, op, named).await
     }
+}
+
+/// `op` and the question about the names, sent together. The question
+/// failing fails the statement, since in a transaction it aborts it.
+async fn send_beside_names(
+    conn: &Conn,
+    pool: &Pool,
+    op: &Op<'_>,
+    named: bool,
+) -> Result<Done, Refused> {
     let ask = conn.client.query_typed(EXTENSION_TYPES, &[]);
     let (sent, answer) = both(send(conn, op, named), ask).await;
     match (sent, answer) {
