@@ -593,6 +593,9 @@ impl Page<'_> {
                     label: self.entry(&key)?,
                     hint: self.entry(&format!("{key}.hint")),
                     starts_as: field.starts_as.clone(),
+                    default: field.default.clone(),
+                    limits: field.limits,
+                    most: field.most,
                     asks: match &field.choices {
                         choices if field.many => {
                             self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?

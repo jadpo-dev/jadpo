@@ -58,6 +58,7 @@ mod counts;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
+mod fields;
 mod forms;
 mod front;
 pub mod grants;

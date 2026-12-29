@@ -334,6 +334,15 @@ pub struct PageField {
     /// The field of what a button is on that this starts as.
     pub starts_as: Option<String>,
     pub asks: Asks,
+    /// What it is when nobody answers, its `default:`, as a page sends it.
+    #[serde(default)]
+    pub default: Option<String>,
+    /// The least and the most a whole number may be, when it has both.
+    #[serde(default)]
+    pub limits: Option<(i64, i64)>,
+    /// The most characters text may have.
+    #[serde(default)]
+    pub most: Option<u64>,
 }
 
 /// How an answer is given.
@@ -468,7 +477,10 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 43] = [
+pub const LOOK_CLASSES: [&str; 46] = [
+    "switch",
+    "stepper",
+    "less",
     "front",
     "picked",
     "beside",

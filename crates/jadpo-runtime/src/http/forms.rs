@@ -14,6 +14,7 @@ use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Money, Rounding, Value, money};
 
+use super::fields;
 use super::look::Sites;
 use super::pages::{
     Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
@@ -53,8 +54,6 @@ pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
 
 /// More choices than this are a list that opens, rather than all shown.
 const SHOWN: usize = 7;
-/// Text that may be longer than this is written in a box of several lines.
-const ONE_LINE: u64 = 200;
 
 /// Whose words a page is drawn in.
 #[derive(Clone, Copy)]
@@ -522,12 +521,15 @@ impl Reader<'_> {
             ));
             described.push(format!("{id}-wrong"));
         }
-        let mut more = String::new();
-        if !described.is_empty() {
-            more = format!(" aria-describedby=\"{}\"", described.join(" "));
-        }
-        if told.is_some() {
-            more.push_str(" aria-invalid=\"true\"");
+        let more = pointing(&described, told.is_some());
+        let around = fields::Around {
+            id: &id,
+            label: &label,
+            about: &about,
+            more: &more,
+        };
+        if !search && let Some(control) = fields::control(asked, answers, &around) {
+            return Some(control);
         }
         let answer = answers.get(name);
         let value = escape_html(answer);
@@ -549,13 +551,19 @@ impl Reader<'_> {
                 ));
             }
             Asks::Text => {
-                let long = self
-                    .rule(asked.codec, |rules| rules.max_length)
-                    .is_some_and(|most| most > ONE_LINE);
+                let long = fields::long(asked).is_some();
                 if long || answer.contains('\n') {
+                    let room = fields::room(*self, asked, &id)?;
+                    let (counted, more) = match room.is_empty() {
+                        true => ("", more),
+                        false => {
+                            described.push(format!("{id}-most"));
+                            (" data-counted", pointing(&described, told.is_some()))
+                        }
+                    };
                     // A browser drops one line's end after the tag.
                     return Some(format!(
-                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{more}>\n{value}</textarea></div>"
+                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{counted}{more}>\n{value}</textarea>{room}</div>"
                     ));
                 }
                 return Some(typed("type=\"text\""));
@@ -834,6 +842,19 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The attributes that point what is answered with to what is said about
+/// it, and say that it is wrong.
+fn pointing(described: &[String], wrong: bool) -> String {
+    let mut out = String::new();
+    if !described.is_empty() {
+        out = format!(" aria-describedby=\"{}\"", described.join(" "));
+    }
+    if wrong {
+        out.push_str(" aria-invalid=\"true\"");
+    }
+    out
 }
 
 /// `words` without the tags this module put in it: an option holds only

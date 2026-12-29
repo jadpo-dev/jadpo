@@ -6,6 +6,7 @@ use jadpo_std::email::escape_html;
 use jadpo_std::http::RouteTable;
 use jadpo_std::pages::Asks;
 
+use super::fields::{self, FIELDS, FIELDS_HASH, FIELDS_PATH};
 use super::{KEY_IN_FLIGHT, Request, Response, look};
 
 /// The script. Only a program with a page that needs it names it, so no
@@ -38,7 +39,8 @@ pub(super) fn file(
         return None;
     }
     let own = script.filter(|_| table.script.is_some() && request.path == SCRIPT_PATH);
-    let script = own.or_else(|| {
+    let fields = (request.path == fields::FIELDS_PATH && fields::any(table)).then_some(FIELDS);
+    let script = own.or(fields).or_else(|| {
         let mut components = table.components.iter();
         let held = components.find(|held| held.path == request.path)?;
         Some(held.text.as_str())
@@ -81,12 +83,23 @@ pub(super) fn added(
         .as_ref()
         .filter(|script| script.journeys.iter().any(|journey| journey == name))
         .and_then(|script| script.words.iter().find(|(at, _)| *at == locale));
+    // What makes its answers easier to give has nothing to say or to ask
+    // for, so a page may have that alone.
+    let (mut answers, mut answers_tag) = (String::new(), String::new());
+    if fields::on(table, name) {
+        answers = format!(" '{FIELDS_HASH}'");
+        answers_tag =
+            format!("<script src=\"{FIELDS_PATH}\" integrity=\"{FIELDS_HASH}\" defer></script>");
+    }
     let Some((_, words)) = words else {
         return Added {
-            policy,
+            policy: match answers.is_empty() {
+                true => policy,
+                false => format!("{policy}; script-src{answers}"),
+            },
             headers: Vec::new(),
             style: String::new(),
-            after: String::new(),
+            after: answers_tag,
         };
     };
     // The scripts of the app's own components on it (area 22, "An app's own
@@ -122,7 +135,7 @@ pub(super) fn added(
     // Each script's own hash lets in that file and nothing else the site
     // serves, such as something a person uploaded.
     let policy = format!(
-        "{}; script-src '{SCRIPT_HASH}'{theirs}; connect-src 'self'",
+        "{}; script-src '{SCRIPT_HASH}'{answers}{theirs}; connect-src 'self'",
         policy.replacen(
             "; font-src",
             &format!(" {}; font-src", look::hash(STYLE)),
@@ -154,7 +167,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{theirs_tag}",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{answers_tag}{theirs_tag}",
             escape_html(load)
         ),
     }

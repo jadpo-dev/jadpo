@@ -16,7 +16,7 @@ use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
-use crate::types::{FieldDef, FieldsBase, Prim, Ty, TypeView};
+use crate::types::{Const, FieldDef, FieldsBase, Num, Prim, Rules, Ty, TypeView};
 
 /// What a `form:` holds.
 const ITEMS: [&str; 5] = ["on_submit", "steps", "check", "agrees_to", "if_refused"];
@@ -83,6 +83,16 @@ const CHECKED: Named = Named {
     reason: "What someone looks over is what one of the app's `GET` routes returns, such as what is in their basket.",
 };
 
+/// The `default:` of `field` as a page sends an answer.
+fn sent(field: &FieldDef) -> Option<String> {
+    match field.default.as_ref()? {
+        Const::Bool(true) => Some("yes".to_string()),
+        Const::Bool(false) => Some("no".to_string()),
+        Const::Number { value, .. } => Some(value.to_string()),
+        _ => None,
+    }
+}
+
 /// What a form lists beside the answers as they are looked over (area 22,
 /// "Showing what they are about to send").
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -134,6 +144,12 @@ pub struct FieldModel {
     pub choices: Option<Choices>,
     /// The field of what the button is on that it starts as.
     pub starts_as: Option<String>,
+    /// What it is when nobody answers, its `default:`, as a page sends it.
+    pub default: Option<String>,
+    /// The least and the most a whole number may be, when it has both.
+    pub limits: Option<(i64, i64)>,
+    /// The most characters text may have.
+    pub most: Option<u64>,
 }
 
 /// A field of the form's input that nobody fills in: what a route returns
@@ -589,7 +605,11 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
+            let (default, limits, most) = (sent(field), self.limits(field), self.most(field));
             out.push(FieldModel {
+                default,
+                limits,
+                most,
                 name,
                 many,
                 rows,
@@ -598,6 +618,29 @@ impl<'a> Reader<'a> {
             });
         }
         out
+    }
+
+    /// The first of the rules `field` is held to that `of` finds something
+    /// in: its own, then its type's.
+    fn rule<T>(&self, field: &FieldDef, of: impl Fn(&Rules) -> Option<T>) -> Option<T> {
+        let chain = self.lookup.rule_chain(field.declared.strip_nullable());
+        of(&field.rules).or_else(|| chain.iter().find_map(|(_, rules)| of(rules)))
+    }
+
+    /// The least and the most a whole number may be, when it has both.
+    fn limits(&self, field: &FieldDef) -> Option<(i64, i64)> {
+        let whole = self.lookup.representation(&field.declared) == Some(Prim::Int);
+        let limit = |of: fn(&Rules) -> Option<Num>| {
+            let held = self.rule(field, of).filter(|held| held.scale == 0)?;
+            i64::try_from(held.mantissa).ok()
+        };
+        whole.then_some(())?;
+        limit(|rules| rules.min).zip(limit(|rules| rules.max))
+    }
+
+    /// The most characters text may have.
+    fn most(&self, field: &FieldDef) -> Option<u64> {
+        self.rule(field, |rules| rules.max_length)
     }
 
     /// `starts_as: LineView.how_many`: the field of the record or the row a

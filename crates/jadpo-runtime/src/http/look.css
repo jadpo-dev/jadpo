@@ -36,6 +36,25 @@ input:not([type=radio],[type=checkbox]),select,textarea{display:block;width:100%
 input[type=date]{width:auto;min-width:11rem}
 input[inputmode=numeric],input[inputmode=decimal]{max-width:10rem}
 textarea{min-height:6rem;resize:vertical}
+[data-now]::after{content:attr(data-now)}
+[data-now]>span{display:none}
+[data-over]{color:var(--error)}
+.switch{display:grid;grid-template-columns:3rem 1fr;gap:0 .75rem;align-items:center}
+.switch>:not(input,label){grid-column:2}
+.switch label{padding-block:.625rem;cursor:pointer}
+.switch input{appearance:none;display:flex;align-items:center;width:3rem;height:1.75rem;border:1.5px solid var(--edge);border-radius:1rem;background:var(--second);cursor:pointer;transition:background-color .12s}
+.switch input::before{content:"";width:1.25rem;height:1.25rem;margin-inline-start:.125rem;border-radius:50%;background:var(--edge);transition:margin .12s}
+.switch input:checked{border-color:var(--mark);background:var(--mark)}
+.switch input:checked::before{margin-inline-start:1.375rem;background:var(--page)}
+.switch input:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+.stepper{display:flex;gap:.5rem;margin-top:.5rem}
+.stepper input{width:5rem;margin:0}
+.stepper:has(button) input{text-align:center}
+.less,.more:is(button){width:3rem;height:3rem;border:0;border-radius:var(--corner);background:var(--second);font-size:1.5rem;line-height:1;cursor:pointer;touch-action:manipulation}
+.less::before{content:"\2212"}
+.more:is(button)::before{content:"+"}
+:is(.less,.more):hover:is(button){background:var(--second-hover)}
+:is(.less,.more):disabled{background:var(--panel);color:var(--muted);cursor:default}
 select{appearance:none;padding-inline-end:2.25rem;background-image:linear-gradient(45deg,transparent 50%,currentcolor 50%),linear-gradient(135deg,currentcolor 50%,transparent 50%);background-size:.3125rem .3125rem;background-repeat:no-repeat;background-position:right 1.1875rem center,right .875rem center}
 select:dir(rtl){background-position:left .875rem center,left 1.1875rem center}
 input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outline:2px solid var(--text);outline-offset:-1px}
