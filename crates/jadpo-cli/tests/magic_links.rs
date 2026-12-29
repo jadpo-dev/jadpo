@@ -2106,6 +2106,23 @@ fn location(response: &Response) -> &str {
         .unwrap_or_default()
 }
 
+/// Checks that `response` is a page with a link to `address`, for a browser
+/// that doesn't go there by itself.
+#[track_caller]
+fn leads(response: &Response, address: &str) {
+    let page = text(response);
+    let link = format!("<a class=\"link\" href=\"{address}\">Continue</a>");
+    assert!(page.contains(&link), "{page}");
+    let kind = response
+        .headers
+        .iter()
+        .find(|(name, _)| name == "content-type");
+    assert!(
+        kind.is_some_and(|(_, kind)| kind == "text/html; charset=utf-8"),
+        "{kind:?}"
+    );
+}
+
 /// A page that needs someone signed in sends them to sign in, by the
 /// email's code or its link, and brings them back (area 22, "Signing in
 /// from a page"; chunk PG6b).
@@ -2133,6 +2150,9 @@ fn a_page_signs_someone_in_and_brings_them_back() {
     // the page is first opened again from here.
     let asked = get(&ada, "/loans", Some("a=1"), Some("cross-site"));
     assert_eq!((asked.status, location(&asked)), (401, "0;url=/loans?a=1"));
+    // Chrome never opens it again when the answer has nothing in it, and
+    // shows an error of its own.
+    leads(&asked, "/loans?a=1");
     // What a provider's callback said is shown, and not kept.
     let asked = get(&ada, "/loans", Some("error=sign_in_refused"), None);
     assert_eq!(
@@ -2233,6 +2253,7 @@ fn a_page_signs_someone_in_and_brings_them_back() {
         (back.status, location(&back)),
         (401, format!("0;url={loan}").as_str())
     );
+    leads(&back, &loan);
     let back = get(&ada, &loan, None, Some("same-origin"));
     assert!(text(&back).contains("You have Ladder"), "{}", text(&back));
     // Pressed once her session has ended, it leads to the page, which asks

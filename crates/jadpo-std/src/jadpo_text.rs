@@ -314,6 +314,9 @@ impl Message {
                 self.key,
                 "sign_in_refused" | "sign_in_return_invalid" | "authentication_misconfigured"
             ) && features.contains(&Feature::Providers))
+            // Someone who comes back from another site is led on to the
+            // page they were on, whether or not the application has a form.
+            || (self.key == "page_continue" && features.contains(&Feature::PageSignIn))
     }
 }
 
@@ -790,7 +793,7 @@ pub static MESSAGES: [Message; 106] = [
         "page_continue",
         Feature::Forms,
         &[],
-        "The button that goes on to a form's next step.",
+        "The button that goes on to a form's next step, or to a page someone comes back to.",
         "Continue",
     ),
     message(

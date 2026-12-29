@@ -1437,7 +1437,7 @@ async fn stepped(
                 // the refusal leaves them behind the browser's back button.
                 let instead = match request.method.as_str() {
                     "POST" => None,
-                    _ => super::sign_in_page::instead(app, request, &why),
+                    _ => super::sign_in_page::instead(app, locales, request, &why),
                 };
                 return instead.unwrap_or_else(|| refused(why));
             }

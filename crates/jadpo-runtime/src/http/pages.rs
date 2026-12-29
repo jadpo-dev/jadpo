@@ -195,7 +195,7 @@ pub(super) async fn answer(
             }
         }
     }
-    if let Some(mut asking) = super::sign_in_page::instead(app, request, &response) {
+    if let Some(mut asking) = super::sign_in_page::instead(app, locales, request, &response) {
         asking.route = label;
         return asking;
     }
