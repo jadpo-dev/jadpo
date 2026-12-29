@@ -5,9 +5,8 @@ Two fields of an input read the same header.
 ## Why Jadpo refuses it
 
 HTTP compares header names without case, so `X-Request-Tag` and
-`x-request-tag` are one header. Two fields reading it would always hold the
-same value, which is either a mistake or a second name for one thing, and
-Jadpo can't tell which field you meant to keep.
+`x-request-tag` are one header. Two fields reading it would always hold
+the same value. Jadpo can't tell which field you meant to keep.
 
 ## What it looks like
 

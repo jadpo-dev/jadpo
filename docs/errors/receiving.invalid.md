@@ -5,29 +5,40 @@ A queue in `receiving:` isn't a connection a queue is read through, or doesn't s
 ## Why Jadpo refuses it
 
 `receiving:` turns each message on a queue into one of the app's events.
-Each entry is named after the connection the queue is read through: one
-to a package that provides `receiving`, such as Amazon SQS, or one with
-`driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or `driver:
-Driver.websocket`, or one with `driver: Driver.mqtt`, whose `topics:`
-map each topic filter to the events its messages are. A database's
-connection reads no queue. The entry then
-says where each message's id is, `id_at:`, so a message delivered twice
-is kept once (a device's socket may leave it out, each message then
-taking a new id), the events its
-messages may be, `events:`, and, when it lists more than one, where each
-message's type is, `type_at:`. Without any of these Jadpo can't tell which event a
-message is or whether it has seen it before, and it never guesses,
-since a message read wrongly would be dropped or kept twice. A broker's
-filters are written as MQTT writes them, each `{name}` level a field of
-every event the filter lists, and no two may match one topic, so each
-message belongs to one filter and is kept once ([The MQTT
-driver](../language/11-integrations.md#the-mqtt-driver)).
+Each entry is named after the connection the queue is read through. That
+is one of these, and never a database's connection, which reads no
+queue:
+
+- a connection to a package that provides `receiving`, such as Amazon
+  SQS
+- one with `driver: Driver.cloudflare_queues`, `driver: Driver.kafka` or
+  `driver: Driver.websocket`
+- one with `driver: Driver.mqtt`, whose `topics:` map each topic filter
+  to the events its messages are
+
+The entry then says three things:
+
+- `id_at:` is where each message's id is, so a message delivered twice
+  is kept once. A device's socket may leave it out, and each message
+  then takes a new id.
+- `events:` lists the events its messages may be.
+- `type_at:` is where each message's type is, when `events:` lists more
+  than one.
+
+Without these, Jadpo can't tell which event a message is or whether it
+has seen it before. It never guesses, since a message read wrongly would
+be dropped or kept twice.
+
+A broker's filters are written as MQTT writes them, and each `{name}`
+level is a field of every event the filter lists. No two filters may
+match one topic, so each message belongs to one filter and is kept once
+([The MQTT driver](../language/11-integrations.md#the-mqtt-driver)).
 
 A Matter connection's entry lists the events the app takes from its
 devices: `Matter.<Cluster>.Changed` for each cluster it hears, and the
-device events, such as `Matter.DeviceAdded`. What a device reports is
-Jadpo's own to read, so the entry has no `id_at:` or `type_at:`, and no
-event of the app's own can come from a device ([What devices
+device events, such as `Matter.DeviceAdded`. Jadpo already knows how to
+read what a device reports, so the entry has no `id_at:` or `type_at:`.
+None of the app's own events can come from a device ([What devices
 report](../language/11-integrations.md#what-devices-report)).
 
 ## What it looks like
@@ -229,10 +240,10 @@ check failed: 1 error, 4 files
 ## How to fix it
 
 **If the queue is on Cloudflare Queues**, read it through a connection
-of its own with `driver: Driver.cloudflare_queues`, name that
-connection in `receiving:`, and list the events its messages are. Each
-message's event is kept in the outbox of `main`, the database that holds
-the app's records, until its subscribers have it. In `app.jadpo`:
+of its own with `driver: Driver.cloudflare_queues`. Name that connection
+in `receiving:`, and list the events its messages are. Each message's
+event is kept in the outbox of `main`, the database that holds the app's
+records, until its subscribers have it. In `app.jadpo`:
 
 ```jadpo fragment
     connections: {

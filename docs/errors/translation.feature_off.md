@@ -6,9 +6,9 @@ A language file words a Jadpo message of a feature the application has off.
 
 Jadpo writes the text of a feature, such as the sign-in email for magic
 links, only for an application that has the feature. Wording one of its
-messages while the feature is off changes nothing a reader ever sees, and
-it hides a mistake: the file looks finished, and the feature you expected
-isn't on.
+messages while the feature is off changes nothing a reader ever sees. It
+also hides a mistake, because the file looks finished while the feature
+you expected isn't on.
 
 ## What it looks like
 

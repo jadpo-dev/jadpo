@@ -4,11 +4,11 @@ A query uses a value it would have to work out, or reads inside one that may be 
 
 ## Why Jadpo refuses it
 
-A query is one statement the database runs, and what it compares with is
-what the call supplies: parameters and their fields, literals, constants,
-enum values, lists of those and `clock.now`. Arithmetic in a condition would
-be done by the database, by its rules rather than your code's, so it stays
-in your code.
+A query is one statement the database runs. It compares records with
+what the call supplies: parameters and their fields, literals,
+constants, enum values, lists of those and `clock.now`. The database
+would do arithmetic in a condition by its own rules rather than your
+code's, so arithmetic stays in your code.
 
 ## What it looks like
 

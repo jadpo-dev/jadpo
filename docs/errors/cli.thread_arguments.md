@@ -4,11 +4,12 @@ A `jadpo thread` command names an action it doesn't have, a setting that isn't a
 
 ## Why Jadpo refuses it
 
-`jadpo thread dataset fetch` writes a Thread network's credentials to one
-`Matter.ThreadDataset` setting, and never picks it for you. It asks for a
-border router's one-time code at a hidden prompt, so it needs a terminal
-and takes no code as an argument: an argument stays in the shell's history,
-and piped input in whatever wrote it.
+`jadpo thread dataset fetch` writes a Thread network's credentials to
+one `Matter.ThreadDataset` setting, and never picks the setting for you.
+It asks for a border router's one-time code at a hidden prompt, so it
+needs a terminal. It doesn't take the code as an argument, which would
+stay in the shell's history, or from a pipe, where the program that
+wrote it would hold it too.
 
 `jadpo thread` on its own shows the running app's radio and network. It
 takes `--deployable`, which names one of the app's deployables, and none of

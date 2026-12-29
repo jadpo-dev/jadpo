@@ -4,7 +4,10 @@ A `jadpo rename` command names a declaration or field the project doesn't have, 
 
 ## Why Jadpo refuses it
 
-`jadpo rename` gives one declaration or field a new name everywhere code names it, and keeps what is stored under the old one. A name means one thing in a project, so a new name already in use would make two things of one, and the rename stops before it changes anything.
+`jadpo rename` gives one declaration or field a new name everywhere code
+names it, and keeps the data stored under the old one. A name means one
+thing in a project. A new name that is already in use would give two
+things the same name, so the rename stops before it changes anything.
 
 ## What it looks like
 

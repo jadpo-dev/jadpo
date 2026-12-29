@@ -4,14 +4,17 @@ A package's action does something package code may not.
 
 ## Why Jadpo refuses it
 
-A package's action calls only its own API: its operations, in any order, and
-its pure functions. So what it does is one way through it, which a retry
-replays in order. It never calls another action, and it never emits when it
-is `public`, since a package emits only about the outside world. A
-package's code also acts on its own API and never on the app: it reads none
-of the app's settings, keys included, and calls none of its sign-in
-operations. And an action never shares a name with one of the package's
-resources, which share its connection's namespace.
+A package's action calls only its own API's operations, in any order,
+and the package's pure functions. So it goes one way through its steps,
+which a retry replays in order. That rules out four things:
+
+- It never calls another action.
+- When it is `public`, it never emits, since a package emits only about
+  the outside world.
+- It never acts on the app. It reads none of the app's settings, keys
+  included, and calls none of its sign-in operations.
+- It never shares a name with one of the package's resources, because
+  both are called through the connection by name.
 
 ## What it looks like
 
@@ -210,9 +213,10 @@ error: `AcmePay.v1` reads the app's setting `config.use_customers`
 check failed: 1 error, 8 files
 ```
 
-Emitting from a `public` action, emitting an event its provider's webhooks
-bring, calling `sessions.*` or `magic_links.*`, and an action named like a
-resource are each this error, with a message of their own.
+Each of these is this error, with a message of its own: emitting from a
+`public` action, emitting an event its provider's webhooks bring,
+calling `sessions.*` or `magic_links.*`, and naming an action like a
+resource.
 
 ## How to fix it
 

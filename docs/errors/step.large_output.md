@@ -6,12 +6,13 @@ An action makes several changing calls, and one of them is an operation its pack
 
 An action that makes several changing calls keeps each call's answer,
 encrypted, so that a retry replays it rather than sending the call
-again. A kept answer is at most 1 MB, and an answer over that is a fault
-that stops the action. A package marks an operation `large_output: true`
-when its answer can be bigger, such as a month's bank statement, so
-Jadpo refuses it among several changing calls at `jadpo check` rather
-than let the action fail in production the first time an answer is too
-big to keep.
+again. A kept answer is at most 1 MB, and a bigger one is a fault that
+stops the action.
+
+A package marks an operation `large_output: true` when its answer can be
+bigger, such as a month's bank statement. Jadpo refuses one of those
+among several changing calls at `jadpo check`. Otherwise the action
+would fail in production, the first time an answer was too big to keep.
 
 ## What it looks like
 

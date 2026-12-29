@@ -5,9 +5,9 @@ A call passes text that may be empty where the operation never takes empty text,
 ## Why Jadpo refuses it
 
 `text.replace`'s `find` and `text.split`'s `separator` are never empty.
-Searching for nothing, or splitting between every character, is
-something other languages each answer differently, so Jadpo rules it
-out while compiling: a literal there isn't `""`, and a value's type has a
+Other languages each give a different answer when you search for
+nothing, or split between every character, so Jadpo rules it out while
+compiling. A literal there isn't `""`, and a value's type has a
 `min_length` of at least 1. A type that allows empty text could hand the
 call an empty value when the app runs.
 

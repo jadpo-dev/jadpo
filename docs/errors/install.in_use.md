@@ -57,8 +57,8 @@ the fix itself.
 With two major versions installed side by side, such as `Postcodes.v1`
 and `Postcodes.v2`, the `use` line brings in both. Removing one is then
 refused only while a file writes a name through it, such as
-`Postcodes.v1.starter.tidied`, and the next step is to move those names
-to the other version.
+`Postcodes.v1.starter.tidied`. The next step is to move those names to
+the other version.
 
 ## How to fix it
 

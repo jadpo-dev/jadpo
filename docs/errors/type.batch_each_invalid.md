@@ -4,15 +4,19 @@ A batch's `each:` or `finished:` is something other than one call of an action i
 
 ## Why Jadpo refuses it
 
-A run calls `each:`'s action for every item long after the action that
-started it has finished, so it can keep only two kinds of argument: the
-item itself, or a field inside it, which it reads from each item; and a
-value that reads nothing of the item, which it works out as it starts
-and saves. Anything worked out of the item is neither, so it has no
-place in the run. That work belongs in the action, where it is checked
-and runs in the item's transaction with the rest. A file helper's write
-is the other way round: its `each:` is one inline function giving the
-row to write for each item.
+A run calls `each:`'s action for every item, long after the action that
+started it has finished. So it can keep only two kinds of argument:
+
+- the item itself, or a field inside it, which it reads from each item
+- a value that reads nothing of the item, which it works out as it
+  starts and saves
+
+Anything worked out from the item is neither, so it has no place in the
+run. That work belongs in the action, where it is checked and runs in
+the item's transaction with the rest.
+
+A file helper's write is the opposite: its `each:` is one inline
+function giving the row to write for each item.
 
 ## What it looks like
 
@@ -234,9 +238,9 @@ action mark_seen(item: Item) -> Unit {
 }
 ```
 
-The work now runs inside the item's own transaction, so an item it
-fails for is undone on its own and becomes a problem in the run's
-summary, while the rest carry on.
+The work now runs inside the item's own transaction. If it fails for an
+item, that item's work is undone on its own and becomes a problem in the
+run's summary, while the rest carry on.
 
 ## Related
 

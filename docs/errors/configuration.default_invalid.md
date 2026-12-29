@@ -87,8 +87,8 @@ config {
 
 A deployment that doesn't set `PAGE_SIZE` now starts with 100.
 
-**If the setting is the address of a PostgreSQL database**, declare it as
-one, with no default, because an address like that carries a password and
+**If the setting is the address of a PostgreSQL database**, declare it
+as one, with no default. An address like that carries a password, so it
 is always secret:
 
 ```jadpo check project=e-default-invalid-type

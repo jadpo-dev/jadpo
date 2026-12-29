@@ -6,9 +6,9 @@ A `jadpo search` command names no action or one it doesn't have, or an entity th
 
 `jadpo search reindex <Entity>` rebuilds one entity's index in the
 search engine its `search:` names, from the entity's records. It never
-guesses which action or entity was meant, and an entity searched on
-PostgreSQL has no index to rebuild: its words are kept in each record's
-own row, and PostgreSQL keeps them up to date with every write.
+guesses which action or entity you meant. An entity searched on
+PostgreSQL has no index to rebuild, because PostgreSQL keeps the words
+in each record's own row and updates them with every write.
 
 ## What it looks like
 

@@ -4,12 +4,12 @@ A lifecycle's `set:` or `initial:` gives a field something other than a fixed va
 
 ## Why Jadpo refuses it
 
-A transition takes no parameters and knows nothing of who is asking, so it
-changes a record the same way wherever it runs. Each field is set to a
-fixed value: a literal, an enum value, `none` or `clock.now`. A field kept
-whole as JSON is only ever set to `none`, which is the column's `NULL`,
-because any other value is written through its type's JSON form by an
-action.
+A transition takes no parameters and doesn't know who is asking, so it
+changes a record the same way wherever it runs. It sets each field to a
+fixed value: a literal, an enum value, `none` or `clock.now`. A field
+kept whole as JSON can only be set to `none`, which is the column's
+`NULL`. Any other value has to go through its type's JSON form, which an
+action does.
 
 ## What it looks like
 

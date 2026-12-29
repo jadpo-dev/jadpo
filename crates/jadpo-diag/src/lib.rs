@@ -434,6 +434,8 @@ rules! {
         "The conformance suite wasn't sent to the provider's live API, because the app has no connection to the package, nothing sets the connection's credential or address, `ai:` or `email:` doesn't go through it, or the capability is `receiving`, `search`, `publishing` or `bot_check`, which have no live run";
     CONNECTION_ASKS_NOT_GRANTED: "connection.asks_not_granted", area 11, Declinable, Human,
         "A package's service asks to reach a host that its connection's `outbound:` doesn't grant";
+    CONNECTION_BORDER_ROUTER_UNUSED: "connection.border_router_unused", area 11, Error, Human,
+        "A Matter connection says `border_router: true`, and no code the app runs reaches the connection, so nothing would route";
     CONNECTION_DISK_PATH_INVALID: "connection.disk_path_invalid", area 16, Error, Human,
         "A disk store's `path:` isn't an absolute folder outside the project";
     CONNECTION_DOMAIN_NOT_LISTED: "connection.domain_not_listed", area 11, Error, Human,

@@ -7,10 +7,12 @@ A schedule was run by hand against a deployment, and no tick of the app picked t
 Against a deployment's database, `jadpo schedules run` runs nothing
 itself. It writes a request on the schedule's state row and waits for
 the app's own tick to run it, so the deployment's settings and secrets
-never leave its servers. A tick comes every period the app ticks at,
-while the app runs; when none takes the request within twice that, the
-command takes the request back and stops. Otherwise the run would happen
-whenever the app next starts, perhaps much later.
+never leave its servers.
+
+While the app runs, it ticks at a regular period. When no tick takes the
+request within twice that period, the command takes the request back and
+stops. Otherwise the run would happen whenever the app next started,
+perhaps much later.
 
 Jadpo won't run the schedule on your machine instead: that would need
 the deployment's settings and secrets, and would run beside its own

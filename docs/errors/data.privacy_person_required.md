@@ -62,8 +62,9 @@ who a request acts for.
 
 ## How to fix it
 
-**If your app has people who sign in,** declare who a `user` is, on the entity
-that is a person, so a request can find them by their address:
+**If your app has people who sign in**, say which entity a `user` is. It
+has to be an entity that is a person, so a request can find them by
+their address:
 
 ```jadpo check project=e-privacy-person-fix file=config.jadpo hidden
 config {

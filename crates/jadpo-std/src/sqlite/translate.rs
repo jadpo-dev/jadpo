@@ -1900,7 +1900,10 @@ fn words_of(arguments: Vec<Node>, pre: String) -> Result<Node, Untranslatable> {
 fn apart(sql: &str, tables: &Tables) -> Option<Result<Statement, Untranslatable>> {
     let (ctes, last) = ctes(sql)?;
     let (expired, rest) = ctes.split_first()?;
-    if expired.name != "expired" || !expired.body.trim_start().starts_with("DELETE") {
+    // The `DELETE`, or a `WITH` of the rows it takes and then the `DELETE`
+    // (`jadpo_sql::statement::purge`).
+    let deleting = ctes_after(&expired.body);
+    if expired.name != "expired" || !deleting.starts_with("DELETE") {
         return None;
     }
     Some(taken_apart(sql, tables, expired, rest, last))
@@ -2080,6 +2083,12 @@ fn ctes(sql: &str) -> Option<(Vec<Cte>, &str)> {
             None => return Some((found, rest)),
         }
     }
+}
+
+/// `sql` after its common table expressions, or the whole of one that has
+/// none.
+fn ctes_after(sql: &str) -> &str {
+    ctes(sql).map_or(sql, |(_, last)| last).trim_start()
 }
 
 /// Where the bracket closing the one just before `text` is, outside
@@ -2502,6 +2511,30 @@ mod tests {
             .unwrap_err()
             .0,
             "a common table expression that writes has no SQLite form yet"
+        );
+    }
+
+    /// A clean-up's batch picks its rows in a `WITH` of its own first, and
+    /// is taken apart the same.
+    #[test]
+    fn a_batch_and_what_goes_with_it_are_taken_apart() {
+        let deleted = translate(
+            "WITH \"expired\" AS (\n  WITH \"jadpo_due\" AS (\n    SELECT \"id\"\n    FROM \"user\"\n    LIMIT 500\n    FOR UPDATE SKIP LOCKED\n  )\n  DELETE FROM \"user\"\n  WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_due\")\n  RETURNING \"id\"\n), \"removed1\" AS (\n  DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"id\" FROM \"expired\")\n)\nSELECT \"id\" FROM \"expired\"",
+            &tables(),
+        )
+        .unwrap();
+        assert!(
+            deleted.sql.starts_with("WITH \"jadpo_due\" AS ("),
+            "{}",
+            deleted.sql
+        );
+        assert!(!deleted.sql.contains("SKIP LOCKED"), "{}", deleted.sql);
+        assert_eq!(deleted.writes.as_deref(), Some("user"));
+        assert_eq!(
+            deleted.apart.expect("taken apart").then,
+            vec![
+                "DELETE FROM \"jadpo_sessions\"\n  WHERE \"principal_id\" IN (SELECT \"value\" FROM json_each(?1))".to_string()
+            ]
         );
     }
 

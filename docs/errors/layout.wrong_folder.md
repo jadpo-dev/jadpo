@@ -64,8 +64,8 @@ error: Action `ping` is in `app.jadpo`
 check failed: 1 error, 1 file
 ```
 
-A test file holds tests and only what they use, and `shared/emails/` holds
-the layout and partials every domain's emails share, so anything else in
+A test file holds tests and only what they use. `shared/emails/` holds
+the layout and partials every domain's emails share. Anything else in
 either is refused the same way.
 
 ## How to fix it

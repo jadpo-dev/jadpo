@@ -4,10 +4,10 @@ A `match` on a call's outcome uses `_` for its failures.
 
 ## Why Jadpo refuses it
 
-Every failure a call can give has an arm of its own, so a failure added to the
-call later stops the build at every `match` that has to consider it. A `_`
-would quietly take the new one too, and a case nobody thought about would
-get an answer written for something else.
+Every failure a call can give has an arm of its own. So when a failure
+is added to the call later, the build stops at every `match` that has to
+consider it. A `_` would quietly take the new one too, and a case nobody
+thought about would get an answer written for something else.
 
 ## What it looks like
 

@@ -141,11 +141,12 @@ error: `Note.update` changes `Note.reference`, which an update can't change
 check failed: 1 error, 1 file
 ```
 
-A field that decides who may reach a record is fixed the same way: one a
-grant's `when:` tests, a reference another record's grant goes through,
-and a link entity's references
-([What decides who may reach a record](../language/09-policy.md#what-decides-who-may-reach-a-record)).
-Changing who a list is for changes who may read it:
+A field that decides who may reach a record is fixed the same way ([What
+decides who may reach a
+record](../language/09-policy.md#what-decides-who-may-reach-a-record)).
+That is one a grant's `when:` tests, a reference another record's grant
+goes through, or a link entity's references. Changing who a list is for
+changes who may read it:
 
 ```jadpo check project=e-field-update-decides expect=type.field_update_forbidden
 type Handle = Text {
@@ -285,10 +286,10 @@ The owner of a note may now give it to another user. On `give_note`'s
 own update, its line replaces `Note`'s `update:` grant, so nobody else
 may hand the note over.
 
-An action that changes who may reach a record, such as one turning a list
-from `Sharing.chosen` to `Sharing.household`, is listed in the same way,
-with who may run it
-([Shared lists, end to end](../language/09-policy.md#shared-lists-end-to-end)).
+An action that changes who may reach a record is listed in the same way,
+with who may run it ([Shared lists, end to
+end](../language/09-policy.md#shared-lists-end-to-end)). One that turns
+a list from `Sharing.chosen` to `Sharing.household` is an example.
 
 **If a field marked `immutable: true` should be able to change**, ask the
 app's owner first: who may change a field is theirs to decide, as policy

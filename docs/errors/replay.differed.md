@@ -4,13 +4,13 @@ A request `jadpo replay` replayed was answered with another status or code, or t
 
 ## Why Jadpo refuses it
 
-A replay gives the request everything that could make it go another way:
-the records it read, each provider's answer, its clock and its random
-bytes, as the deployment recorded them. On the code that answered it in
-production, it gets the same status, code and path. When it doesn't, the
-code on the request's way has changed since it was recorded, or the
-request read something the recording didn't keep, and the replay is no
-longer evidence of what happened in production.
+A replay gives the request everything that could make it go another way,
+as the deployment recorded it: the records it read, each provider's
+answer, its clock and its random bytes. On the code that answered it in
+production, it gets the same status, code and path. When it doesn't,
+either the code on the request's way has changed since, or the request
+read something the recording didn't keep. The replay is then no longer
+evidence of what happened in production.
 
 ## What it looks like
 

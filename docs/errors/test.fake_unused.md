@@ -7,9 +7,9 @@ A test passed otherwise, but its `fakes:` scripted more answers for a provider o
 A test never reaches a real provider. `fakes:` scripts the answers an
 operation gives, in order, and each answer stands for a call the test
 expects the code to make. An answer left over means the code made fewer
-calls than the test says, so either the test is wrong about the code, or
-the code no longer does what the test was written for. Either way the
-test would pass without proving what it claims.
+calls than the test says. Either the test is wrong about the code, or
+the code no longer does what the test was written for. Without this
+error, the test would pass without proving what it claims.
 
 ## What it looks like
 

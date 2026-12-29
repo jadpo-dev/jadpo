@@ -5,10 +5,10 @@ A retention's `after:` isn't a `Duration` setting in `config.jadpo`.
 ## Why Jadpo refuses it
 
 How long a person's data is kept is decided per environment, and the
-personal-data report says how long each kind is kept, so every retention
+personal-data report says how long each kind is kept. So every retention
 period is a setting in `config.jadpo`. Here a visitor's sign-up address
-is kept for `30d` written beside the field, where no environment could
-change it and no report could read it as a setting.
+has `30d` written beside the field, where no environment could change it
+and no report could read it as a setting.
 
 ## What it looks like
 
@@ -129,9 +129,9 @@ entity Visitor {
 }
 ```
 
-Each environment can now set `SIGNUP_IP_RETENTION` to its own period, and
-the address is cleared at the first hourly run once the visitor signed up
-longer ago than that.
+Each environment can now set `SIGNUP_IP_RETENTION` to its own period.
+Once a visitor signed up longer ago than that, the next hourly run
+clears the address.
 
 ## Related
 

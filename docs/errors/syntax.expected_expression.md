@@ -4,11 +4,11 @@ A value is missing where one is needed.
 
 ## Why Jadpo refuses it
 
-Jadpo gives a name its value where the name is written, on the same line, so
-nothing can be read before it has one and a reader never has to look further
-down for it. The same goes for anything else that has to hold a value: a
-member after its colon, a `rule` after its colon, a `constant` after its `=`
-and a `match` arm after its `->`.
+Jadpo gives a name its value where the name is written, on the same
+line. So nothing can be read before it has a value, and a reader never
+has to look further down for it. The same goes for anything else that
+has to hold a value: a member after its colon, a `rule` after its colon,
+a `constant` after its `=` and a `match` arm after its `->`.
 
 ## What it looks like
 
@@ -42,9 +42,9 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-A member with nothing after its colon is this error too, and so is a `rule`
+A member with nothing after its colon is this error too. So is a `rule`
 with no condition, a `constant` with no value and a `match` arm with no
-result, each naming what is missing:
+result. Each message names what is missing:
 
 main.jadpo:
 
@@ -68,9 +68,9 @@ error: `min:` has no value
 check failed: 1 error, 1 file
 ```
 
-A statement written as a `match` arm's result is this error too: an arm's
-result is a value, and a statement such as `assert` or `return` goes in a
-block. Its edit writes the block:
+A statement written as a `match` arm's result is this error too. An
+arm's result is a value, and a statement such as `assert` or `return`
+goes in a block. The error's edit writes the block:
 
 main.jadpo:
 

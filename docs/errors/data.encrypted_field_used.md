@@ -109,8 +109,9 @@ query with_notes(notes_digest: NotesDigest) -> List<Consultation> {
 Anyone with a copy of the database can read that field, and its hash can be
 tested against a guess, so keep it only where that is acceptable.
 
-**If you only need to compare or order what you have found**, find the records
-by another field and do the rest in the action, where the value is open:
+**If you only need to compare or order what you have found**, find the
+records by another field. Then do the rest in the action, where the
+value is open:
 
 ```jadpo fragment
     return Same(consultation.notes == notes)

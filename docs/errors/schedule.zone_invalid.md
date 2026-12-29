@@ -4,14 +4,14 @@ A schedule's `zone:` isn't a `Zone`, or, over records, a `Zone` field of the rec
 
 ## Why Jadpo refuses it
 
-A schedule with `at:` runs when the clock shows its time in its zone,
-and turning that clock time into an instant needs the zone's rules for
+A schedule with `at:` runs when the clock shows its time in its zone. To
+turn that clock time into an instant, Jadpo needs the zone's rules for
 when its clocks change. A `Zone` is one of the IANA time zone database's
-zones, such as `Zone.europe_london`, so Jadpo knows those rules for it.
-Text such as `"Europe/London"` is only a name, which might be misspelt,
-so Jadpo refuses it and names the `Zone` it means. Over records, `zone:`
-may instead read each record's own zone, a `Zone` field such as
-`timer.zone`.
+zones, such as `Zone.europe_london`, so Jadpo knows its rules. Text such
+as `"Europe/London"` is only a name, which might be misspelt, so Jadpo
+refuses it and names the `Zone` it means. When the schedule runs over
+records, `zone:` may instead read each record's own zone, from a `Zone`
+field such as `timer.zone`.
 
 ## What it looks like
 

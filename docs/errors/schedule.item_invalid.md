@@ -4,17 +4,21 @@ A schedule holds an item it doesn't take or gives one twice, leaves out `run:`, 
 
 ## Why Jadpo refuses it
 
-A schedule is two things: when it runs, and the action it runs, `run:`.
-When is `every:`, or `at:` with its `zone:` and `on:`, and a schedule
-over records adds `each:`. Everything else about how it runs is the same
-for every schedule: one run at a time, ticks missed while a run is going
-merged into one, and a failed run tried again at its next due time. So
-there is nothing else to set, and Jadpo refuses an item it would ignore,
+A schedule says when it runs, and the action it runs, `run:`. When is
+`every:`, or `at:` with its `zone:` and `on:`. A schedule over records
+adds `each:`. The rest is the same for every schedule: one run at a
+time, ticks missed while a run is going merged into one, and a failed
+run tried again at its next due time.
+
+So there is nothing else to set. Jadpo refuses an item it would ignore,
 such as `retry:` or `timeout:`, rather than let it look like it changes
-something. A schedule without `run:`, or with neither `every:` nor
-`at:`, can't run at all, and one with both would run on two timetables.
-A clock time means nothing without the zone it is read in, so `at:`
-needs `zone:`.
+something. It also refuses:
+
+- a schedule without `run:`, or with neither `every:` nor `at:`, which
+  can't run at all
+- one with both, which would run on two timetables
+- `at:` without `zone:`, because a clock time means nothing without the
+  zone it is read in
 
 ## What it looks like
 

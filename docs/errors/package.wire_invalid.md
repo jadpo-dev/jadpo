@@ -4,13 +4,13 @@ A provider package's field or failure says how it is sent in a way it can't.
 
 ## Why Jadpo refuses it
 
-A provider package's field says how it is sent with `wire:`, one of the
-built-in encodings, or with its package's own `decode:` and `encode:`
-functions, given together, or `wire_parts:` for a value sent in parts. The
-runtime reads and writes the provider's answer from those, so each has to
-be possible: an encoding has to hold the field's type, a function has to
-take and give the right types, and a failure's `wire_status:` has to be a
-`4xx` the driver reads as a failure.
+A provider package's field says how it is sent in one of three ways:
+`wire:`, which names a built-in encoding, its package's own `decode:`
+and `encode:` functions, given together, or `wire_parts:` for a value
+sent in parts. Jadpo reads and writes the provider's data from those, so
+each has to be possible. An encoding has to hold the field's type, and a
+function has to take and give the right types. A failure's
+`wire_status:` has to be a `4xx` that Jadpo reads as a failure.
 
 ## What it looks like
 
@@ -118,14 +118,18 @@ error: A provider's `429` is never one of its failures
 check failed: 1 error, 4 files
 ```
 
-Either way of saying it used outside a provider package, both on one field,
-`Wire.minor_units` without the field's one currency, and a `wire_parts:`
-with a part left out, unknown or given twice are this error too, each with
-its own message. So are a quantity sent with `Wire.number` or `Wire.text`
-and no `unit:`; a `unit:` naming another kind's unit, or no unit; a
-`unit:` beside any other encoding, with no `wire:` or on a field that isn't
-a quantity; and `Wire.number` or `Wire.text` on `Money` whose type doesn't
-fix its currency.
+Each of these is this error too, with its own message:
+
+- Any of them is used outside a provider package, or two of them are on
+  one field.
+- `Wire.minor_units` is on a field without one fixed currency, or
+  `Wire.number` or `Wire.text` is on `Money` whose type doesn't fix its
+  currency.
+- A `wire_parts:` has a part left out, unknown or given twice.
+- A quantity is sent with `Wire.number` or `Wire.text` and no `unit:`,
+  or its `unit:` is another kind's unit or no unit at all.
+- A `unit:` is beside any other encoding, has no `wire:`, or is on a
+  field that isn't a quantity.
 
 ## How to fix it
 

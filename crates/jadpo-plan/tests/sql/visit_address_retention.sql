@@ -1,8 +1,5 @@
 -- the retention of `Visit.address`: after setting 1, store main
-UPDATE "visit"
-SET "address" = NULL,
-  "changed_at" = $2
-WHERE "id" IN (
+WITH "jadpo_due" AS (
   SELECT "id"
   FROM "visit"
   WHERE "address" IS NOT NULL
@@ -11,6 +8,10 @@ WHERE "id" IN (
   LIMIT 500
   FOR UPDATE SKIP LOCKED
 )
+UPDATE "visit"
+SET "address" = NULL,
+  "changed_at" = $2
+WHERE "id" IN (SELECT "id" FROM "jadpo_due")
 RETURNING "id"
 -- $1: Cutoff as Timestamp
 -- $2: Now as Timestamp

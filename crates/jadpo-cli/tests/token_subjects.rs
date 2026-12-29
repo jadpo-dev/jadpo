@@ -709,7 +709,7 @@ fn bearer(credential: &str) -> String {
 
 /// The round trips a route's query of the signed-in record takes; signing
 /// in by a credential's row takes one more, and by a signed part none.
-const READ: u32 = 2;
+const READ: u32 = 1;
 
 const ANN: &str = r#"{"name":"Ann Lee","address":"ann@fleet.example"}"#;
 

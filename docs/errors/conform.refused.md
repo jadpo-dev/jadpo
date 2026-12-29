@@ -5,20 +5,21 @@ The conformance suite wasn't sent to the provider's live API, because the app ha
 ## Why Jadpo refuses it
 
 `jadpo package conform <package> ai --live` sends the `ai` capability's
-cases to the provider's own API, so a package is proved against what the
-provider answers today rather than against its recordings. It sends them
-through the app's own connection to the package, with that connection's
-credential and address, and asks the models the app's `ai:` names, so
-the run proves what the app itself will send.
+cases to the provider's own API. That proves the package against what
+the provider answers today, not against its recordings. The command uses
+the app's own connection to the package, with its credential and
+address, and asks the models the app's `ai:` names. So the run proves
+what the app itself will send.
 
 `jadpo package conform <package> email --live` sends one email the same
-way, through the connection the app's `email:` names, to the app's own
-sender address, so no one else gets mail; it is refused when `email:`
-names another connection. `receiving` has no live run: receiving takes
-messages off a queue and acknowledges them, so it would take the app's
-own messages from it. `bot_check` has none either: a token comes only from
-the provider's widget, solved in a person's browser, so no run can make
-one to check.
+way, through the connection the app's `email:` names. It goes to the
+app's own sender address, so no one else gets mail. The command is
+refused when `email:` names another connection.
+
+Two capabilities have no live run. A run of `receiving` would take the
+app's own messages off its queue and acknowledge them. A run of
+`bot_check` would need a token, which only the provider's widget gives,
+once a person has solved it in a browser.
 
 Without those, the only thing it could send is a stand-in key to a
 guessed address, and a failure would say nothing about the package.

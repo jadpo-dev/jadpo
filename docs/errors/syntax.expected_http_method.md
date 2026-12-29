@@ -4,12 +4,11 @@ A route is written with a word other than `GET`, `POST`, `PUT`, `PATCH`, `DELETE
 
 ## Why Jadpo refuses it
 
-A route is written with the HTTP method it answers, one of five, so a
-route's method means the same on every route, or with `WEBSOCKET` for a
-socket a client keeps open. Another framework's word, such
-as `CREATE`, `FETCH` or `REMOVE`, gets a `next:` naming the method it
-usually means. `HEAD` and `OPTIONS` are answered for every route by the
-runtime, so they are never written.
+A route is written with one of five HTTP methods, so a method means the
+same on every route, or with `WEBSOCKET` for a socket a client keeps
+open. For another framework's word, such as `CREATE`, `FETCH` or
+`REMOVE`, `next:` names the method it usually means. Jadpo answers
+`HEAD` and `OPTIONS` for every route itself, so you never write them.
 
 ## What it looks like
 

@@ -7,16 +7,17 @@ The database server's PostgreSQL extension, such as pgvector, is older than the 
 A `nearest` query is served by an HNSW index, which the project's
 migrations build. The query runs with pgvector's iterative index scans,
 so a search that also filters still fills its limit. Those came in
-pgvector 0.8.0, and an older pgvector rejects the setting that turns
-them on, so the query would fail the first time it ran. `jadpo migrate
-apply`, and `jadpo dev` and `jadpo test` as they migrate, check the
-version the server offers before they run a migration that builds one,
-and the app checks it again as it starts.
+pgvector 0.8.0. An older pgvector rejects the setting that turns them
+on, so the query would fail the first time it ran.
 
-Jadpo won't run the query some other way on an older pgvector: a
-filtered search could then give back fewer results than its limit, unlike
-the one you tested. Upgrading the extension is a change to your database
-server only you can make.
+`jadpo migrate apply` checks the version the server offers before it
+runs a migration that builds such an index. So do `jadpo dev` and
+`jadpo test` as they migrate, and the app checks it again as it starts.
+
+Jadpo won't run the query some other way on an older pgvector. A
+filtered search could then give back fewer results than its limit,
+unlike the one you tested. Upgrading the extension is a change to your
+database server that only you can make.
 
 ## What it looks like
 
@@ -81,11 +82,11 @@ query closest_articles(question_meaning: ArticleMeaning) -> List<Nearest<HelpArt
 }
 ```
 
-Only a server with an older pgvector raises this error, which the docs
-check can't count on having, so this output is copied from a real run
-rather than checked. It is `jadpo migrate apply` on a Mac, with `DATABASE_URL`
-naming a database on Postgres.app's PostgreSQL 16, which ships pgvector
-0.7.0:
+Only a server with an older pgvector raises this error, and the docs
+check can't count on having one. So this output is copied from a real
+run rather than checked. It is `jadpo migrate apply` on a Mac, with
+`DATABASE_URL` naming a database on Postgres.app's PostgreSQL 16, which
+ships pgvector 0.7.0:
 
 ```sh
 jadpo migrate apply

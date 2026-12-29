@@ -4,15 +4,17 @@ A total's type doesn't fit what it totals: a count is built on `Int` with `min: 
 
 ## Why Jadpo refuses it
 
-A total holds what the records it counts add up to, so its type says
-what that can be. A count is a whole number of records, never below
-none, so its type is built on `Int` with `min: 0`. A sum holds what its
-parts add up to, so its type is built on what it adds up: the same
-`Int`, `Decimal` places or currency. A record with nothing counted holds
-0, so either type allows 0, and is never `none`. A bound on a sum of
-parts that may be above and below 0 is refused too, since removing a
-record could then pass it, and a cascade, a purge or an erasure removes
-records with nothing to refuse.
+A total's type says what the records it counts can add up to:
+
+- A count is a whole number of records, never below none, so its type is
+  built on `Int` with `min: 0`.
+- A sum's type is built on what it adds up: the same `Int`, `Decimal`
+  places or currency.
+
+A record with nothing counted holds 0, so either type allows 0, and is
+never `none`. A bound is refused on a sum of parts that may be above and
+below 0. Removing a record could take that sum past its bound, and a
+cascade, a purge or an erasure removes records with nothing to refuse.
 
 ## What it looks like
 

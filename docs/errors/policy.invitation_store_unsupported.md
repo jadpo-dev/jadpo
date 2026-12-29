@@ -4,12 +4,13 @@ An entity with `invitation:` is kept in D1 or Redis, where redeeming it and crea
 
 ## Why Jadpo refuses it
 
-Redeeming an invitation deletes it and gives it back, and the membership
-it lets in is created from what it gave back, its tenant and its role, in
-the same action. On PostgreSQL both run in the action's transaction. D1
-has no interactive transaction: an action's writes go as one batch at its
-end, so no write can use what an earlier one gave back. An entity kept in
-Redis has no transaction with the database the membership is in.
+Redeeming an invitation deletes it and gives it back. In the same
+action, the membership is created from the tenant and role it gave back.
+On PostgreSQL both run in the action's transaction.
+
+D1 has no interactive transaction. An action's writes go as one batch at
+its end, so no write can use what an earlier one gave back. An entity
+kept in Redis has no transaction with the database the membership is in.
 
 ## What it looks like
 

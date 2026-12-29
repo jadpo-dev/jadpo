@@ -5,11 +5,11 @@ A channel lets nobody subscribe: its key's record's `read:` grants, or its line 
 ## Why Jadpo refuses it
 
 A socket hears a channel only when policy lets its caller in. A channel
-keyed by an entity's `id` lets in whoever may read that record; one
-without a key has no record to ask, so it needs a line under `channels:`
-in `policy.jadpo` saying who may subscribe. Who may hear the app's
-messages is the app owner's decision, so Jadpo won't pick one, and a
-channel nobody may hear would send to no one.
+keyed by an entity's `id` lets in whoever may read that record. A
+channel without a key has no record to ask, so it needs a line under
+`channels:` in `policy.jadpo` saying who may subscribe. That is the app
+owner's decision, so Jadpo won't pick someone, and a channel nobody may
+hear would send to no one.
 
 ## What it looks like
 

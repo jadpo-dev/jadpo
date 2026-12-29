@@ -4,11 +4,11 @@ A `decline` line names a rule that no longer fires on its declaration.
 
 ## Why Jadpo refuses it
 
-A decline answers one finding on one declaration. Once the finding has gone,
-because it was fixed or the compiler no longer reports it, the line says
-something that isn't true, and a reader goes looking for a problem that isn't
-there. The error comes once every other finding is answered, since another
-error can stop a rule from firing.
+A decline answers one finding on one declaration. The finding may have
+gone, because it was fixed or the compiler no longer reports it. The
+line then says something that isn't true, and a reader goes looking for
+a problem that isn't there. This error comes only once every other
+finding is answered, since another error can stop a rule from firing.
 
 ## What it looks like
 

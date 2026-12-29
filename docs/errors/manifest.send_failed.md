@@ -4,15 +4,16 @@ A build's manifest had nowhere to go, or the endpoint `jadpo manifest send` give
 
 ## Why Jadpo refuses it
 
-A monitoring product decodes your app's telemetry against the manifest of
-the build that sent it, which `jadpo manifest send` gives it as you
-deploy, through [the manifest
-protocol](../language/16-built-in-services.md#the-manifest-protocol). It
-goes to the endpoint the app's `telemetry:` section names, with its
-credential. When there is no section, no variable gives the endpoint, the
-product can't be reached or it refuses the manifest, the command exits 1
-so the deploy stops before a build goes out that the product can't
-decode.
+A monitoring product can decode your app's telemetry only with the
+manifest of the build that sent it. `jadpo manifest send` gives it that
+manifest as you deploy, through [the manifest
+protocol](../language/16-built-in-services.md#the-manifest-protocol).
+The manifest goes to the endpoint the app's `telemetry:` section names,
+with its credential.
+
+The command exits 1 when there is no section, no variable gives the
+endpoint, the product can't be reached or it refuses the manifest. The
+deploy then stops before a build goes out that the product can't decode.
 
 Jadpo won't send the manifest anywhere else: where your app's telemetry
 goes is yours to decide.

@@ -4,12 +4,15 @@ The erasure log is kept somewhere restoring a person's database would take it ba
 
 ## Why Jadpo refuses it
 
-The log is what erases someone again after a backup brings them back, so it
-has to outlast that backup. Kept in the database the person's records are in,
-a restore would bring back their records and lose every entry written since
-the backup, so nobody erased since would be erased again. A store that holds
-records erasure reaches has the same problem, and a connection that is neither
-a database nor a store of files can't keep it at all.
+The log is what erases someone again after a backup brings them back, so
+it has to outlast that backup. Suppose it were kept in the same database
+as the person's records. A restore would bring back their records and
+lose every entry written since the backup, so anyone erased since then
+would come back and stay.
+
+A store that holds other records erasure reaches has the same problem. A
+connection that is neither a database nor a store of files can't keep
+the log at all.
 
 Jadpo won't choose for you, since a new database or a store of files is
 something you run and back up.

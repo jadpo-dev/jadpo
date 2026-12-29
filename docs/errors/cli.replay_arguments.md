@@ -32,10 +32,13 @@ error: `production.log` can't be read
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The same error says when the command is given no log at all, when the
-log holds no `request.recorded` event, when it holds several and
-`--request` doesn't name one of them, naming the ids it holds, and when
-`--request` names none it holds.
+The same error reports each of these:
+
+- The command is given no log at all.
+- The log holds no `request.recorded` event.
+- The log holds several, and `--request` doesn't say which. The error
+  names the ids it holds.
+- `--request` names an id the log doesn't hold.
 
 It says so too of a page's report with no route to send again: every route the
 page called answered it, or none was called. The command still shows what the

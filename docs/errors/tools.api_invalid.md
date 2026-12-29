@@ -4,10 +4,10 @@ A `tools` declaration names an API that isn't declared, or names none while the 
 
 ## Why Jadpo refuses it
 
-Each API serves its tools at its own `<prefix>/mcp`, so an agent signs in
-to one endpoint and sees the tools it serves. With one API there is only
-one place for them; with more, the declaration names its API, so where an
-agent finds a tool is written down rather than guessed.
+Each API serves its tools at its own `<prefix>/mcp`, so an agent signs
+in to one endpoint and sees the tools it serves. With one API there is
+only one place for them. With more, the declaration names its API, so
+the code says where an agent finds each tool.
 
 ## What it looks like
 

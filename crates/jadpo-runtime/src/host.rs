@@ -226,6 +226,14 @@ pub trait Transaction {
     /// timeline shows as it is rather than hashed as text is (area 17,
     /// "What the SQL shows"; chunk E2). A store ignores it.
     fn variants(&mut self, _at: &[u32]) {}
+
+    /// Says the next statement is the last this transaction, begun by
+    /// [`Database::begin_read_only`], is asked to run: a store may send its
+    /// `COMMIT` along with it, so ending it waits on nothing more, and then
+    /// refuses any other. Having only read, it has nothing a later rollback
+    /// would undo. One that may write ignores it, as does a store that
+    /// gains nothing by it.
+    fn last(&mut self) {}
 }
 
 /// A store that runs transactions: PostgreSQL from chunk 3.1.

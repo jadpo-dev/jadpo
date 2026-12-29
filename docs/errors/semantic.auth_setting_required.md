@@ -4,10 +4,10 @@ A way of signing in is missing a setting it needs, or code relies on one the app
 
 ## Why Jadpo refuses it
 
-Sign-in methods depend on each other: a magic link needs a browser session
-to start, a passkey needs a way back in when a device is lost, an external
-token needs an issuer to check against. Without the setting, nobody could
-sign in that way, so Jadpo says so when you check.
+Sign-in methods depend on each other. A magic link needs a browser
+session to start, a passkey needs a way back in when a device is lost,
+and an external token needs an issuer to check against. Without the
+setting, nobody could sign in that way, so Jadpo says so when you check.
 
 ## What it looks like
 

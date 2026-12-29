@@ -5,11 +5,12 @@ A recording was refused before anything was sent, because its connection would c
 ## Why Jadpo refuses it
 
 `jadpo package record` calls one operation of a provider once and keeps
-the answer as that operation's recording, which tests and `jadpo dev`
-answer from. It calls the provider's sandbox, never its live API, where
-a call can cost money or change real data, and never with a stand-in
-for a credential, whose answer would be a refusal worth nothing as a
-recording. `jadpo ai record` holds a prompt's model to the same rules.
+the answer as that operation's recording. Tests and `jadpo dev` answer
+from it. The command calls the provider's sandbox, never its live API,
+where a call can cost money or change real data. It also never calls
+with a stand-in for a credential, because the provider would only refuse
+it, and a refusal is no use as a recording. `jadpo ai record` holds a
+prompt's model to the same rules.
 
 So the connection has to choose the sandbox, with everything it reads
 set, before the call is made. Jadpo won't choose the environment or set
@@ -133,9 +134,9 @@ error: `couriers` has nothing set for its sandbox
   help: https://jadpo.dev/docs/errors/recording.refused
 ```
 
-The other refusals, an installed package whose files its digest holds,
-or a prompt that no call asks or that `jadpo dev` hasn't asked yet, say
-what to do in their `next:` line.
+There are two other refusals: an installed package, whose files its
+digest covers, and a prompt that no call asks or that `jadpo dev` hasn't
+asked yet. Each says what to do in its `next:` line.
 
 ## How to fix it
 

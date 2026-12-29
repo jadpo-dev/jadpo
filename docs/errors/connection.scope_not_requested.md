@@ -4,12 +4,13 @@ A call through a connection whose credential is an OAuth grant reaches an operat
 
 ## Why Jadpo refuses it
 
-A connection whose credential is an OAuth grant acts at the provider with
-each owner's consent, and an owner consents to the scopes its `scopes:`
-lists, which the consent page asks for. Each operation of the provider's
-package names the scope it needs, `scope:`. A call to an operation outside
-those scopes would be refused by the provider with every grant the
-connection holds, so `jadpo check` says so where the call is written.
+A connection whose credential is an OAuth grant acts at the provider
+with each owner's consent. Its `scopes:` lists what the consent page
+asks for, so an owner consents to those scopes only. Each operation of
+the provider's package names the scope it needs in `scope:`. The
+provider would refuse a call to an operation outside those scopes,
+whichever grant it used, so `jadpo check` reports it where the call is
+written.
 
 Jadpo won't add the scope for you. A new scope asks every owner for more
 than they agreed to, the next time each connects, so it is your decision.

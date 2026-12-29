@@ -4,12 +4,12 @@ A constant `jadpo config move` was asked to make a setting has the name of a set
 
 ## Why Jadpo refuses it
 
-`jadpo config move <constant>` adds a setting of the constant's name and
-rewrites every read to `config.<name>`. When `config { }` already has a
-setting of that name, the two would be one name for two values, and
-reads that meant the constant would start reading the setting. Which
-of them should keep the name is a choice about what the code means, so
-the move is refused and nothing changes.
+`jadpo config move <constant>` adds a setting with the constant's name
+and rewrites every read to `config.<name>`. When `config { }` already
+has a setting of that name, one name would stand for two values, and
+code that meant the constant would start reading the setting. Which of
+them should keep the name depends on what the code means, so the move is
+refused and nothing changes.
 
 ## What it looks like
 

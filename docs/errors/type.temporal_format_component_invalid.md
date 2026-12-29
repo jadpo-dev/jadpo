@@ -4,10 +4,10 @@ A part of a `TimeFormat` has a style it doesn't take, such as `day: ComponentSty
 
 ## Why Jadpo refuses it
 
-Each part of a format takes only the styles that mean something for it. A
-`day` is a number, so it is `numeric` or `two_digit`, and only a `month`,
-a `weekday` or a `zone_name` has a name to show in `long` or `short`. The
-locale decides the rest, such as the order and the punctuation.
+Each part of a format takes only the styles that mean something for it.
+A `day` is a number, so it is `numeric` or `two_digit`. Only a `month`,
+a `weekday` or a `zone_name` has a name to show in `long` or `short`.
+The locale decides the rest, such as the order and the punctuation.
 
 ## What it looks like
 

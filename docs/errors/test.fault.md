@@ -4,10 +4,10 @@ A test stopped because the code it ran hit a fault.
 
 ## Why Jadpo refuses it
 
-A fault is not an outcome code can handle, such as a whole number
-overflowing: it is never declared, listed in `fails` or matched, and it
-stops the run where it happened. Jadpo stops rather than carry on with a
-wrong value, and the test reports where it stopped and the calls that led
+A fault is not an outcome code can handle. It is never declared, listed
+in `fails` or matched, and it stops the run where it happened. A whole
+number overflowing is one. Jadpo stops rather than carry on with a wrong
+value, and the test reports where it stopped and the calls that led
 there. A test that ran into a fault can't say anything about what it was
 checking.
 

@@ -39,6 +39,38 @@ fn a_device_asking_for_more_key_derivation_than_matter_allows_is_refused() {
     paired(&controller, &device, 3);
 }
 
+/// Anything on the network can say it is busy, for as long as it likes: a
+/// device sharing its discriminator pairs all the same, and a pairing with
+/// none but it ends, having asked it a few times.
+#[test]
+fn a_device_that_is_always_busy_holds_no_pairing_up() {
+    let controller = controller(true);
+    let busy = Device::start("plug", &["--busy", "1000"]);
+    let meant = Device::start_at("plug", busy.discriminator(), &[]);
+    paired(&controller, &meant, 2);
+    drop(meant);
+    busy.asked();
+
+    let began = Instant::now();
+    assert!(controller.pair(request(3, busy.code())));
+    match ended(&controller, Duration::from_secs(200)) {
+        (
+            _,
+            Happening::Failed {
+                refusal, detail, ..
+            },
+        ) => {
+            assert_eq!(refusal, Refusal::Refused, "{detail}");
+            assert!(detail.contains("busy pairing"), "{detail}");
+        }
+        (_, other) => panic!("expected refused, got {other:?}"),
+    }
+    // Longer than a device holds a pairing that went quiet.
+    assert!(began.elapsed() > Duration::from_secs(60));
+    // Fewer in all than the 20 a device closes its window after.
+    assert!((2..20).contains(&busy.asked()));
+}
+
 /// Anything on the network can answer for a device's address, and say that
 /// it holds none of the fabric, which nothing signs. The device doesn't
 /// answer, then: it is neither removed nor taken to have left.

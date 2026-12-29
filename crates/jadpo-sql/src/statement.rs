@@ -743,6 +743,21 @@ pub fn money_minor(minor: &str) -> String {
     format!("({minor} * (1 + LEAST(abs({minor}) / {limit}, 1) * {past}))")
 }
 
+/// `change`, a `DELETE` or an `UPDATE` up to its `WHERE <key> IN (`, of
+/// the rows whose `key` is one `batch` picks, returning `returning`.
+/// `batch` has a `LIMIT` and locks what it picks, so it is in a `WITH`,
+/// which Postgres runs once. Written inside the `IN` it could run again for
+/// each row of the table, when Postgres takes the table to be empty, and
+/// pick more each time, as a row this statement has changed is passed over.
+/// The `WITH`'s name starts as only Jadpo's own do, since an entity's table
+/// of the same name couldn't be changed.
+fn picked_once(batch: &str, change: &str, key: &str, returning: &str) -> String {
+    format!(
+        "WITH {due} AS (\n{batch}\n)\n{change}SELECT {key} FROM {due})\nRETURNING {returning}",
+        due = ident("jadpo_due"),
+    )
+}
+
 /// One purge batch: `DELETE` from `table` of at most `batch` rows meeting
 /// `conditions`, oldest `since` first, locked without waiting on any
 /// another transaction holds, returning their `id`s.
@@ -754,11 +769,12 @@ pub fn purge(table: &str, conditions: &[String], since: &str, batch: u32) -> Str
         ident(since),
         ident("id")
     ));
-    format!(
-        "DELETE FROM {}\nWHERE {} IN (\n{inner}\n)\nRETURNING {}",
-        ident(table),
-        ident("id"),
-        ident("id")
+    let id = ident("id");
+    picked_once(
+        &inner,
+        &format!("DELETE FROM {}\nWHERE {id} IN (", ident(table)),
+        &id,
+        &id,
     )
 }
 
@@ -814,12 +830,16 @@ pub fn clear(
                 .map(|(column, value)| format!("{} = {value}", ident(column))),
         )
         .collect();
-    format!(
-        "UPDATE {}\nSET {}\nWHERE {} IN (\n{inner}\n)\nRETURNING {}",
-        ident(table),
-        set.join(",\n  "),
-        ident("id"),
-        ident("id")
+    let id = ident("id");
+    picked_once(
+        &inner,
+        &format!(
+            "UPDATE {}\nSET {}\nWHERE {id} IN (",
+            ident(table),
+            set.join(",\n  ")
+        ),
+        &id,
+        &id,
     )
 }
 
@@ -1172,15 +1192,20 @@ pub fn history_access(table: &str, grants: &[String]) -> String {
 /// `seq`.
 pub fn audit_purge(entity: &str, cutoff: &str, batch: u32) -> String {
     let key = idents(&["entity", "record_id", "seq"]);
-    format!(
-        "DELETE FROM {table}\nWHERE ({key}) IN (\n  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND {} < {cutoff}\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {}",
+    let table = ident("jadpo_audit");
+    let due = format!(
+        "  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND {} < {cutoff}\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED",
         ident("entity"),
         ident("at"),
         ident("at"),
         ident("record_id"),
         ident("seq"),
-        ident("seq"),
-        table = ident("jadpo_audit"),
+    );
+    picked_once(
+        &due,
+        &format!("DELETE FROM {table}\nWHERE ({key}) IN ("),
+        &key,
+        &ident("seq"),
     )
 }
 
@@ -1334,13 +1359,20 @@ pub fn outbox_field_expiry(
     batch: u32,
 ) -> String {
     let payload = ident("payload");
-    format!(
-        "UPDATE {table}\nSET {payload} = jsonb_set({payload}, ARRAY[{field}::text], 'null'::jsonb)\nWHERE {id} IN (\n  SELECT {id}\n  FROM {table}\n  WHERE {event_column} = {event} AND jsonb_typeof({payload} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {emitted}, {id}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {id}",
-        table = ident(outbox),
-        id = ident("id"),
+    let (table, id) = (ident(outbox), ident("id"));
+    let due = format!(
+        "  SELECT {id}\n  FROM {table}\n  WHERE {event_column} = {event} AND jsonb_typeof({payload} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {emitted}, {id}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED",
         event_column = ident("event"),
         emitted = ident("emitted_at"),
         due = json_time_before(&payload, since, cutoff),
+    );
+    picked_once(
+        &due,
+        &format!(
+            "UPDATE {table}\nSET {payload} = jsonb_set({payload}, ARRAY[{field}::text], 'null'::jsonb)\nWHERE {id} IN ("
+        ),
+        &id,
+        &id,
     )
 }
 
@@ -1359,16 +1391,23 @@ pub fn parked_field_expiry(
     let body = ident("body");
     let json = format!("{}.{}", ident("b"), ident("j"));
     let id = format!("{}.{}", ident("m"), ident("id"));
-    format!(
-        "UPDATE {table}\nSET {body} = jsonb_set({body}::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text\nWHERE {plain_id} IN (\n  SELECT {id}\n  FROM {table} AS {m}\n  CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid({m}.{body}, 'jsonb') THEN {m}.{body}::jsonb END AS {j}) AS {b}\n  WHERE {m}.{event_column} = {event} AND jsonb_typeof({json}) = 'object' AND jsonb_typeof({json} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {m}.{parked_at}, {id}\n  LIMIT {batch}\n  FOR UPDATE OF {m} SKIP LOCKED\n)\nRETURNING {plain_id}",
-        table = ident(parked),
-        plain_id = ident("id"),
+    let (table, plain_id) = (ident(parked), ident("id"));
+    let due = format!(
+        "  SELECT {id}\n  FROM {table} AS {m}\n  CROSS JOIN LATERAL (SELECT CASE WHEN pg_input_is_valid({m}.{body}, 'jsonb') THEN {m}.{body}::jsonb END AS {j}) AS {b}\n  WHERE {m}.{event_column} = {event} AND jsonb_typeof({json}) = 'object' AND jsonb_typeof({json} -> {field}::text) <> 'null' AND {due}\n  ORDER BY {m}.{parked_at}, {id}\n  LIMIT {batch}\n  FOR UPDATE OF {m} SKIP LOCKED",
         m = ident("m"),
         b = ident("b"),
         j = ident("j"),
         event_column = ident("event"),
         parked_at = ident("parked_at"),
         due = json_time_before(&json, since, cutoff),
+    );
+    picked_once(
+        &due,
+        &format!(
+            "UPDATE {table}\nSET {body} = jsonb_set({body}::jsonb, ARRAY[{field}::text], 'null'::jsonb)::text\nWHERE {plain_id} IN ("
+        ),
+        &plain_id,
+        &plain_id,
     )
 }
 
@@ -1383,17 +1422,24 @@ pub fn audit_field_expiry(entity: &str, field: &str, cutoff: &str, batch: u32) -
         "{} AND (\"c\"->>'since')::timestamptz < {cutoff}",
         change_of(field)
     );
-    format!(
-        "UPDATE {table}\nSET {} = {}\nWHERE ({key}) IN (\n  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND EXISTS (\n    SELECT 1 FROM jsonb_array_elements({}) AS \"e\"(\"c\") WHERE {due}\n  )\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING {}",
-        ident("changes"),
-        rewritten_changes(&ident("changes"), &[(due.clone(), BLANKED.to_string())]),
+    let table = ident("jadpo_audit");
+    let entries = format!(
+        "  SELECT {key}\n  FROM {table}\n  WHERE {} = {entity} AND EXISTS (\n    SELECT 1 FROM jsonb_array_elements({}) AS \"e\"(\"c\") WHERE {due}\n  )\n  ORDER BY {}, {}, {}\n  LIMIT {batch}\n  FOR UPDATE SKIP LOCKED",
         ident("entity"),
         ident("changes"),
         ident("at"),
         ident("record_id"),
         ident("seq"),
-        ident("seq"),
-        table = ident("jadpo_audit"),
+    );
+    picked_once(
+        &entries,
+        &format!(
+            "UPDATE {table}\nSET {} = {}\nWHERE ({key}) IN (",
+            ident("changes"),
+            rewritten_changes(&ident("changes"), &[(due.clone(), BLANKED.to_string())]),
+        ),
+        &key,
+        &ident("seq"),
     )
 }
 

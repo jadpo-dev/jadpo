@@ -4,14 +4,16 @@ A `--production` file given to `jadpo test` or `jadpo approval` can't be read, o
 
 ## Why Jadpo refuses it
 
-Production path counts come from outside the project, exported from a
-monitoring tool, so they are read as untrusted data. They may hold how
-many requests took each path, how many of those failed and when one was
-last seen, and nothing else. A file holding more could carry a
-request's contents or someone's personal data into a review, and a
-value out of its form could put anything on your screen, so the command
-stops before it runs or builds anything, and says where the problem is
-without repeating what the file holds.
+Production path counts are exported from a monitoring tool, so Jadpo
+reads them as untrusted data. They may hold how many requests took each
+path, how many of those failed and when one was last seen, and nothing
+else.
+
+A file with more in it could carry a request's contents or someone's
+personal data into a review. A value in the wrong form could put
+anything on your screen. So the command stops before it runs or builds
+anything, and says where the problem is without repeating what the file
+holds.
 
 ## What it looks like
 
@@ -45,10 +47,13 @@ error: `paths.json` isn't production path counts
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The same error says when the file can't be read, isn't JSON, is larger
-than 16 MB or holds more than 100,000 rows; when `from`, `to` or a
-`last_seen` isn't a time, or `to` isn't after `from`; and when a key,
-number or count isn't in its form.
+The same error reports each of these:
+
+- The file can't be read, isn't JSON, is larger than 16 MB or holds more
+  than 100,000 rows.
+- `from`, `to` or a `last_seen` isn't a time, or `to` isn't after
+  `from`.
+- A key, number or count isn't in its form.
 
 ## How to fix it
 

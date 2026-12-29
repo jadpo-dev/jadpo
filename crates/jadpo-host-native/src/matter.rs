@@ -7,6 +7,7 @@
 //! The setting holds the fabric's keys, which stay here: nothing below
 //! prints, logs or returns one. The root key is never in it.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
@@ -15,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use jadpo_matter::OnRadio;
 use jadpo_runtime::fabric::{
     Asked, Controller, Description, Happening, Kept, Next, Pairing, Removed, Report,
-    ReportEndpoint, Reported, Request, Shared as Sharing, SharingCode, Watch,
+    ReportEndpoint, Reported, Request, Revocation, Shared as Sharing, SharingCode, Watch,
 };
 use jadpo_std::matter::Standing;
 use serde_json::{Value, json};
@@ -58,6 +59,11 @@ pub struct MatterFabric {
     reachable: AtomicI64,
     /// The controller, running while this server holds the fabric.
     running: Mutex<Option<jadpo_matter::Controller>>,
+    /// The trust store, read to ask it about the fabric's devices, for the
+    /// controller about to start.
+    trust: Mutex<Option<jadpo_matter::TrustStore>>,
+    /// The node ids of the devices that are revoked.
+    revoked: Mutex<BTreeSet<i64>>,
     handle: Mutex<Option<jadpo_matter::Handle>>,
     /// Its own Thread radio, in use while the controller runs.
     radio: Mutex<Option<Radio>>,
@@ -73,6 +79,9 @@ pub struct MatterFabric {
     ),
     /// Whether a controller was told to stop and hasn't yet.
     stopping: AtomicBool,
+    /// What a test has the next stop wait for, until it is sent to.
+    #[cfg(test)]
+    stop_after: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// Whether `jadpo matter simulate` may add devices: `jadpo dev`'s
     /// fabric alone (chunk MT5).
     simulates: AtomicBool,
@@ -144,6 +153,8 @@ impl MatterFabric {
             devices: AtomicI64::new(0),
             reachable: AtomicI64::new(0),
             running: Mutex::new(None),
+            trust: Mutex::new(None),
+            revoked: Mutex::default(),
             simulates: AtomicBool::new(false),
             handle: Mutex::new(None),
             radio: Mutex::new(None),
@@ -151,6 +162,8 @@ impl MatterFabric {
             mesh: Default::default(),
             heard: async_channel::bounded(RADIO_WAITING),
             stopping: AtomicBool::new(false),
+            #[cfg(test)]
+            stop_after: Mutex::new(None),
             asked: async_channel::bounded(REQUESTS_WAITING),
         }
     }
@@ -224,8 +237,10 @@ impl MatterFabric {
         }
         *lock(&self.handle) = None;
         *running = None;
-        let trust = jadpo_matter::TrustStore::built_in()
-            .map_err(|error| format!("The trust store doesn't read: {error}"))?;
+        let trust = match lock(&self.trust).take() {
+            Some(trust) => trust,
+            None => trust_store()?,
+        };
         let controller = jadpo_matter::Controller::start(jadpo_matter::Config {
             fabric: fabric.clone(),
             label: self.settings.label.clone(),
@@ -321,7 +336,9 @@ impl MatterFabric {
             return devices.to_string();
         };
         let (mut by_radio, mut by_router, mut unreachable) = (0, 0, 0);
-        for device in devices.iter().filter(|one| one["state"] == "paired") {
+        // A revoked one is reached no way.
+        let paired = |one: &&Value| one["state"] == "paired" && one["revocation"] != "revoked";
+        for device in devices.iter().filter(paired) {
             let node_id = device["node_id"].as_u64();
             let through = node_id.and_then(|node| on_radio?.get(&node));
             if through.is_none() && device["network"] != "thread" {
@@ -377,6 +394,25 @@ impl MatterFabric {
     }
 }
 
+/// The trust store this release carries, or why it doesn't read.
+fn trust_store() -> Result<jadpo_matter::TrustStore, String> {
+    jadpo_matter::TrustStore::built_in()
+        .map_err(|error| format!("The trust store doesn't read: {error}"))
+}
+
+/// What `trust`'s lists say of the device whose certificates were kept as
+/// `attested_by`. Of one with none kept, or none that read, it isn't known.
+fn revocation(trust: &jadpo_matter::TrustStore, attested_by: Option<&str>) -> Revocation {
+    let said = attested_by
+        .and_then(|text| serde_json::from_str(text).ok())
+        .and_then(|certificates| trust.revocation(&certificates));
+    match said {
+        Some(jadpo_matter::Revocation::Clear) => Revocation::Clear,
+        Some(jadpo_matter::Revocation::Revoked) => Revocation::Revoked,
+        Some(jadpo_matter::Revocation::Unknown) | None => Revocation::Unknown,
+    }
+}
+
 /// `mutex`'s value, whatever panicked holding it.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -417,6 +453,24 @@ impl Controller for Shared {
             .fabric
             .as_ref()
             .map(|fabric| format!("{:016X}", fabric.fabric_id()))
+    }
+
+    fn revocations(&self, attested_by: &[Option<String>]) -> Result<Vec<Revocation>, String> {
+        let trust = trust_store()?;
+        let found = attested_by
+            .iter()
+            .map(|kept| revocation(&trust, kept.as_deref()))
+            .collect();
+        *lock(&self.0.trust) = Some(trust);
+        Ok(found)
+    }
+
+    fn revoked(&self, nodes: Vec<i64>) {
+        *lock(&self.0.revoked) = nodes.into_iter().collect();
+    }
+
+    fn is_revoked(&self, node_id: i64) -> bool {
+        lock(&self.0.revoked).contains(&node_id)
     }
 
     fn took(&self, kept: Kept) {
@@ -469,6 +523,10 @@ impl Controller for Shared {
             let stopping = std::thread::Builder::new()
                 .name("jadpo-matter-stop".to_string())
                 .spawn(move || {
+                    #[cfg(test)]
+                    if let Some(told) = lock(&fabric.stop_after).take() {
+                        let _ = told.recv_timeout(std::time::Duration::from_secs(60));
+                    }
                     controller.stop();
                     drop(controller);
                     if let Some(radio) = radio {
@@ -709,7 +767,7 @@ fn happening_of(happened: jadpo_matter::Happening) -> Happening {
         } => Happening::Paired {
             pairing,
             node_id: node(node_id),
-            report: report_of(report),
+            report: Box::new(report_of(*report)),
             certificate,
         },
         jadpo_matter::Happening::Failed {
@@ -766,6 +824,12 @@ fn report_of(report: jadpo_matter::DeviceReport) -> Report {
         product_id: report.product_id,
         network: report.network.name(),
         attestation: report.attestation.name(),
+        attested_by: serde_json::to_string(&report.certificates).ok(),
+        unread: report
+            .unread
+            .into_iter()
+            .map(|list| (list.label, list.why))
+            .collect(),
         description: described(report.description),
     }
 }
@@ -1369,6 +1433,9 @@ mod tests {
                 "reachable": reachable,
             })
         };
+        // Counted neither as reached nor as away.
+        let mut revoked = device(9, "paired", "thread", Value::Null);
+        revoked["revocation"] = json!("revoked");
         let line = json!({"devices": [
             device(2, "paired", "thread", json!(true)),
             // Not known yet, so not said to be away.
@@ -1380,6 +1447,7 @@ mod tests {
             device(7, "paired", "thread", json!(true)),
             // On both kinds of network, so on Thread whatever it says.
             device(8, "paired", "wifi", json!(true)),
+            revoked,
         ]})
         .to_string();
         let on_radio = OnRadio::from([(3, true), (4, true), (7, false), (8, true)]);
@@ -1402,6 +1470,51 @@ mod tests {
         let refused = json!({"refused": "standby", "message": "no"}).to_string();
         let shown = MatterFabric::thread_shown("home", &Value::Null, None, &refused);
         assert_eq!(shown, refused);
+    }
+
+    /// What was kept of a device's certificates is asked of the lists this
+    /// release carries, and a device nothing readable was kept of isn't
+    /// known to be clear.
+    #[test]
+    fn a_device_is_asked_about_by_what_was_kept_of_it() {
+        let shared = MatterFabric::stand_in("home").controller();
+        let store: Value =
+            serde_json::from_str(include_str!("../../jadpo-matter/src/trust/test.json")).unwrap();
+        let list = &store["revoked"][0];
+        let kept = |serial: &Value| {
+            let of = |serial: &Value| {
+                json!({
+                    "issuer_key_id": list["authority_key_id"],
+                    "issuer": list["issuer"],
+                    "serial": serial,
+                })
+            };
+            let kept = json!({
+                "vendor_id": 0xFFF1,
+                "device": of(serial),
+                "intermediate": of(&json!("01")),
+            });
+            Some(kept.to_string())
+        };
+        let asked = [
+            kept(&list["serials"][0]),
+            kept(&json!("02")),
+            None,
+            Some("{}".to_string()),
+        ];
+        assert_eq!(
+            shared.revocations(&asked),
+            Ok(vec![
+                Revocation::Revoked,
+                Revocation::Clear,
+                Revocation::Unknown,
+                Revocation::Unknown,
+            ])
+        );
+        shared.revoked(vec![3]);
+        assert!(shared.is_revoked(3) && !shared.is_revoked(4));
+        shared.revoked(Vec::new());
+        assert!(!shared.is_revoked(3));
     }
 
     #[test]
@@ -1495,19 +1608,22 @@ mod tests {
         });
         controller.start().unwrap();
         assert!(controller.running());
+        // It stops only once the worker is seen to be free, however late
+        // the worker looks.
+        let (stop, told) = std::sync::mpsc::channel();
+        *lock(&fabric.stop_after) = Some(told);
         block_on(async {
             let lost = controller.lost();
             // Before anything is waited for, nothing asks it any more.
             assert_eq!(controller.standing(), Standing::Standby);
             assert!(!controller.running());
             let mut lost = std::pin::pin!(lost);
-            let mut polls = 0;
-            std::future::poll_fn(|cx| {
-                polls += 1;
-                lost.as_mut().poll(cx)
-            })
-            .await;
-            assert!(polls > 1, "the worker waited for the controller to stop");
+            let free = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(lost.as_mut().poll(cx).is_pending())
+            });
+            assert!(free.await, "the worker waited for the controller to stop");
+            stop.send(()).unwrap();
+            lost.await;
         });
         // The next to take it starts another.
         controller.start().unwrap();

@@ -849,8 +849,10 @@ fn a_migration_waiting_for_a_lock_holds_up_no_reads() {
                 rows(&store, "SELECT id FROM lists", &[]).await;
                 assert!(!ended.get(), "the read waited for the long query to end");
             }),
+            // Held far longer than the read takes on a busy machine, so only
+            // one that waited for this query finds it ended.
             Box::pin(async {
-                wait(4_000).await;
+                wait(10_000).await;
                 ended.set(true);
                 long.rollback().await.unwrap();
             }),

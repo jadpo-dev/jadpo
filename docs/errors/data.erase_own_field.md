@@ -4,15 +4,18 @@ A person's own record says something about erasure it can't: `erase:` on a field
 
 ## Why Jadpo refuses it
 
-On a field of the person's own record, `erase:` says one thing: this field
-stays when they are erased, because the law makes you keep it. Every other
-marked field is cleared whatever you write, and the whole record is deleted
-when nothing stays. So `Erasure.deleted` and `Erasure.anonymised` there
-say nothing erasure doesn't already do. A field that isn't marked
-`personal:`, or typed as a contact detail or a person's name that
-[needs no mark](../language/15-personal-data.md#contact-details-and-names-need-no-mark),
-stays anyway, and `Erasure.retained` on it would keep the person's record for
-no reason.
+On a field of the person's own record, `erase:` can say only one thing:
+this field stays when they are erased, because the law makes you keep
+it. Erasure clears every other marked field whatever you write, and
+deletes the whole record when nothing stays. So `Erasure.deleted` and
+`Erasure.anonymised` add nothing there.
+
+`Erasure.retained` is also refused on a field that isn't marked
+`personal:`, unless its type is a contact detail or a person's name that
+[needs no
+mark](../language/15-personal-data.md#contact-details-and-names-need-no-mark).
+Such a field stays anyway, so the setting would keep the person's record
+for no reason.
 
 An entity that keeps a record this way can't have a reference that deletes
 the record when another entity's records go, since that would take what

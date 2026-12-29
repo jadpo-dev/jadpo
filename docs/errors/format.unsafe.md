@@ -4,12 +4,12 @@ A file was left as it was, because what the formatter made of it didn't read bac
 
 ## Why Jadpo refuses it
 
-`jadpo fmt` lays out each `.jadpo` file the one way Jadpo writes it, and
-reads its own result back before writing anything: the formatted text
-has to parse to the same tokens, nodes and comments as the file, and
-formatting it again has to change nothing. When either fails, writing it
-could change what the code means, or leave a file that never settles, so
-that file is left exactly as it was. The other files are still
+`jadpo fmt` lays out each `.jadpo` file in Jadpo's one style, and checks
+its own result before writing anything. The formatted text has to hold
+the same tokens, nodes and comments as the file, and formatting it again
+has to change nothing. When either check fails, writing the result could
+change what the code means, or leave a file that changes on every run.
+So that file is left exactly as it was, and the others are still
 formatted.
 
 The file isn't wrong: `jadpo check` still compiles it. Jadpo won't write
@@ -48,9 +48,8 @@ jadpo fmt
 
 The formatter checks every file it formats, and no known file makes it
 refuse, so no run of a released `jadpo` raises this error. This output
-is copied rather than checked: it is `jadpo fmt` on a Mac, run by a
-`jadpo` built from this checkout with the read-back check made to fail
-for `config.jadpo`:
+is copied from `jadpo fmt` on a Mac. That `jadpo` was built from this
+checkout with its check made to fail for `config.jadpo`:
 
 ```text
 error: This file couldn't be formatted safely

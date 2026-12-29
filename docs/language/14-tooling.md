@@ -2794,10 +2794,12 @@ command sends nothing.
   command that makes one.
 - `devices`, or `devices list`, is a table of each device, newest first:
   its short id, label, product, network, state (`● reachable`, `▲
-  unreachable`, `○ pairing` or `– removing`), endpoints and when it was
-  paired, a device with test certificates marked `test` after its
+  unreachable`, `✗ revoked`, `○ pairing` or `– removing`), endpoints and
+  when it was paired, a device with test certificates marked `test` after its
   product. `devices show <device>` gives one device's record and when it
-  last answered, then a table of its endpoints with their device types and
+  last answered, whether it is
+  [revoked](11-integrations.md#attestation), `no`, `unknown` or since when,
+  then a table of its endpoints with their device types and
   clusters. An unreachable device that says it no longer holds the fabric,
   which nothing proves, is still listed: `devices show` says so, with the
   command that removes it if it was reset. A device is named
@@ -2817,7 +2819,7 @@ command sends nothing.
   `--window` from 3 to 15, and prints the pairing code and its QR code's
   text, the one time either is shown
   ([Sharing a device, and its access](11-integrations.md#sharing-a-device-and-its-access)).
-  A simulated device can't be shared.
+  A simulated device can't be shared, nor can a revoked one.
 - `log` lists the command log's entries, newest first, the last day's by
   default: `--since` a while ago or a time in UTC, `--device` one
   device's, `--by` one person's id, `--follow` each entry once it has
@@ -2864,7 +2866,7 @@ With `--json`:
 | Action | Gives |
 |---|---|
 | `share` | The `code`, `qr_code`, `window_minutes` and whether it `replaced` an earlier code |
-| `devices` | Each device's record as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at` and `disowned`, whether it says it no longer holds the fabric |
+| `devices` | Each device's record as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at`, `disowned`, whether it says it no longer holds the fabric, `revocation`, `clear`, `unknown` or `revoked`, or `null` for one with no certificates, and `revoked_at` |
 | `log` | Each entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`, `endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when there are older ones |
 
 Its errors:

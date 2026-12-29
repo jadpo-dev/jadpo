@@ -4,12 +4,13 @@ A map literal's key is a variable, a parameter, a constant or a call, when each 
 
 ## Why Jadpo refuses it
 
-A map literal, `["rye": 450]`, is a fixed table written in the code, so
+A map literal, `["rye": 450]`, is a fixed table written in the code. So
 each of its keys is written out: a literal of the key type, such as
 `"rye"`, or an enum variant, such as `Region.islands`. Every key is then
-known while compiling, and two entries for one key are an error rather
-than one silently replacing the other when the code runs. A name as a key
-would also read two ways: `[loaf: 3]` looks like the text `"loaf"`.
+known while compiling, and two entries for one key are an error, rather
+than one silently replacing the other when the code runs. A name as a
+key could also be read two ways: `[loaf: 3]` looks like the text
+`"loaf"`.
 
 ## What it looks like
 
@@ -54,8 +55,8 @@ the fix itself.
 ## How to fix it
 
 **If the key is only known while the code runs**, start from the entries
-that are written out and add it with `map.with`, which is what the edit
-writes:
+that are written out. Then add it with `map.with`, which is what the
+edit writes:
 
 ```jadpo check project=e-map-literal-key-fix-1
 type Loaf = Text {

@@ -4,18 +4,22 @@ An `invitation:` leaves out one of its four fields, or names one that isn't what
 
 ## Why Jadpo refuses it
 
-An invitation lets someone who belongs to no tenant join one, so what it
-names is what keeps that safe. `scope:` is its tenancy reference, so it
-joins the tenant it belongs to. `token:` is a `Hash` field, `unique: true`,
-so only the digest of its link's token or code is kept, and redeeming
-finds exactly one invitation before anyone knows its tenant. `role:` is
-typed with the role enum of the membership held in that tenant, so the
-person joins with the role the invitation names. `expires:` is an
-`Instant` that is never `none`, so every invitation stops working.
+An invitation lets someone who belongs to no tenant join one, and what
+it names keeps that safe:
 
-An invitation's entity also keeps no `lifecycle:`, record cache or
-history, since redeeming it deletes it for good, and its not-found
-failure has no fields, since a wrong token names no record.
+- `scope:` is its tenancy reference, so it joins the tenant it belongs
+  to.
+- `token:` is a `Hash` field, `unique: true`. Only the digest of the
+  link's token or code is kept, and redeeming finds exactly one
+  invitation before anyone knows its tenant.
+- `role:` is typed with the role enum of the membership held in that
+  tenant, so the person joins with the role the invitation names.
+- `expires:` is an `Instant` that is never `none`, so every invitation
+  stops working.
+
+An invitation's entity also has no `lifecycle:`, record cache or
+history, because redeeming it deletes it for good. Its not-found failure
+has no fields, because a wrong token names no record.
 
 ## What it looks like
 

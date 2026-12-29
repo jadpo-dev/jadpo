@@ -963,19 +963,34 @@ impl Stores {
     }
 }
 
+/// How many stores are compared at once: as many connections as a Workers
+/// invocation may be opening (§2.6, "Six connections an invocation"). A
+/// connection's own timeout counts from when it is asked for, so one more
+/// would spend it waiting behind stores that never answer, and be called
+/// unreachable when it isn't.
+pub const COMPARED_AT_ONCE: usize = 6;
+
 /// Each of `deployable`'s stores compared ([`compare_store`]), `database`
-/// giving each store's driver. A tick ([`Then::NextTick`]) waits for no
-/// database: one it can't reach is a problem, `store_unreachable`, since
-/// the scheduler's next run is the next try.
+/// giving each store's driver: [`COMPARED_AT_ONCE`] together, since none
+/// needs anything of another, and what was found in the build's order. A
+/// tick ([`Then::NextTick`]) waits for no database: one it can't reach is a
+/// problem, `store_unreachable`, since the scheduler's next run is the next
+/// try.
 pub async fn compare_stores<'d, U: NotBuilt>(
     deployable: &Deployable,
     database: impl Fn(&str) -> Option<&'d dyn Database>,
     unbuilt: &[U],
     then: Then,
 ) -> Stores {
+    let comparing = deployable
+        .stores
+        .iter()
+        .map(|store| compare_store(database(store.name), unbuilt, store, then))
+        .collect();
+    let compared = crate::race::join_at_most(COMPARED_AT_ONCE, comparing).await;
     let mut stores = Stores::default();
-    for store in deployable.stores {
-        match compare_store(database(store.name), unbuilt, store, then).await {
+    for (store, compared) in deployable.stores.iter().zip(compared) {
+        match compared {
             Compared::Current => {}
             Compared::Ahead(later) => stores.ahead.push((store.name, later)),
             Compared::Refused(problem) => stores.problems.push(problem),
@@ -1842,6 +1857,253 @@ mod tests {
                 "message": "`main` can't be reached: nothing was ticked, and the next tick tries again.",
             })]
         );
+    }
+
+    /// How many stores are being asked at once, the most there have been,
+    /// and how many transactions and statements they were asked for in all.
+    #[derive(Default)]
+    struct Asking {
+        now: std::cell::Cell<usize>,
+        most: std::cell::Cell<usize>,
+        begun: std::cell::Cell<usize>,
+        statements: std::cell::Cell<usize>,
+    }
+
+    /// Pending `turns` times, waking itself.
+    async fn turns(turns: usize) {
+        let mut left = turns;
+        std::future::poll_fn(|cx| {
+            if left == 0 {
+                return std::task::Poll::Ready(());
+            }
+            left -= 1;
+            cx.waker().wake_by_ref();
+            std::task::Poll::Pending
+        })
+        .await;
+    }
+
+    /// A store that answers after `turns`, recording the migrations it
+    /// `applied`, or unreachable with none.
+    struct Slow {
+        turns: usize,
+        applied: Option<Vec<(&'static str, &'static str)>>,
+        asking: Rc<Asking>,
+    }
+
+    /// Its open transaction, which counts among those being asked until it
+    /// ends.
+    struct Asked {
+        turns: usize,
+        applied: Vec<(&'static str, &'static str)>,
+        asking: Rc<Asking>,
+    }
+
+    impl Drop for Asked {
+        fn drop(&mut self) {
+            self.asking.now.set(self.asking.now.get() - 1);
+        }
+    }
+
+    impl Database for Slow {
+        fn begin_at(
+            &self,
+            _isolation: Isolation,
+        ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+            Box::pin(async {
+                let now = self.asking.now.get() + 1;
+                self.asking.now.set(now);
+                self.asking.most.set(self.asking.most.get().max(now));
+                self.asking.begun.set(self.asking.begun.get() + 1);
+                let asked = Asked {
+                    turns: self.turns,
+                    applied: self.applied.clone().unwrap_or_default(),
+                    asking: Rc::clone(&self.asking),
+                };
+                turns(self.turns).await;
+                match self.applied {
+                    Some(_) => Ok(Box::new(asked) as Box<dyn Transaction>),
+                    None => Err(StoreError::Unavailable),
+                }
+            })
+        }
+    }
+
+    impl Transaction for Asked {
+        fn query<'a>(
+            &'a mut self,
+            sql: &'a str,
+            _params: &'a [crate::SqlValue],
+        ) -> LocalFuture<'a, Result<Vec<crate::Row>, StoreError>> {
+            Box::pin(async move {
+                let statements = &self.asking.statements;
+                statements.set(statements.get() + 1);
+                turns(self.turns).await;
+                if sql.contains("to_regclass") {
+                    return Ok(vec![vec![crate::SqlValue::Bool(true)]]);
+                }
+                if sql.contains("older_builds") {
+                    return Ok(vec![vec![crate::SqlValue::Text("later".into())]]);
+                }
+                Ok(self
+                    .applied
+                    .iter()
+                    .map(|(name, digest)| {
+                        vec![
+                            crate::SqlValue::Text((*name).into()),
+                            crate::SqlValue::Text((*digest).into()),
+                        ]
+                    })
+                    .collect())
+            })
+        }
+
+        fn execute<'a>(
+            &'a mut self,
+            _sql: &'a str,
+            _params: &'a [crate::SqlValue],
+        ) -> LocalFuture<'a, Result<u64, StoreError>> {
+            Box::pin(async { panic!("comparing a store writes nothing") })
+        }
+
+        fn batch<'a>(&'a mut self, _sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {
+            Box::pin(async { panic!("comparing a store writes nothing") })
+        }
+
+        fn savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn release_savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn rollback_to_savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn rollback(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// Stores are compared together, at most as many at once as a Worker's
+    /// invocation may be opening connections for, and what was found is
+    /// listed in the build's order, whichever store answered first.
+    #[test]
+    fn stores_are_compared_together_and_listed_in_the_builds_order() {
+        const FIRST: &[Migration] = &[Migration {
+            name: "a_first",
+            digest: "1",
+        }];
+        const fn store(name: &'static str) -> Store {
+            Store {
+                name,
+                migrations: FIRST,
+            }
+        }
+        const STORES: &[Store] = &[
+            store("behind"),
+            store("gone"),
+            store("current"),
+            store("ahead"),
+            store("unbuilt"),
+            store("changed"),
+            store("away"),
+            store("late"),
+            store("last"),
+        ];
+        let deployable = Deployable {
+            program: || Err(Unreadable::NotThisFormat),
+            stamp: STAMP,
+            stores: STORES,
+            qualified: "kiosk",
+        };
+        let asking = Rc::new(Asking::default());
+        // The earlier a store is listed, the later it answers.
+        let slow = |turns, applied: Option<&[(&'static str, &'static str)]>| Slow {
+            turns,
+            applied: applied.map(<[_]>::to_vec),
+            asking: Rc::clone(&asking),
+        };
+        let first = ("a_first", "1");
+        let stores = [
+            ("behind", slow(40, Some(&[]))),
+            ("gone", slow(35, None)),
+            ("current", slow(30, Some(&[first]))),
+            ("ahead", slow(25, Some(&[first, ("later", "2")]))),
+            ("changed", slow(15, Some(&[("a_first", "9")]))),
+            ("away", slow(10, None)),
+            ("late", slow(5, Some(&[]))),
+            ("last", slow(0, Some(&[first]))),
+        ];
+        let found = block_on(compare_stores(
+            &deployable,
+            |name| {
+                stores
+                    .iter()
+                    .find(|(store, _)| *store == name)
+                    .map(|(_, store)| store as &dyn Database)
+            },
+            &[] as &[Unbuilt],
+            Then::NextRequest,
+        ))
+        .expect("each wakes itself");
+        let problems: Vec<_> = found
+            .problems
+            .iter()
+            .map(|problem| {
+                (
+                    problem["store"].as_str().unwrap(),
+                    problem["problem"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            problems,
+            [
+                ("behind", "migrations_pending"),
+                ("unbuilt", "store_unbuilt"),
+                ("changed", "migrations_diverged"),
+                ("late", "migrations_pending"),
+            ]
+        );
+        assert_eq!(found.unreachable, ["gone", "away"]);
+        assert_eq!(found.ahead, [("ahead", vec!["later".to_string()])]);
+        assert_eq!(asking.now.get(), 0);
+        assert_eq!(asking.most.get(), COMPARED_AT_ONCE);
+    }
+
+    /// Asking a store that is the build's takes one statement, and one that
+    /// can't be reached is waited for once.
+    #[test]
+    fn a_current_store_is_asked_once_and_so_is_one_out_of_reach() {
+        const STORE: Store = Store {
+            name: "main",
+            migrations: &[Migration {
+                name: "a_first",
+                digest: "1",
+            }],
+        };
+        for (applied, statements, expected) in [
+            (Some(vec![("a_first", "1")]), 1, Compared::Current),
+            (None, 0, Compared::Unreachable),
+        ] {
+            let asking = Rc::new(Asking::default());
+            let store = Slow {
+                turns: 1,
+                applied,
+                asking: Rc::clone(&asking),
+            };
+            let found = block_on(compare(&store, &STORE, Then::NextRequest)).unwrap();
+            assert_eq!(found, expected);
+            assert_eq!(asking.begun.get(), 1, "{expected:?}");
+            assert_eq!(asking.statements.get(), statements, "{expected:?}");
+        }
     }
 
     /// A plan that can't be read stops the start on either host.

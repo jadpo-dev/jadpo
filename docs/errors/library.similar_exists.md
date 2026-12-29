@@ -4,11 +4,12 @@ A function does the same as a library function that already exists.
 
 ## Why Jadpo refuses it
 
-Agents working in parallel each write the helper they need, and two copies
-of a helper drift apart when only one gets fixed. A function is like a
-library function when its parameter types, result, `fails` list and body
-are the same once each parameter and variable is renamed by its position: a
-copy, however it is formatted or named.
+Agents working in parallel each write the helper they need, and two
+copies of a helper drift apart when only one gets fixed. Jadpo compares
+each function's parameter types, result, `fails` list and body with
+those of the library's functions, ignoring formatting and the names of
+parameters and variables. When they are the same, the function is a
+copy.
 
 Sometimes two copies are deliberate, because they're allowed to change on
 their own. Only you know that, so this is a declinable error.

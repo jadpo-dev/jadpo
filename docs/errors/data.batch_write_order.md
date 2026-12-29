@@ -5,26 +5,27 @@ An action on D1 reads after a write, uses what an earlier write gave back, or ca
 ## Why Jadpo refuses it
 
 D1 has no transaction an action can hold open. An action that writes a
-D1 store runs its reads first, then sends all its writes together at
-its end, as one batch that commits whole or not at all
-([Actions on D1](../language/05-data.md#actions-on-d1)). Each write is
-read before the batch goes, so what it gives back is known as the
-action runs. Three things can't wait until the end that way:
+D1 store runs its reads first, then sends all its writes together at its
+end, as one batch that commits whole or not at all ([Actions on
+D1](../language/05-data.md#actions-on-d1)). So three things can't be
+done part way through the action:
 
 - **A read after a write**, which would read the store before the write
   changed it.
 - **A write that uses what an earlier write gave back**, such as the
-  `id` of a record the action created: the record isn't in the store
+  `id` of a record the action created. The record isn't in the store
   until the batch commits.
-- **A write's refusal the action carries on from**, caught with an
-  outcome `match` whose failure arm doesn't `reject`: the batch can only
-  roll back whole.
+- **Carrying on after a write is refused**, with an outcome `match`
+  whose failure arm doesn't `reject`. The batch can only roll back
+  whole.
 
-A read after a write is put right by moving the read before the first
-write, and a refusal carried on from by passing it on with `attempt`, or
-a `reject` in each failure arm. An action that writes a PostgreSQL store
-is accepted, and a fixture's writes on D1 are sent as they come, since it
-only sets up a test.
+To fix a read after a write, move the read before the first write. To
+fix an action that carries on after a refusal, pass the refusal on with
+`attempt`, or `reject` in each failure arm.
+
+An action that writes a PostgreSQL store isn't refused. Nor is a fixture
+on D1, whose writes are sent one at a time, since it only sets up a
+test.
 
 ## What it looks like
 

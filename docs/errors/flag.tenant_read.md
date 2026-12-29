@@ -301,9 +301,9 @@ test "the new checkout takes one page" {
 }
 ```
 
-If it is meant to be turned on for whole companies instead, add `by:
-FlagKey.tenant` to it in `flags.jadpo`, which needs a `tenant:` in root
-policy, and name the company in every read.
+To turn it on for whole companies instead, add `by: FlagKey.tenant` to
+it in `flags.jadpo`, and name the company in every read. That needs a
+`tenant:` in root policy.
 
 ## Related
 

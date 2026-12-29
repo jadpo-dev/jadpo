@@ -4,12 +4,11 @@ A schedule's `each:` isn't an entity of the schedule's own domain that is kept i
 
 ## Why Jadpo refuses it
 
-A schedule over records reads its times from the records of an entity,
-at every tick, so that people can add, change and delete them while the
-app runs. The runtime reads them from the store the entity is kept in,
-so `each:` names an entity with one. It reads them as the schedule's own
-domain does, so the entity is that domain's. A type that isn't an
-entity, such as an object type, has no records for the runtime to read.
+A schedule over records reads its times from an entity's records each
+time the scheduler checks, so people can add, change and delete them
+while the app runs. `each:` names that entity. It has to belong to the
+schedule's own domain, and be kept in a store. A type that isn't an
+entity, such as an object type, has no records to read.
 
 ## What it looks like
 

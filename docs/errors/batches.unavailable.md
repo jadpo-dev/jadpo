@@ -4,11 +4,11 @@ The app's batch runs couldn't be read or cancelled in their database, because it
 
 ## Why Jadpo refuses it
 
-`jadpo batches` reads the app's batch runs from the tables Jadpo keeps
-them in, in each store a batch walks, and `cancel` writes there too.
-Those tables come with the project's migrations. When the database can't
-be reached, or has no such table, there is nothing to list, show or
-cancel, so the command stops rather than say no run is kept.
+`jadpo batches` reads the app's batch runs from tables Jadpo keeps in
+each store a batch walks, and `cancel` writes to them too. Those tables
+come with the project's migrations. When the database can't be reached,
+or has no such table, there is nothing to list, show or cancel. The
+command stops, because saying there are no runs could be wrong.
 
 Jadpo won't apply the migrations for you here or try another address.
 The database may be production's, and whether it is the right one only

@@ -89,9 +89,9 @@ action hit(counter_id: Counter.id) fails CounterNotFound -> Counter {
 ```
 
 The database adds 1 to the stored count in one statement, so no hit is
-lost. The action loads no record, so it runs at read committed, and a
-second request counting at the same time waits for the first and then
-adds to its count.
+lost. The action loads no record, so it runs at read committed. A second
+request counting at the same time waits for the first, then adds to its
+count.
 
 **If the action needs the loaded record anyway**, update that record
 rather than its `id`:

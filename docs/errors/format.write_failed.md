@@ -10,9 +10,9 @@ one, it says which file and why, leaves that file as it was, and still
 formats the others. It exits with a failure, so a script or an agent
 doesn't take the project for formatted.
 
-Jadpo won't change the file's permissions for you: a read-only file may
-be read-only on purpose, and who may write it is a decision about your
-machine, not about the app.
+Jadpo won't change the file's permissions for you. It may be read-only
+on purpose, and who may write it is a decision about your machine, not
+about the app.
 
 ## What it looks like
 

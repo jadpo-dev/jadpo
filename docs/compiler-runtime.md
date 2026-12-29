@@ -2262,6 +2262,25 @@ body; and each placeholder given its type's text and other text. The
 first difference fails the compiled step with the request and both
 results.
 
+*Strings.* Both write text through one function
+(`jadpo_value::json::write_string`), which finds what JSON must escape
+eight bytes at a time and copies what lies between whole. Pushed a
+character at a time, a 64 KB text took over half the CPU of the request
+that read it. It uses ordinary arithmetic rather than vector
+instructions, so a Worker's Wasm gains too, and writes a word with three
+or more characters to escape byte by byte, since the runs in JSON or CSV
+held as text are too short to be worth copying. The one realistic text
+known to lose is CSV of short fields, all quoted, where about half the
+characters are escaped: as Wasm it takes some 15% longer than a character
+at a time. Finding such stretches and writing each whole byte by byte won
+back up to 10%, but the check cost prose, code and ordinary CSV about as
+much, so it was left out. A UUID's and an
+instant's digits likewise go straight into the text they are part of
+(`uuid_text`, `jadpo_std::format_instant`): formatted a part at a time,
+they were about a quarter of the CPU of a request that lists 50 rows. A
+text's characters are counted for its length rules only when its number
+of bytes leaves the answer open (`Rules::length_holds`).
+
 *Why:* reading a request by its entry makes about a third of the codec
 walk's allocations and takes under half its time; writing gains less,
 since both share each scalar's canonical text and the body's growth.
@@ -2990,7 +3009,12 @@ apply` calls `mark_older_builds` with the migrations a build made before
 them can start after (`jadpo_check::data::older`, over
 `jadpo_graph::older`, which takes away what it knows to be safe and
 refuses unless the snapshot before is left exactly), and a deployable's
-`starting` reads them (`older_builds` in `jadpo_migrations`). A
+`starting` reads them (`older_builds` in `jadpo_migrations`). `starting`
+asks for the names and digests in one statement first, which answers for
+a store holding exactly the build's migrations, as almost every start
+finds; anything else it finds or is refused is looked at again in one
+transaction, except a store it can't reach, which it would wait for
+twice. A
 snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
@@ -3333,8 +3357,10 @@ the entities their totals are kept on, whole (`Tables::totals_of`).
 of its readers down to the records it counts (`Prover::down`).
 `jadpo_runtime::purge(host, plan, now, batches)` is purge's
 entry point, outside every action: batch after batch, each its own transaction, one
-`DELETE ... WHERE "id" IN (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED)
-RETURNING "id"` of hidden records whose `since:` field is older than `now`
+`WITH "jadpo_due" AS (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE
+... WHERE "id" IN (SELECT "id" FROM "jadpo_due") RETURNING "id"` (a `WITH`,
+since PostgreSQL may run a locking query inside the `IN` again for each row,
+and pick more than 500) of hidden records whose `since:` field is older than `now`
 less `after:` (strict `<`, for literal and configured retention
 alike), oldest first, leaving out with `NOT EXISTS` any a
 `restricted` reference holds, directly or through a cascade, until a batch
@@ -4867,7 +4893,18 @@ length. Round trips: the sign-in lookup, an idempotency key's claim (one
 and its release, the response a failed action keeps, and `SELECT 1` each
 run as one statement on their own (`Database::query_once`, autocommit),
 and the PostgreSQL driver sends a transaction's `BEGIN` with its first
-statement, both written before either answer is read; an idle connection
+statement, both written before either answer is read. A `GET`'s query or
+`get` that is one statement whatever it finds (`read::one_statement`: no
+includes, search settings or recheck) is its transaction's last
+(`ActionBody::one_read`, `Transaction::last`), and the driver sends the
+`COMMIT` behind it too, so the read waits on the store once: a
+transaction begun `READ ONLY` has nothing a later rollback would undo, and
+PostgreSQL answers the `COMMIT` after a refused statement by rolling back.
+A transaction that may write never does this, since what it wrote is
+judged before it is kept, nor does one held open for another to end, and a
+statement after the last is a fault. On Workers, where each socket write
+and read costs more than the work around it, the messages saved are CPU as
+well as waiting. An idle connection
 found closed at that first round trip ran nothing, so it is sent again on
 another, but an autocommitted statement only when none of
 its bytes were written, since once it left the server may have committed
@@ -4883,8 +4920,8 @@ the transport against live PostgreSQL once connections are open
 (`crates/jadpo-cli/tests/round_trips.rs`): a signed-in write with an
 `Idempotency-Key` takes 5 round trips (the lookup, the claim,
 `BEGIN` with the insert, the response kept, `COMMIT`), and a signed-in
-`GET` policy hides takes 3 (the lookup, `BEGIN` with the read,
-`ROLLBACK`); the write's repeat takes 2.
+`GET` policy hides takes 2 (the lookup, and the read with its `BEGIN` and
+`COMMIT`); the write's repeat takes 2.
 `/health/ready` is answered from the worker's last check for a second
 (`Host::monotonic_ms`), so probes cost each store at most one statement a
 second per worker. The interpreter's machine gives the thread back each
@@ -6263,7 +6300,11 @@ the values given back for a native server's workers), `compare_store`
 through `NotBuilt`, which `jadpo_drivers::factory::Unbuilt` implements,
 since the runtime can't name the drivers' crate), `compare_stores`
 (`Stores`: the problems, and the stores out of reach, which a tick,
-`Then::NextTick`, makes `store_unreachable` problems), `waiting`
+`Then::NextTick`, makes `store_unreachable` problems; the stores
+compared together, `COMPARED_AT_ONCE` at a time, and what was found
+listed in the build's order: six, as many as an invocation may be opening
+connections for, since a seventh would spend its connection's timeout
+waiting for a place and be called out of reach when it isn't), `waiting`
 (`runtime.waiting`'s words by what follows), `unbuilt` (the list
 `runtime.started` and `runtime.ticked` give) and `Logged`, the observer
 both hosts serve through: `operation.failed`, and each tick's result as
@@ -7455,7 +7496,31 @@ refuses a production half sharing a key with the test half.
 `jadpo_matter::dcl::make` turns a reading of the ledger (`DclRead`) into one
 half, checking every revocation list's signer chain and signature,
 naming one that can't be read or is past its `nextUpdate`, and keeping
-every serial an earlier half had revoked;
+every serial an earlier half had revoked. A list not read is kept with its
+issuer's key id (`trust_store::Unread`), and one read past its `nextUpdate`
+too, marked `out_of_date`, which `Authorities` passes over.
+`Attested::unread` gives the others that may name a certificate of a device
+that passed every check, by either
+certificate's issuer or, with no key id, by vendor; the runtime logs them as
+`matter.revocation_unknown` once the device is kept (`devices::paired`).
+`Attested::certificates`, the issuer's key id and name and the serial number
+of both certificates, is written as JSON to `jadpo_matter_devices`'s
+`attested_by`, `NULL` for a simulated device and for one paired before the
+column was added. `fabric::holding` asks about each of them before it starts
+the controller (`devices::Work::recheck`), every time it has the lock, since
+the store is read for the controller anyway and a device is a few lookups:
+`Controller::revocations`, which is `TrustStore::revocation`, the same check
+of both certificates against both halves, `Unknown` when a list not read may
+name one or `attested_by` is `NULL` or doesn't read. A store that doesn't
+read ends `holding`, logged as `matter.controller_failed` once for each
+reason, and the lock is given up and tried for again. A revoked device's
+`revoked_at` is set where it was `NULL`, and only that logs
+`matter.device_revoked`; nothing sets it back. `commands::call` refuses by the
+column, and `reports::WATCHED`, `LOCK` and `LEFT` pass such a row over, so a
+server that has just lost the fabric keeps nothing either;
+`Controller::is_revoked`, the node ids marked as the fabric was taken, is
+asked again as a command goes out and as a device is subscribed to.
+`devices::remove` asks neither;
 `tools/release/matter_trust_store.py` does the reading, from the CSA's
 ledger's REST API or the pinned connectedhomeip commit's test files, and
 runs the `trust_store` example, and `--check`, the gate's release-group
@@ -7665,7 +7730,9 @@ every two seconds looks at the machine's interfaces.
   them all again then, before `relay` takes another packet, and passes nothing
   while they can't be read. `relay` also asks the kernel for its route to each
   new host, 256 of them remembered until an address changes, and sends
-  nothing to one that is local.
+  nothing to one that is local. A packet taken just before the machine gains
+  the address it is to can still be sent there: one at most, since `relay`
+  looks for a change before it takes the next.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms
@@ -8363,7 +8430,23 @@ never called, so the workspace builds, lints and tests as one.
   a connection's start, which keeps it alive while a streamed answer's
   host lives, so a client going away doesn't end the model's call. A
   connection left waiting keeps some 20 KB of the module's memory for the
-  isolate's life.
+  isolate's life. **No connection outlives its invocation**, PostgreSQL's
+  or Redis's: an isolate serves many, but Workers ties what does I/O to
+  the request that opened it. `connect()` is
+  [refused in global scope](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/),
+  and a socket one request opened throws "Cannot perform I/O on behalf of
+  a different request" when another uses it (workerd's
+  `io/io-context.c++`; held by
+  `a_socket_one_request_opened_is_refused_to_the_next`). What PostgreSQL
+  keeps between requests is Hyperdrive's: it answers a new client's
+  start-up near the Worker and lends it a connection already open to the
+  database, and Cloudflare says to
+  [make a client in each handler](https://developers.cloudflare.com/hyperdrive/concepts/connection-lifecycle/).
+  Redis has nothing of the kind, so an invocation that counts or caches
+  there opens a connection to the server itself. *Rejected:* a pool in
+  the isolate, which the platform refuses; and a Durable Object holding
+  the connections, which sends every statement through one more place,
+  one thread for all that share it, to do what Hyperdrive already does.
 - **`WorkersFetch`** sends through `fetch()` with `redirect: "manual"`,
   so a `3xx` is an answer, races the whole exchange (or a streamed
   answer's head, then each piece) against a timer, and when the timer
@@ -8976,14 +9059,16 @@ How each comparison is run, what it measures and how it is kept fair are
 in [benchmarks/README.md](../benchmarks/README.md); timed runs are not
 in the gate. Each optimisation's pull request carries its full results,
 run variation and adverse cells. The latest result for each comparison,
-medians of three rounds, all on one Apple M1 Pro shared with PostgreSQL
-16, the load generator and other work:
+medians of three rounds on one Apple M1 Pro unless the row says
+otherwise, each machine shared with PostgreSQL, the load generator and
+other work:
 
 | Comparison | Workload | Result | Where |
 |---|---|---|---|
 | Native against Bun and Node | Golden todo read / write / signed 50-row list, 64 connections, 2,048 owners (`golden.py`) | CPU a request: native 0.11 / 0.12 / 0.35 ms, Bun 0.19 / 0.47 / 1.06, Node 0.20 / 0.39 / 2.18; p95: native 4.5 / 6.4 / 11.3 ms, Bun 13.2 / 26.5 / 65.1, Node 14.1 / 24.4 / 97.4; native 34,141 / 25,295 / 13,656 req/s, Bun 5,751 / 2,756 / 1,063, Node 5,606 / 3,051 / 707 | Local |
-| Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool | CPU a request, pool included: Jadpo 0.65 / 0.71 / 1.11 ms, TypeScript 1.25 / 1.80 / 2.69; p95: Jadpo 9.4 / 10.3 / 15.8 ms, TypeScript 27.1 / 32.9 / 42.4; Jadpo 1,981 / 1,725 / 1,294 req/s, TypeScript 949 / 683 / 444 | Local workerd |
-| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; Jadpo on workerd 70 ms, TypeScript on workerd 65 ms | Local |
+| Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool; on an Apple M6, six rounds of Jadpo and three of TypeScript | CPU a request, pool included: Jadpo 0.25 / 0.31 / 0.46 ms, TypeScript 0.49 / 0.74 / 1.25; p95: Jadpo 3.4 / 4.3 / 5.6 ms, TypeScript 10.3 / 14.0 / 20.2; Jadpo 5,363 / 4,182 / 3,296 req/s, TypeScript 2,724 / 1,926 / 1,071 | Local workerd |
+| Native against Bun and Node, large rows | Focused todo `large`, one row holding a 64 KB text, 1 / 64 connections; on an Apple M6, medians of four 6-second samples of Jadpo and two of Bun and Node (`todo.py`) | CPU a request: native 0.048 / 0.115 ms, Bun 0.086 / 0.081, Node 0.073 at 64; p95: native 0.11 / 2.6 ms, Bun 0.18 / 6.2, Node 5.2 at 64; native 10,130 / 39,210 req/s, Bun 7,382 / 14,230, Node 13,880 at 64 | Local |
+| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; on an Apple M6, Jadpo on workerd about 40 ms, TypeScript on workerd 35 ms | Local |
 | Wasm on workerd against Bun, background | 10,000 durable deliveries in 100 ticks, four lanes, warm services (`deliveries.py --mode warm`) | workerd 2,239 deliveries/s, tick p95 55 ms; Bun 4,017/s, 29 ms | Local workerd |
 | Wasm on workerd against Bun, connected subscriber | 10,000 deliveries, each one HTTP call (`connected_deliveries.py`) | workerd 1,435 deliveries/s, 63% of Bun's | Local workerd |
 | Idle tick | Completed-hour tick, empty store (`idle_ticks.py`) | 5 runtime statements; workerd p95 2.9 ms | Local workerd |
@@ -8996,8 +9081,16 @@ thread per core while workerd, Bun and Node serve on one, so CPU a
 request matters as well as throughput; the load is closed loop, so these
 are not open-loop latency targets or production capacity; the host was
 not isolated. Native is ahead of Bun and Node on CPU a request, p95 and
-cold start in every golden cell, and Jadpo's Wasm build ahead of
+cold start in every golden cell. On large rows at 64 connections it uses
+more CPU a request than either, 42% more than Bun and 57% more than Node,
+while serving about 2.8 times as many requests a second; why is open work
+on [the roadmap](roadmap.md). Node's two samples at 1 connection were too
+far apart to give. Jadpo's Wasm build is ahead of
 TypeScript on workerd on CPU a request and p95 in every cell; its cold
-start is 4.6 ms behind, and closing that is open work on [the
-roadmap](roadmap.md). Reproduce a row with its harness's commands in
+start is about 5 ms behind, and closing that is open work on [the
+roadmap](roadmap.md). The TypeScript side of the workerd rows is partial:
+5 of its 14 runs failed, three for reasons not found, and were run again.
+A start's wait on the database grows with the distance to it: with a 20 ms
+round trip added, Jadpo's start on workerd takes 100 ms. The benchmark has
+one store, so comparing several together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else building.

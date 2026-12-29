@@ -71,11 +71,11 @@ check failed: 1 error, 1 file
 and ask you which fix you want, because the choice is yours to make: it
 decides who can read an article.
 
-The same error is raised for an action the route runs whose line under
-`actions:` doesn't name `Access.public`. On a tenant's records the only
-fix it offers is sign-in, since every grant on them, `Access.public`
-included, applies only within the tenants where the caller has a
-membership.
+The same error is raised for an action the route runs when its line
+under `actions:` doesn't name `Access.public`. On a tenant's records,
+the only fix the error offers is sign-in. Every grant on them,
+`Access.public` included, applies only within the tenants where the
+caller has a membership.
 
 ## How to fix it
 

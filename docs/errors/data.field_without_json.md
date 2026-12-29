@@ -4,12 +4,12 @@ A field kept as JSON holds a type with no stored form, such as an event.
 
 ## Why Jadpo refuses it
 
-A field whose type is an object, a list, a set, a map or an enum with data
-is kept whole in one `jsonb` column, holding its type's JSON. Everything
-inside it therefore needs a stored form. An event, a failure, an email, a
-message, a prompt, an `Input` and an `Output` are values that pass through
-your code and have none, and neither does a map keyed by a type with no
-single text form.
+A field whose type is an object, a list, a set, a map or an enum with
+data is kept whole in one `jsonb` column, as its type's JSON. So
+everything inside it needs a stored form. An event, a failure, an email,
+a message, a prompt, an `Input` and an `Output` only pass through your
+code and have none. Neither does a map whose key type has no single text
+form.
 
 ## What it looks like
 

@@ -154,9 +154,9 @@ check failed: 1 error, 5 files
 
 ## How to fix it
 
-**If each item needs its own call**, keep the items as records, move the call
-into an action of its own, and run it with `batches.each`, which walks what a
-query finds:
+**If each item needs its own call**, keep the items as records and move
+the call into an action of its own. Then run that action with
+`batches.each`, which walks what a query finds:
 
 ```jadpo fragment
 action keep_sheets(page: SheetPage) -> BatchRun {

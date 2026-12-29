@@ -6,9 +6,9 @@ A type's constructor is given a value it can't convert, because the value is bui
 
 A constructor, `Type(value)`, builds a value of a type by checking every
 rule on it. It converts only between types built on the same kind of
-value, such as two types built on `Uuid`, so it can check the rules
-again without guessing how to change the value. Turning text into a
-UUID isn't a check, and Jadpo never casts.
+value, such as two types built on `Uuid`. It can then check the rules
+again without guessing how to change the value. Turning text into a UUID
+isn't a check, and Jadpo never casts.
 
 ## What it looks like
 

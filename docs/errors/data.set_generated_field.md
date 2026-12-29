@@ -241,10 +241,10 @@ action jot_down(title: Note.title, at: Note.written_at) -> Note {
 choose.
 
 **If a client makes the record's `id`**, such as a phone that creates
-records while offline, say so on the entity's `id`, and map a taken id
-in the create's `conflict:`
-([Ids the client makes](../language/05-data.md#ids-the-client-makes)).
-Only a create gives it; nothing changes it afterwards:
+records while offline, say so on the entity's `id`. Then map a taken id
+in the create's `conflict:` ([Ids the client
+makes](../language/05-data.md#ids-the-client-makes)). Only a create
+gives the `id`, and nothing changes it afterwards:
 
 ```jadpo fragment
 entity Note {

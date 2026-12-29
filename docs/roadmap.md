@@ -132,20 +132,14 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.3 Database connections kept across requests on Workers:** `opus · xhigh`
-  `host-workers` opens a PostgreSQL pool or Redis connection per request
-  (`host-workers/src/lib.rs`); keep them for the isolate's life where the
-  platform allows, and run cold start's database steps
-  (`host-workers/src/deployable.rs`) together rather than one after another.
-  Done when CPU time per request and cold start under workerd fall, measured
-  against the reference.
-- [ ] **9.4b Reads: what each row costs:** `opus · high` reading a large row
-  natively uses more CPU a request than Bun or Node. Profile the large-rows
-  and signed-in list workloads (`benchmarks/harness/todo.py`, `golden.py`)
-  and take what pays: text copied more than once between the wire,
-  `SqlValue` and `Value`, and `rules_held` reading values a second time
-  (`jadpo-runtime/src/data/read.rs`). Done when CPU a request on the
-  large-rows workload falls with no change in results.
+- [ ] **9.4c Workers cold start: decoding the program:** `opus · high` a
+  Worker starts about 5 ms behind TypeScript on workerd, and decoding the
+  program is some 37% of a start's CPU for a plan of 26 KB. First find out
+  how much of that is V8 compiling the decoder at its first use, then take
+  what pays: a decoder driven by tables, sections decoded when they are
+  first needed, or the plan as static data, weighed against the module's
+  size. Done when cold start with no added delay falls, measured against the
+  reference.
 - [ ] **9.5 Incremental checking in `jadpo dev` and the LSP:** `opus · xhigh`
   every save re-checks the project from scratch (`jadpo-cli/src/dev.rs`), a
   node's byte offsets invalidate the whole graph (`jadpo-graph/src/node.rs`),
@@ -155,8 +149,11 @@ Developers won't touch Jadpo if it's slower.
 - [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
   startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
   callers), the per-request extension-type lookup on Workers, the native
-  pool's `MAX_OPEN` per thread, and the Wasm module's size. Done when each is
-  measured and the ones that pay are kept.
+  pool's `MAX_OPEN` per thread, and the Wasm module's size. Also find out
+  what native spends on large rows at 64 connections: Bun and Node use less
+  CPU a request there (0.081 and 0.073 ms against 0.115), though native uses
+  less than Bun at 1 connection. Done when each is measured and the ones that
+  pay are kept.
 
 ## Jadpo and TypeScript as an app grows
 

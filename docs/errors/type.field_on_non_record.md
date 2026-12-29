@@ -46,9 +46,9 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-A `File` and a `FileContents` have no fields a program reads either, even
-the ones a `File` keeps, so `sheet.key` is the same error, in code and in
-an email's template.
+A program can't read any fields of a `File` or a `FileContents` either,
+even the ones a `File` keeps. So `sheet.key` is the same error, in code
+and in an email's template.
 
 ## How to fix it
 

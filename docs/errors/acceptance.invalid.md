@@ -81,9 +81,9 @@ error: This isn't a change an acceptance can list
 check failed: 1 error, 2 files
 ```
 
-A file that holds no acceptance, holds anything beside it, lists no
-change, or has a `changes:` that isn't a list is this error too, each with
-its own message.
+The same error, with its own message, reports a file that holds no
+acceptance or holds anything beside it. It also reports one that lists
+no change, or whose `changes:` isn't a list.
 
 ## How to fix it
 

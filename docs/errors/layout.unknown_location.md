@@ -76,9 +76,9 @@ error: `shared/helpers/` isn't part of `shared/`
 check failed: 1 error, 2 files
 ```
 
-A subfolder inside a fixed folder, a file directly in `shared/`, and a file
-in the root `tests/` folder that isn't a `.test.jadpo` file are refused the
-same way, as are a package's stray files.
+A subfolder inside a fixed folder and a file directly in `shared/` are
+refused the same way. So are a file in the root `tests/` folder that
+isn't a `.test.jadpo` file, and a package's stray files.
 
 ## How to fix it
 

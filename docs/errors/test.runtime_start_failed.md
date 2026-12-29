@@ -5,15 +5,14 @@ The tests couldn't start, because the machine couldn't give `jadpo test` the thr
 ## Why Jadpo refuses it
 
 `jadpo test` runs the tests in the interpreter, on a thread of its own
-with a large stack, so code that recurses deeply runs as it would in a
+with a large stack. Code that recurses deeply then runs as it would in a
 deployable. The operating system makes that thread when the run starts.
-When it can't, because memory is short or the machine allows no more
-threads, no test runs, and the reason ends with what the operating
-system said.
+It can't when memory is short or the machine allows no more threads. No
+test runs then, and the reason ends with what the operating system said.
 
 Nothing in your project is wrong, and no test failed. Jadpo won't run
 the tests on a smaller stack instead, where a test could fail only
-because of where it ran; what to close or free on your machine is yours
+because of where it ran. What to close or free on your machine is yours
 to decide.
 
 ## What it looks like
@@ -61,7 +60,7 @@ jadpo test .
 ```
 
 A machine with memory to spare always makes the thread, so no ordinary
-run raises this error. This output is copied rather than checked: it is
+run raises this error. This output is copied rather than checked. It is
 `jadpo test` on a Mac, run by a `jadpo` built from this checkout to ask
 for a 4 PiB stack, more than any machine can give:
 

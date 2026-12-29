@@ -5,13 +5,14 @@ A route's action renders a PDF, directly or through an action it calls, which on
 ## Why Jadpo refuses it
 
 `documents.pdf` sends a document's HTML to an outside service and waits
-for the PDF. That is slow work, and a provider allows only so
-many renders at once (`max_concurrent:`), so a route that renders keeps
-its client waiting, may run past its deadline, and makes clients queue
-behind each other when many ask at once. Jadpo follows every route's
-action through the actions, functions and queries it calls, and refuses
-each `documents.pdf` it reaches. A subscriber renders instead, after the
-route has answered.
+for the PDF. That is slow, and a provider allows only so many renders at
+once (`max_concurrent:`). A route that renders keeps its client waiting
+and may run past its deadline. When many clients ask at once, they queue
+behind each other.
+
+Jadpo follows every route's action through the actions, functions and
+queries it calls, and refuses each `documents.pdf` it reaches. A
+subscriber renders instead, after the route has answered.
 
 ## What it looks like
 
@@ -244,10 +245,10 @@ the fix itself.
 ## How to fix it
 
 **If the client can fetch the PDF once it is ready**, have the route's
-action keep what was asked for and emit an event, and render the PDF in a
-subscriber of it, keeping the bytes with `put`. The route answers `202
-Accepted` with the receipt's id, and the customer downloads the PDF once
-it is there.
+action keep what was asked for and emit an event. A subscriber of that
+event renders the PDF and keeps the bytes with `put`. The route answers
+`202 Accepted` with the receipt's id, and the customer downloads the PDF
+once it is there.
 
 ```jadpo check project=e-documents-pdf-in-route-fix file=app.jadpo hidden
 application {

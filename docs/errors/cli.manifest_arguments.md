@@ -4,11 +4,11 @@ A `jadpo manifest` command names no action, one it doesn't have, a deployable th
 
 ## Why Jadpo refuses it
 
-`jadpo manifest send` gives the monitoring product your telemetry goes to
-the manifest of each deployable, or of the one it names. A name that isn't
-one of the app's deployables could be a typo for another, and sending the
-wrong build's manifest would leave the deployed one's telemetry
-undecoded, so it sends nothing.
+`jadpo manifest send` sends each deployable's manifest, or that of the
+one you name, to the monitoring product your telemetry goes to. A name
+that isn't one of the app's deployables could be a typo for another.
+Sending the wrong build's manifest would leave the deployed one's
+telemetry unreadable there, so the command sends nothing.
 
 ## What it looks like
 

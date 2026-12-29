@@ -1716,22 +1716,109 @@ pub fn write_scalar(value: &Value, int_as_number: bool, out: &mut String) {
     }
 }
 
-/// `text` as a JSON string.
+/// How many bytes [`to_escape`] looks at together.
+const WORD: usize = 8;
+
+/// How many words [`write_string`] passes over at once when nothing in them
+/// needs escaping.
+const STRETCH: usize = 4;
+
+/// How many bytes to escape in one word make the runs between them too
+/// short to be worth a copy each, as in JSON or CSV held as text.
+const DENSE: u32 = 3;
+
+/// The highest bit of each byte of a word.
+const HIGH: u64 = u64::from_ne_bytes([0x80; WORD]);
+
+/// Which bytes of `word` a JSON string can't hold as they are, control
+/// characters, `"` and `\`, as each one's highest bit. All are looked at
+/// together in ordinary arithmetic, so a target without vector instructions
+/// (a Worker's Wasm) gains as well.
+fn to_escape(word: u64) -> u64 {
+    let each = |byte: u8| u64::from_ne_bytes([byte; WORD]);
+    // The highest bit of every byte that isn't zero: adding to its other
+    // bits carries into it, and never into the next byte.
+    let not_zero = |word: u64| ((word & !HIGH) + !HIGH) | word;
+    // A control character is one with none of the three highest bits.
+    let kept =
+        not_zero(word & each(0xe0)) & not_zero(word ^ each(b'"')) & not_zero(word ^ each(b'\\'));
+    !kept & HIGH
+}
+
+/// `byte`, an ASCII character, as a JSON string holds it. Inlined, since a
+/// call for each byte is most of the work where many need escaping.
+#[inline(always)]
+fn write_ascii(byte: u8, out: &mut String) {
+    match byte {
+        b'"' => out.push_str("\\\""),
+        b'\\' => out.push_str("\\\\"),
+        b'\n' => out.push_str("\\n"),
+        b'\r' => out.push_str("\\r"),
+        b'\t' => out.push_str("\\t"),
+        control if control < 0x20 => {
+            let _ = write!(out, "\\u{control:04x}");
+        }
+        plain => out.push(char::from(plain)),
+    }
+}
+
+/// `text` as a JSON string. What needs no escaping is copied a run at a
+/// time rather than a character at a time, which was over half the work of
+/// answering with a long text (chunk 9.4b). Every byte that needs it is a
+/// character of its own, never part of a longer one, so the text may be cut
+/// on either side of it.
 pub fn write_string(text: &str, out: &mut String) {
+    // With an eighth over, for what the text's escapes and whatever follows
+    // it take: a body that just held a long text would otherwise be moved
+    // whole into one twice its size for the few bytes after it.
+    out.reserve(text.len() + text.len() / 8 + 2);
     out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
+    // Where the text not yet written starts.
+    let mut from = 0;
+    // What is between there and `to`, when there is anything.
+    let run = |from: usize, to: usize, out: &mut String| {
+        if from < to {
+            out.push_str(text.get(from..to).unwrap_or_default());
+        }
+    };
+    let (words, rest) = text.as_bytes().as_chunks::<WORD>();
+    for (nth, stretch) in words.chunks(STRETCH).enumerate() {
+        let found = |found, bytes: &[u8; WORD]| found | to_escape(u64::from_le_bytes(*bytes));
+        if stretch.iter().fold(0, found) == 0 {
+            continue;
+        }
+        for (place, bytes) in stretch.iter().enumerate() {
+            let start = (nth * STRETCH + place) * WORD;
+            let word = u64::from_le_bytes(*bytes);
+            let mut found = to_escape(word);
+            // Only ASCII is written byte by byte.
+            if found.count_ones() >= DENSE && word & HIGH == 0 {
+                run(from, start, out);
+                for byte in bytes {
+                    write_ascii(*byte, out);
+                }
+                from = start + WORD;
+                continue;
             }
-            c => out.push(c),
+            while found != 0 {
+                // The first byte is the lowest.
+                let within = found.trailing_zeros() as usize / 8;
+                found &= found - 1;
+                run(from, start + within, out);
+                write_ascii(bytes.get(within).copied().unwrap_or_default(), out);
+                from = start + within + 1;
+            }
         }
     }
+    let start = text.len() - rest.len();
+    for (place, byte) in rest.iter().enumerate() {
+        if matches!(byte, 0..0x20 | b'"' | b'\\') {
+            run(from, start + place, out);
+            write_ascii(*byte, out);
+            from = start + place + 1;
+        }
+    }
+    run(from, text.len(), out);
     out.push('"');
 }
 
@@ -2081,6 +2168,97 @@ mod tests {
         write_string("say \"hi\"\n\u{1}", &mut out);
         assert_eq!(out, "\"say \\\"hi\\\"\\n\\u0001\"");
     }
+
+    /// A string written a run at a time is the one written a character at a
+    /// time: whatever character needs escaping, wherever it falls about the
+    /// ends of the words and stretches looked at together, and beside
+    /// characters of several bytes that cross them (chunk 9.4b).
+    #[test]
+    fn a_string_is_escaped_wherever_the_character_falls() {
+        let by_character = |text: &str| {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c if u32::from(c) < 0x20 => {
+                        out.push_str(&format!("\\u{:04x}", u32::from(c)));
+                    }
+                    c => out.push(c),
+                }
+            }
+            out + "\""
+        };
+        let same = |text: &str| {
+            // Onto what is there already, which stays.
+            let mut out = String::from("[");
+            write_string(text, &mut out);
+            assert_eq!(out, format!("[{}", by_character(text)), "{text:?}");
+            let read: String = serde_json::from_str(&out[1..]).expect("a JSON string");
+            assert_eq!(read, text);
+        };
+        // Every ASCII character, control characters among them, and one of
+        // two, three and four bytes, in text of every length to 100.
+        let characters: Vec<char> = (0u8..0x80)
+            .map(char::from)
+            .chain(['\u{80}', 'é', '日', '🦀'])
+            .collect();
+        for &c in &characters {
+            for length in 0..=100 {
+                let plain = "x".repeat(length);
+                same(&format!("{plain}{c}"));
+                same(&format!("{c}{plain}"));
+                // On both sides of a character that isn't escaped, and
+                // beside others that are or that take three bytes.
+                same(&format!("{plain}{c}y{c}{plain}"));
+                same(&format!("{plain}{c}\"{c}日{c}"));
+            }
+        }
+        // Any two together, on either side of a stretch's end.
+        for &c in &characters {
+            for &d in &characters {
+                for before in STRETCH * WORD - 2..=STRETCH * WORD {
+                    same(&format!("{}{c}{d}z", "x".repeat(before)));
+                }
+            }
+        }
+        for length in 0..=100 {
+            for text in ["x", "\"", "\\", "\u{1}", "é", "日", "🦀", "a\"日\n"] {
+                same(&text.repeat(length));
+            }
+        }
+        // Every choice of a word's bytes to escape, after text that puts it
+        // on and off a word's start: both ways a word is written, each
+        // beside the other and beside characters of several bytes.
+        for chosen in 0..1u32 << WORD {
+            let word: String = (0..WORD)
+                .map(|at| match (chosen >> at & 1, at % 3) {
+                    (0, _) => 'x',
+                    (_, 0) => '"',
+                    (_, 1) => '\n',
+                    _ => '\u{1f}',
+                })
+                .collect();
+            for before in ["", "a", "é", "12345678", "1234567日", "\"234567\""] {
+                same(&format!("{before}{word}{before}{word}é{word}"));
+            }
+        }
+        // A byte taken for one to escape would be written the same, slower.
+        for byte in 0..=u8::MAX {
+            let escaped = matches!(byte, 0..0x20 | b'"' | b'\\');
+            for at in 0..WORD {
+                let mut bytes = [b'x'; WORD];
+                bytes[at] = byte;
+                let bit = if escaped { 0x80 << (8 * at) } else { 0 };
+                assert_eq!(to_escape(u64::from_le_bytes(bytes)), bit, "{byte} at {at}");
+            }
+        }
+        same(&"a line, said \"naïvely\"\n".repeat(200));
+    }
+
     /// Codecs for vectors: 0 an item, 1 a 2-item vector compared by
     /// cosine, 2 a 2,001-item one indexed at half precision, by euclidean
     /// distance, 3 a map's key, 4 a map of 2-item vectors.

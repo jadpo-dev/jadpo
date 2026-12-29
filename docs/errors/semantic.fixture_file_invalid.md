@@ -5,11 +5,13 @@ A test's `fixture_file` names a file its domain's `fixtures/files/` doesn't hold
 ## Why Jadpo refuses it
 
 `fixture_file("customers.csv", store: imports)` keeps a real file in the
-test's in-memory store and gives the stored `File`. The file is found
-as the test is checked, so a name that finds nothing is an error before any
-test runs, not a fault in the middle of one. Its `FileType` is what its
-name ends in, so a name that ends in no type a `File` holds is refused
-too. Each domain keeps its own fixture files beside its tests, so a test
+test's in-memory store and gives the stored `File`. Jadpo looks for the
+file as it checks the test, so a name that finds nothing is an error
+before any test runs, not a fault in the middle of one. The end of the
+name gives its `FileType`, so a name that ends in no type a `File` holds
+is refused too.
+
+Each domain keeps its own fixture files beside its tests. So a test
 reads only its own domain's, and a test in the root `tests/` has none.
 
 ## What it looks like
@@ -175,9 +177,9 @@ cp ~/Downloads/customers.csv domains/crm/fixtures/files/
 
 The name then finds it, and the test reads it as it runs.
 
-**If its name ends in no `FileType`**, rename it to end in its type,
+**If its name ends in no `FileType`**, rename it to end in its type:
 `.csv`, `.tsv`, `.json`, `.jsonl`, `.pdf`, `.png`, `.jpeg` or `.jpg`, or
-`.webp`, and use the new name in the test:
+`.webp`. Then use the new name in the test:
 
 ```sh
 mv domains/crm/fixtures/files/customers.txt domains/crm/fixtures/files/customers.csv

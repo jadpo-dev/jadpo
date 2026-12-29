@@ -417,6 +417,10 @@ fn drivers(program: &Rc<Program>) -> impl FnOnce(&Supplies) -> Drivers + 'static
     }
 }
 
+// Each store being compared opens a connection, and one waiting for a place
+// among the invocation's six spends its timeout there.
+const _: () = assert!(jadpo_runtime::deployable::COMPARED_AT_ONCE <= crate::opening::MOST);
+
 /// Whether each store's database has applied every migration the build
 /// holds and nothing else, logging what it found when one hasn't
 /// (`runtime.startup_failed`) or can't be reached (`runtime.waiting`).

@@ -4,12 +4,12 @@ Wrangler couldn't be run for `jadpo config push`, or couldn't list the Worker's 
 
 ## Why Jadpo refuses it
 
-`jadpo config push` stores a Workers program's values on Cloudflare through
-Wrangler, Cloudflare's command line. It first asks Wrangler which secrets
-the Worker already holds, and after storing it asks again, to check every
-value arrived. When Wrangler can't be found, isn't signed in, or stops
-with an error, there is nothing Jadpo can safely carry on with, so it
-stops and passes on Wrangler's own reason.
+`jadpo config push` stores a Workers program's values on Cloudflare
+through Wrangler, Cloudflare's command line. It first asks Wrangler
+which secrets the Worker already holds. After storing the values it asks
+again, to check that every one arrived. When Wrangler can't be found,
+isn't signed in or stops with an error, Jadpo can't safely carry on, so
+it stops and passes on Wrangler's own reason.
 
 Jadpo won't sign in to Cloudflare for you, or store the values another way.
 Signing in is yours to do, and the values are only ever handed to
@@ -33,9 +33,9 @@ error: Wrangler couldn't list the Worker's secrets
 and ask you which fix you want, because the choice is yours to make:
 signing in to Cloudflare is yours to do.
 
-The same rule says when neither `wrangler` nor `npx` is on `PATH`, when
-`wrangler secret bulk` stops, and when a value isn't on the Worker after
-it ended without an error.
+The same rule reports three other cases: neither `wrangler` nor `npx` is
+on `PATH`, `wrangler secret bulk` stops with an error, or it ends
+without one but a value isn't on the Worker.
 
 ## How to fix it
 

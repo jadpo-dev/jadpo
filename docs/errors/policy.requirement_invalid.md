@@ -120,10 +120,13 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The same error is raised for an empty `sign_in:`, which would let no one
-hold the role; for `strength: AuthenticationStrength.primary`, which
-every sign-in meets; for anything other than `sign_in:` and `strength:`;
-for a passkey listed in `sign_in:`; and for a role given two lines.
+The same error is raised for each of these:
+
+- an empty `sign_in:`, which would let no one hold the role
+- `strength: AuthenticationStrength.primary`, which every sign-in meets
+- anything other than `sign_in:` and `strength:`
+- a passkey listed in `sign_in:`
+- a role given two lines
 
 ## How to fix it
 

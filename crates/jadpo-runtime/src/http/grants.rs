@@ -199,7 +199,7 @@ async fn end_revoking_apart(
 
 /// Claims the revocations due at `$1` until `$2`, at most `$3`, skipping
 /// those another instance holds.
-pub(crate) const CLAIM: &str = "UPDATE \"jadpo_grant_revocations\" SET \"next_at\" = $2 WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_grant_revocations\" WHERE \"next_at\" <= $1 ORDER BY \"next_at\", \"id\" LIMIT $3 FOR UPDATE SKIP LOCKED) RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"attempts\"";
+pub(crate) const CLAIM: &str = "WITH \"due\" AS (SELECT \"id\" FROM \"jadpo_grant_revocations\" WHERE \"next_at\" <= $1 ORDER BY \"next_at\", \"id\" LIMIT $3 FOR UPDATE SKIP LOCKED) UPDATE \"jadpo_grant_revocations\" SET \"next_at\" = $2 WHERE \"id\" IN (SELECT \"id\" FROM \"due\") RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"attempts\"";
 
 /// Claims one revocation, `$1`, until `$2`: a disconnection's, sent at once.
 pub(crate) const CLAIM_ONE: &str = "UPDATE \"jadpo_grant_revocations\" SET \"next_at\" = $2 WHERE \"id\" = $1 RETURNING \"id\", \"connection\", \"owner\", \"access_token\", \"refresh_token\", \"attempts\"";

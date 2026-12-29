@@ -4,10 +4,10 @@ The application's `telemetry:` section holds something it doesn't take, or a val
 
 ## Why Jadpo refuses it
 
-`telemetry:` says where your app's traces, metrics and logs go and how
-much of each request. A setting it doesn't know would otherwise be
-dropped without a word, and a value it can't read, such as an endpoint
-written in the source or a key that isn't secret, would send telemetry
+`telemetry:` says where your app's traces, metrics and logs go, and how
+much of each request. A setting Jadpo doesn't know would otherwise be
+dropped without a word. A value it can't use, such as an endpoint
+written in the source or a key that isn't secret, could send telemetry
 somewhere you didn't mean, or put a credential where anyone reading the
 code could see it.
 
@@ -42,9 +42,9 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The old name for `trusted_apps:`, `trusted_callers:`, is refused with
-the edit to the new one, since the list names the apps yours calls and
-publishes to as well as its callers:
+`trusted_callers:` is the old name for `trusted_apps:`. The list names
+the apps yours calls and publishes to, as well as its callers. The old
+name is refused, with the edit to the new one:
 
 ```jadpo check project=e-telemetry-trusted-callers file=app.jadpo expect=telemetry.settings_invalid
 application {
@@ -155,8 +155,9 @@ public type OrderPlaced = Event {
 ```
 
 Each name is still another app of the installation: a service by its
-`subject:`, or a connection your app calls or publishes to, as
-`invoicing` is here, so each order it publishes goes with its trace.
+`subject:`, or a connection your app calls or publishes to. Here
+`invoicing` is one your app publishes to, so each order it publishes
+goes with its trace.
 
 ## Related
 

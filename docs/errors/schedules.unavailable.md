@@ -4,13 +4,14 @@ The app's schedules couldn't be read from their database, because it can't be re
 
 ## Why Jadpo refuses it
 
-Each schedule keeps its next due time and its lease, the claim that
-lets one run happen at a time, in a table of the database that keeps the
-schedules' state, and each run's record in another. `jadpo schedules`
-and `jadpo why` read them there, and `pause`, `resume` and `run` change
-them. The tables come with the migration that adds the first schedule.
-When the database can't be reached, or has no such table, there is
-nothing to show or change, so the command stops before it does either.
+Each schedule keeps its next due time and its lease, the claim that lets
+one run happen at a time, in a table of the database that keeps the
+schedules' state. Another table keeps each run's record.
+`jadpo schedules` and `jadpo why` read them there, and `pause`, `resume`
+and `run` change them. The tables come with the migration that adds the
+first schedule. When the database can't be reached, or has no such
+table, there is nothing to show or change, so the command stops before
+it does either.
 
 Jadpo won't apply the migrations for you here or try another address.
 The database may be production's, and whether it is the right one only

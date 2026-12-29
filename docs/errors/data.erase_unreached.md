@@ -4,14 +4,15 @@ A field's `erase:` is on a field erasing a person never reaches: one that isn't 
 
 ## Why Jadpo refuses it
 
-`erase:` says what erasing a person does to a record when erasure
-deletes the record it refers to: deletes it too, keeps it without the
-person, or keeps it as it is. Erasure deletes only the person's record and
-what their references say goes with it, so an `erase:` on a reference to
-records erasure never deletes, or on a field that is no reference at all,
-would never be used. Accepted, it would look like a decision about erasure
-that does nothing. Here a tag refers to a category, which is neither a
-person nor anyone's.
+`erase:` on a reference says what happens to a record when erasing a
+person deletes the record it refers to. The record can be deleted too,
+kept without the person, or kept as it is.
+
+Erasure deletes only the person's record and what their references say
+goes with it. An `erase:` on any other reference, or on a field that is
+no reference at all, would never be used, though it would look like a
+decision about erasure. Here a tag refers to a category, which is
+neither a person nor anyone's.
 
 ## What it looks like
 
@@ -53,12 +54,15 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-An `erase:` on a field that isn't a reference, such as `label`, is
-refused the same way, and so is one on a reference to a record erasure
-keeps, whose own references stay with it, and one on an event's field: an
-event is sent as it was written, and erasure never rewrites it. On a field
-of a person's own record that isn't a reference, it means something else
-([`data.erase_own_field`](data.erase_own_field.md)).
+Three other uses are refused the same way:
+
+- An `erase:` on a field that isn't a reference, such as `label`. On a
+  field of a person's own record, it means something else
+  ([`data.erase_own_field`](data.erase_own_field.md)).
+- One on a reference to a record erasure keeps, since that record's own
+  references stay with it.
+- One on an event's field. An event is sent as it was written, and
+  erasure never rewrites it.
 
 ## How to fix it
 

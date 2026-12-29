@@ -4,10 +4,10 @@ An email, partial or document has a field no template and no subject writes.
 
 ## Why Jadpo refuses it
 
-An email's fields are what its templates and its subject read, so a field
-none of them reads is sent for nothing, or is a value a template was meant
-to show. It might be either, so it is a judgement call: the check stops, and
-you say which. A partial's fields are checked the same way.
+An email's fields are what its templates and its subject read. A field
+none of them reads could be sent for nothing, or could be a value a
+template was meant to show. Jadpo can't tell which, so the check stops
+and you say. A partial's fields are checked the same way.
 
 ## What it looks like
 

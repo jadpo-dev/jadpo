@@ -7,11 +7,11 @@ two ways.
 ## Why Jadpo refuses it
 
 A field whose type is an object, an enum with data, a list, a set or a
-map is kept whole as its JSON, and a unique rule over it compares the
-digest of that JSON. A percentage keeps its places in its JSON, so `12.5%`
-and `12.50%` are `==` in code but written differently, as is any value
-whose places its type doesn't fix. The rule would let both in, and two
-records would hold what code calls the same value.
+map is kept whole as its JSON. A unique rule over it compares a digest
+of that JSON. A percentage keeps its decimal places in its JSON, so
+`12.5%` and `12.50%` are `==` in code but written differently. The same
+goes for any value whose places its type doesn't fix. The rule would let
+both in, and two records would hold what code calls the same value.
 
 ## What it looks like
 

@@ -4,14 +4,17 @@ The application's `schedules:` holds a `store:` that isn't one of its databases,
 
 ## Why Jadpo refuses it
 
-`application { schedules: }` holds two settings. `store:` names the
-database that keeps each schedule's next due time and the lease that
-stops two copies of the app running it at once. `trigger:` says what
-ticks a native deployable: its own timer, `ScheduleTrigger.native`, or
-another scheduler running its `tick` command, `ScheduleTrigger.external`.
-A store that isn't a database has no table to keep the state in, and
-a trigger Jadpo doesn't know would leave the schedules never ticking, so
-it refuses either rather than guess.
+`application { schedules: }` holds two settings:
+
+- `store:` names the database that keeps each schedule's next due time,
+  and the lease that stops two copies of the app running it at once.
+- `trigger:` says what ticks a native deployable. That is its own timer,
+  `ScheduleTrigger.native`, or another scheduler running its `tick`
+  command, `ScheduleTrigger.external`.
+
+A store that isn't a database has no table to keep the state in. With a
+trigger Jadpo doesn't know, the schedules would never tick. So it
+refuses either rather than guess.
 
 ## What it looks like
 

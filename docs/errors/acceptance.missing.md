@@ -4,13 +4,20 @@ A change could break someone else or widen who can do what, and no acceptance th
 
 ## Why Jadpo refuses it
 
-Some changes can hurt someone outside the code: removing a field a
-client reads, opening a route to anyone, adding a caller to a grant,
-reaching a new outside host, declining a security rule, creating a
-domain, installing a package from git, a migration removing data
-([Removing data](../language/05-data.md#removing-data)), or sending personal
-data to a connection that can't erase it. Whether such a change is safe
-depends on who relies on the old behaviour, which the code can't know.
+Some changes can hurt someone outside the code:
+
+- removing a field a client reads
+- opening a route to anyone, or adding a caller to a grant
+- reaching a new outside host
+- declining a security rule
+- creating a domain
+- installing a package from git
+- a migration removing data ([Removing
+  data](../language/05-data.md#removing-data))
+- sending personal data to a connection that can't erase it
+
+Whether such a change is safe depends on who relies on the old
+behaviour, which the code can't know.
 
 So a person decides. `jadpo check` compares the change with the default
 branch where this branch left it, and fails on each such change until an
@@ -62,9 +69,9 @@ error: a connection that can't erase the personal data it receives needs a perso
 check failed: 1 error, 7 files
 ```
 
-Before a commit holds the project there is nothing to compare, so the same
-thing is said as a notice that `jadpo check` prints while it passes, and it
-names the acceptance that allows it:
+Before the project's first commit there is nothing to compare with.
+`jadpo check` then passes, and prints the same thing as a notice that
+names the acceptance to add:
 
 ```text
 1 decision about the app as it stands
@@ -88,11 +95,13 @@ jadpo check
 The API record matches the default branch's again, so there is nothing
 to accept and the check passes.
 
-**If it should**, that is your user's decision, so an agent stops and
-asks them, saying what the change allows and for whom, and never writes
-an acceptance on its own. A general go-ahead isn't agreement. Once they
-agree to this change, in their answer or in a request that asks in so
-many words for what it does, the agent drafts it:
+**If it should**, that is your user's decision. An agent stops and asks
+them, saying what the change allows and for whom, and never writes an
+acceptance on its own.
+
+A general go-ahead isn't agreement. The user has to agree to this
+change, either in their answer or in a request that asked in so many
+words for what it does. Then the agent drafts the acceptance:
 
 ```sh
 jadpo acceptance new remove_book_author
@@ -108,20 +117,22 @@ decision: 1 change waits for a person's reason
 ```
 
 The draft lists every change this branch makes that needs a person, each
-as `subject: Kind.change`. `jadpo check` fails with
-[`acceptance.no_reason`](../errors/acceptance.no_reason.md) until the
-`///` line above `acceptance` holds the user's own words agreeing to it,
-with who said them and where, such as `/// Ana Ruiz (catalogue owner),
-in chat on 2026-10-20: "No client reads a book's author."` The agent
-writes what they said, never a reason of its own.
+as `subject: Kind.change`. `jadpo check` still fails, now with
+[`acceptance.no_reason`](../errors/acceptance.no_reason.md), until the
+`///` line above `acceptance` gives the reason.
 
-A field copy's entry (`PolicyChange.field_copied`) names one field
-flow, and a guard needs only one: a field that only decides whether an
-action refuses, such as `customer.blocked` before `reject
-CustomerBlocked`, is accepted as
-`"desk.Customer.blocked -> desk.CustomerBlocked"`, the field and the
-failure, never once for each field the action stores
-([What else shows a field](../language/09-policy.md#what-else-shows-a-field)).
+The reason is the user's own words agreeing to the change, with who said
+them and where, such as
+`/// Ana Ruiz (catalogue owner), in chat on 2026-10-20: "No client reads a book's author."`
+The agent writes what they said, never a reason of its own.
+
+An entry for a field copy (`PolicyChange.field_copied`) names one field
+and where it goes. When a field only decides whether an action refuses,
+such as `customer.blocked` before `reject CustomerBlocked`, one entry is
+enough. It names the field and the failure,
+`"desk.Customer.blocked -> desk.CustomerBlocked"`, and you don't add one
+for each field the action stores ([What else shows a
+field](../language/09-policy.md#what-else-shows-a-field)).
 
 Once the reason is written, `jadpo check` passes. The acceptance is
 committed with the change, and the pull request's review is where an

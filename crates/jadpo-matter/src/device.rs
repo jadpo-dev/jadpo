@@ -18,6 +18,10 @@ pub struct DeviceReport {
     pub product_id: u16,
     pub network: Network,
     pub attestation: crate::Attestation,
+    /// Its attestation certificates, as a revocation list names one.
+    pub certificates: crate::attestation::Certificates,
+    /// The revocation lists that couldn't be read which may name one.
+    pub unread: Vec<crate::attestation::UnreadList>,
     pub description: Description,
 }
 

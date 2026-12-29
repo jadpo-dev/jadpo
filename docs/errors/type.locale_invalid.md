@@ -4,9 +4,9 @@ A locale in `locales { }` is written as something other than one of `Locale`'s n
 
 ## Why Jadpo refuses it
 
-The locales an app can support are a closed list, so each is a name in
+The locales an app can support are a closed list. Each is a name in
 `Locale`, written `Locale.<tag>` with the tag in lower case and `_` for
-`-`: `Locale.en_gb` is en-GB. A name is checked while compiling, so a
+`-`, so `Locale.en_gb` is en-GB. A name is checked while compiling, so a
 misspelt locale is caught here rather than when a request asks for it.
 Text in quotes, such as `"fr-FR"`, is the common slip.
 

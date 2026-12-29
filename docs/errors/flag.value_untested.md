@@ -6,10 +6,11 @@ A flag is read where no test that reaches the read gives it one of its values.
 
 A flag ships code switched off, then turns it on while the app runs,
 with no deploy in between. Each value takes a different way through the
-code, so a branch no test ran is first run by your users, the moment
-someone changes the flag. Jadpo knows every read of every flag and what
-each test reaches, so it checks that the tests reaching each read give
-the flag every value it can have, before anyone can switch it.
+code. If no test ran one of those ways, your users would be the first
+to, the moment someone changed the flag. Jadpo knows every read of every
+flag and what each test reaches. So it checks that the tests reaching
+each read give the flag every value it can have, before anyone can
+switch it.
 
 A test gives a flag the value its `flags:` names, or else its
 `default:`. This can't be declined: a flag is only safe to change when

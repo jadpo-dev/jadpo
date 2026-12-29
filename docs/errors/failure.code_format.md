@@ -4,9 +4,10 @@ A failure's `code:` is empty or isn't lower_snake_case.
 
 ## Why Jadpo refuses it
 
-A failure's code is what clients branch on and translate by, so every code in
-an API has the same shape: lower_snake_case, like the failure's name turned
-into one. A code in any other form is one a client has to special-case.
+Clients branch on a failure's code and look up its translation by it, so
+every code in an API has the same shape. It is in lower_snake_case, like
+the failure's name turned into one. A client would have to treat a code
+in any other form as a special case.
 
 ## What it looks like
 

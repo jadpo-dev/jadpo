@@ -4,12 +4,12 @@ A test gives one of its settings, `clock:`, `config:`, `fakes:` or `flags:`, twi
 
 ## Why Jadpo refuses it
 
-A test's settings at the top of its body shape everything after them:
+A test's settings, at the top of its body, affect everything after them:
 the instant its clock starts at, the configuration values it changes,
 and the answers its fakes give. Each is written once, so a reader sees
-the one value the result depends on. Written twice, one would be
-ignored, and the test might pass or fail for a reason its reader never
-sees.
+the one value the result depends on. If one were written twice, Jadpo
+would have to ignore one of the two, and the test might pass or fail for
+a reason its reader never sees.
 
 ## What it looks like
 
@@ -112,11 +112,11 @@ test "a reminder is due an hour from now" {
 The test now starts at the one instant it shows, and the reminder is due
 an hour after it.
 
-A `config:` or `fakes:` given twice is fixed the same way, by putting
-every entry in one block: one `config:` holding each setting the test
-changes, and one `fakes:` holding each operation's answers. A test that
-needs two instants keeps one `clock:` and moves the clock on with
-`clock.advance(...)` where it needs the later one.
+If a `config:` or `fakes:` is given twice, put every entry in one block:
+one `config:` holding each setting the test changes, and one `fakes:`
+holding each operation's answers. A test that needs two instants keeps
+one `clock:`, and moves the clock on with `clock.advance(...)` where it
+needs the later one.
 
 ## Related
 

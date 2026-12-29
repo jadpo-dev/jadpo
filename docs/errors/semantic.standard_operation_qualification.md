@@ -47,10 +47,10 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-Some names belong to more than one namespace, or are what another language
-calls an operation here, and the error points at the one that fits the
-first value. `length` is `text.length` for text and `geo.length` for a line,
-and what other languages call `list.count` for a list:
+Some names belong to more than one namespace, or are what another
+language calls an operation here. The error points at the one that fits
+the first value. `length` is `text.length` for text and `geo.length` for
+a line. For a list it is what other languages call `list.count`:
 
 ```jadpo check project=e-std-qualify-fit expect=semantic.standard_operation_qualification
 type Count = Int {

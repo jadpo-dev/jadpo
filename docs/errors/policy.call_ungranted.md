@@ -4,11 +4,11 @@ An action listed under `actions:` calls another action that refuses some of the 
 
 ## Why Jadpo refuses it
 
-A line under `actions:` says who may run an action, and it replaces the
-entities' grants only on the creates, updates, deletes and transitions in
-that action's own body. An action it calls keeps its own grants, with the
-same caller. So the called action can refuse some of the people the line
-lets in, and they get 403 `not_permitted` part way through.
+A line under `actions:` says who may run an action. It replaces the
+entities' grants only on the creates, updates, deletes and transitions
+in that action's own body. An action it calls keeps its own grants, with
+the same caller. So the called action can refuse some of the people the
+line lets in, and they get 403 `not_permitted` part way through.
 
 Jadpo won't choose the fix for you. Each one decides who may make the
 change: everyone the line names, everyone on every path to the called
@@ -115,12 +115,12 @@ check failed: 1 error, 1 file
 and ask you which fix you want, because the choice is yours to make: it
 decides who may lend a book.
 
-`borrow` is listed for anyone signed in, but the `Book` change is made in
-`lend`, which only `StaffRole.librarian` may make. What the called action
-refuses is followed through everything it does: its creates, updates and
-deletes, a field's own grants where they narrow the record's, the line of
-a listed action or query it runs, and the same for every action it calls
-in turn.
+`borrow` is listed for anyone signed in, but the `Book` change is made
+in `lend`, which only `StaffRole.librarian` may make. Jadpo follows
+everything the called action does to find who it refuses. That covers
+its creates, updates and deletes, and a field's own grants where they
+narrow the record's. It also covers the line of a listed action or query
+it runs, and the same for every action it calls in turn.
 
 ## How to fix it
 

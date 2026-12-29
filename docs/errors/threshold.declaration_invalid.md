@@ -6,10 +6,12 @@ A threshold in `thresholds { }` doesn't watch one thing, gives a limit that does
 
 A threshold watches one route, action, query, schedule or subscriber,
 and each of its limits is an upper bound on something that one thing
-does. A limit that can't apply, such as the age of the oldest waiting
-delivery on an action, which has no deliveries, would generate a rule
-that never fires; a value of the wrong kind has no bound to judge.
-Thresholds live in a domain's `monitoring.jadpo` so a reviewer reads
+does. Some limits can't apply. An action has no deliveries, for example,
+so a limit on the age of its oldest waiting delivery would make an alert
+that never fires. A value of the wrong kind gives no bound to compare
+with.
+
+Thresholds live in a domain's `monitoring.jadpo`, so a reviewer reads
 every one that watches the domain in one place.
 
 ## What it looks like

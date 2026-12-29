@@ -858,6 +858,12 @@ fn each_virtual_device_pairs_from_its_code_and_is_removed() {
     // The metering plug, the thermostat and the valve are left.
     let rows = crate::deployable::rows(&url, "SELECT count(*) FROM jadpo_matter_devices");
     assert_eq!(rows, [["3"]]);
+    // Each kept with what a later release's revocation lists are asked by.
+    let rows = crate::deployable::rows(
+        &url,
+        "SELECT count(*) FROM jadpo_matter_devices WHERE attested_by->'device'->>'serial' <> '' AND attested_by->'intermediate'->>'issuer_key_id' <> ''",
+    );
+    assert_eq!(rows, [["3"]]);
 }
 
 /// `jadpo dev` on `root` and `url`, once it holds the fabric: until then
@@ -1004,6 +1010,27 @@ fn switches(controller: &jadpo_matter::Controller, node_id: i64) {
     assert_eq!(answered, jadpo_matter::Answered::Done);
 }
 
+/// Changes what is kept of the certificates of `url`'s device labelled
+/// `label` to ones the release's test revocation list names, as a device
+/// is once a later release's lists revoke it.
+pub(super) fn revokes(url: &str, label: &str) {
+    let store: Value =
+        serde_json::from_str(include_str!("../../jadpo-matter/src/trust/test.json")).expect("JSON");
+    let list = &store["revoked"][0];
+    let revoked = json!({
+        "issuer_key_id": list["authority_key_id"],
+        "issuer": list["issuer"],
+        "serial": list["serials"][0],
+    });
+    let changed = crate::deployable::rows(
+        url,
+        &format!(
+            "UPDATE jadpo_matter_devices SET attested_by = jsonb_set(attested_by::jsonb, '{{device}}', '{revoked}'::jsonb) WHERE record->>'label' = '{label}' RETURNING node_id"
+        ),
+    );
+    assert_eq!(changed.len(), 1, "a device labelled {label}");
+}
+
 /// A built native deployable holds the fabric and pairs a device, and its
 /// second server, a standby, takes the fabric over within ten seconds of
 /// the first stopping and answers `jadpo matter devices`.
@@ -1148,6 +1175,14 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
     assert_eq!(device_types(&added[0]["device"]), [["on_off_plug_in_unit"]]);
     plug.fabrics_until(|fabrics| fabrics.len() == 1, Duration::from_secs(5));
 
+    // And another, which the lists the second server has revoke.
+    let other_plug = Device::start("plug", &[]);
+    let body = json!({"code": other_plug.manual_code(), "label": "Toaster"}).to_string();
+    let (status, pairing) = crate::deployable::exchange(&first_address, "POST", "/devices", &body);
+    assert_eq!(status, 202, "{pairing}");
+    events(&url, "DeviceAdded", 2, Duration::from_secs(120));
+    revokes(&url, "Toaster");
+
     let stopped = Instant::now();
     let killed = Command::new("kill")
         .args(["-TERM", &first.id().to_string()])
@@ -1182,6 +1217,13 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
     };
     assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
     assert!(shown.stdout.contains("Kettle"), "{}", shown.stdout);
+    // It marked the one and said so, before it served.
+    assert!(shown.stdout.contains("revoked"), "{}", shown.stdout);
+    let told: Vec<Value> = second_lines
+        .try_iter()
+        .filter(|line| line["event"] == "matter.device_revoked")
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
 
     // With its new certificate the second has the plug open its window for
     // another controller, which commands it; then the plug leaves the
@@ -1195,6 +1237,9 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
                 .with_var(jadpo_host_native::matter::FOLDER_VARIABLE, &sockets_text),
         )
     };
+    let shared = asked(&["matter", "share", "Toaster"]);
+    assert_eq!(shared.code, 1, "{}{}", shared.stdout, shared.stderr);
+    assert!(shared.stderr.contains("is revoked"), "{}", shared.stderr);
     let shared = asked(&["matter", "share", "Kettle", "--json"]);
     assert_eq!(shared.code, 0, "{}{}", shared.stdout, shared.stderr);
     let shared: Value = serde_json::from_str(&shared.stdout).expect("JSON");
@@ -1214,5 +1259,33 @@ fn a_built_deployable_pairs_and_its_second_server_takes_the_fabric() {
         .expect("kill runs");
     assert!(killed.success());
     assert_eq!(crate::deployable::ended(&mut second, 30), Some(0));
+
+    // The next server to take the fabric has the mark, and says no more.
+    let (mut third, third_lines) = crate::deployable::start(&binary, &second_variables);
+    let started = crate::deployable::next(&third_lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let third_address = started["address"].as_str().expect("its address");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while ready(third_address).0 != 200 {
+        assert!(
+            Instant::now() < deadline,
+            "the third didn't take the fabric"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shown = asked(&["matter", "devices", "show", "Toaster"]);
+    assert_eq!(shown.code, 0, "{}{}", shown.stdout, shown.stderr);
+    assert!(shown.stdout.contains("revoked"), "{}", shown.stdout);
+    let told: Vec<Value> = third_lines
+        .try_iter()
+        .filter(|line| line["event"] == "matter.device_revoked")
+        .collect();
+    assert!(told.is_empty(), "{told:?}");
+    let killed = Command::new("kill")
+        .args(["-TERM", &third.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    assert_eq!(crate::deployable::ended(&mut third, 30), Some(0));
     let _ = fs::remove_dir_all(&sockets);
 }

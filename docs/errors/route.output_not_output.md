@@ -4,12 +4,12 @@ A route's `output:` isn't an `Output` type.
 
 ## Why Jadpo refuses it
 
-A route's answer leaves the server, so only fields declared for clients may
-be in it. An `Output` type says exactly which those are. A `List` or a `Page`
-of one is allowed as a query gives them, and so are a map layer whose
-properties hold only what an `Output` may and an `AiStream`. Any other type
-wasn't written to be sent, and could carry fields that were never meant to
-leave.
+A route's answer leaves the server, so only fields declared for clients
+may be in it. An `Output` type says exactly which those are. Three
+things built on one are allowed too: a `List` or a `Page` of an
+`Output`, as a query gives them, a map layer whose properties hold only
+what an `Output` may, and an `AiStream`. Any other type wasn't written
+to be sent, and could carry fields that were never meant to leave.
 
 ## What it looks like
 

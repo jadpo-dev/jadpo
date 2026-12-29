@@ -4,12 +4,13 @@ A `_` stands where a value goes, for one the code doesn't give yet.
 
 ## Why Jadpo refuses it
 
-`_` written where a value goes asks the checker what goes there, and the
+`_` written where a value goes asks the checker what goes there. The
 answer is this error: the type the place requires, written as the code
 would write it, and up to five values in scope that fit, closest first.
+
 It is always an error, so a project holding one never checks, runs its
-tests or builds, and it can't be declined. A placeholder that compiles,
-such as `""` or `0`, could ship unnoticed; a hole can't.
+tests or builds, and you can't decline it. A placeholder that compiles,
+such as `""` or `0`, could ship unnoticed, but a `_` can't.
 
 ## What it looks like
 
@@ -55,8 +56,8 @@ next: jadpo fix  fixes this error for you, then checks again
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-Where nothing in scope fits an object, the next step writes the object
-out with a `_` for each field that can't be `none`, so the next check
+When nothing in scope fits an object, the next step writes the object
+out with a `_` for each field that can't be `none`. The next check then
 says what goes in each:
 
 ```jadpo check project=e-hole-object expect=type.hole
@@ -96,11 +97,10 @@ check failed: 1 error, 1 file
 next: jadpo fix  fixes this error for you, then checks again
 ```
 
-Where nothing around the `_` says its type, as for an operator's operand,
-the error says so. `jadpo check --json` gives the
-type as `expected` and each fit as `fits`, with its text, its type and the
-edit that writes it, and hovering over the `_` in the editor shows the
-same.
+When nothing around the `_` says its type, as for an operator's operand,
+the error says so. `jadpo check --json` gives the type as `expected`,
+and each fit as `fits`, with its text, its type and the edit that writes
+it. Hovering over the `_` in the editor shows the same.
 
 ## How to fix it
 

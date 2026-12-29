@@ -4,11 +4,11 @@ An inline function has more or fewer parameters than the operation it is passed 
 
 ## Why Jadpo refuses it
 
-An operation gives its inline function a fixed set of values: one item at
-a time for most, an entry's key and its value for `map.filter` and
-`map.map_values`, and an item from each list for `list.zip_with`. A
-function with one name for two values would leave unclear which one the
-name means, so each value gets its own name.
+An operation gives its inline function a fixed set of values. Most give
+one item at a time. `map.filter` and `map.map_values` give an entry's
+key and its value, and `list.zip_with` gives an item from each list.
+With one name for two values, it would be unclear which one the name
+means, so each value gets its own name.
 
 ## What it looks like
 

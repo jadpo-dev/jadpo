@@ -4,10 +4,10 @@ An update by `id` adds or subtracts a decimal with more places than its field ke
 
 ## Why Jadpo refuses it
 
-An update by `id` has the database work the new value out in one step, and
-PostgreSQL rounds a sum half away from zero where Jadpo rounds half to
-even. So the value could differ from the one Jadpo would give, by rounding
-alone. A decimal with no more places than the field keeps needs no
+An update by `id` has the database work the new value out in one step.
+PostgreSQL rounds a sum half away from zero, where Jadpo rounds half to
+even, so rounding alone could give a different value from the one Jadpo
+would. A decimal with no more places than the field keeps needs no
 rounding, so it is the same in both.
 
 ## What it looks like

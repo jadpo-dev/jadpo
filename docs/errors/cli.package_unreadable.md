@@ -6,9 +6,9 @@ A file given to `jadpo package import` isn't there, can't be read, or isn't JSON
 
 `jadpo package import openapi <file>` turns a provider's OpenAPI
 document into a package of the app's own, in `shared/providers/`. It
-reads the whole document before it writes anything, so a file it can't
-find or can't read as JSON writes nothing: half a package would check
-against an API the provider doesn't have.
+reads the whole document before it writes anything. If it can't find the
+file, or can't read it as JSON, it writes nothing, because half a
+package would check your code against an API the provider doesn't have.
 
 It reads JSON only for now. A YAML document is refused rather than
 guessed at.
