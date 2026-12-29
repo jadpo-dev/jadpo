@@ -4,6 +4,7 @@
 //! answered (`jadpo_runtime::http`'s `pages`), so a page can show nothing
 //! its route doesn't return to this caller.
 
+use crate::components::PageComponent;
 use crate::http::CodecId;
 use crate::read::ReadPlan;
 use crate::translation::TranslationEntry;
@@ -39,6 +40,8 @@ pub struct PagePlan {
     pub list: Option<PageList>,
     /// What it is searched by.
     pub find: Option<PageFind>,
+    /// The app's own component it is drawn with.
+    pub component: Option<PageComponent>,
     /// The other pages it leads to: what each link says, and its address.
     pub links: Vec<(TranslationEntry, String)>,
 }
@@ -412,6 +415,10 @@ impl PagePlan {
     /// Whether something on it is sent to its own address.
     pub fn is_sent_to(&self) -> bool {
         self.stages.iter().any(|stage| !stage.buttons.is_empty())
+            || self
+                .component
+                .as_ref()
+                .is_some_and(|component| !component.calls.is_empty())
     }
 
     /// `GET /orders/{order_id}`, as a route's label is written.

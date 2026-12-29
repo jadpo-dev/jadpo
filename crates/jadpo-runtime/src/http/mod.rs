@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod client_metadata;
+mod component;
 pub(crate) mod confirmation;
 pub mod cors;
 pub mod downloads;

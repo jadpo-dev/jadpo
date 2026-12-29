@@ -38,6 +38,7 @@ mod batches;
 mod caches;
 mod callables;
 mod compiled;
+mod components;
 mod config;
 mod connections;
 mod constant;
@@ -1397,13 +1398,22 @@ impl Plan {
             &numbering,
             &setting_number,
         );
-        let (pages, forms) = pages::pages(db, project, &routes, page_people, pruning.is_some());
+        let components = components::Components::new(db, project, &callable_number);
+        let (pages, forms) = pages::pages(
+            db,
+            project,
+            &routes,
+            page_people,
+            &components,
+            pruning.is_some(),
+        );
+        routes.components = components.scripts();
         routes.sign_in = pages::sign_in(&routes, identity.as_ref(), &pages, &forms);
         routes.refusals = pages::refusals(db, project, &pages, &forms, routes.sign_in.as_ref());
         (routes.pages, routes.forms) = (pages, forms);
         routes.form_words = pages::form_words(db, project, &routes);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {
-            routes.script = page_script::script(db, project);
+            routes.script = page_script::script(db, project, &routes.pages);
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),

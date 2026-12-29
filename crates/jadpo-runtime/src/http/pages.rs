@@ -13,6 +13,7 @@ use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
+use super::component;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, policy};
@@ -46,6 +47,12 @@ pub(super) async fn answer(
     let locale = locale(locales, request);
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let mut refused = None;
+    if sent && page.component.is_some() && component::is_call(request, &form(request)) {
+        let mut answered =
+            component::call(app, executor, ctx, request, request_id, page, locale).await;
+        answered.route = label;
+        return answered;
+    }
     if sent {
         match pressed(app, executor, ctx, request, request_id, page, reader).await {
             Ok(mut answered) => {
@@ -91,13 +98,23 @@ pub(super) async fn answer(
         asking.route = label;
         return asking;
     }
+    let csrf = identity::csrf_token(app.table, request);
+    let mut element = None;
+    if let Some(reader) = reader.filter(|_| page.component.is_some() && response.status == 200) {
+        let body = &response.body;
+        match component::element(app, executor, ctx, page, body, reader, csrf).await {
+            Ok(drawn) => element = Some(drawn),
+            Err(fault) => response.fault = fault,
+        }
+    }
     let shown = Shown {
         page,
+        element,
         searched: &searched,
         listed: &listed,
         people: &people,
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
-        csrf: identity::csrf_token(app.table, request),
+        csrf,
         refused: refused.as_deref(),
     };
     let mut response = drawn(app, locales, &shown, locale, response);
@@ -407,6 +424,8 @@ const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't f
 /// What a page is drawn with besides its route's answer.
 struct Shown<'a> {
     page: &'a PagePlan,
+    /// Its component, drawn.
+    element: Option<String>,
     /// What its address says it is searched by.
     searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
@@ -681,6 +700,9 @@ fn body(
             shown.searched,
             &answered,
         )?);
+    }
+    if page.component.is_some() {
+        inside.push_str(shown.element.as_deref()?);
     }
     inside.push_str(&listing::facts(reader, &page.facts, &record)?);
     let mut buttons = String::new();

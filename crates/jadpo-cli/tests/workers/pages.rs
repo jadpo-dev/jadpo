@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use jadpo_term::Environment;
 use serde_json::Value;
 
+use crate::components;
 use crate::deployable::{apply, migrations};
 use crate::drawn_lists;
 use crate::drawn_people::{PAGE, built, built_from, changed, reads_as_on_every_host};
@@ -91,6 +92,45 @@ fn workerd_draws_a_list() {
             sent.extend(headers);
             let (status, _, bytes) = worker.exchange(method, path, &sent, body);
             (status, String::from_utf8(bytes).expect("text"))
+        },
+        &|sql| changed(&database.native, sql),
+    );
+}
+
+/// An app's own component (chunk PG8): a board is drawn and its errands moved
+/// (`components.rs`).
+#[test]
+fn workerd_draws_a_component() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = built_from("workers/components", &components::files(Some("wasm")));
+    if !root.join("migrations").exists() {
+        jadpo(&root, &["migrate", "new", "initial"]);
+    }
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/errands");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    let database = Database::on_tcp();
+    apply(&database.native, &migrations(&root));
+    let worker = Workerd::start(
+        &out,
+        &wrangler,
+        &[("DATABASE_URL", database.worker.as_str())],
+    );
+    components::a_board_is_drawn_and_its_errands_are_moved(
+        "http://kiosk",
+        &|method, path, headers, body| {
+            let mut sent = vec![("CF-Connecting-IP", "203.0.113.9")];
+            sent.extend(headers);
+            let (status, _, bytes) = worker.exchange(method, path, &sent, body);
+            // As it came, since a hash in it is told apart by its case.
+            let head = worker.last_head.lock().expect("the last head").clone();
+            (status, head, String::from_utf8(bytes).expect("text"))
         },
         &|sql| changed(&database.native, sql),
     );

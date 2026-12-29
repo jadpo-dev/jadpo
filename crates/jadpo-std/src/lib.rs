@@ -65,6 +65,7 @@ pub mod caches;
 pub mod canonical;
 pub mod channel;
 pub mod compiled;
+pub mod components;
 pub mod config;
 mod connection_url;
 pub mod connections;

@@ -906,6 +906,101 @@ fn a_general_page_s_faults_are_reported_too() {
     }
 }
 
+/// What times a repair from a component of the app's own (chunk PG8). None
+/// of its names is asked for by a form or a button.
+const TIMED: &[(&str, &str)] = &[
+    (
+        "domains/repairs/types/time_taken.jadpo",
+        "/// How long the work took.\ntype TimeTaken = Input {\n    minutes: Int\n    done_on: CalendarDate\n    said: Text\n}\n",
+    ),
+    (
+        "domains/repairs/actions/time_repair.jadpo",
+        "use repairs/entities { Repair, RepairNotFound }\nuse repairs/types { TimeTaken }\n\n/// Says how long it took.\naction time_repair(repair_id: Repair.id, input: TimeTaken) fails RepairNotFound {\n    var repair: Repair = attempt Repair.get(repair_id)\n    var parts: Int = input.minutes * 1000000000000000\n    Repair.update(repair) {\n        set: {\n            wheels: parts\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/repairs/routes/api_times.jadpo",
+        "use repairs/actions { time_repair }\nuse repairs/entities { Repair }\nuse repairs/types { TimeTaken }\n\n/// Times.\nroutes ApiTimes {\n    prefix: /api/times\n\n    /// Says how long one took.\n    POST /{repair_id: Repair.id} {\n        authentication: RouteAuthentication.none\n        input: TimeTaken\n        status: SuccessStatus.no_content\n        run: time_repair(repair_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/repairs/components/stopwatch.jadpo",
+        "use repairs/types { RepairView }\n\n/// Times the work.\ncomponent Stopwatch {\n    takes: RepairView\n    calls: {\n        stop: [minutes, done_on, said]\n    }\n}\n",
+    ),
+    (
+        "domains/repairs/components/stopwatch.html",
+        "<button type=\"button\">{{ data.bicycle }}</button>\n",
+    ),
+    (
+        "domains/repairs/components/stopwatch.js",
+        "function start(el, { call }) {\n  el.onclick = () => call.stop({ minutes: 1, done_on: '2026-01-01', said: '' });\n}\n",
+    ),
+    (
+        "domains/repairs/pages/time_work.jadpo",
+        "use repairs/components { Stopwatch }\n\n/// Times one repair.\npage TimeWork {\n    path: /times/{repair_id}\n    load: GET /api/repairs/{repair_id}\n    component: Stopwatch {\n        calls: {\n            stop: POST /api/times/{repair_id}\n        }\n    }\n}\n",
+    ),
+];
+
+/// A component's call is said by its name, and none of what it sent is.
+#[test]
+fn a_component_s_call_is_reported_with_none_of_its_values() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = project();
+    for (path, text) in TIMED {
+        write(&root, path, text);
+    }
+    for (path, was, is) in [
+        (
+            "policy.jadpo",
+            "        repairs.quote_repair:",
+            "        repairs.time_repair: [Access.public]\n        repairs.quote_repair:",
+        ),
+        (
+            "domains/repairs/translations/en_gb.jadpo",
+            "    bicycle_kind: {",
+            "    time_work: \"Time it\"\n    bicycle_kind: {",
+        ),
+    ] {
+        let path = root.join(path);
+        let text = std::fs::read_to_string(&path).expect("the file");
+        std::fs::write(&path, text.replacen(was, is, 1)).expect("written");
+    }
+    let done = jadpo(&root, &["check"]);
+    assert_eq!(done.code, 0, "{}", output(&done));
+
+    let served = Served::new(&root, None);
+    let one = format!("/times/{REPAIR}");
+    assert_eq!(served.send("GET", &one, "").status, 200);
+    // `{"minutes":48213,"done_on":"1987-06-05","said":"Zebedee whistles"}`
+    let sent = "_call=stop&_key=typed-key-0005&_sent=%7B%22minutes%22%3A48213%2C%22done_on%22%3A%221987-06-05%22%2C%22said%22%3A%22Zebedee%20whistles%22%7D";
+    let called = served.send("POST", &one, sent);
+    assert_eq!(called.status, 500);
+    // One the page doesn't list is named by nothing it was sent.
+    let other = served.send("POST", &one, "_call=whistles&_sent=%7B%7D");
+    assert_eq!(other.status, 400);
+
+    let text = log_text(&served.host.logged());
+    says_nothing_private(&text);
+    let reports = served.reports();
+    assert_eq!(reports.len(), 1, "{text}");
+    let page = &reports[0]["page"];
+    assert_eq!(
+        json!([
+            page["name"],
+            page["did"],
+            page["stage"],
+            page["button"],
+            page["answers"]
+        ]),
+        json!(["TimeWork", "called", null, "stop", []])
+    );
+    std::fs::write(root.join("production.log"), &text).expect("the log");
+    let id = reports[0]["request_id"].as_str().expect("an id");
+    let done = jadpo(&root, &["replay", "production.log", "--request", id]);
+    assert_eq!(done.code, 0, "{}", output(&done));
+    assert!(done.stdout.contains("TimeWork"), "{}", output(&done));
+}
+
 /// Replays each of `reports`, in the log `text`, on the workshop at
 /// `root`: the same result, and another once its action is mended.
 pub(crate) fn replays_each(root: &Path, reports: &[Value], text: &str) {

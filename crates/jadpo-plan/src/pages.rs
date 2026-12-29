@@ -27,6 +27,7 @@ use jadpo_std::pages::{
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
+use crate::components::Components;
 use crate::types::Types;
 
 /// The project's journeys, by path and place in the file.
@@ -115,6 +116,7 @@ pub(crate) fn pages(
     project: Project,
     table: &RouteTable,
     mut people: BTreeMap<String, Vec<PagePerson>>,
+    components: &Components<'_>,
     pruned: bool,
 ) -> (Vec<PagePlan>, Vec<PageForm>) {
     let mut pages = Vec::new();
@@ -135,6 +137,7 @@ pub(crate) fn pages(
                 record,
                 table,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
+                components,
             })
         })()
         .and_then(|page| {
@@ -165,6 +168,7 @@ pub(crate) fn pages(
                 record: 0,
                 table,
                 words: &analyse(db, project, Name::new(db, scope)).pages,
+                components,
             }
             .general(model)
         })();
@@ -373,6 +377,7 @@ struct Page<'a> {
     record: u32,
     table: &'a RouteTable,
     words: &'a [TranslationEntry],
+    components: &'a Components<'a>,
 }
 
 impl Page<'_> {
@@ -675,6 +680,7 @@ impl Page<'_> {
             only,
             facts: self.facts(&key, &model.output, &model.facts)?,
             list: None,
+            component: None,
             find: None,
             links: Vec::new(),
         })
@@ -743,6 +749,10 @@ impl Page<'_> {
                 (Vec::new(), Vec::new(), Some(list))
             }
         };
+        let component = match &model.component {
+            Some(used) => Some(self.components.used(used, &|label| self.route(label))?),
+            None => None,
+        };
         let find = match model.find_by.is_empty() {
             true => None,
             false => Some(PageFind {
@@ -778,6 +788,7 @@ impl Page<'_> {
             only: Vec::new(),
             facts,
             list,
+            component,
             find,
             links: model
                 .links
