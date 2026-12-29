@@ -1,6 +1,5 @@
 -- the purge of `Board`: after 2592000000ms, store main
-DELETE FROM "board"
-WHERE "id" IN (
+WITH "jadpo_due" AS (
   SELECT "id"
   FROM "board"
   WHERE "deleted_at" IS NOT NULL
@@ -20,5 +19,7 @@ WHERE "id" IN (
   LIMIT 500
   FOR UPDATE SKIP LOCKED
 )
+DELETE FROM "board"
+WHERE "id" IN (SELECT "id" FROM "jadpo_due")
 RETURNING "id"
 -- $1: Cutoff as Timestamp

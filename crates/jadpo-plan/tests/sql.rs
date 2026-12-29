@@ -1081,8 +1081,7 @@ entity Member {
     assert_eq!(
         retention.sql,
         r#"WITH "expired" AS (
-  DELETE FROM "member"
-  WHERE "id" IN (
+  WITH "jadpo_due" AS (
     SELECT "id"
     FROM "member"
     WHERE "last_seen_at" < $1
@@ -1090,6 +1089,8 @@ entity Member {
     LIMIT 500
     FOR UPDATE SKIP LOCKED
   )
+  DELETE FROM "member"
+  WHERE "id" IN (SELECT "id" FROM "jadpo_due")
   RETURNING "id"
 ), "removed1" AS (
   DELETE FROM "jadpo_sessions"
@@ -1162,8 +1163,7 @@ entity Member {
     assert_eq!(
         retention.sql,
         r#"WITH RECURSIVE "expired" AS (
-  DELETE FROM "club"
-  WHERE "id" IN (
+  WITH "jadpo_due" AS (
     SELECT "id"
     FROM "club"
     WHERE "opened_at" < $1
@@ -1171,6 +1171,8 @@ entity Member {
     LIMIT 500
     FOR UPDATE SKIP LOCKED
   )
+  DELETE FROM "club"
+  WHERE "id" IN (SELECT "id" FROM "jadpo_due")
   RETURNING "id"
 ), "reached" ("entity", "id") AS (
   SELECT 0, "expired"."id" FROM "expired"
@@ -1747,7 +1749,7 @@ action cancel(invoice_id: Invoice.id) fails InvoiceNotFound -> Unit {
     let retention = plan.audit_retention("Invoice").expect("its retention");
     assert_eq!(
         retention.sql,
-        "DELETE FROM \"jadpo_audit\"\nWHERE (\"entity\", \"record_id\", \"seq\") IN (\n  SELECT \"entity\", \"record_id\", \"seq\"\n  FROM \"jadpo_audit\"\n  WHERE \"entity\" = $1 AND \"at\" < $2\n  ORDER BY \"at\", \"record_id\", \"seq\"\n  LIMIT 500\n  FOR UPDATE SKIP LOCKED\n)\nRETURNING \"seq\""
+        "WITH \"jadpo_due\" AS (\n  SELECT \"entity\", \"record_id\", \"seq\"\n  FROM \"jadpo_audit\"\n  WHERE \"entity\" = $1 AND \"at\" < $2\n  ORDER BY \"at\", \"record_id\", \"seq\"\n  LIMIT 500\n  FOR UPDATE SKIP LOCKED\n)\nDELETE FROM \"jadpo_audit\"\nWHERE (\"entity\", \"record_id\", \"seq\") IN (SELECT \"entity\", \"record_id\", \"seq\" FROM \"jadpo_due\")\nRETURNING \"seq\""
     );
     assert!(
         plan.history_of("Clerk").is_none(),
