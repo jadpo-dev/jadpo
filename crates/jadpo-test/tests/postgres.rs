@@ -1350,17 +1350,20 @@ fn served(
                                 tokio::task::spawn_local(tokio::time::timeout(
                                     std::time::Duration::from_secs(20),
                                     async move {
-                                        let mut one = first.begin().await.unwrap();
-                                        one.query("SELECT pg_sleep(0.002)::text", &[]).await.unwrap();
-                                        let mut two = second
-                                            .begin_holding(
-                                                jadpo_runtime::Isolation::RepeatableRead,
-                                                true,
-                                                1,
-                                            )
+                                        let level = jadpo_runtime::Isolation::RepeatableRead;
+                                        let held = jadpo_runtime::Holding::of(
+                                            &jadpo_runtime::MemoryHost::new(),
+                                        );
+                                        let mut one =
+                                            first.begin_holding(level, false, &held).await.unwrap();
+                                        one.query("SELECT pg_sleep(0.002)::text", &[])
                                             .await
                                             .unwrap();
-                                        two.query("SELECT pg_sleep(0.002)::text", &[]).await.unwrap();
+                                        let mut two =
+                                            second.begin_holding(level, true, &held).await.unwrap();
+                                        two.query("SELECT pg_sleep(0.002)::text", &[])
+                                            .await
+                                            .unwrap();
                                         two.rollback().await.unwrap();
                                         one.commit().await.unwrap();
                                     },
@@ -1397,6 +1400,7 @@ fn a_servers_workers_stay_within_its_total_of_connections() {
     }
     let needs = Needs {
         stores: 2,
+        at_once: 2,
         standing: jadpo_runtime::serve::Standing {
             each_worker: 1,
             first_worker: 0,

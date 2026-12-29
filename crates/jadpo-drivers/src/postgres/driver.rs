@@ -3059,7 +3059,9 @@ mod tests {
         most: std::cell::Cell<usize>,
     }
 
-    struct CountedStream(DuplexStream, Rc<std::cell::Cell<usize>>);
+    /// One of them, how many are open, and how many more times it is asked
+    /// to close before it has: a real one takes a while.
+    struct CountedStream(DuplexStream, Rc<std::cell::Cell<usize>>, u32);
 
     impl Drop for CountedStream {
         fn drop(&mut self) {
@@ -3097,6 +3099,11 @@ mod tests {
             mut self: std::pin::Pin<&mut Self>,
             cx: &mut std::task::Context<'_>,
         ) -> Poll<io::Result<()>> {
+            if self.2 > 0 {
+                self.2 -= 1;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
             std::pin::Pin::new(&mut self.0).poll_shutdown(cx)
         }
     }
@@ -3107,7 +3114,7 @@ mod tests {
             self.most.set(self.most.get().max(self.open.get()));
             let (client, server) = tokio::io::duplex(1 << 16);
             self.played.servers.borrow_mut().push(server);
-            let stream = CountedStream(client, Rc::clone(&self.open));
+            let stream = CountedStream(client, Rc::clone(&self.open), 100);
             Box::pin(async move { Ok(Box::new(stream) as Box<dyn Stream>) })
         }
 
@@ -3125,30 +3132,67 @@ mod tests {
         }
     }
 
-    /// Runs `actions` actions at once on a worker with `limit` connections
-    /// for `stores` stores, each of which has a transaction in every store
-    /// at once, starting with another: how many finished in five seconds,
-    /// and the most sockets open at once.
-    fn holding_each(limit: usize, stores: usize, actions: usize) -> (usize, usize) {
+    /// A worker's `stores` stores, with `limit` connections between them to
+    /// played servers.
+    fn sharing(limit: usize, stores: usize) -> (Rc<Counting>, Rc<Vec<Postgres>>) {
         let host = Rc::new(Counting {
             played: Rc::default(),
             open: Rc::default(),
             most: std::cell::Cell::new(0),
         });
         let share = Share::new(limit, limit, stores, 0);
-        let stores: Rc<Vec<Postgres>> = Rc::new(
-            (0..stores)
-                .map(|_| {
-                    Postgres::sharing(
-                        "postgres://app@localhost/app",
-                        Rc::clone(&host) as Rc<dyn Transport>,
-                        Security::Roots,
-                        share.clone(),
-                    )
-                    .expect("a store")
-                })
-                .collect(),
-        );
+        let store = |_| {
+            Postgres::sharing(
+                "postgres://app@localhost/app",
+                Rc::clone(&host) as Rc<dyn Transport>,
+                Security::Roots,
+                share.clone(),
+            )
+            .expect("a store")
+        };
+        let stores = Rc::new((0..stores).map(store).collect());
+        (host, stores)
+    }
+
+    /// A store's idle connection makes way for another store, which opens
+    /// its own only once the first one's socket has closed: the server
+    /// counts it until then.
+    #[test]
+    fn a_place_goes_to_another_store_once_its_socket_has_closed() {
+        let (host, stores) = sharing(3, 2);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        let local = tokio::task::LocalSet::new();
+        local.block_on(&runtime, async {
+            let server = tokio::task::spawn_local(play_all(Rc::clone(&host.played)));
+            // The first store has all three, for work that has one already,
+            // then none in use.
+            let mut open = Vec::new();
+            for _ in 0..3 {
+                let held = Holding::of(&jadpo_runtime::MemoryHost::new());
+                let _already = held.one();
+                let begun = stores[0].begin_holding(Isolation::RepeatableRead, true, &held);
+                open.push(begun.await.expect("a connection"));
+            }
+            for transaction in open {
+                transaction.rollback().await.expect("ended");
+            }
+            assert_eq!(host.open.get(), 3);
+            let other = stores[1].begin_read_only(Isolation::RepeatableRead);
+            let other = other.await.expect("a connection");
+            other.rollback().await.expect("ended");
+            assert_eq!((host.open.get(), host.most.get()), (3, 3));
+            server.abort();
+        });
+    }
+
+    /// Runs `actions` actions at once on a worker with `limit` connections
+    /// for `stores` stores, each of which has a transaction in every store
+    /// at once, starting with another: how many finished in five seconds,
+    /// and the most sockets open at once.
+    fn holding_each(limit: usize, stores: usize, actions: usize) -> (usize, usize) {
+        let (host, stores) = sharing(limit, stores);
         let finished = Rc::new(std::cell::Cell::new(0));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
