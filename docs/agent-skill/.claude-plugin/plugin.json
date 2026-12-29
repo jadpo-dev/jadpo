@@ -1,7 +1,7 @@
 {
   "name": "jadpo",
   "displayName": "Jadpo",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Write and change apps in the Jadpo programming language: where its docs are, how to check and test an app, and when to ask the app's owner.",
   "author": {
     "name": "Jadpo",
