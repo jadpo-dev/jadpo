@@ -720,6 +720,7 @@ impl Page<'_> {
                     .collect();
                 (self.facts(&key, output, facts)?, buttons, None)
             }
+            Shows::Drawn { .. } => (Vec::new(), Vec::new(), None),
             Shows::List { after, opens, .. } => {
                 let output = self.table.routes.get(self.load as usize)?.output?;
                 let item = match self.table.codecs.get(output.0 as usize)? {

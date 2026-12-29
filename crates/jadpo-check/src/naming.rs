@@ -103,6 +103,7 @@ fn public_not_allowed(path: &str, decl: &jadpo_syntax::ast::Decl) -> Option<Diag
         Decl::ToolsDecl(_) => "tools declaration",
         Decl::JourneyDecl(_) => "journey",
         Decl::PageDecl(_) => "page",
+        Decl::ComponentDecl(_) => "component",
         Decl::ScheduleDecl(_) => "schedule",
         Decl::SubscriberDecl(_) => "subscriber",
         Decl::TestDecl(_) => "test",
@@ -122,6 +123,7 @@ fn public_not_allowed(path: &str, decl: &jadpo_syntax::ast::Decl) -> Option<Diag
             "A {word} is a trigger: nothing calls it, so there is nothing to offer another domain; who reaches a route is decided by the route and its policy."
         ),
         "page" => "People open a page: nothing calls it, so there is nothing to offer another domain.".to_string(),
+        "component" => "A component is a part of its own domain's pages, so there is nothing to offer another domain.".to_string(),
         "journey" => "A journey is pages people open: nothing calls it, so there is nothing to offer another domain.".to_string(),
         _ => format!(
             "A domain offers other domains its types, entities, queries, libraries and actions, and their tests its fixtures; a {word} is never called from another domain."
@@ -597,7 +599,7 @@ pub fn name_case(name: &str, fixed: &str, word: &str, form: &str, span: Span) ->
         format!("{word} `{name}` isn't written in {form}"),
     )
     .at(span.clone(), format!("should be `{fixed}`"))
-    .reason("Types, entities, route groups, tools declarations, journeys and pages are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.")
+    .reason("Types, entities, route groups, tools declarations, journeys, pages and components are written in UpperCamelCase; functions, actions, queries, fields, variables and the rest in lower_snake_case.")
     .next(format!("Rename `{name}` to `{fixed}`, here and where it's used"))
     .edit(span, fixed)
 }

@@ -1,0 +1,466 @@
+//! Area 22's components, in the checker: a `component` in a domain's
+//! `components/` folder, with its script and its template beside it.
+
+use jadpo_db::Layout;
+
+use crate::support;
+
+const DECLARED: &str = "domains/errands/components/piles.jadpo";
+const SCRIPT: &str = "domains/errands/components/piles.js";
+const TEMPLATE: &str = "domains/errands/components/piles.html";
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+    ),
+    (
+        "domains/errands/failures/pile_closed.jadpo",
+        "/// The pile takes no more errands.\ntype PileClosed = Failure {\n    kind: FailureKind.conflict\n    message: \"That pile is closed.\"\n}\n",
+    ),
+    (
+        "domains/errands/entities/pile.jadpo",
+        "/// A pile of the board.\nentity Pile {\n    id: Uuid\n    title: Text\n    closed: Bool\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/entities/errand.jadpo",
+        "use errands/entities { Pile }\n\n/// Something to be done.\nentity Errand {\n    id: Uuid\n    pile_id: Pile.id {\n        on_delete: OnDelete.cascade\n    }\n    title: Text\n\n    policy: {\n        read: [Access.public]\n        update: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/errands/types/errand_view.jadpo",
+        "use errands/entities { Errand }\n\n/// An errand, as the board shows it.\ntype ErrandView = Output {\n    pick: [Errand.id, Errand.title]\n}\n",
+    ),
+    (
+        "domains/errands/types/pile_view.jadpo",
+        "use errands/entities { Pile }\nuse errands/types { ErrandView }\n\n/// A pile, and the errands in it.\ntype PileView = Output {\n    pick: [Pile.id, Pile.title]\n    errands: List<ErrandView>\n}\n",
+    ),
+    (
+        "domains/errands/types/move_errand.jadpo",
+        "use errands/entities { Pile }\n\n/// Where an errand goes.\ntype MoveErrand = Input {\n    pile_id: Pile.id\n}\n",
+    ),
+    (
+        "domains/errands/queries/see_piles.jadpo",
+        "use errands/entities { Errand, Pile }\nuse errands/types { PileView }\n\n/// The board's piles, and what is in each.\nquery see_piles() -> List<PileView> {\n    from: Pile\n    order: [Pile.title asc]\n    limit: 20\n    include: {\n        errands: {\n            via: Errand.pile_id\n            order: [Errand.title asc]\n            limit: 100\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/actions/move_errand_to.jadpo",
+        "use errands/entities { Errand, ErrandNotFound, Pile, PileNotFound }\nuse errands/types { MoveErrand }\nuse errands/failures { PileClosed }\n\n/// Moves an errand to a pile that is open.\naction move_errand_to(\n    errand_id: Errand.id,\n    input: MoveErrand\n) fails ErrandNotFound, PileNotFound, PileClosed -> Unit {\n    var pile: Pile = attempt Pile.get(input.pile_id)\n    if (pile.closed) {\n        reject PileClosed\n    }\n    attempt Errand.update(errand_id) {\n        set: {\n            pile_id: input.pile_id\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/routes/api_piles.jadpo",
+        "use errands/types { PileView }\nuse errands/queries { see_piles }\n\n/// The board.\nroutes ApiPiles {\n    prefix: /api/piles\n\n    /// Its piles.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<PileView>\n        run: see_piles()\n    }\n}\n",
+    ),
+    (
+        "domains/errands/routes/api_errands.jadpo",
+        "use errands/entities { Errand }\nuse errands/types { MoveErrand }\nuse errands/actions { move_errand_to }\n\n/// Errands.\nroutes ApiErrands {\n    prefix: /api/errands\n\n    /// Puts one in a pile.\n    POST /{errand_id: Errand.id}/move {\n        authentication: RouteAuthentication.none\n        input: MoveErrand\n        status: SuccessStatus.no_content\n        run: move_errand_to(errand_id, input)\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/piles.jadpo",
+        "use errands/types { PileView }\n\n/// Errands in piles, moved by mouse or keyboard.\ncomponent Piles {\n    takes: [PileView]\n    calls: {\n        move: [errand_id, pile_id]\n    }\n    settings: {\n        piles_on_screen: 3\n    }\n}\n",
+    ),
+    (
+        "domains/errands/components/piles.html",
+        "<div class=\"piles\">\n  {{ for pile in data }}\n  <section>\n    <h2 id=\"pile-{{ pile.id }}\">{{ pile.title }}</h2>\n    <ul data-pile=\"{{ pile.id }}\" aria-labelledby=\"pile-{{ pile.id }}\">\n      {{ for errand in pile.errands }}\n      <li data-errand=\"{{ errand.id }}\" draggable=\"true\" tabindex=\"0\">{{ errand.title }}</li>\n      {{ end }}\n    </ul>\n  </section>\n  {{ end }}\n</div>\n<p role=\"status\"></p>\n",
+    ),
+    (
+        "domains/errands/components/piles.js",
+        "function start(el, { words, settings, call }) {\n  const status = el.querySelector('[role=status]');\n  const piles = [...el.querySelectorAll('[data-pile]')];\n  let dragged = null;\n\n  // The errand moves at once, and goes back if the app says no.\n  async function move(errand, pile) {\n    const from = errand.parentElement;\n    const next = errand.nextElementSibling;\n    if (!pile || pile === from) return;\n    pile.append(errand);\n    errand.focus();\n    try {\n      await call.move({ errand_id: errand.dataset.errand, pile_id: pile.dataset.pile });\n      const title = pile.previousElementSibling.textContent;\n      status.textContent = words.moved({ errand: errand.textContent, pile: title });\n    } catch (error) {\n      from.insertBefore(errand, next);\n      errand.focus();\n      status.textContent = error.message;\n    }\n  }\n\n  el.addEventListener('dragstart', (event) => { dragged = event.target; });\n  el.addEventListener('dragover', (event) => event.preventDefault());\n  el.addEventListener('drop', (event) => {\n    event.preventDefault();\n    const pile = event.target.closest('section')?.querySelector('[data-pile]');\n    if (dragged) move(dragged, pile);\n    dragged = null;\n  });\n  el.addEventListener('keydown', (event) => {\n    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];\n    const errand = event.target.closest('[data-errand]');\n    if (!step || !errand) return;\n    event.preventDefault();\n    move(errand, piles[piles.indexOf(errand.parentElement) + step]);\n  });\n\n  const columns = Math.min(settings.piles_on_screen, piles.length || 1);\n  el.querySelector('.piles').style.gridTemplateColumns = `repeat(${columns}, 1fr)`;\n  status.textContent = words.help;\n}\n",
+    ),
+    (
+        "domains/errands/pages/see_board.jadpo",
+        "use errands/components { Piles }\n\n/// Everything to be done.\npage SeeBoard {\n    path: /board\n    load: GET /api/piles\n    component: Piles {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n        settings: {\n            piles_on_screen: 4\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/errands/translations/en_gb.jadpo",
+        "translations {\n    see_board: \"The board\"\n    piles: {\n        help: \"Drag an errand, or move it with the arrow keys.\"\n        moved: \"{errand} is in {pile}.\"\n    }\n    errand_not_found: \"That errand isn't there any more.\"\n    pile_not_found: \"That pile isn't there any more.\"\n    pile_closed: \"That pile is closed, so the errand went back.\"\n}\n",
+    ),
+];
+
+/// The project's problems, once `(file, from, to)` is changed, or a file
+/// left out when `to` is all there is and empty.
+fn with(changes: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
+        .collect();
+    for (path, from, to) in changes {
+        let at = files
+            .iter()
+            .position(|(held, _)| held == path)
+            .expect("the file");
+        if from.is_empty() {
+            files.remove(at);
+            continue;
+        }
+        assert_eq!(files[at].1.matches(from).count(), 1, "{from}");
+        files[at].1 = files[at].1.replace(from, to);
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains(" record.out_of_date: "))
+        .collect()
+}
+
+#[track_caller]
+fn one(from: &str, to: &str, rule: &str, message: &str) {
+    assert_eq!(
+        with(&[(DECLARED, from, to)]),
+        [format!("{DECLARED} {rule}: {message}")]
+    );
+}
+
+#[test]
+fn a_component_with_its_files_has_no_problems() {
+    assert_eq!(with(&[]), Vec::<String>::new());
+}
+
+#[test]
+fn a_component_has_a_script_and_a_template() {
+    assert_eq!(
+        with(&[(SCRIPT, "", "")]),
+        [format!(
+            "{DECLARED} component.file_missing: `Piles` has no script"
+        )]
+    );
+    assert_eq!(
+        with(&[(TEMPLATE, "", "")]),
+        [format!(
+            "{DECLARED} component.file_missing: `Piles` has no template"
+        )]
+    );
+    // The page that names it and the words it would have are told too.
+    let found = with(&[(DECLARED, "", "")]);
+    for problem in [
+        format!("{TEMPLATE} component.file_missing: `piles.html` belongs to no component"),
+        format!("{SCRIPT} component.file_missing: `piles.js` belongs to no component"),
+        format!("{PAGE} component.use_invalid: The domain `errands` has no component `Piles`"),
+    ] {
+        assert!(found.contains(&problem), "{problem}: {found:?}");
+    }
+}
+
+#[test]
+fn a_component_says_what_it_is_given() {
+    let rule = "component.declaration_invalid";
+    let found = with(&[(DECLARED, "    takes: [PileView]\n", "")]);
+    assert!(
+        found.contains(&format!("{DECLARED} {rule}: `Piles` has no `takes:`")),
+        "{found:?}"
+    );
+    one(
+        "takes: [PileView]",
+        "takes: [PileView, PileView]",
+        rule,
+        "`takes:` doesn't name an `Output`",
+    );
+    let found = with(&[(DECLARED, "takes: [PileView]", "takes: Text")]);
+    assert!(
+        found.contains(&format!(
+            "{DECLARED} {rule}: `takes:` doesn't name an `Output`"
+        )),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_call_lists_each_name_it_sends_once() {
+    let rule = "component.declaration_invalid";
+    one(
+        ", pile_id]",
+        ", errand_id]",
+        rule,
+        "`move` sends `errand_id` twice",
+    );
+    one(
+        ", pile_id]",
+        ", 3]",
+        rule,
+        "`3` isn't a name `move` can send",
+    );
+    one(
+        "move: [errand_id, pile_id]",
+        "move: errand_id",
+        rule,
+        "`move` doesn't list what it sends",
+    );
+}
+
+#[test]
+fn a_setting_is_written_as_it_is_sent() {
+    let rule = "component.declaration_invalid";
+    let message = "`piles_on_screen` isn't a whole number, text, `true` or `false`";
+    for value in ["config.piles", "2.5", "9007199254740992", "[3]"] {
+        let to = format!("piles_on_screen: {value}");
+        let found = with(&[(DECLARED, "piles_on_screen: 3", &to)]);
+        assert!(
+            found.contains(&format!("{DECLARED} {rule}: {message}")),
+            "{value}: {found:?}"
+        );
+    }
+    for value in ["-3", "\"wide\"", "true"] {
+        let to = format!("piles_on_screen: {value}");
+        assert_eq!(
+            with(&[
+                (DECLARED, "piles_on_screen: 3", &to),
+                (
+                    PAGE,
+                    "        settings: {\n            piles_on_screen: 4\n        }\n",
+                    "",
+                ),
+            ]),
+            Vec::<String>::new(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn what_a_component_will_hold_isnt_built_yet() {
+    one(
+        "    takes: [PileView]\n",
+        "    takes: [PileView]\n    supported_platforms: [web]\n",
+        "toolchain.not_built_yet",
+        "`supported_platforms:` in a component isn't built yet",
+    );
+}
+
+/// What is said of the script, the template or the page once `from` in it
+/// is `to`.
+#[track_caller]
+fn of(path: &str, from: &str, to: &str) -> Vec<String> {
+    with(&[(path, from, to)])
+        .into_iter()
+        .map(|problem| {
+            problem
+                .strip_prefix(&format!("{path} "))
+                .map_or(problem.clone(), str::to_string)
+        })
+        .collect()
+}
+
+const PAGE: &str = "domains/errands/pages/see_board.jadpo";
+const ROW: &str = "<li data-errand=\"{{ errand.id }}\"";
+const TITLE: &str = "<h2 id=\"pile-{{ pile.id }}\">{{ pile.title }}</h2>";
+
+#[test]
+fn a_template_is_whole_html_with_values_where_they_are_safe() {
+    for (to, message) in [
+        ("<h2>{{ pile.title }}", "`<h2>` is never closed"),
+        ("<h2><b>{{ pile.title }}</h2>", "`<b>` is never closed"),
+        (
+            "</form>{{ pile.title }}",
+            "`</form>` closes nothing opened here",
+        ),
+        ("</div>{{ pile.title }}", "`<section>` is never closed"),
+        (
+            "<h2 {{ pile.title }}></h2>",
+            "A value can't be here in the HTML",
+        ),
+        (
+            "<h2 title={{ pile.title }}></h2>",
+            "A value can't be here in the HTML",
+        ),
+        (
+            "<!-- {{ pile.title }} -->",
+            "A value can't be here in the HTML",
+        ),
+        (
+            "<script>x</script>",
+            "A component's template can't have a `<script>`",
+        ),
+        (
+            "<style>x</style>",
+            "A component's template can't have a `<style>`",
+        ),
+        ("<h1>x</h1>", "A component's template can't have a `<h1>`"),
+        (
+            "<b onclick=\"x\">x</b>",
+            "A component's template can't have `onclick=`",
+        ),
+        (
+            "<b style=\"x\">x</b>",
+            "A component's template can't have `style=`",
+        ),
+        (
+            "<b data-start=\"x\">x</b>",
+            "A component's template can't have `data-start=`",
+        ),
+        (
+            "<a href=\"{{ pile.title }}\">x</a>",
+            "`href` could lead anywhere",
+        ),
+        (
+            "<a href=\"javascript:{{ pile.title }}\">x</a>",
+            "`href` could lead anywhere",
+        ),
+        (
+            "<a href=\"//{{ pile.title }}\">x</a>",
+            "`href` could lead anywhere",
+        ),
+    ] {
+        let found = of(TEMPLATE, TITLE, to);
+        assert_eq!(
+            found,
+            [format!("component.template_invalid: {message}")],
+            "{to}"
+        );
+    }
+    for to in [
+        "<h2 title=\"{{ pile.title }}\" hidden>{{ pile.title }}</h2><hr><br/>",
+        "<a href=\"/piles/{{ pile.id }}?of={{ pile.title }}\">{{ pile.title }}</a>",
+        "{{ if (pile.title == \"x\") }}<b>x</b>{{ else }}<i>y</i>{{ end }}",
+        "<!-- a note --><img src=\"/pictures/{{ pile.id }}\" alt=\"{{ pile.title }}\">",
+    ] {
+        assert_eq!(of(TEMPLATE, TITLE, to), Vec::<String>::new(), "{to}");
+    }
+}
+
+#[test]
+fn a_template_is_checked_against_what_it_is_given() {
+    let found = of(TEMPLATE, "{{ errand.title }}", "{{ errand.titel }}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("titel"), "{found:?}");
+    // An id is written in an attribute alone.
+    let found = of(TEMPLATE, "{{ errand.title }}", "{{ errand.id }}");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("email.template_value_invalid"),
+        "{found:?}"
+    );
+    let found = of(TEMPLATE, ROW, "<li data-errand=\"{{ errand }}\"");
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn the_words_are_the_ones_the_files_read() {
+    let found = of(SCRIPT, "words.help", "words.hlep");
+    assert!(
+        found.iter().any(|said| said.contains("hlep")) && found.len() == 2,
+        "{found:?}"
+    );
+    assert_eq!(
+        of(SCRIPT, "words.help", "words.help({})"),
+        ["component.script_invalid: `words.help` has nothing to fill in"]
+    );
+    assert_eq!(
+        of(
+            SCRIPT,
+            "words.moved({ errand: errand.textContent, pile: title })",
+            "words.moved"
+        ),
+        ["component.script_invalid: `words.moved` needs `errand` and `pile`"]
+    );
+    assert_eq!(
+        of(
+            TEMPLATE,
+            "role=\"status\">",
+            "role=\"status\">{{ words.help }}"
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        of(
+            TEMPLATE,
+            "role=\"status\">",
+            "role=\"status\">{{ words.moved }}"
+        ),
+        ["component.template_invalid: `words.moved` has something to fill in"]
+    );
+}
+
+#[test]
+fn a_page_and_its_component_agree() {
+    for (from, to, message) in [
+        (
+            "component: Piles {",
+            "component: Pile {",
+            "The domain `errands` has no component `Pile`",
+        ),
+        (
+            "/api/errands/{errand_id}/move",
+            "/api/errands/{errand_id}/mvoe",
+            "",
+        ),
+        (
+            "move: POST",
+            "remove: POST",
+            "`Piles` has no `remove` in its `calls:`",
+        ),
+        (
+            "piles_on_screen: 4",
+            "piles: 4",
+            "`Piles` has no `piles` in its `settings:`",
+        ),
+        (
+            "piles_on_screen: 4",
+            "piles_on_screen: \"4\"",
+            "`piles_on_screen` is a whole number",
+        ),
+        (
+            "            move: POST /api/errands/{errand_id}/move\n",
+            "",
+            "Nothing says which route `move` calls",
+        ),
+    ] {
+        let found = of(PAGE, from, to);
+        let wanted = match message {
+            "" => "journey.route_invalid".to_string(),
+            message => format!("component.use_invalid: {message}"),
+        };
+        assert!(
+            found.iter().any(|said| said.starts_with(&wanted)),
+            "{to}: {found:?}"
+        );
+    }
+    let takes = with(&[(DECLARED, "takes: [PileView]", "takes: PileView")]);
+    assert!(
+        takes.iter().any(|said| said.ends_with(
+            "component.use_invalid: `Piles` takes `PileView`, and `GET /api/piles` returns `List<PileView>`"
+        )),
+        "{takes:?}"
+    );
+    for (to, message) in [
+        (
+            "move: [errand_id]",
+            "`move` never sends `pile_id`, which `POST /api/errands/{errand_id}/move` needs",
+        ),
+        (
+            "move: [pile_id]",
+            "`move` never sends `errand_id`, which `POST /api/errands/{errand_id}/move` needs",
+        ),
+        (
+            "move: [errand_id, pile_id, rank]",
+            "`POST /api/errands/{errand_id}/move` doesn't take `rank`, which `move` sends",
+        ),
+    ] {
+        assert_eq!(
+            with(&[(DECLARED, "move: [errand_id, pile_id]", to)]),
+            [format!("{PAGE} component.use_invalid: {message}")]
+        );
+    }
+}
+
+#[test]
+fn a_component_nothing_uses_is_said() {
+    let found = with(&[(
+        PAGE,
+        "    component: Piles {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n        settings: {\n            piles_on_screen: 4\n        }\n    }\n",
+        "",
+    )]);
+    assert!(
+        found.contains(&format!(
+            "{DECLARED} component.unused: No page uses `Piles`"
+        )),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_component_is_its_domains_own_and_in_its_folder() {
+    let found = with(&[(DECLARED, "component Piles", "public component Piles")]);
+    assert_eq!(found.len(), 1, "{found:?}");
+}

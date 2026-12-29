@@ -28,9 +28,12 @@ fn matter(db: &Database) -> Vec<File> {
 }
 
 pub fn project(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
-    // An email's and a document's templates are read as records, as the
-    // loader reads them (area 16).
-    let template = |path: &str| layout == Layout::Project && jadpo_db::is_template(path);
+    // An email's and a document's templates, and a component's script and
+    // template, are read as records, as the loader reads them.
+    let template = |path: &str| {
+        layout == Layout::Project
+            && (jadpo_db::is_template(path) || jadpo_db::is_component_file(path))
+    };
     let templates: Vec<Record> = files
         .iter()
         .filter(|(path, _)| template(path))
@@ -186,9 +189,12 @@ pub fn project_with_migrated_records(
 /// order, as `jadpo_db::load` lists them: only the order the inputs were
 /// made in differs.
 pub fn project_in_path_order(db: &Database, layout: Layout, files: &[(&str, &str)]) -> Project {
-    // An email's and a document's templates are read as records, as the
-    // loader reads them (area 16).
-    let template = |path: &str| layout == Layout::Project && jadpo_db::is_template(path);
+    // An email's and a document's templates, and a component's script and
+    // template, are read as records, as the loader reads them.
+    let template = |path: &str| {
+        layout == Layout::Project
+            && (jadpo_db::is_template(path) || jadpo_db::is_component_file(path))
+    };
     let mut inputs: Vec<File> = files
         .iter()
         .filter(|(path, _)| !template(path))

@@ -1581,6 +1581,7 @@ fn is_declaration(kind: SyntaxKind) -> bool {
             | TOOLS_DECL
             | JOURNEY_DECL
             | PAGE_DECL
+            | COMPONENT_DECL
             | SINGLETON_DECL
     )
 }

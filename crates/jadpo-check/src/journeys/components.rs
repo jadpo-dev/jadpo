@@ -1,0 +1,766 @@
+//! An app's own components (area 22, "An app's own components"; chunk
+//! PG8): a `component` in a domain's `components/` folder says what a part
+//! of a page is given, which calls it makes and what can be set about it,
+//! with its script in `<name>.js` and its template in `<name>.html` beside
+//! it. A page uses one with `component:`.
+
+pub mod script;
+pub mod template;
+pub mod uses;
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use jadpo_db::{Db, File, ItemKind, Ownership, Project, item_tree, location};
+use jadpo_diag::{Diagnostic, Span, rule};
+use jadpo_graph::Key;
+use jadpo_syntax::ast::{self, Decl, Expr, MemberItem};
+use sha2::{Digest, Sha256};
+
+use super::Reader;
+use crate::case::{is_lower_snake, to_camel, to_snake};
+use crate::emails::{Host, TemplateHost};
+use crate::lookups::{Lookup, Name};
+use crate::tree;
+use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
+
+/// What a `component` holds.
+pub const ITEMS: [&str; 3] = ["takes", "calls", "settings"];
+
+/// What a component will hold, each a later chunk's.
+const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
+
+/// The largest whole number a script reads exactly, 2^53 - 1.
+const LARGEST: i128 = 9_007_199_254_740_991;
+
+/// What something that can be set about a component is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SettingValue {
+    Int(i64),
+    Text(String),
+    Bool(bool),
+}
+
+impl SettingValue {
+    /// What kind of value it is, in the reader's words.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            SettingValue::Int(_) => "a whole number",
+            SettingValue::Text(_) => "text",
+            SettingValue::Bool(_) => "`true` or `false`",
+        }
+    }
+
+    fn read(value: &Expr) -> Option<SettingValue> {
+        match Const::from_expr(value) {
+            Const::Number {
+                value,
+                decimal: false,
+            } if value.scale == 0 && value.mantissa.abs() <= LARGEST => {
+                i64::try_from(value.mantissa).ok().map(SettingValue::Int)
+            }
+            Const::Str(text) => Some(SettingValue::Text(text)),
+            Const::Bool(held) => Some(SettingValue::Bool(held)),
+            _ => None,
+        }
+    }
+}
+
+/// One component, without positions.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ComponentModel {
+    pub name: String,
+    /// The domain it belongs to.
+    pub domain: String,
+    /// What it is given: an `Output`, or a list of them.
+    pub item: String,
+    pub many: bool,
+    /// Each call it makes, and the names it sends with it.
+    pub calls: Vec<(String, Vec<String>)>,
+    /// What can be set about it, each with what it is when a page doesn't
+    /// say.
+    pub settings: Vec<(String, SettingValue)>,
+}
+
+impl ComponentModel {
+    /// The type of the data it is given.
+    pub fn takes(&self) -> Ty {
+        let item = Ty::Named(self.item.clone());
+        match self.many {
+            true => Ty::List(Box::new(item)),
+            false => item,
+        }
+    }
+}
+
+/// One component read from its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComponentRead {
+    pub name: String,
+    /// `None` when anything in its declaration is wrong.
+    pub model: Option<Arc<ComponentModel>>,
+    /// Where it is named.
+    pub at: Span,
+    /// Its script and its template, when they are there.
+    pub script: Option<String>,
+    pub template: Option<String>,
+    /// What the script does with what it is given, once the declaration
+    /// says what that is.
+    pub uses: script::ScriptRead,
+    /// What its template is, besides its expressions.
+    pub drawn: template::TemplateRead,
+    pub problems: Vec<Diagnostic>,
+}
+
+/// The components one file declares.
+#[salsa::tracked(returns(ref))]
+pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<ComponentRead> {
+    let items = item_tree(db, file);
+    let mut out = Vec::new();
+    if !items.items.iter().any(|i| i.kind == ItemKind::Component) {
+        return out;
+    }
+    let Some(source) = tree::source(db, file) else {
+        return out;
+    };
+    // Anywhere else it is told where it goes (`crate::layout`).
+    let ownership = &location(db, project, file).ownership;
+    let Ownership::Domain(domain) = ownership else {
+        return out;
+    };
+    let lookup = Lookup::within(db, project, ownership);
+    for item in &items.items {
+        if item.kind != ItemKind::Component {
+            continue;
+        }
+        let Some(Decl::ComponentDecl(decl)) = tree::decl_at(&source, item.index) else {
+            continue;
+        };
+        let mut reader = Reader {
+            db,
+            project,
+            lookup: &lookup,
+            path: file.path(db),
+            out: Vec::new(),
+        };
+        let mut read = reader.component(&decl, &item.name, domain);
+        read.model = read.model.filter(|_| reader.out.is_empty());
+        reader.files(&mut read);
+        if let (Some(model), Some(path)) = (&read.model, &read.script) {
+            let calls: Vec<&str> = model.calls.iter().map(|(name, _)| name.as_str()).collect();
+            let settings: Vec<&str> = model
+                .settings
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect();
+            let mut uses = script::read(path, record(db, project, path), &calls, &settings);
+            reader.out.append(&mut uses.problems);
+            read.uses = uses;
+        }
+        if let Some(path) = &read.template {
+            let mut drawn = template::read(path, record(db, project, path));
+            reader.out.append(&mut drawn.problems);
+            read.drawn = drawn;
+        }
+        read.problems = reader.out;
+        out.push(read);
+    }
+    out
+}
+
+/// The text of a component's script or template; empty when it can't be
+/// read, which loading reports.
+pub fn record<'db>(db: &'db dyn Db, project: Project, path: &str) -> &'db str {
+    project
+        .records(db)
+        .iter()
+        .find(|held| held.path == path)
+        .and_then(|held| held.text.as_deref().ok())
+        .unwrap_or_default()
+}
+
+/// Every component of the project whose declaration reads.
+pub fn reads(db: &dyn Db, project: Project) -> impl Iterator<Item = &ComponentRead> {
+    project
+        .files(db)
+        .iter()
+        .flat_map(move |file| components_in(db, project, *file))
+}
+
+/// How a component's template's callable is named: `component errands.Piles`.
+pub const LABEL: &str = "component ";
+
+/// The name a component's template's callable is given a word's text by,
+/// which no declaration can take.
+pub fn word_param(word: &str) -> String {
+    format!("words.{word}")
+}
+
+/// The words a component's template reads, each once, in the order its
+/// callable is given them after `data` and `locale`.
+pub fn template_words(read: &ComponentRead) -> Vec<&str> {
+    let names: BTreeSet<&str> = read
+        .drawn
+        .words
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect();
+    names.into_iter().collect()
+}
+
+/// Every template of a component whose declaration reads.
+pub fn template_paths(db: &dyn Db, project: Project) -> Vec<String> {
+    reads(db, project)
+        .filter(|read| read.model.is_some())
+        .filter_map(|read| read.template.clone())
+        .collect()
+}
+
+/// What a component's template at `path` is checked against.
+pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<TemplateHost> {
+    let read = reads(db, project).find(|read| read.template.as_deref() == Some(path))?;
+    let model = read.model.as_ref()?;
+    let lookup = Lookup::new(db, project);
+    let locale = lookup.resolve_std(&TypeRef::Path(
+        vec![jadpo_std::LOCALE.to_string()],
+        Vec::new(),
+    ));
+    let names = [
+        ("data".to_string(), model.takes()),
+        ("locale".to_string(), locale),
+    ]
+    .into_iter()
+    .chain(
+        template_words(read)
+            .into_iter()
+            .map(|word| (word_param(word), Ty::Prim(Prim::Text))),
+    )
+    .map(|(name, ty)| (name, ty, read.at.clone()))
+    .collect();
+    Some(TemplateHost {
+        host: Host::Component(model.name.clone()),
+        html: true,
+        names,
+        ownership: Ownership::Domain(model.domain.clone()),
+        label: format!("{LABEL}{}.{}", model.domain, model.name),
+        document: None,
+        plain: Some(read.drawn.plain.clone()),
+    })
+}
+
+/// Each word a component reads, and what is filled into it: what its
+/// wording in the default language writes as `{name}`, since only the
+/// script knows what it has to say.
+pub fn words(
+    db: &dyn Db,
+    project: Project,
+    scope: &str,
+    read: &ComponentRead,
+) -> Vec<(String, Vec<String>)> {
+    let default = crate::locales::locales(db, project)
+        .plan
+        .as_ref()
+        .map(|plan| plan.default);
+    let file = crate::translations::language_files(db, project, scope)
+        .into_iter()
+        .filter_map(|file| crate::translations::language_file(db, project, file).as_ref())
+        .find(|file| file.locale.is_some() && file.locale == default);
+    let key = to_snake(&read.name);
+    let names: BTreeSet<&str> = read
+        .uses
+        .words
+        .iter()
+        .map(|word| word.name.as_str())
+        .chain(template_words(read))
+        .collect();
+    names
+        .into_iter()
+        .map(|name| {
+            let mut fills: Vec<String> = Vec::new();
+            if let Some(member) = file.and_then(|file| file.member(&format!("{key}.{name}")))
+                && let crate::translations::Body::Text(written) = &member.body
+                && let Ok((template, _)) = &written.template
+            {
+                for field in template.fields() {
+                    if !fills.iter().any(|held| held == field) {
+                        fills.push(field.to_string());
+                    }
+                }
+            }
+            (name.to_string(), fills)
+        })
+        .collect()
+}
+
+/// The key of the template of each component on a page whose routes are all
+/// `served`.
+pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> Vec<Key> {
+    super::models(db, project)
+        .filter(|page| served(&page.load))
+        .filter_map(|page| page.component.as_ref())
+        .filter(|used| used.calls.iter().all(|call| served(&call.route)))
+        .filter_map(|used| {
+            let read = find(db, project, &used.domain, &used.name)?;
+            let path = Name::new(db, read.template.clone()?);
+            crate::types::template_body(db, project, path).key.clone()
+        })
+        .collect()
+}
+
+/// The component `name` of `domain`, when its declaration reads.
+pub fn find<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    domain: &str,
+    name: &str,
+) -> Option<&'db ComponentRead> {
+    reads(db, project).find(|read| {
+        read.model
+            .as_ref()
+            .is_some_and(|model| model.domain == domain && model.name == name)
+    })
+}
+
+/// The script of the component `read` as it is served: the file as it is
+/// written, in a function that hands its `start` to Jadpo's own script
+/// under `name`.
+pub fn served(
+    db: &dyn Db,
+    project: Project,
+    name: &str,
+    read: &ComponentRead,
+) -> (String, [u8; 32]) {
+    let file = read
+        .script
+        .as_deref()
+        .map_or("", |path| record(db, project, path));
+    let text = format!(
+        "jadpo.component('{name}', (() => {{ 'use strict';\n{file}\nreturn start; }})());\n"
+    );
+    let hash = Sha256::digest(text.as_bytes()).into();
+    (text, hash)
+}
+
+/// The classes `app.css` may style in components: each component's own,
+/// `component-<name>`, those its template writes, and any word its script
+/// writes in quotes that could be one, since only running it would tell.
+pub fn classes(db: &dyn Db, project: Project) -> Vec<String> {
+    let word = |word: &&str| {
+        word.starts_with(|c: char| c.is_ascii_alphabetic())
+            && word
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    };
+    reads(db, project)
+        .flat_map(|read| {
+            let own = std::iter::once(jadpo_std::pages::component_class(&read.name));
+            let drawn = read.drawn.classes.iter().cloned();
+            let written = read
+                .uses
+                .texts
+                .iter()
+                .flat_map(|text| text.split_ascii_whitespace())
+                .filter(word)
+                .map(str::to_string);
+            own.chain(drawn).chain(written)
+        })
+        .collect()
+}
+
+/// What is wrong with components beyond one file: what a template's
+/// expressions do, a word used as what it isn't, and a script or a template
+/// beside no component.
+#[salsa::tracked(returns(ref))]
+pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for path in template_paths(db, project) {
+        out.extend(
+            crate::types::template_body(db, project, Name::new(db, path))
+                .problems
+                .iter()
+                .cloned(),
+        );
+    }
+    for read in reads(db, project) {
+        if let Some(model) = &read.model {
+            word_problems(db, project, &model.domain, read, &mut out);
+        }
+    }
+    let used: Vec<(&str, &str)> = project
+        .files(db)
+        .iter()
+        .flat_map(|file| {
+            let domain = match &location(db, project, *file).ownership {
+                Ownership::Domain(domain) => domain.as_str(),
+                _ => "",
+            };
+            super::pages_in(db, project, *file)
+                .iter()
+                .filter_map(move |page| Some((domain, page.uses.as_deref()?)))
+        })
+        .collect();
+    for read in reads(db, project) {
+        let Some(model) = &read.model else {
+            continue;
+        };
+        if !used.contains(&(model.domain.as_str(), model.name.as_str())) {
+            out.push(
+                Diagnostic::new(
+                    &rule::COMPONENT_UNUSED,
+                    format!("No page uses `{}`", read.name),
+                )
+                .at(read.at.clone(), "drawn nowhere")
+                .reason("A component is a part of its own domain's pages, so one no page uses is never seen, and what it shows and calls is checked against nothing.")
+                .next(format!(
+                    "Add `component: {}` to a page in `domains/{}/pages/`, or remove its files",
+                    read.name, model.domain
+                )),
+            );
+        }
+    }
+    for record in project.records(db) {
+        let path = &record.path;
+        if !jadpo_db::is_component_file(path)
+            || reads(db, project)
+                .any(|read| [&read.script, &read.template].contains(&&Some(path.clone())))
+        {
+            continue;
+        }
+        let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        let first = record.text.as_deref().unwrap_or_default().lines().next();
+        let end = u32::try_from(first.map_or(0, str::len)).unwrap_or(0);
+        let name = to_camel(stem);
+        out.push(
+            Diagnostic::new(
+                &rule::COMPONENT_FILE_MISSING,
+                format!("`{file}` belongs to no component"),
+            )
+            .at(Span::new(path, 0, end), "no declaration beside it")
+            .reason("A component's script and template sit beside its declaration and are named after it, so nothing uses a file without one.")
+            .next(format!(
+                "Declare `component {name}` in `{folder}/{stem}.jadpo`, or remove the file"
+            )),
+        );
+    }
+    out
+}
+
+/// A word with something to fill in is a function in the script and
+/// nothing a template can write; any other is text.
+fn word_problems(
+    db: &dyn Db,
+    project: Project,
+    scope: &str,
+    read: &ComponentRead,
+    out: &mut Vec<Diagnostic>,
+) {
+    let words = words(db, project, scope, read);
+    let fills = |name: &str| {
+        words
+            .iter()
+            .find(|(held, _)| held == name)
+            .map_or(&[][..], |(_, fills)| fills.as_slice())
+    };
+    for word in &read.uses.words {
+        let (name, given) = (&word.name, fills(&word.name));
+        if word.filled != given.is_empty() {
+            continue;
+        }
+        let problem = match given {
+            [] => Diagnostic::new(
+                &rule::COMPONENT_SCRIPT_INVALID,
+                format!("`words.{name}` has nothing to fill in"),
+            )
+            .at(word.at.clone(), "text, not a function")
+            .reason("A word is a function in the script only when its wording in the default language has a `{placeholder}`.")
+            .next(format!("Write `words.{name}`, or give its wording a `{{placeholder}}`")),
+            _ => Diagnostic::new(
+                &rule::COMPONENT_SCRIPT_INVALID,
+                format!(
+                    "`words.{name}` needs {}",
+                    crate::and_list(&given.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>())
+                ),
+            )
+            .at(word.at.clone(), "a function, not text")
+            .reason("Its wording in the default language has something to fill in, which only the script knows.")
+            .next(format!("Write `words.{name}({{ {} }})`", given.join(", "))),
+        };
+        out.push(problem);
+    }
+    for (name, at) in &read.drawn.words {
+        if !fills(name).is_empty() {
+            out.push(
+                Diagnostic::new(
+                    &rule::COMPONENT_TEMPLATE_INVALID,
+                    format!("`words.{name}` has something to fill in"),
+                )
+                .at(at.clone(), "nothing fills it in here")
+                .reason("A component's own words are filled in by its script. A sentence about its data that the server writes is a message.")
+                .next("Declare a `Message` and write `{{ translations.<domain>.<message>(...) }}`"),
+            );
+        }
+    }
+}
+
+impl Reader<'_> {
+    fn component(&mut self, decl: &ast::ComponentDecl, name: &str, domain: &str) -> ComponentRead {
+        let at = decl
+            .name()
+            .map_or_else(|| self.span(decl), |name| self.span(&name));
+        let mut read = ComponentRead {
+            name: name.to_string(),
+            model: None,
+            at: at.clone(),
+            script: None,
+            template: None,
+            uses: Default::default(),
+            drawn: Default::default(),
+            problems: Vec::new(),
+        };
+        let items = self.items(decl.member_list(), "a component", &ITEMS, &LATER);
+        let get = |item: &str| {
+            items
+                .iter()
+                .find(|(held, _, _)| *held == item)
+                .map(|(_, member, span)| (member, span.clone()))
+        };
+        let calls = get("calls").map(|(member, key)| self.calls(member, key));
+        let settings = get("settings").map(|(member, key)| self.settings(member, key));
+        let Some((member, key)) = get("takes") else {
+            self.report(
+                &rule::COMPONENT_DECLARATION_INVALID,
+                format!("`{name}` has no `takes:`"),
+                (at, "given nothing"),
+                "A component shows what the page's route returns, and `takes:` says what that is, so its template and its page are checked against it.",
+                "Add `takes: <Output>`, or `takes: [<Output>]` for a list",
+            );
+            return read;
+        };
+        if let Some((item, many)) = self.takes(member, key) {
+            read.model = Some(Arc::new(ComponentModel {
+                name: name.to_string(),
+                domain: domain.to_string(),
+                item,
+                many,
+                calls: calls.unwrap_or_default(),
+                settings: settings.unwrap_or_default(),
+            }));
+        }
+        read
+    }
+
+    /// `takes: PileView`, or `takes: [PileView]` for a list of them.
+    fn takes(&mut self, member: &ast::Member, key: Span) -> Option<(String, bool)> {
+        let value = member.value();
+        let at = value.as_ref().map_or(key, |value| self.span(value));
+        let (named, many) = match value {
+            Some(Expr::ListExpr(list)) => {
+                let mut held = list.exprs();
+                let first = held.next().filter(|_| held.next().is_none());
+                (first, true)
+            }
+            other => (other, false),
+        };
+        let ty = named
+            .filter(|named| matches!(named, Expr::NameRef(_) | Expr::FieldExpr(_)))
+            .map(|named| self.lookup.resolve(&TypeRef::from_expr(&named)));
+        match ty {
+            // An unknown name is reported by resolution.
+            Some(Ty::Error) => None,
+            Some(Ty::Named(name)) if self.lookup.base(&name) == Some(FieldsBase::Output) => {
+                Some((name, many))
+            }
+            _ => {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    "`takes:` doesn't name an `Output`",
+                    (at, "not what a route returns"),
+                    "A component is given what its page's route returns: one `Output`, or a list of one.",
+                    "Write `takes: <Output>`, or `takes: [<Output>]` for a list",
+                );
+                None
+            }
+        }
+    }
+
+    /// `calls: { move: [errand_id, pile_id] }`: each call and what it sends.
+    fn calls(&mut self, member: &ast::Member, key: Span) -> Vec<(String, Vec<String>)> {
+        let mut out = Vec::new();
+        for (name, held, span) in self.named(member, key, "calls") {
+            let Some(Expr::ListExpr(list)) = held.value() else {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    format!("`{name}` doesn't list what it sends"),
+                    (span, "not a list of names"),
+                    "A page checks that its route takes what the component sends, so each call lists it.",
+                    format!("Write `{name}: [<name>, <name>]`, or `{name}: []` when it sends nothing"),
+                );
+                continue;
+            };
+            let mut sent: Vec<String> = Vec::new();
+            for value in list.exprs() {
+                let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&value));
+                let plain = matches!(value, Expr::NameRef(_)) && is_lower_snake(&written);
+                if !plain || sent.contains(&written) {
+                    let span = self.span(&value);
+                    let (message, label, next) = match plain {
+                        true => (
+                            format!("`{name}` sends `{written}` twice"),
+                            "sent again",
+                            format!("Remove one `{written}`"),
+                        ),
+                        false => (
+                            format!("`{written}` isn't a name `{name}` can send"),
+                            "not a name",
+                            "Write the name of a field or of something in the route's path"
+                                .to_string(),
+                        ),
+                    };
+                    self.report(
+                        &rule::COMPONENT_DECLARATION_INVALID,
+                        message,
+                        (span, label),
+                        "A call lists each name it sends once: the fields of the route's input, and what its path asks for.",
+                        next,
+                    );
+                    continue;
+                }
+                sent.push(written);
+            }
+            out.push((name, sent));
+        }
+        out
+    }
+
+    /// `settings: { piles_on_screen: 3 }`: what can be set, and what each is
+    /// when a page doesn't say.
+    fn settings(&mut self, member: &ast::Member, key: Span) -> Vec<(String, SettingValue)> {
+        let mut out = Vec::new();
+        for (name, held, span) in self.named(member, key, "settings") {
+            if let Some(value) = self.setting(&name, &held, span) {
+                out.push((name, value));
+            }
+        }
+        out
+    }
+
+    /// One setting's value, which is sent to the browser as it is written.
+    pub(super) fn setting(
+        &mut self,
+        name: &str,
+        member: &ast::Member,
+        key: Span,
+    ) -> Option<SettingValue> {
+        let value = member.value();
+        let found = value.as_ref().and_then(SettingValue::read);
+        if found.is_none() {
+            let at = value.as_ref().map_or(key, |value| self.span(value));
+            self.report(
+                &rule::COMPONENT_DECLARATION_INVALID,
+                format!("`{name}` isn't a whole number, text, `true` or `false`"),
+                (at, "can't be set to this"),
+                "A setting is sent to the browser as it is written here, so it is never worked out or read from `config`, which may hold a secret.",
+                format!("Write the value itself, such as `{name}: 3`"),
+            );
+        }
+        found
+    }
+
+    /// The names in a block, each once and in lower_snake_case.
+    pub(super) fn named(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        item: &str,
+    ) -> Vec<(String, ast::Member, Span)> {
+        let Some(block) = member.block().filter(|_| member.value().is_none()) else {
+            self.report(
+                &rule::COMPONENT_DECLARATION_INVALID,
+                format!("`{item}:` isn't a block"),
+                (key, "not `{ ... }`"),
+                "Each has a name, which the script uses.",
+                format!("Write `{item}: {{ <name>: ... }}`"),
+            );
+            return Vec::new();
+        };
+        let mut out: Vec<(String, ast::Member, Span)> = Vec::new();
+        for held in block.member_items() {
+            let name = match &held {
+                MemberItem::Member(member) => member.member_key().map(|key| {
+                    let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&key));
+                    (written, self.span(&key), member.clone())
+                }),
+                _ => None,
+            };
+            let Some((name, span, member)) = name.filter(|(name, _, _)| is_lower_snake(name))
+            else {
+                let span = self.span(&held);
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    format!("This isn't one of the `{item}:`"),
+                    (span, "not `<name>: ...`"),
+                    "Each is a name in lower_snake_case, which the script uses, and what it is.",
+                    format!("Write `<name>: ...`, or remove it from `{item}:`"),
+                );
+                continue;
+            };
+            if let Some((_, _, first)) = out.iter().find(|(held, _, _)| *held == name) {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::COMPONENT_DECLARATION_INVALID,
+                        format!("`{name}` is given twice"),
+                    )
+                    .at(span, "given again")
+                    .also(first.clone(), "first given here")
+                    .reason("Each is given once, so there is never a question of which counts.")
+                    .next(format!("Remove one `{name}`")),
+                );
+                continue;
+            }
+            out.push((name, member, span));
+        }
+        out
+    }
+
+    /// Finds the script and the template beside a component.
+    fn files(&mut self, read: &mut ComponentRead) {
+        let folder = self.path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let stem = format!("{folder}/{}", to_snake(&read.name));
+        // A declaration outside `components/` is told where it goes.
+        if !jadpo_db::is_component_file(&format!("{stem}.js")) {
+            return;
+        }
+        let records = self.project.records(self.db);
+        let find = |extension: &str| {
+            let path = format!("{stem}{extension}");
+            records.iter().any(|held| held.path == path).then_some(path)
+        };
+        read.script = find(".js");
+        read.template = find(".html");
+        for (found, extension, what, why) in [
+            (
+                &read.script,
+                ".js",
+                "script",
+                "A component's script is what makes it more than a page Jadpo draws; one with nothing to do in the browser is a page with `show:` or `each:`.",
+            ),
+            (
+                &read.template,
+                ".html",
+                "template",
+                "The template is drawn on the server, so the page can be read before the script runs and without it.",
+            ),
+        ] {
+            if found.is_none() {
+                self.report(
+                    &rule::COMPONENT_FILE_MISSING,
+                    format!("`{}` has no {what}", read.name),
+                    (read.at.clone(), "a file is missing"),
+                    why,
+                    format!("Create `{stem}{extension}`"),
+                );
+            }
+        }
+    }
+}

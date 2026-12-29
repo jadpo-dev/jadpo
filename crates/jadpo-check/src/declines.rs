@@ -194,6 +194,7 @@ fn is_target(kind: SyntaxKind) -> bool {
             | TOOLS_DECL
             | JOURNEY_DECL
             | PAGE_DECL
+            | COMPONENT_DECL
             | SINGLETON_DECL
             | MEMBER
             | BARE_MEMBER

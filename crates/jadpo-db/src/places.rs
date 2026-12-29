@@ -329,6 +329,10 @@ pub enum Folder {
     Journeys,
     /// One `page` per file (area 22, "General pages").
     Pages,
+    /// One `component` per file, each with its `<name>.js` script and
+    /// `<name>.html` template beside it (area 22, "An app's own
+    /// components").
+    Components,
     Fixtures,
     /// A provider package's operations, one `resource` per file (area 11).
     Resources,
@@ -338,7 +342,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    pub const ALL: [Folder; 21] = [
+    pub const ALL: [Folder; 22] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -357,13 +361,14 @@ impl Folder {
         Folder::Channels,
         Folder::Journeys,
         Folder::Pages,
+        Folder::Components,
         Folder::Fixtures,
         Folder::Resources,
         Folder::Provides,
     ];
 
     /// The folders a domain may hold.
-    pub const DOMAIN: [Folder; 19] = [
+    pub const DOMAIN: [Folder; 20] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -382,6 +387,7 @@ impl Folder {
         Folder::Channels,
         Folder::Journeys,
         Folder::Pages,
+        Folder::Components,
         Folder::Fixtures,
     ];
 
@@ -434,6 +440,7 @@ impl Folder {
             Folder::Channels => "channels",
             Folder::Journeys => "journeys",
             Folder::Pages => "pages",
+            Folder::Components => "components",
             Folder::Fixtures => "fixtures",
             Folder::Resources => "resources",
             Folder::Provides => "provides",
@@ -475,6 +482,7 @@ impl Folder {
             Folder::Channels => *kind == ItemKind::Type(Base::Channel),
             Folder::Journeys => *kind == ItemKind::Journey,
             Folder::Pages => *kind == ItemKind::Page,
+            Folder::Components => *kind == ItemKind::Component,
             Folder::Fixtures => *kind == ItemKind::Fixture,
             Folder::Resources => *kind == ItemKind::Resource,
             Folder::Provides => *kind == ItemKind::Provide,

@@ -9,6 +9,7 @@
 //! covers it.
 
 mod button;
+pub mod components;
 mod form;
 mod general;
 mod people;
@@ -32,6 +33,7 @@ use crate::types::{Const, Def, Ty, TypeView};
 pub const ITEMS: [&str; 7] = ["path", "load", "only", "made_for", "form", "show", "stages"];
 
 pub use button::{ButtonModel, Look, Moves, moves};
+pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use form::{Choices, FieldModel, FormModel, StepModel};
 pub use general::{Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use people::{People, Person, Pressers};
@@ -157,9 +159,11 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
 pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
     let journeys = journeys_in(db, project, file).iter();
     let pages = pages_in(db, project, file).iter();
+    let components = components_in(db, project, file).iter();
     journeys
         .flat_map(|read| &read.problems)
         .chain(pages.flat_map(|read| &read.problems))
+        .chain(components.flat_map(|read| &read.problems))
         .cloned()
         .collect()
 }
@@ -201,7 +205,7 @@ impl PageModel {
     pub fn buttons(&self) -> &[ButtonModel] {
         match &self.shows {
             Shows::Record { buttons, .. } => buttons,
-            Shows::List { .. } => &[],
+            Shows::List { .. } | Shows::Drawn { .. } => &[],
         }
     }
 
@@ -222,7 +226,7 @@ impl PageModel {
     fn facts(&self) -> (&str, &[String]) {
         match &self.shows {
             Shows::Record { output, facts, .. } => (output, facts),
-            Shows::List { item, .. } => (item, &[]),
+            Shows::List { item, .. } | Shows::Drawn { item } => (item, &[]),
         }
     }
 }
@@ -522,8 +526,8 @@ fn leaves<'m>(
 
 /// A member that names a route: what it takes, for what is said when it
 /// doesn't.
-struct Named {
-    item: &'static str,
+struct Named<'n> {
+    item: &'n str,
     /// Whether it takes a `GET`, or anything but.
     reads: bool,
     example: &'static str,
@@ -864,7 +868,7 @@ impl<'a> Reader<'a> {
         &mut self,
         member: &ast::Member,
         key: Span,
-        named: &Named,
+        named: &Named<'_>,
     ) -> Option<(String, &'a RouteModel)> {
         let item = named.item;
         let write = format!(

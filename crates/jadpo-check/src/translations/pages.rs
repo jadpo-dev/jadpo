@@ -27,7 +27,10 @@ use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, 
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::{FieldModel, FormModel, PageModel, Shows, asked_type, journeys_in, pages_in};
+use crate::journeys::{
+    FieldModel, FormModel, PageModel, Shows, asked_type, components, components_in, journeys_in,
+    pages_in,
+};
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::TypeView;
 
@@ -44,10 +47,13 @@ pub fn page_key(name: &str) -> String {
 
 /// Whether a declaration is drawn, with words of its own.
 fn has_words(symbol: &Symbol) -> bool {
-    matches!(symbol.kind, ItemKind::Journey | ItemKind::Page) && !symbol.test
+    matches!(
+        symbol.kind,
+        ItemKind::Journey | ItemKind::Page | ItemKind::Component
+    ) && !symbol.test
 }
 
-/// A scope's journeys and pages, in path order.
+/// A scope's journeys, pages and components, in path order.
 fn journeys<'a>(db: &'a dyn Db, project: Project, scope: &str) -> Vec<&'a Symbol> {
     let mut found: Vec<&Symbol> = symbols(db, project)
         .declarations
@@ -99,6 +105,36 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         }
         let file = file_at(db, project, Name::new(db, symbol.path.clone()));
         let lookup = Lookup::within(db, project, &symbol.ownership);
+        if symbol.kind == ItemKind::Component {
+            let read = file.and_then(|file| {
+                components_in(db, project, file)
+                    .iter()
+                    .find(|read| read.name == symbol.name && read.model.is_some())
+            });
+            // Which words it reads is known once its files read.
+            let Some(read) = read.filter(|read| read.problems.is_empty()) else {
+                out.unread.push(key);
+                continue;
+            };
+            out.components.push(key.clone());
+            let mut say = sayer(&mut out.list, symbol, &read.at);
+            for (word, fills) in components::words(db, project, scope.text(db), read) {
+                let shown = Shown {
+                    of: symbol.name.clone(),
+                    fields: fills
+                        .into_iter()
+                        .map(|name| (name, ParamKind::Text))
+                        .collect(),
+                };
+                say(
+                    format!("{key}.{word}"),
+                    Kind::PageWords,
+                    &shown,
+                    format!("What the component `{}` says as `{word}`.", symbol.name),
+                );
+            }
+            continue;
+        }
         if symbol.kind == ItemKind::Page {
             let read = file.and_then(|file| {
                 let mut pages = pages_in(db, project, file).iter();
@@ -259,7 +295,7 @@ fn general_words(
     };
     let about = match &model.shows {
         Shows::Record { output, .. } => written(lookup, output),
-        Shows::List { .. } => Shown {
+        Shows::List { .. } | Shows::Drawn { .. } => Shown {
             of: page.clone(),
             fields: Vec::new(),
         },
@@ -339,6 +375,8 @@ fn general_words(
                 );
             }
         }
+        // The component says it in words of its own.
+        Shows::Drawn { .. } => {}
         Shows::Record { facts, buttons, .. } => {
             fact_words(key, page, facts, say);
             for button in buttons {

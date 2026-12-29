@@ -232,6 +232,7 @@ impl Part<'_> {
             | Decl::ToolsDecl(_)
             | Decl::JourneyDecl(_)
             | Decl::PageDecl(_)
+            | Decl::ComponentDecl(_)
             | Decl::SingletonDecl(_) => {}
         }
     }

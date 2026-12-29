@@ -350,6 +350,18 @@ rules! {
         "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
     CLIENT_EDITED: "client.edited", area 7, Error, Agent,
         "A file of a TypeScript client that `jadpo client ts` writes was changed by hand, or is missing";
+    COMPONENT_DECLARATION_INVALID: "component.declaration_invalid", area 22, Error, Agent,
+        "A component's declaration doesn't say what it is given, what a call sends or what a setting is";
+    COMPONENT_FILE_MISSING: "component.file_missing", area 22, Error, Agent,
+        "A component has no script or no template beside it, or one of those files belongs to no component";
+    COMPONENT_SCRIPT_INVALID: "component.script_invalid", area 22, Error, Agent,
+        "A component's script has no `start`, or uses something its declaration doesn't list or a component can't have";
+    COMPONENT_TEMPLATE_INVALID: "component.template_invalid", area 22, Error, Agent,
+        "A component's template isn't whole HTML, or has something the page around it can't hold";
+    COMPONENT_UNUSED: "component.unused", area 22, Error, Agent,
+        "No page uses a component";
+    COMPONENT_USE_INVALID: "component.use_invalid", area 22, Error, Agent,
+        "A page doesn't give a component what its declaration asks for, or gives it something else";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,

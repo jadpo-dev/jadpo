@@ -80,6 +80,7 @@ Decl =
 | ToolsDecl
 | JourneyDecl
 | PageDecl
+| ComponentDecl
 | MetricDecl
 | SingletonDecl
 
@@ -172,6 +173,11 @@ JourneyDecl =
 // as a list or a search (area 22, "General pages").
 PageDecl =
   'page' Name MemberList
+
+// `component Lanes { takes: [LaneView] ... }`: a part of a page the app draws
+// and scripts itself (area 22, "An app's own components").
+ComponentDecl =
+  'component' Name MemberList
 
 // `metric checkouts_completed = Counter { by: [plan] }`: a metric a
 // domain's `monitoring.jadpo` declares and its code records (area 16,

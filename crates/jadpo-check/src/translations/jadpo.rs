@@ -279,6 +279,7 @@ pub fn subjects() -> Subjects {
         list: jadpo_text::MESSAGES.iter().map(subject).collect(),
         problems: Vec::new(),
         unread: Vec::new(),
+        components: Vec::new(),
     }
 }
 

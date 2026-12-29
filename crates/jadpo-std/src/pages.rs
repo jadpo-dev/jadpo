@@ -260,7 +260,17 @@ pub const LOOK_CLASSES: [&str; 24] = [
 /// The class of the pages of the journey `name`: `PlaceOrder` is
 /// `page-place-order`.
 pub fn page_class(name: &str) -> String {
-    let mut out = "page".to_string();
+    class("page", name)
+}
+
+/// The class of the component `name`: `ErrandPiles` is
+/// `component-errand-piles`.
+pub fn component_class(name: &str) -> String {
+    class("component", name)
+}
+
+fn class(of: &str, name: &str) -> String {
+    let mut out = of.to_string();
     for letter in name.chars() {
         if letter.is_uppercase() {
             out.push('-');
