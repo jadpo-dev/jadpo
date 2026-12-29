@@ -1722,7 +1722,8 @@ translations {
 - **A `photo:` that isn't a `File`** its route returns is
   [`page.part_invalid`](../errors/page.part_invalid.md).
 
-### Buttons in a list
+## Buttons in a list
+<!-- topic: buttons-in-a-list -->
 
 A row's buttons are in `each:`, written as [any button](#buttons) is:
 
@@ -1903,7 +1904,8 @@ pack_for_outing: "Packing for {whereabouts}" {
 - **Say which row it is for.** Someone who hears a page read out goes from
   button to button, and "Pack" ten times tells them nothing.
 
-### Choosing before a press
+## Choosing before a press
+<!-- topic: choosing-before-a-press -->
 
 A button may ask for things that depend on each other. Here a coat has a page
 of its own, where someone chooses a colour, then one of the sizes that colour
