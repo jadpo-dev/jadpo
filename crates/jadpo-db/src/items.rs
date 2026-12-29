@@ -38,6 +38,9 @@ pub enum ItemKind {
     /// `page Name { path: ... }`: one page that follows nothing, such as a
     /// list or a search (area 22, "General pages").
     Page,
+    /// `component Name { takes: ... }`: a part of a page the app draws and
+    /// scripts itself (area 22, "An app's own components").
+    Component,
     /// `metric name = Counter { }` in a domain's `monitoring.jadpo` (area
     /// 16, "Custom metrics").
     Metric,
@@ -77,6 +80,7 @@ impl ItemKind {
             ItemKind::Tools => "tools declaration",
             ItemKind::Journey => "journey",
             ItemKind::Page => "page",
+            ItemKind::Component => "component",
             ItemKind::Metric => "metric",
             ItemKind::Singleton => "setting block",
         }
@@ -102,6 +106,7 @@ impl ItemKind {
                 | ItemKind::Tools
                 | ItemKind::Journey
                 | ItemKind::Page
+                | ItemKind::Component
                 | ItemKind::Package
         )
     }
@@ -490,6 +495,7 @@ fn lower(decl: &Decl, index: u32) -> Option<Item> {
         Decl::ToolsDecl(decl) => item(ItemKind::Tools, name_of(decl.name())?, false, index),
         Decl::JourneyDecl(decl) => item(ItemKind::Journey, name_of(decl.name())?, false, index),
         Decl::PageDecl(decl) => item(ItemKind::Page, name_of(decl.name())?, false, index),
+        Decl::ComponentDecl(decl) => item(ItemKind::Component, name_of(decl.name())?, false, index),
         Decl::MetricDecl(decl) => item(ItemKind::Metric, name_of(decl.name())?, false, index),
         Decl::SingletonDecl(decl) => {
             let keyword = decl.keyword()?.text().to_string();

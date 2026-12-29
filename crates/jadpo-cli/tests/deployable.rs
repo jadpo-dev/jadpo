@@ -1665,6 +1665,50 @@ fn a_deployable_sells_a_coat() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// An app's own component (area 22; chunk PG8) compiled: a board is drawn
+/// and its errands moved as on `jadpo dev` (`components.rs`).
+#[test]
+fn a_deployable_draws_a_component() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/components",
+        &super::components::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("components").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/errands/errands"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    let origin = format!("http://{address}");
+    let send: super::components::Send<'_> =
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
+    super::components::a_board_is_drawn_and_its_errands_are_moved(&origin, send, &|sql| {
+        super::drawn_people::changed(&url, sql);
+    });
+    super::components::a_call_too_large_is_answered_as_one(&origin, send);
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
 /// goes from its form to its end (`drawn_sign_in.rs`).
 #[test]

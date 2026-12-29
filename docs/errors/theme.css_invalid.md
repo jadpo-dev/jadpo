@@ -160,7 +160,7 @@ error: No page has the class `primery`
   |
 1 | .primery {
   | ^^^^^^^^ nothing it would style
-  reason: Jadpo draws the pages, so their classes are its own and one for each journey, `.page-<journey>`. A rule for any other does nothing.
+  reason: Jadpo draws the pages, so their classes are its own, one for each journey, `.page-<journey>`, and those of the app's own components. A rule for any other does nothing.
   next: Write `.primary` (agent)
   rule: theme.css_invalid
   help: https://jadpo.dev/docs/errors/theme.css_invalid

@@ -305,6 +305,12 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether a dotted name is under a component's.
+    fn component(&self, name: &str) -> bool {
+        let block = pages::parent(name);
+        self.subjects.components.iter().any(|key| key == block)
+    }
+
     /// Words nested under a journey's name that its page never shows.
     fn unknown_words(&self, file: &LanguageFile, member: &Member) -> Diagnostic {
         let name = pages::last(&member.name);
@@ -322,7 +328,15 @@ impl Ctx<'_> {
             format!("`{}` words nothing", member.name),
         )
         .at(member.key_span.clone(), "the page never shows it")
-        .reason(if listed.is_empty() {
+        .reason(if self.component(&member.name) {
+            format!(
+                "A component's words are the ones its script and its template read as `words.<name>`. They read {}.",
+                match listed.is_empty() {
+                    true => "none".to_string(),
+                    false => crate::and_list(&listed),
+                }
+            )
+        } else if listed.is_empty() {
             "A journey's words nest as the journey does: `form:` with its `steps:`, and `stages:` with each stage's title. Nothing in the journey is here.".to_string()
         } else {
             format!(
@@ -976,6 +990,9 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
         ),
         Kind::Email => format!(
             "An email's subject line is its member in its domain's language files, worded in every supported locale that isn't in progress, so an email sent in `Locale.{tag}` has one."
+        ),
+        Kind::PageWords if subject.symbol.kind == jadpo_db::ItemKind::Component => format!(
+            "A component holds no words, so what its script and its template read is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` uses it too."
         ),
         Kind::PageWords if subject.key.contains(".form.") => format!(
             "A page holds no words, so what its form asks is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` fills it in too."

@@ -22,6 +22,9 @@ pub(crate) fn template_keys(db: &dyn Db, project: Project) -> Vec<(String, Key)>
     jadpo_check::emails::template_paths(db, project)
         .into_iter()
         .chain(jadpo_check::documents::template_paths(db, project))
+        .chain(jadpo_check::journeys::components::template_paths(
+            db, project,
+        ))
         .filter_map(|path| {
             let checked =
                 jadpo_check::types::template_body(db, project, Name::new(db, path.clone()));

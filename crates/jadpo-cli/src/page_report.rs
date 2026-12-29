@@ -152,6 +152,7 @@ impl OnPage {
             name: word(get("name")).unwrap_or_else(|| "a page".to_string()),
             did: match get("did").as_str() {
                 Some("pressed") => "pressed",
+                Some("called") => "called",
                 Some("sent") => "sent",
                 _ => "opened",
             },
@@ -185,6 +186,8 @@ impl OnPage {
             }
             ("pressed", Some(button), None, _) => format!("{name}, {button} pressed"),
             ("pressed", ..) => format!("{name}, a button pressed"),
+            ("called", Some(call), ..) => format!("{name}, its component called {call}"),
+            ("called", ..) => format!("{name}, its component's call"),
             ("sent", _, _, Some("_check")) => match self.going.as_deref() {
                 Some("send") => format!("{name}, its form sent"),
                 _ => format!("{name}, its form left where its answers are checked"),

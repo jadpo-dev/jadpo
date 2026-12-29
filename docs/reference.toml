@@ -540,6 +540,7 @@ topics = [
   "kept-between-visits",
   "boards",
   "live-pages",
+  "page-components",
   "drawing-pages",
   "pressing-buttons",
   "pressing-offline",

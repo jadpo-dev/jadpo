@@ -127,6 +127,32 @@ answers, seven choices as the most shown at once, and Jadpo's own words.
 - **Links are checked against the app's pages,** so an address can be changed
   safely.
 
+## An app's own components
+
+For the owner to confirm:
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Its names | `component`, with `takes:`, `calls:` and `settings:`, and `component:` on a page. |
+| Whether `calls:` lists the id in the route's path | Yes. The declaration then says all a script sends, and the page's route is checked against it. |
+| How its HTML loops | `{{ for }}` and `{{ end }}`, as emails do. A second way to write the same thing would be one more to learn. |
+| Who draws the title | The page, so every page has one heading in the same place. |
+| How its script starts | `function start(...)`, not `export default`. An export needs a module, or the file rewritten, and what is served should be what was written. |
+
+- **A call goes to the page, not to the route.** The page's plan says which
+  route each name is, so a browser chooses among a page's own calls and nothing
+  else. It also gets the check on where a form came from, which a route called
+  directly doesn't make.
+- **The script's file is let in by its hash,** never by `'self'`, which would
+  let in whatever else the app serves, such as an upload.
+- **The check on the script is a small reader of its own.** A whole JavaScript
+  parser would be exact, and brings many crates for one check. What it can't
+  tell apart it refuses, such as `/` after `}`.
+- **It isn't a sandbox, and says so.** A component is the app's own code, and one
+  from elsewhere is reviewed like any other.
+- **Classes in the script are read loosely:** any word in quotes counts. Refusing
+  a class that is real is worse than missing one that is misspelt.
+
 ## Related areas
 
 - **Area 1:** `journeys/` is one of a domain's folders.

@@ -4,6 +4,7 @@
 //! answered (`jadpo_runtime::http`'s `pages`), so a page can show nothing
 //! its route doesn't return to this caller.
 
+use crate::components::PageComponent;
 use crate::http::CodecId;
 use crate::read::ReadPlan;
 use crate::translation::TranslationEntry;
@@ -46,6 +47,8 @@ pub struct PagePlan {
     pub nothing: Option<TranslationEntry>,
     /// What it is searched by.
     pub find: Option<PageFind>,
+    /// The app's own component it is drawn with.
+    pub component: Option<PageComponent>,
     /// The other pages it leads to: what each link says, and its address.
     pub links: Vec<(TranslationEntry, String)>,
 }
@@ -368,7 +371,17 @@ pub const LOOK_CLASSES: [&str; 33] = [
 /// The class of the pages of the journey `name`: `PlaceOrder` is
 /// `page-place-order`.
 pub fn page_class(name: &str) -> String {
-    let mut out = "page".to_string();
+    class("page", name)
+}
+
+/// The class of the component `name`: `ErrandPiles` is
+/// `component-errand-piles`.
+pub fn component_class(name: &str) -> String {
+    class("component", name)
+}
+
+fn class(of: &str, name: &str) -> String {
+    let mut out = of.to_string();
     for letter in name.chars() {
         if letter.is_uppercase() {
             out.push('-');
@@ -555,7 +568,9 @@ impl PagePlan {
             .filter_map(|board| board.rows.as_ref())
             .chain(&self.list)
             .any(|list| !list.buttons.is_empty());
-        offers || rows || self.stages.iter().any(|stage| !stage.buttons.is_empty())
+        let calls = self.component.as_ref();
+        let calls = calls.is_some_and(|component| !component.calls.is_empty());
+        offers || rows || calls || self.stages.iter().any(|stage| !stage.buttons.is_empty())
     }
 
     /// `GET /orders/{order_id}`, as a route's label is written.

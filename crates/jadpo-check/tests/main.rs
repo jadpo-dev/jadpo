@@ -34,6 +34,8 @@ mod certificates;
 mod channels;
 mod client_address;
 mod colour_media;
+mod component_script;
+mod components;
 mod conditions;
 mod config;
 mod confirmations;

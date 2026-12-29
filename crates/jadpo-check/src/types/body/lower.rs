@@ -908,6 +908,31 @@ impl Lower<'_> {
                     }),
                 )
             }
+            TemplateWrite::Word(local) => {
+                self.scan(expr.syntax());
+                self.made(
+                    at,
+                    text.clone(),
+                    typed::Node::Expr(typed::Expr::Local(LocalId(local as u32))),
+                )
+            }
+            TemplateWrite::Plain => {
+                let value = self.expr(expr);
+                let params = jadpo_std::Op::TextFrom.operation().params;
+                let mut args: Vec<Option<SiteId>> = vec![None; params.len()];
+                if let Some(place) = args.first_mut() {
+                    *place = Some(value);
+                }
+                self.made(
+                    at,
+                    text.clone(),
+                    typed::Node::Expr(typed::Expr::Call {
+                        callee: Callee::Std(jadpo_std::Op::TextFrom),
+                        args,
+                        fallible: typed::Fallible::Never,
+                    }),
+                )
+            }
             TemplateWrite::Direction => {
                 self.scan(expr.syntax());
                 let of = locale(self);

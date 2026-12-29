@@ -80,6 +80,7 @@ Decl =
 | ToolsDecl
 | JourneyDecl
 | PageDecl
+| ComponentDecl
 | MetricDecl
 | SingletonDecl
 
@@ -173,6 +174,11 @@ JourneyDecl =
 // one that staff work from ("Boards").
 PageDecl =
   kind:('page' | 'board') Name MemberList
+
+// `component Lanes { takes: [LaneView] ... }`: a part of a page the app draws
+// and scripts itself (area 22, "An app's own components").
+ComponentDecl =
+  'component' Name MemberList
 
 // `metric checkouts_completed = Counter { by: [plan] }`: a metric a
 // domain's `monitoring.jadpo` declares and its code records (area 16,

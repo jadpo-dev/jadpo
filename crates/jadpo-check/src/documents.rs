@@ -434,6 +434,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             ownership: Ownership::Shared,
             label: format!("{LAYOUT_LABEL} html"),
             document: None,
+            plain: None,
         });
     }
     let document = analysis.document_of(path)?;
@@ -453,6 +454,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             canonical: document.canonical.clone(),
             layout: analysis.layout.as_ref().map(|_| layout_key()),
         }),
+        plain: None,
     })
 }
 

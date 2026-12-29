@@ -14,6 +14,7 @@ use jadpo_syntax::ast::{self, Decl, Expr};
 
 use super::board::{self, Board};
 use super::button::{self, ButtonModel};
+use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
 use super::{LOAD, Reader, form_address, journeys_in, params};
 use crate::lookups::Lookup;
@@ -22,7 +23,7 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 9] = [
+pub const ITEMS: [&str; 10] = [
     "path",
     "load",
     "refresh_on",
@@ -31,16 +32,12 @@ pub const ITEMS: [&str; 9] = [
     "each",
     "show",
     "actions",
+    "component",
     "links",
 ];
 
 /// What a page will hold, each a later chunk's.
-const LATER: [&str; 4] = [
-    "only",
-    "component",
-    "supported_platforms",
-    "platform_overrides",
-];
+const LATER: [&str; 3] = ["only", "supported_platforms", "platform_overrides"];
 
 /// Where a page leads: another page's address, and the field that gives
 /// each of its placeholders.
@@ -84,6 +81,8 @@ pub enum Shows {
     },
     /// A board's cards.
     Board(Board),
+    /// A list its component draws: what each item is.
+    Drawn { item: String },
 }
 
 /// One page, without positions.
@@ -103,6 +102,8 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The app's own component it is drawn with, given what it loads.
+    pub component: Option<UseModel>,
     /// Each link by name, and the address it opens.
     pub links: Vec<(String, Vec<Segment>)>,
 }
@@ -118,6 +119,8 @@ pub struct PageRead {
     pub at: Span,
     /// Every address it leads to and where that is written.
     pub leads: Vec<(Opens, Option<String>, Span)>,
+    /// The component its `component:` names.
+    pub uses: Option<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -290,6 +293,7 @@ impl<'a> Reader<'a> {
             address: None,
             at: at.clone(),
             leads: Vec::new(),
+            uses: None,
             problems: Vec::new(),
         };
         let boards = decl.kind().is_some_and(|word| word.text() == "board");
@@ -383,6 +387,36 @@ impl<'a> Reader<'a> {
             }
             _ => None,
         };
+        let component = match get("component") {
+            Some((member, key)) => {
+                if let Some((_, span)) = get("each") {
+                    self.report(
+                        &rule::COMPONENT_USE_INVALID,
+                        "A page has `each:` or `component:`, not both",
+                        (span, "the component draws the list"),
+                        "Both say what the list the page loads looks like.",
+                        "Remove `each:`, and link to a row's page from the component's template",
+                    );
+                }
+                read.uses = used(member);
+                let page = Page {
+                    segments: read
+                        .address
+                        .as_ref()
+                        .map(|(segments, _)| segments.as_slice())
+                        .unwrap_or_default(),
+                    route,
+                };
+                let found = self.uses(member, key, &page);
+                // What is wrong with it is told here, or where it is
+                // declared.
+                let Some(found) = found else {
+                    return read;
+                };
+                Some(found)
+            }
+            None => None,
+        };
         let shows = match (listed, &route.output) {
             (Some((Ty::Named(item), paged)), _) if boards => {
                 let after = match paged {
@@ -401,21 +435,12 @@ impl<'a> Reader<'a> {
                 );
                 return read;
             }
+            (Some((Ty::Named(item), _)), _) if component.is_some() => {
+                self.about_one(&get, &load);
+                Shows::Drawn { item: item.clone() }
+            }
             (Some((Ty::Named(item), paged)), _) => {
-                for item in ["show", "actions", "rows"] {
-                    if let Some((_, span)) = get(item) {
-                        self.report(
-                            &rule::PAGE_PART_INVALID,
-                            format!("`{item}:` is about one record, and `{load}` returns a list"),
-                            (span, "not for a list"),
-                            "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
-                            match item {
-                                "actions" => "Put `actions:` in `each:`".to_string(),
-                                _ => format!("Remove `{item}:`, or put it on the page a row opens"),
-                            },
-                        );
-                    }
-                }
+                self.about_one(&get, &load);
                 let after = match paged {
                     true => self.after(route, load_at),
                     false => None,
@@ -481,10 +506,33 @@ impl<'a> Reader<'a> {
                 find_by,
                 keeps,
                 shows,
+                component,
                 links,
             }));
         }
         read
+    }
+
+    /// What a page that loads a list can't have.
+    fn about_one<'m>(
+        &mut self,
+        get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
+        load: &str,
+    ) {
+        for item in ["show", "actions", "rows"] {
+            if let Some((_, span)) = get(item) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{item}:` is about one record, and `{load}` returns a list"),
+                    (span, "not for a list"),
+                    "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
+                    match item {
+                        "actions" => "Put `actions:` in `each:`".to_string(),
+                        _ => format!("Remove `{item}:`, or put it on the page a row opens"),
+                    },
+                );
+            }
+        }
     }
 
     /// `find_by:`, held to the route's input, and whatever that needs which

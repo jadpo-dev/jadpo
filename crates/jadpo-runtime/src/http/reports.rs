@@ -26,9 +26,9 @@
 //! ([`recover`]): a request that goes well asks the store for nothing
 //! more.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_std::http::{Codec, CodecId};
+use jadpo_std::http::{Codec, CodecId, RouteTable};
 use jadpo_std::pages::{Asks, PageButton, PageField, PagePlan, PageStage};
 use jadpo_value::Value;
 use serde_json::{Map, Value as Json, json};
@@ -634,7 +634,77 @@ fn asked<'a>(app: &App<'a>) -> Asked<'a> {
                 .push(Held::of(rules(app, field.codec)));
         }
     }
+    // What a component's script sends was typed or chosen there too.
+    let calls = app.table.pages.iter().flat_map(|page| &page.component);
+    for call in calls.flat_map(|component| &component.calls) {
+        let route = app.table.routes.get(call.route as usize);
+        if let Some(input) = route.and_then(|route| route.input.as_ref()) {
+            sends(app, None, input.codec, &mut asked, &mut BTreeSet::new());
+        }
+    }
     asked
+}
+
+/// Adds each number and date in what `codec` reads, at any depth, to
+/// `asked`, by the name of the field that holds it.
+fn sends<'a>(
+    app: &App<'a>,
+    field: Option<&'a str>,
+    codec: CodecId,
+    asked: &mut Asked<'a>,
+    seen: &mut BTreeSet<u32>,
+) {
+    let table: &'a RouteTable = app.table;
+    match table.codecs.get(codec.0 as usize) {
+        Some(Codec::Scalar { builtin, .. }) => {
+            use jadpo_std::Builtin;
+            let hidden = matches!(
+                builtin,
+                Builtin::Int | Builtin::Decimal | Builtin::CalendarDate
+            );
+            if let Some(name) = field.filter(|_| hidden) {
+                asked
+                    .entry(name)
+                    .or_default()
+                    .push(Held::of(rules(app, codec)));
+            }
+        }
+        // One type may hold itself.
+        Some(Codec::Object { shape, fields, .. }) if seen.insert(codec.0) => {
+            within(app, shape.0, fields, asked, seen);
+        }
+        Some(Codec::Enum { variants, .. }) if seen.insert(codec.0) => {
+            for (shape, fields) in variants.iter().filter_map(|held| held.fields.as_ref()) {
+                within(app, shape.0, fields, asked, seen);
+            }
+        }
+        Some(
+            Codec::List { item, .. }
+            | Codec::Set { item, .. }
+            | Codec::Map { value: item, .. }
+            | Codec::Nullable(item),
+        ) => sends(app, field, *item, asked, seen),
+        _ => {}
+    }
+}
+
+/// The same of each field of shape `shape`.
+fn within<'a>(
+    app: &App<'a>,
+    shape: u32,
+    fields: &'a [CodecId],
+    asked: &mut Asked<'a>,
+    seen: &mut BTreeSet<u32>,
+) {
+    let shapes: &'a [jadpo_value::shape::Shape] = app.codecs.shapes;
+    let Some(shape) = shapes.get(shape as usize) else {
+        return;
+    };
+    for (slot, held) in fields.iter().enumerate() {
+        if let Some(name) = shape.json_name(slot) {
+            sends(app, Some(name), *held, asked, seen);
+        }
+    }
 }
 
 /// Hides each number and date in `value` whose field is `asked` for: what
@@ -811,7 +881,15 @@ impl Doing {
                 doing.name.clone_from(&page.name);
                 if sent {
                     doing.did = "pressed";
-                    if let Some((stage, button)) = field("_press").and_then(|at| pressed(page, at))
+                    let calls = page.component.iter().flat_map(|held| &held.calls);
+                    if let Some(name) = field(super::component::CALL) {
+                        doing.did = "called";
+                        doing.button = calls
+                            .map(|call| &call.name)
+                            .find(|call| *call == name)
+                            .cloned();
+                    } else if let Some((stage, button)) =
+                        field("_press").and_then(|at| pressed(page, at))
                     {
                         doing.stage = Some(stage.name.clone());
                         doing.button = Some(button.name.clone());

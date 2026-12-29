@@ -171,7 +171,15 @@ pub fn projects() -> Vec<(String, Vec<(String, String)>)> {
         let document = file.ends_with(".html")
             && (file.starts_with("shared/documents/")
                 || file.split('/').nth(2) == Some("documents"));
-        if !file.ends_with(".jadpo") && !file.contains("/fixtures/files/") && !document {
+        // So are a component's script and template (area 22, "An app's own
+        // components").
+        let component = (file.ends_with(".html") || file.ends_with(".js"))
+            && file.split('/').nth(2) == Some("components");
+        if !file.ends_with(".jadpo")
+            && !file.contains("/fixtures/files/")
+            && !document
+            && !component
+        {
             continue;
         }
         // A later block of the same file replaces it, as the page's

@@ -9,6 +9,8 @@
 // - `data-keep`, on such a form: a press the connection loses is kept, and sent
 //   once there is one again.
 // - `jadpo.refresh()`: brings the page up to date.
+// - `jadpo.component(name, begin)`: a component of the app's own, in an element
+//   whose `data-given` says what it is given. Only its script calls this.
 (() => {
   'use strict';
   const LIMIT = 20000; // How long an answer is waited for, in milliseconds.
@@ -52,6 +54,7 @@
 
   const features = new Map();
   const works = new Map();
+  const served = new WeakMap(); // A component's element as the server drew it.
   function attempt(work, element) {
     try {
       return work(element);
@@ -68,6 +71,7 @@
     for (const el of document.querySelectorAll('[data-start]')) {
       const begin = features.get(el.getAttribute('data-start'));
       if (!begin || works.has(el) || !el.isConnected) continue;
+      if (el.hasAttribute('data-given')) served.set(el, el.outerHTML);
       works.set(el);
       works.set(el, attempt(begin, el));
     }
@@ -179,6 +183,16 @@
     return document.activeElement === el;
   }
 
+  // Each component drawn just as it was: its element stays, so whatever
+  // someone is doing in it isn't begun again.
+  function same(old, next) {
+    const drawnNow = [...next.querySelectorAll('[data-given]')];
+    return [...old.querySelectorAll('[data-given]')].flatMap((mine) => {
+      const theirs = drawnNow.find((el) => el.outerHTML === served.get(mine));
+      return theirs ? [[mine, theirs]] : [];
+    });
+  }
+
   // `form` is the one just sent, when that is what brought `next`.
   function swap({ main: next, title }, form) {
     const old = page();
@@ -192,6 +206,8 @@
     const selection = marked(old);
     const [left, top] = [scrollX, scrollY];
     const pair = pairs(old, next);
+    const kept = same(old, next);
+    const holding = (el) => kept.some(([mine]) => holds(mine, el));
 
     for (const field of fields(old)) {
       const twin = changed(field) && pair(field);
@@ -203,7 +219,8 @@
     }
     const scrolled = [...old.querySelectorAll(`[id],${FIELDS}`)]
       .filter((el) => el.scrollTop || el.scrollLeft)
-      .map((el) => [pair(el), el.scrollLeft, el.scrollTop]);
+      .concat(kept.flatMap(([mine]) => [...mine.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft)))
+      .map((el) => [holding(el) ? el : pair(el), el.scrollLeft, el.scrollTop]);
     for (const button of next.querySelectorAll('button')) {
       const key = button.form && owed.has(pressed(button)) && keyOf(button.form);
       if (key) key.value = owed.get(pressed(button));
@@ -221,6 +238,7 @@
       next.prepend(refused);
     }
 
+    for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     old.replaceWith(next);
     document.title = title;
     if (form) keep(next);
@@ -311,13 +329,13 @@
 
   async function renew() {
     for (;;) {
-      while (pressing || busy()) await (pressing || new Promise((done) => { setTimeout(done, 250); }));
+      while (pressing || calling || busy()) await (pressing || (calling ? calls : new Promise((done) => { setTimeout(done, 250); })));
       // The answers of a form of several steps are nowhere but in the page.
       if (left || page().querySelector('[name="_step"]')) return false;
       loading = new AbortController();
       const got = await ask(loading);
       if (left) return false;
-      if (pressing || busy()) continue;
+      if (pressing || calling || busy()) continue;
       stale = !got || got.refused;
       if (stale) {
         if (!waiting()) say(words.stale, true);
@@ -325,7 +343,8 @@
       else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
       else {
         const pair = pairs(page(), got.main);
-        const lost = fields(page()).some((field) => halfway(field) || (changed(field) && !pair(field)));
+        const kept = same(page(), got.main);
+        const lost = fields(page()).filter((field) => !kept.some(([mine]) => holds(mine, field))).some((field) => halfway(field) || (changed(field) && !pair(field)));
         if (!lost) {
           swap(got);
           flush(); // There is a connection.
@@ -382,10 +401,10 @@
   // and are the tab's own.
   const HELD = 'jadpo-kept ' + location.pathname;
   // A key is remembered for 24 hours: later, the same press might be done again.
-  const fresh = ({ at }) => Date.now() - at < 72000000;
+  const recent = ({ at }) => Date.now() - at < 72000000;
   let kept = [];
   try {
-    kept = (JSON.parse(sessionStorage.getItem(HELD)) || []).filter(fresh);
+    kept = (JSON.parse(sessionStorage.getItem(HELD)) || []).filter(recent);
   } catch { /* Nothing was kept, or this browser keeps nothing. */ }
   function store() {
     try {
@@ -426,12 +445,14 @@
     let over = true;
     try {
       while (over && kept.length && !left) {
-        if (!fresh(kept[0])) {
+        if (!recent(kept[0])) {
           kept.shift();
           say(words.lost, true);
         } else if (pressing) await pressing;
         else {
-          pressing = deliver(kept[0]).catch((error) => { later(error); return false; });
+          const [press] = kept;
+          // After whatever a component was doing, as any press is.
+          pressing = (calling ? calls.then(() => deliver(press)) : deliver(press)).catch((error) => { later(error); return false; });
           over = await pressing;
           pressing = null;
         }
@@ -486,8 +507,93 @@
       say(words.sending, true);
       return;
     }
-    pressing = send(form, button).catch(later).finally(() => { pressing = null; });
+    const work = () => send(form, button);
+    // Whatever a component was doing is done first, in the order it was asked.
+    pressing = (calling ? calls.then(work) : work()).catch(later).finally(() => { pressing = null; });
     loading?.abort();
+  });
+
+  // ---- A component, and the calls it makes
+
+  let calls = Promise.resolve(); // They go one at a time, as they were made.
+  let calling = 0;
+  const unsure = new Map(); // The key of each call nobody knows the end of.
+  const refusals = new WeakSet();
+  const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+  async function tell(sent) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), LIMIT);
+    try {
+      const answer = await fetch(here(), {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+        body: new URLSearchParams(sent),
+        mode: 'same-origin',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: stop.signal,
+      });
+      const text = await answer.text();
+      // Anything else between here and the app answered in its place.
+      if (!answer.headers.has('jadpo-page')) return null;
+      return {
+        status: answer.status,
+        unsettled: answer.headers.has('jadpo-unsettled'),
+        json: text ? JSON.parse(text) : undefined,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function refusal(message, more) {
+    const error = Object.assign(new Error(message), more);
+    refusals.add(error);
+    return error;
+  }
+  async function make(sent, what) {
+    const slow = setTimeout(() => say(words.sending, true), 1000);
+    // Tried again, it is the same call, so the server does it once.
+    const key = unsure.get(what) || fresh();
+    unsure.set(what, key);
+    const got = await tell({ ...sent, _key: key });
+    clearTimeout(slow);
+    if (said.textContent === words.sending) say('');
+    if (!got) throw refusal(words.lost, { lost: true });
+    if (!got.unsettled) unsure.delete(what);
+    if (got.status < 400) return got.json;
+    if (got.status === 401) leave(here()); // It asks them to sign in.
+    const { code, message, details } = got.json?.error ?? {};
+    throw refusal(message || words.lost, { code, details });
+  }
+  function component(name, begin) {
+    start(name, (el) => {
+      const given = JSON.parse(el.getAttribute('data-given'));
+      const filled = (pieces) => (values = {}) => pieces.map((piece, at) => (at % 2 ? String(values[piece] ?? '') : piece)).join('');
+      const texts = Object.entries(given.words).map(([word, text]) => [word, Array.isArray(text) ? filled(text) : text]);
+      const call = given.calls.map((which) => [which, async (values = {}) => {
+        const sent = { _call: which, _sent: JSON.stringify(values), ...(given.csrf && { _csrf: given.csrf }) };
+        const before = pressing;
+        const made = calls.then(() => before).then(() => make(sent, `${name} ${which} ${sent._sent}`));
+        calling += 1;
+        loading?.abort();
+        calls = made.then(() => {}, () => {}).then(() => { calling -= 1; });
+        return made;
+      }]);
+      return begin(el, {
+        data: given.data,
+        settings: Object.freeze(given.settings),
+        words: Object.freeze(Object.fromEntries(texts)),
+        call: Object.freeze(Object.fromEntries(call)),
+      });
+    });
+  }
+  // A refusal its script does nothing about is said, never passed over.
+  addEventListener('unhandledrejection', ({ reason }) => {
+    if (refusals.has(reason) && !left) say(reason.message, true);
   });
 
   for (const name of ['compositionstart', 'compositionupdate']) {
@@ -579,5 +685,5 @@
   keep(page());
   waiting();
   flush();
-  Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh }) });
+  Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh, component }) });
 })();

@@ -2789,6 +2789,10 @@ pub struct RouteTable {
     /// chunk PG8).
     #[serde(default)]
     pub script: Option<crate::page_script::PageScript>,
+    /// The scripts of the components its pages use (area 22, "An app's own
+    /// components"; chunk PG8).
+    #[serde(default)]
+    pub components: Vec<crate::components::ComponentScript>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

@@ -43,6 +43,11 @@ pub(crate) enum TemplateWrite {
     /// `{{ locale.direction }}`: the locale's text direction in Jadpo's
     /// wording, `ltr` or `rtl`.
     Direction,
+    /// `{{ words.help }}` in a component's template: the text it is given
+    /// for the word.
+    Word(usize),
+    /// A value in an attribute nobody is read, as `text.from` writes it.
+    Plain,
 }
 
 /// A partial a template includes (chunk 7.3c): the callable its template
@@ -285,6 +290,10 @@ impl Body<'_> {
     /// this template may reach, with its template of this one's kind, given
     /// each of its fields once by name; its `locale` goes with it.
     fn include(&mut self, include: &ast::TemplateInclude, host: &TemplateHost) {
+        // The template's own reader says a component includes nothing.
+        if host.plain.is_some() {
+            return;
+        }
         const REASON: &str = "A partial is a `type Name = EmailPartial { ... }` in `shared/emails/` or the domain's own `emails/`, its `.html` and `.txt` beside it; a template includes it as `{{ include name(field: value, ...) }}`, giving each of its fields once by name, and its locale goes with it.";
         let invalid = |message: String, span: Span, label: &str, next: String| {
             Diagnostic::new(&rule::EMAIL_PARTIAL_INVALID, message)
@@ -502,7 +511,15 @@ impl Body<'_> {
         if self.out.len() > before || ty.has_error() {
             return;
         }
-        match self.writable(&ty, host) {
+        let plain = host
+            .plain
+            .as_ref()
+            .is_some_and(|plain| plain.contains(&self.span(expr).start));
+        let write = match plain {
+            true => self.plainly(&ty),
+            false => self.writable(&ty, host),
+        };
+        match write {
             Ok(write) => {
                 self.facts
                     .template_writes
@@ -518,7 +535,11 @@ impl Body<'_> {
                     .at(self.span(expr), label)
                     .reason(format!(
                         "A template writes out text (`Text`, `PresentationText`, or a type built on one), a number (`Int` or `Decimal`), or an enum whose values have wording{}; `{written}` is `{ty}`.",
-                        if host.html { ", and `Html` as it is" } else { "" }
+                        match (plain, host.html && host.plain.is_none()) {
+                            (true, _) => ", and in an attribute anything with one plain form, such as an id, a date, `true` or `false`",
+                            (false, true) => ", and `Html` as it is",
+                            (false, false) => "",
+                        }
                     ))
                     .next(next),
                 );
@@ -539,6 +560,11 @@ impl Body<'_> {
         let member = field
             .name_ref()
             .and_then(|name| tree::name_ref_text(&name))?;
+        if head == "words"
+            && let Some(local) = self.find(&crate::journeys::components::word_param(&member))
+        {
+            return Some(TemplateWrite::Word(local.id));
+        }
         match (head.as_str(), member.as_str()) {
             ("app", "display_name") if !self.is_local("app") => {
                 let settings = crate::emails::settings(self.db, self.project);
@@ -569,6 +595,23 @@ impl Body<'_> {
         }
     }
 
+    /// How a value in an attribute nobody is read is written: as a program
+    /// reads it back, so an id stays an id and `1000` has no comma.
+    fn plainly(&self, ty: &Ty) -> Result<TemplateWrite, (String, String)> {
+        if !self.table.is_nullable(ty) {
+            if self.table.representation(ty) == Some(Prim::Text) {
+                return Ok(TemplateWrite::Text);
+            }
+            if self.has_plain_text(ty) {
+                return Ok(TemplateWrite::Plain);
+            }
+        }
+        Err((
+            format!("this is `{ty}`"),
+            "Write one of its fields, or compare it in `{{ if (...) }} ... {{ end }}`; the script has all of it in `data`".to_string(),
+        ))
+    }
+
     /// How a value of type `ty` is written out, or the label and next step
     /// saying why it can't be.
     fn writable(&self, ty: &Ty, host: &TemplateHost) -> Result<TemplateWrite, (String, String)> {
@@ -593,7 +636,12 @@ impl Body<'_> {
             _ => false,
         };
         if is_html {
-            return if html {
+            return if host.plain.is_some() {
+                Err((
+                    "HTML someone else wrote".to_string(),
+                    "Give the component `Text`, and write the elements around it here".to_string(),
+                ))
+            } else if html {
                 Ok(TemplateWrite::Html)
             } else {
                 Err((
@@ -676,10 +724,10 @@ impl Body<'_> {
         );
         let reason = format!(
             "Templates are strict: they read their {noun}'s fields, call translations and `text.format`, compare values in `{{{{ if }}}}` and walk lists with `{{{{ for }}}}`, so what {} says is decided where it is {made}, and a reviewer reads its words in one place.",
-            if noun == "email" {
-                "an email"
-            } else {
-                "a document"
+            match noun {
+                "email" => "an email",
+                "component" => "a component",
+                _ => "a document",
             }
         );
         let mut out = Vec::new();
@@ -717,6 +765,9 @@ impl Body<'_> {
                     // (chunk C6), which lowering writes.
                     Callee::Function(key) if *key == crate::documents::layout_key() => None,
                     Callee::Std(jadpo_std::Op::TextFormat | jadpo_std::Op::LocaleDirection) => None,
+                    // A component's value in an attribute, as lowering
+                    // writes it.
+                    Callee::Std(jadpo_std::Op::TextFrom) if host.plain.is_some() => None,
                     Callee::Variant(_) => None,
                     _ => Some(("a call", call.as_str())),
                 },

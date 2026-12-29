@@ -432,18 +432,15 @@ them to be built without waiting for a look at each (2026-12-28).
   checks.
   Rows: area 22, "Replacing a part of a page, and keeping a look until
   you choose the new one".
-- [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
-  is given, the routes it may call and its settings. Its script can reach the
-  app only through those, and starts from Jadpo's own, which is built
-  ([Pages with a script](language/22-pages.md#pages-with-a-script)). Names to
-  confirm.
 - [ ] **PG9 Boards** `opus · xhigh`: `board`, pages that update by themselves
   and presses kept offline are built. Left: a lifecycle move that no page or
   board offers is found here, since until then the staff half of an app has
-  nowhere to offer its moves. A general page's `only:` comes with them. Names
-  to confirm.
+  nowhere to offer its moves. A general page's `only:` comes with them, and so does
+  [a component](language/22-pages.md#an-apps-own-components) on a journey's page
+  or of a `Page`. Names to confirm.
   Rows: area 22, "`only:` on a general page"; "Finding a lifecycle move that no
-  page offers".
+  page offers"; "A component on a journey's page, or of a route that returns a
+  `Page`".
 - [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
   one named site, and coming back paid, refused, given up or before the
   payment is known. Pressing twice pays once. Stock held by an order nobody

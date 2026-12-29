@@ -51,6 +51,7 @@ pub mod address;
 mod blank_body;
 mod board;
 mod client_metadata;
+mod component;
 pub(crate) mod confirmation;
 pub mod cors;
 pub mod downloads;

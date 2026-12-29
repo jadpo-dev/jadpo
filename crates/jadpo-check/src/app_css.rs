@@ -81,14 +81,16 @@ pub fn app_css(db: &dyn Db, project: Project) -> AppCss {
         .filter_map(|read| Some(read.model.as_ref()?.name.as_str()))
         .chain(crate::journeys::models(db, project).map(|page| page.name.as_str()))
         .collect();
-    check(text, theme(db, project), &journeys)
+    let drawn = crate::journeys::components::classes(db, project);
+    check(text, theme(db, project), &journeys, drawn)
 }
 
-fn check(text: &str, theme: &Theme, journeys: &[&str]) -> AppCss {
+fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Vec<String>) -> AppCss {
     let classes = LOOK_CLASSES
         .iter()
         .map(|name| name.to_string())
         .chain(journeys.iter().map(|name| page_class(name)))
+        .chain(drawn)
         .collect();
     let mut colours: Vec<(String, [u8; 3])> = LOOK_COLOURS
         .iter()
@@ -337,7 +339,7 @@ impl<'t> Reader<'t> {
                 format!("No page has the class `{class}`"),
                 "nothing it would style",
             )
-            .why("Jadpo draws the pages, so their classes are its own and one for each journey, `.page-<journey>`. A rule for any other does nothing.")
+            .why("Jadpo draws the pages, so their classes are its own, one for each journey, `.page-<journey>`, and those of the app's own components. A rule for any other does nothing.")
             .then(next);
         }
         Holds::Declarations
@@ -631,7 +633,7 @@ mod tests {
             sizes: vec![("poster".to_string(), 320)],
             ..Theme::default()
         };
-        check(css, &theme, &["PlaceOrder"])
+        check(css, &theme, &["PlaceOrder"], Vec::new())
             .problems
             .into_iter()
             .map(|problem| format!("{}: {}", problem.rule.id, problem.message))
@@ -715,7 +717,7 @@ mod tests {
     #[test]
     fn the_closest_name_is_offered() {
         let next = |css: &str| {
-            let found = check(css, &Theme::default(), &["PlaceOrder"]).problems;
+            let found = check(css, &Theme::default(), &["PlaceOrder"], Vec::new()).problems;
             found[0]
                 .next
                 .as_ref()
@@ -770,7 +772,7 @@ mod tests {
 
     #[test]
     fn an_app_with_no_page_has_nothing_to_style() {
-        let found = check("h1 { color: inherit }", &Theme::default(), &[]).problems;
+        let found = check("h1 { color: inherit }", &Theme::default(), &[], Vec::new()).problems;
         assert_eq!(found.len(), 1);
     }
 }

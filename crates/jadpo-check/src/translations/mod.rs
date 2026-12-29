@@ -35,8 +35,8 @@ use crate::lookups::Name;
 use crate::types::Prim;
 
 pub use declared::{
-    Kind, Mode, ParamSpec, SHARED, Subject, Subjects, bare_name, kept_wording_key, package_of,
-    package_scopes, scope_of, scopes, subjects,
+    Kind, Mode, ParamSpec, SHARED, Subject, Subjects, bare_name, kept_wording_key, language_files,
+    package_of, package_scopes, scope_of, scopes, subjects,
 };
 
 pub use pages::{page_key, worded};

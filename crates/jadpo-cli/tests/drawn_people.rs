@@ -309,9 +309,13 @@ struct Served {
 impl Served {
     /// The claims with `changes` made, served from a database of `name`.
     fn new(name: &str, changes: &[(&str, &str, &str)]) -> Served {
+        Served::of(name, files(changes))
+    }
+
+    /// `files`, served from a database of `name`.
+    fn of(name: &str, files: Vec<(&str, String)>) -> Served {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         let _ = std::fs::remove_dir_all(&root);
-        let files = files(changes);
         for (path, text) in files {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().expect("parent")).expect("folders");
@@ -702,6 +706,126 @@ fn a_browser_s_session_presses_a_button() {
     served.sql(&format!(
         "DO $$ BEGIN ASSERT (SELECT count(*) FROM claim WHERE claimant_id = '{bo}' AND urgent) = 1; END $$"
     ));
+}
+
+/// A component's call is the browser's session's, as a press is: signed
+/// out, without the session's CSRF token or over the route's limit, it is
+/// refused as the route refuses it, and nothing is approved.
+#[test]
+fn a_browser_s_session_makes_a_component_s_call() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let mut files = files(&[
+        (
+            "domains/claims/actions/sign_up.jadpo",
+            "    return SignedUp {\n",
+            "    sessions.start(person.id)\n    return SignedUp {\n",
+        ),
+        (
+            "domains/claims/routes/api_claims.jadpo",
+            "    POST /{claim_id: Claim.id}/approve {\n",
+            "    POST /{claim_id: Claim.id}/approve {\n        rate_limit: {\n            requests: 8\n            within: 1h\n            by: RateLimitKey.ip\n        }\n",
+        ),
+        (
+            ENGLISH,
+            "translations {\n",
+            "translations {\n    decide_claim: \"A claim\"\n    decision: {\n        approve: \"Approve\"\n    }\n",
+        ),
+    ]);
+    files.extend([
+        (
+            "domains/claims/components/decision.jadpo",
+            "use claims/types { ClaimView }\n\n/// One decision.\ncomponent Decision {\n    takes: ClaimView\n    calls: {\n        approve: [claim_id]\n    }\n}\n".to_string(),
+        ),
+        (
+            "domains/claims/components/decision.html",
+            "<button type=\"button\">{{ words.approve }}</button>\n".to_string(),
+        ),
+        (
+            "domains/claims/components/decision.js",
+            "function start(el, { call }) {\n  const claim_id = document.title;\n  el.addEventListener('click', () => call.approve({ claim_id }));\n}\n".to_string(),
+        ),
+        (
+            "domains/claims/pages/decide_claim.jadpo",
+            "use claims/components { Decision }\n\n/// One claim, to decide.\npage DecideClaim {\n    path: /decide/{claim_id}\n    load: GET /api/claims/{claim_id}\n    component: Decision {\n        calls: {\n            approve: POST /api/claims/{claim_id}/approve\n        }\n    }\n}\n".to_string(),
+        ),
+    ]);
+    let served = Served::of("drawn_call", files);
+    let send: Send<'_> = &|method, path, headers, body| served.send(method, path, headers, body);
+    let (ann, _) = person(send, "ann");
+    let joined = served.answer(
+        "POST",
+        "/api/people",
+        &[],
+        r#"{"handle":"bo@claims.example"}"#,
+    );
+    let bo: serde_json::Value = serde_json::from_slice(&joined.body).expect("JSON");
+    let cookies: Vec<&str> = joined
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(_, value)| value.split(';').next())
+        .collect();
+    let cookies = cookies.join("; ");
+    served.sql(&format!(
+        "INSERT INTO claim (id, claimant_id, manager_id, stage) VALUES ('{CLAIM}', '{ann}', '{}', 'submitted')",
+        bo["id"].as_str().expect("an id")
+    ));
+    let path = format!("/decide/{CLAIM}");
+    let signed = ("cookie", cookies.as_str());
+    let (status, html) = send("GET", &path, &[signed], "");
+    assert_eq!(status, 200, "{html}");
+    let (_, token) = html
+        .split_once("&quot;csrf&quot;:&quot;")
+        .expect("the token");
+    let (token, _) = token.split_once("&quot;").expect("its end");
+
+    let call = |cookie: Option<(&'static str, &str)>, body: &str| {
+        let mut headers = vec![
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("accept", "application/json"),
+            ("origin", "http://claims.test"),
+        ];
+        headers.extend(cookie);
+        served.answer("POST", &path, &headers, body)
+    };
+    let body = format!("_call=approve&_sent=%7B%22claim_id%22%3A%22{CLAIM}%22%7D");
+    let code = |answer: &Response| {
+        let json: serde_json::Value = serde_json::from_slice(&answer.body).expect("JSON");
+        json["error"]["code"].as_str().expect("a code").to_string()
+    };
+    let approved = |many: u8| {
+        served.sql(&format!(
+            "DO $$ BEGIN ASSERT (SELECT count(*) FROM claim WHERE stage = 'approved') = {many}; END $$"
+        ));
+    };
+
+    assert_eq!(call(None, &body).status, 401);
+    assert_eq!(call(Some(signed), &body).status, 403);
+    assert_eq!(call(Some(signed), &format!("{body}&_csrf=x")).status, 403);
+    approved(0);
+    let whole = format!("{body}&_csrf={token}");
+    assert_eq!(call(Some(signed), &whole).status, 204);
+    approved(1);
+    // The route's own refusal, and in the end its limit.
+    let again = call(Some(signed), &whole);
+    assert_eq!(
+        (again.status, code(&again).as_str()),
+        (409, "claim_moved_on")
+    );
+    let over = (0..8)
+        .map(|_| call(Some(signed), &whole))
+        .find(|answer| answer.status == 429)
+        .expect("the limit");
+    assert_eq!(code(&over), "rate_limited");
+    assert!(
+        over.headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("retry-after")),
+        "{:?}",
+        over.headers
+    );
 }
 
 /// Anyone signed in opens this page, so policy for the button's route says

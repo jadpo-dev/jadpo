@@ -22,7 +22,8 @@ jadpo-sql.workspace = true
 jadpo-std.workspace = true
 jadpo-syntax.workspace = true
 salsa.workspace = true
-# The digest of a prompt's two files (area 21), as the manifest lists it.
+# The digest of a prompt's two files (area 21), as the manifest lists it, and
+# of a component's script (area 22), which a page's policy lets it in by.
 sha2.workspace = true
 
 [lints]

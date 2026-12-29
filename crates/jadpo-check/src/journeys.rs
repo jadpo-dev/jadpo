@@ -10,6 +10,7 @@
 
 mod board;
 mod button;
+pub mod components;
 mod form;
 mod general;
 mod kept;
@@ -45,6 +46,7 @@ pub const ITEMS: [&str; 8] = [
 pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
+pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
 pub use general::{Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use people::{People, Person, Pressers};
@@ -173,9 +175,11 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
 pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
     let journeys = journeys_in(db, project, file).iter();
     let pages = pages_in(db, project, file).iter();
+    let components = components_in(db, project, file).iter();
     journeys
         .flat_map(|read| &read.problems)
         .chain(pages.flat_map(|read| &read.problems))
+        .chain(components.flat_map(|read| &read.problems))
         .cloned()
         .collect()
 }
@@ -219,6 +223,7 @@ impl PageModel {
             Shows::Record { rows, .. } => rows.as_ref(),
             Shows::List { rows, .. } => Some(rows),
             Shows::Board(board) => board.rows.as_ref(),
+            Shows::Drawn { .. } => None,
         }
     }
 
@@ -226,7 +231,7 @@ impl PageModel {
     pub fn buttons(&self) -> impl Iterator<Item = &ButtonModel> {
         let own: &[ButtonModel] = match &self.shows {
             Shows::Record { buttons, .. } => buttons,
-            Shows::List { .. } => &[],
+            Shows::List { .. } | Shows::Drawn { .. } => &[],
             Shows::Board(board) => &board.buttons,
         };
         own.iter()
@@ -252,6 +257,7 @@ impl PageModel {
         let (own, facts, count) = match &self.shows {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
             Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
+            Shows::Drawn { item } => (item.as_str(), [].as_slice(), None),
             Shows::Board(board) => (
                 board.item.as_str(),
                 board.facts.as_slice(),
@@ -562,8 +568,8 @@ fn leaves<'m>(
 
 /// A member that names a route: what it takes, for what is said when it
 /// doesn't.
-struct Named {
-    item: &'static str,
+struct Named<'n> {
+    item: &'n str,
     takes: Takes,
     example: &'static str,
     reason: &'static str,
@@ -945,7 +951,7 @@ impl<'a> Reader<'a> {
         &mut self,
         member: &ast::Member,
         key: Span,
-        named: &Named,
+        named: &Named<'_>,
     ) -> Option<(String, &'a RouteModel)> {
         let item = named.item;
         let write = format!(

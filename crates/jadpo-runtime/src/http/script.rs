@@ -13,9 +13,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-b3080d35.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-e522523c.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-swgNNfNRuhwFcdK40E4ZdOU/N+Fb+9+XO1sXR2pdt0E=";
+const SCRIPT_HASH: &str = "sha256-5SJSPMOBvzGxyzNra5aT/mc//w28IQ9F3NqZ9+cvSyU=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -33,10 +33,14 @@ pub(super) fn file(
     table: &RouteTable,
     script: Option<&'static str>,
 ) -> Option<Response> {
-    let script = script.filter(|_| {
-        table.script.is_some()
-            && request.path == SCRIPT_PATH
-            && matches!(request.method.as_str(), "GET" | "HEAD")
+    if !matches!(request.method.as_str(), "GET" | "HEAD") {
+        return None;
+    }
+    let own = script.filter(|_| table.script.is_some() && request.path == SCRIPT_PATH);
+    let script = own.or_else(|| {
+        let mut components = table.components.iter();
+        let held = components.find(|held| held.path == request.path)?;
+        Some(held.text.as_str())
     })?;
     Some(Response {
         status: 200,
@@ -84,10 +88,28 @@ pub(super) fn added(
             after: String::new(),
         };
     };
-    // The script's own hash lets in this file and nothing else the site
+    // The script of the app's own component on it (area 22, "An app's own
+    // components"), which Jadpo's begins.
+    let component = table
+        .pages
+        .iter()
+        .find(|page| page.name == name)
+        .and_then(|page| page.component.as_ref())
+        .and_then(|held| table.components.get(held.script as usize))
+        .map(|held| {
+            let hash = format!("sha256-{}", jadpo_value::encoding::to_base64(&held.hash));
+            (&held.path, hash)
+        });
+    let theirs = component
+        .as_ref()
+        .map_or_else(String::new, |(_, hash)| format!(" '{hash}'"));
+    let theirs_tag = component.as_ref().map_or_else(String::new, |(path, hash)| {
+        format!("<script src=\"{path}\" integrity=\"{hash}\" defer></script>")
+    });
+    // Each script's own hash lets in that file and nothing else the site
     // serves, such as something a person uploaded.
     let policy = format!(
-        "{}; script-src '{SCRIPT_HASH}'; connect-src 'self'",
+        "{}; script-src '{SCRIPT_HASH}'{theirs}; connect-src 'self'",
         policy.replacen(
             "; font-src",
             &format!(" {}; font-src", look::hash(STYLE)),
@@ -119,7 +141,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{theirs_tag}",
             escape_html(load)
         ),
     }

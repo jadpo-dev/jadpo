@@ -2177,6 +2177,400 @@ A `refresh_on:` that names anything but one of the app's `WEBSOCKET` routes with
 a `subscribe:`, or whose placeholder isn't in the page's `path:`, is
 [`journey.route_invalid`](../errors/journey.route_invalid.md).
 
+## An app's own components
+<!-- topic: page-components -->
+
+Some parts of an app no general tool can draw, such as a board whose errands are
+dragged from pile to pile. You write that part yourself, as a component: HTML
+that the server draws, and a script that brings it to life. The rest of the page
+stays Jadpo's.
+
+A component is three files in its domain's `components/` folder, with one name.
+This one shows a board. `piles.jadpo` says what it is given and what it may do:
+
+```jadpo check project=errand-board file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/failures/pile_closed.jadpo hidden
+/// The pile takes no more errands.
+type PileClosed = Failure {
+    kind: FailureKind.conflict
+    message: "That pile is closed."
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/entities/pile.jadpo hidden
+/// A pile of the board.
+entity Pile {
+    id: Uuid
+    title: Text
+    closed: Bool
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/entities/errand.jadpo hidden
+use errands/entities { Pile }
+
+/// Something to be done.
+entity Errand {
+    id: Uuid
+    pile_id: Pile.id {
+        on_delete: OnDelete.cascade
+    }
+    title: Text
+
+    policy: {
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/types/errand_view.jadpo hidden
+use errands/entities { Errand }
+
+/// An errand, as the board shows it.
+type ErrandView = Output {
+    pick: [Errand.id, Errand.title]
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/types/pile_view.jadpo hidden
+use errands/entities { Pile }
+use errands/types { ErrandView }
+
+/// A pile, and the errands in it.
+type PileView = Output {
+    pick: [Pile.id, Pile.title]
+    errands: List<ErrandView>
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/types/move_errand.jadpo hidden
+use errands/entities { Pile }
+
+/// Where an errand goes.
+type MoveErrand = Input {
+    pile_id: Pile.id
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/queries/see_piles.jadpo hidden
+use errands/entities { Errand, Pile }
+use errands/types { PileView }
+
+/// The board's piles, and what is in each.
+query see_piles() -> List<PileView> {
+    from: Pile
+    order: [Pile.title asc]
+    limit: 20
+    include: {
+        errands: {
+            via: Errand.pile_id
+            order: [Errand.title asc]
+            limit: 100
+        }
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/actions/move_errand_to.jadpo hidden
+use errands/entities { Errand, ErrandNotFound, Pile, PileNotFound }
+use errands/types { MoveErrand }
+use errands/failures { PileClosed }
+
+/// Moves an errand to a pile that is open.
+action move_errand_to(
+    errand_id: Errand.id,
+    input: MoveErrand
+) fails ErrandNotFound, PileNotFound, PileClosed -> Unit {
+    var pile: Pile = attempt Pile.get(input.pile_id)
+    if (pile.closed) {
+        reject PileClosed
+    }
+    attempt Errand.update(errand_id) {
+        set: {
+            pile_id: input.pile_id
+        }
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/routes/api_piles.jadpo hidden
+use errands/types { PileView }
+use errands/queries { see_piles }
+
+/// The board.
+routes ApiPiles {
+    prefix: /api/piles
+
+    /// Its piles.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<PileView>
+        run: see_piles()
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/routes/api_errands.jadpo hidden
+use errands/entities { Errand }
+use errands/types { MoveErrand }
+use errands/actions { move_errand_to }
+
+/// Errands.
+routes ApiErrands {
+    prefix: /api/errands
+
+    /// Puts one in a pile.
+    POST /{errand_id: Errand.id}/move {
+        authentication: RouteAuthentication.none
+        input: MoveErrand
+        status: SuccessStatus.no_content
+        run: move_errand_to(errand_id, input)
+    }
+}
+```
+
+```jadpo check project=errand-board file=domains/errands/components/piles.jadpo
+use errands/types { PileView }
+
+/// Errands in piles, moved by mouse or keyboard.
+component Piles {
+    takes: [PileView]
+    calls: {
+        move: [errand_id, pile_id]
+    }
+    settings: {
+        piles_on_screen: 3
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `takes: [PileView]` | What it shows: the `Output` its page's route returns, in `[ ]` for a list. |
+| `move: [errand_id, pile_id]` | A call its script may make, and every name it sends, the ids in the route's path too. |
+| `piles_on_screen: 3` | A setting, and what it is when a page doesn't say. It is a whole number, text, `true` or `false`. |
+
+### Its HTML
+
+`piles.html` is drawn on the server, so the board can be read before the script
+runs, and without it:
+
+```jadpo check project=errand-board file=domains/errands/components/piles.html
+<div class="piles">
+  {{ for pile in data }}
+  <section>
+    <h2 id="pile-{{ pile.id }}">{{ pile.title }}</h2>
+    <ul data-pile="{{ pile.id }}" aria-labelledby="pile-{{ pile.id }}">
+      {{ for errand in pile.errands }}
+      <li data-errand="{{ errand.id }}" draggable="true" tabindex="0">{{ errand.title }}</li>
+      {{ end }}
+    </ul>
+  </section>
+  {{ end }}
+</div>
+<p role="status"></p>
+```
+
+It is written as [an email's template](16-built-in-services.md#templates) is: `data`
+is what the page loaded, `{{ for }}` and `{{ if }}` end with `{{ end }}`, and
+the compiler checks every name against `PileView`. `{{ words.<name> }}` writes
+one of the component's words.
+
+- **Every value is escaped,** and there is no way to write one that isn't.
+- **A value goes in text or in a quoted attribute,** never in a tag's name, a
+  comment, `style` or `onclick`. An address starts with written text, as in
+  `href="/errands/{{ errand.id }}"`, so a value never chooses the site.
+- **In an attribute a value is written plainly,** an id included, so
+  `data-position` is `1000` and never `1,000`. One that is read aloud, such as
+  `title` or `aria-label`, is written as text is.
+- **Every element is closed where it was opened,** in each `if` and `for`.
+- **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
+  page's own. The page draws its title and its `say:` above the component.
+
+### Its script
+
+`piles.js` has one function, `start`. It is called with the element that holds
+the HTML, once the page is there:
+
+```jadpo check project=errand-board file=domains/errands/components/piles.js
+function start(el, { words, settings, call }) {
+  const status = el.querySelector('[role=status]');
+  const piles = [...el.querySelectorAll('[data-pile]')];
+  let dragged = null;
+
+  // The errand moves at once, and goes back if the app says no.
+  async function move(errand, pile) {
+    const from = errand.parentElement;
+    const next = errand.nextElementSibling;
+    if (!pile || pile === from) return;
+    pile.append(errand);
+    errand.focus();
+    try {
+      await call.move({ errand_id: errand.dataset.errand, pile_id: pile.dataset.pile });
+      const title = pile.previousElementSibling.textContent;
+      status.textContent = words.moved({ errand: errand.textContent, pile: title });
+    } catch (error) {
+      from.insertBefore(errand, next);
+      errand.focus();
+      status.textContent = error.message;
+    }
+  }
+
+  el.addEventListener('dragstart', (event) => { dragged = event.target; });
+  el.addEventListener('dragover', (event) => event.preventDefault());
+  el.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const pile = event.target.closest('section')?.querySelector('[data-pile]');
+    if (dragged) move(dragged, pile);
+    dragged = null;
+  });
+  el.addEventListener('keydown', (event) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    const errand = event.target.closest('[data-errand]');
+    if (!step || !errand) return;
+    event.preventDefault();
+    move(errand, piles[piles.indexOf(errand.parentElement) + step]);
+  });
+
+  const columns = Math.min(settings.piles_on_screen, piles.length || 1);
+  el.querySelector('.piles').style.gridTemplateColumns = `repeat(${columns}, 1fr)`;
+  status.textContent = words.help;
+}
+```
+
+`start` names what it needs, and is sent nothing it doesn't name:
+
+| Name | What it is |
+|---|---|
+| `data` | What the page loaded, as its route answered. |
+| `words` | The component's words, in the reader's language. |
+| `settings` | Its settings, as this page has them. |
+| `call` | Its calls. |
+
+If `start` returns a function, Jadpo calls it when the element is taken away.
+
+**All of `data` is in the page's source** when a script asks for it, drawn or
+not, and it makes the page that much larger. So leave out of the `Output` what
+the component doesn't need. The piles above need none of it: the script finds
+what it wants in the HTML.
+
+**A component leaves some things to Jadpo.** Its script can't use `fetch`,
+`import`, `eval`, `innerHTML`, `localStorage`, `location` and others like them,
+and `jadpo check` says what to use instead
+([`component.script_invalid`](../errors/component.script_invalid.md)). This is a
+check and not a sandbox. It finds what is written plainly, and a script written
+to get round it can. The script runs as part of your app, for the person who is
+signed in, so review one as you would any other code.
+
+### Its page
+
+A page in the same domain uses it with `component:`, in place of `each:`:
+
+```jadpo check project=errand-board file=domains/errands/pages/see_board.jadpo
+use errands/components { Piles }
+
+/// Everything to be done.
+page SeeBoard {
+    path: /board
+    load: GET /api/piles
+    component: Piles {
+        calls: {
+            move: POST /api/errands/{errand_id}/move
+        }
+        settings: {
+            piles_on_screen: 4
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `load: GET /api/piles` | The route it shows, which returns `List<PileView>`, as `takes:` says. |
+| `move: POST /api/errands/{errand_id}/move` | The route `call.move` is. The script never learns it. |
+| `piles_on_screen: 4` | This page's own setting. |
+
+The compiler holds the two to each other: every call has a route, the route takes
+every name sent, and nothing the route needs is left out. A placeholder that is
+in the page's own address needn't be sent.
+
+A page about one record can have a component too, beside its `show:` and
+`actions:`.
+
+### Its words
+
+A component holds no words. They are in the domain's language files, under its
+name in lower_snake_case:
+
+```jadpo check project=errand-board file=domains/errands/translations/en_gb.jadpo migrate=initial
+translations {
+    see_board: "The board"
+    piles: {
+        help: "Drag an errand, or move it with the arrow keys."
+        moved: "{errand} is in {pile}."
+    }
+    errand_not_found: "That errand isn't there any more."
+    pile_not_found: "That pile isn't there any more."
+    pile_closed: "That pile is closed, so the errand went back."
+}
+```
+
+One with a `{placeholder}` is a function in the script, which fills it in:
+`words.moved({ errand: 'Bench', pile: 'Done' })`. Any other is text.
+
+### What a call does
+
+`await call.move({ errand_id, pile_id })` sends the names to the page's own
+address, and the server calls the route as it does for a pressed button. So
+[where it came from](#pressing-a-button), who is signed in, the route's checks
+and its limits all apply. Only the names the page lists can be called.
+
+| What happened | What the script gets |
+|---|---|
+| It was done | What the route answered, or `undefined` for a route with no output. |
+| It was refused | An `Error`, with `code`, `details` and a `message` in your language files' words, ready to show. |
+| Nothing came back within 20 seconds | An `Error` with `lost: true`. It may have been done. Calling again with the same names does it once. |
+| They are signed out | An `Error`, and the page asks them to sign in. |
+
+- **Calls go one at a time,** in the order they were made.
+- **A refusal the script doesn't catch is shown on the page,** so one is never
+  silent.
+- **Nothing is loaded again after a call.** When the page brings itself up to
+  date, a component whose HTML and data are the same as before is left as it is.
+  Otherwise it is drawn again and `start` is called again.
+
+### Its looks
+
+`app.css` can style `.component-piles`, which the component is drawn in, and any
+class its HTML or its script writes:
+
+```jadpo check project=errand-board file=app.css
+.piles {
+    display: grid;
+    gap: var(--size-16);
+}
+```
+
+
 ## Drawing pages
 <!-- topic: drawing-pages -->
 
@@ -2270,7 +2664,8 @@ actions: {
   or anything with a deadline.
 
 A button with `goes_to:` can't have it, since the page it opens would appear
-long after the press. Without JavaScript nothing is kept.
+long after the press. Without JavaScript nothing is kept, and neither is
+[a component's call](#what-a-call-does), which fails for its script to handle.
 
 ## Filling in a form
 <!-- topic: filling-in-forms -->
@@ -2398,7 +2793,8 @@ says what is in one and how to replay it.
 
 Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
-again: a page with [`refresh_on:`](#pages-that-update-by-themselves), or with a
+again: a page with [a component](#an-apps-own-components),
+with [`refresh_on:`](#pages-that-update-by-themselves), or with a
 button that has [`keep_offline: true`](#pressing-with-no-connection).
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
@@ -2409,8 +2805,9 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 7 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
-| `script-src` in its policy, with that file's hash | That file runs and nothing else does, whatever else your app serves. |
+| One file, `/_jadpo/page-<hash>.js`, about 9 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| The component's script, `/_jadpo/<domain>-<name>-<hash>.js` | Kept the same way. Its comments are sent too. |
+| `script-src` in its policy, with each file's hash | Those files run and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
 | `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
 | `jadpo-unsettled`, a header on some refusals | What was pressed may still be done, so pressing again sends the same key. |
@@ -2557,6 +2954,7 @@ classes, which stay the same from release to release:
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
 | `.links` | A page's links to other pages |
+| `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
 
 **What `jadpo check` refuses:**
@@ -2573,7 +2971,8 @@ classes, which stay the same from release to release:
 
 For a size or colour you need only once, name it in `theme:` and use the name.
 
-You can't replace a part of the page with one of your own yet.
+For a part of a page Jadpo can't draw, write
+[a component](#an-apps-own-components).
 
 ## What is built
 <!-- topic: pages-built -->
@@ -2602,11 +3001,19 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Jadpo's own look | Built. |
 | An app's own brand colour, `theme: { brand: }` | Built. |
 | An app's own colours and sizes, and `app.css` | Built. |
-| Jadpo's script, on a page that needs it | Built. No page needs it yet. |
+| Jadpo's script, on a page that needs it | Built. |
+| An app's own components, on a general page | Built, in `jadpo dev`, native deployables and Workers. |
+| A component on a journey's page, or of a route that returns a `Page` | Not built yet. |
 | Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
 
 ### Errors
 
+- [`component.declaration_invalid`](../errors/component.declaration_invalid.md)
+- [`component.file_missing`](../errors/component.file_missing.md)
+- [`component.script_invalid`](../errors/component.script_invalid.md)
+- [`component.template_invalid`](../errors/component.template_invalid.md)
+- [`component.unused`](../errors/component.unused.md)
+- [`component.use_invalid`](../errors/component.use_invalid.md)
 - [`journey.button_invalid`](../errors/journey.button_invalid.md)
 - [`journey.button_refusal`](../errors/journey.button_refusal.md)
 - [`journey.button_stage`](../errors/journey.button_stage.md)

@@ -83,8 +83,27 @@ const KEYWORDS: &[&str] = &[
 /// Words that are keywords only where the grammar expects them and names
 /// everywhere else.
 const CONTEXTUAL_KEYWORDS: &[&str] = &[
-    "asc", "board", "desc", "emitted", "end", "include", "journey", "matches", "metric", "nearest",
-    "page", "package", "provide", "resource", "rule", "seed", "sent", "test", "tools", "use",
+    "asc",
+    "board",
+    "component",
+    "desc",
+    "emitted",
+    "end",
+    "include",
+    "journey",
+    "matches",
+    "metric",
+    "nearest",
+    "page",
+    "package",
+    "provide",
+    "resource",
+    "rule",
+    "seed",
+    "sent",
+    "test",
+    "tools",
+    "use",
 ];
 
 /// Tokens whose text varies.

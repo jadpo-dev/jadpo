@@ -28,12 +28,20 @@ let server;
 let site;
 let answer;
 let asked;
+// The component's file, as the server wraps it.
+let component = '';
+const hashed = (text) => `sha256-${createHash('sha256').update(text).digest('base64')}`;
 
 before(async () => {
   server = createServer((request, response) => {
     if (request.url === '/_jadpo/page.js') {
       response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff' });
       response.end(SCRIPT);
+      return;
+    }
+    if (request.url === '/_jadpo/component.js') {
+      response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'x-content-type-options': 'nosniff' });
+      response.end(component);
       return;
     }
     if (request.url === '/favicon.ico') {
@@ -85,15 +93,17 @@ after(async () => {
 
 // Sends a page as Jadpo draws it, holding `inside`.
 function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '' } = {}) {
+  const theirs = component && ` '${hashed(component)}'`;
+  const tag = component && `<script src="/_jadpo/component.js" integrity="${hashed(component)}" defer></script>`;
   const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
   response.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'cache-control': 'no-store',
-    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; script-src '${HASH}'; connect-src 'self'`,
+    'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; script-src '${HASH}'${theirs}; connect-src 'self'`,
     'jadpo-page': by,
     ...headers,
   });
-  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script></body></html>`);
+  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body><main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script>${tag}</body></html>`);
 }
 const refused = (why) => `<p class="refused" role="alert">${why}</p>`;
 const form = (inside, name = 'note', key = 'key-1') => `<div data-press><form method="post">${inside}<input type="hidden" name="_key" value="${key}"><input type="hidden" name="_csrf" value="token"><button type="submit" name="_press" value="placed.${name}" id="send">Send</button></form></div>`;
@@ -751,5 +761,174 @@ test('a lost press of one row never gives its key to another row', async () => {
     const keys = await tab.see('[...document.querySelectorAll("[name=_key]")].map((key) => key.value)');
     assert.equal(keys[0], 'a-1');
     assert.notEqual(keys[1], 'a-1');
+  });
+});
+
+// ---- A component of the app's own
+
+const part = (inside, given = {}) => {
+  const all = JSON.stringify({ words: {}, settings: {}, calls: ['move'], csrf: 'token', ...given });
+  return `<div class="component-lanes" data-start="cards.lanes" data-given="${all.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">${inside}</div>`;
+};
+const answers = (response, status, json, headers = {}) => {
+  response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', 'jadpo-page': 'one', ...headers });
+  response.end(json === undefined ? '' : JSON.stringify(json));
+};
+const refuses = (response, status, code, message, headers) => answers(response, status, { error: { code, message, request_id: 'req_1' } }, headers);
+// Runs `work` on a page whose component's file is `source`.
+async function using(source, draws, work, options) {
+  component = `jadpo.component('cards.lanes', (() => { 'use strict';\n${source}\nreturn start; })());\n`;
+  try {
+    await on(draws, work, options);
+  } finally {
+    component = '';
+  }
+}
+const HANDS = "function start(el, given) { window.el = el; window.given = given; window.begun = (window.begun ?? 0) + 1; return () => { window.ended = (window.ended ?? 0) + 1; }; }";
+const sends = () => asked.filter(({ method }) => method === 'POST').map(({ body }) => Object.fromEntries(new URLSearchParams(body)));
+
+test('a component is given its element, data, words and settings, and nothing it could change', async () => {
+  const given = { data: [{ title: '<b>"A" & \'B\'' }], words: { help: 'Help', moved: ['', 'card', ' is in ', 'lane', '.'] }, settings: { wide: 4 } };
+  await using(HANDS, (_, response) => drawn(response, part('<p id="in">Drawn</p>', given)), async (tab) => {
+    await tab.sees('window.begun === 1');
+    assert.equal(await tab.see('el.className + " " + el.textContent'), 'component-lanes Drawn');
+    assert.deepEqual(await tab.see('given.data'), given.data);
+    assert.equal(await tab.see('given.words.help'), 'Help');
+    assert.equal(await tab.see('given.words.moved({ card: "<b>", lane: 0 })'), '<b> is in 0.');
+    assert.equal(await tab.see('given.words.moved()'), ' is in .');
+    assert.equal(await tab.see('given.settings.wide'), 4);
+    assert.deepEqual(await tab.see('[given.words, given.settings, given.call].map(Object.isFrozen)'), [true, true, true]);
+    assert.deepEqual(await tab.see('Object.keys(given.call)'), ['move']);
+  });
+});
+
+test('calls go one at a time in order, each with a key of its own', async () => {
+  let open = 0;
+  await using(HANDS, ({ method, body }, response) => {
+    if (method === 'GET') return drawn(response, part(''));
+    open += 1;
+    const alone = open === 1;
+    setTimeout(() => { open -= 1; answers(response, 200, { alone, sent: JSON.parse(new URLSearchParams(body).get('_sent')) }); }, 60);
+  }, async (tab) => {
+    await tab.sees('!!window.given');
+    const got = await tab.see('Promise.all([1, 2, 3].map((n) => given.call.move({ card_id: "a&b=c", n })))');
+    assert.deepEqual(got, [1, 2, 3].map((n) => ({ alone: true, sent: { card_id: 'a&b=c', n } })));
+    const made = sends();
+    assert.ok(made.every((sent) => sent._call === 'move' && sent._csrf === 'token' && /^[0-9a-f]{32}$/.test(sent._key)));
+    assert.equal(new Set(made.map((sent) => sent._key)).size, 3);
+  });
+});
+
+test('a refusal carries its code and words, and one nobody catches is said', async () => {
+  await using(HANDS, ({ method }, response) => {
+    if (method === 'GET') drawn(response, part(''));
+    else refuses(response, 409, 'lane_closed', 'That lane is closed.');
+  }, async (tab) => {
+    await tab.sees('!!window.given');
+    assert.deepEqual(await tab.see('given.call.move({}).catch((error) => [error instanceof Error, error.code, error.message, !error.lost])'), [true, 'lane_closed', 'That lane is closed.', true]);
+    await wait(80);
+    assert.equal(await tab.see(SHOWN), false);
+    await tab.see('void given.call.move({})');
+    await tab.sees(`${SAID} === 'That lane is closed.'`);
+    assert.equal(await tab.see(SHOWN), true);
+    await until(() => tab.problems.length === 1);
+  }, { problems: 1 });
+});
+
+test('a call nobody knows the end of keeps its key until it is known', async () => {
+  let how = 'cut';
+  await using(HANDS, ({ method }, response) => {
+    if (method === 'GET') drawn(response, part(''));
+    else if (how === 'cut') response.socket.destroy();
+    else if (how === 'proxy') { response.writeHead(502, { 'content-type': 'text/html' }); response.end('<h1>Bad gateway</h1>'); }
+    else if (how === 'running') refuses(response, 409, 'conflict', 'Still running.', { 'jadpo-unsettled': '1' });
+    else answers(response, 204);
+  }, async (tab) => {
+    await tab.sees('!!window.given');
+    const move = (n) => `given.call.move({ n: ${n} }).then(() => 'done', (error) => [error.lost === true, error.message])`;
+    assert.deepEqual(await tab.see(move(1)), [true, WORDS.lost]);
+    how = 'proxy';
+    assert.deepEqual(await tab.see(move(1)), [true, WORDS.lost]);
+    how = 'running';
+    assert.deepEqual(await tab.see(move(1)), [false, 'Still running.']);
+    how = 'done';
+    assert.equal(await tab.see(move(2)), 'done');
+    assert.equal(await tab.see(move(1)), 'done');
+    assert.equal(await tab.see(move(1)), 'done');
+    const keys = (n) => sends().filter((sent) => sent._sent === `{"n":${n}}`).map((sent) => sent._key);
+    const first = keys(1);
+    assert.equal(new Set(first.slice(0, -1)).size, 1, first.join());
+    assert.notEqual(first.at(-1), first[0]);
+    assert.notEqual(keys(2)[0], first[0]);
+  });
+});
+
+test('a call that is never answered is given up on', async () => {
+  await using(HANDS, ({ method }, response) => { if (method === 'GET') drawn(response, part('')); }, async (tab) => {
+    await tab.sees('!!window.given');
+    assert.equal(await tab.see('given.call.move({}).catch((error) => error.lost)'), true);
+  }, { before: SOON });
+});
+
+test('someone signed out is asked to sign in, unless they would lose what they typed', async () => {
+  let signedIn = true;
+  const draws = ({ method }, response) => {
+    if (method === 'POST') refuses(response, 401, 'authentication_required', 'Sign in.');
+    else drawn(response, part('<input id="note">'), { title: signedIn ? 'Order' : 'Sign in' });
+  };
+  await using(HANDS, draws, async (tab) => {
+    await tab.sees('!!window.given');
+    signedIn = false;
+    await tab.see('note.value = "typed"');
+    assert.equal(await tab.see('given.call.move({}).catch((error) => error.code)'), 'authentication_required');
+    await tab.sees(`${SAID} === '${WORDS.changed}'`);
+    assert.equal(await tab.see('document.title'), 'Order');
+    await tab.see('note.value = ""');
+    await tab.loaded(() => tab.see('void given.call.move({}).catch(() => {})'));
+    assert.equal(await tab.see('document.title'), 'Sign in');
+  });
+});
+
+test('refreshing leaves a component alone until the server draws it otherwise', async () => {
+  let lanes = 'one';
+  let turn = 1;
+  await using(HANDS, (_, response) => drawn(response, `<p id="turn">${turn}</p>${part(`<ul><li tabindex="0" id="card">${lanes}</li></ul><input id="note">`)}`), async (tab) => {
+    await tab.sees('window.begun === 1');
+    await tab.see('(() => { window.mine = el; const made = document.createElement("input"); made.id = "made"; made.value = "x"; el.append(made); note.value = "typed"; card.focus(); })()');
+    turn = 2;
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.equal(await tab.see('turn.textContent'), '2');
+    assert.deepEqual(await tab.see('[begun, window.ended ?? 0, mine.isConnected, note.value, made.value, document.activeElement.id]'), [1, 0, true, 'typed', 'x', 'card']);
+    await wait(80);
+    await tab.see('jadpo.refresh()');
+    await wait(80);
+    assert.equal(await tab.see(SAID), '', 'nothing new was said to be');
+    await tab.see('made.remove()');
+    lanes = 'two';
+    assert.equal(await tab.see('jadpo.refresh()'), true);
+    assert.deepEqual(await tab.see('[begun, ended, mine.isConnected, el.isConnected, note.value, card.textContent]'), [2, 1, false, true, 'typed', 'two']);
+  });
+});
+
+test('a refresh and a press wait for a call that is running', async () => {
+  const log = [];
+  await using(HANDS, ({ method, body }, response) => {
+    if (method === 'GET') {
+      log.push('GET');
+      drawn(response, part('') + form(field('note')));
+    } else if (body.includes('_call=')) {
+      log.push('call');
+      setTimeout(() => { log.push('called'); answers(response, 204); }, 150);
+    } else {
+      log.push('press');
+      drawn(response, part('') + form(field('note'), 'note', 'key-2'), { status: 422, above: refused('No') });
+    }
+  }, async (tab) => {
+    await tab.sees('!!window.given');
+    await tab.see('(() => { void given.call.move({}); void jadpo.refresh(); })()');
+    await tab.click('#send');
+    await tab.sees('!!document.querySelector(".refused")');
+    await until(() => log.length >= 5);
+    assert.deepEqual(log.slice(0, 5), ['GET', 'call', 'called', 'press', 'GET']);
   });
 });

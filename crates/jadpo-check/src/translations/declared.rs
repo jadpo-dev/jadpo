@@ -141,6 +141,9 @@ pub struct Subjects {
     /// The members that word a journey with a mistake in it, reported
     /// there: nothing is checked against it.
     pub unread: Vec<String>,
+    /// The members that nest a component's words (area 22, "An app's own
+    /// components").
+    pub components: Vec<String>,
 }
 
 impl Subjects {

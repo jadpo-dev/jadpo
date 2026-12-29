@@ -555,6 +555,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(routes::table_problems(db, project).iter().cloned());
         out.extend(tools::table_problems(db, project).iter().cloned());
         out.extend(journeys::table_problems(db, project).iter().cloned());
+        out.extend(
+            journeys::components::component_problems(db, project)
+                .iter()
+                .cloned(),
+        );
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());

@@ -56,6 +56,7 @@ fn visible(all: &Subjects) -> Subjects {
             .collect(),
         problems: Vec::new(),
         unread: Vec::new(),
+        components: Vec::new(),
     }
 }
 

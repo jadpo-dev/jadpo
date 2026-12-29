@@ -84,6 +84,7 @@ mod client_metadata;
 mod client_ts;
 mod cloudflare_queues;
 mod compiled;
+mod components;
 mod config;
 mod config_push;
 mod conformance_runs;

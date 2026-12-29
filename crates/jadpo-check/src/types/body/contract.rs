@@ -55,6 +55,21 @@ impl Body<'_> {
         }
     }
 
+    /// Whether `text.from` writes a value of `ty`, whatever it holds: an
+    /// id, a number, a date, `true`.
+    pub(super) fn has_plain_text(&self, ty: &Ty) -> bool {
+        match self.contract_of(ty) {
+            Contract::Standard(entry) => {
+                !matches!(
+                    entry.text,
+                    None | Some(jadpo_std::standard::TextForm::Secret)
+                ) && !matches!(entry.holds, Holds::Feature | Holds::FeatureCollection)
+            }
+            Contract::Representation(_) => true,
+            Contract::Neither(_) => false,
+        }
+    }
+
     /// The value given to `text.format` or `text.from`, when it is one the
     /// call takes, with the standard type it is; a representation, such as
     /// a number `text.format` shows (area 19, "Numbers"), is no standard
