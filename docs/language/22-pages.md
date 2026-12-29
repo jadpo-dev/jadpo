@@ -2641,11 +2641,18 @@ something that can wait, such as ticking off a job in a basement, let the page
 keep the press and send it later:
 
 ```jadpo fragment
-actions: {
-    begin: {
-        on_press: POST /api/overhauls/{overhaul_id}/begin
-        at: OverhaulStage.queued
-        keep_offline: true
+journey SeeOverhaul {
+    path: /overhauls/{overhaul_id}
+    load: GET /api/overhauls/{overhaul_id}
+    stages: Overhaul.stage {
+        queued: {
+            actions: {
+                begin: {
+                    on_press: POST /api/overhauls/{overhaul_id}/begin
+                    keep_offline: true
+                }
+            }
+        }
     }
 }
 ```
