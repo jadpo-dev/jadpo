@@ -182,7 +182,7 @@ pub const SWEEP: u32 = 100;
 /// Takes at most [`SWEEP`] noted records out of [`PENDING`], each once
 /// whoever else takes them at the same time, giving each one's entity and
 /// `id` as text (in no order: the runtime sorts them).
-pub const TAKE_PENDING: &str = "DELETE FROM \"jadpo_search_pending\" WHERE (\"entity\", \"id\") IN (SELECT \"entity\", \"id\" FROM \"jadpo_search_pending\" ORDER BY \"entity\", \"id\" LIMIT 100 FOR UPDATE SKIP LOCKED) RETURNING \"entity\", \"id\"::text";
+pub const TAKE_PENDING: &str = "WITH \"due\" AS (SELECT \"entity\", \"id\" FROM \"jadpo_search_pending\" ORDER BY \"entity\", \"id\" LIMIT 100 FOR UPDATE SKIP LOCKED) DELETE FROM \"jadpo_search_pending\" WHERE (\"entity\", \"id\") IN (SELECT \"entity\", \"id\" FROM \"due\") RETURNING \"entity\", \"id\"::text";
 
 /// How many records an engine is asked for at a time beyond what a page
 /// still needs, as those it finds are read through the query and its

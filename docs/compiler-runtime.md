@@ -3338,8 +3338,10 @@ the entities their totals are kept on, whole (`Tables::totals_of`).
 of its readers down to the records it counts (`Prover::down`).
 `jadpo_runtime::purge(host, plan, now, batches)` is purge's
 entry point, outside every action: batch after batch, each its own transaction, one
-`DELETE ... WHERE "id" IN (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED)
-RETURNING "id"` of hidden records whose `since:` field is older than `now`
+`WITH "jadpo_due" AS (SELECT ... LIMIT 500 FOR UPDATE SKIP LOCKED) DELETE
+... WHERE "id" IN (SELECT "id" FROM "jadpo_due") RETURNING "id"` (a `WITH`,
+since PostgreSQL may run a locking query inside the `IN` again for each row,
+and pick more than 500) of hidden records whose `since:` field is older than `now`
 less `after:` (strict `<`, for literal and configured retention
 alike), oldest first, leaving out with `NOT EXISTS` any a
 `restricted` reference holds, directly or through a cascade, until a batch

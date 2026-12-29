@@ -369,8 +369,8 @@ def purge_boundaries(c):
     c.reset()
     c.sql(f"INSERT INTO todo(id,owner_id,title,status,due_at,reminder_sent_at,reminder_queued_at,reminder_revision,deleted_at,created_at,updated_at) SELECT ('10000000-0000-4000-8000-'||lpad(to_hex(i),12,'0'))::uuid,'{ALICE}','Old','open',NULL,NULL,NULL,1,'2025-12-01T00:00:00Z','2025-11-01T00:00:00Z','2025-12-01T00:00:00Z' FROM generate_series(1,10001) i")
     c.call('clock',at=MILLIS-3600000);c.call('tick');c.call('clock',at=MILLIS);c.call('tick')
-    statements=c.history[-1]['statements'];deletes=[sql for sql in statements if sql.startswith('DELETE FROM "todo"')]
-    require(len(deletes)==20 and all('LIMIT 500' in sql for sql in deletes),'generated run does twenty bounded 500-row batches')
+    statements=c.history[-1]['statements'];deletes=[sql for sql in statements if 'DELETE FROM "todo"' in sql]
+    require(len(deletes)==20 and all('LIMIT 500' in sql for sql in deletes),f'generated run does twenty bounded 500-row batches, not {len(deletes)}: {sorted(set(deletes))}')
     require(c.scalar('SELECT count(*) FROM todo')==1,'twenty-batch cap leaves remainder for next run')
     require(c.scalar("SELECT items FROM jadpo_schedule_runs WHERE schedule LIKE '%Todo.purge%' AND outcome='succeeded' ORDER BY started_at DESC LIMIT 1")==10000,'generated run reports actual purged items')
     c.call('clock',at=MILLIS+3600000);c.call('tick');require(c.scalar('SELECT count(*) FROM todo')==0,'next run purges remainder')
