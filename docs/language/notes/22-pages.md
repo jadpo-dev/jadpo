@@ -212,7 +212,7 @@ For the owner to confirm:
 | Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
 | Something in the header that changes, such as how many are in a basket (Richard, 2026-12-29) | `count:` on the link, with `from:` and `name:` as what someone agrees to has. When its route refuses or fails, the link says its plain words and the page is still drawn. |
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
-| What it costs | One more read on every page, counted against the visitor's limit as any other. |
+| What it costs | One more read on every page. A page view is one request to whoever opens it, however many routes it calls (2026-12-29): a shop's list used three of a visitor's 120 a minute, so an office sharing an address ran out after 40 views. |
 
 ## Related areas
 

@@ -1570,8 +1570,9 @@ translations {
   lost for want of a number.
 - **Looking makes nothing.** A visitor who has added nothing still has no basket.
 - **Every page asks the route once more,** a form's steps, signing in and a page
-  of words among them. Each counts among the requests a visitor may make in a
-  minute, so name a route that answers quickly.
+  of words among them, so name a route that answers quickly. It adds nothing to
+  what a visitor uses of their [requests a
+  minute](16-built-in-services.md#rate-limits).
 - **It is as new as the page.** A page that [brings itself up to
   date](#pages-that-update-by-themselves) brings the number up to date with it.
 - **Its route needs nothing from the page.** Its placeholders can only be what
