@@ -146,6 +146,17 @@ Developers won't touch Jadpo if it's slower.
   `Graph::children` is O(n), and the LSP checks synchronously. Done when an
   edit to one file in the golden todo re-checks in a fraction of a full check,
   measured.
+- [ ] **9.5b What a save does besides the check:** `opus · high` a comment
+  added in the golden todo costs `jadpo dev` 34 million instructions to
+  check and 150 million on work it does afresh each time, and in helpdesk 89
+  and 390. In helpdesk the largest part is the build ids, which generate each
+  deployable's code only to digest it (`stamp::program` in `jadpo-cli`): 153
+  million, and 41 in the golden todo. The rest, golden todo then helpdesk:
+  reading the project and Jadpo's own files again (44 and 70), writing
+  `build/` (23 and 41), the database and query reports (16 and 48) and the
+  plan (14 and 42). Starting `git log` (`has_a_commit` in `jadpo-db`) takes
+  about 10 ms of a save's 25. Done when a save that changes none of a part's
+  inputs doesn't work it out again, measured, with the same ids and files.
 - [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
   startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
   callers), the per-request extension-type lookup on Workers, the native
