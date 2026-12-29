@@ -161,6 +161,7 @@ impl Supplies {
             transport: None,
             #[cfg(feature = "postgres")]
             at_once: None,
+            #[cfg(feature = "postgres")]
             share: None,
             #[cfg(feature = "package")]
             fetch: None,
