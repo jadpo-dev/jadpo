@@ -32,12 +32,7 @@ pub(super) const ITEMS: [&str; 13] = [
 ];
 
 /// What a board will hold, each a later chunk's.
-pub(super) const LATER: [&str; 4] = [
-    "only",
-    "component",
-    "supported_platforms",
-    "platform_overrides",
-];
+pub(super) const LATER: [&str; 3] = ["component", "supported_platforms", "platform_overrides"];
 
 /// The cards of a board.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

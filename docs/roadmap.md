@@ -432,13 +432,6 @@ them to be built without waiting for a look at each (2026-12-28).
   checks.
   Rows: area 22, "Replacing a part of a page, and keeping a look until
   you choose the new one".
-- [ ] **PG9 Boards** `opus · xhigh`: `board`, pages that update by themselves
-  and presses kept offline are built. Left: a lifecycle move that no page or
-  board offers is found here, since until then the staff half of an app has
-  nowhere to offer its moves. A general page's `only:` comes with them. Names to
-  confirm.
-  Rows: area 22, "`only:` on a general page"; "Finding a lifecycle move that no
-  page offers".
 - [ ] **PG13 A picture for sharing** `sonnet · high`: a page with a `photo:`
   gives it to whoever shows a card for its link. A picture's own link ends
   after a few minutes, so the card needs an address on the app that lasts and

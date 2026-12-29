@@ -1383,6 +1383,9 @@ show_recipe: "{name}" {
   ordinary link.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+- **Who may open it follows from its route,** so a page and a board take no
+  `only:`. Someone the route refuses gets its status, and the words for that
+  failure.
 
 ### How many there are
 
@@ -3927,7 +3930,6 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
 | How many a list has, `found:` | Built, and drawn. |
-| `only:` on a general page | Not built yet. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |
 | A picture for sharing | Not built yet. |
@@ -3938,7 +3940,6 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
 | Pages that update by themselves, `refresh_on:` | Built, in `jadpo dev`, native deployables and Workers. |
 | A press made offline, `keep_offline:` | Built, in `jadpo dev`, native deployables and Workers. |
-| Finding a lifecycle move that no page offers | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Choices that depend on an earlier answer, in a form or a button, and a price that changes before paying | Built, and drawn. |
 | Jadpo's own look | Built. |

@@ -507,8 +507,8 @@ fn a_board_needs_a_list_and_says_what_it_does_not_take() {
     one(
         "    show: [stage, due]\n",
         "    show: [stage, due]\n    only: [Admin]\n",
-        "toolchain.not_built_yet",
-        "`only:` in a board isn't built yet",
+        "journey.item_invalid",
+        "A board doesn't take `only`",
     );
     one(
         "    rows: RepairRow.parts\n",

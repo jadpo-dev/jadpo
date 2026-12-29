@@ -205,8 +205,8 @@ fn each_part_suits_what_the_route_returns() {
         LIST,
         "    find_by: [course]\n",
         "    find_by: [course]\n    only: []\n",
-        "toolchain.not_built_yet",
-        "`only:` in a page isn't built yet",
+        "journey.item_invalid",
+        "A page doesn't take `only`",
     );
 }
 
@@ -567,6 +567,23 @@ fn a_wording_writes_an_enum_as_the_language_files_call_it() {
         found.iter().filter(|held| **held == told).count(),
         1,
         "{found:#?}"
+    );
+}
+
+/// The field is there, so saying there is no such field would send whoever
+/// reads it looking for a misspelling.
+#[test]
+fn a_wording_says_which_fields_it_cannot_write() {
+    let found = with(&[(
+        WORDS,
+        "show_recipe: \"{name}\"",
+        "show_recipe: \"{name}, {tags}\"",
+    )]);
+    assert_eq!(
+        found,
+        [format!(
+            "{WORDS} translation.placeholder_unknown: A page's words can't write `{{tags}}`"
+        )]
     );
 }
 

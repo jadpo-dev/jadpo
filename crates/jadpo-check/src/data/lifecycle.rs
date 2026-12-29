@@ -57,6 +57,9 @@ pub struct TransitionModel {
     /// Whether `when:` can refuse a record it reaches: false when it is only
     /// what `visible:` says already, since a hidden record is not found.
     pub guarded: bool,
+    /// Whether its `when:` was refused where it is written, so nothing is
+    /// said of what it can refuse.
+    pub unread: bool,
     /// `reaches: hidden`: it finds a record only while `visible:` doesn't
     /// hold, as a restore does, and a visible one is not found (area 5,
     /// "Restoring a hidden record").
@@ -1166,10 +1169,9 @@ impl<'a> Reader<'a, '_> {
                 Some((_, member)) => self.reaches(member, &transition, visible, unknown),
                 None => false,
             };
-            let when = sections
-                .iter()
-                .find(|(word, _)| word == "when")
-                .and_then(|(_, member)| self.condition_of(member, "when"));
+            let asked = sections.iter().find(|(word, _)| word == "when");
+            let when = asked.and_then(|(_, member)| self.condition_of(member, "when"));
+            let unread = asked.is_some() && (unknown || when.is_none());
             let set = match sections.iter().find(|(word, _)| word == "set") {
                 Some((_, member)) => {
                     let set = self.values(member, "set");
@@ -1211,6 +1213,7 @@ impl<'a> Reader<'a, '_> {
                 name: transition,
                 when,
                 guarded,
+                unread,
                 hidden,
                 set,
             });

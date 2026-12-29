@@ -105,6 +105,7 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
     let nothing = Shown {
         of: SITE.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     let mut say = sayer(&mut out.list, &symbol, &read.at);
     say(
@@ -182,6 +183,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                         .into_iter()
                         .map(|name| (name, ParamKind::Text))
                         .collect(),
+                    ..Shown::default()
                 };
                 say(
                     format!("{key}.{word}"),
@@ -229,6 +231,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                 &Shown {
                     of: symbol.name.clone(),
                     fields: Vec::new(),
+                    ..Shown::default()
                 },
                 format!(
                     "What the page `{}` says when its list is empty.",
@@ -324,6 +327,7 @@ fn sayer<'a>(
             name_span: at.clone(),
             params: Vec::new(),
             placeholders: shown.fields.clone(),
+            unwritable: shown.unwritable.clone(),
             mode: Mode::Plain,
             formats: Vec::new(),
             broken: false,
@@ -361,6 +365,7 @@ fn fact_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     for fact in facts {
         say(
@@ -412,12 +417,14 @@ fn general_words(
     let nothing = Shown {
         of: page.clone(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     let about = match &model.shows {
         Shows::Record { output, .. } => written(lookup, output),
         Shows::List { .. } | Shows::Board(_) | Shows::Drawn { .. } | Shows::Words { .. } => Shown {
             of: page.clone(),
             fields: Vec::new(),
+            ..Shown::default()
         },
     };
     say(
@@ -595,6 +602,7 @@ fn board_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     say(
         format!("{key}.card"),
@@ -649,9 +657,12 @@ fn button_words(
 }
 
 /// What a wording can write: the fields of the type of this name.
+#[derive(Default)]
 struct Shown {
     of: String,
     fields: Vec<(String, ParamKind)>,
+    /// The fields it has that no wording can write.
+    unwritable: Vec<String>,
 }
 
 /// Whether no value of the enum called `name` holds more than its name.
@@ -675,10 +686,9 @@ fn always_worded(lookup: &Lookup<'_>, ty: &Ty) -> bool {
 
 /// The fields of an output that a wording can write.
 fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
-    let fields = lookup
-        .fields(output)
-        .iter()
-        .flat_map(|fields| fields.iter())
+    let held = lookup.fields(output);
+    let held = || held.iter().flat_map(|fields| fields.iter());
+    let fields: Vec<(String, ParamKind)> = held()
         .filter_map(|field| match classify(lookup, &field.declared) {
             Class::Kind(
                 kind
@@ -692,9 +702,15 @@ fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
             _ => None,
         })
         .collect();
+    let unwritable = held()
+        .map(|field| &field.name)
+        .filter(|name| fields.iter().all(|(written, _)| written != *name))
+        .cloned()
+        .collect();
     Shown {
         of: output.to_string(),
         fields,
+        unwritable,
     }
 }
 
@@ -710,6 +726,7 @@ fn field_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     for field in fields {
         let label = format!("{above}.fields.{}", field.name);
@@ -780,6 +797,7 @@ fn form_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     let form_key = format!("{journey}.form");
     for step in &form.steps {

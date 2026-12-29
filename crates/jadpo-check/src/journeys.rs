@@ -723,6 +723,17 @@ impl<'a> Reader<'a> {
                 .copied()
                 .zip(member)
             else {
+                // A journey takes it, so it is a fair thing to try.
+                if written == "only" {
+                    self.report(
+                        &rule::JOURNEY_ITEM_INVALID,
+                        format!("{} doesn't take `{written}`", capital(of)),
+                        (span, "not an item here"),
+                        "Whoever may call the route in `load:` may open the page, so who that is is said once, by the route's sign-in and the policy.",
+                        "Remove `only:`, and narrow the policy of what the route reads if too many may read it".to_string(),
+                    );
+                    continue;
+                }
                 let near = nearest(&written, known.iter().copied());
                 let mut problem = Diagnostic::new(
                     &rule::JOURNEY_ITEM_INVALID,
