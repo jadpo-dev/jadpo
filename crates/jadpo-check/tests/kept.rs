@@ -135,3 +135,131 @@ fn only_an_id_nobody_can_guess_is_kept() {
         assert!(found.iter().any(|line| line == wanted), "{ty}: {found:?}");
     }
 }
+
+/// What an app that keeps a hamper has besides, to count what is in it.
+const COUNTED: [(&str, &str); 7] = [
+    (
+        "domains/picnic/entities/hamper.jadpo",
+        "/// What someone is choosing.\nentity Hamper {\n    id: Uuid\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/types/hamper_view.jadpo",
+        "use picnic/entities { Hamper }\n\n/// A hamper.\ntype HamperView = Output {\n    id: Hamper.id\n    note: Text\n    pot_count: Int\n}\n",
+    ),
+    (
+        "domains/picnic/actions/start_hamper.jadpo",
+        "use picnic/entities { Hamper }\nuse picnic/types { HamperView }\n\n/// Makes one.\naction start_hamper() -> HamperView {\n    return HamperView {\n        id: Hamper.id(Uuid(\"00000000-0000-4000-8000-000000000001\"))\n        note: \"\"\n        pot_count: 0\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/actions/show_hamper.jadpo",
+        "use picnic/entities { Hamper }\nuse picnic/types { HamperView }\n\n/// One hamper.\naction show_hamper(hamper_id: Hamper.id) -> HamperView {\n    return HamperView {\n        id: hamper_id\n        note: \"\"\n        pot_count: 1\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/routes/api_hampers.jadpo",
+        "use picnic/actions { show_hamper, start_hamper }\nuse picnic/entities { Hamper }\nuse picnic/types { HamperView }\n\n/// Hampers.\nroutes ApiHampers {\n    prefix: /api/hampers\n\n    /// A new one.\n    POST / {\n        authentication: RouteAuthentication.none\n        output: HamperView\n        run: start_hamper()\n    }\n\n    /// One of them.\n    GET /{hamper_id: Hamper.id} {\n        authentication: RouteAuthentication.none\n        output: HamperView\n        run: show_hamper(hamper_id)\n    }\n\n    /// One someone shared.\n    GET /shared/{box_id: Hamper.id} {\n        authentication: RouteAuthentication.none\n        output: HamperView\n        run: show_hamper(box_id)\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/pages/see_hamper.jadpo",
+        "/// What is in it.\npage SeeHamper {\n    path: /hamper\n    load: GET /api/hampers/{hamper_id}\n    links: {\n        again: /hamper\n    }\n}\n",
+    ),
+    (
+        "domains/picnic/translations/en_gb.jadpo",
+        "translations {\n    see_hamper: \"Your hamper\" {\n        none: \"Nothing in it\"\n        links: {\n            again: \"Look again\"\n        }\n    }\n}\n",
+    ),
+];
+
+const HEADER: &str = "    site: {\n        header: {\n            hamper: {\n                goes_to: /hamper\n                count: {\n                    from: GET /api/hampers/{hamper_id}\n                    name: HamperView.pot_count\n                }\n            }\n        }\n    }\n";
+const CALLED: &str = "translations {\n    site: \"Picnics\" {\n        header: {\n            hamper: \"Hamper\" {\n                count: \"Hamper ({pot_count})\"\n            }\n        }\n    }\n}\n";
+
+/// The problems once each of `changes` is made to an app whose header says
+/// how many pots are in the hamper.
+fn counted(changes: &[(&str, &str)]) -> Vec<String> {
+    let app = APP.replacen("application {\n", &format!("application {{\n{HEADER}"), 1);
+    let app = format!(
+        "use picnic/types {{ HamperView }}\n\n{app}\nlocales {{\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}}\n"
+    );
+    let mut files: Vec<(&str, String)> = COUNTED
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    files.push(("app.jadpo", app));
+    files.push(("shared/translations/en_gb.jadpo", CALLED.to_string()));
+    files.push((
+        "policy.jadpo",
+        "use picnic\n\npolicy {\n    actions: {\n        picnic.show_hamper: [Access.public]\n        picnic.start_hamper: [Access.public]\n    }\n}\n".to_string(),
+    ));
+    for (from, to) in changes {
+        let mut held = files.iter_mut().filter(|(_, text)| text.contains(from));
+        let (_, text) = held.next().unwrap_or_else(|| panic!("nothing has {from}"));
+        *text = text.replacen(from, to, 1);
+        assert!(held.next().is_none(), "{from}");
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|line| !line.contains("jadpo_record` is missing"));
+    found
+}
+
+#[test]
+fn a_link_on_every_page_says_how_many() {
+    assert_eq!(counted(&[]), Vec::<String>::new());
+    // Its words with a number are asked for beside those without one.
+    let unsaid = counted(&[(
+        " {\n                count: \"Hamper ({pot_count})\"\n            }",
+        "",
+    )]);
+    assert_eq!(unsaid.len(), 1, "{unsaid:?}");
+    assert!(
+        unsaid[0].contains("`site.header.hamper.count` has no"),
+        "{unsaid:?}"
+    );
+}
+
+#[test]
+fn what_a_link_counts_is_a_number_every_page_can_ask_for() {
+    let from = "from: GET /api/hampers/{hamper_id}\n                    name";
+    let count = "                count: {\n                    from: GET /api/hampers/{hamper_id}\n                    name: HamperView.pot_count\n                }\n";
+    for (old, new, told) in [
+        (
+            "name: HamperView.pot_count",
+            "name: HamperView.note",
+            "app.jadpo page.link_invalid: `count:` isn't a number",
+        ),
+        (
+            "name: HamperView.pot_count",
+            "name: HamperView.pots",
+            "app.jadpo page.link_invalid: `count:` isn't a number",
+        ),
+        (
+            from,
+            "from: GET /api/hampers/shared/{box_id}\n                    name",
+            "app.jadpo page.link_invalid: Nothing gives `hamper` its `{box_id}`",
+        ),
+        (
+            from,
+            "from: POST /api/hampers\n                    name",
+            "app.jadpo journey.route_invalid: `from:` only reads, and `POST` may change something",
+        ),
+        (
+            "                    name: HamperView.pot_count\n",
+            "",
+            "app.jadpo page.link_invalid: `count:` doesn't say what is counted",
+        ),
+    ] {
+        let found = counted(&[(old, new)]);
+        assert!(found.iter().any(|line| line == told), "{told}\n{found:?}");
+    }
+    // A page's own links are drawn with what the page loaded, and count
+    // nothing.
+    let own = format!("again: {{\n            goes_to: /hamper\n{count}        }}");
+    let found = counted(&[("again: /hamper", &own)]);
+    assert!(
+        found
+            .iter()
+            .any(|line| line.contains("A link doesn't take `count`")),
+        "{found:?}"
+    );
+}

@@ -22,6 +22,8 @@
   const load = notice.querySelector('button');
   const FIELDS = 'input:not([type=hidden]),select,textarea';
 
+  const COUNTS = ':is(.site,.foot) a[data-count]'; // Outside `main`.
+
   const page = () => document.querySelector('main');
   const here = () => location.href.split('#')[0];
   // An answer called `closest` or `contains` hides its form's own.
@@ -204,8 +206,24 @@
     return twin && fields(next).find((field) => field.form === twin.form && !had.has(field.name));
   }
 
+  // The photo that follows a choice shows what someone has chosen, or the
+  // page's own while that is nothing or has no picture.
+  function follow(root) {
+    for (const el of root.querySelectorAll('[data-follows]')) {
+      const chosen = [...root.querySelectorAll('input[type=radio]:checked')].find((field) => field.name === el.dataset.follows);
+      const theirs = (chosen && up(chosen, '.choice')?.querySelector('img.photo')) || el.querySelector('template').content.querySelector('img');
+      const mine = el.querySelector('img');
+      if (mine && mine.dataset.file === theirs?.dataset.file) {
+        mine.alt = theirs.alt;
+        continue;
+      }
+      mine?.remove();
+      if (theirs) el.prepend(theirs.cloneNode());
+    }
+  }
+
   // `form` is the one just sent, when that is what brought `next`.
-  function swap({ main: next, title }, form) {
+  function swap({ main: next, title, counts }, form) {
     const old = page();
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
@@ -249,6 +267,7 @@
       next.prepend(refused);
     }
 
+    follow(next);
     // A picture already here isn't loaded again: only its link is new.
     const pictures = [...old.querySelectorAll('img[data-file]')].filter((img) => !holding(img));
     for (const img of next.querySelectorAll('img[data-file]')) {
@@ -261,6 +280,7 @@
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     old.replaceWith(next);
     document.title = title;
+    document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });
     if (form) keep(next);
     for (const [el, x, y] of scrolled) if (el) [el.scrollLeft, el.scrollTop] = [x, y];
     scrollTo({ left, top, behavior: 'instant' });
@@ -317,6 +337,7 @@
         unsettled: answer.headers.has('jadpo-unsettled'),
         main: next && next.querySelector('main'),
         title: next && next.title,
+        counts: next && [...next.querySelectorAll(COUNTS)].map((link) => link.textContent),
       };
     } catch {
       return null;
@@ -679,6 +700,7 @@
   });
   addEventListener('pageshow', (event) => {
     left = false;
+    follow(page()); // A browser may have ticked what was chosen before.
     if (event.persisted) refresh();
   });
 
@@ -750,7 +772,9 @@
     };
   });
 
+  document.addEventListener('change', () => follow(page()));
   keep(page());
+  follow(page());
   waiting();
   flush();
   Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh, component }) });

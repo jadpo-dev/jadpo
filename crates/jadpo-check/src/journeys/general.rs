@@ -16,7 +16,7 @@ use super::board::{self, Board, SortModel};
 use super::button::{self, ButtonModel, Look};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
-use super::{LOAD, Reader, form_address, journeys_in, params};
+use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
 use crate::tree;
@@ -52,6 +52,13 @@ const LOADED: [&str; 9] = [
     "component",
 ];
 
+const COUNTED: Named = Named {
+    item: "from",
+    takes: Takes::Get,
+    example: "GET",
+    reason: "A link says how many there are of what it leads to, as one of the app's `GET` routes counts them.",
+};
+
 /// What a page will hold, each a later chunk's.
 const LATER: [&str; 3] = ["only", "supported_platforms", "platform_overrides"];
 
@@ -62,6 +69,18 @@ pub struct Link {
     pub segments: Vec<Segment>,
     /// The button it looks like, when it looks like one.
     pub look: Option<Look>,
+    /// How many of something it says there are.
+    pub count: Option<Count>,
+}
+
+/// How many of something a link on every page leads to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Count {
+    /// The route that says it, as `jadpo routes` prints it, what that
+    /// returns, and the field of it that holds the number.
+    pub from: String,
+    pub output: String,
+    pub shows: String,
 }
 
 /// Where a page leads: another page's address, and the field that gives
@@ -97,6 +116,9 @@ pub enum Shows {
     Record {
         output: String,
         photo: Option<String>,
+        /// The answer of one of its buttons whose choice's picture takes
+        /// that one's place.
+        follows: Option<String>,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
         rows: Option<Listing>,
@@ -373,7 +395,7 @@ impl<'a> Reader<'a> {
         }
         read.address = get("path").and_then(|(member, _)| self.address(member));
         let links = match get("links") {
-            Some((member, _)) => self.links(member),
+            Some((member, _)) => self.links(member, false),
             None => Vec::new(),
         };
         let Some((member, key)) = get("load") else {
@@ -562,13 +584,23 @@ impl<'a> Reader<'a> {
                     row: false,
                     card: None,
                 };
+                let before = self.out.len();
+                let buttons = get("actions")
+                    .map(|(member, _)| self.buttons("", member, &page))
+                    .unwrap_or_default();
+                let read = self.out.len() == before;
+                let photo = get("photo").and_then(|(member, key)| {
+                    let (value, held) = opened(member);
+                    let field = self.photo_of(value.as_ref(), key, output)?;
+                    Some((field, self.follows(held, &buttons, read)))
+                });
+                let (photo, follows) = photo.unzip();
                 Shows::Record {
                     output: output.clone(),
-                    photo: get("photo").and_then(|(member, key)| self.photo(member, key, output)),
+                    photo,
+                    follows: follows.flatten(),
                     facts,
-                    buttons: get("actions")
-                        .map(|(member, _)| self.buttons("", member, &page))
-                        .unwrap_or_default(),
+                    buttons,
                     rows,
                 }
             }
@@ -806,10 +838,90 @@ impl<'a> Reader<'a> {
     /// `photo: StyleView.picture`: the field of `of` that holds the picture
     /// shown of it.
     pub(super) fn photo(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
-        let value = member.value();
-        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let (value, held) = opened(member);
+        if held.is_some() {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`photo:` holds nothing here",
+                (key.clone(), "a field alone"),
+                "Only the photo of a page about one record can follow what someone chooses on it.",
+                format!("Write `photo: {of}.<field>` alone"),
+            );
+        }
+        self.photo_of(value.as_ref(), key, of)
+    }
+
+    /// `photo: GarmentView.photo { follows: colour_id }`: the answer that
+    /// one of the page's own `buttons` asks for, whose choices have pictures
+    /// of their own. `read` is whether the buttons had nothing wrong.
+    fn follows(
+        &mut self,
+        held: Option<ast::MemberList>,
+        buttons: &[ButtonModel],
+        read: bool,
+    ) -> Option<String> {
+        let items = self.items(held, "a photo", &["follows"], &[]);
+        let (_, held, key) = items.first()?;
+        let value = held.value();
+        let span = value
+            .as_ref()
+            .map_or_else(|| key.clone(), |value| self.span(value));
         let named = value
             .as_ref()
+            .and_then(tree::dotted)
+            .filter(|(_, rest)| rest.is_empty())
+            .and_then(|(name, _)| tree::name_ref_text(&name));
+        let mut fields = buttons.iter().flat_map(|button| &button.fields);
+        let pictured = |field: &FieldModel| {
+            !field.many
+                && field.rows.is_none()
+                && field
+                    .choices
+                    .as_ref()
+                    .is_some_and(|held| held.photo.is_some())
+        };
+        let Some(named) = named else {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`follows:` doesn't name an answer",
+                (span, "not an answer"),
+                "The photo gives way to the picture of what someone chooses for one of the page's buttons.",
+                "Write `follows: <field>`, a field one of the page's buttons asks for",
+            );
+            return None;
+        };
+        if fields
+            .clone()
+            .any(|field| field.name == named && pictured(field))
+        {
+            return Some(named);
+        }
+        if !read {
+            return None;
+        }
+        match fields.any(|field| field.name == named) {
+            true => self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("`{named}` has no pictures to follow"),
+                (span, "no `photo:` of its own"),
+                "The photo gives way to the picture of the one choice someone makes.",
+                format!("Give `{named}` a `photo:` where the button asks for it, and one answer only"),
+            ),
+            false => self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("Nothing on the page asks for `{named}`"),
+                (span, "not asked for"),
+                "The photo gives way to the picture of what someone chooses for one of the page's buttons.",
+                "Name a field in the `fields:` of one of the page's `actions:`",
+            ),
+        }
+        None
+    }
+
+    /// The field of `of` that `value` names, which holds a file.
+    fn photo_of(&mut self, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = value
             .and_then(tree::dotted)
             .and_then(|(first, rest)| {
                 let [field] = rest.as_slice() else {
@@ -994,7 +1106,13 @@ impl<'a> Reader<'a> {
     /// `links: { book: /repairs }`: other pages, whose address is always
     /// the same. One that looks like a button is written
     /// `book: { goes_to: /repairs button: Button.primary }`.
-    pub(super) fn links(&mut self, member: &ast::Member) -> Vec<Link> {
+    ///
+    /// One on `every_page` may say how many there are of what it leads to.
+    pub(super) fn links(&mut self, member: &ast::Member, every_page: bool) -> Vec<Link> {
+        let known: &[&'static str] = match every_page {
+            true => &["goes_to", "button", "count"],
+            false => &["goes_to", "button"],
+        };
         let mut out: Vec<Link> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
@@ -1011,12 +1129,13 @@ impl<'a> Reader<'a> {
                 );
                 continue;
             }
-            let (mut look, mut goes_to) = (None, None);
+            let (mut look, mut goes_to, mut count) = (None, None, None);
             if entry.block().is_some() {
-                let held = self.items(entry.block(), "a link", &["goes_to", "button"], &[]);
+                let held = self.items(entry.block(), "a link", known, &[]);
                 for (what, member, key) in held {
                     match what {
                         "goes_to" => goes_to = Some((member, key)),
+                        "count" => count = self.link_count(&text, &member, key),
                         _ => look = self.look(&member, key),
                     }
                 }
@@ -1050,9 +1169,105 @@ impl<'a> Reader<'a> {
                 name: text,
                 segments,
                 look,
+                count,
             });
         }
         out
+    }
+
+    /// `count: { from: GET /api/baskets/{basket_id} name: BasketView.lines }`:
+    /// how many there are of what the link `name` leads to. Its route is
+    /// read for every page, so nothing but what the browser keeps can fill
+    /// its placeholders.
+    fn link_count(&mut self, link: &str, member: &ast::Member, key: Span) -> Option<Count> {
+        let items = self.items(member.block(), "a count", &["from", "name"], &[]);
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        let (Some((_, from, from_key)), Some((_, shows, shows_key))) = (get("from"), get("name"))
+        else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`count:` doesn't say what is counted",
+                (key, "needs `from:` and `name:`"),
+                COUNTED.reason,
+                "Write `count: { from: GET /<path> name: <Output>.<field> }`",
+            );
+            return None;
+        };
+        let at = |member: &ast::Member, key: &Span, reader: &Self| {
+            let value = member.value();
+            value.map_or_else(|| key.clone(), |value| reader.span(&value))
+        };
+        let from_at = at(from, from_key, self);
+        let (label, route) = self.route(from, from_key.clone(), &COUNTED)?;
+        let kept = super::kept_records(self.db, self.project);
+        if let Some(needs) = params(&route.segments)
+            .into_iter()
+            .find(|name| !kept.fills(route, name))
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `{link}` its `{{{needs}}}`"),
+                (from_at, "needs a value"),
+                "The same count is on every page, so only something the browser keeps can say whose it is.",
+                format!("Name a route with no placeholder, or keep `{needs}` under `keeps:`"),
+            );
+            return None;
+        }
+        let output = match &route.output {
+            Some(Ty::Named(output)) if self.lookup.fields(output).is_some() => output.clone(),
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{label}` doesn't return one record"),
+                    (from_at, "nothing to count by"),
+                    COUNTED.reason,
+                    "Name a route whose output is one type with fields",
+                );
+                return None;
+            }
+        };
+        let shows_at = at(shows, shows_key, self);
+        let numbers: Vec<String> = self
+            .lookup
+            .fields(&output)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| self.lookup.representation(&field.declared) == Some(Prim::Int))
+            .map(|field| field.name.clone())
+            .collect();
+        let named = shows
+            .value()
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                    .then(|| tree::name_ref_text(field))?
+            });
+        let found = numbers.iter().find(|name| named.as_ref() == Some(name));
+        if found.is_none() {
+            let all: Vec<String> = numbers
+                .iter()
+                .map(|name| format!("`{output}.{name}`"))
+                .collect();
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`count:` isn't a number",
+                (shows_at, "not a number its route returns"),
+                "A count is an `Int` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Add an `Int` field to `{output}`, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        Some(Count {
+            from: label,
+            output,
+            shows: found.cloned()?,
+        })
     }
 
     pub(super) fn leads_to(
@@ -1142,5 +1357,14 @@ impl<'a> Reader<'a> {
             });
         }
         out
+    }
+}
+
+/// What `member` is and what it holds besides: `GarmentView.photo` and the
+/// block after it.
+fn opened(member: &ast::Member) -> (Option<Expr>, Option<ast::MemberList>) {
+    match member.value() {
+        Some(Expr::RecordExpr(record)) => (record.expr(), record.member_list()),
+        value => (value, member.block()),
     }
 }

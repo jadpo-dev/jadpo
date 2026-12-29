@@ -289,7 +289,9 @@ page SeePrints {
 page ShowPrint {
     path: /prints/{print_id}
     load: GET /api/prints/{print_id}
-    photo: PrintView.picture
+    photo: PrintView.picture {
+        follows: print_id
+    }
     show: [artist, price]
     actions: {
         visit: {
@@ -664,14 +666,50 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
         None => assert_eq!(send("GET", &found[0].0, &[], "").2, "hello"),
     }
     // A page about one, whose choices have pictures too, and stay laid out.
-    let html = get(&format!("/prints/{id}"));
+    // Its own picture is there twice: shown, and set aside for when no
+    // choice's takes its place.
+    let page = format!("/prints/{id}");
+    let html = get(&page);
     let found = pictures(&html);
-    assert_eq!(found.len(), 2, "{html}");
+    assert_eq!(found.len(), 3, "{html}");
     assert!(found[0].1.ends_with(", a print by Una"), "{html}");
+    assert!(html.contains("<div data-follows=\"print_id\"><img "), "{html}");
+    assert!(html.contains("/_jadpo/page-"), "{html}");
     assert_eq!(html.matches("type=\"radio\"").count(), 2, "{html}");
     // Its choices are named by an enum, as the language files call it.
     assert_eq!(html.matches("on the wall").count(), 2, "{html}");
     assert!(get("/prints").contains("By Una, on the wall"));
+    // With no script, what someone has chosen is shown once it is sent, here
+    // without a name.
+    let chosen = |page: &str, id: &str| {
+        let mut fields = filled(&get(page));
+        fields.retain(|(name, _)| name != "print_id" && name != "_press");
+        fields.push(("print_id".into(), id.into()));
+        fields.push(("_press".into(), "page.visit".into()));
+        let body: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", escaped(value)))
+            .collect();
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("sec-fetch-site", "same-origin"),
+        ];
+        let (status, _, html) = send("POST", page, &headers, &body.join("&"));
+        assert_eq!(status, 422, "{html}");
+        pictures(&html)
+    };
+    let bare = format!("/prints/{BARE}");
+    let own = "Bare, a print by Una";
+    assert!(chosen(&page, &id)[0].1.starts_with("The print Kelp"));
+    // One with no picture leaves the page its own.
+    assert!(chosen(&page, BARE)[0].1.ends_with(", a print by Una"));
+    // A page with none of its own shows the one chosen.
+    let html = get(&bare);
+    assert!(html.contains("<div data-follows=\"print_id\"><template></template></div>"), "{html}");
+    let found = chosen(&bare, &id);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].1.starts_with("The print Kelp"), "{found:?}");
+    assert!(!found.iter().any(|(_, alt)| alt == own), "{found:?}");
     // Nothing is said of a picture there isn't, on its own page.
     let html = get(&format!("/sales/{BARE}"));
     assert!(!html.contains("class=\"photo\""), "{html}");

@@ -53,9 +53,9 @@ pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
-pub use every_page::{PLACES, Site, site};
+pub use every_page::{PLACES, Site, has_site, site};
 pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
-pub use general::{Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use general::{Count, Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
 

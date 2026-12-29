@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::{
-    Board, ButtonModel, JourneyModel, Listing, Look, Opens, PageModel, People, Person, Pressers,
-    Shows, journeys_in, pages_in,
+    Board, ButtonModel, JourneyModel, Link, Listing, Look, Opens, PageModel, People, Person,
+    Pressers, Shows, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -22,9 +22,9 @@ use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
     Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
-    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageLink, PageList,
-    PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSite,
-    PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageLink,
+    PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal,
+    PageSegment, PageSite, PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -221,12 +221,23 @@ pub(crate) fn enums(
 }
 
 /// What every page has at its top and its foot, when the app says.
-pub(crate) fn site(db: &dyn Db, project: Project) -> Option<PageSite> {
+pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<PageSite> {
     let site = jadpo_check::journeys::site(db, project).as_ref()?;
     let scope = jadpo_check::translations::SHARED.to_string();
     let words = &analyse(db, project, Name::new(db, scope)).pages;
     let word = |key: String| words.iter().find(|entry| entry.key == key).cloned();
-    let links = |place: &str, links: &[jadpo_check::journeys::Link]| {
+    // A link whose route this deployable doesn't serve says no number.
+    let counted = |place: &str, link: &Link| {
+        let count = link.count.as_ref()?;
+        let route = number(table, &count.from)?;
+        Some(PageCount {
+            route,
+            output: table.routes.get(route as usize)?.output?,
+            shows: count.shows.clone(),
+            words: word(format!("site.{place}.{}.count", link.name))?,
+        })
+    };
+    let links = |place: &str, links: &[Link]| {
         links
             .iter()
             .map(|link| {
@@ -234,6 +245,7 @@ pub(crate) fn site(db: &dyn Db, project: Project) -> Option<PageSite> {
                     words: word(format!("site.{place}.{}", link.name))?,
                     to: jadpo_check::routes::path_text(&link.segments),
                     primary: None,
+                    count: counted(place, link),
                 })
             })
             .collect::<Option<Vec<_>>>()
@@ -917,6 +929,7 @@ impl Page<'_> {
         Some(Some(PagePhoto {
             field: field.clone(),
             words: self.entry(&format!("{key}.photo"))?,
+            follows: None,
         }))
     }
 
@@ -1053,11 +1066,15 @@ impl Page<'_> {
             Shows::Record {
                 output,
                 photo: held,
+                follows,
                 facts,
                 buttons,
                 rows,
             } => {
                 photo = self.photo(&key, held.as_ref())?;
+                if let Some(photo) = &mut photo {
+                    photo.follows.clone_from(follows);
+                }
                 let list = match rows {
                     Some(rows) => {
                         Some(self.list(&key, output, rows, load?, Some(word("none")?), None)?)
@@ -1180,6 +1197,7 @@ impl Page<'_> {
                         words: word(&format!("links.{}", link.name))?,
                         to: jadpo_check::routes::path_text(&link.segments),
                         primary: link.look.map(|look| look == Look::Primary),
+                        count: None,
                     })
                 })
                 .collect::<Option<_>>()?,

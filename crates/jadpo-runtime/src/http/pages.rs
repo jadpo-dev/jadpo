@@ -16,6 +16,7 @@ use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
 use super::component;
+use super::counts::counted;
 use super::forms::{self, Answers, Listed, Reader, Wrong};
 use super::kept::{self, Reads};
 use super::leaving::{self, Leaving};
@@ -52,13 +53,17 @@ pub(super) async fn answer(
     let locale = locale(locales, request);
     let reader = locales.map(|plan| Reader { app, locale, plan });
     let Some(load) = page.load else {
-        let mut response = plain(app, reader, page, sent, request_id);
+        let sites = Sites {
+            counts: counted(app, executor, ctx, request, request_id, locale).await,
+            ..Sites::default()
+        };
+        let mut response = plain(app, reader, page, (sent, &sites), request_id);
         response.route = label;
         return response;
     };
     let searched = Searched::of(page, request);
     let mut refused = None;
-    let sites = Sites {
+    let mut sites = Sites {
         forms: leaving::sites(ctx, page),
         ..Sites::new(ctx, app.table)
     };
@@ -91,6 +96,8 @@ pub(super) async fn answer(
             }
         }
     }
+    // After the press, which may have changed how many there are.
+    sites.counts = counted(app, executor, ctx, request, request_id, locale).await;
     let given = match kept::reads(app.table, &page.segments, load, request) {
         Reads::With(given) => given,
         Reads::Nothing => {
@@ -646,7 +653,7 @@ fn plain(
     app: &App<'_>,
     reader: Option<Reader<'_>>,
     page: &PagePlan,
-    sent: bool,
+    (sent, sites): (bool, &Sites),
     request_id: &str,
 ) -> Response {
     let drawn = reader.filter(|_| !sent).and_then(|reader| {
@@ -683,15 +690,20 @@ fn plain(
         status: 200,
         ..Response::default()
     };
-    // It says the same to everyone, so Back shows it without asking again.
+    // It says the same to everyone, so Back shows it without asking again,
+    // but for a number in its header that may have changed since.
+    let counts = app.table.site.as_ref().is_some_and(|site| {
+        let mut links = site.header.iter().chain(&site.footer);
+        links.any(|link| link.count.is_some())
+    });
     finish(
         app.table,
         &page.name,
         response,
         &drawn,
         locale,
-        Cache::Back,
-        &Sites::default(),
+        if counts { Cache::Never } else { Cache::Back },
+        sites,
     )
 }
 
@@ -1115,7 +1127,7 @@ pub(super) fn finish(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    let around = Around::of(table, name, locale).unwrap_or_default();
+    let around = Around::of(table, name, locale, &sites.counts).unwrap_or_default();
     response.body = document(name, body, locale, theme, &script, &around).into_bytes();
     response.headers.extend(script.headers);
     response
@@ -1235,12 +1247,18 @@ fn body(
         Some(entry) => reader.said(entry, &record)?,
         None => String::new(),
     };
+    let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let mut inside = String::new();
     if !say.is_empty() {
         inside = format!("<p>{}</p>", escape_html(&say));
     }
-    if let Some(shown) = &page.photo {
-        inside.push_str(&photo::drawn(reader, shown, &record, false)?);
+    if let Some(held) = &page.photo {
+        let own = photo::drawn(reader, held, &record, false)?;
+        let follows = held.follows.as_ref();
+        inside.push_str(&match follows {
+            Some(answer) => followed(shown, stage, answer, &own, &sent),
+            None => own,
+        });
     }
     if let Some(find) = &page.find {
         inside.push_str(&listing::find(
@@ -1251,7 +1269,6 @@ fn body(
             shown.listed,
         )?);
     }
-    let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     if page.board.is_none() {
         inside.push_str(&listing::sorts(reader, shown)?);
     }
@@ -1292,6 +1309,43 @@ fn body(
         title: escape_html(&title),
         inside,
     })
+}
+
+/// The picture of what someone has chosen for `answer`, or the page's `own`
+/// while they have chosen nothing or that has none. The page's script puts
+/// one in place of the other as they choose, so it has both.
+fn followed(
+    shown: &Shown<'_>,
+    stage: &PageStage,
+    answer: &str,
+    own: &str,
+    sent: &serde_json::Value,
+) -> String {
+    let asks = |button: &PageButton| {
+        button.shown_to(shown.people) && button.fields.iter().any(|field| field.name == answer)
+    };
+    let Some(first) = stage.buttons.iter().find(|button| asks(button)) else {
+        return own.to_string();
+    };
+    let pressed = shown.refused.filter(|refused| {
+        let button = refused.button.as_ref().and_then(|held| held.of(shown.page));
+        button.is_some_and(asks)
+    });
+    let chosen = match pressed {
+        Some(refused) => {
+            let listed = shown.offered.unwrap_or(shown.listed);
+            forms::pictured(listed, answer, refused.answers.get(answer))
+        }
+        None => {
+            let starting = Answers::starting(&first.fields, sent);
+            forms::pictured(shown.listed, answer, starting.get(answer))
+        }
+    };
+    format!(
+        "<div data-follows=\"{}\">{}<template>{own}</template></div>",
+        escape_html(answer),
+        chosen.unwrap_or(own)
+    )
 }
 
 /// What a page with something for its script to do says on its `main`: its
@@ -1573,7 +1627,12 @@ struct Around {
 }
 
 impl Around {
-    fn of(table: &RouteTable, name: &str, locale: u32) -> Option<Around> {
+    fn of(
+        table: &RouteTable,
+        name: &str,
+        locale: u32,
+        counts: &[Option<String>],
+    ) -> Option<Around> {
         let site = table.site.as_ref()?;
         let says = |words: &TranslationEntry| {
             Some(escape_html(
@@ -1595,18 +1654,27 @@ impl Around {
                 to == if at.is_empty() { "/" } else { &at }
             })
         };
-        let links = |links: &[PageLink]| {
+        let links = |links: &[PageLink], first: usize| {
             let mut out = String::new();
-            for link in links {
+            for (at, link) in links.iter().enumerate() {
                 let mark = if here(&link.to) {
                     " aria-current=\"page\""
                 } else {
                     ""
                 };
+                // The page's script finds what it brings up to date by this.
+                let counted = if link.count.is_some() {
+                    " data-count"
+                } else {
+                    ""
+                };
+                let words = match counts.get(first + at) {
+                    Some(Some(words)) => escape_html(words),
+                    _ => says(&link.words)?,
+                };
                 out.push_str(&format!(
-                    "<li><a href=\"{}\"{mark}>{}</a></li>",
+                    "<li><a href=\"{}\"{mark}{counted}>{words}</a></li>",
                     escape_html(&link.to),
-                    says(&link.words)?
                 ));
             }
             Some(out)
@@ -1619,7 +1687,7 @@ impl Around {
         };
         let mut top = format!("<header class=\"site\"><div>{home}");
         if !site.header.is_empty() {
-            let nav = links(&site.header)?;
+            let nav = links(&site.header, 0)?;
             top.push_str(&format!("<nav><ul class=\"nav\">{nav}</ul></nav>"));
         }
         top.push_str("</div></header>");
@@ -1627,7 +1695,7 @@ impl Around {
         if !site.footer.is_empty() {
             foot = format!(
                 "<footer class=\"foot\"><ul>{}</ul></footer>",
-                links(&site.footer)?
+                links(&site.footer, site.header.len())?
             );
         }
         Some(Around {
