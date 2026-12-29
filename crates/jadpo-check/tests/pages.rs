@@ -540,3 +540,15 @@ fn a_list_can_be_put_in_an_order() {
         "`sort:` is about a list, and `GET /api/recipes/{recipe_id}` returns one record",
     );
 }
+
+/// A search has no record to start from.
+#[test]
+fn only_a_buttons_question_starts_as_something() {
+    one(
+        LIST,
+        "    find_by: [course]\n",
+        "    find_by: {\n        course: {\n            starts_as: name\n        }\n    }\n",
+        "journey.form_invalid",
+        "`course` has nothing to start as",
+    );
+}

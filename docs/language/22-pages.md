@@ -3074,7 +3074,9 @@ name in lower_snake_case:
 
 ```jadpo check project=errand-board file=domains/errands/translations/en_gb.jadpo migrate=initial
 translations {
-    see_board: "The board"
+    see_board: "The board" {
+        none: "Nothing to be done."
+    }
     piles: {
         help: "Drag an errand, or move it with the arrow keys."
         moved: "{errand} is in {pile}."

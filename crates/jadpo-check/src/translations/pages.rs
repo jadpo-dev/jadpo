@@ -339,6 +339,10 @@ fn general_words(
                 .as_deref()
                 .and_then(|input| asked_type(lookup, input, &field.name));
             // Only one that is picked has a way to pick nothing.
+            // Several are left open by ticking none.
+            if field.many {
+                continue;
+            }
             let picked = field.choices.is_some()
                 || ty.is_some_and(|ty| {
                     matches!(classify(lookup, &ty), Class::Enum(_))
@@ -387,7 +391,23 @@ fn general_words(
         fact_words(&format!("{key}.each"), page, &rows.facts, say);
         presses(&format!("{key}.each"), &rows.buttons, &row, say);
     }
-    if model.rows().is_some() || matches!(model.shows, Shows::Board(_)) {
+    for order in &model.sort {
+        say(
+            format!("{key}.sort.{}", order.name),
+            Kind::PageWords,
+            &nothing,
+            format!("The order `{}` on the page `{page}`.", order.name),
+        );
+    }
+    if !model.sort.is_empty() {
+        say(
+            format!("{key}.sort"),
+            Kind::PageWords,
+            &nothing,
+            format!("What is said before the orders the page `{page}` can be put in."),
+        );
+    }
+    if model.rows().is_some() || matches!(model.shows, Shows::Board(_) | Shows::Drawn { .. }) {
         say(
             format!("{key}.none"),
             Kind::PageWords,
@@ -479,22 +499,6 @@ fn board_words(
             Kind::PageWords,
             &nothing,
             format!("What the board `{page}` calls every one of them, beside how many there are."),
-        );
-    }
-    if !board.sort.is_empty() {
-        say(
-            format!("{key}.sort"),
-            Kind::PageWords,
-            &nothing,
-            format!("What is said before the orders the board `{page}` can be put in."),
-        );
-    }
-    for order in &board.sort {
-        say(
-            format!("{key}.sort.{}", order.name),
-            Kind::PageWords,
-            &nothing,
-            format!("The order `{}` on the board `{page}`.", order.name),
         );
     }
 }
