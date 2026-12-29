@@ -220,7 +220,7 @@ routes ApiPicnic {
     ),
     (
         "domains/picnic/journeys/have_hamper_delivered.jadpo",
-        "use picnic/entities { Delivery }\nuse picnic/types { DeliveryView }\n\n/// Sends a hamper to someone.\njourney HaveHamperDelivered {\n    path: /deliveries/{delivery_id}\n    load: GET /api/picnic/deliveries/{delivery_id}\n\n    form: {\n        on_submit: POST /api/picnic/hampers/{hamper_id}/send\n        steps: {\n            where_to: {\n                fields: [street]\n            }\n        }\n    }\n\n    rows: DeliveryView.pots\n\n    stages: Delivery.stage {\n        packing: {\n            waits_for: {\n                shop: 1d\n            }\n        }\n        delivered: {\n            ends: Ending.goal\n        }\n    }\n}\n",
+        "use picnic/entities { Delivery }\nuse picnic/types { DeliveryView, HamperView }\n\n/// Sends a hamper to someone.\njourney HaveHamperDelivered {\n    path: /deliveries/{delivery_id}\n    load: GET /api/picnic/deliveries/{delivery_id}\n\n    form: {\n        on_submit: POST /api/picnic/hampers/{hamper_id}/send\n        steps: {\n            where_to: {\n                fields: [street]\n            }\n        }\n        check: {\n            load: GET /api/picnic/hampers/{hamper_id}\n            rows: HamperView.pots\n        }\n    }\n\n    rows: DeliveryView.pots\n\n    stages: Delivery.stage {\n        packing: {\n            waits_for: {\n                shop: 1d\n            }\n        }\n        delivered: {\n            ends: Ending.goal\n        }\n    }\n}\n",
     ),
     (
         "domains/picnic/translations/en_gb.jadpo",
@@ -256,6 +256,8 @@ routes ApiPicnic {
                 }
             }
             check: "Is that right?" {
+                each: "{name}"
+                none: "Nothing in it yet"
                 send: "Send it"
             }
         }
@@ -495,6 +497,12 @@ fn a_form_is_sent_with_what_is_kept() {
     };
     let html = at(&opened(&root, "/deliveries", &cookie), 200, "Where to?");
     let html = at(&go(&html, Some("Mill Lane"), "next"), 200, "Is that right?");
+    // What is in the hamper is above the answers, and no part of what is sent.
+    has(
+        &html,
+        &["<ul class=\"rows\"><li><span>Chutney</span></li></ul><dl class=\"answers\">"],
+    );
+    assert!(!filled(&html).iter().any(|(_, value)| value == "Chutney"));
     let sent = go(&html, None, "send");
     assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
     assert_eq!(

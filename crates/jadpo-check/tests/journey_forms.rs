@@ -1010,3 +1010,40 @@ fn going_back_to_check_needs_something_new_there() {
         )]
     );
 }
+
+#[test]
+fn a_form_lists_what_goes_with_the_answers() {
+    let steps = "        on_submit: ";
+    let one = |check: &str, message: &str| {
+        let written = format!("        check: {{\n{check}        }}\n{steps}");
+        let problems = of_a_workshop(&[(steps, &written)]);
+        let wanted = format!("{JOURNEY} {message}");
+        assert!(problems.contains(&wanted), "{problems:#?}");
+    };
+    let load = "            load: GET /api/repairs/workshops\n";
+    one(
+        "",
+        "journey.form_invalid: `check:` doesn't say what it lists",
+    );
+    one(
+        &format!("{load}            rows: WorkshopView.name\n"),
+        "journey.form_invalid: `GET /api/repairs/workshops` returns the list itself",
+    );
+    one(
+        "            load: GET /api/repairs/mechanics/{mechanic_id}/fee\n",
+        "journey.form_invalid: `check:` doesn't say which list it shows",
+    );
+    one(
+        &format!("{load}            each: {{\n                goes_to: /\n            }}\n"),
+        "journey.form_invalid: A row here only shows something",
+    );
+    // Its words are asked for.
+    let listed = format!("        check: {{\n{load}        }}\n{steps}");
+    let problems = of_a_workshop(&[(steps, &listed)]);
+    for word in ["check.each", "check.none"] {
+        assert!(
+            problems.iter().any(|problem| problem.contains(word)),
+            "{word}: {problems:#?}"
+        );
+    }
+}

@@ -9,8 +9,8 @@ use std::cmp::Ordering;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageFact, PageField, PageFind, PageList, PageOpens, PagePlan, PageSegment, PageSort,
-    PageWords,
+    Asks, PageFact, PageField, PageFind, PageFound, PageList, PageOpens, PagePlan, PageSegment,
+    PageSort, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
@@ -19,7 +19,8 @@ use jadpo_value::{Value, order as value_order};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
 use super::photo;
-use super::{App, Request, percent_encode};
+use super::{App, Request, Response, percent_encode};
+use crate::{Ctx, Executor};
 
 /// What `request`'s address says `page` is searched by, and where in the
 /// list it starts. Anything else there, such as what a mail program adds to
@@ -84,6 +85,13 @@ impl Searched {
         if let Some((name, value)) = &self.after {
             out.push(pair(name, value));
         }
+        (!out.is_empty()).then(|| out.join("&"))
+    }
+
+    /// The query what counts them is asked with, which is the same wherever
+    /// in the list someone is.
+    pub fn counted(&self, page: &PagePlan) -> Option<String> {
+        let out = self.kept(page);
         (!out.is_empty()).then(|| out.join("&"))
     }
 
@@ -153,6 +161,35 @@ impl Searched {
             .chain(self.picked().map(|(name, value)| pair(name, value)))
             .collect()
     }
+}
+
+/// What `counts` answers when it is searched with `query`.
+pub(super) async fn counted(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    (page, counts): (&PagePlan, &PageFound),
+    query: Option<String>,
+) -> Response {
+    let found = forms::call(app, &page.segments, counts.route, request, &[]);
+    let Some((mut call, found)) = found else {
+        return super::runtime_failure(super::INTERNAL_FAULT, request_id, None);
+    };
+    call.query = query;
+    crate::boxed(|| super::limited_request(app, executor, ctx, &call, request_id, found)).await
+}
+
+/// What it answered, read; `None` when it didn't count them.
+pub(super) fn count(app: &App<'_>, counts: &PageFound, answered: &Response) -> Option<Value> {
+    if answered.status != 200 {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&answered.body).ok()?;
+    let mut wrong = Vec::new();
+    app.codecs
+        .read(counts.output, &json, &Path::default(), &mut wrong)
 }
 
 /// What a page's address holds of its own. No field an app declares starts
@@ -291,6 +328,21 @@ pub(super) fn rows(
     answered: &serde_json::Value,
     card: Option<Row<'_>>,
 ) -> Option<String> {
+    let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
+    let mut out = laid(reader, list, answered, card, &pressed)?;
+    out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
+    Some(out)
+}
+
+/// The rows of `list`, each with what `pressed` gives it, or what is said
+/// when there are none.
+pub(super) fn laid(
+    reader: Reader<'_>,
+    list: &PageList,
+    answered: &serde_json::Value,
+    card: Option<Row<'_>>,
+    pressed: &dyn Fn(Row<'_>) -> Option<String>,
+) -> Option<String> {
     let rows = match &list.field {
         Some(field) => answered.get(field)?.as_array()?,
         None => items(answered)?,
@@ -317,12 +369,11 @@ pub(super) fn rows(
             }
             out.push_str(&name(reader, &list.each, list.opens.as_ref(), row, "span")?);
             out.push_str(&facts(reader, &list.facts, &item)?);
-            out.push_str(&row_buttons(reader, shown, &list.buttons, row, card)?);
+            out.push_str(&pressed(row)?);
             out.push_str("</li>");
         }
         out.push_str("</ul>");
     }
-    out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
     Some(out)
 }
 

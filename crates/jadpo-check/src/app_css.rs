@@ -74,23 +74,27 @@ pub fn app_css(db: &dyn Db, project: Project) -> AppCss {
     else {
         return AppCss::default();
     };
-    let journeys: Vec<&str> = project
-        .files(db)
-        .iter()
-        .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
-        .filter_map(|read| Some(read.model.as_ref()?.name.as_str()))
-        .chain(crate::journeys::models(db, project).map(|page| page.name.as_str()))
-        .collect();
+    // A page with a mistake in it is still a page.
+    let mut journeys: Vec<&str> = Vec::new();
+    for file in project.files(db) {
+        let read = crate::journeys::journeys_in(db, project, *file).iter();
+        journeys.extend(read.map(|read| read.name.as_str()));
+        let read = crate::journeys::pages_in(db, project, *file).iter();
+        journeys.extend(read.map(|read| read.name.as_str()));
+    }
     let drawn = crate::journeys::components::classes(db, project);
     check(text, theme(db, project), &journeys, drawn)
 }
 
-fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Vec<String>) -> AppCss {
+/// `drawn` is the classes of the app's own components, or `None` when one of
+/// them has a mistake, which may be what hides its classes.
+fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Option<Vec<String>>) -> AppCss {
+    let whole = drawn.is_some();
     let classes = LOOK_CLASSES
         .iter()
         .map(|name| name.to_string())
         .chain(journeys.iter().map(|name| page_class(name)))
-        .chain(drawn)
+        .chain(drawn.into_iter().flatten())
         .collect();
     let mut colours: Vec<(String, [u8; 3])> = LOOK_COLOURS
         .iter()
@@ -112,6 +116,7 @@ fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Vec<String>) -> Ap
         colours,
         sizes,
         classes,
+        whole,
         declared: BTreeSet::new(),
         used: Vec::new(),
         problems: Vec::new(),
@@ -175,6 +180,8 @@ struct Reader<'t> {
     colours: Vec<(String, [u8; 3])>,
     sizes: Vec<(String, u32)>,
     classes: BTreeSet<String>,
+    /// Whether those are all of them.
+    whole: bool,
     /// Names the CSS gives itself, `--gap: ...`, and those it uses.
     declared: BTreeSet<String>,
     used: Vec<(String, (usize, usize))>,
@@ -327,7 +334,7 @@ impl<'t> Reader<'t> {
             let (Token::Delim('.'), Token::Ident(class)) = (&dot.token, &name.token) else {
                 continue;
             };
-            if self.classes.contains(class.as_ref()) {
+            if !self.whole || self.classes.contains(class.as_ref()) {
                 continue;
             }
             let next = match nearest(class, self.classes.iter().map(String::as_str)) {
@@ -633,7 +640,7 @@ mod tests {
             sizes: vec![("poster".to_string(), 320)],
             ..Theme::default()
         };
-        check(css, &theme, &["PlaceOrder"], Vec::new())
+        check(css, &theme, &["PlaceOrder"], Some(Vec::new()))
             .problems
             .into_iter()
             .map(|problem| format!("{}: {}", problem.rule.id, problem.message))
@@ -717,7 +724,7 @@ mod tests {
     #[test]
     fn the_closest_name_is_offered() {
         let next = |css: &str| {
-            let found = check(css, &Theme::default(), &["PlaceOrder"], Vec::new()).problems;
+            let found = check(css, &Theme::default(), &["PlaceOrder"], Some(Vec::new())).problems;
             found[0]
                 .next
                 .as_ref()
@@ -772,7 +779,13 @@ mod tests {
 
     #[test]
     fn an_app_with_no_page_has_nothing_to_style() {
-        let found = check("h1 { color: inherit }", &Theme::default(), &[], Vec::new()).problems;
+        let found = check(
+            "h1 { color: inherit }",
+            &Theme::default(),
+            &[],
+            Some(Vec::new()),
+        )
+        .problems;
         assert_eq!(found.len(), 1);
     }
 }

@@ -11,6 +11,7 @@ use jadpo_syntax::ast::{self, AstNode, Expr, MemberItem};
 
 use super::button::Page;
 use super::components::uses::UseModel;
+use super::general::Listing;
 use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
@@ -18,7 +19,7 @@ use crate::tree;
 use crate::types::{FieldDef, FieldsBase, Prim, Ty, TypeView};
 
 /// What a `form:` holds.
-const ITEMS: [&str; 4] = ["on_submit", "steps", "agrees_to", "if_refused"];
+const ITEMS: [&str; 5] = ["on_submit", "steps", "check", "agrees_to", "if_refused"];
 
 /// What a step holds.
 const STEP_ITEMS: [&str; 1] = ["fields"];
@@ -40,6 +41,9 @@ const STARTS_AS: &str = "starts_as";
 
 /// What something agreed to holds.
 const AGREED_ITEMS: [&str; 2] = ["from", "name"];
+
+/// What a form lists where its answers are looked over.
+const CHECK_ITEMS: [&str; 3] = ["load", "rows", "each"];
 
 /// Where a form's answers are looked over before they are sent, as
 /// `back_to:` names it.
@@ -71,6 +75,26 @@ const AGREED: Named = Named {
     example: "GET",
     reason: "What someone agrees to is what one of the app's `GET` routes returns as they look over their answers.",
 };
+
+const CHECKED: Named = Named {
+    item: "load",
+    takes: Takes::Get,
+    example: "GET",
+    reason: "What someone looks over is what one of the app's `GET` routes returns, such as what is in their basket.",
+};
+
+/// What a form lists beside the answers as they are looked over (area 22,
+/// "Showing what they are about to send").
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct CheckModel {
+    /// The route that returns it, as `GET /baskets/{basket_id}`.
+    pub load: String,
+    /// The answers its path is filled from.
+    pub given: Vec<String>,
+    /// The record the route returns, or each row when it returns a list.
+    pub output: String,
+    pub rows: Listing,
+}
 
 /// Where a field's choices come from.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -148,6 +172,8 @@ pub struct FormModel {
     pub on_submit: String,
     pub steps: Vec<StepModel>,
     pub agreed: Vec<AgreedModel>,
+    /// What is listed as the answers are looked over.
+    pub check: Option<CheckModel>,
     /// Each failure the person can put right, and the field to go back to,
     /// or `check`, where the answers are looked over.
     pub refused: Vec<(String, String)>,
@@ -270,7 +296,18 @@ impl<'a> Reader<'a> {
         let agreed = agrees.map_or_else(Vec::new, |(entries, key)| {
             self.agreed(entries, key, (input, fields), &asked)
         });
-        let refused = self.refused(get("if_refused"), key, route, (&asked, !shown.is_empty()));
+        let check = get(CHECK);
+        let shows = !shown.is_empty() || check.is_some();
+        let check = check.and_then(|(member, key)| {
+            let answers = Answers {
+                input,
+                fields,
+                before: &asked,
+                page: None,
+            };
+            self.checked(&member, key, &answers)
+        });
+        let refused = self.refused(get("if_refused"), key, route, (&asked, shows));
         if self.out.len() > before {
             return None;
         }
@@ -278,6 +315,7 @@ impl<'a> Reader<'a> {
             on_submit: label,
             steps,
             agreed,
+            check,
             refused,
             opens: opens?,
         })
@@ -883,7 +921,166 @@ impl<'a> Reader<'a> {
             );
             return None;
         }
-        Some(out)
+        self.sought(route, at, answers, &mut out).then_some(out)
+    }
+
+    /// The fields of a `GET` route's input that answers of their names fill,
+    /// put in `out`; whether nothing it needs is left without one.
+    fn sought(
+        &mut self,
+        route: &RouteModel,
+        at: Span,
+        answers: &Answers<'_>,
+        out: &mut Vec<String>,
+    ) -> bool {
+        let Some(input) = route.input.as_deref() else {
+            return true;
+        };
+        let several =
+            |field: &FieldDef| matches!(self.lookup.structure(&field.declared), Ty::List(_));
+        for wants in self.lookup.fields(input).unwrap_or_default() {
+            let field = answers
+                .fields
+                .iter()
+                .find(|field| field.name == wants.name && field.header.is_none())
+                .filter(|_| wants.header.is_none())
+                .filter(|_| answers.before.iter().any(|(held, _)| *held == wants.name))
+                .filter(|field| !several(field) && !several(wants));
+            let name = &wants.name;
+            let (label, reason, next) = match field {
+                Some(field)
+                    if field.declared.strip_nullable() != wants.declared.strip_nullable() =>
+                {
+                    (
+                        "another kind of value",
+                        "An answer fills the field of its name only when both are of the same type.",
+                        format!(
+                            "Give `{}.{name}` and `{input}.{name}` the same type",
+                            answers.input
+                        ),
+                    )
+                }
+                Some(field) if required(wants) && !required(field) => (
+                    "may have no answer",
+                    "An answer that can be left out can't be what the next one depends on.",
+                    format!("Make `{input}.{name}` one that can be left out too"),
+                ),
+                Some(_) => {
+                    out.push(name.clone());
+                    continue;
+                }
+                None if required(wants) => (
+                    "needs a value",
+                    "What a route needs in its input comes from an earlier answer of the same name.",
+                    format!(
+                        "Ask for `{name}` before this, or make `{input}.{name}` `optional: true`"
+                    ),
+                ),
+                None => continue,
+            };
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `{}` its `{name}`", route.label()),
+                (at, label),
+                reason,
+                next,
+            );
+            return false;
+        }
+        true
+    }
+
+    /// `check: { load: GET /baskets/{basket_id} rows: BasketView.lines }`:
+    /// what the page lists as the answers are looked over.
+    fn checked(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        answers: &Answers<'_>,
+    ) -> Option<CheckModel> {
+        let items = self.items(member.block(), "a form's `check:`", &CHECK_ITEMS, &[]);
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        let Some((_, load, load_key)) = get("load") else {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                "`check:` doesn't say what it lists",
+                (key, "needs `load:`"),
+                CHECKED.reason,
+                "Write `check: { load: GET /<path> rows: <Output>.<field> }`, or remove `check:`",
+            );
+            return None;
+        };
+        let load_at = load
+            .value()
+            .map_or_else(|| load_key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(load, load_key.clone(), &CHECKED)?;
+        let given = self.given(route, load_at.clone(), answers)?;
+        let rows = get("rows");
+        let known = |ty: &Ty| match ty {
+            Ty::Named(name) if self.lookup.fields(name).is_some() => Some(name.clone()),
+            _ => None,
+        };
+        let (output, field, item) = match &route.output {
+            Some(Ty::List(item)) if known(item).is_some() => {
+                let item = known(item)?;
+                if let Some((_, _, span)) = rows {
+                    self.report(
+                        &rule::JOURNEY_FORM_INVALID,
+                        format!("`{label}` returns the list itself"),
+                        (span.clone(), "nothing to pick a list from"),
+                        "`rows:` names the field of a record that holds the list.",
+                        "Remove `rows:`",
+                    );
+                    return None;
+                }
+                (item.clone(), None, item)
+            }
+            Some(output) if known(output).is_some() => {
+                let output = known(output)?;
+                let Some((_, rows, rows_key)) = rows else {
+                    self.report(
+                        &rule::JOURNEY_FORM_INVALID,
+                        "`check:` doesn't say which list it shows",
+                        (load_at, "returns one record"),
+                        "`rows:` names the field of the record that holds the list.",
+                        format!("Add `rows: {output}.<field>`"),
+                    );
+                    return None;
+                };
+                let (field, item) = self.rows(rows, rows_key.clone(), &output)?;
+                (output, Some(field), item)
+            }
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{label}` returns nothing to list"),
+                    (load_at, "not a list, or a record with one"),
+                    CHECKED.reason,
+                    "Name a route whose `output:` is a `List`, or a type with a field that is one",
+                );
+                return None;
+            }
+        };
+        let each = get("each").map(|(_, member, span)| (member, span.clone()));
+        let rows = self.each(each.clone(), field, &item, &[], None);
+        if let Some((_, span)) = each
+            && (rows.opens.is_some() || !rows.buttons.is_empty())
+        {
+            self.report(
+                &rule::JOURNEY_FORM_INVALID,
+                "A row here only shows something",
+                (span, "opens a page, or has buttons"),
+                "Someone looking over their answers hasn't sent them yet, and would lose them by going to another page.",
+                "Remove `goes_to:` and `actions:` from this `each:`",
+            );
+            return None;
+        }
+        Some(CheckModel {
+            load: label,
+            given,
+            output,
+            rows,
+        })
     }
 
     /// `agrees_to:`: what the page shows beside the answers as they are

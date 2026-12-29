@@ -6,7 +6,8 @@
 
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageAgreed, PageBasket, PageChoices, PageField, PageForm, PageSegment, PageStep,
+    Asks, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm, PageSegment,
+    PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
@@ -1118,9 +1119,10 @@ async fn offered(
         }
         let row = values.clone();
         values.extend(kept);
-        let Some((call, found)) = call(app, address, choices.route, request, &values) else {
+        let Some((mut call, found)) = call(app, address, choices.route, request, &values) else {
             return Err(asking.cant_ask(&choices.given));
         };
+        call.query = super::pages::sought(app.table, choices.route, &row);
         let answered =
             crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
         if super::kept::over(app.table, address, choices.route, &row, &answered).is_some() {
@@ -1152,23 +1154,27 @@ struct Agreed {
     sent: String,
 }
 
-/// What `agreed` is now, with the cookies its route's call set. What the
-/// browser keeps is made if it has none, as sending the form would.
-async fn agreed_now(
+/// What `route` answers now, with the cookies its call set. What the browser
+/// keeps is made if it has none, as sending the form would.
+async fn answered_now(
     app: &App<'_>,
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
     asking: Asking<'_>,
-    agreed: &PageAgreed,
+    (route, given): (u32, &[String]),
     (key, csrf): (&str, Option<&str>),
-) -> Result<(Option<Agreed>, Vec<(String, String)>), Refused> {
-    let row = asking.values(&agreed.given);
-    if row.iter().any(|(_, value)| value.is_empty()) {
-        return Err(asking.cant_ask(&agreed.given));
+) -> Result<(Vec<u8>, Vec<(String, String)>), Refused> {
+    let row = asking.values(given);
+    let takes = app.table.routes.get(route as usize);
+    let empty = |(name, value): &(String, String)| {
+        value.is_empty() && takes.is_none_or(|route| super::pages::in_path(route, name))
+    };
+    if row.iter().any(empty) {
+        return Err(asking.cant_ask(given));
     }
     let calling = super::pages::Calling {
         address: &[],
-        number: agreed.route,
+        number: route,
         row: &row,
         body: None,
         key: Some(key),
@@ -1178,16 +1184,18 @@ async fn agreed_now(
     let (answered, cookies) =
         super::pages::called_with_kept(app, executor, ctx, asking.request, request_id, &calling)
             .await
-            .map_err(|response| Refused::of(&agreed.given, *response))?;
+            .map_err(|response| Refused::of(given, *response))?;
     if answered.status != 200 {
-        return Err(Refused::of(&agreed.given, answered));
+        return Err(Refused::of(given, answered));
     }
-    shown(app, asking.reader, agreed, &answered.body)
-        .map(|shown| (shown, cookies))
-        .ok_or_else(|| Refused {
-            answer: None,
-            response: Box::new(cant(request_id)),
-        })
+    Ok((answered.body, cookies))
+}
+
+/// What a form lists as its answers are checked, from what its route
+/// `answered`.
+fn listed_above(reader: Reader<'_>, shows: &PageChecked, answered: &[u8]) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
+    super::listing::laid(reader, &shows.list, &json, None, &|_| Some(String::new()))
 }
 
 /// What `answered` says of `agreed`, or nothing when that is empty.
@@ -1333,6 +1341,8 @@ struct Drawing<'a> {
     alert: Option<String>,
     /// What is shown where the answers are checked, as it is now.
     agreed: Vec<Agreed>,
+    /// What is listed above them there, as HTML.
+    above: String,
     /// Each question a component of the app's own draws, as it drew it.
     elements: Vec<(String, String)>,
     checked: bool,
@@ -1459,6 +1469,7 @@ async fn stepped(
         wrong: Vec::new(),
         alert: None,
         agreed: Vec::new(),
+        above: String::new(),
         elements: Vec::new(),
         checked: field(CHECKED).is_some(),
         key,
@@ -1563,12 +1574,32 @@ async fn stepped(
                 }
                 let sending = (drawing.key.clone(), drawing.csrf);
                 let mut refusal = None;
-                for agreed in &form.agreed {
-                    let sending = (sending.0.as_str(), sending.1);
-                    match agreed_now(app, executor, ctx, asking, agreed, sending).await {
-                        Ok((shown, cookies)) => {
-                            drawing.agreed.extend(shown);
+                let sending = (sending.0.as_str(), sending.1);
+                let above = form.shows.iter().map(|shows| (shows.route, &shows.given));
+                let agreed = form.agreed.iter().map(|held| (held.route, &held.given));
+                for (at, (route, given)) in above.chain(agreed).enumerate() {
+                    let of = (route, given.as_slice());
+                    match answered_now(app, executor, ctx, asking, of, sending).await {
+                        Ok((body, cookies)) => {
                             rekeyed.extend(cookies);
+                            // The list is asked for first, when there is one.
+                            let drawn = match at.checked_sub(usize::from(form.shows.is_some())) {
+                                None => form.shows.as_ref().and_then(|shows| {
+                                    drawing.above = listed_above(reader, shows, &body)?;
+                                    Some(())
+                                }),
+                                Some(at) => form.agreed.get(at).and_then(|agreed| {
+                                    drawing.agreed.extend(shown(app, reader, agreed, &body)?);
+                                    Some(())
+                                }),
+                            };
+                            if drawn.is_none() {
+                                refusal = Some(Refused {
+                                    answer: None,
+                                    response: Box::new(cant(request_id)),
+                                });
+                                break;
+                            }
                         }
                         Err(refused) => {
                             refusal = Some(refused);
@@ -1741,6 +1772,7 @@ impl Drawing<'_> {
         self.code.clone_from(&refusal.response.code);
         self.alert = None;
         self.agreed.clear();
+        self.above.clear();
         self.wrong = vec![(name.clone(), words)];
         true
     }
@@ -1943,6 +1975,7 @@ impl Drawing<'_> {
 
     fn check(&self, reader: Reader<'_>, listed: &Listed, out: &mut String) -> Option<()> {
         let change = reader.own("page_change", &[])?;
+        out.push_str(&self.above);
         out.push_str("<dl class=\"answers\">");
         for asked in self.form.steps.iter().flat_map(|step| &step.fields) {
             let label = reader.says(&asked.label)?;

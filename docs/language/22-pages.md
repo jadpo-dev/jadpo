@@ -375,6 +375,10 @@ journey GetCoat {
 | `name: CostView.cost` | The field of that route's output to show. |
 | `back_to: check` | Goes back to their answers, which show the new price to agree to. |
 
+An answer fills the placeholder of its name in the route's path, or the field
+of its name in the route's `input:`. An enum can't be in a path, so a route
+whose price depends on one takes it in its `input:`.
+
 Jadpo sends what was shown and never decides whether it still holds. That is
 the action's to do, by comparing it with the price now:
 
@@ -388,6 +392,62 @@ if (agreed_cost != current_cost) {
 
 What someone sends can be changed on its way, so an action never charges
 `input.cost` without this comparison.
+
+### Showing what they are about to send
+
+`check:` lists what goes with their answers as they look them over, such as
+what is in their basket:
+
+```jadpo fragment
+journey BuyClothes {
+    ...
+    form: {
+        on_submit: POST /api/baskets/{basket_id}/buy
+        steps: {
+            ...
+        }
+        check: {
+            load: GET /api/baskets/{basket_id}
+            rows: BasketView.lines
+            each: {
+                photo: LineView.photo
+                show: [how_many, price]
+            }
+        }
+    }
+    ...
+}
+```
+
+`load:` is a route that returns the list, or a record that holds it, which
+`rows:` then names. Its path can use their answers and what the browser
+[keeps](#kept-between-visits). `each:` takes the `photo:` and `show:` of [a
+list's rows](#general-pages). It takes no `goes_to:` and no `actions:`, since
+going to another page would lose what they typed.
+
+The words go beside `send:`:
+
+```jadpo fragment
+translations {
+    buy_clothes: {
+        form: {
+            check: "Is this right?" {
+                each: "{name}, {size}" {
+                    show: {
+                        how_many: "How many"
+                        price: "Price"
+                    }
+                }
+                none: "Your basket is empty"
+                send: "Buy now"
+            }
+        }
+    }
+}
+```
+
+What is listed is read again each time the page is shown, and isn't sent. When
+someone must be told that it changed, use `agrees_to:` too.
 
 ### What the compiler checks in a form
 
@@ -405,7 +465,8 @@ What someone sends can be changed on its way, so an action never charges
   [keeps](#kept-between-visits). When both have the name, the answer is used.
 - **What someone agrees to can be read and sent.** It is text, a number, money
   or a date that is never empty, and the route takes the same type.
-- **`back_to: check` shows something new,** so the form has `agrees_to:`.
+- **`back_to: check` shows something new,** so the form has `agrees_to:` or
+  `check:`.
 - **Sending it opens the page.** The route returns what the page's address
   needs: a field with the placeholder's name, or the only one of its type.
 - **Every value of an enum it asks for has words**, so nobody chooses between
@@ -957,6 +1018,7 @@ form: {
 | `left: { some: none: short: }` | How many are left, that none are, and in a basket, that too few are. | yes, with `left:` |
 | `agrees_to:` | What each thing they agree to is called, by its field: `agrees_to: { cost: "To pay" }`. | yes, with `agrees_to:` |
 | `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
+| `each:` and `none:` in `check:` | What each row listed there is called, and what is said when there are none. | yes, with `check:` in the form |
 
 A choice's words may write what its route returns for it, as in
 `add: "Add {name}"`. The rest of a form's words can't write any value,
@@ -1279,7 +1341,8 @@ show_recipe: "{name}" {
 | `fields:` | What each answer in `find_by:` is called, with an optional `hint:`. | yes, with `find_by:` |
 | `any:` | What leaving a choice open is called. | yes, for an enum or a `Bool` |
 | `find:` | The button that searches. | yes, with `find_by:` |
-| `each:`, and its `say:` | What a row is called, and the text under it. | yes, for a list; `say:` is optional |
+| `found:` | How many there are. | yes, with `found:` |
+| `each:`, and its `say:` | What a row is called, and the text under it, which may be a price: `say: "{price}"`. | yes, for a list; `say:` is optional |
 | `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
 | `none:` | What an empty list says. | yes, for a list |
 | `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
@@ -1320,6 +1383,37 @@ show_recipe: "{name}" {
   ordinary link.
 - **A link is checked.** An address no page of the app has is
   [`page.link_invalid`](../errors/page.link_invalid.md).
+
+### How many there are
+
+`found:` names a route that counts what the list has, and the page says it above
+the rows:
+
+```jadpo fragment
+page SeeRecipes {
+    path: /recipes
+    load: GET /api/recipes
+    find_by: [course]
+    found: GET /api/recipes/count
+}
+```
+
+The route returns an `Output` with the number in it, from [a query that
+counts](06-reads-and-writes.md#counts-sums-and-groups). The words may write any
+field of that `Output`:
+
+```jadpo fragment
+see_recipes: "What to cook" {
+    found: "Recipes: {how_many}"
+}
+```
+
+- **It is searched as the page is.** Its `input:` has every field of `find_by:`,
+  so the number is always of what the filters let through.
+- **It is one more query each time the page opens,** which reads every record
+  that fits. Leave it out of a list so long that counting is slow.
+- **The list doesn't wait on it being right.** When the count fails, the page
+  is shown without it.
 
 ### What a page is about
 
@@ -3761,6 +3855,10 @@ order's page has a larger heading:
 }
 ```
 
+The header and footer stay one width, `72rem`, whatever page they are on. When
+your own pages have another width, give them the same one:
+`.site > div, .foot > ul { max-width: var(--shop) }`.
+
 Your CSS always wins over Jadpo's, whatever the selectors. It is sent inside
 the page with its comments left out.
 
@@ -3787,6 +3885,7 @@ classes, which stay the same from release to release:
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.links` | A page's links to other pages |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
+| `.found` | How many a list has |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
 
 **What `jadpo check` refuses:**
@@ -3816,12 +3915,14 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `journey`, its address, its route and its stages | Built, and drawn. |
 | A journey's words, in each language | Built, and drawn. |
 | A journey's form, with choices and baskets | Built, and drawn. |
+| What is about to be sent, listed as the answers are checked, `check:` | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | A button that leaves for another site, `leaves_for:` | Built. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
+| How many a list has, `found:` | Built, and drawn. |
 | `only:` on a general page | Not built yet. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |

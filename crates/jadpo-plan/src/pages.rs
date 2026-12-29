@@ -21,10 +21,10 @@ use jadpo_graph::TypeRef;
 use jadpo_std::Builtin;
 use jadpo_std::http::{Codec, CodecId, IdentityPlan, MagicLinkStep, ProviderStep, RouteTable, Run};
 use jadpo_std::pages::{
-    Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChoices, PageCounts,
-    PageFact, PageField, PageFind, PageForm, PageKept, PageLeave, PageLeft, PageLink, PageList,
-    PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal, PageSegment, PageSite,
-    PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
+    Asks, FormWords, PageAgreed, PageBasket, PageBoard, PageButton, PageChecked, PageChoices,
+    PageCounts, PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLeave, PageLeft,
+    PageLink, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePlan, PageRefusal,
+    PageSegment, PageSite, PageSort, PageStage, PageStep, PageWords, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 
@@ -749,6 +749,20 @@ impl Page<'_> {
                     })
                 })
                 .collect::<Option<_>>()?,
+            shows: match &form.check {
+                Some(check) => {
+                    let route = self.route(&check.load)?;
+                    let held = self.table.routes.get(route as usize)?.output?;
+                    let at = format!("{key}.check");
+                    let none = self.entry(&format!("{at}.none"))?;
+                    Some(PageChecked {
+                        route,
+                        given: check.given.clone(),
+                        list: self.list(&at, &check.output, &check.rows, held, Some(none), None)?,
+                    })
+                }
+                None => None,
+            },
         })
     }
 
@@ -896,6 +910,7 @@ impl Page<'_> {
                 None => None,
             },
             board: None,
+            found: None,
             sort: None,
             nothing: None,
             component: match &model.component {
@@ -1172,6 +1187,17 @@ impl Page<'_> {
             },
             component,
             find,
+            found: match &model.found {
+                Some(found) => {
+                    let route = self.route(&found.load)?;
+                    Some(PageFound {
+                        route,
+                        output: self.table.routes.get(route as usize)?.output?,
+                        words: word("found")?,
+                    })
+                }
+                None => None,
+            },
             links: model
                 .links
                 .iter()

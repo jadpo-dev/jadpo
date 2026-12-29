@@ -116,6 +116,7 @@ main:has(.board,.counts){max-width:72rem}
 .counts a:hover{background:var(--panel)}
 .counts span{margin-inline-start:.25rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .counts [aria-current]{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}
+.found{margin-top:1rem;color:var(--muted);font-variant-numeric:tabular-nums}
 .sorts{display:flex;flex-wrap:wrap;gap:.25rem 1rem;margin-top:1rem;font-size:.875rem;line-height:1.4286}
 .sorts span{color:var(--muted)}
 .sorts span,.sorts a{padding:.375rem 0}

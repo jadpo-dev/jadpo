@@ -60,10 +60,23 @@ pub struct PagePlan {
     pub nothing: Option<TranslationEntry>,
     /// What it is searched by.
     pub find: Option<PageFind>,
+    /// What counts all that its list has.
+    #[serde(default)]
+    pub found: Option<PageFound>,
     /// The app's own component it is drawn with.
     pub component: Option<PageComponent>,
     /// The other pages it leads to.
     pub links: Vec<PageLink>,
+}
+
+/// How many there are of what a page lists (area 22, "How many there are").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageFound {
+    /// The route that counts them, by its number, and what its answer is
+    /// read with.
+    pub route: u32,
+    pub output: CodecId,
+    pub words: TranslationEntry,
 }
 
 /// What every page of the app has (area 22, "On every page").
@@ -210,6 +223,20 @@ pub struct PageForm {
     /// What is shown beside the answers as they are checked, and sent with
     /// them.
     pub agreed: Vec<PageAgreed>,
+    /// What is listed above the answers as they are checked.
+    #[serde(default)]
+    pub shows: Option<PageChecked>,
+}
+
+/// What a form lists as its answers are checked, such as what is in the
+/// basket (area 22, "Showing what they are about to send").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageChecked {
+    /// The route that returns it, by its number, and the answers its path is
+    /// filled from.
+    pub route: u32,
+    pub given: Vec<String>,
+    pub list: PageList,
 }
 
 /// A field of a form's input that nobody fills in, such as what they will
@@ -380,7 +407,8 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 38] = [
+pub const LOOK_CLASSES: [&str; 39] = [
+    "found",
     "site",
     "home",
     "nav",
