@@ -223,9 +223,7 @@ impl Share {
         if held == 0 && idle == 0 && store.open() >= shared.each.get() {
             return Turn::Wait(None);
         }
-        let stores = self.stores();
-        let resting: usize = stores.iter().map(|store| store.idle()).sum();
-        let free = (shared.limit.get() + resting).saturating_sub(shared.open.get());
+        let free = (shared.limit.get() + self.idle()).saturating_sub(shared.open.get());
         if free < self.free_for(held) {
             return Turn::Wait(None);
         }
@@ -240,7 +238,7 @@ impl Share {
             return Turn::Wait(None);
         }
         let mut soonest = None;
-        for other in stores.iter().filter(|other| other.idle() > 0) {
+        for other in self.stores().iter().filter(|other| other.idle() > 0) {
             let rested = other.rested().unwrap_or_default();
             if held > 0 || rested >= RESTED || other.open() >= store.open() + 2 {
                 // Its place comes back once its socket has closed, which
@@ -254,6 +252,16 @@ impl Share {
         Turn::Wait(soonest)
     }
 
+    /// How many connections its stores have idle between them. Every
+    /// request asks, so it makes no list of them.
+    fn idle(&self) -> usize {
+        let stores = self.0.stores.borrow();
+        let stores = stores.iter().filter_map(Weak::upgrade);
+        stores.map(|store| store.idle()).sum()
+    }
+
+    /// Its stores, listed so that one can close a connection, which may
+    /// come back to this share.
     fn stores(&self) -> Vec<Rc<dyn Store>> {
         self.0
             .stores
