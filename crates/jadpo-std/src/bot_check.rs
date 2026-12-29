@@ -38,7 +38,8 @@ pub const ANSWERS: [&str; 3] = [PASSED, FAILED, UNAVAILABLE];
 pub const TOKEN_LIMIT: usize = 2048;
 
 /// A value the mapping gives the operation's input: data, never code.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Mapped {
     /// The value of the setting numbered here, from the connection's
     /// setting of the package (`settings.site_key`).
@@ -55,7 +56,8 @@ pub enum Mapped {
 }
 
 /// How the bot check is made through its connection's package.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct BotCheckPlan {
     /// The connection `bot_check:` names.
     pub connection: String,
@@ -77,7 +79,8 @@ pub struct BotCheckPlan {
 }
 
 /// A score's place in the answer and the threshold it must reach.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ScorePlan {
     pub at: Vec<String>,
     pub threshold: Mapped,

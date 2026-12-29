@@ -2994,6 +2994,7 @@ dependencies = [
  "jadpo-graph",
  "jadpo-sql",
  "jadpo-std",
+ "serde",
 ]
 
 [[package]]
@@ -3047,6 +3048,7 @@ dependencies = [
  "html5ever",
  "idna",
  "jadpo-std-data",
+ "jadpo-std-derive",
  "regex",
  "serde",
  "serde_json",
@@ -3056,6 +3058,10 @@ dependencies = [
 [[package]]
 name = "jadpo-std-data"
 version = "0.10.1"
+
+[[package]]
+name = "jadpo-std-derive"
+version = "0.9.0"
 
 [[package]]
 name = "jadpo-syntax"

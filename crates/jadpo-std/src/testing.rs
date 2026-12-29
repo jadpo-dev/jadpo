@@ -13,13 +13,14 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::embed::PromptRecording;
 use crate::provider::RecordedPlan;
 
 /// The dev and test section: see the module.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TestingPlan {
     /// Each test's number among the callables, by its identity key
     /// (`test main "a large size is rejected"`): the other callables'
@@ -50,7 +51,8 @@ pub struct TestingPlan {
 /// The test generated for a person entity (chunk W2b): data builders the
 /// runner calls make the person and a record of each kind that belongs to
 /// them, then the person is erased, and their export must hold nothing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ErasureTest {
     /// The person entity, by name: `User`.
     pub person: String,
@@ -63,7 +65,8 @@ pub struct ErasureTest {
 
 /// One record the test makes, through its entity's create, as a data
 /// builder makes one (area 13, "Data builders").
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Making {
     /// Its entity, by name.
     pub entity: String,
@@ -76,7 +79,8 @@ pub struct Making {
 }
 
 /// Why the test makes a record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Role {
     /// The person's own record, which the test erases.
     Person,
@@ -91,7 +95,8 @@ pub enum Role {
 }
 
 /// What fills one input of a create the test makes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Fill {
     /// `none`, for a field that may be absent.
     Absent,
@@ -109,7 +114,8 @@ pub enum Fill {
 }
 
 /// What a test gives itself (area 13, "Test settings").
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TestSetup {
     /// The settings its `config:` changes, each by its number in the
     /// plan's settings with its value in a variable's spelling, read as

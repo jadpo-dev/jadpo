@@ -74,7 +74,8 @@ impl Step {
 
 /// What the steps need of the application: where its requests are kept,
 /// whose they are, how to reach the person and what an export needs.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PrivacySteps {
     /// The store `jadpo_privacy_requests` is in: the person entity's.
     pub store: String,
@@ -95,7 +96,8 @@ pub struct PrivacySteps {
 }
 
 /// `privacy: { exports: { store: keep: link: } }`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Exports {
     /// The store of files the encrypted exports are in.
     pub store: String,
@@ -107,7 +109,8 @@ pub struct Exports {
 
 /// An entity an erasure keeps because a law says so, as the completion
 /// email lists it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Kept {
     pub entity: String,
     /// Its entry in its domain's language files.

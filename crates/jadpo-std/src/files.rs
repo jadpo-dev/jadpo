@@ -409,7 +409,8 @@ pub fn upload_field(operation: &str) -> Option<&str> {
 
 /// One `Entity.field_upload()` (area 16, "Uploading"): the field's
 /// settings the slot is signed for, and who may ask for one.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct UploadPlan {
     /// The field, `PriceSheet.sheet`, which the slot's token is good for
     /// and no other.
@@ -527,7 +528,10 @@ pub const UNHELD_KEPT_MS: i64 = 24 * 60 * 60 * 1000;
 /// only once none of them holds it: the first database, the one a put
 /// records its file in, is where deleting one file is decided, one
 /// deletion at a time.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FilesPlan {
     /// By the files connection's name, the database stores counting its
     /// files' holders: the first entity's store, in entity name order,
@@ -625,7 +629,8 @@ pub fn is_fixture_name(name: &str) -> bool {
 /// store is sent answers `unavailable`, or every write `storage_full`,
 /// for the rest of the test. The operation it is scripted as is
 /// [`WHOLE_STORE`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum StoreFails {
     /// The store can't be reached: every read and every write answers
     /// `unavailable`.
@@ -671,7 +676,8 @@ pub const WHOLE_DISK: u32 = 1_000_000;
 /// and, for the disk driver, the folder it keeps files under in
 /// production (`jadpo dev` keeps them under `.jadpo/files/<name>`) and
 /// its free-space floor, in millionths of the disk ([`WHOLE_DISK`]).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FilesConnection {
     pub name: String,
     pub driver: Driver,

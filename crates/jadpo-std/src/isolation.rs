@@ -17,8 +17,9 @@
     Ord,
     Hash,
     serde::Serialize,
-    serde::Deserialize,
+    jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Isolation {
     /// Each statement sees what was committed before it began: for an
     /// action that loads no record, itself or through any action it calls.

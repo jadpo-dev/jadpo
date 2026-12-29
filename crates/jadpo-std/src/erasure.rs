@@ -54,7 +54,8 @@ pub fn object_fields(name: &str) -> Option<&'static [(&'static str, Part)]> {
 
 /// A person entity's `export` (area 15, "Export"): whether the caller may
 /// read the person's record, and then what is read of each kind of data.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ExportPlan {
     /// The person's own entity, as the export names it.
     pub entity: String,
@@ -69,7 +70,8 @@ pub struct ExportPlan {
 }
 
 /// One entity's records in an export.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ExportPart {
     /// The entity, as the export names its list.
     pub entity: String,
@@ -83,7 +85,8 @@ pub struct ExportPart {
 
 /// How long one kind of data is kept and who receives it (area 15,
 /// "Export").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ExportKind {
     pub entity: String,
     /// Its `retention:` and its fields', empty when kept until erased.
@@ -93,7 +96,8 @@ pub struct ExportKind {
 }
 
 /// One `retention:` an export reports.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ExportRetention {
     /// The field it clears, or none when it deletes the record.
     pub field: Option<String>,
@@ -140,7 +144,10 @@ pub fn provider_subscriber(connection: &str) -> String {
 pub const PAYLOAD_KEYS: &str = "keys";
 
 /// An erasure in every store it reaches, and where the log is kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ErasurePlan {
     /// Each person entity, by name.
     pub people: Vec<PersonPlan>,
@@ -162,7 +169,10 @@ pub struct ErasurePlan {
 /// The log served to a backup service's own key (area 15, "What a backup
 /// service reads"; chunk O5): `GET <path>`, `Authorization: Bearer` the
 /// value of the `SigningKey` setting numbered `key`, or its `_PREVIOUS`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct LogReader {
     /// `["privacy", "erasure-log"]`, under `privacy: { path: }`.
     pub path: Vec<String>,
@@ -195,7 +205,8 @@ impl ErasurePlan {
 /// A connection's call that erases a person at its provider (area 15,
 /// "Erasure at providers"): its package's `erasure: { call: by: }` and the
 /// connection's `erasure: { key: }`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ProviderErasure {
     pub connection: String,
     /// `customers.delete`.
@@ -208,7 +219,8 @@ pub struct ProviderErasure {
 }
 
 /// One person entity's erasure.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PersonPlan {
     /// Its name, as `PersonErased` gives it.
     pub entity: String,
@@ -248,7 +260,8 @@ impl PersonPlan {
 }
 
 /// One person's erasure in one store, as one statement.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct StoreErasure {
     pub store: String,
     /// Finds the person by their `id` (`WriteSource::Input(0)`) and does
@@ -265,7 +278,8 @@ pub struct StoreErasure {
 }
 
 /// Where the log is kept (area 15, "What erasure doesn't rewrite").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum ErasureLog {
     /// `jadpo_erasure_log` in this database, which holds no person's
     /// records.

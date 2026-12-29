@@ -26,7 +26,8 @@ pub const MOST_DIMENSIONS: u64 = 16_000;
 
 /// One `ai.embed(text, as: V)` or `ai.embed_all(texts, as: V)` call's
 /// site, decoded (area 21, "The `ai` capability").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EmbedSite {
     /// The number of `V` in the JSON table, whose codec reads each vector
     /// the model answers with, its length and direction checked as
@@ -58,7 +59,8 @@ pub const VERSION: &str = "version";
 /// which a test's `fakes: { ai.<prompt>: [recorded("<name>")] }` answers
 /// with, and every build decodes through each type the prompt is asked
 /// for as.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PromptRecording {
     /// Its path in the project.
     pub file: String,

@@ -1,0 +1,23 @@
+[package]
+name = "jadpo-std-derive"
+description = "The derives that write how each of the runtime plan's types is read from its canonical bytes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+autotests = false
+
+# A shared crate (docs/compiler-runtime.md §2.1), used by jadpo-std alone and
+# apart from it because derives need a crate of their own. It ships with the
+# runtime's crates, which every deployable compiles, so it depends on nothing:
+# it reads the few shapes a plan's types have from the tokens themselves.
+[lib]
+proc-macro = true
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[lints]
+workspace = true

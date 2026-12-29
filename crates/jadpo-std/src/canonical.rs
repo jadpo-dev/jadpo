@@ -4,9 +4,10 @@
 //! ([`crate::RuntimePlan::encode`]), which compiled code holds as a
 //! constant and decodes once as it starts (docs/compiler-runtime.md §2.5).
 //!
-//! It is a format on serde's data model, so a type takes part by deriving
-//! `Serialize` and `Deserialize`, and it says nothing about its own shape,
-//! as a plan is only ever read by the build that wrote it:
+//! It is written on serde's data model and read by code of our own
+//! (`Decode`), so a type takes part by deriving `serde::Serialize` and
+//! `jadpo_std_derive::Decode`, and it says nothing about its own shape, as a
+//! plan is only ever read by the build that wrote it:
 //!
 //! - an unsigned whole number is LEB128, seven bits a byte, lowest first,
 //!   in as few bytes as it needs; a signed one is zigzagged first, so a
@@ -28,9 +29,9 @@
 //! and nesting deeper than [`DEPTH`], so every value has exactly one
 //! encoding and reading one never runs out of stack.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::de::{self, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser::{self, Serialize};
 
 /// How deep values may nest, containers within containers, before writing
@@ -63,9 +64,6 @@ pub enum Error {
     /// A byte that isn't what the value's type allows there: a flag other
     /// than 0 or 1, an option's tag, a code point, text that isn't UTF-8.
     Invalid(&'static str),
-    /// A reader asked for a value by what the bytes say it is, which
-    /// they never say.
-    NotSelfDescribing,
     /// The value's own refusal, as its type gives it.
     Custom(String),
 }
@@ -83,7 +81,6 @@ impl fmt::Display for Error {
             Error::OutOfRange => f.write_str("a number is past what its type holds"),
             Error::Unordered => f.write_str("a map's keys are out of order or repeated"),
             Error::Invalid(what) => write!(f, "{what} isn't valid here"),
-            Error::NotSelfDescribing => f.write_str("the bytes don't say what they hold"),
             Error::Custom(message) => f.write_str(message),
         }
     }
@@ -97,12 +94,6 @@ impl ser::Error for Error {
     }
 }
 
-impl de::Error for Error {
-    fn custom<T: fmt::Display>(message: T) -> Error {
-        Error::Custom(message.to_string())
-    }
-}
-
 /// `value`'s canonical bytes.
 pub fn to_bytes<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
     let mut writer = Writer::default();
@@ -111,33 +102,20 @@ pub fn to_bytes<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, Error> {
 }
 
 /// The value `bytes` hold, all of them.
-pub fn from_bytes<'de, T: de::Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
-    let mut reader = Reader {
-        input: bytes,
-        at: 0,
-        depth: 0,
-    };
-    let value = T::deserialize(&mut reader)?;
-    if reader.at != bytes.len() {
-        return Err(Error::Trailing);
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn from_bytes<T: Decode>(bytes: &[u8]) -> Result<T, Error> {
+    match from_prefix(bytes)? {
+        (value, []) => Ok(value),
+        _ => Err(Error::Trailing),
     }
-    Ok(value)
 }
 
 /// The value `bytes` start with, and the bytes after it: where another
 /// value follows, as a runtime plan's dev and test section follows the
 /// rest of it.
-pub fn from_prefix<'de, T: de::Deserialize<'de>>(
-    bytes: &'de [u8],
-) -> Result<(T, &'de [u8]), Error> {
-    let mut reader = Reader {
-        input: bytes,
-        at: 0,
-        depth: 0,
-    };
-    let value = T::deserialize(&mut reader)?;
-    let rest = bytes.get(reader.at..).unwrap_or_default();
-    Ok((value, rest))
+pub(crate) fn from_prefix<T: Decode>(bytes: &[u8]) -> Result<(T, &[u8]), Error> {
+    let (value, read) = Reader::whole(bytes)?;
+    Ok((value, bytes.get(read..).unwrap_or_default()))
 }
 
 // --- writing ----------------------------------------------------------------
@@ -552,394 +530,411 @@ impl ser::SerializeMap for MapWriter<'_> {
 
 // --- reading ----------------------------------------------------------------
 
-/// Reads a value from its canonical bytes.
+/// The most memory a list reserves before its items are read: a count the
+/// bytes give is only believed this far, so bytes that aren't a plan can't
+/// ask for more than they go on to fill.
+const RESERVED: usize = 64 * 1024;
+
+/// How a type is read from its canonical bytes, which
+/// `#[derive(jadpo_std_derive::Decode)]` writes for a plan's types.
+///
+/// Reading never stops early: once the bytes are refused the reader keeps
+/// why, and everything read after it is blank. So a field is one call with
+/// nothing to check after it, which makes the code that reads a plan a
+/// fifth of what it is with a `Result` for each: V8 compiles it at every
+/// start of a Worker, which takes far longer than running it (roadmap chunk
+/// 9.4c). A value read this way means nothing until the reader is asked
+/// whether it refused, which only [`Reader::whole`] can do, so a blank one
+/// never leaves this module.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't be read from a plan's canonical bytes",
+    note = "derive `jadpo_std_derive::Decode` beside `serde::Serialize`"
+)]
+pub(crate) trait Decode: Sized {
+    fn decode(r: &mut Reader<'_>) -> Self;
+}
+
+/// The value that stands in for one the bytes didn't give. It is a constant,
+/// so making one ends, however the type holds itself.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no blank value",
+    note = "an enum in a plan is blank as its first variant with no fields, or its first with no `Box`, whose fields each need a blank value: derive `jadpo_std_derive::Blank` for a struct among them"
+)]
+pub(crate) trait Blank {
+    const BLANK: Self;
+}
+
+/// Reads values from their canonical bytes. Only this module makes one.
 #[derive(Debug)]
-struct Reader<'de> {
+pub(crate) struct Reader<'de> {
     input: &'de [u8],
     at: usize,
     depth: u32,
+    /// Why the bytes were first refused.
+    refused: Option<Error>,
 }
 
+/// Each of these is a function of its own, called by every type's code
+/// rather than repeated in it.
 impl<'de> Reader<'de> {
-    fn byte(&mut self) -> Result<u8, Error> {
-        let byte = *self.input.get(self.at).ok_or(Error::Truncated)?;
-        self.at += 1;
-        Ok(byte)
+    /// The value `input` starts with and how many bytes it takes, or why
+    /// they hold none: the one way a value read leaves this module.
+    fn whole<T: Decode>(input: &'de [u8]) -> Result<(T, usize), Error> {
+        let mut reader = Reader {
+            input,
+            at: 0,
+            depth: 0,
+            refused: None,
+        };
+        let value = T::decode(&mut reader);
+        match reader.refused {
+            None => Ok((value, reader.at)),
+            Some(why) => Err(why),
+        }
     }
 
-    fn take(&mut self, len: usize) -> Result<&'de [u8], Error> {
-        let end = self.at.checked_add(len).ok_or(Error::Truncated)?;
-        let bytes = self.input.get(self.at..end).ok_or(Error::Truncated)?;
-        self.at = end;
-        Ok(bytes)
+    /// Refuses the bytes, keeping the first reason. Nothing is left to read
+    /// after it, so every number read is 0, every option none and every
+    /// list and map empty.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn refuse(&mut self, why: Error) {
+        self.refused.get_or_insert(why);
+        self.at = self.input.len();
     }
 
-    fn left(&self) -> usize {
-        self.input.len().saturating_sub(self.at)
+    #[inline(never)]
+    fn byte(&mut self) -> u8 {
+        match self.input.get(self.at) {
+            Some(byte) => {
+                self.at += 1;
+                *byte
+            }
+            None => {
+                self.refuse(Error::Truncated);
+                0
+            }
+        }
     }
 
-    fn unsigned(&mut self) -> Result<u128, Error> {
+    #[inline(never)]
+    fn unsigned(&mut self) -> u128 {
         let mut n: u128 = 0;
         let mut shift = 0u32;
         loop {
-            let byte = self.byte()?;
+            let byte = self.byte();
             let low = u128::from(byte & 0x7f);
             // The nineteenth byte holds the last two of 128 bits.
             if shift == 126 && low > 0b11 {
-                return Err(Error::OutOfRange);
+                self.refuse(Error::OutOfRange);
+                return 0;
             }
             n |= low << shift;
             if byte & 0x80 == 0 {
                 // A last byte of 0 after others adds nothing: written
                 // longer than it needs.
                 if byte == 0 && shift > 0 {
-                    return Err(Error::Overlong);
+                    self.refuse(Error::Overlong);
+                    return 0;
                 }
-                return Ok(n);
+                return n;
             }
             shift += 7;
             if shift > 126 {
-                return Err(Error::OutOfRange);
+                self.refuse(Error::OutOfRange);
+                return 0;
             }
         }
     }
 
-    fn signed(&mut self) -> Result<i128, Error> {
-        let n = self.unsigned()?;
-        Ok(((n >> 1) as i128) ^ -((n & 1) as i128))
+    /// A whole number no more than `most`.
+    #[inline(never)]
+    fn up_to(&mut self, most: u64) -> u64 {
+        match u64::try_from(self.unsigned()) {
+            Ok(n) if n <= most => n,
+            _ => {
+                self.refuse(Error::OutOfRange);
+                0
+            }
+        }
     }
 
-    fn whole<T: TryFrom<u128>>(&mut self) -> Result<T, Error> {
-        T::try_from(self.unsigned()?).map_err(|_| Error::OutOfRange)
+    /// A signed whole number no lower than `least` and no higher than
+    /// `most`.
+    #[inline(never)]
+    fn between(&mut self, least: i64, most: i64) -> i64 {
+        match i64::try_from(self.signed()) {
+            Ok(n) if (least..=most).contains(&n) => n,
+            _ => {
+                self.refuse(Error::OutOfRange);
+                0
+            }
+        }
     }
 
-    fn whole_signed<T: TryFrom<i128>>(&mut self) -> Result<T, Error> {
-        T::try_from(self.signed()?).map_err(|_| Error::OutOfRange)
+    #[inline(never)]
+    fn signed(&mut self) -> i128 {
+        let n = self.unsigned();
+        ((n >> 1) as i128) ^ -((n & 1) as i128)
+    }
+
+    /// 0 or 1, else refused as `what`.
+    #[inline(never)]
+    fn flag(&mut self, what: &'static str) -> bool {
+        match self.byte() {
+            0 => false,
+            1 => true,
+            _ => {
+                self.refuse(Error::Invalid(what));
+                false
+            }
+        }
+    }
+
+    /// One level deeper, until [`Reader::leave`], and which of an enum's
+    /// `count` variants is there; none of them once the bytes are refused,
+    /// so what reads it gives the enum's blank value and goes no deeper.
+    #[inline(never)]
+    pub(crate) fn variant(&mut self, count: u32) -> u32 {
+        self.enter();
+        let index = self.up_to(u64::from(u32::MAX)) as u32;
+        if self.refused.is_some() {
+            return u32::MAX;
+        }
+        if index >= count {
+            self.no_variant(index, count);
+        }
+        index
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn no_variant(&mut self, index: u32, count: u32) {
+        self.refuse(Error::Custom(format!(
+            "invalid value: integer `{index}`, expected variant index 0 <= i < {count}"
+        )));
     }
 
     /// A list's or map's length, which can't be longer than the bytes
     /// left, since every item takes at least one.
-    fn length(&mut self) -> Result<usize, Error> {
-        let len: usize = self.whole()?;
-        if len > self.left() {
-            return Err(Error::Truncated);
+    #[inline(never)]
+    fn length(&mut self) -> usize {
+        let len = self.up_to(usize::MAX as u64) as usize;
+        if len > self.input.len().saturating_sub(self.at) {
+            self.refuse(Error::Truncated);
+            return 0;
         }
-        Ok(len)
+        len
     }
 
-    fn bytes(&mut self) -> Result<&'de [u8], Error> {
-        let len = self.length()?;
-        self.take(len)
+    /// Whether another of the `left` items comes next, counting it: none
+    /// once the bytes are refused.
+    #[inline(never)]
+    fn more(&mut self, left: &mut usize) -> bool {
+        if *left == 0 || self.refused.is_some() {
+            return false;
+        }
+        *left -= 1;
+        true
     }
 
-    fn text(&mut self) -> Result<&'de str, Error> {
-        std::str::from_utf8(self.bytes()?).map_err(|_| Error::Invalid("text that isn't UTF-8"))
+    #[inline(never)]
+    pub(crate) fn text(&mut self) -> &'de str {
+        let len = self.length();
+        let end = self.at.saturating_add(len);
+        let bytes = self.input.get(self.at..end).unwrap_or_default();
+        self.at = end;
+        std::str::from_utf8(bytes).unwrap_or_else(|_| {
+            self.refuse(Error::Invalid("text that isn't UTF-8"));
+            ""
+        })
     }
 
-    fn enter(&mut self) -> Result<(), Error> {
+    /// One level deeper, until [`Reader::leave`].
+    #[inline(never)]
+    pub(crate) fn enter(&mut self) {
         if self.depth >= DEPTH {
-            return Err(Error::TooDeep);
+            self.refuse(Error::TooDeep);
         }
-        self.depth += 1;
-        Ok(())
+        self.depth = self.depth.saturating_add(1);
     }
 
-    fn leave(&mut self) {
+    pub(crate) fn leave(&mut self) {
         self.depth = self.depth.saturating_sub(1);
     }
 
-    /// `visit` run one level deeper.
-    fn nested<T>(&mut self, visit: impl FnOnce(&mut Self) -> Result<T, Error>) -> Result<T, Error> {
-        self.enter()?;
-        let value = visit(self)?;
-        self.leave();
-        Ok(value)
-    }
-}
-
-impl<'de> de::Deserializer<'de> for &mut Reader<'de> {
-    type Error = Error;
-
-    fn is_human_readable(&self) -> bool {
-        false
-    }
-
-    fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
-        Err(Error::NotSelfDescribing)
-    }
-
-    fn deserialize_ignored_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
-        Err(Error::NotSelfDescribing)
-    }
-
-    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        match self.byte()? {
-            0 => visitor.visit_bool(false),
-            1 => visitor.visit_bool(true),
-            _ => Err(Error::Invalid("a flag other than 0 or 1")),
+    /// Refuses a map's key whose bytes, from `start` to here, don't come
+    /// after the `last` one's, and gives where they are.
+    #[inline(never)]
+    fn after(&mut self, last: Option<(usize, usize)>, start: usize) -> Option<(usize, usize)> {
+        if let Some((from, to)) = last
+            && self.input.get(from..to) >= self.input.get(start..self.at)
+        {
+            self.refuse(Error::Unordered);
         }
-    }
-
-    fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_i8(self.whole_signed()?)
-    }
-
-    fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_i16(self.whole_signed()?)
-    }
-
-    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_i32(self.whole_signed()?)
-    }
-
-    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_i64(self.whole_signed()?)
-    }
-
-    fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_i128(self.signed()?)
-    }
-
-    fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u8(self.whole()?)
-    }
-
-    fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u16(self.whole()?)
-    }
-
-    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u32(self.whole()?)
-    }
-
-    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u64(self.whole()?)
-    }
-
-    fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u128(self.unsigned()?)
-    }
-
-    fn deserialize_f32<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
-        Err(Error::Float)
-    }
-
-    fn deserialize_f64<V: Visitor<'de>>(self, _: V) -> Result<V::Value, Error> {
-        Err(Error::Float)
-    }
-
-    fn deserialize_char<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        let point: u32 = self.whole()?;
-        visitor.visit_char(char::from_u32(point).ok_or(Error::Invalid("a code point"))?)
-    }
-
-    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_borrowed_str(self.text()?)
-    }
-
-    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_borrowed_str(self.text()?)
-    }
-
-    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_borrowed_bytes(self.bytes()?)
-    }
-
-    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_borrowed_bytes(self.bytes()?)
-    }
-
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        match self.byte()? {
-            0 => visitor.visit_none(),
-            1 => self.nested(|reader| visitor.visit_some(reader)),
-            _ => Err(Error::Invalid("an option's tag other than 0 or 1")),
-        }
-    }
-
-    fn deserialize_unit<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_unit()
-    }
-
-    fn deserialize_unit_struct<V: Visitor<'de>>(
-        self,
-        _: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        visitor.visit_unit()
-    }
-
-    fn deserialize_newtype_struct<V: Visitor<'de>>(
-        self,
-        _: &'static str,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.nested(|reader| visitor.visit_newtype_struct(reader))
-    }
-
-    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        let left = self.length()?;
-        self.nested(|reader| visitor.visit_seq(Items { reader, left }))
-    }
-
-    fn deserialize_tuple<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
-        self.nested(|reader| visitor.visit_seq(Items { reader, left: len }))
-    }
-
-    fn deserialize_tuple_struct<V: Visitor<'de>>(
-        self,
-        _: &'static str,
-        len: usize,
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.nested(|reader| visitor.visit_seq(Items { reader, left: len }))
-    }
-
-    fn deserialize_map<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        let left = self.length()?;
-        self.nested(|reader| {
-            visitor.visit_map(Entries {
-                reader,
-                left,
-                last: None,
-            })
-        })
-    }
-
-    fn deserialize_struct<V: Visitor<'de>>(
-        self,
-        _: &'static str,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.nested(|reader| {
-            visitor.visit_seq(Items {
-                reader,
-                left: fields.len(),
-            })
-        })
-    }
-
-    fn deserialize_enum<V: Visitor<'de>>(
-        self,
-        _: &'static str,
-        _: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.nested(|reader| visitor.visit_enum(reader))
-    }
-
-    fn deserialize_identifier<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
-        visitor.visit_u32(self.whole()?)
+        Some((start, self.at))
     }
 }
 
-/// A list's items, a tuple's or a struct's fields, `left` of them still to
-/// read.
-struct Items<'a, 'de> {
-    reader: &'a mut Reader<'de>,
-    left: usize,
-}
-
-impl<'de> de::SeqAccess<'de> for Items<'_, 'de> {
-    type Error = Error;
-
-    fn next_element_seed<T: DeserializeSeed<'de>>(
-        &mut self,
-        seed: T,
-    ) -> Result<Option<T::Value>, Error> {
-        if self.left == 0 {
-            return Ok(None);
-        }
-        self.left -= 1;
-        seed.deserialize(&mut *self.reader).map(Some)
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        Some(self.left)
-    }
-}
-
-/// A map's entries, `left` of them still to read, each key's bytes after
-/// the last's.
-struct Entries<'a, 'de> {
-    reader: &'a mut Reader<'de>,
-    left: usize,
-    /// Where the last key's bytes were.
-    last: Option<(usize, usize)>,
-}
-
-impl<'de> de::MapAccess<'de> for Entries<'_, 'de> {
-    type Error = Error;
-
-    fn next_key_seed<K: DeserializeSeed<'de>>(
-        &mut self,
-        seed: K,
-    ) -> Result<Option<K::Value>, Error> {
-        if self.left == 0 {
-            return Ok(None);
-        }
-        self.left -= 1;
-        let start = self.reader.at;
-        let key = seed.deserialize(&mut *self.reader)?;
-        let end = self.reader.at;
-        if let Some((last_start, last_end)) = self.last {
-            let before = self.reader.input.get(last_start..last_end);
-            let this = self.reader.input.get(start..end);
-            if before >= this {
-                return Err(Error::Unordered);
+macro_rules! whole_numbers {
+    ($($ty:ty)*) => {$(
+        impl Decode for $ty {
+            fn decode(r: &mut Reader<'_>) -> $ty {
+                r.up_to(<$ty>::MAX as u64) as $ty
             }
         }
-        self.last = Some((start, end));
-        Ok(Some(key))
-    }
+        impl Blank for $ty {
+            const BLANK: $ty = 0;
+        }
+    )*};
+}
 
-    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, Error> {
-        seed.deserialize(&mut *self.reader)
-    }
+whole_numbers!(u8 u16 u32 u64 usize);
 
-    fn size_hint(&self) -> Option<usize> {
-        Some(self.left)
+macro_rules! signed_numbers {
+    ($($ty:ty)*) => {$(
+        impl Decode for $ty {
+            fn decode(r: &mut Reader<'_>) -> $ty {
+                r.between(i64::from(<$ty>::MIN), i64::from(<$ty>::MAX)) as $ty
+            }
+        }
+        impl Blank for $ty {
+            const BLANK: $ty = 0;
+        }
+    )*};
+}
+
+signed_numbers!(i8 i16 i32 i64);
+
+impl Decode for i128 {
+    fn decode(r: &mut Reader<'_>) -> i128 {
+        r.signed()
     }
 }
 
-impl<'de> de::EnumAccess<'de> for &mut Reader<'de> {
-    type Error = Error;
-    type Variant = Self;
+impl Blank for i128 {
+    const BLANK: i128 = 0;
+}
 
-    fn variant_seed<V: DeserializeSeed<'de>>(self, seed: V) -> Result<(V::Value, Self), Error> {
-        let index: u32 = self.whole()?;
-        let value = seed.deserialize(index.into_deserializer())?;
-        Ok((value, self))
+impl Decode for bool {
+    fn decode(r: &mut Reader<'_>) -> bool {
+        r.flag("a flag other than 0 or 1")
     }
 }
 
-impl<'de> de::VariantAccess<'de> for &mut Reader<'de> {
-    type Error = Error;
+impl Blank for bool {
+    const BLANK: bool = false;
+}
 
-    fn unit_variant(self) -> Result<(), Error> {
-        Ok(())
+impl Decode for String {
+    #[inline(never)]
+    fn decode(r: &mut Reader<'_>) -> String {
+        r.text().to_string()
     }
+}
 
-    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, Error> {
-        self.nested(|reader| seed.deserialize(reader))
+impl Blank for String {
+    const BLANK: String = String::new();
+}
+
+impl<T: Decode> Decode for Option<T> {
+    fn decode(r: &mut Reader<'_>) -> Option<T> {
+        if !r.flag("an option's tag other than 0 or 1") {
+            return None;
+        }
+        r.enter();
+        let value = T::decode(r);
+        r.leave();
+        Some(value)
     }
+}
 
-    fn tuple_variant<V: Visitor<'de>>(self, len: usize, visitor: V) -> Result<V::Value, Error> {
-        self.nested(|reader| visitor.visit_seq(Items { reader, left: len }))
+impl<T> Blank for Option<T> {
+    const BLANK: Option<T> = None;
+}
+
+impl<T: Decode> Decode for Box<T> {
+    fn decode(r: &mut Reader<'_>) -> Box<T> {
+        Box::new(T::decode(r))
     }
+}
 
-    fn struct_variant<V: Visitor<'de>>(
-        self,
-        fields: &'static [&'static str],
-        visitor: V,
-    ) -> Result<V::Value, Error> {
-        self.nested(|reader| {
-            visitor.visit_seq(Items {
-                reader,
-                left: fields.len(),
-            })
-        })
+impl<T: Decode> Decode for Vec<T> {
+    #[inline(never)]
+    fn decode(r: &mut Reader<'_>) -> Vec<T> {
+        let mut left = r.length();
+        r.enter();
+        let most = RESERVED / size_of::<T>().max(1);
+        let mut items = Vec::with_capacity(left.min(most));
+        while r.more(&mut left) {
+            items.push(T::decode(r));
+        }
+        r.leave();
+        items
+    }
+}
+
+impl<T> Blank for Vec<T> {
+    const BLANK: Vec<T> = Vec::new();
+}
+
+impl<K: Decode + Ord, V: Decode> Decode for BTreeMap<K, V> {
+    #[inline(never)]
+    fn decode(r: &mut Reader<'_>) -> BTreeMap<K, V> {
+        match r.length() {
+            // Apart, so a plan whose map is empty has no code compiled to
+            // fill it.
+            0 => {
+                r.enter();
+                r.leave();
+                BTreeMap::new()
+            }
+            left => entries(r, left),
+        }
+    }
+}
+
+/// A map's `left` entries, each key's bytes after the last's.
+#[inline(never)]
+fn entries<K: Decode + Ord, V: Decode>(r: &mut Reader<'_>, mut left: usize) -> BTreeMap<K, V> {
+    r.enter();
+    let mut entries = BTreeMap::new();
+    let mut last = None;
+    while r.more(&mut left) {
+        let start = r.at;
+        let key = K::decode(r);
+        last = r.after(last, start);
+        entries.insert(key, V::decode(r));
+    }
+    r.leave();
+    entries
+}
+
+impl Decode for [u8; 16] {
+    #[inline(never)]
+    fn decode(r: &mut Reader<'_>) -> [u8; 16] {
+        r.enter();
+        let bytes = std::array::from_fn(|_| u8::decode(r));
+        r.leave();
+        bytes
+    }
+}
+
+impl<A: Decode, B: Decode> Decode for (A, B) {
+    fn decode(r: &mut Reader<'_>) -> (A, B) {
+        r.enter();
+        let read = (A::decode(r), B::decode(r));
+        r.leave();
+        read
+    }
+}
+
+impl<A: Decode, B: Decode, C: Decode> Decode for (A, B, C) {
+    fn decode(r: &mut Reader<'_>) -> (A, B, C) {
+        r.enter();
+        let read = (A::decode(r), B::decode(r), C::decode(r));
+        r.leave();
+        read
     }
 }
 
@@ -947,11 +942,12 @@ impl<'de> de::VariantAccess<'de> for &mut Reader<'de> {
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
-    use serde::{Deserialize, Serialize};
+    use jadpo_std_derive::Decode;
+    use serde::Serialize;
 
     use super::*;
 
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Decode)]
     struct Plan {
         name: String,
         count: u32,
@@ -960,19 +956,19 @@ mod tests {
         maybe: Option<Box<Plan>>,
         kinds: Vec<Kind>,
         by_name: BTreeMap<String, u16>,
-        pair: (u8, char),
+        pair: (u8, u16),
         wide: i128,
         id: Id,
         empty: Unit,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Decode)]
     struct Id(u32);
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Decode)]
     struct Unit;
 
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Decode)]
     enum Kind {
         Plain,
         Wrapped(String),
@@ -994,7 +990,7 @@ mod tests {
                 maybe: None,
                 kinds: Vec::new(),
                 by_name: BTreeMap::new(),
-                pair: (255, '\u{10ffff}'),
+                pair: (255, u16::MAX),
                 wide: i128::MAX,
                 id: Id(u32::MAX),
                 empty: Unit,
@@ -1009,7 +1005,7 @@ mod tests {
                 },
             ],
             by_name: [("b".to_string(), 2), ("a".to_string(), 1)].into(),
-            pair: (3, 'x'),
+            pair: (3, 7),
             wide: i128::MIN,
             id: Id(9),
             empty: Unit,
@@ -1038,8 +1034,8 @@ mod tests {
         for n in [0, 1, -1, i64::MAX, i64::MIN, 1 << 40, -(1 << 40)] {
             assert_eq!(from_bytes::<i64>(&to_bytes(&n).unwrap()), Ok(n));
         }
-        for n in [0, u128::MAX, 1 << 126, (1 << 127) + 5] {
-            assert_eq!(from_bytes::<u128>(&to_bytes(&n).unwrap()), Ok(n));
+        for n in [0, i128::MAX, i128::MIN, 1 << 126, -(1 << 126) - 5] {
+            assert_eq!(from_bytes::<i128>(&to_bytes(&n).unwrap()), Ok(n));
         }
         assert_eq!(to_bytes(&u128::MAX).unwrap().len(), 19);
     }
@@ -1099,7 +1095,6 @@ mod tests {
     fn floats_have_no_canonical_form() {
         assert_eq!(to_bytes(&1.5f64), Err(Error::Float));
         assert_eq!(to_bytes(&vec![0.5f32]), Err(Error::Float));
-        assert_eq!(from_bytes::<f64>(&[0]), Err(Error::Float));
     }
 
     #[test]
@@ -1127,8 +1122,20 @@ mod tests {
         assert_eq!(from_bytes::<Plan>(&longer), Err(Error::Trailing));
         assert_eq!(from_bytes::<u32>(&[0x80, 0x00]), Err(Error::Overlong));
         assert_eq!(from_bytes::<u8>(&[0x80, 0x02]), Err(Error::OutOfRange));
-        assert_eq!(from_bytes::<u128>(&[0xff; 19]), Err(Error::OutOfRange));
-        assert_eq!(from_bytes::<u128>(&[0xff; 20]), Err(Error::OutOfRange));
+        assert_eq!(from_bytes::<i128>(&[0xff; 19]), Err(Error::OutOfRange));
+        // The nineteenth byte holds the last two of 128 bits, and no more.
+        let mut widest = [0xff; 19];
+        widest[18] = 0b11;
+        assert_eq!(from_bytes::<i128>(&widest), Ok(i128::MIN));
+        widest[18] = 0b111;
+        assert_eq!(from_bytes::<i128>(&widest), Err(Error::OutOfRange));
+        for past in [128, -129] {
+            let bytes = to_bytes(&past).unwrap();
+            assert_eq!(from_bytes::<i8>(&bytes), Err(Error::OutOfRange));
+        }
+        let bytes = to_bytes(&(i128::from(i64::MAX) + 1)).unwrap();
+        assert_eq!(from_bytes::<i64>(&bytes), Err(Error::OutOfRange));
+        assert_eq!(from_bytes::<i128>(&[0xff; 20]), Err(Error::OutOfRange));
         assert_eq!(
             from_bytes::<bool>(&[2]),
             Err(Error::Invalid("a flag other than 0 or 1"))
@@ -1141,10 +1148,6 @@ mod tests {
             from_bytes::<String>(&[1, 0xff]),
             Err(Error::Invalid("text that isn't UTF-8"))
         );
-        assert_eq!(
-            from_bytes::<char>(&[0x80, 0xb0, 0x03]),
-            Err(Error::Invalid("a code point"))
-        );
         // A list longer than the bytes left.
         assert_eq!(from_bytes::<Vec<u8>>(&[5, 1]), Err(Error::Truncated));
         // A variant the enum doesn't have.
@@ -1153,7 +1156,7 @@ mod tests {
 
     #[test]
     fn nesting_past_the_limit_is_refused_both_ways() {
-        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        #[derive(Debug, PartialEq, Serialize, Decode)]
         struct Nest(Option<Box<Nest>>);
         let mut deep = Nest(None);
         for _ in 0..DEPTH {
@@ -1173,10 +1176,81 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_never_guesses_what_the_bytes_hold() {
+    fn nesting_far_past_the_limit_stops_at_it() {
+        /// Holds itself with no option between, so only its enum's blank
+        /// value ends it.
+        #[derive(Debug, PartialEq, Serialize, Decode)]
+        enum Chain {
+            Link(Box<Chain>),
+            Links(Vec<Chain>),
+        }
+        // A million levels of each kind: following them would overflow the
+        // stack.
+        for level in [&[0u8][..], &[1, 1]] {
+            let bytes = level.repeat(1_000_000);
+            assert_eq!(from_bytes::<Chain>(&bytes), Err(Error::TooDeep));
+        }
+        // Cut short, the last link is blank rather than one more link.
+        assert_eq!(from_bytes::<Chain>(&[0, 0, 0]), Err(Error::Truncated));
+        assert_eq!(<Chain as Blank>::BLANK, Chain::Links(Vec::new()));
+    }
+
+    /// Counts how many times it is read. One count serves one test.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct Counted(u8);
+
+    static COUNTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    impl Decode for Counted {
+        fn decode(r: &mut Reader<'_>) -> Counted {
+            COUNTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let read = r.byte();
+            if read == 9 {
+                r.refuse(Error::Invalid("a nine"));
+            }
+            Counted(read)
+        }
+    }
+
+    #[test]
+    fn a_list_and_a_map_stop_at_the_first_refusal() {
+        let read = || COUNTED.swap(0, std::sync::atomic::Ordering::Relaxed);
+        // A thousand items, the third refused.
+        let mut bytes = vec![0xe8, 0x07, 1, 2, 9];
+        bytes.resize(1002, 3);
         assert_eq!(
-            from_bytes::<serde::de::IgnoredAny>(&[0]),
-            Err(Error::NotSelfDescribing)
+            from_bytes::<Vec<Counted>>(&bytes),
+            Err(Error::Invalid("a nine"))
+        );
+        assert_eq!(read(), 3);
+        // A map of three entries, whose second key is refused.
+        assert_eq!(
+            from_bytes::<BTreeMap<Counted, u8>>(&[3, 1, 0, 9, 0, 10, 0]),
+            Err(Error::Invalid("a nine"))
+        );
+        assert_eq!(read(), 2);
+        // A count past the bytes left is refused before anything is read
+        // or reserved.
+        let mut most = to_bytes(&u64::MAX).unwrap();
+        most.push(1);
+        assert_eq!(from_bytes::<Vec<Counted>>(&most), Err(Error::Truncated));
+        assert_eq!(
+            from_bytes::<BTreeMap<Counted, u8>>(&most),
+            Err(Error::Truncated)
+        );
+        assert_eq!(read(), 0);
+    }
+
+    #[test]
+    fn the_first_refusal_is_the_one_given() {
+        // A flag of 2, then text that isn't UTF-8, then nothing.
+        assert_eq!(
+            from_bytes::<(bool, String, u32)>(&[2, 1, 0xff]),
+            Err(Error::Invalid("a flag other than 0 or 1"))
+        );
+        assert_eq!(
+            from_bytes::<(u8, String, bool)>(&[2, 1, 0xff, 2]),
+            Err(Error::Invalid("text that isn't UTF-8"))
         );
     }
 }
