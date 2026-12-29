@@ -280,10 +280,12 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
             Arc::clone(&values),
             *log,
             trigger == ScheduleTrigger::Native,
-            unsent,
-            services.addresses(),
-            fabric,
-            shares,
+            Shared {
+                unsent,
+                services: services.addresses(),
+                fabric,
+                connections: shares,
+            },
         ),
     )
     .map_err(|error| {
@@ -523,19 +525,26 @@ pub(crate) fn telemetry_unsent(
     }
 }
 
+/// What a server's workers share.
+struct Shared {
+    /// Where what their telemetry can't send is kept.
+    unsent: Option<Arc<dyn Unsent + Send + Sync>>,
+    services: crate::services::Addresses,
+    fabric: Option<Arc<crate::matter::MatterFabric>>,
+    /// The database connections, of which each has its part.
+    connections: Shares,
+}
+
 /// Each worker's handler: the program on the worker's thread with the
 /// settings the start read, its drivers built there by the factory, served
 /// through `Serving` on its `NativeHost`, and ticked by the server's own
-/// timer when `timed`; what its telemetry can't send kept in `unsent`.
+/// timer when `timed`.
 fn handlers(
     program: fn() -> Result<Program, Unreadable>,
     values: Arc<ConfigValues>,
     log: Log,
     timed: bool,
-    unsent: Option<Arc<dyn Unsent + Send + Sync>>,
-    services: crate::services::Addresses,
-    fabric: Option<Arc<crate::matter::MatterFabric>>,
-    shares: Shares,
+    shared: Shared,
 ) -> MakeHandler {
     // Whether each device's socket is open, which every worker's
     // `/health/ready` reads (chunk WS4).
@@ -553,7 +562,7 @@ fn handlers(
             Some(started) => Drivers::build(
                 &program.runtime().connections,
                 &started,
-                &worker_supplies(shares.share(worker.index()))
+                &worker_supplies(shared.connections.share(worker.index()))
                     .with_sockets(Arc::clone(&sockets))
                     .with_brokers(Arc::clone(&brokers)),
             ),
@@ -575,7 +584,8 @@ fn handlers(
             &environment,
             &log.stamp(),
             Rc::new(crate::fetch::NativeFetch::new()),
-            unsent
+            shared
+                .unsent
                 .clone()
                 .map(|unsent| Rc::new(unsent) as Rc<dyn Unsent>),
         );
@@ -584,12 +594,12 @@ fn handlers(
             .host()
             .with_drivers(drivers)
             .with_log(log)
-            .with_services(services.clone())
+            .with_services(shared.services.clone())
             .counting_in(store.as_deref());
         if let Some(telemetry) = telemetry {
             host = host.with_telemetry(Rc::new(telemetry));
         }
-        if let Some(fabric) = &fabric {
+        if let Some(fabric) = &shared.fabric {
             host = host.with_matter(fabric);
         }
         let handler = AppHandler::new(host, move || Rc::clone(&program)).observed_by(logged);
