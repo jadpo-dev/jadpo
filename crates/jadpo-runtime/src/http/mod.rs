@@ -77,6 +77,7 @@ pub mod privacy;
 pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
 pub(crate) mod reports;
+mod script;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;
@@ -108,6 +109,7 @@ use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
 pub use look::FONT;
+pub use script::SCRIPT;
 pub use trie::{Found, Methods, Routes};
 
 /// A request, as a host hands it over.
@@ -928,6 +930,9 @@ async fn respond(
     // What its pages are drawn with (area 22).
     if let Some(font) = look::font(request, executor.plan().font) {
         return font;
+    }
+    if let Some(script) = script::file(request, app.table, executor.plan().script) {
+        return script;
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything

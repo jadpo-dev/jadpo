@@ -47,6 +47,7 @@ pub struct Loaded {
     /// webhooks', built once as the plan is loaded (chunk 8.1k).
     routes: Routes,
     font: Option<&'static [u8]>,
+    script: Option<&'static str>,
 }
 
 impl Loaded {
@@ -89,12 +90,19 @@ impl Loaded {
             shapes,
             routes,
             font: None,
+            script: None,
         }
     }
 
     /// With `font`, the typeface its pages are drawn with (area 22).
     pub fn with_font(mut self, font: Option<&'static [u8]>) -> Loaded {
         self.font = font;
+        self
+    }
+
+    /// With `script`, the script some of its pages are sent (area 22).
+    pub fn with_script(mut self, script: Option<&'static str>) -> Loaded {
+        self.script = script;
         self
     }
 
@@ -134,6 +142,7 @@ impl Loaded {
             routes: Some(&plan.routes),
             trie: Some(&self.routes),
             font: self.font,
+            script: self.script,
             events: Some(&plan.events),
             event_numbers: &plan.json.events,
             batches: &plan.batches,
@@ -189,6 +198,9 @@ pub struct Plan<'a> {
     /// The typeface its pages are drawn with ([`crate::http::FONT`]), in a
     /// program that draws any.
     pub font: Option<&'static [u8]>,
+    /// The script some of its pages are sent ([`crate::http::SCRIPT`]), in a
+    /// program that has such a page.
+    pub script: Option<&'static str>,
     /// The program's subscribers, and each event type's number in the JSON
     /// table.
     pub events: Option<&'a EventsPlan>,
@@ -274,6 +286,7 @@ impl Plan<'static> {
         routes: None,
         trie: None,
         font: None,
+        script: None,
         events: None,
         event_numbers: &[],
         batches: &[],

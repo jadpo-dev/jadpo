@@ -1537,7 +1537,10 @@ fn a_deployable_draws_a_page_for_each_person() {
     let root = super::drawn_people::built("deployable/pages", "native");
     migrated(&root);
     jadpo(&root, &["records", "update"]);
-    jadpo(&root, &["build", "--json"]);
+    // Its pages have a script, which no feature gives one yet (chunk PG8).
+    let build = at(&root, &shared_cache()).with_page_script(&["ClaimMoney"]);
+    let output = run(&["build".to_string(), "--json".to_string()], &build);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let server = jadpo_test::postgres::Server::start().expect("a server");
     let database = server.create_database("pages").expect("a database");
     apply(&database, &migrations(&root));
@@ -1561,6 +1564,9 @@ fn a_deployable_draws_a_page_for_each_person() {
         },
         &|sql| super::drawn_people::changed(&url, sql),
     );
+    let get = |path: &str| exchanged_with(address, "GET", path, &[], "");
+    let (_, head, html) = get(super::drawn_people::PAGE);
+    super::page_script::has_it(&html, &head, &get);
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()
@@ -1650,6 +1656,14 @@ fn a_deployable_signs_people_in_from_a_page() {
         &mail,
         &url,
     );
+    // None of its pages needs a script, so it holds none.
+    let get = |path: &str| exchanged_with(address, "GET", path, &[], "");
+    let (_, head, html) = get("/sign-in");
+    super::page_script::has_none(&html, &head, &get);
+    let program = std::fs::read(root.join("build/target/claims/claims")).expect("the program");
+    let script = jadpo_runtime::http::SCRIPT.as_bytes();
+    let line = &script[..64];
+    assert!(!program.windows(line.len()).any(|held| held == line));
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

@@ -6,16 +6,18 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use jadpo_term::Environment;
 use serde_json::Value;
 
 use crate::deployable::{apply, migrations};
 use crate::drawn_lists;
-use crate::drawn_people::{built, built_from, changed, reads_as_on_every_host};
+use crate::drawn_people::{PAGE, built, built_from, changed, reads_as_on_every_host};
 use crate::drawn_sign_in;
 use crate::page_reports;
+use crate::page_script;
 use crate::support::fake_smtp::FakeSmtp;
 
-use super::{Database, Workerd, jadpo};
+use super::{Database, Workerd, jadpo, jadpo_in};
 
 #[test]
 fn workerd_draws_a_page_for_each_person() {
@@ -27,7 +29,9 @@ fn workerd_draws_a_page_for_each_person() {
         jadpo(&root, &["migrate", "new", "initial"]);
     }
     jadpo(&root, &["records", "update"]);
-    jadpo(&root, &["build", "--json"]);
+    // Its pages have a script, which no feature gives one yet (chunk PG8).
+    let environment = Environment::empty().with_page_script(&["ClaimMoney"]);
+    jadpo_in(&root, &["build", "--json"], environment);
     let out = root.join("build/target/claims");
     let wrangler: Value = serde_json::from_str(
         &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
@@ -50,6 +54,9 @@ fn workerd_draws_a_page_for_each_person() {
         },
         &|sql| changed(&database.native, sql),
     );
+    let get = |path: &str| got(&worker, path);
+    let (_, head, html) = get(PAGE);
+    page_script::has_it(&html, &head, &get);
 }
 
 /// General pages (chunk PG7): a list is searched and walked
@@ -131,6 +138,18 @@ fn workerd_signs_people_in_from_a_page() {
         &mail,
         &database.native,
     );
+    // None of its pages needs a script, so it holds none.
+    let get = |path: &str| got(&worker, path);
+    let (_, head, html) = get("/sign-in");
+    page_script::has_none(&html, &head, &get);
+}
+
+/// What a `GET` of `path` with nobody signed in answers: its status, its
+/// head and its text.
+fn got(worker: &Workerd, path: &str) -> (u16, String, String) {
+    let (status, head, bytes) =
+        worker.exchange("GET", path, &[("CF-Connecting-IP", "203.0.113.9")], "");
+    (status, head, String::from_utf8(bytes).expect("text"))
 }
 
 /// What goes wrong on a page on Workers (area 17, "A page's report"; chunk

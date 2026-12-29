@@ -2782,6 +2782,10 @@ pub struct RouteTable {
     /// `application { theme: }` gives one (area 22; chunk PG6c).
     #[serde(default)]
     pub theme: Option<String>,
+    /// The pages that are sent a script, when any needs one (area 22;
+    /// chunk PG8).
+    #[serde(default)]
+    pub script: Option<crate::page_script::PageScript>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

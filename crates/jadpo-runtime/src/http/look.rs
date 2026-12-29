@@ -18,7 +18,8 @@ pub(super) const LOOK: &str = include_str!("look.css");
 
 /// Nothing runs and nothing loads from elsewhere: a page is its HTML, its
 /// typeface and its look, with the app's `theme` when it has one. Each is
-/// named by its hash, so that no other style is let in.
+/// named by its hash, so that no other style is let in. A page with a script
+/// has more ([`super::script`]).
 pub(super) fn policy(theme: Option<&str>) -> String {
     static OWN: LazyLock<String> = LazyLock::new(|| hash(LOOK));
     let theme = theme.map_or_else(String::new, |theme| format!(" {}", hash(theme)));
@@ -28,7 +29,7 @@ pub(super) fn policy(theme: Option<&str>) -> String {
     )
 }
 
-fn hash(style: &str) -> String {
+pub(super) fn hash(style: &str) -> String {
     let hash = jadpo_value::hash::sha256(style.as_bytes());
     format!("'sha256-{}'", jadpo_value::encoding::to_base64(&hash))
 }

@@ -75,6 +75,9 @@ pub enum Feature {
     /// A journey's page signs people in (area 22, "Signing in from a
     /// page"; chunk PG6b).
     PageSignIn,
+    /// A page has something for a script to do (area 22, "Pages with a
+    /// script"; chunk PG8).
+    PageScript,
 }
 
 impl Feature {
@@ -100,6 +103,7 @@ impl Feature {
             Feature::OAuthProvider => "Acting as an OAuth provider",
             Feature::Forms => "Forms",
             Feature::PageSignIn => "Signing in from a page",
+            Feature::PageScript => "Pages with a script",
         }
     }
 
@@ -124,6 +128,7 @@ impl Feature {
             Feature::OAuthProvider => "oauth_provider",
             Feature::Forms => "forms",
             Feature::PageSignIn => "page_sign_in",
+            Feature::PageScript => "page_script",
         }
     }
 
@@ -148,10 +153,11 @@ impl Feature {
             Feature::OAuthProvider => "the application acts as an OAuth provider",
             Feature::Forms => "a page asks for something",
             Feature::PageSignIn => "a page signs people in",
+            Feature::PageScript => "a page has something for a script to do",
         }
     }
 
-    pub const ALL: [Feature; 18] = [
+    pub const ALL: [Feature; 19] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -170,6 +176,7 @@ impl Feature {
         Feature::OAuthProvider,
         Feature::Forms,
         Feature::PageSignIn,
+        Feature::PageScript,
     ];
 }
 
@@ -304,7 +311,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 98] = [
+pub static MESSAGES: [Message; 104] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -953,6 +960,48 @@ pub static MESSAGES: [Message; 98] = [
         &[],
         "The button that goes back to give another email address.",
         "Use another address",
+    ),
+    message(
+        "page_sending",
+        Feature::PageScript,
+        &[],
+        "Said when a page has been sending what was pressed for a while.",
+        "Sending…",
+    ),
+    message(
+        "page_lost",
+        Feature::PageScript,
+        &[],
+        "A page sent what was pressed and got no answer. It may have been done, and sending it again does it once.",
+        "We couldn't reach the server. What you typed is still here, so try again.",
+    ),
+    message(
+        "page_stale",
+        Feature::PageScript,
+        &[],
+        "A page tried to show what is new and couldn't.",
+        "We couldn't update this page. It may be out of date.",
+    ),
+    message(
+        "page_changed",
+        Feature::PageScript,
+        &[],
+        "There is a newer page, and showing it would lose what someone has typed. A button after it loads the page.",
+        "There's a newer version of this page. Loading it clears what you've typed.",
+    ),
+    message(
+        "page_load",
+        Feature::PageScript,
+        &[],
+        "The button that loads the newer page.",
+        "Load it",
+    ),
+    message(
+        "page_updated",
+        Feature::PageScript,
+        &[],
+        "Read out by a screen reader when a page has brought itself up to date.",
+        "This page has been updated.",
     ),
 ];
 

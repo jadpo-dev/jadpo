@@ -513,6 +513,7 @@ pub(super) fn compiled(
         row: |_, _| None,
         routes: |_| None,
         font: None,
+        script: None,
         shared: Box::leak(Box::new(Shared::new())),
     }));
     jadpo_runtime::compiled::Program::new(code)

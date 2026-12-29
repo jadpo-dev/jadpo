@@ -73,6 +73,7 @@ pub mod own_sources;
 pub mod package_code;
 pub mod package_labels;
 pub mod packages;
+pub mod page_script;
 pub mod personal_data;
 pub mod personal_held;
 pub mod personal_reads;

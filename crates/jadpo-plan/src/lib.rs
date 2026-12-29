@@ -51,6 +51,7 @@ mod identity;
 mod later;
 mod mqtt;
 mod outgoing;
+mod page_script;
 mod pages;
 mod policy;
 mod providers;
@@ -1402,6 +1403,7 @@ impl Plan {
         (routes.pages, routes.forms) = (pages, forms);
         routes.form_words = pages::form_words(db, project, &routes);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {
+            routes.script = page_script::script(db, project);
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),
@@ -1610,6 +1612,13 @@ impl Plan {
     pub fn with_build(mut self, build: String) -> Plan {
         Arc::make_mut(&mut self.runtime).build = build.clone();
         self.build = build;
+        self
+    }
+
+    /// The same plan with the script on the pages of `journeys` (area 22,
+    /// "Pages with a script"), for the tests of what such a page is sent.
+    pub fn with_page_script<J: ToString>(mut self, journeys: &[J]) -> Plan {
+        Arc::make_mut(&mut self.runtime).routes.script = Some(page_script::in_english(journeys));
         self
     }
 

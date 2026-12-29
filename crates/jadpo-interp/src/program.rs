@@ -81,7 +81,8 @@ impl Prepared {
         Prepared::from_plan(Plan::build(db, project))
     }
 
-    fn from_plan(plan: Plan) -> Arc<Prepared> {
+    /// Prepares a plan already built.
+    pub fn from_plan(plan: Plan) -> Arc<Prepared> {
         let validators = Loaded::compile(plan.runtime());
         let mut places = Places::new();
         for callable in plan.callables() {
@@ -238,7 +239,8 @@ impl Program {
             Arc::clone(prepared.plan.shared_runtime()),
             Arc::clone(&prepared.validators),
         )
-        .with_font(Some(jadpo_runtime::http::FONT));
+        .with_font(Some(jadpo_runtime::http::FONT))
+        .with_script(Some(jadpo_runtime::http::SCRIPT));
         // Until it is given the settings an application started with, a
         // program reads the ones a test run does: each `test:` value and
         // default.

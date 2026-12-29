@@ -20,6 +20,10 @@ pub struct Environment {
     /// The folder the command runs in; commands that read the project start
     /// from here.
     pub cwd: Option<PathBuf>,
+    /// The journeys whose pages `jadpo build` gives Jadpo's script whether
+    /// or not they need it, for the tests of what such a page is sent. No
+    /// variable or option sets it.
+    pub page_script: Vec<String>,
 }
 
 impl Environment {
@@ -40,6 +44,7 @@ impl Environment {
             stderr_terminal: std::io::stderr().is_terminal(),
             windows: cfg!(windows),
             cwd: std::env::current_dir().ok(),
+            page_script: Vec::new(),
         }
     }
 
@@ -57,6 +62,11 @@ impl Environment {
 
     pub fn with_cwd(mut self, cwd: impl AsRef<Path>) -> Environment {
         self.cwd = Some(cwd.as_ref().to_path_buf());
+        self
+    }
+
+    pub fn with_page_script(mut self, journeys: &[&str]) -> Environment {
+        self.page_script = journeys.iter().map(ToString::to_string).collect();
         self
     }
 
