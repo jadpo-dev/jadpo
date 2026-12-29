@@ -148,6 +148,7 @@ Rust 1.88 or later).
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
 | `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats, and Matter 1.6's clusters and device types; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
+| `jadpo-std-derive` | The derives that write how each of the runtime plan's types is read from its canonical bytes; a crate of its own because derives need one, and it depends on nothing, since every deployable compiles it | runs in the compiler |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -184,8 +185,9 @@ runtime runs are its plain data, so compiled code needs nothing from a
 compiler crate. What the runtime reads of a program is
 one owned value, `RuntimePlan` (§2.5, "The plan compiled code holds"),
 written in `canonical`, the canonical byte encoding: a format of its own
-on serde's data model, so a plan type takes part by deriving `Serialize`
-and `Deserialize`; numbers in LEB128, as short as they can be (signed
+on serde's data model, so a plan type takes part by deriving serde's
+`Serialize` and `jadpo-std-derive`'s `Decode`, which reads it back (§2.5,
+"The plan compiled code holds"); numbers in LEB128, as short as they can be (signed
 ones zigzagged), text and lists after their lengths, a struct's fields in
 order with no names, an enum's variant by its place, a map's entries in
 the order of their keys' bytes whatever order the map holds them in, no
@@ -303,7 +305,8 @@ stays on this machine.
 except `jadpo-interp`, which links the runtime it shares with compiled
 code. Runtime crates never depend on compiler crates, and a generated
 application depends only on runtime crates and the shared crates. The
-shared crates, `jadpo-std` and the tables it reads, `jadpo-std-data`, reach
+shared crates, `jadpo-std`, the tables it reads (`jadpo-std-data`) and its
+derives (`jadpo-std-derive`), reach
 no other workspace crate, so both sides may depend on them: what a valid
 value is, and what each standard-library operation takes and gives, is
 decided once. The layers are a table in the root `Cargo.toml`
@@ -1856,11 +1859,33 @@ The same project always gives the same bytes, and the bytes always read
 back to an equal plan that writes them again: a test plans every page's
 project and every teaching example, and plans each example twice from a
 fresh database, so a plan holding anything in hash order would show
-(`crates/jadpo-plan/tests/runtime_plan.rs`). *Rejected:* generating the
+(`crates/jadpo-plan/tests/runtime_plan.rs`).
+
+Reading those bytes takes little time but, on Workers, much code: V8
+compiles each function of a module the first time a start calls it, so a
+first decode costs what the decoder weighs and hardly what the plan does.
+So the plan's types are written with serde and read by
+`jadpo_std_derive::Decode`, whose reader (`jadpo_std::canonical`) keeps the
+first refusal itself and gives blank values after it. A field is then one
+call with nothing to check or to drop after it, and what a plan doesn't
+hold isn't compiled. The whole plan is still read before a program starts,
+and the reader's one way out is a `Result`, so a plan it refuses is
+`plan_unreadable` at start and no part of it is ever used. Lists and maps
+stop at the first refusal, reserve no more than 64 KB before their items
+are read, and nesting stops at 256 levels. The derive refuses to compile a
+type, or a `serde` attribute, it doesn't know how to read. The tests keep
+serde's reader (`crates/jadpo-plan/tests/serde_reader.rs`) and hold the two
+to one answer, an equal plan or the same refusal, for every example's and
+benchmark's plan, those plans cut short, and thousands of seeded changes
+to them. *Rejected:* generating the
 plan as Rust literals, which multiplies the code rustc compiles for every
-application against "Keeping rustc time down", and rebuilding it at start
+application against "Keeping rustc time down"; rebuilding it at start
 from the project, which needs the compiler a deployable doesn't carry;
-decoding a few kilobytes once per process costs less than either.
+reading a section when it is first needed, which would find a spoiled one
+in the middle of a request and make the first request pay for the rest;
+a decoder driven by tables, which needs `unsafe` to fill a struct's fields
+or a second tree of the plan to read them from; and serde's derive with a
+smaller error, which still compiles over three times as much.
 
 **Compiled code.**
 `jadpo-codegen` writes a checked project as one Rust crate from its plan
