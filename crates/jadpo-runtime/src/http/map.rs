@@ -17,7 +17,7 @@ use jadpo_value::{Record, Value};
 use super::forms::Reader;
 use super::listing;
 use super::pages::field;
-use super::{Request, Response, squeezed};
+use super::{Request, Response};
 
 /// Where the maps come from: OpenFreeMap, which asks for no account and no
 /// key. What an app may choose one day is all here.
@@ -127,13 +127,8 @@ pub(super) fn file(
         // A worker is held to its own policy, not to its page's.
         headers.push(("content-security-policy", &policy));
     }
-    // It is large and never changes, so it is packed once. Cloudflare packs
-    // what a Worker sends.
-    let gzipped = !cfg!(target_arch = "wasm32")
-        && request
-            .header("accept-encoding")
-            .is_some_and(squeezed::reads_gzip);
-    if gzipped {
+    let gzipped = gzipped(request, text, packed);
+    if gzipped.is_some() {
         headers.extend([("content-encoding", "gzip"), ("vary", "accept-encoding")]);
     }
     Some(Response {
@@ -142,14 +137,28 @@ pub(super) fn file(
             .into_iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect(),
-        body: match gzipped {
-            true => packed
-                .get_or_init(|| squeezed::gzip(text.as_bytes(), &[]))
-                .clone(),
-            false => text.as_bytes().to_vec(),
-        },
+        body: gzipped.unwrap_or_else(|| text.as_bytes().to_vec()),
         ..Response::default()
     })
+}
+
+/// `text` gzipped, for a browser that reads it so. It is large and never
+/// changes, so that is done once and kept in `packed`.
+#[cfg(not(target_arch = "wasm32"))]
+fn gzipped(request: &Request, text: &str, packed: &'static OnceLock<Vec<u8>>) -> Option<Vec<u8>> {
+    use super::squeezed;
+    let reads = request.header("accept-encoding");
+    reads.is_some_and(squeezed::reads_gzip).then(|| {
+        packed
+            .get_or_init(|| squeezed::gzip(text.as_bytes(), &[]))
+            .clone()
+    })
+}
+
+/// Cloudflare compresses what a Worker sends.
+#[cfg(target_arch = "wasm32")]
+fn gzipped(_: &Request, _: &str, _: &'static OnceLock<Vec<u8>>) -> Option<Vec<u8>> {
+    None
 }
 
 /// Where `place` is, in degrees north and east.
