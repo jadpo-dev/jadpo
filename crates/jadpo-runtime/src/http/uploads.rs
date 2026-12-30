@@ -310,9 +310,15 @@ pub(super) fn plain_name(raw: &str) -> Option<String> {
         .next()
         .unwrap_or_default()
         .chars()
-        .filter(|ch| !ch.is_control())
+        .filter(|ch| !ch.is_control() && !turns(*ch))
         .collect::<String>();
     (!name.is_empty() && name.len() <= 255 && name != "." && name != "..").then_some(name)
+}
+
+/// Whether `ch` is an unseen mark that turns the text after it round, which
+/// can have a name seem to end in another file's type.
+fn turns(ch: char) -> bool {
+    matches!(ch, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn percent_decode(text: &str) -> Option<Vec<u8>> {

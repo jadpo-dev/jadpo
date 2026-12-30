@@ -1795,9 +1795,11 @@ async fn stepped(
             step.and_then(|(_, at)| form.steps.iter().find(|step| step.name == *at))
                 .map_or_else(Vec::new, |step| step.fields.iter().collect())
         };
+        let every = || form.steps.iter().flat_map(|step| &step.fields).collect();
         let from = sent_files::From {
             address: &[],
-            every: form.steps.iter().flat_map(|step| &step.fields).collect(),
+            every: every(),
+            own: &|_| every(),
             now: &now,
         };
         match crate::boxed(|| sent_files::posted(app, executor, ctx, request, request_id, from))
