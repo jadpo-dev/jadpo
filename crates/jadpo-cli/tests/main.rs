@@ -112,6 +112,7 @@ mod drawn_answers;
 mod drawn_baskets;
 mod drawn_board;
 mod drawn_choices;
+mod drawn_files;
 mod drawn_forms;
 mod drawn_kept;
 mod drawn_layouts;

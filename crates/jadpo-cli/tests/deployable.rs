@@ -1767,6 +1767,58 @@ fn a_deployable_shows_pictures() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A file sent from a page (area 22, "Sending a file"; chunk PG14),
+/// compiled, to a store on S3 (`drawn_files.rs`).
+#[test]
+fn a_deployable_takes_a_file_from_a_page() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/files",
+        &super::drawn_files::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server
+        .create_database("page_files_built")
+        .expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let s3 = crate::support::fake_s3::FakeS3::start(
+        super::drawn_photos::BUCKET,
+        super::drawn_photos::KEY_ID,
+        super::drawn_photos::SECRET,
+    );
+    let host = s3.address();
+    let [at, key_id, secret] = super::drawn_photos::settings(&host);
+    let (mut child, lines) = start(
+        &root.join("build/target/club/club"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            at,
+            key_id,
+            secret,
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    let send: super::components::Send<'_> =
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
+    super::drawn_files::a_file_is_sent_to_s3(send, &format!("http://{address}"), &s3);
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
 /// goes from its form to its end (`drawn_sign_in.rs`).
 #[test]

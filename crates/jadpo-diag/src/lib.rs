@@ -838,6 +838,8 @@ rules! {
         "A form asks someone to pick another record and doesn't say which route lists them, or what each is called";
     JOURNEY_FORM_FIELD_MISSING: "journey.form_field_missing", area 22, Error, Agent,
         "A form or a button never asks for something its route needs";
+    JOURNEY_FORM_FILE: "journey.form_file", area 22, Error, Agent,
+        "A form or a button asks for a file and doesn't name a route that gives it somewhere to go";
     JOURNEY_FORM_INVALID: "journey.form_invalid", area 22, Error, Agent,
         "A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take";
     JOURNEY_FORM_REFUSAL: "journey.form_refusal", area 22, Error, Agent,

@@ -17,6 +17,7 @@ const [FIELDS, PAGE, LOOK] = ['fields.js', 'page.js', 'look.css'].map(read);
 
 const TOWNS = ['Ashford', 'Bath', 'Évry', 'Leeds', 'Newport', 'York'];
 let extra = '';
+let posts = 0;
 const options = () => TOWNS.map((town) => `<option value="${town.toLowerCase()}"${town === 'Bath' ? ' disabled' : ''}>${town}</option>`).join('');
 const inside = () => `<form method="post">${extra}
   <div class="field"><label for="town">Town</label><div class="combo"><select id="town" name="town" data-search="Nothing matches that." aria-describedby="town-hint"><option value="">Choose one</option>${options()}</select></div></div>
@@ -42,6 +43,11 @@ before(async () => {
     let body = '';
     request.on('data', (bytes) => { body += bytes; });
     request.on('end', () => {
+      // A file is a while on its way.
+      if (request.url === '/file' && request.method === 'POST') {
+        posts += 1;
+        return;
+      }
       if (request.method === 'POST') sent = Object.fromEntries(new URLSearchParams(body));
       response.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -193,6 +199,33 @@ test('a newer page is made easier too, with its answers and the focus kept', () 
   assert.equal(await tab.see('document.activeElement.id'), 'town-search');
   assert.equal(await tab.see('document.querySelectorAll(".stepper button").length'), 2);
 }, '/live'));
+
+test('a file is held to its size, and sent once', () => on(async (tab) => {
+  // The page asks for one, as the server draws it.
+  await tab.see(`(() => {
+    document.querySelector('form').outerHTML = '<form method="post" enctype="multipart/form-data"><input type="file" id="paper" name="paper" data-most="10" data-over="Choose a file of 10 B or less."><button type="submit" id="go">Send</button></form>';
+    document.body.append(document.createElement('i'));
+  })()`);
+  const choose = (size) => tab.see(`(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['x'.repeat(${size})], 'a.pdf'));
+    const field = document.getElementById('paper');
+    field.files = files.files;
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await tab.sees('!!document.querySelector("p.wrong")');
+  const now = '[document.getElementById("paper").files.length, document.querySelector("p.wrong").textContent]';
+  await choose(11);
+  assert.deepEqual(await tab.see(now), [0, 'Choose a file of 10 B or less.']);
+  await choose(10);
+  assert.deepEqual(await tab.see(now), [1, '']);
+  posts = 0;
+  await tab.click('#go');
+  await tab.click('#go');
+  assert.equal(await tab.see('document.getElementById("go").getAttribute("aria-busy")'), 'true');
+  await new Promise((done) => { setTimeout(done, 300); });
+  assert.equal(posts, 1);
+}, '/file'));
 
 test('without the script every answer has the browser’s own control', () => on(async (tab) => {
   assert.equal(await tab.see('document.getElementById("town").checkVisibility()'), true);

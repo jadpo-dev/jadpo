@@ -645,7 +645,7 @@ fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
     };
     let many = reader.shows(&Value::Decimal(many))?;
     Some(format!(
-        "<a class=\"file\" href=\"{}\">{}</a> <small>{many}&nbsp;{unit}</small>",
+        "<a class=\"attached\" href=\"{}\">{}</a> <small>{many}&nbsp;{unit}</small>",
         escape_html(url),
         escape_html(&name)
     ))

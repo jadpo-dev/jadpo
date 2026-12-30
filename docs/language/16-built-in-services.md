@@ -1688,7 +1688,8 @@ Both come when an app needs them.
 ## Uploading
 <!-- topic: uploading -->
 
-To let a client send you a file, give it an address to send the file to. Files
+A page Jadpo draws does this for you ([Sending a
+file](22-pages.md#sending-a-file)). To let any other client send you a file, give it an address to send the file to. Files
 go straight from the client to the store, so the 1 MB limit on a request body
 ([What is refused](07-http.md#what-is-refused)) isn't in the way:
 

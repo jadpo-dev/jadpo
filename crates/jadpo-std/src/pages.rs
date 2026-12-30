@@ -561,6 +561,23 @@ pub enum Asks {
     /// a record.
     Several(Box<Asks>),
     Basket(Box<PageBasket>),
+    File(PageFile),
+}
+
+/// Where a file someone sends from a page goes (area 22, "Sending a file";
+/// chunk PG14).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageFile {
+    /// The route that gives it a slot, by its number.
+    pub route: u32,
+    /// The connection it is kept in, and the field it is for:
+    /// `Claim.receipt`.
+    pub store: String,
+    pub field: String,
+    /// The most bytes it may hold, and the `FileType` variants it may be;
+    /// empty for any.
+    pub max_size: u64,
+    pub types: Vec<String>,
 }
 
 /// What someone picks from a route's list, and how many of each (area 22,
@@ -669,8 +686,9 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 82] = [
+pub const LOOK_CLASSES: [&str; 83] = [
     "file",
+    "attached",
     "columns",
     "grid",
     "messages",

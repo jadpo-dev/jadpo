@@ -17,7 +17,9 @@ use super::{Named, Reader, Takes, params};
 use crate::lookups::{Name, failure_info};
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
-use crate::types::{Const, FieldDef, FieldsBase, Num, Prim, Rules, Ty, TypeView};
+use crate::types::{
+    Const, Fact, FieldDef, FieldsBase, Num, Prim, Rules, Ty, TypeView, body_facts, named,
+};
 
 /// What a `form:` holds.
 const ITEMS: [&str; 5] = ["on_submit", "steps", "check", "agrees_to", "if_refused"];
@@ -90,6 +92,13 @@ const FROM: Named = Named {
     reason: "The choices are what one of the app's `GET` routes returns, so nobody is offered one they may not see.",
 };
 
+const SLOT: Named = Named {
+    item: "from",
+    takes: Takes::Change,
+    example: "POST",
+    reason: "A file goes to a slot, which one of the app's own routes gives, so that route says who may send one and how often.",
+};
+
 const AGREED: Named = Named {
     item: "from",
     takes: Takes::Get,
@@ -112,6 +121,11 @@ fn sent(field: &FieldDef) -> Option<String> {
         Const::Number { value, .. } => Some(value.to_string()),
         _ => None,
     }
+}
+
+/// Whether an answer of this type is a file.
+fn uploaded(ty: &Ty) -> bool {
+    matches!(ty.strip_nullable(), Ty::Opaque(name, _) if name == jadpo_std::files::FILE_UPLOAD)
 }
 
 /// What a form lists beside the answers as they are looked over (area 22,
@@ -147,6 +161,16 @@ pub struct Choices {
     pub component: Option<UseModel>,
 }
 
+/// Where a file someone sends from a page goes (area 22, "Sending a file").
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileModel {
+    /// The route that gives it a slot, as `jadpo routes` prints it.
+    pub from: String,
+    /// The entity's field the slot is for: its entity and its name.
+    pub entity: String,
+    pub field: String,
+}
+
 /// The two fields of a basket's row: which record, and how many of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rows {
@@ -163,6 +187,8 @@ pub struct FieldModel {
     /// When each is a row of its own, how many of it: a basket.
     pub rows: Option<Rows>,
     pub choices: Option<Choices>,
+    /// Where a file it asks for goes.
+    pub file: Option<FileModel>,
     /// The field of what the button is on that it starts as.
     pub starts_as: Option<String>,
     /// What it is when nobody answers, its `default:`, as a page sends it.
@@ -576,6 +602,18 @@ impl<'a> Reader<'a> {
                 + usize::from(shown.is_some())
                 + usize::from(up_to.is_some());
             let only_own = |block: &ast::MemberList| block.member_items().count() == own;
+            let file = if uploaded(&field.declared) {
+                let from = said("from");
+                let of = (name.as_str(), span.clone());
+                let page = page.map(|page| page.segments);
+                let Some(file) = self.file(from, own, block.as_ref(), of, page) else {
+                    continue;
+                };
+                Some(file)
+            } else {
+                None
+            };
+            let block = block.filter(|_| file.is_none());
             let choices = match (block, self.chosen(&field.declared)) {
                 (Some(block), true) => match self.choices(
                     block,
@@ -673,6 +711,7 @@ impl<'a> Reader<'a> {
                 many,
                 rows,
                 choices,
+                file,
                 starts_as,
             });
         }
@@ -1104,6 +1143,129 @@ impl<'a> Reader<'a> {
             photo,
             component,
         })
+    }
+
+    /// `from: POST /api/snaps/slots`, on a field that takes a file: the
+    /// route that gives the slot, and the entity's field it is for. `None`
+    /// once it is said why a page can't send one there.
+    fn file(
+        &mut self,
+        from: Option<(Span, ast::Member)>,
+        own: usize,
+        block: Option<&ast::MemberList>,
+        (name, at): (&str, Span),
+        page: Option<&[Segment]>,
+    ) -> Option<FileModel> {
+        let write = format!("Write `{name}: {{ from: POST /<path> }}` in a `fields: {{ }}` block");
+        let Some((key, member)) = from else {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("Nothing says where `{name}` goes"),
+                (at, "no route gives it a slot"),
+                SLOT.reason,
+                write,
+            );
+            return None;
+        };
+        if own > 0 || block.is_some_and(|block| block.member_items().count() > 1) {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("`{name}` is a file, which takes only `from:`"),
+                (at, "holds something else"),
+                "What a file may be, and how large, are its entity's to say, and the page says them from there.",
+                format!("Leave only `from:` in `{name}`"),
+            );
+            return None;
+        }
+        let from_at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(&member, key, &SLOT)?;
+        let slot = jadpo_std::files::UPLOAD_SLOT;
+        let gives = matches!(&route.output, Some(Ty::Opaque(held, _)) if held == slot);
+        if !gives || route.input.is_some() || !label.starts_with("POST ") {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("`{label}` doesn't just give a slot"),
+                (from_at, "nowhere for the file to go"),
+                "The page asks for a slot with nothing but its address, and sends the file there.",
+                format!("Name a `POST` route with no `input:` and `output: {slot}`"),
+            );
+            return None;
+        }
+        let kept = super::kept_records(self.db, self.project);
+        let lacks = params(&route.segments).into_iter().find(|held| {
+            !page.is_some_and(|page| params(page).contains(held)) && !kept.fills(route, held)
+        });
+        if let Some(lacks) = lacks {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("Nothing gives `{label}` its `{{{lacks}}}`"),
+                (from_at, "needs a value"),
+                "The page asks for the slot as the file arrives, with only what its own address and the browser hold.",
+                "Name a route whose path needs only those",
+            );
+            return None;
+        }
+        let found = self.slots(route);
+        let [(entity, field)] = found.as_slice() else {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("`{label}` doesn't give a slot for one field"),
+                (from_at, "not known what it takes"),
+                "The page says what kinds of file it takes and how large, which are the settings of the one field its slot is for.",
+                "Name a route whose action returns one entity's `<field>_upload()`",
+            );
+            return None;
+        };
+        let most = crate::data::data_model(self.db, self.project)
+            .entity(entity)
+            .and_then(|model| model.fields.iter().find(|held| held.name == *field))
+            .and_then(|held| held.file.as_ref())
+            .map(|file| file.max_size)?;
+        if most > jadpo_std::files::SINGLE_SLOT_LIMIT {
+            self.report(
+                &rule::JOURNEY_FORM_FILE,
+                format!("`{entity}.{field}` is too large to send from a page"),
+                (from_at, "a slot in parts"),
+                "A file of more than 100 MB is sent in parts, which a page can't do.",
+                format!("Give `{entity}.{field}` a `max_size:` of `100mb` or less, or send it from an app of your own"),
+            );
+            return None;
+        }
+        Some(FileModel {
+            from: label,
+            entity: entity.clone(),
+            field: field.clone(),
+        })
+    }
+
+    /// Each entity's field that what `route` runs gives a slot for.
+    fn slots(&self, route: &RouteModel) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let mut next: Vec<String> = route.run.iter().map(|run| run.name.clone()).collect();
+        while let Some(name) = next.pop() {
+            if seen.contains(&name) {
+                continue;
+            }
+            for callable in named(self.db, self.project, &name) {
+                for fact in &body_facts(self.db, self.project, callable).facts {
+                    match fact {
+                        Fact::Uploads(entity, field) => {
+                            let found = (entity.clone(), field.clone());
+                            if !out.contains(&found) {
+                                out.push(found);
+                            }
+                        }
+                        Fact::Action(called) => next.push(called.name().to_string()),
+                        _ => {}
+                    }
+                }
+            }
+            seen.push(name);
+        }
+        out
     }
 
     /// The placeholders of `route` that answers fill; the rest are what the

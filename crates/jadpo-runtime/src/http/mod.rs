@@ -91,6 +91,7 @@ pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
 pub(crate) mod reports;
 mod script;
+pub mod sent_files;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;

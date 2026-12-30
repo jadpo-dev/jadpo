@@ -739,7 +739,7 @@ pub(crate) fn each_page_shows_its_picture(
     // A file that `show:` names is a link to it, with how big it is.
     let html = get(&format!("/prints/{id}"));
     let (_, file) = html
-        .split_once("<dt>The file</dt><dd><a class=\"file\" href=\"")
+        .split_once("<dt>The file</dt><dd><a class=\"attached\" href=\"")
         .unwrap_or_else(|| panic!("no file: {html}"));
     let (src, rest) = file.split_once("\">").expect("its name");
     assert!(src.contains("/pictures/"), "{src}");

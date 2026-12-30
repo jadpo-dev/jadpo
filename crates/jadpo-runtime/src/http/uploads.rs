@@ -299,6 +299,12 @@ pub fn file_name(header: Option<&str>) -> Option<String> {
             value.trim_matches('"').to_string()
         }
     };
+    plain_name(&raw)
+}
+
+/// What a client called a file, as it is kept: the last part of a path,
+/// with no control characters and no more than 255 bytes, or `None`.
+pub(super) fn plain_name(raw: &str) -> Option<String> {
     let name = raw
         .rsplit(['/', '\\'])
         .next()
@@ -465,7 +471,7 @@ async fn answered(
         name,
         claimed,
     };
-    match received(ctx, request, address.store, &slot, sent).await {
+    match received(ctx, &mut Pieces::of(request), address.store, &slot, sent).await {
         Ok(()) => Response {
             status: 204,
             ..Response::default()
@@ -475,24 +481,31 @@ async fn answered(
 }
 
 /// What a request says of the file, or the part, it sends.
-struct Sent {
+pub(super) struct Sent {
     /// The part's number, when it sends one.
-    part: Option<u64>,
+    pub part: Option<u64>,
     /// The most bytes it may hold.
-    limit: u64,
+    pub limit: u64,
     /// What its `Content-Length` says.
-    declared: Option<u64>,
-    name: Option<String>,
-    claimed: Option<&'static str>,
+    pub declared: Option<u64>,
+    pub name: Option<String>,
+    pub claimed: Option<&'static str>,
 }
 
-/// Keeps what `request` sends as `slot`'s file, or the part of it `sent`
+/// Where a file's bytes come from, a piece at a time.
+pub(super) trait Source {
+    /// The next piece; `None` at its end, `Some(Err(()))` when it stops
+    /// before that.
+    fn next(&mut self) -> LocalFuture<'_, Option<Result<Vec<u8>, ()>>>;
+}
+
+/// Keeps what `whole` gives as `slot`'s file, or the part of it `sent`
 /// names: counted, hashed, its type told, then made whole. Why it wasn't,
 /// otherwise, with nothing kept. A file's type is told from its first
 /// bytes, so only a part 1 is checked for it.
-async fn received(
+pub(super) async fn received(
     ctx: &Ctx<'_>,
-    request: &Request,
+    whole: &mut dyn Source,
     store: &str,
     slot: &Slot,
     sent: Sent,
@@ -534,7 +547,6 @@ async fn received(
     // Only a file's first bytes tell its type, so a later part has none to
     // check.
     let mut checked = matches!(part, Some(number) if number > 1);
-    let mut whole = Pieces::of(request);
     loop {
         let piece = match whole.next().await {
             Some(Ok(piece)) => piece,
@@ -586,19 +598,21 @@ fn refused_answer(refused: Refused) -> (u16, &'static str, &'static str) {
 
 /// A body read a piece at a time: what the host streams, or what it read
 /// whole.
-enum Pieces<'r> {
+pub(super) enum Pieces<'r> {
     Streamed(&'r super::BodyStream),
     Whole(Option<&'r [u8]>),
 }
 
 impl<'r> Pieces<'r> {
-    fn of(request: &'r Request) -> Pieces<'r> {
+    pub fn of(request: &'r Request) -> Pieces<'r> {
         match &request.stream {
             Some(stream) => Pieces::Streamed(stream),
             None => Pieces::Whole(Some(&request.body)),
         }
     }
+}
 
+impl Source for Pieces<'_> {
     fn next(&mut self) -> LocalFuture<'_, Option<Result<Vec<u8>, ()>>> {
         match self {
             Pieces::Streamed(stream) => stream.next(),

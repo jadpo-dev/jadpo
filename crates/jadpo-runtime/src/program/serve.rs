@@ -136,6 +136,14 @@ impl Serving {
         self.answer(request, caller).await
     }
 
+    /// Whether a request is a form with a file in it for a page that asks
+    /// for one, whose body a host hands over a piece at a time (area 22,
+    /// "Sending a file"; chunk PG14).
+    pub fn takes_files(&self, method: &str, path: &str, content_type: Option<&str>) -> bool {
+        let program = self.program();
+        crate::http::sent_files::taken(&program.app(), method, path, content_type)
+    }
+
     async fn answer(&self, request: &Request, caller: Option<crate::Caller>) -> Response {
         let began = self.host.monotonic_ms();
         let start_ms = self.host.now_ms();

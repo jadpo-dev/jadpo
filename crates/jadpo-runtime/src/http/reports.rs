@@ -76,6 +76,8 @@ pub(crate) struct Trail {
     created: Vec<Value>,
     /// What the page's route answered, for the stage it is at.
     answer: Vec<u8>,
+    /// What a form with a file in it was sent with, but for its files.
+    posted: Vec<(String, String)>,
     language: &'static str,
     /// What was done, and the call to replay, once it is answered and there
     /// is something to say of it.
@@ -170,6 +172,14 @@ impl Call {
     }
 }
 
+/// Keeps what a form with a file in it was sent with, which its request's
+/// body doesn't hold.
+pub(super) fn posted(ctx: &mut Ctx<'_>, fields: &[(String, String)]) {
+    if let Some(trail) = ctx.trail_mut() {
+        trail.posted = fields.to_vec();
+    }
+}
+
 /// Starts following a request for a page. Out of line, as is all of this,
 /// so answering any other request keeps no room for it.
 #[cold]
@@ -188,6 +198,7 @@ pub(super) fn start(ctx: &mut Ctx<'_>, drawn: Drawn) {
         begun: (0, 0, 0),
         changed: Vec::new(),
         more_changed: None,
+        posted: Vec::new(),
         created: Vec::new(),
         answer: Vec::new(),
         language: "en",
@@ -780,7 +791,7 @@ fn answers(
                 asks => asks,
             };
             let kind = match asks {
-                Asks::Text | Asks::Email | Asks::Url => Some(Kind::Text),
+                Asks::Text | Asks::Email | Asks::Url | Asks::File(_) => Some(Kind::Text),
                 Asks::Date => Some(Kind::Date),
                 Asks::Time | Asks::Moment | Asks::Dates => Some(Kind::Text),
                 Asks::Whole { .. } | Asks::Decimal => Some(Kind::Number),
@@ -883,6 +894,7 @@ impl Doing {
     fn of(app: &App<'_>, trail: &Trail, request: &Request) -> Doing {
         let sent = request.method == "POST";
         let form = match sent && request.body.len() <= super::BODY_LIMIT {
+            _ if !trail.posted.is_empty() => trail.posted.clone(),
             true => super::pages::form(request),
             false => Vec::new(),
         };

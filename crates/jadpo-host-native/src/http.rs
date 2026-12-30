@@ -69,11 +69,12 @@ pub trait Handler {
         self.handle(request)
     }
 
-    /// Whether a request to `path` hands its body over unread, a piece at
-    /// a time, as an upload does (area 16, "Uploading"), so it never sits
-    /// whole in memory.
-    fn streams(&self, path: &str) -> bool {
-        let _ = path;
+    /// Whether a `method` request to `path` hands its body, of
+    /// `content_type`, over unread, a piece at a time, as an upload does
+    /// (area 16, "Uploading") and a form with a file in it (area 22,
+    /// "Sending a file"), so it never sits whole in memory.
+    fn streams(&self, method: &str, path: &str, content_type: Option<&str>) -> bool {
+        let _ = (method, path, content_type);
         false
     }
 
@@ -220,11 +221,11 @@ impl Handler for AppHandler {
         Box::pin(async move { self.serving.hook(&request, caller).await })
     }
 
-    fn streams(&self, path: &str) -> bool {
+    fn streams(&self, method: &str, path: &str, content_type: Option<&str>) -> bool {
         jadpo_runtime::http::uploads::store_of(path).is_some_and(|store| {
             jadpo_runtime::Host::capability(self.host.as_ref(), store)
                 .is_some_and(|files| files.link_key(store, false).is_some())
-        })
+        }) || self.serving.takes_files(method, path, content_type)
     }
 
     fn take_deferred(&self) -> Vec<LocalFuture<'static, ()>> {
@@ -621,7 +622,12 @@ async fn connection(
                 .flatten();
             // A body that can't be read in time, or at all, ends the
             // connection without an answer.
-            let takes_stream = handler.streams(request.uri().path());
+            let kind = request.headers().get(hyper::header::CONTENT_TYPE);
+            let takes_stream = handler.streams(
+                request.method().as_str(),
+                request.uri().path(),
+                kind.and_then(|kind| kind.to_str().ok()),
+            );
             let mut request = if takes_stream {
                 streamed(request, Some(peer))
             } else {

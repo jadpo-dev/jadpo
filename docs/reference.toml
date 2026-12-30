@@ -557,6 +557,7 @@ topics = [
   "pressing-offline",
   "filling-in-forms",
   "what-answers-are-asked-with",
+  "sending-a-file",
   "signing-in-from-a-page",
   "when-a-page-goes-wrong",
   "pages-with-a-script",

@@ -690,6 +690,7 @@ impl Page<'_> {
                     low: field.up_to.is_some(),
                     from: field.from.clone(),
                     asks: match &field.choices {
+                        _ if field.file.is_some() => self.sent_to(field.file.as_ref()?)?,
                         choices if field.many => {
                             self.several(&lookup, &key, codec, &ty, field, choices.as_ref())?
                         }
@@ -701,6 +702,21 @@ impl Page<'_> {
                 })
             })
             .collect()
+    }
+
+    /// Where a file goes that an answer is.
+    fn sent_to(&self, file: &jadpo_check::journeys::FileModel) -> Option<Asks> {
+        let model = jadpo_check::data::data_model(self.db, self.project);
+        let entity = model.entity(&file.entity)?;
+        let mut fields = entity.fields.iter();
+        let held = fields.find(|held| held.name == file.field)?.file.as_ref()?;
+        Some(Asks::File(jadpo_std::pages::PageFile {
+            route: self.route(&file.from)?,
+            store: held.store.clone(),
+            field: format!("{}.{}", entity.name, file.field),
+            max_size: held.max_size,
+            types: held.types.clone(),
+        }))
     }
 
     /// How an answer that is several is given, `ty` being the list's.
