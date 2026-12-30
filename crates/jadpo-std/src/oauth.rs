@@ -83,8 +83,18 @@ pub const BINDING_SUFFIX: &str = "_oauth";
 /// The routes the runtime answers in the first API that takes browser
 /// sessions, each at an absolute path.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum OAuthStep {
     /// `GET /oauth/authorize`: checks the client's request, keeps it ten
     /// minutes and sends the browser to the app's consent page.
@@ -194,7 +204,8 @@ impl OAuthStep {
 }
 
 /// `authentication { oauth_provider: }`, as the runtime answers it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct OAuthProviderPlan {
     /// The `Url` setting `issuer:` reads: what ID tokens name as `iss`,
     /// and where the discovery document says each endpoint is.
@@ -212,7 +223,8 @@ pub struct OAuthProviderPlan {
 
 /// What the `client_credentials` grant reads and writes, built from the
 /// principal's service entity.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct OAuthServicePlan {
     /// How a client-credentials token finds its service, `$1` the token's
     /// verifier and `$2` the time now: one row of the token's `id`, the
@@ -234,7 +246,8 @@ pub struct OAuthServicePlan {
 }
 
 /// One scope `oauth_provider: { scopes: }` declares.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct OAuthScopePlan {
     /// The name policy gives it: `todos_read`.
     pub name: String,

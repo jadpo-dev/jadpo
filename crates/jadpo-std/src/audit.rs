@@ -96,7 +96,8 @@ pub fn object_fields(name: &str) -> Option<&'static [(&'static str, Part)]> {
 
 /// What a write of an audited entity records, beside its statement, in
 /// the same transaction.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AuditPlan {
     /// The entity's name, as `AuditEntryRecorded` gives it.
     pub entity: String,
@@ -118,7 +119,8 @@ pub struct AuditPlan {
 }
 
 /// The record a change starts from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AuditBefore {
     /// `SELECT` of every column by `id` (`$1`), locking the row as the
     /// write will: `FOR NO KEY UPDATE` before an update, `FOR UPDATE`
@@ -132,7 +134,8 @@ pub struct AuditBefore {
 }
 
 /// A field an entry records, and how its value becomes text.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AuditedField {
     pub name: String,
     /// For a JSON-held field, its codec in the plan's JSON table, which
@@ -161,7 +164,8 @@ pub struct AuditedField {
 /// What a delete's cascade changes of audited records, each written an
 /// entry of its own beside the delete's, in its transaction (area 16,
 /// "Changes a delete's cascade makes"; chunk B16).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct CascadePlan {
     /// The deleted record's entity, by name, as `AuditEntryRecorded` and
     /// `history` give `cause_entity`.
@@ -175,7 +179,8 @@ pub struct CascadePlan {
 }
 
 /// One audited entity's records a delete's cascade reaches.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AuditCascade {
     /// What an entry of one records: `before` and `after` are `None`.
     pub plan: AuditPlan,
@@ -194,7 +199,8 @@ pub struct AuditCascade {
 /// What `Entity.history(id)` reads: a page of the record's entries, newest
 /// first, for a caller its `read` grant lets see the record, without the
 /// fields whose own `policy:` keeps them from the caller.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct HistoryPlan {
     /// The store the entity and its history live in.
     pub store: String,

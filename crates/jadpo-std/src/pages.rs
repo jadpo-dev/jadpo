@@ -11,7 +11,8 @@ use crate::translation::TranslationEntry;
 
 /// One journey's page, or a general page (area 22, "General pages"), which
 /// is always at its only stage.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePlan {
     /// As its file declares it: `PlaceOrder`.
     pub name: String,
@@ -89,7 +90,8 @@ pub struct PagePlan {
 }
 
 /// One part of a page of words (area 22, "A front page").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageSection {
     pub words: PageWords,
     pub picture: Option<PagePicture>,
@@ -100,7 +102,8 @@ pub struct PageSection {
 }
 
 /// A picture of the app's own on a page.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePicture {
     /// By its place in the table's pictures.
     pub file: u32,
@@ -114,7 +117,8 @@ pub struct PagePicture {
 pub const SITE_ICONS: &str = "/_jadpo/icon/";
 
 /// A picture the app serves for its own pages.
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AppPicture {
     /// Where it is served: the start of its hash is in its name, so a
     /// browser can keep it for good.
@@ -133,7 +137,8 @@ impl std::fmt::Debug for AppPicture {
 }
 
 /// How many there are of what a page lists (area 22, "How many there are").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageFound {
     /// The route that counts them, by its number, and what its answer is
     /// read with.
@@ -143,7 +148,8 @@ pub struct PageFound {
 }
 
 /// What every page of the app has (area 22, "On every page").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageSite {
     /// The setting that holds the app's own address, when no browser
     /// session says it.
@@ -196,7 +202,8 @@ impl PageSite {
 }
 
 /// The search at the top of every page.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageSearch {
     /// The address of the page that shows what is found, and which of its
     /// answers is typed.
@@ -206,7 +213,8 @@ pub struct PageSearch {
 }
 
 /// One of the other pages a page leads to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageLink {
     pub words: TranslationEntry,
     /// The other page's address.
@@ -230,7 +238,8 @@ pub struct PageLink {
 }
 
 /// How many there are of what a link on every page leads to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageLinkCount {
     /// The route that says it, the type that returns and its field that
     /// holds the number.
@@ -242,7 +251,8 @@ pub struct PageLinkCount {
 }
 
 /// The picture a page shows of a record (area 22, "Photos").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePhoto {
     /// The field that holds the file.
     pub field: String,
@@ -261,7 +271,8 @@ pub struct PagePhoto {
 }
 
 /// The rest of a record's pictures (area 22, "Several photos").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePhotos {
     /// The record's field that lists them.
     pub field: String,
@@ -269,7 +280,8 @@ pub struct PagePhotos {
 }
 
 /// What a record costs (area 22, "Prices").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePrice {
     pub field: String,
     /// The field that holds what it cost before, and what is said of that.
@@ -277,7 +289,8 @@ pub struct PagePrice {
 }
 
 /// One field of a page's record, shown beside its name.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageFact {
     pub field: String,
     pub label: TranslationEntry,
@@ -295,7 +308,8 @@ pub struct PageFact {
 }
 
 /// What a stage means for its record, as its journey says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PageTone {
     /// Somebody has something to do.
     Waits,
@@ -307,7 +321,8 @@ pub enum PageTone {
 
 /// The stages a page's record has been through (area 22, "Showing
 /// records").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageTimeline {
     /// The record's field that lists them.
     pub field: String,
@@ -320,7 +335,8 @@ pub struct PageTimeline {
 }
 
 /// A chart of the rows a page lists.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageChart {
     /// The fields of each row it goes along, and that hold its numbers.
     pub across: String,
@@ -332,7 +348,8 @@ pub struct PageChart {
 }
 
 /// How a page lays out what it says at length.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PageLayout {
     Accordion,
     Tabs,
@@ -340,7 +357,8 @@ pub enum PageLayout {
 }
 
 /// How a list's rows are laid out, when it isn't one under the other.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PageRows {
     /// Cards side by side.
     Grid,
@@ -350,7 +368,8 @@ pub enum PageRows {
     Messages(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageList {
     /// The field of the page's record that holds the rows; `None` when they
     /// are all its route returns.
@@ -398,7 +417,8 @@ pub struct PageCard {
 
 /// What staff work from (area 22, "Boards"; chunk PG9): a card for each
 /// record the page's route returns.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageBoard {
     pub item: CodecId,
     /// As [`PageList::card`].
@@ -420,7 +440,8 @@ pub struct PageBoard {
 }
 
 /// How many cards there are at each value of an enum.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageCounts {
     pub field: String,
     pub values: Vec<String>,
@@ -429,7 +450,8 @@ pub struct PageCounts {
     pub all: TranslationEntry,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageSort {
     pub name: String,
     pub field: String,
@@ -438,7 +460,8 @@ pub struct PageSort {
 }
 
 /// An address each row fills in for itself.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageOpens {
     pub segments: Vec<PageSegment>,
     /// The field of the row that gives each placeholder.
@@ -448,7 +471,8 @@ pub struct PageOpens {
     pub chosen: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageFind {
     pub fields: Vec<PageField>,
     /// What picking nothing is called, for each of `fields` with words for
@@ -460,7 +484,8 @@ pub struct PageFind {
 
 /// What a journey asks before there is a record (area 22, "Forms"; chunk
 /// PG6b), at an address of its own.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageForm {
     /// The journey's name.
     pub name: String,
@@ -494,7 +519,8 @@ pub struct PageForm {
 
 /// What a form lists as its answers are checked, such as what is in the
 /// basket (area 22, "Showing what they are about to send").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageChecked {
     /// The route that returns it, by its number, and the answers its path is
     /// filled from.
@@ -505,7 +531,8 @@ pub struct PageChecked {
 
 /// A field of a form's input that nobody fills in, such as what they will
 /// pay (area 22, "A price that may change before they pay"; chunk PG10).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageAgreed {
     /// The field of the form's input.
     pub name: String,
@@ -519,7 +546,8 @@ pub struct PageAgreed {
     pub label: TranslationEntry,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageStep {
     pub name: String,
     pub words: PageWords,
@@ -527,7 +555,8 @@ pub struct PageStep {
 }
 
 /// One answer a page asks for.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageField {
     /// The field of the route's input.
     pub name: String,
@@ -565,7 +594,8 @@ pub struct PageField {
 
 /// What an answer is given with, where its type alone can't say:
 /// `Control.slider`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Control {
     /// A whole number, by where it is between two others.
     Slider,
@@ -585,7 +615,8 @@ impl Control {
 }
 
 /// How an answer is given.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Asks {
     Text,
     Email,
@@ -618,7 +649,8 @@ pub enum Asks {
 
 /// Where a file someone sends from a page goes (area 22, "Sending a file";
 /// chunk PG14).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageFile {
     /// The route that gives it a slot, by its number.
     pub route: u32,
@@ -634,7 +666,8 @@ pub struct PageFile {
 
 /// What someone picks from a route's list, and how many of each (area 22,
 /// "Forms"; chunk PG10).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageBasket {
     pub choices: PageChoices,
     /// The fields of a row that hold the record's id and how many, and
@@ -651,7 +684,8 @@ pub struct PageBasket {
     pub short: Option<TranslationEntry>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageChoices {
     /// The route, by its number, and what each it lists is read with.
     pub route: u32,
@@ -675,7 +709,8 @@ pub struct PageChoices {
     pub none: TranslationEntry,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageLeft {
     pub field: String,
     pub some: TranslationEntry,
@@ -685,7 +720,8 @@ pub struct PageLeft {
 /// Where a page sends someone it needs signed in (area 22, "Signing in from
 /// a page"; chunk PG6b): the routes sign-in generates, by number, which the
 /// page calls as an app's own would.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SignInPage {
     /// The API those routes are in, whose failures' wording it says.
     pub api: String,
@@ -694,7 +730,8 @@ pub struct SignInPage {
     pub providers: Vec<(String, u32)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SignInByEmail {
     pub ask: u32,
     pub confirm: u32,
@@ -858,7 +895,8 @@ fn class(of: &str, name: &str) -> String {
 }
 
 /// What Jadpo itself says around a form (`jadpo: { page_continue: }`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FormWords {
     pub app_name: String,
     /// By the message's name.
@@ -867,7 +905,8 @@ pub struct FormWords {
 
 /// What pages say of a failure (area 10, "Failures for client apps"): the
 /// wording client apps are sent, which the page fills in itself.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageRefusal {
     /// The API whose routes answer with it.
     pub api: String,
@@ -881,7 +920,8 @@ pub struct PageRefusal {
 }
 
 /// Something a page's reader can do at a stage (area 22, "Buttons").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageButton {
     pub name: String,
     /// The route a press calls, by its number; `None` for one that only
@@ -927,7 +967,8 @@ pub struct PageButton {
 }
 
 /// Something each browser holds between visits, with nobody signed in.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageKept {
     /// The placeholder it fills.
     pub name: String,
@@ -939,7 +980,8 @@ pub struct PageKept {
 }
 
 /// Where a button leaves for (area 22, "Leaving for another site").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageLeave {
     /// The field of the route's answer that holds the address.
     pub field: String,
@@ -949,7 +991,8 @@ pub struct PageLeave {
     pub setting: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageNeed {
     pub list: Option<String>,
     pub field: String,
@@ -957,7 +1000,8 @@ pub struct PageNeed {
 }
 
 /// One kind of person a page speaks to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PagePerson {
     /// As policy writes them: `Claim.manager_id`, `FinanceRole.payer`.
     pub written: String,
@@ -967,7 +1011,8 @@ pub struct PagePerson {
 }
 
 /// One part of a page's address.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PageSegment {
     Fixed(String),
     /// A placeholder, by name: handed to the route as it was sent, which
@@ -976,7 +1021,8 @@ pub enum PageSegment {
 }
 
 /// What a page says when its record is at one stage.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageStage {
     /// The enum's value: `placed`.
     pub name: String,
@@ -993,7 +1039,8 @@ pub struct PageStage {
     pub buttons: Vec<PageButton>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageWords {
     pub title: TranslationEntry,
     pub say: Option<TranslationEntry>,
@@ -1007,7 +1054,8 @@ pub const FOLDED: usize = 3;
 pub const BESIDE: usize = 2;
 
 /// How a button looks: its class.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum ButtonLook {
     /// The one most people want.
     Primary,
@@ -1027,7 +1075,8 @@ impl ButtonLook {
 }
 
 /// The dialog a button opens.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageDialog {
     pub words: PageWords,
     /// Whether it opens at the side of a wide screen, not in its middle.

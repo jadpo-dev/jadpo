@@ -13,13 +13,14 @@
 //! give a filter's fields, and [`overlap`] whether one topic could match
 //! two filters.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::MqttVersion;
 use crate::connections::{DatabaseTls, Said};
 
 /// One connection with `driver: Driver.mqtt`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MqttPlan {
     /// `address:`, the broker's `mqtts://` address, or `mqtt://` to this
     /// machine or with `tls: false`.
@@ -42,7 +43,8 @@ pub struct MqttPlan {
 }
 
 /// What an MQTT connection signs in with.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MqttCredential {
     pub username: Said,
     /// The secret setting's number, never read by code.
@@ -50,7 +52,8 @@ pub struct MqttCredential {
 }
 
 /// One topic `publishing:` sends events to, `cmnd/{device}/POWER`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TopicPlan {
     /// The topic as written, each `{name}` level filled from the event's
     /// field of that name.
@@ -66,7 +69,8 @@ pub struct TopicPlan {
 }
 
 /// An event a publishing topic sends.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TopicEvent {
     /// The type it is named by outside, as a delivery's [`crate::publishing`]
     /// body names it: how a delivery finds its topic.
@@ -79,7 +83,8 @@ pub struct TopicEvent {
 
 /// A topic filter `receiving:` maps, as the runtime reads its messages
 /// (`QueueSource::Mqtt`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FilterPlan {
     /// The filter as written, `zigbee2mqtt/{device}`: each `{name}` level
     /// is subscribed to as `+`.
@@ -97,7 +102,8 @@ pub struct FilterPlan {
 }
 
 /// A field a topic's level or a bare payload gives an event.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct GivenField {
     /// Its name in Jadpo.
     pub field: String,

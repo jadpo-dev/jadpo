@@ -6,7 +6,10 @@ use crate::zones::LOCALES;
 
 /// What `locales { default: ... supported: [...] }` says, as places among
 /// `Locale`'s variants.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Blank, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct LocalePlan {
     /// The locale a choice from a header falls back to.
     pub default: u32,

@@ -7,7 +7,8 @@ use crate::policy::Gate;
 use crate::read::ReadPlan;
 
 /// Every channel, and the socket routes that hear one.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ChannelsPlan {
     /// In name order.
     pub channels: Vec<ChannelPlan>,
@@ -44,7 +45,8 @@ impl ChannelsPlan {
 }
 
 /// One channel.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ChannelPlan {
     /// Its type's identity key, which a send's site names it by.
     pub key: String,
@@ -65,7 +67,8 @@ pub struct ChannelPlan {
 
 /// Who may hear a channel (area 9, "Who may subscribe to a channel"),
 /// asked at the upgrade, at each message and once a minute.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Hears {
     /// A channel keyed by a record's `id`: a caller hears a key when this
     /// read, the record by `id` held to its `read:` grants or to the
@@ -78,7 +81,8 @@ pub enum Hears {
 }
 
 /// A socket route's `subscribe:`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Subscription {
     /// The route's identity key: `route WEBSOCKET /lamps/{lamp}/live`.
     pub route: String,

@@ -22,7 +22,7 @@
 //!   it, the type it is read as, and the type SQLite declares it with.
 //! - [`value`]: a value as SQLite holds it, and back.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::SqlType;
 
@@ -108,13 +108,15 @@ pub enum Source {
 }
 
 /// A D1 store's tables, as the D1 driver reads and names them.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Tables {
     pub tables: Vec<Table>,
 }
 
 /// One table.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Table {
     pub name: String,
     /// Its columns, in the order they are declared.
@@ -127,7 +129,8 @@ pub struct Table {
     pub references: Vec<Constraint>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Column {
     pub name: String,
     pub ty: SqlType,
@@ -137,7 +140,8 @@ pub struct Column {
     pub default: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Constraint {
     pub name: String,
     pub columns: Vec<String>,

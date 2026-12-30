@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::ai::AiPlan;
 use crate::batch::BatchPlan;
@@ -29,7 +29,8 @@ use crate::types::{FailurePlan, ShapePlan, ValidatorPlan};
 use crate::write::PurgePlan;
 
 /// What the runtime reads of a program: see the module.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RuntimePlan {
     /// Each type's rules along its chain, by number: what a value is
     /// checked against wherever it is decoded.
@@ -154,7 +155,8 @@ pub struct RuntimePlan {
 /// of an app that declares none run both. Whatever it runs, a program
 /// answers its health checks and its tick does the runtime's own
 /// housekeeping, deleting what has expired, which any instance may do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Runs {
     /// `Trigger.schedules`: the schedules, each entity's purge and each
     /// poll on the tick, and a batch run the tick picks up again.

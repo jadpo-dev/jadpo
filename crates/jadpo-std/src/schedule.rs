@@ -5,7 +5,8 @@
 
 /// Every schedule, where their state and leases are kept, and the stores
 /// the tick sweeps.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SchedulesPlan {
     /// In key order.
     pub schedules: Vec<SchedulePlan>,
@@ -159,7 +160,8 @@ impl SchedulesPlan {
 }
 
 /// One schedule (area 12, "Schedules").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SchedulePlan {
     /// Its identity key, which its state row and run records name:
     /// `schedule planning.overdue_reminders`.
@@ -196,7 +198,8 @@ pub struct SchedulePlan {
 /// When a schedule with `at:` runs, in its zone (area 12, "At a time of
 /// day"; chunk SC1): each value one for every run, or, over records, a
 /// field of the record, by its path.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Calendar {
     pub at: At,
     pub on: On,
@@ -222,7 +225,8 @@ impl Calendar {
 
 /// `at:`: a clock time, in seconds after midnight, or the record's
 /// `LocalTime` field, whose `none` means no runs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum At {
     Time(u32),
     Field(Vec<String>),
@@ -230,7 +234,8 @@ pub enum At {
 
 /// `on:`: every day, the days of the week whose bits are set (Monday
 /// the lowest), or the record's list or set of `Weekday`s.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum On {
     Every,
     Days(u8),
@@ -244,7 +249,8 @@ impl On {
 
 /// `zone:`: a `Zone`, by its variant's name, or the record's `Zone`
 /// field.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum ZoneOf {
     Zone(String),
     Field(Vec<String>),
@@ -252,7 +258,8 @@ pub enum ZoneOf {
 
 /// A schedule over records (area 12, "At times kept in records"; chunk
 /// SC1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Each {
     /// The entity whose records it reads.
     pub entity: String,
@@ -267,7 +274,8 @@ pub struct Each {
 }
 
 /// What a schedule runs.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum ScheduleRun {
     /// An action, by callable number, with no arguments.
     Action(u32),

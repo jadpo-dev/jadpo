@@ -16,7 +16,8 @@
 use crate::read::{Column, MissingPlan, Record, SqlType};
 
 /// Which operation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WriteOp {
     Create,
     Update,
@@ -35,7 +36,8 @@ impl WriteOp {
 }
 
 /// Where a write's parameter comes from when it runs.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WriteSource {
     /// The executor's input at this position.
     Input(u32),
@@ -89,14 +91,16 @@ pub enum WriteSource {
 }
 
 /// One parameter: `$1` is the first.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WriteParam {
     pub source: WriteSource,
     pub ty: SqlType,
 }
 
 /// What the row a `create` or an `update` returns becomes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Returned {
     /// What each returned column becomes, in order.
     pub columns: Vec<Column>,
@@ -112,7 +116,8 @@ pub struct Returned {
 
 /// One write: its statement, its parameters, what it returns and the
 /// constraints whose refusal it maps.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WritePlan {
     /// The store it writes (a connection's name).
     pub store: String,
@@ -227,7 +232,8 @@ pub const SUPPLIED_ID_AHEAD_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The `id` a create gives (chunk F2), and the refusal its identity's arm
 /// is at.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SuppliedId {
     pub source: WriteSource,
     /// The position in `refusals` of the arm keyed by the identity, which a
@@ -237,7 +243,8 @@ pub struct SuppliedId {
 
 /// Where a write's row holds one field's value before and after it
 /// (chunk Q15): each a column of the row, by its place.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct HeldApart {
     /// The name its column was born with.
     pub field: String,
@@ -248,7 +255,8 @@ pub struct HeldApart {
 /// A rule across an entity's fields a write checks before its statement
 /// (area 5, "Rules across an entity's fields"; chunk Q14): the record as
 /// it would be once written, each field from where the write takes it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct KeptRule {
     /// `Booking.ends_after_start`, as a refusal and a defect name it.
     pub name: String,
@@ -263,7 +271,8 @@ pub struct KeptRule {
 }
 
 /// Where a field's value comes from for a [`KeptRule`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum RuleValue {
     /// As a parameter's value is found: an input, a field of a loaded
     /// record, the clock, a new identity.
@@ -286,7 +295,8 @@ pub enum RuleValue {
 /// the one the write expected. Found, the version is stale, the refusal at
 /// `refusal`; not found, the write is classified as one without it would
 /// be, so a missing record is still its not-found failure.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct VersionCheck {
     /// `SELECT` of the version of the record by `id` whose version isn't
     /// the expected one, under its lifecycle and policy.
@@ -310,7 +320,8 @@ pub struct VersionCheck {
 /// One that isn't stops the write as the `file_refused` fault, since only
 /// the runtime makes a `File`, from the bytes, type and store the action
 /// chose.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FileCheck {
     /// The field, `PriceSheet.sheet`, as the fault names it.
     pub field: String,
@@ -332,7 +343,8 @@ pub struct FileCheck {
 /// since is a concurrent change, which runs the action again. The extra
 /// probe runs only when the mutation changes no row, preserving refusal
 /// ordering before policy, field, lifecycle and not-found probes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RowCheck {
     /// The entity's table, which names the row among those loaded, as
     /// [`crate::read::RowVersions::table`] does.
@@ -350,7 +362,8 @@ pub struct RowCheck {
 
 /// A constraint whose refusal a write maps (area 6, "When a write is
 /// refused"), and what the refusal raises.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Refusal {
     /// The constraint as the store names it, or the transition whose
     /// `when:` refused, `when: Loan.check_in`.
@@ -359,7 +372,8 @@ pub struct Refusal {
 }
 
 /// What a refused write raises.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Raises {
     /// The failure the site's `conflict:` arm at this position names,
     /// whose fields the executor works out only then.
@@ -378,7 +392,8 @@ pub enum Raises {
 /// it works out to its type's rules asks the same of the record, and
 /// which rule its value breaks now (area 6, "A one-step update that
 /// refuses"; chunk Q2b).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Guard {
     /// `SELECT 1` of the record by `id`, under the lifecycle's `visible:`
     /// and policy; for an update whose rules it checks, `SELECT` of
@@ -400,7 +415,8 @@ pub struct Guard {
 
 /// What a write that policy limits means when it changed no row (area 9,
 /// "When policy says no").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PolicyRefusal {
     /// A create policy refused, the record's grants or a field's own:
     /// `not_permitted`.
@@ -424,7 +440,8 @@ pub enum PolicyRefusal {
 
 /// The statement that tells a field's policy refusing a write from the
 /// record's (see [`PolicyRefusal::Probe`]).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FieldProbe {
     pub sql: String,
     pub params: Vec<WriteParam>,
@@ -442,7 +459,8 @@ pub const TOTAL_CHECK_SUFFIX: &str = "total";
 pub const PURGE_BATCH: u32 = 500;
 
 /// Where a purge statement's parameter comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PurgeSource {
     /// The run's time less the lifecycle's or the retention's `after:`: a
     /// record hidden, or counted from, before it goes.
@@ -456,14 +474,16 @@ pub enum PurgeSource {
 }
 
 /// One purge parameter: `$1` is the first.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PurgeParam {
     pub source: PurgeSource,
     pub ty: SqlType,
 }
 
 /// What a purge plan removes once its time is up.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PurgeKind {
     /// A lifecycle's `purge:` (area 5, "Lifecycle"): the records hidden
     /// for its `after:`.
@@ -509,7 +529,8 @@ pub const RESEAL_BATCH: u32 = 500;
 /// every action and policy, which the built-in schedule
 /// `field_encryption.reseal` runs while a `_PREVIOUS` key is set, and
 /// `jadpo config rotation` counts.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ResealPlan {
     /// `Consultation.notes`.
     pub field: String,
@@ -547,7 +568,8 @@ pub const KEY_PROBE: u32 = 1_000;
 /// 15, "Retention"): the compiler's own operation, outside every action
 /// and policy (area 9), which the entity's built-in hourly purge schedule
 /// runs (area 12).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PurgePlan {
     /// The entity's name, or an event's or an email's identity (chunk P13).
     pub entity: String,

@@ -119,7 +119,8 @@ pub const MESSAGE_REJECTED: &str = "message_rejected";
 pub const SMTP_PORT: u16 = 587;
 
 /// Every email the application sends, and how.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EmailsPlan {
     /// The connection `application { email: { connection: } }` names.
     pub connection: Option<String>,
@@ -147,7 +148,8 @@ pub struct EmailsPlan {
 /// every bulk email goes through, who it is from, where the addresses that
 /// unsubscribed are kept, the key its links are signed with, and where its
 /// links point.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct BulkPlan {
     pub connection: String,
     /// `bulk: { from: }`, or `email: { from: }`'s when it gives none.
@@ -171,7 +173,8 @@ pub struct BulkPlan {
 /// one"; chunk 7.3c): the operation a message is sent through, its input
 /// built from the message as data, where the provider's id for it is, and
 /// how its failures are an email's.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PackageEmail {
     /// `emails.send`.
     pub operation: String,
@@ -191,7 +194,8 @@ pub struct PackageEmail {
 }
 
 /// What a mail package's mapping gives one field of its operation's input.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum MailInput {
     /// A part of the message: `from`, `to`, `subject`, `html` or `text`.
     Message(String),
@@ -235,7 +239,8 @@ impl EmailsPlan {
 }
 
 /// Where `email: { from: }` comes from.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Sender {
     /// `config.<name>`, by the setting's number.
     Setting(u32),
@@ -244,7 +249,8 @@ pub enum Sender {
 }
 
 /// One email type: how its delivery renders it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EmailPlan {
     /// Its type's identity key, which its outbox rows name.
     pub key: String,
@@ -307,7 +313,8 @@ pub const MAGIC_LINK_REQUEST_FIELDS: [&str; 5] =
     ["address", "sign_in_link", "code", "expires_at", "locale"];
 
 /// One of Jadpo's own emails, which it writes itself.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum BuiltinEmail {
     /// The magic-link email (area 8, "Magic links"), at level 1: Jadpo's
     /// HTML and text in its own wording, which the application may
@@ -323,7 +330,8 @@ pub enum BuiltinEmail {
 
 /// The three privacy emails sent on an event (area 16, "Every built-in
 /// email"), with what each is called.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PrivacyNotice {
     ExportReady,
     ErasureConfirmed,
@@ -474,7 +482,8 @@ pub const PRIVACY_EMAIL_TYPES: [&str; 4] = [
 ];
 
 /// How Jadpo writes and sends a privacy email that goes out on an event.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PrivacyNoticePlan {
     pub notice: PrivacyNotice,
     /// `application { display_name: }`.
@@ -511,7 +520,8 @@ pub const PRIVACY_ADDRESS_CHECK_REQUEST: &str = "PrivacyAddressCheckRequest";
 pub const PRIVACY_ADDRESS_CHECK_EMAIL_FIELDS: [&str; 3] = ["to", "locale", "request"];
 
 /// How Jadpo writes and sends the address-check email.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PrivacyAddressCheckEmailPlan {
     /// The store `jadpo_privacy_address_checks` is in.
     pub store: String,
@@ -544,7 +554,10 @@ impl PrivacyAddressCheckEmailPlan {
 }
 
 /// How Jadpo writes and sends its magic-link email.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Blank, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MagicLinkEmailPlan {
     /// The store `jadpo_sign_in_requests` is in: the user entity's.
     pub store: String,
@@ -586,7 +599,8 @@ impl MagicLinkEmailPlan {
 }
 
 /// Where an SMTP server's name comes from.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum SmtpHost {
     /// `config.<name>`, by the setting's number.
     Setting(u32),

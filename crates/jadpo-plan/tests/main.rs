@@ -8,11 +8,13 @@ mod syntax_examples;
 
 mod call_sites;
 mod change_clears;
+mod decoders;
 mod deployable;
 mod keys;
 mod plan;
 mod record_caches;
 mod runtime_plan;
+mod serde_reader;
 mod sql;
 mod sql_text;
 mod tick;

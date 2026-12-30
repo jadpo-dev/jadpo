@@ -34,7 +34,7 @@
 //! and its own digits: the same path through the same code has the same
 //! key in any build, and an edit inside a declaration changes it.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// The most ways a turn's region may have for its loop to record each way
 /// its turns took, as a set; a region with more records only its first
@@ -43,7 +43,8 @@ pub const SET_MOST: u64 = 63;
 
 /// What one callable's frame is read as: the radix of each digit it
 /// writes. The plan makes one for each callable with a body.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Shape {
     /// How many sites its body has: where a frame stopped is a site's
     /// number.

@@ -32,7 +32,8 @@ use crate::read::SqlValue;
 
 /// What a route's display read of a query with `cache:` keeps (area 5,
 /// "Caches"): where, for how long, and what clears it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RouteCache {
     /// The connection the query's `store:` names: a Redis connection, or
     /// `Driver.memory`.
@@ -64,7 +65,8 @@ pub struct RouteCache {
 
 /// How a cache's entries are kept apart by the values that decide them
 /// (area 5, "What a change clears"; chunk Q15).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Apart {
     /// The entity whose records the values are of: the query's own.
     pub entity: String,
@@ -76,7 +78,8 @@ pub struct Apart {
 }
 
 /// Where the values a cache's entry is kept apart by come from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum By {
     /// The read's arguments: one for each of [`Apart::fields`], each as
     /// its statement binds it, so an entry's values are what its rows'
@@ -97,7 +100,8 @@ pub enum By {
 /// whole, but for the fields the cache leaves out, under a key worked out
 /// from its `id`, and each time it is read it is held to the entity's
 /// `read:` grants in Jadpo's own code, then becomes what the query gives.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RecordRead {
     /// The entity, as a record's type.
     pub entity: String,
@@ -116,7 +120,8 @@ pub struct RecordRead {
 }
 
 /// A field a record cache keeps of each record.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct KeptField {
     /// Its name, as the record holds it.
     pub field: String,
@@ -131,7 +136,8 @@ pub struct KeptField {
 /// What one committed change clears (area 5, "The running app keeps
 /// caches current"): in the cache `store`, every entry listed under any
 /// of `tags`, each an entity's name or a tag this module names.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Clear {
     pub store: String,
     pub tags: Vec<String>,
@@ -148,7 +154,8 @@ pub struct Clear {
 }
 
 /// One set of fields a write's clear works its values out for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ClearApart {
     pub entity: String,
     /// By the names their columns were born with, in name order.

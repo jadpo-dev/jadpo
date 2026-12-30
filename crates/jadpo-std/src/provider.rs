@@ -34,7 +34,8 @@ pub const RETRY_BASE_MS: u64 = 200;
 
 /// A connection's `retry:`: how many times a call that may be sent again is
 /// tried, the first included, and within how long of the first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RetryPlan {
     pub attempts: u32,
     pub within_ms: u64,
@@ -50,7 +51,8 @@ impl Default for RetryPlan {
 /// (area 11, "Decoding"; chunks 7.2c2 and WR1): a fixed list of sixteen,
 /// extended by Jadpo releases. A field without one is sent as the
 /// contract writes its type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WireEncoding {
     /// An `Instant` as a number of seconds since 1970, read with any
     /// fraction kept to the millisecond and written whole.
@@ -169,7 +171,8 @@ impl WireEncoding {
 /// What a field in one of the built-in encodings holds, where the
 /// encoding alone doesn't say how its number or text is read (area 11,
 /// "Quantities and money sent as bare numbers"; chunk WR1).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WireHeld {
     /// The type the encoding holds on its own: an `Int` or a `Decimal`
     /// for `Wire.number` and `Wire.text`.
@@ -364,7 +367,8 @@ pub fn text_candidate(name: &str, siblings: &[&str]) -> Option<TextCandidate> {
 /// provider packages, whose connections, each a
 /// [`crate::connections::ConnectionDriver::Package`], are in the plan's
 /// connections table (chunk 8.1d).
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ProviderPlan {
     /// The application's name, which every derived idempotency key is
     /// made from (area 12, "Keys").
@@ -393,7 +397,8 @@ pub struct ProviderPlan {
 /// One poll the tick runs (area 11, "Polls"; chunk 7.6c): a connection's
 /// call of its package's operation, at its interval, whose answer is made
 /// into the package's event and kept only when it changed.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PollPlan {
     /// The connection it calls through, `fuel`.
     pub connection: String,
@@ -427,7 +432,8 @@ impl PollPlan {
 
 /// One recording, `recordings/<resource>.<operation>.json`, of a package
 /// the app's own integration holds (chunk 7.2d2).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RecordedPlan {
     /// Its path in the project.
     pub file: String,
@@ -503,7 +509,8 @@ impl ProviderPlan {
 
 /// A connection's credential (area 11, `credential:`): how its package
 /// sends it and where the connection's calls get it (chunk 10.3f).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct CredentialPlan {
     pub scheme: CredentialScheme,
     pub source: CredentialSource,
@@ -512,7 +519,8 @@ pub struct CredentialPlan {
 /// Where a connection's credential comes from (chunk 10.3f). A call's
 /// asynchronous caller resolves it before the request is made, and it
 /// decides what the provider rejecting it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum CredentialSource {
     /// One for the whole connection, `credential: config.<name>`: the
     /// `secret: true` setting numbered `secret`, held from start-up, and
@@ -543,7 +551,8 @@ impl CredentialSource {
 
 /// How a credential is sent (area 11, `credential:`): the scheme the
 /// package names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum CredentialScheme {
     /// `Authorization: Bearer <secret>`.
     Bearer,
@@ -566,7 +575,10 @@ pub enum CredentialScheme {
 }
 
 /// How a provider's bodies are sent (area 11, `protocol:`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Protocol {
     /// JSON over HTTP, each operation at its method and path.
     #[default]
@@ -588,7 +600,8 @@ pub enum Protocol {
 /// The placeholder a package's host holds, filled from one of its
 /// settings (area 11, "How the API is reached"; chunk K2):
 /// `"https://{project_ref}.supabase.co"`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct HostFill {
     /// The setting's name, `project_ref`, as the host writes it.
     pub name: String,
@@ -598,7 +611,8 @@ pub struct HostFill {
 /// Where a host's placeholder's value comes from: a setting the
 /// connection reads, by number, or text written in `app.jadpo` or given
 /// as the package setting's default.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum HostValue {
     Setting(u32),
     Written(String),
@@ -709,14 +723,16 @@ pub fn form_pairs(
 /// A provider's `aws: { service: target: }` (chunk 7.7c): the service
 /// name its requests are signed for, `sqs`, and the prefix its operations
 /// are named under in `X-Amz-Target`, `AmazonSQS`.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AwsPlan {
     pub service: String,
     pub target: Option<String>,
 }
 
 /// Where a connection's API is (area 11, "Where an API is").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Address {
     /// The package's `hosts:`, chosen by the `ProviderEnvironment` setting
     /// numbered `environment`.
@@ -736,7 +752,8 @@ pub enum Address {
 }
 
 /// A provider's `idempotency:` as a call needs it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct IdempotencyPlan {
     /// The header the key goes in.
     pub header: String,
@@ -761,7 +778,8 @@ pub struct IdempotencyPlan {
 
 /// How calls through one connection to a provider package are made: its
 /// entry's driver in the plan's connections table, which holds its name.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ConnectionPlan {
     /// The package's name and version, `AcmeCouriers.v1`.
     pub package: String,
@@ -836,7 +854,8 @@ impl ConnectionPlan {
 }
 
 /// One part of an operation's path.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PathPart {
     Fixed(String),
     /// A placeholder: the input's member of this spelling on the wire.
@@ -856,7 +875,10 @@ pub fn is_failure_status(status: u16) -> bool {
 /// status it refuses with (`wire_status:`) and its own text for it at
 /// `error_code:` (`wire_name:`). A failure that gives neither is read by its
 /// code.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FailureMatch {
     pub code: String,
     pub status: Option<u16>,
@@ -898,7 +920,8 @@ pub fn matched_failure<'a>(
 }
 
 /// An operation an application calls.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct OperationPlan {
     /// Its connection's number: its place in the plan's connections
     /// table (chunk 8.1d).
@@ -949,7 +972,18 @@ pub struct OperationPlan {
 /// What the call at one site needs (chunk 7.2c2): the operation it calls,
 /// by number (chunk 8.1d2), the fields of its output its code reads, the
 /// only ones decoded, and whether its `attempt` maps `timed_out:`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    jadpo_std_derive::Blank,
+    jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct CallSite {
     pub called: Called,
     /// The output's fields read, by name; `None` when the whole value is
@@ -971,7 +1005,8 @@ pub struct CallSite {
 }
 
 /// The operation a call's site calls (chunk 8.1d2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Called {
     /// Its number in the plan's provider operations.
     Operation(u32),
@@ -992,7 +1027,8 @@ impl Default for Called {
 /// How a provider signs its webhooks (area 11, "Receiving from outside";
 /// chunk 7.7): the built-in schemes, extended by Jadpo releases, each
 /// checked over the request's raw body.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum SignatureScheme {
     /// Stripe's `Stripe-Signature: t=<seconds>,v1=<hex>`: HMAC-SHA-256 of
     /// `<t>.<body>` under the secret as written.
@@ -1062,7 +1098,8 @@ impl SignatureScheme {
 
 /// How a provider checks an address before it sends to it (area 11,
 /// "Handshakes"; chunk 7.7b): built-in rules the runtime answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WebhookHandshake {
     /// AWS SNS's `SubscriptionConfirmation`: signed as every SNS message
     /// is, from the connection's topic, and confirmed by visiting its
@@ -1104,7 +1141,8 @@ impl WebhookHandshake {
 /// One connection's webhooks: where the runtime receives them, how they
 /// are signed, where each event's id, type and time are in its body, the
 /// events its package declares, and the store they are kept in.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebhookPlan {
     /// The connection's name in `connections:`, `payments`.
     pub connection: String,
@@ -1135,7 +1173,8 @@ pub struct WebhookPlan {
 }
 
 /// An event a provider's webhook carries (chunk 7.7).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebhookEvent {
     /// The type the provider names it with in `event_type:`'s place,
     /// `payment_intent.succeeded`.
@@ -1153,7 +1192,8 @@ pub struct WebhookEvent {
 
 /// How a webhook that needs a reply is answered (area 11, "Webhooks that
 /// need a reply"; chunk 7.7b).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebhookReply {
     /// The identity key of the app's action the connection's `replies:`
     /// names, which takes the event and returns the reply.

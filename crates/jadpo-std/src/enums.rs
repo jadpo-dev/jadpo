@@ -10,8 +10,9 @@ macro_rules! std_enum {
         $(#[$meta])*
         #[derive(
             Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord,
-            serde::Serialize, serde::Deserialize,
+            serde::Serialize, jadpo_std_derive::Decode,
         )]
+        #[cfg_attr(feature = "testing", derive(serde::Deserialize))]
         pub enum $name {
             $($(#[$vmeta])* $variant,)*
         }
