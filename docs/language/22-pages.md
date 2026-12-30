@@ -5264,10 +5264,24 @@ page's address has or the browser [keeps](#kept-between-visits). Its action give
 a slot for one field, whose `max_size:` is 100 MB or less. Otherwise it is
 [`journey.form_file`](../errors/journey.form_file.md).
 
-With the S3 driver, each file is held in memory on its way. When there is no room
-for another, the page asks the sender to try again in a minute. On Workers there
-is room for 40 MB at once, so keep a page's `max_size:` well under that. With
-the disk driver a file goes to the disk as it arrives.
+**How long a file may take.** Jadpo sets these limits, and there is nothing to
+write:
+
+| Limit | What it is |
+|---|---|
+| The slowest a file may come | 300 kB in every 30 seconds. That suits a poor phone connection, where a 10 MB photo takes about 17 minutes. |
+| The longest a file may take | An hour. |
+| The rest of the form | 30 seconds in all, as for any form. |
+| Files arriving at once | Eight from each person signed in, or each address when nobody is. |
+
+A file that comes too slowly is given up, and nothing of it is kept. A ninth
+file is not taken, and the page asks the sender to try again in a minute.
+
+With the S3 driver, each file is held in memory on its way. A server has room for
+200 MB at once, and an isolate on Workers for 20 MB, so keep a page's
+`max_size:` to 10 MB or less there. Someone sending several files at once has at
+most half the room. When there is no room, the page asks the sender to try again
+in a minute. With the disk driver a file goes to the disk as it arrives.
 
 ## Signing in from a page
 <!-- topic: signing-in-from-a-page -->

@@ -16,7 +16,8 @@
 //! the page holds of it is sealed, and opens only beside the cookie of the
 //! browser that sent it, so the slot's token is never in a page.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use jadpo_std::files::{HEAD_BYTES, type_of};
 use jadpo_std::pages::{Asks, PageField, PageFile, PageSegment};
@@ -34,6 +35,7 @@ use super::{
 use crate::capability::PartFile;
 use crate::ctx::Ctx;
 use crate::executor::Executor;
+use crate::program::race::{First, race};
 use crate::{Host, LocalFuture};
 
 /// What tells a browser's own files from another's, for as long as it is
@@ -58,10 +60,28 @@ const SKIPPED: u64 = 50_000_000;
 
 /// The most bytes of files held in memory at once, on their way to stores
 /// that take a file only whole.
+///
+/// An isolate has 128 MB for everything, and a file takes up to three times
+/// its size there while it grows and is handed on.
 #[cfg(target_arch = "wasm32")]
-const HELD_AT_ONCE: u64 = 40_000_000;
+const HELD_AT_ONCE: u64 = 20_000_000;
 #[cfg(not(target_arch = "wasm32"))]
 const HELD_AT_ONCE: u64 = 200_000_000;
+
+/// How many files may be arriving at once from one person, or one address
+/// when nobody is signed in.
+const AT_ONCE: usize = 8;
+
+/// The slowest a file may come: this much of it in each stretch this long,
+/// which a poor phone connection still sends. Only waiting for it counts.
+const FLOOR: u64 = 300_000;
+const STRETCH_MS: u64 = 30_000;
+/// The longest a whole file is waited for.
+const FILE_MS: u64 = 60 * 60 * 1000;
+/// The longest all the rest of a form is waited for, as any form is.
+const FORM_MS: u64 = 30_000;
+/// The longest the rest of a file that isn't taken is.
+const SKIP_MS: u64 = 60_000;
 
 /// What `asked` says of the file it asks for, when it asks for one.
 pub(super) fn file(asked: &PageField) -> Option<&PageFile> {
@@ -108,6 +128,10 @@ pub(super) struct From<'a> {
     pub address: &'a [PageSegment],
     /// Every question whose answer it may hold.
     pub every: Vec<&'a PageField>,
+    /// Those whose answers it does hold, once all its fields are known. Two
+    /// buttons may each ask for something by the same name.
+    #[allow(clippy::type_complexity)]
+    pub own: &'a dyn Fn(&[(String, String)]) -> Vec<&'a PageField>,
     /// Those being asked, by the hidden fields that come before them.
     #[allow(clippy::type_complexity)]
     pub now: &'a dyn Fn(&[(String, String)]) -> Vec<&'a PageField>,
@@ -250,6 +274,7 @@ pub(super) async fn posted(
                     sum.saturating_add(file.max_size)
                 });
             let mut parts = Parts::new(request, edge, room.saturating_add(SKIPPED));
+            parts.host = Some(ctx.host());
             if let Some(stopped) = read(
                 (app, executor, ctx),
                 (request, request_id),
@@ -265,7 +290,8 @@ pub(super) async fn posted(
         None => out.fields = form(request),
     }
     // What waits from before is what this browser sent and nothing else is.
-    for asked in &from.every {
+    let asked = (from.own)(&out.fields);
+    for asked in &asked {
         let Some(file) = file(asked) else { continue };
         if !out.held.iter().any(|held| held.asked == asked.name) {
             let sealed = out.fields.iter().find(|(name, _)| *name == asked.name);
@@ -280,7 +306,7 @@ pub(super) async fn posted(
     if edge.is_some() {
         super::reports::posted(ctx, &out.fields);
     }
-    for asked in &from.every {
+    for asked in &asked {
         if let Some(held) = out.held.iter().find(|held| held.asked == asked.name) {
             out.fields.push((asked.name.clone(), held.token.clone()));
         }
@@ -362,7 +388,12 @@ async fn read(
             name: Some(name.clone()).filter(|name| !name.is_empty()),
             claimed: claimed_type(head.kind.as_deref()),
         };
-        match keep(ctx, file, &given.slot, kept, parts).await {
+        parts.pace = Pace::file();
+        let taken = match Arriving::from(&sender(ctx)) {
+            Some(mut arriving) => keep(ctx, file, &given.slot, kept, (parts, &mut arriving)).await,
+            None => Err(LATER),
+        };
+        match taken {
             Ok(()) => {
                 let browser = match own {
                     Some(own) => own.clone(),
@@ -399,6 +430,7 @@ async fn read(
                 };
                 out.unkept.push((asked.name.clone(), why));
                 // The rest of it, so what was answered after it is kept.
+                parts.pace = Pace::within(SKIP_MS);
                 loop {
                     match parts.piece().await {
                         Ok(Some(_)) => {}
@@ -450,10 +482,7 @@ async fn slot(
     // person signed in, or each address when nobody is.
     let route = app.table.routes.get(file.route as usize);
     if route.is_some_and(|route| route.rate_limit.is_none()) {
-        let who = match ctx.caller() {
-            Some(caller) => format!("files {}", caller.key),
-            None => format!("files address {}", super::client_address(ctx)),
-        };
+        let who = format!("files {}", sender(ctx));
         let limit = jadpo_std::http::PAGE_FILE_RATE;
         if let Some(limited) = super::counted(ctx, &who, limit, request_id).await {
             return Err(Box::new(limited));
@@ -482,31 +511,140 @@ async fn slot(
         .ok_or_else(|| Box::new(runtime_failure(UNAVAILABLE, request_id, None)))
 }
 
-/// Bytes set aside of [`HELD_AT_ONCE`], given back when dropped.
-struct Aside(u64);
+/// Whose file is arriving, as the default limits count them.
+fn sender(ctx: &Ctx<'_>) -> String {
+    match ctx.caller() {
+        Some(caller) => caller.key.to_string(),
+        None => format!("address {}", super::client_address(ctx)),
+    }
+}
 
-impl Aside {
-    /// Sets `bytes` more aside; whether there is room for them.
-    fn more(&mut self, bytes: u64) -> bool {
-        let room = HELD
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |held| {
-                held.checked_add(bytes).filter(|all| *all <= HELD_AT_ONCE)
-            })
-            .is_ok();
-        if room {
-            self.0 += bytes;
+/// The files arriving now, and how much of them is held in memory.
+struct Now {
+    all: u64,
+    /// By who sends them: how many, and how much.
+    by: BTreeMap<String, (usize, u64)>,
+}
+
+static NOW: Mutex<Now> = Mutex::new(Now {
+    all: 0,
+    by: BTreeMap::new(),
+});
+
+fn arriving() -> MutexGuard<'static, Now> {
+    NOW.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One of them, for as long as it is arriving.
+struct Arriving {
+    who: String,
+    held: u64,
+}
+
+impl Arriving {
+    /// One more file from `who`, unless there are too many.
+    fn from(who: &str) -> Option<Arriving> {
+        let mut now = arriving();
+        let (files, _) = now.by.entry(who.to_string()).or_default();
+        if *files >= AT_ONCE {
+            return None;
         }
-        room
+        *files += 1;
+        Some(Arriving {
+            who: who.to_string(),
+            held: 0,
+        })
+    }
+
+    /// Holds `bytes` more of it; whether there is room. Several from one
+    /// sender have half of it between them, so nobody has it all for long.
+    fn more(&mut self, bytes: u64) -> bool {
+        let mut now = arriving();
+        let all = now.all.saturating_add(bytes);
+        let Some((files, own)) = now.by.get_mut(&self.who) else {
+            return false;
+        };
+        let held = own.saturating_add(bytes);
+        if all > HELD_AT_ONCE || (*files > 1 && held > HELD_AT_ONCE / 2) {
+            return false;
+        }
+        *own = held;
+        now.all = all;
+        self.held += bytes;
+        true
     }
 }
 
-impl Drop for Aside {
+impl Drop for Arriving {
     fn drop(&mut self) {
-        HELD.fetch_sub(self.0, Ordering::Relaxed);
+        let mut now = arriving();
+        now.all = now.all.saturating_sub(self.held);
+        if let Some((files, own)) = now.by.get_mut(&self.who) {
+            *files = files.saturating_sub(1);
+            *own = own.saturating_sub(self.held);
+            if *files == 0 {
+                now.by.remove(&self.who);
+            }
+        }
     }
 }
 
-static HELD: AtomicU64 = AtomicU64::new(0);
+/// How long what is being read is waited for, so nobody holds a connection,
+/// or the room files have, by sending next to nothing.
+#[derive(Clone, Copy)]
+enum Pace {
+    /// By the time all of the form but its files has.
+    Form,
+    /// Until this many milliseconds more have been spent waiting.
+    Within(u64),
+    /// For as long as enough comes: the time left in all, then what has been
+    /// waited and what has come in this stretch.
+    File { left: u64, waited: u64, came: u64 },
+}
+
+impl Pace {
+    fn within(millis: u64) -> Pace {
+        Pace::Within(millis)
+    }
+
+    fn file() -> Pace {
+        Pace::File {
+            left: FILE_MS,
+            waited: 0,
+            came: 0,
+        }
+    }
+
+    /// How long the next piece may take.
+    fn left(&self) -> u64 {
+        match self {
+            Pace::Form => FORM_MS,
+            Pace::Within(left) => *left,
+            Pace::File { left, waited, .. } => STRETCH_MS.saturating_sub(*waited).min(*left),
+        }
+    }
+
+    /// Counts a piece of `size` that took `millis`; whether there is time
+    /// for another.
+    fn keeps(&mut self, millis: u64, size: u64) -> bool {
+        match self {
+            Pace::Form => true,
+            Pace::Within(left) => {
+                *left = left.saturating_sub(millis);
+                *left > 0
+            }
+            Pace::File { left, waited, came } => {
+                *left = left.saturating_sub(millis);
+                *waited += millis;
+                *came += size;
+                if *came >= FLOOR {
+                    (*waited, *came) = (0, 0);
+                }
+                *left > 0 && *waited < STRETCH_MS
+            }
+        }
+    }
+}
 
 const LATER: Stopped = (
     503,
@@ -519,6 +657,11 @@ const WRONG_TYPE: Stopped = (
     "file_type_refused",
     "This file isn't a type this takes.",
 );
+const TOO_SLOW: Stopped = (
+    400,
+    "invalid_request",
+    "This took too long to arrive. Try again.",
+);
 const CUT_SHORT: Stopped = (400, "invalid_request", "The form ended part-way.");
 
 /// Puts the file `parts` is at in `slot`: a piece at a time where the store
@@ -528,13 +671,12 @@ async fn keep(
     file: &PageFile,
     slot: &Slot,
     sent: Sent,
-    parts: &mut Parts<'_>,
+    (parts, arriving): (&mut Parts<'_>, &mut Arriving),
 ) -> Result<(), Stopped> {
     let driver = ctx.host().capability(&file.store);
     let Some(direct) = driver.and_then(|driver| driver.direct(&file.store)) else {
         return received(ctx, parts, &file.store, slot, sent).await;
     };
-    let mut aside = Aside(0);
     let mut whole: Vec<u8> = Vec::new();
     let mut known = false;
     loop {
@@ -546,7 +688,7 @@ async fn keep(
         if (whole.len() + piece.len()) as u64 > sent.limit {
             return Err(TOO_LARGE);
         }
-        if !aside.more(piece.len() as u64) {
+        if !arriving.more(piece.len() as u64) {
             return Err(LATER);
         }
         whole.extend_from_slice(&piece);
@@ -626,8 +768,15 @@ impl Head {
 /// The parts of a form, read as they come and never held whole.
 struct Parts<'r> {
     pieces: Pieces<'r>,
-    /// What has come and isn't given yet.
+    /// Whose clock it is waited for by.
+    host: Option<&'r dyn Host>,
+    /// How long all but its files has been waited for.
+    form: Pace,
+    /// How long what is being read now may take, when that is a file.
+    pace: Pace,
+    /// What has come, and how much of it is given already.
     held: Vec<u8>,
+    given: usize,
     /// What each part ends with: a line's end and the boundary.
     edge: Vec<u8>,
     left: u64,
@@ -642,8 +791,12 @@ impl<'r> Parts<'r> {
             .and_then(|length| length.parse::<u64>().ok());
         Parts {
             pieces: Pieces::of(request),
+            host: None,
+            form: Pace::within(FORM_MS),
+            pace: Pace::Form,
             // As if a part had ended just before the first.
             held: b"\r\n".to_vec(),
+            given: 0,
             edge: format!("\r\n--{edge}").into_bytes(),
             left: most,
             stopped: declared
@@ -661,12 +814,36 @@ impl<'r> Parts<'r> {
         if let Some(stopped) = self.stopped {
             return Err(stopped);
         }
-        match self.pieces.next().await {
+        let pace = match self.pace {
+            Pace::Form => &mut self.form,
+            _ => &mut self.pace,
+        };
+        let clock = || self.host.and_then(|host| host.monotonic_ms());
+        let began = clock();
+        let came = match self.host {
+            Some(host) => race(self.pieces.next(), host.sleep(pace.left())).await,
+            None => First::Left(self.pieces.next().await),
+        };
+        let First::Left(came) = came else {
+            return Err(self.stop(TOO_SLOW));
+        };
+        let waited = clock()
+            .zip(began)
+            .map_or(0, |(now, then)| now.saturating_sub(then));
+        let size = came
+            .as_ref()
+            .and_then(|came| came.as_ref().ok())
+            .map_or(0, Vec::len);
+        if !pace.keeps(waited, size as u64) {
+            return Err(self.stop(TOO_SLOW));
+        }
+        match came {
             Some(Ok(piece)) => {
                 let Some(left) = self.left.checked_sub(piece.len() as u64) else {
                     return Err(self.stop(REQUEST_TOO_LARGE));
                 };
                 self.left = left;
+                self.held.drain(..std::mem::take(&mut self.given));
                 self.held.extend_from_slice(&piece);
                 Ok(())
             }
@@ -674,17 +851,28 @@ impl<'r> Parts<'r> {
         }
     }
 
-    /// The first `count` bytes held, which there are.
+    /// What has come and isn't given yet.
+    fn rest(&self) -> &[u8] {
+        self.held.get(self.given..).unwrap_or_default()
+    }
+
+    /// The first `count` bytes of that, which there are.
     fn take(&mut self, count: usize) -> Vec<u8> {
-        let rest = self.held.split_off(count.min(self.held.len()));
-        std::mem::replace(&mut self.held, rest)
+        let rest = self.rest();
+        let taken = rest
+            .get(..count.min(rest.len()))
+            .unwrap_or_default()
+            .to_vec();
+        self.given += taken.len();
+        taken
     }
 
     /// The next part, once the last has been read to its end; none after
     /// the last.
     async fn next_part(&mut self) -> Result<Option<Head>, Stopped> {
         let edge = self.edge.len();
-        while self.held.len() < edge + 2 {
+        self.pace = Pace::Form;
+        while self.rest().len() < edge + 2 {
             self.more().await?;
         }
         let ended = self.take(edge) == self.edge;
@@ -694,7 +882,7 @@ impl<'r> Parts<'r> {
             _ => return Err(self.stop(INVALID_REQUEST)),
         }
         loop {
-            let end = self.held.windows(4).position(|four| four == b"\r\n\r\n");
+            let end = self.rest().windows(4).position(|four| four == b"\r\n\r\n");
             match end {
                 Some(end) if end <= HEADERS => {
                     let mut head = self.take(end + 4);
@@ -704,7 +892,7 @@ impl<'r> Parts<'r> {
                         .and_then(|text| Head::of(&text));
                     return head.map(Some).ok_or_else(|| self.stop(INVALID_REQUEST));
                 }
-                None if self.held.len() <= HEADERS => self.more().await?,
+                None if self.rest().len() <= HEADERS => self.more().await?,
                 _ => return Err(self.stop(REQUEST_TOO_LARGE)),
             }
         }
@@ -713,7 +901,8 @@ impl<'r> Parts<'r> {
     /// Where in what is held a boundary is, or may have begun.
     fn edge_at(&self) -> usize {
         let mut from = 0;
-        while let Some(rest) = self.held.get(from..) {
+        let held = self.rest();
+        while let Some(rest) = held.get(from..) {
             let Some(at) = rest.iter().position(|byte| *byte == b'\r') else {
                 break;
             };
@@ -723,14 +912,14 @@ impl<'r> Parts<'r> {
             }
             from += at + 1;
         }
-        self.held.len()
+        held.len()
     }
 
     /// The next of the part's bytes; none at its end.
     async fn piece(&mut self) -> Result<Option<Vec<u8>>, Stopped> {
         loop {
             match self.edge_at() {
-                0 if self.held.starts_with(&self.edge) => return Ok(None),
+                0 if self.rest().starts_with(&self.edge) => return Ok(None),
                 0 => self.more().await?,
                 at => return Ok(Some(self.take(at))),
             }
@@ -746,7 +935,7 @@ impl Source for Parts<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use super::*;
@@ -835,10 +1024,121 @@ mod tests {
 
     #[test]
     fn only_so_much_is_held_at_once() {
-        let (mut first, mut second) = (Aside(0), Aside(0));
-        assert!(first.more(HELD_AT_ONCE - 2) && second.more(1));
-        assert!(!second.more(2));
-        drop(first);
-        assert!(second.more(2));
+        let from = |who: &str| Arriving::from(who).expect("a file more");
+        // Alone, a file may take all the room there is, and its sender's
+        // next has none of it.
+        let mut alone = from("a");
+        assert!(alone.more(HELD_AT_ONCE - 2));
+        let mut next = from("a");
+        assert!(!next.more(1) && !alone.more(1));
+        // Anybody else's has what is left.
+        let mut other = from("b");
+        assert!(other.more(1) && !other.more(2));
+        drop(alone);
+        assert!(other.more(2) && next.more(1));
+        // Several from one sender take half between them.
+        let mut last = from("a");
+        assert!(!last.more(HELD_AT_ONCE / 2));
+        assert!(last.more(HELD_AT_ONCE / 2 - 1));
+        drop((next, last, other));
+        assert_eq!(arriving().all, 0);
+
+        let many: Vec<_> = (0..AT_ONCE).map(|_| from("c")).collect();
+        assert!(Arriving::from("c").is_none());
+        assert!(Arriving::from("d").is_some());
+        drop(many);
+        assert!(arriving().by.is_empty());
+    }
+
+    /// A sender whose every piece is `size` long and takes a second.
+    struct Slow {
+        now: Rc<Cell<u64>>,
+        first: Cell<bool>,
+        size: usize,
+        starts: &'static str,
+    }
+
+    impl BodySource for Slow {
+        fn next(&self) -> LocalFuture<'_, Option<Result<Vec<u8>, ()>>> {
+            self.now.set(self.now.get() + 1_000);
+            let piece = match self.first.replace(false) {
+                true => self.starts.as_bytes().to_vec(),
+                false => vec![b'x'; self.size],
+            };
+            Box::pin(std::future::ready(Some(Ok(piece))))
+        }
+    }
+
+    struct Clock(Rc<Cell<u64>>);
+
+    impl Host for Clock {
+        fn database(&self, _store: &str) -> Option<&dyn crate::Database> {
+            None
+        }
+
+        fn random(&self, _bytes: &mut [u8]) -> bool {
+            false
+        }
+
+        fn monotonic_ms(&self) -> Option<u64> {
+            Some(self.0.get())
+        }
+    }
+
+    /// How many seconds a part is read for before it is given up, when a
+    /// second brings `size` bytes of it.
+    fn waited(size: usize, pace: Pace) -> u64 {
+        let now = Rc::new(Cell::new(0));
+        let host = Clock(now.clone());
+        let request = Request {
+            stream: Some(BodyStream::new(Rc::new(Slow {
+                now: now.clone(),
+                first: Cell::new(true),
+                size,
+                starts: "--edge\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n",
+            }))),
+            ..Request::default()
+        };
+        let mut parts = Parts::new(&request, "edge", u64::MAX);
+        parts.host = Some(&host);
+        let ended = crate::executor::block_on(async {
+            parts.next_part().await?;
+            parts.pace = pace;
+            while parts.piece().await?.is_some() {}
+            Ok::<_, Stopped>(())
+        });
+        assert_eq!(ended.expect("nothing waits"), Err(TOO_SLOW));
+        now.get() / 1_000
+    }
+
+    #[test]
+    fn a_slow_sender_is_not_waited_for() {
+        // An answer has a form's 30 seconds, however much of it comes.
+        assert_eq!(waited(1, Pace::Form), 30);
+        assert_eq!(waited(50_000, Pace::Form), 30);
+        // A file has them only while too little comes, and an hour if not.
+        assert_eq!(waited(1, Pace::file()), 31);
+        assert_eq!(waited(15_000, Pace::file()), 3_601);
+    }
+
+    #[test]
+    fn a_file_that_hardly_comes_is_given_up() {
+        // A photo on a poor connection, for a quarter of an hour.
+        let mut pace = Pace::file();
+        assert!((0..900).all(|_| pace.keeps(1_000, 12_000)));
+        // All at once and then a little at a time.
+        let mut pace = Pace::file();
+        assert!(pace.keeps(1_000, 99_000_000));
+        assert!(pace.keeps(25_000, 1));
+        assert_eq!(pace.left(), 5_000);
+        assert!(!pace.keeps(5_000, 1));
+        // Quick enough, for ever.
+        let mut pace = Pace::file();
+        let kept = (0..).take_while(|_| pace.keeps(10_000, FLOOR)).count();
+        assert_eq!(kept as u64, FILE_MS / 10_000 - 1);
+        // The rest of a form has one stretch for all of it, whatever comes.
+        let mut pace = Pace::within(FORM_MS);
+        assert!(pace.keeps(FORM_MS - 1, 1_000_000));
+        assert!(!pace.keeps(1, 1_000_000));
     }
 }

@@ -341,7 +341,9 @@ script on every page and helps people who already know the app.
 | `from:` on a file | The same word as a choice's, naming a route that gives a slot. The route is an ordinary one, so its sign-in, policy and limits are written once, for a page and a client app alike. |
 | When nothing is stored | When the sender is over a limit, the form came from another site, the page doesn't ask for the file, the route refuses it, or its size or type is wrong. When only another answer is wrong the file is kept, so nobody chooses it again. |
 | Who may use a file that waits | The browser that sent it, signed in or not, by a cookie with a random number in it. A signed-in person's file stays theirs, since only their browser has the cookie. |
-| Files waiting to be put on S3 | Held in memory, 200 MB at once on a server and 40 MB in an isolate, and refused past that with "try again". |
+| Files waiting to be put on S3 | Held in memory, 200 MB at once on a server and 20 MB in an isolate, and refused past that with "try again". Several from one sender have half of it at most. |
+| How slowly a file may come | 300 kB in every 30 seconds, for an hour at most: a poor phone connection keeps up, and a sender who hardly sends isn't waited for. The rest of a form has 30 seconds in all. |
+| How many files at once | Eight from one person, or one address when nobody is signed in, so an office that shares an address still can. |
 | Several files in one answer | Later. |
 | Pressing twice without JavaScript | The second press sends a second file, and is refused as a changed repeat, so the thing is done once. |
 
