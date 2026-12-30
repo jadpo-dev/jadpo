@@ -181,7 +181,7 @@ fn line(named: &Named, mut points: Vec<Point>, scale: &Scale) -> String {
         .unwrap_or_default();
     let end = |point: Option<&Point>| point.map(|point| point.label.clone()).unwrap_or_default();
     let mut out = format!(
-        "<figure class=\"chart\" role=\"group\"><figcaption>{}</figcaption><p aria-hidden=\"true\">{most}</p><svg aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><path d=\"M0 {nought:.2}H100\"/><polyline points=\"{}\"/></svg><p aria-hidden=\"true\"><span>{}</span><span>{}</span></p><table class=\"first\">{}<tbody>",
+        "<figure class=\"chart\" role=\"group\"><figcaption>{}</figcaption><p aria-hidden=\"true\">{most}</p><svg aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><path d=\"M0 {nought:.2}H100\"/><polyline points=\"{}\"/></svg><p aria-hidden=\"true\"><span>{}</span><span>{}</span></p><div class=\"first\"><table>{}<tbody>",
         escape_html(&named.chart),
         drawn.join(" "),
         end(points.first()),
@@ -195,7 +195,7 @@ fn line(named: &Named, mut points: Vec<Point>, scale: &Scale) -> String {
             escape_html(&point.said)
         ));
     }
-    out.push_str("</tbody></table></figure>");
+    out.push_str("</tbody></table></div></figure>");
     out
 }
 
@@ -262,7 +262,10 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("<span>a</span><span>c</span>"), "{html}");
-        assert!(html.contains("<table class=\"first\">"), "{html}");
+        // Hidden by what is around it: a table takes no width or height, and
+        // Firefox still shows its caption.
+        assert!(html.contains("<div class=\"first\"><table>"), "{html}");
+        assert!(html.ends_with("</table></div></figure>"), "{html}");
     }
 
     #[test]
