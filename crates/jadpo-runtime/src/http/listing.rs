@@ -546,7 +546,7 @@ pub(super) fn address(
 /// one with no customer leads to none.
 fn names_all(opens: &PageOpens, record: &serde_json::Value) -> bool {
     let mut from = opens.from.iter();
-    from.all(|(_, held)| record.get(held).is_none_or(|held| !held.is_null()))
+    from.all(|(_, held)| record.get(held).is_some_and(|held| !held.is_null()))
 }
 
 /// The address of the page `record` opens, with what it has chosen there.

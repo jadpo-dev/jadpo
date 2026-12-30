@@ -138,10 +138,12 @@ type StageChange = Output {
     ),
     (
         "domains/diving/types/dive_view.jadpo",
-        r"use diving/types { DiveStage, StageChange }
+        r"use diving/entities { Dive }
+use diving/types { DiveStage, StageChange }
 
 /// One dive.
 type DiveView = Output {
+    id: Dive.id
     site: Text
     stage: DiveStage
     changes: List<StageChange>
@@ -224,6 +226,7 @@ use diving/types { DiveStage, DiveView, StageChange }
 /// One dive.
 action show_dive(dive_id: Dive.id) -> DiveView {
     return DiveView {
+        id: dive_id
         site: "Wreck"
         stage: DiveStage.surfaced
         changes: [
@@ -334,6 +337,10 @@ journey GoDiving {
     load: GET /api/dives/one/{dive_id}
     show: [stage]
     timeline: DiveView.changes
+    links: {
+        same: /dives/{dive_id}
+        all: /dives
+    }
 
     stages: Dive.stage {
         under_way: {
@@ -401,6 +408,10 @@ journey GoDiving {
             stage: "Stage"
         }
         timeline: "What has happened"
+        links: {
+            same: "More on {site}"
+            all: "Every dive"
+        }
         stages: {
             under_way: "Under water" {
                 actions: {
@@ -507,6 +518,15 @@ fn a_record_says_what_it_has_been_through_in_order() {
     assert!(
         html.find("10:05:00Z") < html.find("10:40:00Z"),
         "the oldest first: {html}"
+    );
+}
+
+#[test]
+fn a_journey_links_to_what_its_record_names() {
+    let same = format!("<li><a href=\"{DIVE}\">More on ");
+    has(
+        &page(DIVE),
+        &[&same, "<li><a href=\"/dives\">Every dive</a></li>"],
     );
 }
 

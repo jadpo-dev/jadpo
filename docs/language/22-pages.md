@@ -1570,6 +1570,8 @@ show_recipe: "{name}" {
   same at every stage, above what `show:` lists, and its words are under `each:`
   and `none:` beside `stages:`. Its rows have no buttons, since what can be done
   depends on the stage.
+- **A journey can have `links:`,** the same at every stage and worded under
+  `links:` beside `stages:`.
 - **A link can look like a button.** Write it as
   `check_out: { goes_to: /orders button: Button.primary }`, with
   `Button.secondary` for one that matters less. It comes before the page's other
@@ -1583,7 +1585,7 @@ show_recipe: "{name}" {
 
 ### From one record to another
 
-A page about one record can link to others it names. A recipe says who wrote it,
+A page about one record, or a journey, can link to others it names. A recipe says who wrote it,
 so its page can lead to theirs:
 
 ```jadpo fragment

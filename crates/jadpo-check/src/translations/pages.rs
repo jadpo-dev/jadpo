@@ -260,6 +260,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         fact_hints(&key, &symbol.name, &model.facts, &mut say);
         timeline_words(&key, &symbol.name, model.timeline.as_ref(), &mut say);
         let shown = written(&lookup, &model.output);
+        link_words(&key, &symbol.name, &model.links, &shown, &mut say);
         photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         if let Some(rows) = &model.rows {
             row_words(&lookup, &key, &symbol.name, rows, &mut say);
@@ -756,9 +757,25 @@ fn general_words(
             presses(key, buttons, &about, say);
         }
     }
-    for Link { name, opens, .. } in &model.links {
+    link_words(key, page, &model.links, &about, say);
+}
+
+/// What each of a page's own `links` says, `about` its record.
+fn link_words(
+    key: &str,
+    page: &str,
+    links: &[Link],
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    for Link { name, opens, .. } in links {
         // Only one about the record is never there without it.
-        let gives = if opens.is_some() { &about } else { &nothing };
+        let gives = if opens.is_some() { about } else { &nothing };
         say(
             format!("{key}.links.{name}"),
             Kind::PageWords,
