@@ -310,7 +310,7 @@ script on every page and helps people who already know the app.
 | How many columns | As many as fit. A number would be wrong at every other width. |
 | A map on the page | Not yet. It needs pictures from a map service, which the app's owner has to choose, may pay for, and which learns who opens the page. A link needs none of that. |
 | Which map the link opens | OpenStreetMap: no key, no account and the same everywhere. Waiting for Richard to confirm. |
-| Cookie names in development | Without `__Host-` when the address is this machine's own. Safari takes no such cookie over plain HTTP, so a basket was always empty there. |
+| Cookie names in development | Without `__Host-` in `jadpo dev`, when the address is this machine's own. A deployment keeps it whatever address it is asked for by. Safari takes no such cookie over plain HTTP, so a basket was always empty there. |
 
 ## Showing records
 

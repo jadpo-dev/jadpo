@@ -456,6 +456,23 @@ test('what a press did is said once, and stays while the page is brought up to d
 const dialog = (inside, open = '', key = 'key-1') => `<div data-press><button type="button" id="ask" command="show-modal" commandfor="d">Ask</button><dialog id="d" aria-labelledby="d-title"${open ? ' open' : ''}>${open}<form method="post"><h2 id="d-title">Sure?</h2>${inside}<input type="hidden" name="_key" value="${key}"><button type="button" id="back" command="close" commandfor="d">Go back</button><button type="submit" name="_press" value="placed.x" id="send">Send</button></form></dialog></div>`;
 const MODAL = '!!document.querySelector("dialog:modal")';
 
+test('a press outside a dialog closes it where a browser leaves that to the page', async () => {
+  const draws = (_, response) => drawn(response, `<style>dialog{position:fixed;inset:0;margin:auto;width:9rem;height:9rem;padding:0}</style>${dialog(field('note', ''))}`);
+  await on(draws, async (tab) => {
+    const press = (down, up) => tab.see(`{ const at = (type, [x, y]) => document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('dialog').dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })); at('pointerdown', ${down}); at('click', ${up}); }`);
+    const [within, around] = ['[innerWidth / 2, innerHeight / 2]', '[2, 2]'];
+    await tab.click('#ask');
+    await tab.sees(MODAL);
+    await press(within, within);
+    assert.equal(await tab.see(MODAL), true);
+    // Someone selecting what they typed may let go outside.
+    await press(within, around);
+    assert.equal(await tab.see(MODAL), true);
+    await press(around, around);
+    await tab.sees(`!(${MODAL})`);
+  }, { before: 'delete HTMLDialogElement.prototype.closedBy' });
+});
+
 test('a dialog asks, stays open while the page is brought up to date and when refused, and closes once done', async () => {
   // Then with a browser that has never heard of `command`.
   for (const old of [false, true]) {

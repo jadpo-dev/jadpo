@@ -591,6 +591,8 @@ async fn served(
         }
         return response;
     };
+    let local = magic_links::from_this_machine(host, request);
+    let request = local.as_ref().unwrap_or(request);
     let env = Env {
         seed: None,
         clock: Clock::fixed(now),
@@ -606,7 +608,9 @@ async fn served(
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
             .await;
-    magic_links::named_for(request, &mut response);
+    if local.is_some() {
+        magic_links::named_locally(&mut response);
+    }
     crate::stream::abandon_left(&mut ctx).await;
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
@@ -645,6 +649,8 @@ async fn socket_checked(
     host: &dyn Host,
     request: &Request,
 ) -> Option<crate::socket::Close> {
+    let local = magic_links::from_this_machine(host, request);
+    let request = local.as_ref().unwrap_or(request);
     let Found::Route {
         route: Some(number),
         ..

@@ -417,6 +417,7 @@ main:has(>.grid)>:is(p,.find,.facts,.price){max-width:40rem}
 @media(forced-colors:active){.rows.messages>li{border:1px solid}}
 .facts a,.records td a,.rows .facts a{position:relative;color:var(--mark);font-weight:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
 .rows .facts a::after{content:none}
+.facts .file{font-weight:500}
 .facts small,.records small{color:var(--muted);white-space:nowrap}
 .tag,.rows .tag{display:inline-block;padding:.125rem .5rem;border-radius:1rem;background:var(--second);color:var(--text);font-size:.875rem;line-height:1.4286;font-weight:500}
 .tag[data-tone=goal]{background:var(--goal-soft);color:var(--goal)}
