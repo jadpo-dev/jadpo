@@ -43,6 +43,7 @@ fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
         .values()
         .flatten()
         .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .filter(|symbol| is_placed(symbol))
         .collect();
     found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
     found
@@ -64,6 +65,7 @@ fn general(db: &dyn Db, project: Project) -> Vec<(&Symbol, &PageModel)> {
         .values()
         .flatten()
         .filter(|symbol| symbol.kind == ItemKind::Page && !symbol.test)
+        .filter(|symbol| is_placed(symbol))
         .collect();
     found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
     found
@@ -76,6 +78,13 @@ fn general(db: &dyn Db, project: Project) -> Vec<(&Symbol, &PageModel)> {
             Some((symbol, &**read.model.as_ref()?))
         })
         .collect()
+}
+
+/// Whether `symbol` is in a folder whose language files can hold its words.
+/// One anywhere else is in the wrong folder, which `jadpo check` says and
+/// which stops nothing from running, so it is no page.
+fn is_placed(symbol: &Symbol) -> bool {
+    jadpo_check::translations::scope_of(&symbol.ownership).is_some()
 }
 
 /// Everyone a page tells apart: whom it is made for, the others, and those

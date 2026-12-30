@@ -1005,7 +1005,7 @@ fn sends_links(db: &dyn Db, project: Project, deployable: &Deployable) -> bool {
         .routes()
         .filter(|(group, _)| deployable.serves(&group.api))
         .any(|(_, route)| {
-            route.output.as_ref().is_some_and(&holds)
+            route.output.as_ref().is_some_and(holds)
                 || route.fails.iter().any(|name| {
                     let name = lookup.canonical_name(name);
                     let client = crate::failures::client_fields(
@@ -1024,7 +1024,7 @@ fn sends_links(db: &dyn Db, project: Project, deployable: &Deployable) -> bool {
             .iter()
             .filter(|set| deployable.serves(&set.api))
             .flat_map(|set| &set.tools)
-            .any(|tool| tool.result.as_ref().is_some_and(&holds))
+            .any(|tool| tool.result.as_ref().is_some_and(holds))
 }
 
 fn reach(
