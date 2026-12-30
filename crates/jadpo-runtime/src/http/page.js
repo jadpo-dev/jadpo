@@ -85,6 +85,7 @@
   }, true);
 
   let left = false;
+  let going = 0; // Until when another page may be on its way.
   function go(address) {
     left = true;
     location.assign(address);
@@ -475,7 +476,8 @@
       if (pressing || calling || busy()) continue;
       stale = !got || got.refused;
       if (stale) {
-        if (!waiting()) say(words.stale, true);
+        // Safari ends every request once another page has been asked for.
+        if (!waiting() && !(!got && Date.now() < going)) say(words.stale, true);
       }
       else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
       else {
@@ -786,13 +788,16 @@
     if (kept.length) flush();
     else if (stale) refresh();
   });
-  addEventListener('beforeunload', (event) => { if (kept.length && !left) event.preventDefault(); });
+  addEventListener('beforeunload', (event) => {
+    going = Date.now() + LIMIT;
+    if (kept.length && !left) event.preventDefault();
+  });
   addEventListener('pagehide', () => {
     left = true;
     loading?.abort();
   });
   addEventListener('pageshow', (event) => {
-    left = false;
+    [left, going] = [false, 0];
     follow(page()); // A browser may have ticked what was chosen before.
     if (event.persisted) refresh();
   });
