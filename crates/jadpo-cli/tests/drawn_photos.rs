@@ -688,6 +688,16 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         config.push_str("    s3_host: Text\n    s3_key_id: Text\n    s3_secret: Text {\n        secret: true\n    }\n");
     }
     if let Some(target) = target {
+        // A built one signs nobody in, and says where it is itself.
+        *app = app
+            .replacen("use gallery/entities { Friend }\n\n", "", 1)
+            .replacen(
+                "application {\n",
+                "application {\n    site: {\n        origin: config.site\n    }\n",
+                1,
+            );
+        let end = app.find("\nprincipal {").expect("who signs in");
+        app.truncate(end);
         let (limits, counted) = match target {
             "wasm" => (
                 "        limits: {\n            driver: Driver.cloudflare_rate_limits\n            namespace: 1001\n        }\n",
@@ -708,6 +718,20 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         config.insert_str(0, "    database_url: PostgresUrl\n");
     }
     files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
+    if target.is_some() {
+        files.retain(|(path, _)| {
+            ![
+                "authentication.jadpo",
+                "domains/gallery/types/handle.jadpo",
+                "domains/gallery/entities/friend.jadpo",
+            ]
+            .contains(path)
+        });
+        files.push((
+            "shared/translations/en_gb.jadpo",
+            "translations {\n    site: \"The gallery\"\n}\n".into(),
+        ));
+    }
     files.push((
         "domains/gallery/pages/come_in.jadpo",
         "/// Where it is.\npage ComeIn {\n    path: /welcome\n    picture: \"door.png\"\n}\n"
@@ -738,8 +762,14 @@ pub(crate) const KEY_ID: &str = "gallery-key";
 pub(crate) const SECRET: &str = "gallery-secret";
 
 /// Hangs a print and opens every page that shows its picture. `site` is
-/// that of the store its picture is kept in, when that has its own.
-pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), site: Option<&str>) {
+/// that of the store its picture is kept in, when that has its own, and
+/// `origin` where its forms are sent from.
+pub(crate) fn each_page_shows_its_picture(
+    send: Send<'_>,
+    sql: &dyn Fn(&str),
+    site: Option<&str>,
+    origin: &str,
+) {
     let (status, _, hung) = send(
         "POST",
         "/api/prints",
@@ -844,7 +874,7 @@ pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), si
             .collect();
         let headers = [
             ("content-type", "application/x-www-form-urlencoded"),
-            ("origin", SITE),
+            ("origin", origin),
         ];
         let (status, _, html) = send("POST", page, &headers, &body.join("&"));
         assert_eq!(status, 422, "{html}");
@@ -976,7 +1006,12 @@ fn jadpo_dev_shows_a_picture() {
         let reply = dev.send(method, path, headers, body);
         (reply.status, reply.head(), reply.body().to_string())
     };
-    each_page_shows_its_picture(send, &|sql| crate::drawn_people::changed(&url, sql), None);
+    each_page_shows_its_picture(
+        send,
+        &|sql| crate::drawn_people::changed(&url, sql),
+        None,
+        SITE,
+    );
     pictures_leave_a_visitor_their_requests(send);
 }
 

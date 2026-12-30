@@ -139,6 +139,10 @@ pub struct PageFound {
 /// What every page of the app has (area 22, "On every page").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageSite {
+    /// The setting that holds the app's own address, when no browser
+    /// session says it.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// What the site is called.
     pub name: TranslationEntry,
     /// What is said above it to everyone, such as an offer.

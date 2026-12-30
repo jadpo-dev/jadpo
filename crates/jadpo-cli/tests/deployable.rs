@@ -1758,6 +1758,7 @@ fn a_deployable_shows_pictures() {
         send,
         &|sql| super::drawn_people::changed(&url, sql),
         Some(&host),
+        &format!("http://{address}"),
     );
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])

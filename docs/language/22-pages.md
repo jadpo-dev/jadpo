@@ -1638,11 +1638,30 @@ show_recipe: "{name}" {
 - **The card has the page's picture:** its [`photo:`](#photos), or the
   [`picture:`](#a-front-page) of a page of words. There is nothing to write.
 
-A card needs the picture's whole address, so your app has to say where it is:
-the `origin:` of its
-[`browser_session:`](08-identity.md#browser_session). Without one, a card has
-the title and the words alone. Jadpo never takes it from the request, whose
-sender could name another site.
+A card needs the picture's whole address, so your app has to say where it is.
+An app that signs people in has said so already, in the `origin:` of its
+[`browser_session:`](08-identity.md#browser_session). Any other app says it in
+`site:`:
+
+```jadpo fragment
+application {
+    site: {
+        origin: config.site_address
+    }
+}
+```
+
+`site_address` is a `Url` setting, declared in `config.jadpo`, and each place
+the app runs gives it its own value, such as
+`SITE_ADDRESS=https://recipes.example`. As with a
+[header](#a-header-and-footer), the site then needs a name in
+`shared/translations/`, which is at the top of every page.
+
+- **Say it in one place.** With an `origin:` in `browser_session:`, another in
+  `site:` is [`page.origin_invalid`](../errors/page.origin_invalid.md), so the
+  two can't differ.
+- **With neither, a card has the title and the words alone.** Jadpo never takes
+  the address from the request, whose sender could name another site.
 
 A link to a photo ends after a few minutes, and a card is often drawn later.
 So the card is given an address on your app that lasts,

@@ -219,7 +219,7 @@ fn workerd_shows_pictures() {
         (status, head, String::from_utf8(bytes).expect("text"))
     };
     let sql = |sql: &str| changed(&database.native, sql);
-    drawn_photos::each_page_shows_its_picture(send, &sql, Some(&host));
+    drawn_photos::each_page_shows_its_picture(send, &sql, Some(&host), "http://kiosk");
 }
 
 /// A file sent from a page (area 22, "Sending a file"; chunk PG14), to a
