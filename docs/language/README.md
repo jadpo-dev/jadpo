@@ -1,7 +1,7 @@
 # Jadpo language specification
 
 Jadpo is an experimental, statically typed language for web backends written
-mainly by LLMs and reviewed by people. These 21 decided areas define the
+mainly by LLMs and reviewed by people. These 22 decided areas define the
 language. They take precedence over introductions and teaching examples.
 The [project README](../../README.md) explains the purpose, capabilities,
 current maturity and how to build the compiler.
@@ -30,7 +30,7 @@ status table say what is built. A
   [contributing](../../CONTRIBUTING.md) and the
   [compiler architecture](../compiler-runtime.md).
 
-## All 21 areas
+## All 22 areas
 
 | Area | Specification | What it defines |
 |---|---|---|
@@ -55,6 +55,7 @@ status table say what is built. A
 | 19 | [Standard library](19-standard-library.md) | Standard vocabulary types and operations, money, units, text and formats |
 | 20 | [Geospatial](20-geospatial.md) | Geometry, geodesic operations, PostGIS and map layers |
 | 21 | [AI](21-ai.md) | Prompts, model calls, streaming, embeddings, budgets and personal-data flow |
+| 22 | [Pages](22-pages.md) | Web pages an app describes and Jadpo draws; so far Jadpo checks a journey and draws nothing |
 
 ## Reading with an agent
 

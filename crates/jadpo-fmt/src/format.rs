@@ -199,6 +199,7 @@ fn is_decl(kind: SyntaxKind) -> bool {
             | RESOURCE_DECL
             | PROVIDE_DECL
             | TOOLS_DECL
+            | JOURNEY_DECL
             | SINGLETON_DECL
     )
 }

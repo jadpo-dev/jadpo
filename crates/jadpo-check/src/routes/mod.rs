@@ -1369,7 +1369,7 @@ pub fn mcp_metadata(prefix: &[String]) -> Vec<String> {
     out
 }
 
-fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
+pub(crate) fn overlaps(a: &[Segment], b: &[Segment]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|pair| match pair {
             (Segment::Fixed(x), Segment::Fixed(y)) => x == y,

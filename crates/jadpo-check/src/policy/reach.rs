@@ -700,6 +700,119 @@ pub(super) fn reached(
     (out, any)
 }
 
+/// Whether `grant`, on a record of `on`, lets `who` in, for a page that
+/// follows a record of `entity`. What depends on another record can't be
+/// told from here, so it counts as letting them in: the page's own checks
+/// only refuse what is always refused.
+fn meets(grant: &Grant, on: &str, entity: &str, who: &ActionWho) -> bool {
+    match grant.unconditional() {
+        Grant::Signed | Grant::Public | Grant::Through { .. } | Grant::When { .. } => true,
+        Grant::System => false,
+        Grant::Caller { field, .. } => {
+            on != entity || matches!(who, ActionWho::Field { field: held, .. } if held == field)
+        }
+        Grant::Role {
+            membership, role, ..
+        } => {
+            matches!(who, ActionWho::Role { membership: held, role: named }
+                if held == membership && named == role)
+        }
+    }
+}
+
+/// Whether one entry of an `actions:` line lets `who` in.
+fn entry_meets(entry: &ActionWho, entity: &str, who: &ActionWho) -> bool {
+    match entry {
+        ActionWho::Signed | ActionWho::Public => true,
+        ActionWho::System => false,
+        ActionWho::Field { entity: on, .. } => on != entity || entry == who,
+        ActionWho::Role { .. } => entry == who,
+    }
+}
+
+/// Whether the action, or with `true` the query, called `run` lets `who`
+/// in on a page that follows a record of `entity` (area 22, "Who sees
+/// what"): its own line where it is listed, and otherwise the grants of
+/// what it writes, or of the record it reads.
+pub(crate) fn admits(
+    db: &dyn Db,
+    project: Project,
+    (run, query): (&str, bool),
+    entity: &str,
+    who: &ActionWho,
+) -> bool {
+    let access = Policies::new(db, project);
+    let line = if query {
+        access.root().query(run)
+    } else {
+        access.root().action(run)
+    };
+    if line.is_some_and(|line| !line.who.iter().any(|entry| entry_meets(entry, entity, who))) {
+        return false;
+    }
+    let (reached, _) = reached(db, project, &access, run, query);
+    reached
+        .iter()
+        // A read is filtered, so only the page's own record has to be
+        // readable; a list nobody is on is policy's own error.
+        .filter(|r| r.field.is_none() && r.line.is_none() && !r.grants.is_empty())
+        .filter(|r| r.effect != Effect::Read || query && r.entity == entity)
+        .all(|r| {
+            r.grants
+                .iter()
+                .any(|grant| meets(grant, &r.entity, entity, who))
+        })
+}
+
+/// Who policy lets read a record of `entity` through the query `run`: each
+/// by the field or role that lets them, and whether anyone else may.
+pub(crate) fn readers(
+    db: &dyn Db,
+    project: Project,
+    run: Option<&crate::routes::Run>,
+    entity: &str,
+) -> (Vec<ActionWho>, bool) {
+    let access = Policies::new(db, project);
+    let line = run
+        .filter(|run| run.query)
+        .and_then(|run| access.root().query(&run.name));
+    let mut out: Vec<ActionWho> = Vec::new();
+    let mut open = false;
+    let grants = access
+        .entity(entity)
+        .map(|policy| policy.grants(Effect::Read))
+        .unwrap_or_default();
+    for grant in grants {
+        let who = match grant.unconditional() {
+            Grant::Caller { field, kind } => ActionWho::Field {
+                entity: entity.to_string(),
+                field: field.clone(),
+                kind: *kind,
+            },
+            Grant::Role {
+                membership, role, ..
+            } => ActionWho::Role {
+                membership: membership.clone(),
+                role: role.clone(),
+            },
+            Grant::System => continue,
+            Grant::Signed | Grant::Public | Grant::Through { .. } | Grant::When { .. } => {
+                open = true;
+                continue;
+            }
+        };
+        if line.is_none_or(|line| {
+            line.who
+                .iter()
+                .any(|entry| entry_meets(entry, entity, &who))
+        }) && !out.contains(&who)
+        {
+            out.push(who);
+        }
+    }
+    (out, open)
+}
+
 /// What a route that lists a user's tokens or a service's keys itself
 /// (`sessions.tokens`, `Service.keys`; area 8) reaches: a read of the
 /// holder's record, the grant its listing is limited by (area 9, question

@@ -50,7 +50,7 @@ impl Decider {
 pub struct Rule {
     /// `area.name`, lower case, for example `cli.unknown_command`.
     pub id: &'static str,
-    /// The language area (1–21) whose page documents the rule.
+    /// The language area (1–22) whose page documents the rule.
     pub area: u8,
     /// Whether a `decline` line may answer it instead of a fix.
     pub declinable: bool,
@@ -70,7 +70,7 @@ pub const ERROR_PAGES: &str = "https://jadpo.dev/docs/errors/";
 /// Each language area's name, as `docs/language/README.md` lists them:
 /// what a reader sees where the compiler points at an area, since a number
 /// is nothing a reader can follow.
-pub const AREAS: [&str; 21] = [
+pub const AREAS: [&str; 22] = [
     "Project layout and modules",
     "Values and types",
     "Logic",
@@ -92,9 +92,10 @@ pub const AREAS: [&str; 21] = [
     "Standard library",
     "Geospatial",
     "AI",
+    "Pages",
 ];
 
-/// The name of area `area` (1–21), or `""` for a number outside them.
+/// The name of area `area` (1–22), or `""` for a number outside them.
 pub fn area_name(area: u32) -> &'static str {
     (area as usize)
         .checked_sub(1)
@@ -817,6 +818,40 @@ rules! {
         "The package you are installing has code that offers something different from its committed `surface.jadpo_record`";
     INSTALL_YANKED: "install.yanked", area 14, Error, Human,
         "The release you asked for has been yanked, so it can't be newly installed";
+    JOURNEY_BUTTON_INVALID: "journey.button_invalid", area 22, Error, Agent,
+        "A page's button doesn't say which route it calls, or what it needs or how it looks isn't something a button has";
+    JOURNEY_BUTTON_REFUSAL: "journey.button_refusal", area 22, Error, Agent,
+        "A page's button can be refused by a rule of the app, and the page neither holds it back nor says why";
+    JOURNEY_BUTTON_STAGE: "journey.button_stage", area 22, Error, Agent,
+        "A page shows a button at a stage its action can't move the record on from";
+    JOURNEY_BUTTON_UNUSABLE: "journey.button_unusable", area 22, Error, Agent,
+        "A page has a button that nobody who may open the page may use";
+    JOURNEY_FORM_CHOICES_REQUIRED: "journey.form_choices_required", area 22, Error, Agent,
+        "A form asks someone to pick another record and doesn't say which route lists them, or what each is called";
+    JOURNEY_FORM_FIELD_MISSING: "journey.form_field_missing", area 22, Error, Agent,
+        "A form or a button never asks for something its route needs";
+    JOURNEY_FORM_INVALID: "journey.form_invalid", area 22, Error, Agent,
+        "A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take";
+    JOURNEY_FORM_REFUSAL: "journey.form_refusal", area 22, Error, Agent,
+        "A form doesn't say which answer to go back to when its route refuses it, or names a refusal the route never gives";
+    JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
+        "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
+    JOURNEY_ONLY_INVALID: "journey.only_invalid", area 22, Error, Human,
+        "A page's `only:` names something that isn't a role, or people its routes refuse, or is on a page anyone may open";
+    JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,
+        "A journey's `path:` isn't a path, or one of its placeholders is typed, named twice or shares its segment";
+    JOURNEY_PATH_TAKEN: "journey.path_taken", area 22, Error, Agent,
+        "A journey's page has the address of a route or of another journey";
+    JOURNEY_PERSON_INVALID: "journey.person_invalid", area 22, Error, Agent,
+        "A page doesn't say whom its words are for, or names someone who can't open it or can't do what it waits for";
+    JOURNEY_ROUTE_INVALID: "journey.route_invalid", area 22, Error, Agent,
+        "A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage";
+    JOURNEY_STAGE_MISSING: "journey.stage_missing", area 22, Error, Agent,
+        "A journey leaves out a stage its record can be at";
+    JOURNEY_STAGE_NEXT_REQUIRED: "journey.stage_next_required", area 22, Error, Agent,
+        "A journey's stage doesn't say who it waits for or how it ends, says both, or ends where the record can still move on";
+    JOURNEY_STAGES_INVALID: "journey.stages_invalid", area 22, Error, Agent,
+        "A journey's `stages:` doesn't name an entity's stage field, or lists a stage twice or one the field doesn't have";
     LATER_AFTER_INVALID: "later.after_invalid", area 12, Error, Agent,
         "A later run's `after:` is written as a duration of zero or less";
     LATER_CONTEXT: "later.context", area 12, Error, Agent,
@@ -1610,7 +1645,7 @@ rules! {
     TRANSLATION_MEMBER_DUPLICATE: "translation.member_duplicate", area 10, Error, Agent,
         "A member is written twice in a language file";
     TRANSLATION_MEMBER_UNKNOWN: "translation.member_unknown", area 10, Error, Agent,
-        "A language file words something that is no message, enum or email";
+        "A language file words something that is no message, enum, email or stage of a journey";
     TRANSLATION_MESSAGE_UNKNOWN: "translation.message_unknown", area 10, Error, Agent,
         "A translation call names no message or enum";
     TRANSLATION_OPTION_UNKNOWN: "translation.option_unknown", area 10, Error, Agent,
@@ -2288,10 +2323,10 @@ mod tests {
         }
         assert_eq!(area_name(9), "Policy");
         assert_eq!(area_name(0), "");
-        assert_eq!(area_name(22), "");
+        assert_eq!(area_name(23), "");
         assert!(
             CATALOGUE.iter().all(|rule| !rule.area_name().is_empty()),
-            "every rule's area is one of the 21"
+            "every rule's area is one of the 22"
         );
     }
 
@@ -2319,7 +2354,7 @@ mod tests {
                 );
             }
             assert!(
-                (1..=21).contains(&rule.area),
+                (1..=22).contains(&rule.area),
                 "{}: area {}",
                 rule.id,
                 rule.area

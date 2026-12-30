@@ -24,6 +24,7 @@ mod language;
 pub(crate) mod moving;
 pub mod outstanding;
 pub mod packages;
+mod pages;
 pub mod sources;
 
 use jadpo_db::{Db, Project, Symbol};
@@ -37,6 +38,8 @@ pub use declared::{
     Kind, Mode, ParamSpec, SHARED, Subject, Subjects, bare_name, kept_wording_key, package_of,
     package_scopes, scope_of, scopes, subjects,
 };
+
+pub use pages::worded;
 
 /// The namespace a message is called through: `translations.<scope>.<key>`.
 pub const TRANSLATIONS: &str = "translations";
@@ -127,7 +130,7 @@ fn locales_required(db: &dyn Db, project: Project, scopes: &[String]) -> Diagnos
             at = Some(file.keyword.clone());
             break;
         }
-        if let Some(subject) = subjects(db, project, Name::new(db, scope.clone()))
+        if let Some(subject) = worded(db, project, Name::new(db, scope.clone()))
             .list
             .first()
         {

@@ -41,7 +41,7 @@ valid, accepts code the docs say it refuses, or a docs page is wrong.
   only tracker; each session takes the first chunk. A finished chunk is deleted
   from it, and a dependency no longer on it is done; its text is in git
   history.
-- What the language means: [docs/language](docs/language/README.md), twenty-one
+- What the language means: [docs/language](docs/language/README.md), twenty-two
   decided areas. Where anything else disagrees, the area page wins. Language
   decisions are recorded in the area's design notes
   (`docs/language/notes/`), the rules they settle on the area page; each

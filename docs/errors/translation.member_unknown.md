@@ -1,6 +1,6 @@
 # `translation.member_unknown`
 
-A language file words something that is no message, enum or email.
+A language file words something that is no message, enum, email or stage of a journey.
 
 ## Why Jadpo refuses it
 
@@ -8,6 +8,10 @@ A member of `translations { }` words one message, enum or email of the
 folder it is in, by its name in lower_snake_case, or a failure by its code.
 A member that matches nothing is text no one can ever call, and is most
 often a name that was changed in the code and left behind here.
+
+A [journey](../language/22-pages.md#words) is worded under its own name, and
+only at the stages it has, so words for any other stage are refused the same
+way.
 
 ## What it looks like
 

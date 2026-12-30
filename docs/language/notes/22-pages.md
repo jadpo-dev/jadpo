@@ -1,0 +1,40 @@
+---
+title: Pages, design notes
+area: 22
+---
+
+# Pages: design notes
+
+Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fits the rest of the language and what it carried to other areas. An app author reads the area page, not this one.
+
+## Decisions
+
+| Question | Decision |
+|---|---|
+| Whether Jadpo makes pages (Richard, 2026-12-28, after two trials against an app written in Svelte) | Yes, for an app that describes them. This replaces "presentation stays in ordinary frontend code". An app without pages is unchanged, and the TypeScript client stays for anyone with a front end of their own. |
+| What a page reads and sends (Richard, 2026-12-28) | The app's API routes, never a query or an action. A route's sign-in, input and output checks and business logic then always apply, and a phone app can use the same ones. The cost is a route for each page's data. |
+| Where a page's words live (Richard, 2026-12-28) | In the domain's language files, under the names the page uses, as every other text in Jadpo is. No text is written in a page. |
+| Which refusals a form has to answer | The kinds a person can put right by changing an answer, `not_found` among them: a form's route has no record in its path, so what isn't found is one they chose, gone since the page opened. |
+| Which refusals a button has to answer | `conflict`, `invalid_value` and `rejected`, since a page could have said each first. `not_found` isn't one, as the record is the page's own; nor is a failure given only by a transition's `conflict:`, which says someone was quicker. |
+| What `needs:` is trusted with | That it prevents one of the button's failures. Which rule of an action a field stands for can't be read from its code. |
+| `Button.primary` and `Button.secondary` | Read only at `button:`, so an app may have a `Button` of its own. |
+| A move no page offers | Not an error yet: a customer's page and a staff board share the moves between them, so it waits for boards. |
+| `made_for:` and `seen_by:` | From the prototype, and not asked about on their own. A page doesn't list who reads differently, as the prototype's did: policy and `waits_for:` say it already, so only the words are written. |
+| Whose name words are kept under | The last part, `manager_id` or `payer`, since a language file's names are lower_snake_case. Two people whose names end alike are refused. |
+| What a page can't tell | A grant through another record, or a user field of one, counts as letting someone in, so the page refuses only what is always refused. |
+| `say:`, and that a stage may leave it out | From the prototype. A title is always there, so every page says something; text one language has and another lacks would tell some readers less, so then every language has it. |
+| Names (Richard, 2026-12-28) | `load:`, `form:` with `on_submit:`, `if_refused:` with `back_to:`, `on_press:`, `button:`, `stages: Order.stage`, `load_one:` on a board, `only:`, `supported_platforms:` and `platform_overrides:`. |
+| Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |
+| Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
+| `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
+| A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |
+
+## Related areas
+
+- **Area 1:** `journeys/` is one of a domain's folders.
+- **Area 5:** a journey's stages are the values of the enum field its
+  entity's lifecycle changes.
+- **Area 7:** pages call routes by method and path; a page and a route at one
+  address clash.
+- **Area 10:** a page's words are a nested block in a language file, where
+  nesting was only for enum values and plural forms.

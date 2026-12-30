@@ -51,9 +51,10 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 
 /// The words that start a declaration only where one is written
 /// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
-/// `provide` and `tools`.
-pub const CONTEXTUAL_DECLARATIONS: &[&str] =
-    &["test", "seed", "package", "resource", "provide", "tools"];
+/// `provide`, `tools` and `journey`.
+pub const CONTEXTUAL_DECLARATIONS: &[&str] = &[
+    "test", "seed", "package", "resource", "provide", "tools", "journey",
+];
 
 /// The reserved words that start a statement ([`block_item`]).
 pub const STATEMENT_KEYWORDS: &[SyntaxKind] =
@@ -205,6 +206,7 @@ fn expected_declaration(p: &mut Parser<'_>) {
                 "schedule",
                 "subscriber",
                 "tools",
+                "journey",
             ]
             .iter(),
         );
@@ -467,6 +469,7 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "resource" if next == IDENT && p.nth(n + 2) == L_BRACE => RESOURCE_DECL,
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
         "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
+        "journey" if next == IDENT && p.nth(n + 2) == L_BRACE => JOURNEY_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -581,14 +584,17 @@ fn decl(p: &mut Parser<'_>) {
                 m.complete(p, PACKAGE_DECL);
             }
             Some(METRIC_DECL) => metric_decl(p, m),
-            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL)) => {
+            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL | JOURNEY_DECL)) => {
                 p.bump_remap(match kind {
                     RESOURCE_DECL => RESOURCE_KW,
                     PROVIDE_DECL => PROVIDE_KW,
-                    _ => TOOLS_KW,
+                    TOOLS_DECL => TOOLS_KW,
+                    _ => JOURNEY_KW,
                 });
                 name(p, "this declaration");
+                p.in_page = kind == JOURNEY_DECL;
                 body_start(p, true);
+                p.in_page = false;
                 m.complete(p, kind);
             }
             Some(_) => {
@@ -1794,8 +1800,26 @@ fn member_value(p: &mut Parser<'_>, context: Members) {
         p.push_error(error);
         return;
     }
+    if at_route_ref(p) {
+        let m = p.start();
+        p.bump(IDENT);
+        route_path(p);
+        m.complete(p, ROUTE_REF_EXPR);
+        return;
+    }
     p.member_value_start = Some(p.range().0);
     expr(p);
+}
+
+/// Whether a member's value names a route, `GET /orders/{order_id}` (area
+/// 22): a method, then a path on the same line. Only a page's declaration
+/// names one, so an action's body still refuses it.
+fn at_route_ref(p: &Parser<'_>) -> bool {
+    p.in_page
+        && p.at(IDENT)
+        && crate::lexer::HTTP_METHODS.contains(&p.current_text())
+        && p.nth(1) == SLASH
+        && !p.nth_on_new_line(1)
 }
 
 /// Whether the `?` here, after `lhs` from `start`, belongs to the type a

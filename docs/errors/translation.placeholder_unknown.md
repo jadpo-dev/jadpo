@@ -9,6 +9,9 @@ A message's fields are the only values its wording can write, each as a
 fill it, so the sentence could never be written. It is most often a
 field's name that was translated or mistyped along with the text.
 
+The words of a [journey](../language/22-pages.md#words) can write the fields
+its `load:` route returns, and no others.
+
 ## What it looks like
 
 ```jadpo check project=e-tr-placeholder-unknown file=app.jadpo hidden

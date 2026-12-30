@@ -404,3 +404,26 @@ fn a_map_literal_holds_its_entries_and_an_empty_one_is_a_list() {
     );
     assert_eq!(empty.exprs().count(), 0);
 }
+
+#[test]
+fn a_journeys_member_names_a_route() {
+    let source = file(
+        "journey PlaceOrder {\n    path: /orders/{order_id}\n    load: GET /api/orders/{order_id}\n\n    stages: Order.stage {\n        placed: {\n            check: POST /api/orders\n        }\n    }\n}\n",
+    );
+    let Some(Decl::JourneyDecl(journey)) = source.decls().next() else {
+        panic!("a journey")
+    };
+    assert!(journey.name().is_some());
+    let routes: Vec<String> = journey
+        .syntax()
+        .descendants()
+        .filter_map(ast::RouteRefExpr::cast)
+        .map(|route| route.syntax().text().to_string())
+        .collect();
+    assert_eq!(routes, ["GET /api/orders/{order_id}", "POST /api/orders"]);
+}
+
+#[test]
+fn journey_is_a_name_where_no_declaration_starts() {
+    file("type Trip = Object {\n    journey: Text\n}\n");
+}

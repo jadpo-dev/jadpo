@@ -54,6 +54,7 @@ pub mod graph;
 pub mod identity;
 pub mod imports;
 pub mod jadpo_version;
+pub mod journeys;
 pub mod kafka;
 pub mod later;
 mod layout;
@@ -429,6 +430,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             out.extend(routes::route_problems(db, project, file).iter().cloned());
             out.extend(tools::tools_problems(db, project, file).iter().cloned());
             out.extend(
+                journeys::journey_problems(db, project, file)
+                    .iter()
+                    .cloned(),
+            );
+            out.extend(
                 events::subscriber_problems(db, project, file)
                     .iter()
                     .cloned(),
@@ -545,6 +551,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(privacy::request_problems(db, project).iter().cloned());
         out.extend(routes::table_problems(db, project).iter().cloned());
         out.extend(tools::table_problems(db, project).iter().cloned());
+        out.extend(journeys::table_problems(db, project).iter().cloned());
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());

@@ -1,0 +1,532 @@
+//! A stage's `actions:` (area 22, "Buttons"): each names the route it
+//! presses. What the route's action does to the record says whether the
+//! button can work at that stage, since a lifecycle's transition starts
+//! only where its `when:` holds; and what it fails with says what the page
+//! has to do before or after a press.
+
+use std::collections::BTreeSet;
+
+use jadpo_db::{Db, Project};
+use jadpo_diag::{Diagnostic, Span, nearest, rule};
+use jadpo_graph::Key;
+use jadpo_graph::body::{Expr as BodyExpr, Node};
+use jadpo_syntax::ast;
+
+use super::form::{FieldModel, put_right, required};
+use super::{Named, Reader, holds, params};
+use crate::data::lifecycle::LifecycleModel;
+use crate::lookups::Name;
+use crate::routes::{RouteModel, Segment};
+use crate::tree;
+use crate::types::{
+    Fact, FieldDef, Prim, Ty, TypeView, body_facts, named, transition_key, typed_body,
+};
+
+/// What a button holds.
+const ITEMS: [&str; 5] = ["on_press", "button", "fields", "needs", "if_refused"];
+
+/// How a button looks, `Button.secondary`. Only `button:` reads it, so an
+/// app may still have a `Button` of its own.
+const LOOKS: &str = "Button";
+
+const ON_PRESS: Named = Named {
+    item: "on_press",
+    reads: false,
+    example: "POST",
+    reason: "A button calls one of the app's routes, so the route's sign-in, checks and logic always apply to it.",
+};
+
+/// Which of a stage's buttons a page draws people to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Look {
+    Primary,
+    Secondary,
+}
+
+impl Look {
+    const NAMES: [(&'static str, Look); 2] =
+        [("primary", Look::Primary), ("secondary", Look::Secondary)];
+}
+
+/// One button at a stage.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ButtonModel {
+    pub name: String,
+    /// The route it calls, as `jadpo routes` prints it.
+    pub on_press: String,
+    pub look: Look,
+    /// What it asks for first.
+    pub fields: Vec<FieldModel>,
+    /// The yes-or-no field that has to be true before it can be pressed,
+    /// `packed` with the list whose every row holds it, or none.
+    pub needs: Option<(Option<String>, String)>,
+    /// Each failure whose words are shown, and the answer to go back to.
+    pub refused: Vec<(String, Option<String>)>,
+}
+
+/// What the action called `name` does to records, itself or through the
+/// actions it calls, without positions.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moves {
+    /// The lifecycle transitions it runs.
+    pub transitions: BTreeSet<Key>,
+    /// The failures that only say a record had already moved on.
+    pub moved_on: BTreeSet<Key>,
+}
+
+#[salsa::tracked(returns(ref))]
+pub fn moves<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Moves {
+    let mut out = Moves::default();
+    let mut other: BTreeSet<Key> = BTreeSet::new();
+    let mut names = vec![name.text(db).clone()];
+    let mut at = 0;
+    while let Some(current) = names.get(at).cloned() {
+        at += 1;
+        for callable in named(db, project, &current) {
+            let checked = typed_body(db, project, callable);
+            for fact in &body_facts(db, project, callable).facts {
+                if let Fact::Action(callee) = fact
+                    && !names.iter().any(|held| held == callee.name())
+                {
+                    names.push(callee.name().to_string());
+                }
+            }
+            for site in &checked.body.sites {
+                match &site.node {
+                    Node::Expr(BodyExpr::Reject {
+                        failure: Some(failure),
+                        ..
+                    }) => {
+                        other.insert(failure.clone());
+                    }
+                    Node::Expr(BodyExpr::Write {
+                        transition,
+                        conflicts,
+                        ..
+                    }) => {
+                        out.transitions.extend(transition.clone());
+                        for arm in conflicts {
+                            let failure = arm.failure.clone();
+                            if transition.as_ref() == Some(&arm.rule) {
+                                out.moved_on.insert(failure);
+                            } else {
+                                other.insert(failure);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    // One that also says something else isn't only that.
+    out.moved_on.retain(|failure| !other.contains(failure));
+    out
+}
+
+/// What a stage's buttons are held to.
+pub(super) struct Page<'m> {
+    pub segments: &'m [Segment],
+    /// What the page's route returns.
+    pub output: &'m str,
+    pub entity: &'m str,
+    pub field: &'m str,
+    pub lifecycle: &'m LifecycleModel,
+}
+
+impl Reader<'_> {
+    /// One stage's `actions:`.
+    pub(super) fn buttons(
+        &mut self,
+        stage: &str,
+        member: &ast::Member,
+        page: &Page<'_>,
+    ) -> Vec<ButtonModel> {
+        let mut out: Vec<ButtonModel> = Vec::new();
+        for (name, entry) in tree::members(member.block()) {
+            let Some(text) = tree::name_text(&name) else {
+                continue;
+            };
+            let span = self.span(&name);
+            if out.iter().any(|held| held.name == text) {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    format!("`{text}` is given twice"),
+                    (span, "given again"),
+                    "Each button at a stage has its own name, which its words are kept under.",
+                    format!("Rename one `{text}`"),
+                );
+                continue;
+            }
+            out.extend(self.button(stage, text, span, &entry, page));
+        }
+        out
+    }
+
+    fn button(
+        &mut self,
+        stage: &str,
+        name: String,
+        at: Span,
+        entry: &ast::Member,
+        page: &Page<'_>,
+    ) -> Option<ButtonModel> {
+        let before = self.out.len();
+        let items = self.items(entry.block(), "a button", &ITEMS, &[]);
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        let Some((_, press, key)) = get("on_press") else {
+            // A misspelt item has said so already.
+            if self.out.len() == before {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    format!("`{name}` doesn't say what it does"),
+                    (at, "no `on_press:`"),
+                    ON_PRESS.reason,
+                    "Add `on_press: POST /<path>`",
+                );
+            }
+            return None;
+        };
+        let press_at = press
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(press, key.clone(), &ON_PRESS)?;
+        let has = params(page.segments);
+        if let Some(missing) = params(&route.segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `on_press:` its `{{{missing}}}`"),
+                (press_at, "needs a value"),
+                "What a button's route needs in its path comes from the page's own address.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or name another route"),
+            );
+            return None;
+        }
+        let action = route
+            .run
+            .as_ref()
+            .filter(|run| !run.query && run.generated.is_none())
+            .map(|run| {
+                moves(
+                    self.db,
+                    self.project,
+                    Name::new(self.db, self.lookup.canonical_name(&run.name)),
+                )
+            });
+        if let Some(moves) = action {
+            self.can_run(stage, &name, press_at.clone(), &label, moves, page);
+        }
+        let fields = self.asked(get("fields"), route, press_at);
+        let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
+        let refused = self.button_refused(
+            get("if_refused"),
+            &name,
+            at,
+            route,
+            &fields,
+            get("needs").is_some(),
+            action,
+        );
+        let look = match get("button") {
+            Some((_, member, key)) => self.look(member, key.clone())?,
+            None => Look::Primary,
+        };
+        if self.out.len() > before {
+            return None;
+        }
+        Some(ButtonModel {
+            name,
+            on_press: label,
+            look,
+            fields,
+            needs,
+            refused,
+        })
+    }
+
+    /// Whether the button's action can move the record on from this stage:
+    /// refused when every transition it makes starts somewhere else.
+    fn can_run(
+        &mut self,
+        stage: &str,
+        name: &str,
+        at: Span,
+        label: &str,
+        moves: &Moves,
+        page: &Page<'_>,
+    ) {
+        let registry = crate::graph::registry(self.db, self.project);
+        let made: Vec<_> = page
+            .lifecycle
+            .transitions
+            .iter()
+            .filter(|transition| {
+                moves
+                    .transitions
+                    .contains(&transition_key(registry, page.entity, &transition.name))
+            })
+            .collect();
+        let never = |transition: &&crate::data::lifecycle::TransitionModel| {
+            transition
+                .when
+                .as_ref()
+                .is_some_and(|when| holds(when, page.field, stage) == Some(false))
+        };
+        if made.is_empty() || !made.iter().all(never) {
+            return;
+        }
+        let list = crate::and_list(
+            &made
+                .iter()
+                .map(|transition| format!("`{}.{}`", page.entity, transition.name))
+                .collect::<Vec<_>>(),
+        );
+        self.report(
+            &rule::JOURNEY_BUTTON_STAGE,
+            format!("`{name}` can never work at `{stage}`"),
+            (at, "always refused here"),
+            &format!("`{label}` makes {list}, whose `when:` doesn't hold while the record is at `{stage}`."),
+            format!("Move `{name}` to a stage where it can run, or change the lifecycle's `when:`"),
+        );
+    }
+
+    /// A button's `fields:`, held to its route's input.
+    fn asked(
+        &mut self,
+        given: Option<&(&'static str, ast::Member, Span)>,
+        route: &RouteModel,
+        press: Span,
+    ) -> Vec<FieldModel> {
+        let before = self.out.len();
+        let empty: Vec<FieldDef> = Vec::new();
+        let input = route.input.as_deref();
+        let takes = input
+            .and_then(|input| self.lookup.fields(input))
+            .unwrap_or(&empty);
+        let mut asked = Vec::new();
+        let fields = match (given, input) {
+            (Some((_, member, _)), Some(input)) => self.fields(member, input, takes, &mut asked),
+            (Some((_, _, key)), None) => {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    format!("`{}` takes no answers", route.label()),
+                    (key.clone(), "nothing takes these"),
+                    "A button asks only for what its route's input holds.",
+                    "Remove `fields:`",
+                );
+                return Vec::new();
+            }
+            (None, _) => Vec::new(),
+        };
+        let missing: Vec<String> = takes
+            .iter()
+            .filter(|field| required(field))
+            .filter(|field| !asked.iter().any(|(held, _)| *held == field.name))
+            .map(|field| format!("`{}`", field.name))
+            .collect();
+        if !missing.is_empty() && self.out.len() == before {
+            let list = crate::and_list(&missing);
+            self.report(
+                &rule::JOURNEY_FORM_FIELD_MISSING,
+                format!("The button never asks for {list}"),
+                (press, "needs more than a press"),
+                &format!(
+                    "`{}` needs {list}, so without it every press would be refused.",
+                    route.label()
+                ),
+                format!("Add {list} to the button's `fields:`"),
+            );
+        }
+        fields
+    }
+
+    /// `needs: OrderLineView.packed`: a yes-or-no field the page's route
+    /// returns, of the record or of each row of one of its lists.
+    fn needs(
+        &mut self,
+        member: &ast::Member,
+        key: &Span,
+        page: &Page<'_>,
+    ) -> Option<(Option<String>, String)> {
+        let value = member.value();
+        let span = value
+            .as_ref()
+            .map_or_else(|| key.clone(), |value| self.span(value));
+        let named = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                Some((
+                    self.lookup.canonical_name(&tree::name_ref_text(&first)?),
+                    tree::name_ref_text(field)?,
+                ))
+            });
+        // The page's own output, and the type of each list's rows.
+        let output = self.lookup.fields(page.output).unwrap_or_default();
+        let mut types: Vec<(Option<String>, &str)> = vec![(None, page.output)];
+        for field in output {
+            if let Ty::List(row) = &field.declared
+                && let Ty::Named(row) = row.as_ref()
+            {
+                types.push((Some(field.name.clone()), row));
+            }
+        }
+        let yes_or_no = |ty: &str| -> Vec<String> {
+            self.lookup
+                .fields(ty)
+                .unwrap_or_default()
+                .iter()
+                .filter(|field| field.declared == Ty::Prim(Prim::Bool))
+                .map(|field| field.name.clone())
+                .collect()
+        };
+        if let Some((ty, field)) = &named
+            && let Some((list, _)) = types.iter().find(|(_, held)| held == ty)
+            && yes_or_no(ty).contains(field)
+        {
+            return Some((list.clone(), field.clone()));
+        }
+        let all: Vec<String> = types
+            .iter()
+            .flat_map(|(_, ty)| yes_or_no(ty).into_iter().map(move |f| format!("{ty}.{f}")))
+            .collect();
+        self.report(
+            &rule::JOURNEY_BUTTON_INVALID,
+            "`needs:` isn't something the page can check",
+            (span, "not a `Bool` the page has"),
+            "A button waits for a yes-or-no field that the page's route returns, for the record or for every row of a list.",
+            if all.is_empty() {
+                format!("Add a `Bool` field to `{}`, and name it here", page.output)
+            } else {
+                format!("Use {}", crate::or_list(&all.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>()))
+            },
+        );
+        None
+    }
+
+    /// `if_refused:` on a button, and the refusals nothing prepares the
+    /// person for.
+    #[allow(clippy::too_many_arguments)]
+    fn button_refused(
+        &mut self,
+        given: Option<&(&'static str, ast::Member, Span)>,
+        name: &str,
+        at: Span,
+        route: &RouteModel,
+        fields: &[FieldModel],
+        needs: bool,
+        moves: Option<&Moves>,
+    ) -> Vec<(String, Option<String>)> {
+        let before = self.out.len();
+        let mut out: Vec<(String, Option<String>)> = Vec::new();
+        for (key, entry) in given
+            .map(|(_, member, _)| tree::members(member.block()))
+            .unwrap_or_default()
+        {
+            let Some(written) = tree::name_text(&key) else {
+                continue;
+            };
+            let failure = self.lookup.canonical_name(&written);
+            let span = self.span(&key);
+            if !route.fails.contains(&failure) || out.iter().any(|(held, _)| *held == failure) {
+                self.report(
+                    &rule::JOURNEY_BUTTON_REFUSAL,
+                    format!("`{}` isn't refused with `{written}` here", route.label()),
+                    (span, "can't happen, or given twice"),
+                    "A button says what to do about each failure its own route can answer with, once.",
+                    format!("Remove `{written}`"),
+                );
+                continue;
+            }
+            let items = self.items(entry.block(), "a refusal", &["back_to"], &[]);
+            let back = items.first().and_then(|(_, member, _)| member.value());
+            let field = back
+                .as_ref()
+                .map(|value| tree::written(jadpo_syntax::ast::AstNode::syntax(value)));
+            if let Some(field) = &field
+                && !fields.iter().any(|held| held.name == *field)
+            {
+                let at = back.map_or(span, |value| self.span(&value));
+                self.report(
+                    &rule::JOURNEY_BUTTON_REFUSAL,
+                    format!("The button never asks for `{field}`"),
+                    (at, "no answer to change"),
+                    "Someone who is refused goes back to an answer the button asked for.",
+                    "Write `back_to: <field>`, or leave it out to only show the refusal's words",
+                );
+                continue;
+            }
+            out.push((failure, field));
+        }
+        if self.out.len() > before {
+            return out;
+        }
+        let left: Vec<String> = put_right(self.db, self.project, &route.fails)
+            .into_iter()
+            .filter(|failure| !out.iter().any(|(held, _)| held == failure))
+            .filter(|failure| {
+                !moves.is_some_and(|moves| {
+                    crate::graph::declaration_key(self.lookup, failure)
+                        .is_some_and(|key| moves.moved_on.contains(&key))
+                })
+            })
+            .map(|failure| format!("`{failure}`"))
+            .collect();
+        // `needs:` prevents one; which, only the app knows.
+        if left.len() > usize::from(needs) {
+            let list = crate::and_list(&left);
+            self.report(
+                &rule::JOURNEY_BUTTON_REFUSAL,
+                format!("`{name}` can be refused with {list}, and the page doesn't say so"),
+                (at, "pressed, then refused"),
+                "A button people can press should work. When the page can tell that it won't, `needs:` holds it back; when only the app can, `if_refused:` shows why.",
+                format!("Add `needs: <Output>.<field>`, or `if_refused: {{ {}: {{}} }}`", left[0].trim_matches('`')),
+            );
+        }
+        out
+    }
+
+    /// `button: Button.secondary`.
+    fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
+        let value = member.value();
+        let written = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [variant] = rest.as_slice() else {
+                    return None;
+                };
+                Some((tree::name_ref_text(&first)?, tree::name_ref_text(variant)?))
+            });
+        let found = written.as_ref().and_then(|(first, variant)| {
+            (first == LOOKS)
+                .then(|| Look::NAMES.iter().find(|(name, _)| name == variant))?
+                .map(|(_, look)| *look)
+        });
+        if found.is_none() {
+            let span = value.map_or(key, |value| self.span(&value));
+            let near = written
+                .and_then(|(_, variant)| {
+                    nearest(&variant, Look::NAMES.iter().map(|(name, _)| *name))
+                })
+                .unwrap_or("secondary");
+            self.out.push(
+                Diagnostic::new(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    "`button:` doesn't say how it looks",
+                )
+                .at(span.clone(), "not a kind of button")
+                .reason("A button is `Button.primary`, the one most people want, or `Button.secondary`, beside it. Left out, it is primary.")
+                .next(format!("Write `button: Button.{near}`"))
+                .edit(span, format!("Button.{near}")),
+            );
+        }
+        found
+    }
+}

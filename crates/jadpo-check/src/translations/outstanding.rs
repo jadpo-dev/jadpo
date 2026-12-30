@@ -66,7 +66,7 @@ pub fn gaps(db: &dyn Db, project: Project) -> Vec<Gap> {
     all.extend(failure_scopes(db, project));
     let reachable = reachable_names(db, project);
     for scope in all {
-        let subjects = subjects(db, project, Name::new(db, scope.clone()));
+        let subjects = super::worded(db, project, Name::new(db, scope.clone()));
         let files: Vec<_> = language_files(db, project, &scope)
             .into_iter()
             .filter_map(|file| language_file(db, project, file).as_ref())

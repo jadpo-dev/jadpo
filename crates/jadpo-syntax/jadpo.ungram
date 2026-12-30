@@ -78,6 +78,7 @@ Decl =
 | ResourceDecl
 | ProvideDecl
 | ToolsDecl
+| JourneyDecl
 | MetricDecl
 | SingletonDecl
 
@@ -160,6 +161,11 @@ ProvideDecl =
 // serves as MCP tools (area 7, "Actions as tools for agents").
 ToolsDecl =
   'tools' Name MemberList
+
+// `journey PlaceOrder { path: /orders/{order_id} ... }`: one thing a person
+// does from start to finish, as pages (area 22, "Journeys").
+JourneyDecl =
+  'journey' Name MemberList
 
 // `metric checkouts_completed = Counter { by: [plan] }`: a metric a
 // domain's `monitoring.jadpo` declares and its code records (area 16,
@@ -334,6 +340,7 @@ Expr =
 | PropagateExpr
 | LambdaExpr
 | RoutePathExpr
+| RouteRefExpr
 | GenericExpr
 | NullableExpr
 | ElisionExpr
@@ -430,6 +437,11 @@ LambdaExpr =
 // `prefix: /todos/{project_id: Project.id}` (area 7).
 RoutePathExpr =
   RoutePath
+
+// `load: GET /api/orders/{order_id}`: a route of the app, by its method and
+// path (area 22, "Journeys").
+RouteRefExpr =
+  method:'ident' RoutePath
 
 // `List<Tag>` written as a member's value.
 GenericExpr =

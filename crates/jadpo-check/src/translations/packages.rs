@@ -55,6 +55,7 @@ fn visible(all: &Subjects) -> Subjects {
             .cloned()
             .collect(),
         problems: Vec::new(),
+        unread: Vec::new(),
     }
 }
 
@@ -221,7 +222,7 @@ fn required<'a>(
                     })
             }
             Kind::Failure => reachable.contains(&subject.type_name),
-            Kind::Email | Kind::Kept => false,
+            Kind::Email | Kind::Kept | Kind::PageWords | Kind::PageText => false,
         })
         .collect()
 }

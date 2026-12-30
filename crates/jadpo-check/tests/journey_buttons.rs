@@ -1,0 +1,399 @@
+//! Area 22's buttons, in the checker: a stage's button calls one of the
+//! app's routes, can work at that stage, asks for what the route needs,
+//! and is never refused by a rule the page could have said first.
+
+use jadpo_db::Layout;
+
+use crate::support;
+
+const JOURNEY: &str = "domains/shop/journeys/follow_parcel.jadpo";
+const ENGLISH: &str = "domains/shop/translations/en_gb.jadpo";
+const ACTION: &str = "domains/shop/actions/mark_ready.jadpo";
+
+const FILES: [(&str, &str); 14] = [
+    (
+        "app.jadpo",
+        "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+    ),
+    (
+        "domains/shop/types/parcel_stage.jadpo",
+        "/// Where a parcel is.\ntype ParcelStage = Enum {\n    packing\n    ready\n    collected\n}\n",
+    ),
+    (
+        "domains/shop/entities/parcel.jadpo",
+        r"use shop/types { ParcelStage }
+
+/// Something to collect.
+entity Parcel {
+    id: Uuid
+    packed: Bool
+    note: Text?
+    stage: ParcelStage
+
+    lifecycle: {
+        initial: {
+            stage: ParcelStage.packing
+        }
+        transitions: {
+            finish: {
+                when: stage == ParcelStage.packing
+                set: {
+                    stage: ParcelStage.ready
+                }
+            }
+            hand_over: {
+                when: stage == ParcelStage.ready
+                set: {
+                    stage: ParcelStage.collected
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+",
+    ),
+    (
+        "domains/shop/failures/parcel_moved.jadpo",
+        "/// Someone has already dealt with it.\ntype ParcelMoved = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/shop/failures/not_packed.jadpo",
+        "/// Something is still to go in.\ntype NotPacked = Failure {\n    kind: FailureKind.rejected\n}\n",
+    ),
+    (
+        "domains/shop/types/parcel_view.jadpo",
+        "use shop/types { ParcelStage }\n\n/// A parcel as its page shows it.\ntype ParcelView = Output {\n    packed: Bool\n    stage: ParcelStage\n}\n",
+    ),
+    (
+        "domains/shop/types/hand_over_input.jadpo",
+        "/// Who took it.\ntype HandOverInput = Input {\n    taken_by: Text\n}\n",
+    ),
+    (
+        "domains/shop/queries/find_parcel.jadpo",
+        "use shop/entities { Parcel, ParcelNotFound }\nuse shop/types { ParcelView }\n\n/// One parcel.\nquery find_parcel(parcel_id: Parcel.id) fails ParcelNotFound -> ParcelView {\n    from: Parcel\n    where: Parcel.id == parcel_id\n    missing: ParcelNotFound\n}\n",
+    ),
+    (
+        ACTION,
+        r"use shop/entities { Parcel, ParcelNotFound }
+use shop/failures { NotPacked, ParcelMoved }
+
+/// Says a parcel can be collected.
+action mark_ready(parcel_id: Parcel.id) fails NotPacked, ParcelMoved, ParcelNotFound {
+    var parcel: Parcel = attempt Parcel.get(parcel_id)
+    if (not parcel.packed) {
+        reject NotPacked
+    }
+    attempt Parcel.finish(parcel) {
+        conflict: {
+            Parcel.finish: ParcelMoved
+        }
+    }
+}
+",
+    ),
+    (
+        "domains/shop/actions/hand_over.jadpo",
+        r"use shop/entities { Parcel, ParcelNotFound }
+use shop/types { HandOverInput }
+use shop/failures { ParcelMoved }
+
+/// Gives a parcel to whoever came for it.
+action hand_over(parcel_id: Parcel.id, input: HandOverInput) fails ParcelMoved, ParcelNotFound {
+    attempt Parcel.update(parcel_id) {
+        set: {
+            note: input.taken_by
+        }
+    }
+    attempt Parcel.hand_over(parcel_id) {
+        conflict: {
+            Parcel.hand_over: ParcelMoved
+        }
+    }
+}
+",
+    ),
+    (
+        "domains/shop/routes/api_parcels.jadpo",
+        r"use shop/entities { Parcel }
+use shop/types { HandOverInput, ParcelView }
+use shop/actions { hand_over, mark_ready }
+use shop/queries { find_parcel }
+
+/// Parcels.
+routes ApiParcels {
+    prefix: /api/parcels
+
+    /// One parcel.
+    GET /{parcel_id: Parcel.id} {
+        authentication: RouteAuthentication.none
+        output: ParcelView
+        run: find_parcel(parcel_id)
+    }
+
+    /// Says it can be collected.
+    POST /{parcel_id: Parcel.id}/ready {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: mark_ready(parcel_id)
+    }
+
+    /// Hands it over.
+    POST /{parcel_id: Parcel.id}/hand-over {
+        authentication: RouteAuthentication.none
+        input: HandOverInput
+        status: SuccessStatus.no_content
+        run: hand_over(parcel_id, input)
+    }
+}
+",
+    ),
+    (
+        ENGLISH,
+        r#"translations {
+    follow_parcel: {
+        stages: {
+            packing: "Being packed" {
+                actions: {
+                    ready: "Ready to collect" {
+                        needs: "Pack everything first."
+                    }
+                }
+            }
+            ready: "Ready to collect" {
+                actions: {
+                    hand_over: "Hand it over" {
+                        fields: {
+                            taken_by: "Who took it?"
+                        }
+                    }
+                }
+            }
+            collected: "Collected"
+        }
+    }
+    not_packed: "Something is still to go in."
+    parcel_moved: "Someone has already dealt with this."
+    parcel_not_found: "We can't find that parcel."
+}
+"#,
+    ),
+    (JOURNEY, PAGE),
+    // An app's own `Button` is nothing to do with a page's.
+    (
+        "domains/shop/types/button.jadpo",
+        "/// A button on the till.\ntype Button = Enum {\n    small\n    large\n}\n",
+    ),
+];
+
+const PAGE: &str = r"use shop/entities { Parcel }
+use shop/types { ParcelView }
+
+/// Someone collects a parcel.
+journey FollowParcel {
+    path: /parcels/{parcel_id}
+    load: GET /api/parcels/{parcel_id}
+
+    stages: Parcel.stage {
+        packing: {
+            waits_for: {
+                shop: 1d
+            }
+            actions: {
+                ready: {
+                    on_press: POST /api/parcels/{parcel_id}/ready
+                    needs: ParcelView.packed
+                }
+            }
+        }
+        ready: {
+            waits_for: {
+                customer: 2d
+            }
+            actions: {
+                hand_over: {
+                    on_press: POST /api/parcels/{parcel_id}/hand-over
+                    button: Button.secondary
+                    fields: [taken_by]
+                }
+            }
+        }
+        collected: {
+            ends: Ending.goal
+        }
+    }
+}
+";
+
+/// The problems with each change made in the one file that holds it.
+fn with(changes: &[(&str, &str)]) -> Vec<String> {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    for (from, to) in changes {
+        let mut held = files.iter_mut().filter(|(_, text)| text.contains(from));
+        let (_, text) = held.next().expect(from);
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        *text = text.replace(from, to);
+        assert!(held.next().is_none(), "{from}");
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| {
+            !problem.contains("`api/main.jadpo_record` is missing")
+                && !problem.contains("`Button` isn't used")
+        })
+        .collect()
+}
+
+fn one(changes: &[(&str, &str)], rule: &str, message: &str) {
+    assert_eq!(with(changes), [format!("{JOURNEY} {rule}: {message}")]);
+}
+
+#[test]
+fn whole_buttons_have_no_problems() {
+    assert_eq!(with(&[]), Vec::<String>::new());
+}
+
+#[test]
+fn a_button_the_app_would_refuse_is_held_back_or_explained() {
+    let held = "\n                    needs: ParcelView.packed";
+    // The page can tell nothing is packed, and never says so. That someone
+    // was quicker is nothing it could tell, so it isn't asked about.
+    let found = with(&[
+        (held, ""),
+        (
+            "use shop/types { ParcelView }\n\n/// Someone collects",
+            "\n/// Someone collects",
+        ),
+    ]);
+    assert!(
+        found.contains(&format!(
+            "{JOURNEY} journey.button_refusal: `ready` can be refused with `NotPacked`, and the page doesn't say so"
+        )),
+        "{found:?}"
+    );
+    let words =
+        " {\n                        needs: \"Pack everything first.\"\n                    }";
+    assert_eq!(
+        with(&[
+            (
+                held,
+                "\n                    if_refused: {\n                        NotPacked: {}\n                    }"
+            ),
+            (
+                "use shop/types { ParcelView }\n\n/// Someone collects",
+                "\n/// Someone collects"
+            ),
+            (words, ""),
+        ]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_failure_that_says_more_than_moved_on_counts() {
+    let found = with(&[
+        ("reject NotPacked", "reject ParcelMoved"),
+        (
+            "use shop/failures { NotPacked, ParcelMoved }",
+            "use shop/failures { ParcelMoved }",
+        ),
+        ("fails NotPacked, ParcelMoved", "fails ParcelMoved"),
+        ("\n                    needs: ParcelView.packed", ""),
+    ]);
+    assert!(
+        found.iter().any(|problem| problem
+            .contains("journey.button_refusal: `ready` can be refused with `ParcelMoved`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_button_works_at_its_stage() {
+    one(
+        &[(
+            "POST /api/parcels/{parcel_id}/hand-over\n                    button: Button.secondary\n                    fields: [taken_by]",
+            "POST /api/parcels/{parcel_id}/ready\n                    needs: ParcelView.packed",
+        )],
+        "journey.button_stage",
+        "`hand_over` can never work at `ready`",
+    );
+}
+
+#[test]
+fn a_button_asks_for_what_its_route_needs() {
+    one(
+        &[("\n                    fields: [taken_by]", "")],
+        "journey.form_field_missing",
+        "The button never asks for `taken_by`",
+    );
+}
+
+#[test]
+fn a_button_calls_a_route_that_changes_something() {
+    one(
+        &[(
+            "on_press: POST /api/parcels/{parcel_id}/ready",
+            "on_press: GET /api/parcels/{parcel_id}",
+        )],
+        "journey.route_invalid",
+        "`on_press:` calls a route that changes something, and `GET` only reads",
+    );
+    one(
+        &[(
+            "on_press: POST /api/parcels/{parcel_id}/ready\n                    ",
+            "",
+        )],
+        "journey.button_invalid",
+        "`ready` doesn't say what it does",
+    );
+}
+
+#[test]
+fn needs_is_a_yes_or_no_the_page_has() {
+    one(
+        &[("needs: ParcelView.packed", "needs: ParcelView.stage")],
+        "journey.button_invalid",
+        "`needs:` isn't something the page can check",
+    );
+}
+
+#[test]
+fn a_button_looks_one_of_two_ways() {
+    one(
+        &[("Button.secondary", "Button.small")],
+        "journey.button_invalid",
+        "`button:` doesn't say how it looks",
+    );
+}
+
+#[test]
+fn a_button_and_why_it_is_held_back_are_worded() {
+    for (from, key) in [
+        (
+            " {\n                        needs: \"Pack everything first.\"\n                    }",
+            "packing.actions.ready.needs",
+        ),
+        (
+            " {\n                        fields: {\n                            taken_by: \"Who took it?\"\n                        }\n                    }",
+            "ready.actions.hand_over.fields.taken_by",
+        ),
+    ] {
+        assert_eq!(
+            with(&[(from, "")]),
+            [format!(
+                "{ENGLISH} translation.wording_missing: `follow_parcel.stages.{key}` has no wording in `{ENGLISH}`"
+            )]
+        );
+    }
+}

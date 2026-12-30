@@ -1,0 +1,607 @@
+//! Area 22's forms, in the checker: a form asks for each answer its route
+//! needs once and nothing else, choices come from a route, each refusal the
+//! person can put right goes back to an answer, and sending it opens the
+//! page of the record it made.
+
+use jadpo_db::Layout;
+
+use crate::support;
+
+const FILES: [(&str, &str); 14] = [
+    (
+        "app.jadpo",
+        r"application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+",
+    ),
+    (
+        "domains/repairs/types/repair_stage.jadpo",
+        "/// Where a repair is.\ntype RepairStage = Enum {\n    booked\n    mended\n}\n",
+    ),
+    (
+        "domains/repairs/entities/mechanic.jadpo",
+        "/// Someone who mends bicycles.\nentity Mechanic {\n    id: Uuid\n    name: Text\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/repairs/entities/repair.jadpo",
+        r"use repairs/entities { Mechanic }
+use repairs/types { RepairStage }
+
+/// A bicycle left to be mended.
+entity Repair {
+    id: Uuid
+    bicycle: Text
+    note: Text?
+    mechanic_id: Mechanic.id {
+        on_delete: OnDelete.restricted
+    }
+    stage: RepairStage
+
+    lifecycle: {
+        initial: {
+            stage: RepairStage.booked
+        }
+        transitions: {
+            finish: {
+                when: stage == RepairStage.booked
+                set: {
+                    stage: RepairStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+        create: [Access.public]
+    }
+}
+",
+    ),
+    (
+        "domains/repairs/failures/mechanic_busy.jadpo",
+        "/// The mechanic has no room this week.\ntype MechanicBusy = Failure {\n    kind: FailureKind.conflict\n}\n",
+    ),
+    (
+        "domains/repairs/types/book_repair_input.jadpo",
+        "use repairs/entities { Mechanic }\n\n/// What someone sends to book a repair.\ntype BookRepairInput = Input {\n    bicycle: Text\n    note: Text {\n        optional: true\n    }\n    mechanic_id: Mechanic.id\n}\n",
+    ),
+    (
+        "domains/repairs/types/repair_view.jadpo",
+        "use repairs/entities { Repair }\nuse repairs/types { RepairStage }\n\n/// A repair as its owner sees it.\ntype RepairView = Output {\n    id: Repair.id\n    bicycle: Text\n    stage: RepairStage\n}\n",
+    ),
+    (
+        "domains/repairs/types/mechanic_view.jadpo",
+        "use repairs/entities { Mechanic }\n\n/// A mechanic to choose.\ntype MechanicView = Output {\n    id: Mechanic.id\n    name: Text\n}\n",
+    ),
+    (
+        "domains/repairs/queries/find_repair.jadpo",
+        "use repairs/entities { Repair, RepairNotFound }\nuse repairs/types { RepairView }\n\n/// One repair.\nquery find_repair(repair_id: Repair.id) fails RepairNotFound -> RepairView {\n    from: Repair\n    where: Repair.id == repair_id\n    missing: RepairNotFound\n}\n",
+    ),
+    (
+        "domains/repairs/queries/list_mechanics.jadpo",
+        "use repairs/entities { Mechanic }\nuse repairs/types { MechanicView }\n\n/// Every mechanic, by name.\nquery list_mechanics() -> List<MechanicView> {\n    from: Mechanic\n    order: [Mechanic.name asc]\n    limit: 50\n}\n",
+    ),
+    (
+        "domains/repairs/actions/book_repair.jadpo",
+        r#"use repairs/entities { MechanicNotFound, Repair }
+use repairs/types { BookRepairInput, RepairView }
+use repairs/failures { MechanicBusy }
+
+/// Books a repair.
+action book_repair(input: BookRepairInput) fails MechanicBusy, MechanicNotFound -> RepairView {
+    if (input.bicycle == "tandem") {
+        reject MechanicBusy
+    }
+    var repair: Repair = attempt Repair.create {
+        set: {
+            bicycle: input.bicycle
+            note: input.note
+            mechanic_id: input.mechanic_id
+        }
+    }
+    return RepairView {
+        id: repair.id
+        bicycle: repair.bicycle
+        stage: repair.stage
+    }
+}
+"#,
+    ),
+    (
+        "domains/repairs/routes/api_repairs.jadpo",
+        r"use repairs/entities { Repair }
+use repairs/types { BookRepairInput, MechanicView, RepairView }
+use repairs/actions { book_repair }
+use repairs/queries { find_repair, list_mechanics }
+
+/// Repairs.
+routes ApiRepairs {
+    prefix: /api/repairs
+
+    /// Who can mend it.
+    GET /mechanics {
+        authentication: RouteAuthentication.none
+        output: List<MechanicView>
+        run: list_mechanics()
+    }
+
+    /// Books one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: BookRepairInput
+        output: RepairView
+        run: book_repair(input)
+    }
+
+    /// One repair.
+    GET /{repair_id: Repair.id} {
+        authentication: RouteAuthentication.none
+        output: RepairView
+        run: find_repair(repair_id)
+    }
+}
+",
+    ),
+    (
+        ENGLISH,
+        r#"translations {
+    follow_repair: {
+        form: {
+            steps: {
+                bicycle: "What needs mending?" {
+                    say: "Tell us about the bicycle."
+                    fields: {
+                        bicycle: "Which bicycle is it?"
+                        note: "Anything else? (optional)" {
+                            hint: "Such as where it rattles."
+                        }
+                    }
+                }
+                who: "Who should mend it?" {
+                    fields: {
+                        mechanic_id: "Mechanic" {
+                            none: "Nobody is free this week."
+                        }
+                    }
+                }
+            }
+            check: "Check your booking" {
+                send: "Book it"
+            }
+        }
+        stages: {
+            booked: "We're mending it"
+            mended: "Ready to ride"
+        }
+    }
+    mechanic_busy: "That mechanic has no room this week."
+    mechanic_not_found: "That mechanic has left."
+    repair_not_found: "We can't find that repair."
+}
+"#,
+    ),
+    (JOURNEY, PAGE),
+];
+
+const ENGLISH: &str = "domains/repairs/translations/en_gb.jadpo";
+
+const JOURNEY: &str = "domains/repairs/journeys/follow_repair.jadpo";
+
+const PAGE: &str = r"use repairs/entities { Repair }
+use repairs/types { MechanicView }
+
+/// Someone books a repair and collects their bicycle.
+journey FollowRepair {
+    path: /repairs/{repair_id}
+    load: GET /api/repairs/{repair_id}
+
+    form: {
+        on_submit: POST /api/repairs
+        steps: {
+            bicycle: {
+                fields: [bicycle, note]
+            }
+            who: {
+                fields: {
+                    mechanic_id: {
+                        from: GET /api/repairs/mechanics
+                        name: MechanicView.name
+                    }
+                }
+            }
+        }
+        if_refused: {
+            MechanicBusy: {
+                back_to: mechanic_id
+            }
+            MechanicNotFound: {
+                back_to: mechanic_id
+            }
+        }
+    }
+
+    stages: Repair.stage {
+        booked: {
+            waits_for: {
+                workshop: 3d
+            }
+        }
+        mended: {
+            ends: Ending.goal
+        }
+    }
+}
+";
+
+/// The problems with each `from` in the page written `to`.
+fn with(changes: &[(&str, &str)]) -> Vec<String> {
+    let (page, words): (Vec<_>, Vec<_>) = changes.iter().partition(|(from, _)| PAGE.contains(from));
+    worded(&page, &words)
+}
+
+/// The same, with each of `words` changed in the English file too.
+fn worded(changes: &[(&str, &str)], words: &[(&str, &str)]) -> Vec<String> {
+    let mut page = PAGE.to_string();
+    for (from, to) in changes {
+        assert_eq!(page.matches(from).count(), 1, "{from}");
+        page = page.replace(from, to);
+    }
+    let mut files = FILES.to_vec();
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    let english = files
+        .iter()
+        .position(|(path, _)| *path == ENGLISH)
+        .expect("the English file");
+    let mut text = files[english].1.to_string();
+    for (from, to) in words {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text = text.replace(from, to);
+    }
+    files[english].1 = &text;
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+fn one(changes: &[(&str, &str)], rule: &str, message: &str) {
+    assert_eq!(with(changes), [format!("{JOURNEY} {rule}: {message}")]);
+}
+
+#[test]
+fn a_whole_form_has_no_problems() {
+    assert_eq!(with(&[]), Vec::<String>::new());
+}
+
+#[test]
+fn every_answer_the_route_needs_is_asked_for() {
+    one(
+        &[("[bicycle, note]", "[note]")],
+        "journey.form_field_missing",
+        "The form never asks for `bicycle`",
+    );
+}
+
+#[test]
+fn an_optional_answer_may_be_left_out() {
+    let note = "\n                        note: \"Anything else? (optional)\" {\n                            hint: \"Such as where it rattles.\"\n                        }";
+    assert_eq!(
+        with(&[("[bicycle, note]", "[bicycle]"), (note, "")]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn nothing_else_is_asked_for() {
+    one(
+        &[("[bicycle, note]", "[bicycle, noet]")],
+        "journey.form_invalid",
+        "`BookRepairInput` has no field `noet`",
+    );
+}
+
+#[test]
+fn an_answer_is_asked_for_once() {
+    one(
+        &[("[bicycle, note]", "[bicycle, note, bicycle]")],
+        "journey.form_invalid",
+        "`bicycle` is asked for twice",
+    );
+}
+
+#[test]
+fn another_records_id_is_chosen_never_typed() {
+    one(
+        &[
+            (
+                "{\n                    mechanic_id: {\n                        from: GET /api/repairs/mechanics\n                        name: MechanicView.name\n                    }\n                }",
+                "[mechanic_id]",
+            ),
+            ("use repairs/types { MechanicView }\n", ""),
+        ],
+        "journey.form_choices_required",
+        "Nothing says what `mechanic_id` is chosen from",
+    );
+}
+
+#[test]
+fn choices_come_from_a_route_that_lists_them() {
+    one(
+        &[(
+            "from: GET /api/repairs/mechanics",
+            "from: GET /api/repairs/{repair_id}",
+        )],
+        "journey.route_invalid",
+        "Nothing gives `from:` its `{repair_id}`",
+    );
+}
+
+#[test]
+fn a_choice_shows_what_its_route_returns() {
+    one(
+        &[("name: MechanicView.name", "name: MechanicView.nmae")],
+        "journey.form_invalid",
+        "`name:` isn't a field of `MechanicView`",
+    );
+}
+
+#[test]
+fn a_form_is_never_sent_to_a_get() {
+    one(
+        &[(
+            "on_submit: POST /api/repairs",
+            "on_submit: GET /api/repairs/mechanics",
+        )],
+        "journey.route_invalid",
+        "`on_submit:` calls a route that changes something, and `GET` only reads",
+    );
+}
+
+#[test]
+fn a_form_is_sent_to_a_route_the_app_has() {
+    one(
+        &[(
+            "on_submit: POST /api/repairs",
+            "on_submit: POST /api/repair",
+        )],
+        "journey.route_invalid",
+        "The app has no route `POST /api/repair`",
+    );
+}
+
+#[test]
+fn a_refusal_the_person_can_put_right_goes_back_to_an_answer() {
+    let refused =
+        "\n            MechanicBusy: {\n                back_to: mechanic_id\n            }";
+    one(
+        &[(refused, "")],
+        "journey.form_refusal",
+        "Nothing says what to do about `MechanicBusy`",
+    );
+    one(
+        &[(
+            "MechanicBusy: {\n                back_to: mechanic_id",
+            "MechanicBusy: {\n                back_to: mechanic",
+        )],
+        "journey.form_refusal",
+        "The form never asks for `mechanic`",
+    );
+}
+
+#[test]
+fn a_choice_that_has_gone_goes_back_to_choosing() {
+    one(
+        &[(
+            "\n            MechanicNotFound: {\n                back_to: mechanic_id\n            }",
+            "",
+        )],
+        "journey.form_refusal",
+        "Nothing says what to do about `MechanicNotFound`",
+    );
+}
+
+#[test]
+fn a_form_only_answers_refusals_its_route_gives() {
+    let found = with(&[(
+        "MechanicBusy: {",
+        "RepairNotFound: {\n                back_to: bicycle\n            }\n            MechanicBusy: {",
+    )]);
+    assert!(
+        found.iter().any(|problem| problem
+            .contains("`POST /api/repairs` is never refused with `RepairNotFound`")),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_form_says_where_it_is_sent_and_what_it_asks() {
+    one(
+        &[("        on_submit: POST /api/repairs\n", "")],
+        "journey.form_invalid",
+        "The form has no `on_submit:`",
+    );
+}
+
+#[test]
+fn every_part_of_a_form_is_worded() {
+    for (from, key) in [
+        (
+            "\n                        bicycle: \"Which bicycle is it?\"",
+            "steps.bicycle.fields.bicycle",
+        ),
+        (
+            "\n                            none: \"Nobody is free this week.\"",
+            "steps.who.fields.mechanic_id.none",
+        ),
+        ("\n                send: \"Book it\"", "check.send"),
+    ] {
+        assert_eq!(
+            with(&[(from, "")]),
+            [format!(
+                "{ENGLISH} translation.wording_missing: `follow_repair.form.{key}` has no wording in `{ENGLISH}`"
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_hint_may_be_left_out_and_words_for_nothing_may_not_stay() {
+    assert_eq!(
+        with(&[(
+            " {\n                            hint: \"Such as where it rattles.\"\n                        }",
+            ""
+        )]),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        with(&[("hint: ", "hnit: ")]),
+        [format!(
+            "{ENGLISH} translation.member_unknown: `follow_repair.form.steps.bicycle.fields.note.hnit` words nothing"
+        )]
+    );
+}
+
+/// The same app where booking also takes the parts wanted, as many as the
+/// person adds, chosen from what the shop has.
+fn with_a_basket(page: (&str, &str), words: (&str, &str)) -> Vec<String> {
+    let swap = |text: &str, from: &str, to: &str| {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text.replace(from, to)
+    };
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let text = match *path {
+                "domains/repairs/types/book_repair_input.jadpo" => swap(
+                    &swap(
+                        text,
+                        "    mechanic_id: Mechanic.id\n",
+                        "    mechanic_id: Mechanic.id\n    parts: List<PartWanted>\n",
+                    ),
+                    "use repairs/entities { Mechanic }\n",
+                    "use repairs/entities { Mechanic }\nuse repairs/types { PartWanted }\n",
+                ),
+                "domains/repairs/routes/api_repairs.jadpo" => swap(
+                    &swap(
+                        &swap(
+                            text,
+                            "    /// Books one.\n",
+                            "    /// What the shop has.\n    GET /parts {\n        authentication: RouteAuthentication.none\n        output: List<PartView>\n        run: list_parts()\n    }\n\n    /// Books one.\n",
+                        ),
+                        "MechanicView, RepairView }",
+                        "MechanicView, PartView, RepairView }",
+                    ),
+                    "list_mechanics }",
+                    "list_mechanics, list_parts }",
+                ),
+                JOURNEY => swap(
+                    &swap(
+                        &swap(
+                            text,
+                            "            who: {\n",
+                            "            parts: {\n                fields: {\n                    parts: {\n                        from: GET /api/repairs/parts\n                        name: PartView.name\n                        left: PartView.in_stock\n                    }\n                }\n            }\n            who: {\n",
+                        ),
+                        "{ MechanicView }",
+                        "{ MechanicView, PartView }",
+                    ),
+                    page.0,
+                    page.1,
+                ),
+                ENGLISH => swap(
+                    &swap(
+                        text,
+                        "                who: ",
+                        r#"                parts: "Do you need any parts?" {
+                    fields: {
+                        parts: "Parts" {
+                            none: "Nothing added yet"
+                            add: "Add {name}"
+                            count: "How many of {name}"
+                            remove: "Remove {name}"
+                            left: {
+                                some: "{in_stock} left"
+                                none: "None left"
+                                short: "Only {in_stock} left"
+                            }
+                        }
+                    }
+                }
+                who: "#,
+                    ),
+                    words.0,
+                    words.1,
+                ),
+                _ => (*text).to_string(),
+            };
+            ((*path).to_string(), text)
+        })
+        .collect();
+    for (path, text) in [
+        (
+            "domains/repairs/entities/part.jadpo",
+            "/// Something the shop sells.\nentity Part {\n    id: Uuid\n    name: Text\n    in_stock: Int\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+        ),
+        (
+            "domains/repairs/types/part_view.jadpo",
+            "use repairs/entities { Part }\n\n/// A part to choose.\ntype PartView = Output {\n    id: Part.id\n    name: Text\n    in_stock: Int\n}\n",
+        ),
+        (
+            "domains/repairs/types/part_wanted.jadpo",
+            "use repairs/entities { Part }\n\n/// A part someone wants, and how many.\ntype PartWanted = Input {\n    part_id: Part.id\n    quantity: Int {\n        min: 1\n        max: 10\n    }\n}\n",
+        ),
+        (
+            "domains/repairs/queries/list_parts.jadpo",
+            "use repairs/entities { Part }\nuse repairs/types { PartView }\n\n/// Every part, by name.\nquery list_parts() -> List<PartView> {\n    from: Part\n    order: [Part.name asc]\n    limit: 50\n}\n",
+        ),
+    ] {
+        files.push((path.to_string(), text.to_string()));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+#[test]
+fn a_basket_is_chosen_and_worded() {
+    let same = ("path: ", "path: ");
+    let words = ("Add {name}", "Add {name}");
+    assert_eq!(with_a_basket(same, words), Vec::<String>::new());
+    assert_eq!(
+        with_a_basket(same, ("Add {name}", "Add {nmae}")),
+        [format!(
+            "{ENGLISH} translation.placeholder_unknown: `{{nmae}}` isn't a field of `PartView`"
+        )]
+    );
+    assert_eq!(
+        with_a_basket(
+            (
+                "{\n                    parts: {\n                        from: GET /api/repairs/parts\n                        name: PartView.name\n                        left: PartView.in_stock\n                    }\n                }",
+                "[parts]"
+            ),
+            words
+        )
+        .iter()
+        .filter(|problem| problem.contains("journey."))
+        .collect::<Vec<_>>(),
+        [&format!(
+            "{JOURNEY} journey.form_choices_required: Nothing says what `parts` is chosen from"
+        )]
+    );
+}

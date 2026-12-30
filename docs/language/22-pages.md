@@ -1,0 +1,587 @@
+---
+title: Pages
+area: 22
+status: decided
+checked-with: this checkout's jadpo on every gate run
+---
+
+# Pages
+<!-- topic: pages -->
+
+An app can describe its web pages, and Jadpo draws them: its server makes
+the finished HTML and sends it to the browser. You write what people see and
+do. Jadpo takes the rest from the app, such as a record's stages, the
+answers a route needs and the ways it can refuse.
+
+Pages are optional. An app without them is a backend, and any website or
+phone app can call it over HTTP ([HTTP](07-http.md)).
+
+A page reads from and sends to the app's routes, and never names a query or
+an action. So a route's sign-in, checks, limits and business logic apply to
+a page as they do to every other caller.
+
+So far Jadpo checks a journey and doesn't draw it
+([What is built](#what-is-built)).
+
+## Journeys
+<!-- topic: journeys -->
+
+A journey is one thing a person does from start to finish, such as placing an
+order: the form they fill in, then the page where they follow what they
+asked for. A record with stages
+([Lifecycle](05-data.md#lifecycle)) has one page, which changes as the record
+moves on.
+
+Here is a small store, where a customer orders something and collects it.
+`app.jadpo` puts the API under `/api`, which leaves the plain addresses for
+pages, and lists the languages they are read in, here one:
+
+```jadpo check project=journey-store file=app.jadpo
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+An order has three stages, in `domains/orders/types/order_stage.jadpo`:
+
+```jadpo check project=journey-store file=domains/orders/types/order_stage.jadpo
+/// Where an order is.
+type OrderStage = Enum {
+    placed
+    collected
+    cancelled
+}
+```
+
+Its lifecycle moves it between them, in
+`domains/orders/entities/order.jadpo`:
+
+```jadpo check project=journey-store file=domains/orders/entities/order.jadpo migrate=initial
+use orders/types { OrderStage }
+
+/// An order for collection.
+entity Order {
+    id: Uuid
+    stage: OrderStage
+
+    lifecycle: {
+        initial: {
+            stage: OrderStage.placed
+        }
+        transitions: {
+            hand_over: {
+                when: stage == OrderStage.placed
+                set: {
+                    stage: OrderStage.collected
+                }
+            }
+            cancel: {
+                when: stage == OrderStage.placed
+                set: {
+                    stage: OrderStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+A route returns one order, in `domains/orders/routes/api_orders.jadpo`:
+
+```jadpo check project=journey-store file=domains/orders/routes/api_orders.jadpo
+use orders/entities { Order }
+use orders/types { OrderView }
+use orders/queries { find_order }
+
+/// Orders.
+routes ApiOrders {
+    prefix: /api/orders
+
+    /// One order.
+    GET /{order_id: Order.id} {
+        authentication: RouteAuthentication.none
+        output: OrderView
+        run: find_order(order_id)
+    }
+}
+```
+
+What it returns is in `domains/orders/types/order_view.jadpo`, and the query
+it runs in `domains/orders/queries/find_order.jadpo`:
+
+```jadpo check project=journey-store file=domains/orders/types/order_view.jadpo
+use orders/types { OrderStage }
+
+/// An order as its customer sees it.
+type OrderView = Output {
+    stage: OrderStage
+}
+```
+
+```jadpo check project=journey-store file=domains/orders/queries/find_order.jadpo
+use orders/entities { Order, OrderNotFound }
+use orders/types { OrderView }
+
+/// One order.
+query find_order(order_id: Order.id) fails OrderNotFound -> OrderView {
+    from: Order
+    where: Order.id == order_id
+    missing: OrderNotFound
+}
+```
+
+The journey is the page the customer follows their order on.
+`domains/orders/journeys/place_order.jadpo`:
+
+```jadpo check project=journey-store file=domains/orders/journeys/place_order.jadpo
+use orders/entities { Order }
+
+/// A customer orders something and collects it.
+journey PlaceOrder {
+    path: /orders/{order_id}
+    load: GET /api/orders/{order_id}
+
+    stages: Order.stage {
+        placed: {
+            waits_for: {
+                store: 4h
+            }
+        }
+        collected: {
+            ends: Ending.goal
+        }
+        cancelled: {
+            ends: Ending.stopped
+        }
+    }
+}
+```
+
+What the page says at each stage is in
+`domains/orders/translations/en_gb.jadpo` ([Words](#words)), beside the
+wording of the failure its route can answer with:
+
+```jadpo check project=journey-store file=domains/orders/translations/en_gb.jadpo
+translations {
+    place_order: {
+        stages: {
+            placed: "We've got your order" {
+                say: "We'll have it ready within a few hours."
+            }
+            collected: "All done" {
+                say: "Thanks for coming in."
+            }
+            cancelled: "Cancelled" {
+                say: "You don't need to do anything."
+            }
+        }
+    }
+    order_not_found: "We can't find that order."
+}
+```
+
+| Line | What it does |
+|---|---|
+| `journey PlaceOrder {` | Names the journey. It is one file in its domain's `journeys/` folder. |
+| `path: /orders/{order_id}` | The page's address. `{order_id}` is the order being followed. |
+| `load: GET /api/orders/{order_id}` | The route the page reads. What the route returns is all the page can show. |
+| `stages: Order.stage {` | The field that holds the record's stage. The page has one entry for each. |
+| `waits_for: {` | Who the order waits for at this stage, and how long is normal. |
+| `ends: Ending.goal` | The journey ends here, as the person hoped. `Ending.stopped` ends it another way. |
+
+### What the compiler checks
+
+- **The route exists and only reads.** `load:` names a `GET` route of the
+  app, written as `jadpo routes` lists it, with the API's prefix.
+- **The address gives the route what it needs.** Each `{name}` in `load:` is
+  in `path:`.
+- **Every stage is there.** The entity's stage field is an enum its lifecycle
+  changes, and each of its values has an entry. A stage added to the app
+  later is an error here until the page covers it.
+- **Every stage says what happens next.** It has `waits_for:` or `ends:`, and
+  never both. A stage a transition leads out of doesn't end the journey.
+- **A page and a route never want one address.** One program may serve both,
+  so give the API a prefix, as `/api` above
+  ([APIs and versions](07-http.md#apis-and-versions)).
+
+## Forms
+<!-- topic: journey-forms -->
+
+A journey can start with a form, which makes the record its page then
+follows. `form:` names the route the answers are sent to and the steps that
+ask for them. Here someone books a repair and chooses who mends their
+bicycle:
+
+```jadpo fragment
+journey FollowRepair {
+    path: /repairs/{repair_id}
+    load: GET /api/repairs/{repair_id}
+
+    form: {
+        on_submit: POST /api/repairs
+        steps: {
+            bicycle: {
+                fields: [bicycle, note]
+            }
+            who: {
+                fields: {
+                    mechanic_id: {
+                        from: GET /api/repairs/mechanics
+                        name: MechanicView.name
+                    }
+                }
+            }
+        }
+        if_refused: {
+            MechanicBusy: {
+                back_to: mechanic_id
+            }
+        }
+    }
+    ...
+}
+```
+
+| Line | What it does |
+|---|---|
+| `on_submit: POST /api/repairs` | The route the answers are sent to. Its input says what they are. |
+| `steps: {` | The form, a screen at a time, in this order. |
+| `fields: [bicycle, note]` | The answers this step asks for, each a field of the route's input. |
+| `from: GET /api/repairs/mechanics` | The route that lists the mechanics to choose from. |
+| `name: MechanicView.name` | What each choice is called. `price:` and `left:` name the fields that say what one costs and how many are left. |
+| `if_refused: {` | What to do when the route refuses the answers. |
+| `back_to: mechanic_id` | Goes back to this answer, with the rest still filled in. |
+
+A step with a choice in it writes `fields:` as a block, where a field with
+nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
+values are the choices. A list whose rows hold another record's id is a
+basket: the person adds as many as they want.
+
+### What the compiler checks in a form
+
+- **Every answer the route needs is asked for once, and nothing else is.** A
+  field that is optional or has a `default:` can be left out.
+- **Nobody types another record's id.** A field that holds one says which
+  route lists the choices.
+- **Every refusal a person can put right goes back to an answer.** Those are
+  the route's failures whose kind is `conflict`, `invalid_value`, `not_found`
+  or `rejected`
+  ([Failure kinds](04-failures.md#failure-kinds)).
+- **Sending it opens the page.** The route returns what the page's address
+  needs: a field with the placeholder's name, or the only one of its type.
+
+## Buttons
+<!-- topic: journey-buttons -->
+
+What can be done at a stage is in its `actions:`. Each entry is a button,
+which calls one of the app's routes. Here a shop packs a parcel, then hands
+it over:
+
+```jadpo fragment
+journey FollowParcel {
+    ...
+    stages: Parcel.stage {
+        packing: {
+            waits_for: {
+                shop: 1d
+            }
+            actions: {
+                ready: {
+                    on_press: POST /api/parcels/{parcel_id}/ready
+                    needs: ParcelView.packed
+                }
+            }
+        }
+        ready: {
+            waits_for: {
+                customer: 2d
+            }
+            actions: {
+                hand_over: {
+                    on_press: POST /api/parcels/{parcel_id}/hand-over
+                    button: Button.secondary
+                    fields: [taken_by]
+                }
+            }
+        }
+        ...
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `ready: {` | Names the button. Its words are kept under this name. |
+| `on_press: POST /api/parcels/{parcel_id}/ready` | The route a press calls. Its `{parcel_id}` comes from the page's address. |
+| `needs: ParcelView.packed` | The button can't be pressed until this is true. It is a `Bool` the page's route returns. |
+| `button: Button.secondary` | Draws it beside the main button. Left out, it is `Button.primary`. |
+| `fields: [taken_by]` | What it asks before it calls the route, written as [a form's](#forms) are. |
+
+`needs:` may also name a `Bool` of a list's rows, as in
+`needs: OrderLineView.packed`. Then it has to be true for every row.
+
+When only the app can tell that a press won't work, the button says which
+failures to explain:
+
+```jadpo fragment
+if_refused: {
+    ShopClosed: {}
+}
+```
+
+The page then shows the failure's own words. With `back_to: taken_by` in the
+block, it also goes back to that answer.
+
+### What the compiler checks in a button
+
+- **It can work at its stage.** The compiler follows the route to the
+  transitions its action makes. If none of them can start from this stage,
+  the button is refused.
+- **Nobody is refused without warning.** Each failure of the route whose kind
+  is `conflict`, `invalid_value` or `rejected` is in `if_refused:`, except one
+  that `needs:` prevents.
+- **Someone else being quicker needs nothing.** A failure given only by a
+  transition's own `conflict:` means the record has moved on, and the page
+  shows its new stage.
+- **It asks for what its route needs**, and for nothing else.
+
+The compiler can't tell which failure `needs:` prevents, so it takes your word
+for one.
+
+## Who sees what
+<!-- topic: journey-people -->
+
+A page never says who may use it. That follows from the routes it uses and
+the app's policy ([Grants](09-policy.md#grants)):
+
+- **Signing in.** If the route in `load:` needs someone signed in, the page
+  asks them to sign in first.
+- **Opening the page.** Whoever policy lets read the record can open it.
+- **Buttons.** Each person sees only the buttons their part in the record or
+  their role lets them use. The route still checks every press.
+
+One page can serve several kinds of people. Here someone claims money back,
+their manager approves it and finance pays it:
+
+```jadpo fragment
+journey ClaimMoney {
+    path: /claims/{claim_id}
+    load: GET /api/claims/{claim_id}
+    made_for: Claim.claimant_id
+
+    stages: Claim.stage {
+        submitted: {
+            waits_for: {
+                Claim.manager_id: 2d
+            }
+            actions: {
+                approve: {
+                    on_press: POST /api/claims/{claim_id}/approve
+                }
+                withdraw: {
+                    on_press: POST /api/claims/{claim_id}/withdraw
+                    button: Button.secondary
+                }
+            }
+        }
+        approved: {
+            waits_for: {
+                FinanceRole.payer: 5d
+            }
+            ...
+        }
+        ...
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `made_for: Claim.claimant_id` | The page's words speak to the person this field names. |
+| `Claim.manager_id: 2d` | The claim waits for the person this field names, usually for two days. |
+| `FinanceRole.payer: 5d` | It waits for anyone with this role. |
+
+A person is named as policy names them: a field of the record that refers to a
+user, or a role. A plain name, such as `customer: 2d`, is for someone who does
+their part somewhere else.
+
+`only: [FinanceRole.payer]` keeps a page to people with a role. It can leave
+people out and never lets more in.
+
+### What the compiler checks about people
+
+- **It knows whom the words are for.** Once policy lets several kinds of
+  people open the page, `made_for:` is needed.
+- **Everyone reads words that are true for them.** The person a stage waits
+  for has words of their own, and so does everyone else
+  ([Words](#words)).
+- **Whoever a stage waits for can do it there.** Someone named as policy names
+  them can open the page and has a button that moves the record on.
+- **Every button is for somebody.** One that nobody who opens the page may use
+  is refused.
+
+What depends on another record can't be told from the page, so it isn't
+refused here.
+
+## Words
+<!-- topic: journey-words -->
+
+A journey holds no words. What its page says is in its domain's language
+files ([Translations as messages](10-configuration-and-time.md#translations-as-messages)),
+under the journey's name in lower_snake_case, nested as the journey is:
+
+```jadpo fragment
+translations {
+    place_order: {
+        stages: {
+            placed: "We've got your order" {
+                say: "We'll have it ready within a few hours."
+            }
+            ...
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `place_order: {` | Words the journey `PlaceOrder`. |
+| `stages: {` | What the page says at each of its stages. |
+| `placed: "We've got your order" {` | The page's title while the order is `placed`. The block after it holds what goes under the title. |
+| `say: "We'll have it ready within a few hours."` | The text under the title. |
+
+A form's words are under `form:`, beside `stages:`:
+
+```jadpo fragment
+form: {
+    steps: {
+        who: "Who should mend it?" {
+            say: "They all know their bicycles."
+            fields: {
+                mechanic_id: "Mechanic" {
+                    hint: "You can change this later."
+                    none: "Nobody is free this week."
+                }
+            }
+        }
+        ...
+    }
+    check: "Check your booking" {
+        send: "Book it"
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| a step's own, and its `say:` | What the step asks, and the text under it. | `say:` is optional |
+| a field's own, and its `hint:` | What the answer is called, and help with it. | `hint:` is optional |
+| `none:` | What a choice says when there is nothing to choose, or a basket when it is empty. | yes, with `from:` |
+| `add:`, `count:`, `remove:` | A basket's buttons, and what the number of one is called. | yes, in a basket |
+| `total:` | What the price of them all is called. | yes, in a basket with `price:` |
+| `left: { some: none: short: }` | How many are left, that none are, and that too few are. | yes, with `left:` |
+| `check:` and its `send:` | The title where the answers are checked, and the button that sends them. | yes |
+
+A choice's words may write what its route returns for it, as in
+`add: "Add {name}"`. The rest of a form's words can't write any value,
+because nothing has been sent yet.
+
+A button's words are under its stage:
+
+```jadpo fragment
+packing: "Being packed" {
+    actions: {
+        ready: "Ready to collect" {
+            needs: "Pack everything first."
+        }
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| a button's own | What the button says. | yes |
+| `needs:` | Why it can't be pressed yet. | yes, with `needs:` |
+| `fields:` | What it asks, as in a form. | yes, with `fields:` |
+
+On a page with `made_for:`, a stage's own words speak to that person. What
+the others read is under `seen_by:`, by the last part of their name:
+
+```jadpo fragment
+submitted: "Waiting for your manager" {
+    say: "You can take it back until they decide."
+    seen_by: {
+        manager_id: "Can you approve this?"
+        others: "Waiting for a manager"
+    }
+}
+```
+
+| Words | What they are | Needed |
+|---|---|---|
+| `manager_id:` | What the person this stage waits for reads. | yes |
+| `others:` | What everyone else reads. | yes, when there is anyone else |
+| anyone else's name | What they read instead of `others:`. | no |
+
+Each can have a `say:` of its own.
+
+- **Every stage has a title in every language.** That is each supported
+  locale that isn't [in progress](10-configuration-and-time.md#locales-in-progress).
+- **`say:` is optional**, and once one language has it for a stage, every
+  language does.
+- **A wording may write what the route returns.** `{field}` is a field of the
+  route's output that is text, a number, an amount of money or a percentage
+  ([Messages](10-configuration-and-time.md#messages) says how each is
+  written).
+- **They are translations like any other.** A translation made from words
+  that have since changed is found, and
+  [a translation service](10-configuration-and-time.md#exchanging-translations-with-a-service)
+  is sent each one, as `orders.place_order.stages.placed` and
+  `orders.place_order.stages.placed.say`.
+
+## What is built
+<!-- topic: pages-built -->
+
+A feature not built yet is `toolchain.not_built_yet` where it is written.
+
+| Feature | Status |
+|---|---|
+| `journey`, its address, its route and its stages | Built: `jadpo check` checks them, and nothing is drawn. |
+| A journey's words, in each language | Built: `jadpo check` checks them, and nothing is drawn. |
+| A journey's form | Built: `jadpo check` checks it, and nothing is drawn. |
+| A journey's buttons | Built: `jadpo check` checks them, and nothing is drawn. |
+| Who may open a page, and who sees what | Built: `jadpo check` checks it, and nothing is drawn. |
+| Drawing pages | Not built yet: `jadpo dev` and `jadpo build` serve the app's routes only. |
+
+### Errors
+
+- [`journey.button_invalid`](../errors/journey.button_invalid.md)
+- [`journey.button_refusal`](../errors/journey.button_refusal.md)
+- [`journey.button_stage`](../errors/journey.button_stage.md)
+- [`journey.button_unusable`](../errors/journey.button_unusable.md)
+- [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
+- [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
+- [`journey.form_invalid`](../errors/journey.form_invalid.md)
+- [`journey.form_refusal`](../errors/journey.form_refusal.md)
+- [`journey.item_invalid`](../errors/journey.item_invalid.md)
+- [`journey.only_invalid`](../errors/journey.only_invalid.md)
+- [`journey.path_invalid`](../errors/journey.path_invalid.md)
+- [`journey.path_taken`](../errors/journey.path_taken.md)
+- [`journey.person_invalid`](../errors/journey.person_invalid.md)
+- [`journey.route_invalid`](../errors/journey.route_invalid.md)
+- [`journey.stage_missing`](../errors/journey.stage_missing.md)
+- [`journey.stage_next_required`](../errors/journey.stage_next_required.md)
+- [`journey.stages_invalid`](../errors/journey.stages_invalid.md)

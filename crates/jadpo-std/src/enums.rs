@@ -659,6 +659,16 @@ std_enum! {
 }
 
 std_enum! {
+    /// How a journey ends at a stage (area 22, "Journeys").
+    Ending: "Ending" {
+        /// As the person hoped.
+        Goal: "goal",
+        /// Another way, such as a cancelled order.
+        Stopped: "stopped",
+    }
+}
+
+std_enum! {
     /// What a route's `confirm:` asks of the signed-in person before it
     /// runs (area 8, "Confirm one request with a passkey").
     Confirmation: "Confirmation" {
@@ -1058,6 +1068,7 @@ pub fn enums() -> Vec<(&'static str, Vec<&'static str>)> {
             RouteAuthentication::NAMES.to_vec(),
         ),
         (Confirmation::NAME, Confirmation::NAMES.to_vec()),
+        (Ending::NAME, Ending::NAMES.to_vec()),
         (
             AuthenticationMethod::NAME,
             AuthenticationMethod::NAMES.to_vec(),
@@ -1152,6 +1163,7 @@ pub fn variant_ordinal(name: &str, variant: &str) -> Option<u32> {
         Idempotency::NAME => position(Idempotency::NAMES),
         RouteAuthentication::NAME => position(RouteAuthentication::NAMES),
         Confirmation::NAME => position(Confirmation::NAMES),
+        Ending::NAME => position(Ending::NAMES),
         AuthenticationMethod::NAME => position(AuthenticationMethod::NAMES),
         AuthenticationStrength::NAME => position(AuthenticationStrength::NAMES),
         SignInMethod::NAME => position(SignInMethod::NAMES),

@@ -2876,8 +2876,8 @@ Some features generate their routes for you:
   `GET /files/<store>/<link>`
   ([Uploading](16-built-in-services.md#uploading)).
 
-Jadpo generates endpoints only, never pages: the app's frontend owns every
-page. Generated routes appear in `jadpo routes`, the API record and OpenAPI
+These features generate endpoints only, never pages. The app's frontend
+owns those, or the app describes them itself ([Pages](22-pages.md)). Generated routes appear in `jadpo routes`, the API record and OpenAPI
 like any route, marked generated. A store of files' addresses are the
 store's own, so they appear in `jadpo routes` in a block of their own and in
 every API's OpenAPI document, and not in any API record.

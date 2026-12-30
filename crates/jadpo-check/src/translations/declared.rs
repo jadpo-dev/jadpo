@@ -34,6 +34,13 @@ pub enum Kind {
     /// An entity an erasure keeps by law: worded in its domain's language
     /// files for the email that lists what was kept (area 15, "Erasures").
     Kept,
+    /// Something a journey's page always says, such as what it is headed at
+    /// a stage or what a form calls an answer: always worded (area 22,
+    /// "Words").
+    PageWords,
+    /// Something it may say besides, such as the text under a title: worded
+    /// in every locale once any language file words it.
+    PageText,
 }
 
 impl Kind {
@@ -45,6 +52,8 @@ impl Kind {
             Kind::Email => "email",
             Kind::Failure => "failure",
             Kind::Kept => "kept record",
+            Kind::PageWords => "page's words",
+            Kind::PageText => "page's text",
         }
     }
 }
@@ -110,7 +119,7 @@ impl Subject {
     /// Whether code can call it: emails are worded for the email's own
     /// machinery and failures for client apps.
     pub fn callable(&self) -> bool {
-        !matches!(self.kind, Kind::Email | Kind::Failure | Kind::Kept) && !self.broken
+        matches!(self.kind, Kind::Message | Kind::Enum) && !self.broken
     }
 
     pub fn call_params(&self) -> Vec<TranslationParam> {
@@ -129,6 +138,9 @@ impl Subject {
 pub struct Subjects {
     pub list: Vec<Subject>,
     pub problems: Vec<Diagnostic>,
+    /// The members that word a journey with a mistake in it, reported
+    /// there: nothing is checked against it.
+    pub unread: Vec<String>,
 }
 
 impl Subjects {
@@ -240,6 +252,9 @@ pub fn scopes(db: &dyn Db, project: Project) -> Vec<String> {
             found.insert(scope);
         }
     }
+    // A page holds no words, so a journey's are in its domain's language
+    // files (area 22, "Words").
+    found.extend(super::pages::scopes(db, project));
     // A record kept by law is worded in its domain's language files, so
     // its domain needs them too (area 15, "Erasures").
     let kept = crate::privacy::kept_entities(db, project);
@@ -353,8 +368,9 @@ pub fn subjects<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Sub
         let canonical = lookup.canonical_name(&symbol.name);
         let subject = match kind {
             Kind::Enum => enum_subject(&lookup, &canonical, key, symbol, name_span),
-            // Only ever made below, from an entity an erasure keeps.
-            Kind::Kept => None,
+            // Only ever made below, from an entity an erasure keeps, and in
+            // [`super::pages`], from a journey.
+            Kind::Kept | Kind::PageWords | Kind::PageText => None,
             Kind::Message | Kind::Email | Kind::Failure => {
                 let fields = match lookup.def(&canonical) {
                     Some(Def::Fields { fields, .. }) => fields.clone(),

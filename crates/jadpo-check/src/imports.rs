@@ -230,7 +230,7 @@ fn name_ref_use(node: &SyntaxNode) -> Option<(String, Role, u32, u32)> {
         }
         // `a.b`: `a` owns `b`, which is a member.
         FIELD_EXPR => {
-            if parent.first_child().as_ref() != Some(node) {
+            if parent.first_child().as_ref() != Some(node) || button_look(&parent) {
                 return None;
             }
             if upper { Role::Type } else { Role::Qualifier }
@@ -369,6 +369,20 @@ fn threshold_subject(member: &SyntaxNode) -> bool {
                         .find(|token| !token.kind().is_trivia())
                         .is_some_and(|token| token.text() == crate::thresholds::THRESHOLDS)
             })
+}
+
+/// Whether `value` is how a page's button looks, `button:
+/// Button.secondary` (area 22, "Buttons"): Jadpo's own, whatever the app
+/// calls `Button`.
+fn button_look(value: &SyntaxNode) -> bool {
+    value.parent().is_some_and(|member| {
+        member.kind() == MEMBER
+            && member
+                .children()
+                .find(|child| child.kind() == MEMBER_KEY)
+                .is_some_and(|key| key.text() == "button")
+            && member.ancestors().any(|node| node.kind() == JOURNEY_DECL)
+    })
 }
 
 /// Whether `list` is a `tools` declaration's `actions:`.

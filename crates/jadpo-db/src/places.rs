@@ -325,6 +325,8 @@ pub enum Folder {
     /// `type X = Channel` files, one channel per file (area 12,
     /// "Channels").
     Channels,
+    /// One `journey` per file (area 22, "Journeys").
+    Journeys,
     Fixtures,
     /// A provider package's operations, one `resource` per file (area 11).
     Resources,
@@ -334,7 +336,7 @@ pub enum Folder {
 }
 
 impl Folder {
-    pub const ALL: [Folder; 19] = [
+    pub const ALL: [Folder; 20] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -351,13 +353,14 @@ impl Folder {
         Folder::Prompts,
         Folder::Documents,
         Folder::Channels,
+        Folder::Journeys,
         Folder::Fixtures,
         Folder::Resources,
         Folder::Provides,
     ];
 
     /// The folders a domain may hold.
-    pub const DOMAIN: [Folder; 17] = [
+    pub const DOMAIN: [Folder; 18] = [
         Folder::Entities,
         Folder::Types,
         Folder::Failures,
@@ -374,6 +377,7 @@ impl Folder {
         Folder::Prompts,
         Folder::Documents,
         Folder::Channels,
+        Folder::Journeys,
         Folder::Fixtures,
     ];
 
@@ -424,6 +428,7 @@ impl Folder {
             Folder::Prompts => "prompts",
             Folder::Documents => "documents",
             Folder::Channels => "channels",
+            Folder::Journeys => "journeys",
             Folder::Fixtures => "fixtures",
             Folder::Resources => "resources",
             Folder::Provides => "provides",
@@ -463,6 +468,7 @@ impl Folder {
             Folder::Prompts => *kind == ItemKind::Type(Base::Prompt),
             Folder::Documents => *kind == ItemKind::Type(Base::Document),
             Folder::Channels => *kind == ItemKind::Type(Base::Channel),
+            Folder::Journeys => *kind == ItemKind::Journey,
             Folder::Fixtures => *kind == ItemKind::Fixture,
             Folder::Resources => *kind == ItemKind::Resource,
             Folder::Provides => *kind == ItemKind::Provide,

@@ -32,6 +32,9 @@ pub enum ItemKind {
     /// `tools Name { actions: [...] }`: the actions an API serves as MCP
     /// tools (area 7, "Actions as tools for agents").
     Tools,
+    /// `journey Name { path: ... }`: one thing a person does from start to
+    /// finish, as pages (area 22, "Journeys").
+    Journey,
     /// `metric name = Counter { }` in a domain's `monitoring.jadpo` (area
     /// 16, "Custom metrics").
     Metric,
@@ -69,6 +72,7 @@ impl ItemKind {
             ItemKind::Resource => "resource",
             ItemKind::Provide => "provider mapping",
             ItemKind::Tools => "tools declaration",
+            ItemKind::Journey => "journey",
             ItemKind::Metric => "metric",
             ItemKind::Singleton => "setting block",
         }
@@ -92,6 +96,7 @@ impl ItemKind {
                 | ItemKind::Entity
                 | ItemKind::Routes
                 | ItemKind::Tools
+                | ItemKind::Journey
                 | ItemKind::Package
         )
     }
@@ -478,6 +483,7 @@ fn lower(decl: &Decl, index: u32) -> Option<Item> {
         ),
         Decl::ProvideDecl(decl) => item(ItemKind::Provide, name_of(decl.name())?, false, index),
         Decl::ToolsDecl(decl) => item(ItemKind::Tools, name_of(decl.name())?, false, index),
+        Decl::JourneyDecl(decl) => item(ItemKind::Journey, name_of(decl.name())?, false, index),
         Decl::MetricDecl(decl) => item(ItemKind::Metric, name_of(decl.name())?, false, index),
         Decl::SingletonDecl(decl) => {
             let keyword = decl.keyword()?.text().to_string();

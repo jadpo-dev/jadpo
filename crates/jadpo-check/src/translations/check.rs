@@ -13,8 +13,9 @@ use jadpo_std::translation::{
 };
 use jadpo_std::{LOCALES, LocalePlan};
 
-use super::declared::{Kind, Mode, Subject, Subjects, language_files, subjects};
+use super::declared::{Kind, Mode, Subject, Subjects, language_files};
 use super::language::{Body, LanguageFile, Member, Variant, Written, language_file};
+use super::pages::{self, worded};
 use crate::locales::{Locales, locales};
 use crate::lookups::Name;
 
@@ -47,7 +48,7 @@ pub struct FailureWords {
 pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Analysis {
     let mut out = Analysis::default();
     let scope_name = scope.text(db).clone();
-    let subjects = subjects(db, project, scope);
+    let subjects = worded(db, project, scope);
     let declared = locales(db, project);
     let files: Vec<&LanguageFile> = language_files(db, project, &scope_name)
         .into_iter()
@@ -77,6 +78,10 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
     ctx.completeness(&files);
     out.problems.extend(ctx.problems);
     for subject in &subjects.list {
+        // Nothing draws a page yet, so nothing writes a journey's words.
+        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+            continue;
+        }
         let wordings = ctx.found.remove(&subject.key).unwrap_or_default();
         let worded = !wordings.is_empty();
         if subject.kind == Kind::Failure {
@@ -195,6 +200,10 @@ impl Ctx<'_> {
             }
             seen.insert(&member.name, member.key_span.clone());
             let Some(subject) = self.subjects.get(&member.name) else {
+                let first = member.name.split('.').next().unwrap_or_default();
+                if self.subjects.unread.iter().any(|key| key == first) {
+                    continue;
+                }
                 self.problems.push(self.unknown(file, member));
                 continue;
             };
@@ -222,6 +231,9 @@ impl Ctx<'_> {
         }
         if let Some(package_code) = self.package_code {
             return self.unknown_package(file, member, package_code);
+        }
+        if member.name.contains('.') {
+            return self.unknown_words(file, member);
         }
         let keys: Vec<&str> = self
             .subjects
@@ -262,6 +274,40 @@ impl Ctx<'_> {
                 "Remove `{}` from `{}`, or declare the message it words beside the language files",
                 member.name, file.path
             )),
+        }
+    }
+
+    /// Words nested under a journey's name that its page never shows.
+    fn unknown_words(&self, file: &LanguageFile, member: &Member) -> Diagnostic {
+        let name = pages::last(&member.name);
+        let beside: Vec<&str> = self
+            .subjects
+            .list
+            .iter()
+            .filter(|subject| pages::parent(&subject.key) == pages::parent(&member.name))
+            .map(|subject| pages::last(&subject.key))
+            .collect();
+        let near = nearest(name, beside.iter().copied()).filter(|near| *near != name);
+        let listed: Vec<String> = beside.iter().map(|key| format!("`{key}`")).collect();
+        let problem = Diagnostic::new(
+            &rule::TRANSLATION_MEMBER_UNKNOWN,
+            format!("`{}` words nothing", member.name),
+        )
+        .at(member.key_span.clone(), "the page never shows it")
+        .reason(if listed.is_empty() {
+            "A journey's words nest as the journey does: `form:` with its `steps:`, and `stages:` with each stage's title. Nothing in the journey is here.".to_string()
+        } else {
+            format!(
+                "A journey's words nest as the journey does. `{}` has {}.",
+                pages::parent(&member.name),
+                crate::and_list(&listed)
+            )
+        });
+        match near {
+            Some(near) => problem
+                .next(format!("Rename it to `{near}`"))
+                .edit(member.key_span.clone(), near),
+            None => problem.next(format!("Remove `{name}` from `{}`", file.path)),
         }
     }
 
@@ -741,6 +787,12 @@ impl Ctx<'_> {
                 Some(near) => problem
                     .next(format!("Write `{{{near}}}` instead"))
                     .edit(written.range(field.start, field.end), format!("{{{near}}}")),
+                // Nothing is known before a form is sent.
+                None if names.is_empty()
+                    && matches!(subject.kind, Kind::PageWords | Kind::PageText) =>
+                {
+                    problem.next(format!("Remove `{{{}}}`", field.name))
+                }
                 None => problem.next(format!(
                     "Remove `{{{}}}`, or add the field to {}",
                     field.name,
@@ -867,7 +919,11 @@ pub(super) fn required<'a>(
         .filter(|subject| !subject.broken)
         .filter(|subject| match subject.kind {
             Kind::Message => true,
-            Kind::Enum => files.iter().any(|file| file.member(&subject.key).is_some()),
+            Kind::Enum | Kind::PageText => {
+                files.iter().any(|file| file.member(&subject.key).is_some())
+            }
+            // A page is shown at any of its stages (area 22, "Words").
+            Kind::PageWords => true,
             Kind::Failure => reachable.contains(&subject.type_name),
             // An email is sent with its subject (area 16; chunk 7.3).
             Kind::Email => true,
@@ -893,6 +949,15 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
         Kind::Email => format!(
             "An email's subject line is its member in its domain's language files, worded in every supported locale that isn't in progress, so an email sent in `Locale.{tag}` has one."
         ),
+        Kind::PageWords if subject.key.contains(".form.") => format!(
+            "A page holds no words, so what its form asks is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` fills it in too."
+        ),
+        Kind::PageWords => format!(
+            "A page holds no words, so what it says at each stage is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` can open it at any stage."
+        ),
+        Kind::PageText => format!(
+            "Another language file has text here, so without it someone reading in `Locale.{tag}` would be told less."
+        ),
         _ => format!(
             "A {} is worded in every supported locale that isn't in progress, so a call with `locale: Locale.{tag}` has words to show.",
             subject.kind.word()
@@ -910,6 +975,11 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
 fn needs(subject: &Subject, locale: u32) -> String {
     let key = &subject.key;
     match &subject.mode {
+        Mode::Plain if key.contains('.') => format!(
+            "`{}: \"...\"`, inside `{}`,",
+            pages::last(key),
+            pages::parent(key)
+        ),
         Mode::Plain => format!("`{key}: \"...\"`"),
         Mode::Variants(variants) => {
             let names: Vec<String> = variants.iter().map(|v| format!("`{}`", v.name)).collect();
