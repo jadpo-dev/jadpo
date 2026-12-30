@@ -219,7 +219,7 @@ pub(super) fn problems(db: &dyn Db, project: Project, out: &mut Vec<Diagnostic>)
                 .at(read.at.clone(), "the second")
                 .also(first.at.clone(), "the first")
                 .reason("A component with `replaces:` is used wherever its type is listed, so a type has one at most.")
-                .next(format!("Remove one, or give the two lists `Output`s of their own")),
+                .next("Remove one, or give the two lists `Output`s of their own"),
             );
             continue;
         }
