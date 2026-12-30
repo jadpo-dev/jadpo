@@ -252,6 +252,7 @@ fn a_page_that_needs_none_is_sent_nothing_more() {
         ("x-content-type-options", "nosniff"),
         ("content-security-policy", policy.as_str()),
         ("x-request-id", "req_1"),
+        ("vary", "accept-encoding"),
     ];
     assert_eq!(own, drawn);
 }
