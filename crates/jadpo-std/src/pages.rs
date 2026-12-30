@@ -635,6 +635,9 @@ pub struct PageChoices {
     /// The app's own component they are drawn with, beside Jadpo's.
     #[serde(default)]
     pub component: Option<Box<PageComponent>>,
+    /// Whether the first that can be chosen is, to begin with.
+    #[serde(default)]
+    pub first: bool,
     /// What is said when there is nothing to choose.
     pub none: TranslationEntry,
 }

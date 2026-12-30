@@ -42,6 +42,9 @@ const CHOICE_ITEMS: [&str; 7] = [
 /// with to begin with.
 const STARTS_AS: &str = "starts_as";
 
+/// What a choice starts as when no record says: the first there is.
+const FIRST: (&str, &str) = ("Choice", "first");
+
 /// What it is answered with, `Control.slider`, where its type can't say.
 const SHOWN_AS: &str = "shown_as";
 
@@ -159,6 +162,8 @@ pub struct Choices {
     pub photo: Option<String>,
     /// The app's own component they are drawn with.
     pub component: Option<UseModel>,
+    /// Whether the first that can be chosen is, to begin with.
+    pub first: bool,
 }
 
 /// Where a file someone sends from a page goes (area 22, "Sending a file").
@@ -581,7 +586,10 @@ impl<'a> Reader<'a> {
                 let mut members = tree::members(Some(block.clone())).into_iter();
                 members.find(|(name, _)| tree::name_text(name).as_deref() == Some(STARTS_AS))
             });
-            let starts_as = match starts {
+            let first = starts
+                .as_ref()
+                .is_some_and(|(_, member)| starts_first(member));
+            let starts_as = match starts.filter(|_| !first || page.is_none()) {
                 Some((key, member)) => {
                     let key = self.span(&key);
                     match self.starts_as(&member, key, field, page) {
@@ -598,7 +606,7 @@ impl<'a> Reader<'a> {
                 Some((self.span(&key), member))
             };
             let (shown, up_to) = (said(SHOWN_AS), said(UP_TO));
-            let own = usize::from(starts_as.is_some())
+            let own = usize::from(starts_as.is_some() || first)
                 + usize::from(shown.is_some())
                 + usize::from(up_to.is_some());
             let only_own = |block: &ast::MemberList| block.member_items().count() == own;
@@ -614,7 +622,7 @@ impl<'a> Reader<'a> {
                 None
             };
             let block = block.filter(|_| file.is_none());
-            let choices = match (block, self.chosen(&field.declared)) {
+            let mut choices = match (block, self.chosen(&field.declared)) {
                 (Some(block), true) => match self.choices(
                     block,
                     span.clone(),
@@ -652,7 +660,7 @@ impl<'a> Reader<'a> {
                 }
                 (None, false) => None,
             };
-            if starts_as.is_some()
+            if (starts_as.is_some() || first)
                 && let Some(needs) = choices.as_ref().and_then(|held| held.given.first())
             {
                 self.report(
@@ -680,6 +688,21 @@ impl<'a> Reader<'a> {
                     "Remove `component:`, so Jadpo draws the choices",
                 );
                 continue;
+            }
+            if first {
+                match &mut choices {
+                    Some(held) if !many => held.first = true,
+                    _ => {
+                        self.report(
+                            &rule::JOURNEY_FORM_INVALID,
+                            format!("`{name}` has no first choice to start as"),
+                            (span, "not one choice from a list"),
+                            "`Choice.first` starts a question with the first of the records its `from:` lists, for one that is answered with a single record.",
+                            format!("Remove `starts_as:` from `{name}`"),
+                        );
+                        continue;
+                    }
+                }
             }
             let (default, limits, most) = (sent(field), self.limits(field), self.most(field));
             let shown_as = match shown {
@@ -1142,6 +1165,7 @@ impl<'a> Reader<'a> {
             left,
             photo,
             component,
+            first: false,
         })
     }
 
@@ -1819,4 +1843,16 @@ pub(super) fn put_right(db: &dyn Db, project: Project, fails: &[String]) -> Vec<
 /// Whether the sender has to give a field.
 pub(super) fn required(field: &FieldDef) -> bool {
     !field.optional && field.default.is_none() && !matches!(field.declared, Ty::Nullable(_))
+}
+
+/// Whether `starts_as:` in `member` says `Choice.first`.
+fn starts_first(member: &ast::Member) -> bool {
+    let written = member.value().as_ref().and_then(tree::dotted);
+    written.is_some_and(|(first, rest)| {
+        let [variant] = rest.as_slice() else {
+            return false;
+        };
+        let (first, variant) = (tree::name_ref_text(&first), tree::name_ref_text(variant));
+        (first.as_deref(), variant.as_deref()) == (Some(FIRST.0), Some(FIRST.1))
+    })
 }

@@ -540,7 +540,8 @@ fields: {
 ```
 
 `starts_as:` names a field of what the page's route returns or, for a button on
-a row, of the row. A field with choices has it beside its `from:`.
+a row, of the row. A field with choices has it beside its `from:`, and can
+[start with the first of them](#starting-with-the-first) instead.
 
 `needs:` may also name a `Bool` of a list's rows, as in
 `needs: OrderLineView.packed`. Then it has to be true for every row.
@@ -2833,10 +2834,38 @@ page ChooseCoat {
 - **The colour's words describe it,** for someone who can't see it: those of
   `photo:` under `dye_id`.
 - **The page's address stays the same,** so sharing it opens the page with
-  nothing chosen.
+  nothing chosen, unless [the page starts with one](#starting-with-the-first).
 - **Only a page about one record** has a photo that follows a choice. Naming an
   answer the page doesn't ask for, or one whose choices have no `photo:`, is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Starting with the first
+
+A shop's page often opens with a colour chosen and its sizes in sight.
+`starts_as: Choice.first` chooses the first the route lists:
+
+```jadpo fragment
+dye_id: {
+    from: GET /api/coats/{coat_id}/dyes
+    name: DyeView.name
+    photo: DyeView.photo
+    starts_as: Choice.first
+}
+```
+
+- **What depends on it is asked for at once,** so the page shows that colour's
+  sizes without a press of Continue.
+- **Choosing another brings its own sizes,** by [Jadpo's
+  script](#pages-with-a-script). A size already chosen stays if the new colour
+  has one of the same name that hasn't sold out. With no JavaScript, pressing
+  the button asks for a size in the new colour.
+- **What they choose is in the page's address,** so a link they share, or the
+  page loaded again, opens with it.
+- **It is for one choice from a list** that waits for no other answer. On any
+  other it is
+  [`journey.form_invalid`](../errors/journey.form_invalid.md).
+
+Leave it out where people should stop and choose, such as who a payment goes to.
 
 ### Opening a page with a choice made
 

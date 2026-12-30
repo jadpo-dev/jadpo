@@ -196,7 +196,7 @@ pub(super) async fn answer(
         // What a link has chosen is as if it had been, and pressed on from.
         let chosen = refused.is_none() && response.status == 200;
         if chosen && let Some(now) = now {
-            refused = opened_with(request, page, now, &people, &response.body);
+            refused = opened_with(request, page, now, &people, &response.body, &listed);
         }
         let mut undone = false;
         let pressed = refused.as_mut().and_then(|refused| {
@@ -389,21 +389,37 @@ pub(super) const KEY: &str = "_key";
 pub(super) const CSRF: &str = "_csrf";
 
 /// What the address of `request` has chosen for one of the buttons of `stage`,
-/// as if its reader had chosen it and there were more to ask.
+/// or what one starts with that decides what else it asks, as if its reader
+/// had chosen it and there were more to ask.
 fn opened_with(
     request: &Request,
     page: &PagePlan,
     stage: &PageStage,
     people: &[u32],
     answered: &[u8],
+    listed: &forms::Listed,
 ) -> Option<Box<Refusal>> {
-    if page.chosen.is_empty() {
+    let first = |button: &PageButton| button.fields.iter().any(forms::starts_first);
+    let buttons = || stage.buttons.iter().filter(|held| held.shown_to(people));
+    if page.chosen.is_empty() && !buttons().any(first) {
         return None;
     }
-    let mut buttons = stage.buttons.iter().filter(|held| held.shown_to(people));
-    let (button, answers) = buttons.find_map(|button| {
-        let answers = Answers::chosen(request, &page.chosen, button.fields.iter());
+    let by_address = buttons().find_map(|button| {
+        let own = button
+            .fields
+            .iter()
+            .filter(|asked| forms::starts_first(asked));
+        let may: Vec<String> = own
+            .map(|asked| asked.name.clone())
+            .chain(page.chosen.iter().cloned())
+            .collect();
+        let answers = Answers::chosen(request, &may, button.fields.iter());
         (answers.given(&button.fields) > 0).then_some((button, answers))
+    });
+    let (button, answers) = by_address.or_else(|| {
+        let mut buttons = buttons();
+        let button = buttons.find(|held| first(held) && forms::depends(&held.fields))?;
+        Some((button, Answers::default()))
     })?;
     let sent = serde_json::from_slice(answered).ok()?;
     let mut out = Refusal::of(Response {
@@ -415,8 +431,8 @@ fn opened_with(
         name: button.name.clone(),
         row: Vec::new(),
     });
-    out.answers = answers.over(Answers::starting(&button.fields, &sent));
-    Some(out)
+    out.answers = answers.over(Answers::starting(&button.fields, &sent, listed));
+    (out.answers.given(&button.fields) > 0).then_some(out)
 }
 
 /// The route of the button a `POST` pressed, called as any caller calls
@@ -1689,7 +1705,7 @@ fn followed(
             forms::pictured(listed, answer, refused.answers.get(answer))
         }
         None => {
-            let starting = Answers::starting(&first.fields, sent);
+            let starting = Answers::starting(&first.fields, sent, shown.listed);
             forms::pictured(shown.listed, answer, starting.get(answer))
         }
     };
@@ -1763,6 +1779,13 @@ fn press(
         (false, Some(_)) => " data-leaves",
         (false, None) => "",
     };
+    // The answer the page's address holds, once someone chooses another.
+    let mut opens = button.fields.iter().filter(|_| about.is_empty());
+    let opens = opens.find(|asked| forms::starts_first(asked));
+    let opens = opens.map_or(String::new(), |asked| {
+        format!(" data-opens=\"{}\"", escape_html(&asked.name))
+    });
+    let how = format!("{how}{opens}");
     let mut out = String::new();
     let mut again = false;
     let mut held = String::new();
@@ -1781,7 +1804,10 @@ fn press(
         dialog = None;
     } else {
         // What was filled in to press this button is drawn again.
-        let nothing = (Answers::starting(&button.fields, sent), Vec::new());
+        let nothing = (
+            Answers::starting(&button.fields, sent, shown.listed),
+            Vec::new(),
+        );
         let pressed = shown
             .refused
             .filter(|refused| {

@@ -860,6 +860,7 @@ impl Page<'_> {
                 Some(used) => Some(Box::new(self.components.used(used, &|_| None)?)),
                 None => None,
             },
+            first: choices.first,
             none: self.entry(&format!("{key}.none"))?,
         })
     }

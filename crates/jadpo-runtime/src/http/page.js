@@ -173,7 +173,8 @@
 
   function called(el) {
     const id = el.getAttribute('id');
-    if (id) return '#' + id;
+    // A choice's id is its place in the list, and what it is may move.
+    if (id) return ticked(el) ? ['#' + id.replace(/\d+$/, ''), el.name, el.value].join(' ') : '#' + id;
     const name = el.getAttribute('name');
     if (name) return [el.localName, name, ticked(el) || el.localName === 'button' ? el.value : ''].join(' ');
     if (el.localName === 'a') return 'a ' + el.getAttribute('href');
@@ -338,6 +339,13 @@
       const twin = changed(field) && pair(field);
       if (twin) fill(twin, field);
     }
+    // A size is another record in each colour, so it stays by its name.
+    const says = (field) => up(field, '.choice')?.querySelector('label')?.firstChild?.textContent.trim();
+    for (const field of picking ? fields(old) : []) {
+      if (field.type !== 'radio' || !field.checked || pair(field)) continue;
+      const twin = fields(next).filter((el) => el.name === field.name && !el.disabled && says(el) === says(field));
+      if (twin.length === 1) twin[0].checked = true;
+    }
     for (const list of old.querySelectorAll('details')) {
       const twin = pair(list);
       if (twin) twin.open = list.open;
@@ -500,7 +508,7 @@
       else {
         const pair = pairs(page(), got.main);
         const kept = same(page(), got.main);
-        const lost = fields(page()).filter((field) => !kept.some(([mine]) => holds(mine, field))).some((field) => halfway(field) || (changed(field) && !pair(field)));
+        const lost = fields(page()).filter((field) => !kept.some(([mine]) => holds(mine, field))).some((field) => halfway(field) || (changed(field) && !pair(field) && !(picking && ticked(field))));
         if (!lost) {
           swap(got);
           flush(); // There is a connection.
@@ -510,6 +518,19 @@
       }
       return false;
     }
+  }
+
+  // What someone chooses where the page starts with a choice is in its address,
+  // which the server draws what depends on it for.
+  let picking = 0;
+  function choose(field) {
+    const form = up(field, '[data-opens]');
+    if (!form || !field.value || field.name !== Element.prototype.getAttribute.call(form, 'data-opens')) return;
+    const address = new URL(location);
+    address.searchParams.set(field.name, field.value);
+    history.replaceState(history.state, '', address);
+    picking += 1;
+    refresh().finally(() => { picking -= 1; });
   }
 
   // ---- Sending a form
@@ -887,7 +908,10 @@
     };
   });
 
-  document.addEventListener('change', () => follow(page()));
+  document.addEventListener('change', ({ target }) => {
+    follow(page());
+    if (target.matches?.(FIELDS)) choose(target);
+  });
   keep(page());
   for (const dialog of page().querySelectorAll('dialog[open]')) askIn(dialog, true);
   follow(page());
