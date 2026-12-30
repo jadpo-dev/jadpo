@@ -533,6 +533,27 @@
     refresh().finally(() => { picking -= 1; });
   }
 
+  // ---- Rows that slide
+
+  // The arrows of each row, while it has more than fits, and only the ways it
+  // can still go.
+  function arrows() {
+    for (const held of document.querySelectorAll('.across > .arrows')) {
+      const row = held.previousElementSibling;
+      const more = row.scrollWidth - row.clientWidth;
+      held.hidden = more < 2;
+      const at = Math.abs(row.scrollLeft);
+      held.firstChild.disabled = at < 2;
+      held.lastChild.disabled = at > more - 2;
+    }
+  }
+  function slide(button) {
+    const row = button.parentElement.previousElementSibling;
+    const way = getComputedStyle(row).direction === 'rtl' ? -button.value : +button.value;
+    const still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+    row.scrollBy({ left: way * row.clientWidth * 0.9, behavior: still ? 'instant' : 'smooth' });
+  }
+
   // ---- Sending a form
 
   function body(form, button) {
@@ -912,6 +933,15 @@
     follow(page());
     if (target.matches?.(FIELDS)) choose(target);
   });
+  document.addEventListener('click', ({ target }) => {
+    if (target.matches?.('.arrows > button')) slide(target);
+  });
+  document.addEventListener('scroll', ({ target }) => {
+    if (target.matches?.('.across > ul')) arrows();
+  }, true);
+  addEventListener('resize', arrows);
+  addEventListener('load', arrows);
+  arrows();
   keep(page());
   for (const dialog of page().querySelectorAll('dialog[open]')) askIn(dialog, true);
   follow(page());

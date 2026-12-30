@@ -37,6 +37,8 @@ pub struct Section {
     /// what is shown of each.
     pub list: Option<(String, Listing)>,
     pub links: Vec<Link>,
+    /// Whether what it lists is one row that slides.
+    pub row: bool,
 }
 
 /// What the start of a picture's file says it is.
@@ -248,6 +250,7 @@ impl<'a> Reader<'a> {
             name,
             picture: None,
             list: None,
+            row: false,
             links: Vec::new(),
         };
         if let Some(block) = member.block() {
@@ -314,7 +317,7 @@ impl<'a> Reader<'a> {
         let items = self.items(
             member.block(),
             "a section",
-            &["picture", "load", "each", "links"],
+            &["picture", "load", "each", "layout", "links"],
             &[],
         );
         let get = |item: &str| {
@@ -328,6 +331,9 @@ impl<'a> Reader<'a> {
         }
         if let Some((member, _)) = get("links") {
             section.links = self.links(member, false, None);
+        }
+        if let Some((member, key)) = get("layout") {
+            section.row = self.section_layout(member, key, get("load").is_some());
         }
         let name = &section.name;
         match (get("load"), get("each")) {
@@ -353,6 +359,28 @@ impl<'a> Reader<'a> {
             ),
             (None, None) => {}
         }
+    }
+
+    /// Whether a section's records are in one row that slides.
+    fn section_layout(&mut self, member: &ast::Member, key: Span, listed: bool) -> bool {
+        let written = member.value().map(|value| tree::written(value.syntax()));
+        let row = written.as_deref() == Some("Layout.row");
+        if !row || !listed {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                match row {
+                    true => "`Layout.row` is for a list, and this section has none",
+                    false => "`layout:` in a section is `Layout.row`",
+                },
+                (key, if row { "no rows to lay out" } else { "not a section's layout" }),
+                "A section's records are three or four across. `Layout.row` puts them in one row, which slides sideways.",
+                match row {
+                    true => "Add `load:` with the `GET` route that lists them, or remove `layout:`",
+                    false => "Write `layout: Layout.row`, or put `layout:` on the page itself",
+                },
+            );
+        }
+        row && listed
     }
 
     /// The records a section shows a few of.

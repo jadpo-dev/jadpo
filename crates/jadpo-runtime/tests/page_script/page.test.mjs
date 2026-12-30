@@ -1445,6 +1445,24 @@ test('who is signed in is brought up to date in the header, and a menu stays ope
   });
 });
 
+test('a row that slides has arrows while there is more of it', async () => {
+  const row = (many) => `<div class="across"><ul style="display:grid;grid:auto/auto-flow 300px;overflow-x:auto;width:600px;margin:0;padding:0">${'<li>One</li>'.repeat(many)}</ul><div class="arrows" hidden><button type="button" value="-1">Back</button><button type="button" value="1">On</button></div></div>`;
+  let many = 4;
+  await on((_, response) => drawn(response, row(many)), async (tab) => {
+    const off = '[...document.querySelectorAll(".arrows > button")].map((held) => held.disabled).join(" ")';
+    assert.equal(await tab.see('document.querySelector(".arrows").hidden'), false);
+    assert.equal(await tab.see(off), 'true false');
+    await tab.click('.arrows > button:last-child');
+    await tab.sees('document.querySelector(".across > ul").scrollLeft > 500');
+    await tab.click('.arrows > button:last-child');
+    await tab.sees(`${off} === 'false true'`);
+    // Fewer rows fit, and there is nowhere to go.
+    many = 2;
+    await tab.see('jadpo.refresh()');
+    await tab.sees('document.querySelector(".arrows").hidden');
+  });
+});
+
 test('a time is written where its reader is, and again when the page is brought up to date', async () => {
   let at = ['2026-12-29T23:30:00Z', '29 December 2026 at 23:30 UTC'];
   const inside = () => `<p><time data-local datetime="${at[0]}">${at[1]}</time></p><p id="day">29 December 2026</p><time id="own" datetime="${at[0]}">theirs</time>`;

@@ -305,7 +305,10 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
             .map(|link| {
                 Some(PageLink {
                     words: word(format!("site.{place}.{}", link.name))?,
-                    to: jadpo_check::routes::path_text(&link.segments),
+                    to: match &link.away {
+                        Some(away) => away.clone(),
+                        None => jadpo_check::routes::path_text(&link.segments),
+                    },
                     opens: link.opens.as_ref().map(opened),
                     primary: None,
                     count: counted(place, link),
@@ -314,6 +317,10 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                         .as_ref()
                         .and_then(|route| number(table, route)),
                     signed_in: link.shown_to.map(|who| who == Viewer::SignedIn),
+                    group: link.name.split_once(".links.").and_then(|(group, _)| {
+                        let at = site.groups.iter().position(|held| held == group)?;
+                        u32::try_from(at).ok()
+                    }),
                 })
             })
             .collect::<Option<Vec<_>>>()
@@ -341,6 +348,12 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
         header: links("header", &site.header)?,
         sidebar: links("sidebar", &site.sidebar)?,
         footer: links("footer", &site.footer)?,
+        notices: links("notices", &site.notices)?,
+        groups: site
+            .groups
+            .iter()
+            .map(|group| word(format!("site.footer.{group}")))
+            .collect::<Option<Vec<_>>>()?,
         breadcrumbs: site.breadcrumbs,
         search,
         languages: languages(db, project),
@@ -352,6 +365,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                     | "jadpo.page_language"
                     | "jadpo.page_breadcrumbs"
                     | "jadpo.page_home"
+                    | "jadpo.page_notices_stop"
             )
         }),
         session: session.flatten().and_then(|at| u32::try_from(at).ok()),
@@ -1465,6 +1479,7 @@ impl Page<'_> {
         if let Some(list) = &mut list {
             list.laid_out = match (model.layout, &model.written_by) {
                 (Some(Layout::Grid), _) => Some(PageRows::Grid),
+                (Some(Layout::Row), _) => Some(PageRows::Row),
                 (Some(Layout::Messages), Some(by)) => Some(PageRows::Messages(by.clone())),
                 _ => None,
             };
@@ -1495,7 +1510,7 @@ impl Page<'_> {
                 Layout::Accordion => Some(PageLayout::Accordion),
                 Layout::Tabs => Some(PageLayout::Tabs),
                 Layout::Columns => Some(PageLayout::Columns),
-                Layout::Grid | Layout::Messages => None,
+                Layout::Grid | Layout::Row | Layout::Messages => None,
             }),
             picture,
             facts,
@@ -1566,6 +1581,7 @@ impl Page<'_> {
                     count: None,
                     press: None,
                     signed_in: None,
+                    group: None,
                 })
             })
             .collect()
@@ -1582,7 +1598,8 @@ impl Page<'_> {
                     let route = self.route(load)?;
                     let output = self.table.routes.get(route as usize)?.output?;
                     let none = Some(self.entry(&format!("{key}.none"))?);
-                    let list = self.list(&key, &rows.item, rows, output, none, None)?;
+                    let mut list = self.list(&key, &rows.item, rows, output, none, None)?;
+                    list.laid_out = section.row.then_some(PageRows::Row);
                     Some((route, list))
                 }
                 None => None,

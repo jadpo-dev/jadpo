@@ -2797,6 +2797,8 @@ code:
 | Files on a page | a page [shows a file](22-pages.md#files-and-places) | `page_file` |
 | Places on a map | a page [shows a place](22-pages.md#files-and-places) | `page_map` |
 | Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs`, `page_home` |
+| Notices that take turns | the application has [two notices or more](22-pages.md#telling-everyone-something) | `page_notices_stop` |
+| Rows that slide | a page has [a row that slides](22-pages.md#a-row-that-slides) | `page_row_back`, `page_row_on` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.

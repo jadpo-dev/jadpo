@@ -565,6 +565,16 @@ fn what_a_front_page_cant_have_is_told() {
             "page.part_invalid: The section `picked` has a list and a picture",
         ),
         (
+            "load: GET /api/recipes\n",
+            "load: GET /api/recipes\n            layout: Layout.grid\n",
+            "page.part_invalid: `layout:` in a section is `Layout.row`",
+        ),
+        (
+            "            picture: \"kitchen.png\"\n",
+            "            picture: \"kitchen.png\"\n            layout: Layout.row\n",
+            "page.part_invalid: `Layout.row` is for a list, and this section has none",
+        ),
+        (
             "goes_to: /recipes/{recipe_id}\n",
             "goes_to: /recipes/{recipe_id}\n                actions: {\n                    cook: {\n                        on_press: POST /api/recipes\n                    }\n                }\n",
             "A list's `each:` in a section doesn't take `actions`",

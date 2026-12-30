@@ -256,6 +256,12 @@ fn input_of<'d>(db: &'d dyn Db, project: Project, label: &str) -> Option<&'d str
 }
 
 impl PageModel {
+    /// Whether any of its rows slide sideways.
+    pub fn slides(&self) -> bool {
+        self.layout == Some(Layout::Row)
+            || matches!(&self.shows, Shows::Words { sections } if sections.iter().any(|held| held.row))
+    }
+
     /// The rows it lists.
     pub fn rows(&self) -> Option<&Listing> {
         match &self.shows {

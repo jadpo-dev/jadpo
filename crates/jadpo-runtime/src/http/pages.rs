@@ -2260,9 +2260,20 @@ impl Around {
             true => format!("<a class=\"home\" href=\"/\">{called}</a>"),
             false => format!("<span class=\"home\">{called}</span>"),
         };
-        let notice = match &site.notice {
-            Some(notice) => format!("<p class=\"notice\">{}</p>", says(notice)?),
-            None => String::new(),
+        let before = site.header.len() + site.sidebar.len();
+        let notices = links(&site.notices, before + site.footer.len())?;
+        let notice = match (&site.notice, notices.len()) {
+            (Some(notice), 0) => format!("<p class=\"notice\">{}</p>", says(notice)?),
+            (None, 0) => String::new(),
+            (_, several) => {
+                let all: String = notices.into_iter().map(|(link, _)| link).collect();
+                match own(site, "page_notices_stop", locale).filter(|_| several > 1) {
+                    Some(stop) => format!(
+                        "<section class=\"notice turns\"><input type=\"checkbox\" aria-label=\"{stop}\"><ul>{all}</ul></section>"
+                    ),
+                    None => format!("<section class=\"notice\"><ul>{all}</ul></section>"),
+                }
+            }
         };
         let mut top = format!("<header class=\"site\">{notice}<div>{home}");
         if let Some(search) = &site.search {
@@ -2294,17 +2305,38 @@ impl Around {
             ));
         }
         let mut foot = String::new();
-        let last = links(&site.footer, site.header.len() + site.sidebar.len())?;
+        let mut groups = vec![String::new(); site.groups.len()];
+        let mut last = String::new();
+        for (at, link) in site.footer.iter().enumerate() {
+            let drawn = links(std::slice::from_ref(link), before + at)?;
+            let group = link.group.and_then(|group| groups.get_mut(group as usize));
+            let into = group.unwrap_or(&mut last);
+            into.extend(drawn.into_iter().map(|(link, _)| link));
+        }
+        let mut columns = String::new();
+        for (words, held) in site.groups.iter().zip(&groups) {
+            if !held.is_empty() {
+                let words = says(words)?;
+                columns.push_str(&format!(
+                    "<section><h2>{words}</h2><ul>{held}</ul></section>"
+                ));
+            }
+        }
+        if !columns.is_empty() {
+            columns = format!("<div class=\"groups\">{columns}</div>");
+        }
         let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
             language::list(site, &called, locale, &now.here)
         });
-        if !last.is_empty() || !languages.is_empty() {
-            let last: String = last.into_iter().map(|(link, _)| link).collect();
+        if [&columns, &last, &languages]
+            .iter()
+            .any(|held| !held.is_empty())
+        {
             let last = match last.is_empty() {
                 true => last,
                 false => format!("<ul>{last}</ul>"),
             };
-            foot = format!("<footer class=\"foot\">{last}{languages}</footer>");
+            foot = format!("<footer class=\"foot\">{columns}{last}{languages}</footer>");
         }
         let above = match (site.breadcrumbs, page) {
             (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),

@@ -65,6 +65,71 @@ fn problems(changes: &[(&str, &str)]) -> Vec<String> {
     found
 }
 
+/// The problems of the claims with `places` beside the header, whose words
+/// are `words`.
+fn beside(places: &str, words: &str) -> Vec<String> {
+    let (places, words) = (
+        format!("    site: {{\n{places}"),
+        format!("site: \"Claims\" {{\n{words}"),
+    );
+    problems(&[("    site: {\n", &places), ("site: \"Claims\" {\n", &words)])
+}
+
+#[test]
+fn a_footer_has_links_under_headings_and_leads_to_other_sites() {
+    let none = Vec::<String>::new();
+    let footer = "        footer: {\n            us: {\n                links: {\n                    about: /about\n                    pictures: \"https://pictures.example/claims\"\n                }\n            }\n            terms: /about\n        }\n";
+    let words = "        footer: {\n            us: \"Who we are\" {\n                links: {\n                    about: \"About us\"\n                    pictures: \"Pictures\"\n                }\n            }\n            terms: \"Terms\"\n        }\n";
+    assert_eq!(beside(footer, words), none);
+    for (from, to, told) in [
+        ("terms: /about", "us: /about", "`us` is given twice"),
+        (
+            "\"https://pictures.example/claims\"",
+            "\"http://pictures.example\"",
+            "`pictures:` doesn't say which page",
+        ),
+        (
+            "footer: {",
+            "sidebar: {",
+            "Only `footer:` has headings, and `us` is one",
+        ),
+    ] {
+        let found = beside(&footer.replace(from, to), words);
+        assert!(
+            found.iter().any(|line| line.contains(told)),
+            "{told}\n{found:#?}"
+        );
+    }
+}
+
+#[test]
+fn notices_lead_to_pages_and_are_few() {
+    let some = |names: &[&str]| {
+        let (mut held, mut said) = (String::new(), String::new());
+        for name in names {
+            held.push_str(&format!("            {name}: /about\n"));
+            said.push_str(&format!("            {name}: \"Look\"\n"));
+        }
+        (
+            format!("        notices: {{\n{held}        }}\n"),
+            format!("        notices: {{\n{said}        }}\n"),
+        )
+    };
+    let (held, said) = some(&["a", "b", "c", "d"]);
+    assert_eq!(beside(&held, &said), Vec::<String>::new());
+    let (held, said) = some(&["a", "b", "c", "d", "e"]);
+    assert_eq!(
+        beside(&held, &said),
+        ["app.jadpo page.link_invalid: There are 5 notices, and at most 4 take turns"]
+    );
+    let press = "        notices: {\n            out: {\n                on_press: POST /api/session/end\n                goes_to: /about\n            }\n        }\n";
+    let said = "        notices: {\n            out: \"Leave\"\n        }\n";
+    assert_eq!(
+        beside(press, said),
+        ["app.jadpo page.link_invalid: The notice `out` is more than a link"]
+    );
+}
+
 #[test]
 fn a_header_is_for_whoever_is_signed_in_and_signs_them_out() {
     assert_eq!(problems(&[]), Vec::<String>::new());

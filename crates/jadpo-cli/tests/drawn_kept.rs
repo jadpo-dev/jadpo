@@ -641,6 +641,43 @@ fn every_page_has_the_same_top_and_foot() {
 }
 
 #[test]
+fn notices_take_turns_and_a_footer_has_headings() {
+    let mut files = FILES.to_vec();
+    let app = files[0].1.replacen(
+        "application {\n",
+        "application {\n    site: {\n        notices: {\n            free: /\n            fresh: /hamper\n        }\n        footer: {\n            send: /deliveries\n            shop: {\n                links: {\n                    pots: /\n                    pictures: \"https://pictures.example/pots\"\n                }\n            }\n        }\n    }\n",
+        1,
+    );
+    files[0].1 = &app;
+    files.push((
+        "shared/translations/en_gb.jadpo",
+        "translations {\n    site: \"Pots & co\" {\n        notices: {\n            free: \"Free delivery\"\n            fresh: \"New & fresh\"\n        }\n        footer: {\n            send: \"Send one\"\n            shop: \"The shop\" {\n                links: {\n                    pots: \"Pots\"\n                    pictures: \"Pictures\"\n                }\n            }\n        }\n    }\n}\n",
+    ));
+    let at_the_list = files
+        .iter()
+        .position(|(path, _)| path.ends_with("pages/see_pots.jadpo"))
+        .expect("the list");
+    let row =
+        files[at_the_list]
+            .1
+            .replacen("    each: {", "    layout: Layout.row\n    each: {", 1);
+    files[at_the_list].1 = &row;
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/", ""), 200, "Pots");
+    has(
+        &html,
+        &[
+            "<header class=\"site\"><section class=\"notice turns\"><input type=\"checkbox\" aria-label=\"Stop the messages changing\"><ul><li><a href=\"/\" aria-current=\"page\">Free delivery</a></li><li><a href=\"/hamper\">New &amp; fresh</a></li></ul></section><div>",
+            "<footer class=\"foot\"><div class=\"groups\"><section><h2>The shop</h2><ul><li><a href=\"/\" aria-current=\"page\">Pots</a></li><li><a href=\"https://pictures.example/pots\">Pictures</a></li></ul></section></div><ul><li><a href=\"/deliveries\">Send one</a></li></ul></footer>",
+            "<div class=\"across\"><ul class=\"rows\"><li>",
+            "</ul><div class=\"arrows\" hidden><button type=\"button\" value=\"-1\" aria-label=\"Previous\"></button><button type=\"button\" value=\"1\" aria-label=\"Next\"></button></div></div>",
+            // What shows the arrows.
+            "<script",
+        ],
+    );
+}
+
+#[test]
 fn what_is_no_more_use_is_let_go_of() {
     let (_dir, root) = project(FILES);
     let old = format!("__Host-jadpo_kept_hamper_id={SENT}");

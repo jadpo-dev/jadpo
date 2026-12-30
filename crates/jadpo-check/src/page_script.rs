@@ -24,7 +24,8 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
 /// dialog, which an older browser can't open by itself, and those drawn with
 /// a component of the app's own, to begin its script and make its calls, and
 /// those whose photo follows a choice, to change it at once, or that start
-/// with one made, to put another in the address, and those that show a time or a timeline, to write it in its reader's own time zone.
+/// with one made, to put another in the address, and
+/// those with a row that slides, for its arrows, and those that show a time or a timeline, to write it in its reader's own time zone.
 fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     let lookup = Lookup::new(db, project);
     let timed = |(item, shown): (&str, &str)| {
@@ -46,6 +47,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
                     }
                 )
                 || page.refresh_on.is_some()
+                || page.slides()
                 || page.buttons().any(helps)
                 || page.facts().into_iter().any(timed)
                 || page.timeline.is_some()

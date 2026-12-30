@@ -704,6 +704,30 @@ translations {
 
 Take the word out and the line goes.
 
+To say several things, or to lead somewhere, list them in `site:` instead, each
+with the page that says more:
+
+```jadpo fragment
+application {
+    site: {
+        notices: {
+            delivery: /delivery
+            sale: /mugs
+        }
+    }
+}
+```
+
+Their words are under `notices:`, where `notice:` was. Two or more take turns, six
+seconds each, and there are at most four.
+
+- **They wait** while someone points at one or reaches it from a keyboard, and
+  the button beside them stops them for good. `page_notices_stop` is what a
+  screen reader calls it.
+- **For someone whose device asks for less movement,** they are all there at
+  once.
+- **Say anything that matters elsewhere too.** Someone may leave before its turn.
+
 ### Asking about cookies
 
 A page of Jadpo's asks nobody about cookies, because the ones it sets are only
@@ -2163,6 +2187,7 @@ tabs](#folding-and-tabs).
 |---|---|---|
 | `layout: Layout.columns` | Its sections, or the texts it shows of a record, side by side | A page of words, or one about a record |
 | `layout: Layout.grid` | A list's rows, as cards under their pictures | One whose route returns a list, or about a record that has `rows:` |
+| `layout: Layout.row` | Those cards in one row, which slides sideways | The same, or a section that lists records |
 | `layout: Layout.messages` | A list's rows, as what people wrote to each other | The same |
 
 ### Columns
@@ -2196,6 +2221,25 @@ page SeeLamps {
 A phone has two cards in a row, and a wide screen as many as fit. A grid is for
 rows people choose by their picture. When they compare facts, leave `layout:`
 out and the list is [a table](#a-list-as-a-table).
+
+### A row that slides
+
+A front page often has a row of things to look along, more than fit. `layout:
+Layout.row` in the section makes one:
+
+```jadpo fragment
+sections: {
+    newest: {
+        load: GET /api/recipes
+        layout: Layout.row
+    }
+}
+```
+
+People swipe along it, or press the arrows under it. The arrows are there only
+while there is more to see, and need [Jadpo's script](#pages-with-a-script); with
+no JavaScript the row still slides. `page_row_back` and `page_row_on` are what a
+screen reader calls them.
 
 ### Messages
 
@@ -2968,6 +3012,36 @@ translations {
   `page_menu`, which you can reword.
 - **Both parts are optional.** `site: {}` gives every page the name alone. What
   else `site:` can hold is under [Getting around](#getting-around).
+
+### Links under headings
+
+A footer with more than a few links reads better in lists, each under a heading.
+`links:` under a name makes one:
+
+```jadpo fragment
+footer: {
+    help: {
+        links: {
+            delivery: /delivery
+            returns: /returns
+        }
+    }
+    follow: {
+        links: {
+            pictures: "https://pictures.example/mug-shop"
+        }
+    }
+    terms: /terms
+}
+```
+
+The words nest the same way: `help: "Help" { links: { delivery: "Delivery" } }`.
+The lists are side by side, two across on a phone, and a link with no heading
+comes under them all.
+
+A link on every page can lead to another site, such as the app's page on a social
+network. Its address is written in full, and starts with `https://`. Only the
+footer has headings.
 
 ### Links for whoever is signed in
 
@@ -5789,10 +5863,10 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
-| `.done`, `.notice` | What a press did, and what every page says above the site's name |
+| `.done`, `.notice`, `.turns` | What a press did, what every page says above the site's name, and several of those that take turns |
 | `.filters` | What folds a list's search away on a phone |
 | `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
-| `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
+| `.site`, `.home`, `.nav`, `.foot`, `.groups` | The top of every page, the site's name in it, its links, the foot of every page, and the lists under headings there |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.photos` | Several pictures of a record, and the small ones under them |
 | `.cost` | What a record costs, with its old price in an `s` |
@@ -5802,6 +5876,7 @@ classes, which stay the same from release to release:
 | `.picture` | One of the app's own pictures |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
+| `.across`, `.arrows` | A row that slides, and the arrows under it |
 | `.records` | A list drawn as a table |
 | `.grid`, `.messages`, `.own` | A list's `.rows` as cards, or as messages, and one of the reader's own |
 | `.attached` | A link to a file |
