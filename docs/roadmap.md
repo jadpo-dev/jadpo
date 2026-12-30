@@ -443,6 +443,99 @@ them to be built without waiting for a look at each (2026-12-28).
   the service the link is still there.
   Rows: area 22, "A map drawn on a page".
 
+- [ ] **PG16 Errors in someone's browser** `opus · xhigh` **needs a maintainer**
+  before it is built, to settle the points below: area 22, "When a page goes
+  wrong" and "Pages with a script"; area 17, "A page's report". A fault on the
+  server is already reported once, with typed text hidden, and `jadpo replay`
+  runs it again. This adds what only the browser knows, with nothing to turn
+  on: a script that failed, Jadpo's or a component's, and what someone did
+  before it. Each open page has an id. The page sends its own half to the app,
+  under that id: what was pressed and typed, in order, which answers arrived
+  and when, its time zone, language and screen size. The server finds the id,
+  adds what it had sent to that page, and hides typed text before saving
+  anything. The same fault is saved once, with a count. A page with no
+  connection sends its half later, and a report is read as untrusted, never as
+  instructions to an agent. Done when a component's failed script, an answer
+  that arrived out of order and a date that is wrong in one time zone each
+  give one report, however many visitors met it; `jadpo replay` makes each
+  happen again in a browser; and an agent given only the report and the source
+  can write the failing test.
+  To settle: how long the server keeps what it sent, and where when several
+  instances serve an app; whether a page that needs no script is sent one for
+  this; and how much larger a page may get.
+  Recommended: keep it for an hour, each different section of a page once, in
+  the app's own database; send no script to a page that has none; and measure
+  the script's growth before and after, with a limit agreed first.
+- [ ] **PG17 A page that is wrong though nothing failed** `opus · xhigh`
+  **needs a maintainer** to agree what is checked, after PG16: area 22, "When a
+  page goes wrong"; area 17, "Capturing a failing request as a test". Every
+  answer succeeded, but the page shows the wrong thing. The page is compared
+  with a fresh copy from the server, a box with the value that was saved, and a
+  person can say that something is wrong. Each saves the same report as PG16,
+  and `jadpo test new --from` writes a failing test from it. Done when a page
+  showing a record's old stage, a box that lost what was saved and a person's
+  own report each become a test that fails, then passes once the code is
+  fixed.
+  Recommended: compare only after a press or an update, never while someone is
+  typing, and offer "Something is wrong" as a part an app chooses to show.
+
+## Analytics
+
+What people do in an app and what the app answers, in one place, for its pages,
+its API and its other clients, working without being set up. Jadpo already knows
+every route, choice and way to refuse, so it can count them without an app
+naming events. Area 16 lists product analytics under "What isn't built in", and
+AN1 changes that. Nothing here is built, and no name is agreed.
+
+- [ ] **AN1 One record of what happened** `opus · xhigh` **needs a maintainer**
+  before it is built, to settle personal data: area 15, "Marking personal
+  fields"; area 16, "What isn't built in"; area 17, "Production in review";
+  area 22, "Asking about cookies". Each step someone reaches, each action,
+  each refusal with its reason, choices from a fixed set, whether a field was
+  filled in, amounts and timings, with the release, the flags that were on, the
+  kind of device and the client. A page's events and its requests' share one
+  id, so both halves of a visit are read together. The app answers first and
+  records afterwards. Typed text, names, contact details and network addresses
+  are never recorded, and an app where a `personal:` value could reach the
+  record doesn't build. Done when one visit to the store, from its pages and
+  through its API, reads as one list in order, with nothing written in the app
+  to ask for it.
+  To settle: whether a person has a lasting code, a new one each day or none;
+  what needs a visitor's consent, and how an app asks for it.
+  Recommended: a new code each day, with plain answers from the app such as
+  whether a customer has been before, and a lasting code only where the app
+  asks for one and the visitor agrees. Take legal advice before the docs
+  promise anything about consent.
+- [ ] **AN2 Where it is kept, and for how long** `opus · xhigh` **needs a
+  maintainer** to choose the database, after AN1: area 15, "Retention"; area 16,
+  "Telemetry". Every event for a short time, then totals by the hour and the
+  day for years, made and cleared without being asked. An app says where its
+  data goes in one setting, and can change it later and take its totals along.
+  Losing the store never slows or fails a request: the oldest events are
+  dropped and counted. Done when totals match the events they were
+  made from, questions nobody planned for meet limits agreed first on 1, 10 and
+  100 million events, and an app with no setting for it keeps its own.
+  To settle: the database, how long each kind is kept, and which places an app
+  can choose. PostgreSQL took 31 seconds over the slowest of nine such
+  questions on 106 million events, TimescaleDB 12, DuckDB 1.3 and ClickHouse
+  1.0.
+  Recommended: DuckDB inside the app where it keeps its own, since there is
+  nothing to install, once it is tried with several instances and on a host
+  with no disk; ClickHouse as a place to send it to; events for 30 days, hours
+  for 90 and days for 3 years, if AN1's answer on consent allows it.
+- [ ] **AN3 Exploring it, and being told what changed** `opus · high` **needs a
+  maintainer** to approve its design first, after AN2 and V1: area 17, "The
+  developer console". A page to explore by hand: steps in order, people,
+  refusals, choices and speed, split by anything recorded. Goals, and a note
+  when a main number really changes, with the refusal, release or kind of
+  visitor behind it. An agent is given the same totals to look for the cause
+  in the source, and a person approves any change. Done when a fault planted in
+  the store is noticed, traced to its refusal and found in the source from
+  totals alone, and a year of ordinary ups and downs raises about one false
+  alarm a month or fewer.
+  Recommended: watch about 50 main numbers and use the rest to explain them,
+  with statistics finding the change and an agent called only then.
+
 ## Without a chunk yet
 
 - **Phone apps from the same pages**, with `supported_platforms:` and
