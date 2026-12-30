@@ -331,6 +331,16 @@ impl<D: Database> Host for Harness<D> {
             .map(|(_, value)| value.clone())
     }
 
+    fn page_checks(&self) -> &'static str {
+        // Over 1 where a report is done again: every time, though no socket
+        // is there to hear a change from.
+        if self.stands_in.is_some() {
+            "2"
+        } else {
+            "0.05"
+        }
+    }
+
     fn stands_in(&self, route: u32) -> Option<jadpo_runtime::http::StoodIn> {
         self.stands_in.as_ref()?(route)
     }

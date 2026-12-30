@@ -3867,6 +3867,17 @@ recorded bytes given by `Ctx::replay_random_on_request` once the request's
 route is found. Proved by `crates/jadpo-cli/tests/path_coverage.rs` and
 `replay.rs`, and in `deployable.rs` from a native deployable.
 
+**What a page's browser reports** (area 17; chunks PG16 to PG18).
+`page.js` notes what is done on the page and sends it when a script fails or
+the page is wrong (`check`). `http/browser.rs` keeps what each answer was drawn
+from (`Drawing`, written by `runner::Deferred::Page` once the response has gone)
+and reads a report against the plan, so nothing the app doesn't have is logged.
+`jadpo_test::pages` replays one: `served.rs` serves the project's pages on a
+`Harness` whose `Host::stands_in` answers each of the page's calls, and
+`chrome.rs` drives Chrome over `--remote-debugging-pipe`. Proved by
+`crates/jadpo-runtime/tests/page_script/page.test.mjs` and
+`crates/jadpo-cli/tests/page_reports.rs`.
+
 **Webhook paths, per-path metrics and production counts** (area 16,
 "Path IDs"; area 17, "Coverage by path", "Production in review" and
 "Query cost of a change"; chunk E1c). A path's first digit is a place in

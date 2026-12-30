@@ -137,10 +137,7 @@ pub fn json(run: &Run) -> Json {
                     }),
             ),
         ),
-        (
-            "pagesNotOpened",
-            Json::from(run.unopened),
-        ),
+        ("pagesNotOpened", Json::from(run.unopened)),
         (
             "alerts",
             Json::array(run.alerts.iter().map(|alert| {
@@ -247,10 +244,7 @@ fn test(order: usize, result: &TestResult, repeat: Option<(usize, &FaultInfo)>) 
             Detail::Assertion(assertion) => (assertion_json(assertion), Json::Null, Json::Null),
             Detail::Failure(info) => (Json::Null, failure_json(info), Json::Null),
             Detail::Fault(info) => (Json::Null, Json::Null, fault_json(info, repeat)),
-            Detail::Fake(_)
-            | Detail::Recording(_)
-            | Detail::Generated(_)
-            | Detail::Page(_) => {
+            Detail::Fake(_) | Detail::Recording(_) | Detail::Generated(_) | Detail::Page(_) => {
                 (Json::Null, Json::Null, Json::Null)
             }
         };

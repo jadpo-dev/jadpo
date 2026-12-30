@@ -15,9 +15,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-ada8a39b.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-0b6b7249.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-raijm4l/2c7Ws0T/5FN5vb7VIzP01XFItMxGHK4R7pU=";
+const SCRIPT_HASH: &str = "sha256-C2tySdwywafYWikfYAZMMmm2ySRHfKYh8y4WF4ZB/q8=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -154,7 +154,7 @@ pub(super) fn added(
     if unsettled(table, response) {
         headers.push((UNSETTLED.to_string(), "1".to_string()));
     }
-    // An id and a time, which say nothing of what is in it.
+    // An id, a time and a digest, which say nothing its reader can't see.
     let mut answer = String::new();
     if let Some(sent) = sent {
         headers.push((super::browser::SENT.to_string(), sent.to_string()));
@@ -264,7 +264,14 @@ mod tests {
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
             let policy = look::policy(None, &look::Sites::default());
-            let left = added(&table, name, locale, policy.clone(), &Response::default(), None);
+            let left = added(
+                &table,
+                name,
+                locale,
+                policy.clone(),
+                &Response::default(),
+                None,
+            );
             assert_eq!(left.policy, policy);
             assert!(left.headers.is_empty() && left.style.is_empty() && left.after.is_empty());
         }

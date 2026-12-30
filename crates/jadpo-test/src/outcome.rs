@@ -73,10 +73,7 @@ impl TestFailure {
                     located(&mut frame.location);
                 }
             }
-            Detail::Fake(_)
-            | Detail::Recording(_)
-            | Detail::Generated(_)
-            | Detail::Page(_) => {}
+            Detail::Fake(_) | Detail::Recording(_) | Detail::Generated(_) | Detail::Page(_) => {}
         }
     }
 }

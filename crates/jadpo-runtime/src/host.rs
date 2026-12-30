@@ -1166,6 +1166,13 @@ pub trait Host {
         crate::slots::Slots::process()
     }
 
+    /// Which share of a page's presses and updates its script checks against
+    /// another copy (area 22, "When a page goes wrong"; chunk PG18): each
+    /// in `jadpo dev`, and one in twenty in a deployment.
+    fn page_checks(&self) -> &'static str {
+        if self.keeps_timelines() { "1" } else { "0.05" }
+    }
+
     /// What the app's route `route` answers a page with in place of being
     /// run, where a browser's report is replayed (area 17, "Replaying what
     /// the browser saw"; chunk PG17). Only that replay's host gives any.
@@ -1382,6 +1389,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn slots(&self) -> &crate::slots::Slots {
         (**self).slots()
+    }
+
+    fn page_checks(&self) -> &'static str {
+        (**self).page_checks()
     }
 
     fn reported(&self) -> &crate::recording::Reported {

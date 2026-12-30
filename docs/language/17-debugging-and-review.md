@@ -1493,7 +1493,8 @@ both halves:
   `script_failed` is an error that stopped Jadpo's script or a component's:
   `error` has its name, its message and each place it passed through, by the
   component and the line of its file. `answer_out_of_order` is an answer the
-  page was given that was made before the one it had.
+  page was given that was made before the one it had. Three more are of a page
+  that is [wrong though nothing failed](#a-page-that-is-wrong-though-nothing-failed).
 - **`browser`** has the time zone, the language, the size of the screen and of
   the window, and `steps`: what was pressed and typed, in order, each request
   the page made, and each answer that arrived. Each step says when, in
@@ -1538,6 +1539,32 @@ the page is still open.
 
 `JADPO_RECORD_FAILING_REQUESTS=false` turns this off too: pages are given no
 ids, and nothing is kept.
+
+### A page that is wrong though nothing failed
+
+Every answer can succeed and the page still show the wrong thing. After each press
+and each update, half a second later, a page with a script looks at itself:
+
+| `did` | What was wrong |
+|---|---|
+| `component_not_updated` | A component still says what it said before, though it was drawn anew with something else. `component` names it. |
+| `saved_value_lost` | A box doesn't hold what was just saved from it, though the server sent that. `field` names it. |
+| `answer_out_of_date` | The page was sent something old. |
+
+The first two need nothing from the server. For the third the page asks for another
+copy of itself, and compares the two:
+
+- **It asks each time in `jadpo dev`,** and in a deployment after one press or update
+  in twenty, at most once a minute for one open page.
+- **Someone else may have changed the record.** Only a page that
+  [updates by itself](22-pages.md#pages-that-update-by-themselves) can tell. When the
+  copy differs, the page waits three seconds to hear of the change, then asks once
+  more. It reports only when it heard of none and both copies agree. A box is
+  compared on every page.
+
+A page never looks while someone is typing, while a press or an update is on its way,
+or while its tab is hidden. A component that adds text of its own is left alone,
+since only it knows what it should say. What is compared stays in the browser.
 
 ### Replaying what the browser saw
 
@@ -1594,6 +1621,11 @@ changed so much that the report can't be followed on it, as when a button that w
 pressed is gone. Check the page by hand then, and remove the file.
 
 On a machine without Chrome these tests aren't run, and the run says how many.
+
+`answer_out_of_order` and `answer_out_of_date` are the server's doing: the page showed
+what it was sent. No change to the page would put them right, so `jadpo test new` says
+so and writes nothing. Look for a cache kept too long, or a replica read just after a
+change, and [test the route](13-testing.md).
 
 ### Query cost of a change
 

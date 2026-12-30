@@ -11,8 +11,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use jadpo_interp::{Prepared, Program};
-use jadpo_runtime::http::{Request, Response, StoodIn, Worker, serve_request};
 use jadpo_runtime::NoStore;
+use jadpo_runtime::http::{Request, Response, StoodIn, Worker, serve_request};
 use serde_json::Value;
 
 use super::{Answer, Between, Replayed, Report, Step, what};
@@ -88,6 +88,7 @@ pub(super) fn serve(
     // Asked for, and waiting until the report says it came.
     let mut waiting: Vec<(usize, TcpStream, Request)> = Vec::new();
     let mut order: VecDeque<usize> = given.order;
+    let mut checks = given.checks;
     let mut last = 0;
     while !between.over.load(Ordering::SeqCst) {
         let mut idle = true;
@@ -115,7 +116,21 @@ pub(super) fn serve(
             let page = !of_jadpo && !socket && request.path != "/favicon.ico";
             if socket {
                 // Each update it told the page of is a step of its own.
-                write(stream, &Response { status: 404, ..Response::default() });
+                write(
+                    stream,
+                    &Response {
+                        status: 404,
+                        ..Response::default()
+                    },
+                );
+            } else if page && request.header("jadpo-check").is_some() {
+                // One the report says nothing of is told nothing.
+                let at = checks.pop_front().flatten();
+                match at.and_then(|at| report.answers.get(at)?.as_ref()) {
+                    Some(with) => write(stream, &answer(&request, Some(with))),
+                    None => drop(stream),
+                }
+                between.checked.fetch_add(1, Ordering::SeqCst);
             } else if page && request.header("jadpo-seen").is_some() {
                 let number = between.asked.fetch_add(1, Ordering::SeqCst);
                 waiting.push((number, stream, *request));
@@ -205,23 +220,36 @@ fn stands_in(left: &mut Left, route: &str) -> Option<StoodIn> {
 struct Order {
     each: Vec<Given>,
     order: VecDeque<usize>,
+    /// The answer each check had, in order; `None` for one that never came.
+    checks: VecDeque<Option<usize>>,
 }
 
 fn given(report: &Report) -> Order {
     let mut numbers = Vec::new();
     let mut each = Vec::new();
     let mut order = VecDeque::new();
+    let mut checks: Vec<(u64, Option<usize>)> = Vec::new();
     for step in &report.steps {
         let (ask, given) = match step {
-            Step::Asked(ask, _) => {
-                numbers.push(*ask);
-                each.push(Given::Never);
+            Step::Asked(ask, how) => {
+                if *how == "check" {
+                    checks.push((*ask, None));
+                } else {
+                    numbers.push(*ask);
+                    each.push(Given::Never);
+                }
                 continue;
             }
             Step::Arrived(ask, answer) => (ask, Given::Answer(*answer)),
             Step::Lost(ask) => (ask, Given::Lost),
             _ => continue,
         };
+        if let Some((_, held)) = checks.iter_mut().find(|(held, _)| held == ask) {
+            if let Given::Answer(answer) = given {
+                *held = answer;
+            }
+            continue;
+        }
         if let Some(at) = numbers.iter().position(|held| held == ask)
             && let Some(held) = each.get_mut(at)
         {
@@ -229,7 +257,12 @@ fn given(report: &Report) -> Order {
             order.push_back(at);
         }
     }
-    Order { each, order }
+    let checks = checks.into_iter().map(|(_, answer)| answer).collect();
+    Order {
+        each,
+        order,
+        checks,
+    }
 }
 
 enum Reading {

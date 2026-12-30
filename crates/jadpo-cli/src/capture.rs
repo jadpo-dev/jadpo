@@ -410,6 +410,14 @@ fn browser_report(path: &Path) -> Option<jadpo_test::pages::Report> {
 
 /// Keeps `report` in the project as a test.
 fn page_test(root: &Path, report: &jadpo_test::pages::Report) -> Reply {
+    if !report.testable() {
+        return Reply::failed(arguments(
+            format!("`{}` was only sent an old answer", report.page),
+            "The page showed what it was given, and what it was given was out of date when it was drawn. A test of the page gives it the same answers again, so it would fail whatever is put right.",
+            "Look at what the route reads: a cache kept too long, or a replica read just after a change. Test the route instead"
+                .to_string(),
+        ));
+    }
     let (path, text) = report.file();
     let full = root.join(&path);
     let saved = full

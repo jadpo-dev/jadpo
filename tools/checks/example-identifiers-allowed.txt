@@ -891,3 +891,7 @@ menu
 stars
 # `notices:` in `site:`, what every page says above the site's name (area 22)
 notices
+
+# The browser a page report is replayed in, by the name its program has
+# (area 17, "Replaying what the browser saw"; chunk PG17)
+chromium

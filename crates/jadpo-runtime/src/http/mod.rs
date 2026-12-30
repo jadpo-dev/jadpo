@@ -791,7 +791,7 @@ async fn answer_request(
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     if ctx.trail().is_some() {
-        reports::keep(ctx, app, request, &response);
+        reports::keep(ctx, app, request, &mut response);
         reports::settle(ctx, app, request, &mut response);
         // Only for a report about to be written, and never on the answer.
         if reports::recovers(ctx) {

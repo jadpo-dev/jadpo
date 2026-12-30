@@ -150,7 +150,10 @@ impl Report {
                     return Some(held);
                 };
                 let first = answers.get(same)?.clone()?;
-                Some(Answer { at: held.at, ..first })
+                Some(Answer {
+                    at: held.at,
+                    ..first
+                })
             })
             .collect();
         let steps = list(browser.get("steps"))
@@ -169,6 +172,7 @@ impl Report {
                             "refresh" => "refresh",
                             "press" => "press",
                             "call" => "call",
+                            "check" => "check",
                             _ => return None,
                         },
                     ),
@@ -189,7 +193,9 @@ impl Report {
             fingerprint: text(&document["fingerprint"], 40)?,
             sent_missing: document["sent_missing"] != false,
             path: text(&page["path"], 2048).filter(|path| {
-                path.starts_with('/') && !path.starts_with("//") && !path.contains(['\\', '\n', '\r', ' '])
+                path.starts_with('/')
+                    && !path.starts_with("//")
+                    && !path.contains(['\\', '\n', '\r', ' '])
             })?,
             steps,
             steps_dropped: browser
@@ -199,6 +205,24 @@ impl Report {
             answers,
             document: document.clone(),
         })
+    }
+
+    /// Whether `step` is the answer to a check.
+    fn checks(&self, step: &Step) -> bool {
+        let (Step::Arrived(ask, _) | Step::Lost(ask)) = step else {
+            return false;
+        };
+        self.steps.contains(&Step::Asked(*ask, "check"))
+    }
+
+    /// Whether what went wrong is the page's own doing, so that a test of
+    /// it can pass once the page is put right. An answer that was old is the
+    /// server's.
+    pub fn testable(&self) -> bool {
+        !matches!(
+            self.did.as_str(),
+            "answer_out_of_order" | "answer_out_of_date"
+        )
     }
 
     /// The one kept in the file at `path`.
@@ -231,9 +255,7 @@ impl Report {
         let kept: serde_json::Map<String, Value> =
             ["fingerprint", "page", "browser", "sent", "sent_missing"]
                 .into_iter()
-                .filter_map(|name| {
-                    Some((name.to_string(), self.document.get(name)?.clone()))
-                })
+                .filter_map(|name| Some((name.to_string(), self.document.get(name)?.clone())))
                 .collect();
         let text = serde_json::to_string_pretty(&Value::Object(kept)).unwrap_or_default();
         (format!("{FOLDER}/{snake}_{short}.json"), text + "\n")
@@ -281,6 +303,16 @@ fn what(page: &Value) -> String {
     };
     match page["did"].as_str() {
         Some("answer_out_of_order") => "it was given an older answer".to_string(),
+        Some("answer_out_of_date") => "it was given an answer that was out of date".to_string(),
+        Some("component_not_updated") => {
+            format!(
+                "{} still shows what it did before",
+                word(&page["component"])
+            )
+        }
+        Some("saved_value_lost") => {
+            format!("the box `{}` lost what was saved", word(&page["field"]))
+        }
         Some("script_failed") => {
             let places = error["at"].as_array();
             let own = places.and_then(|places| {
@@ -324,6 +356,8 @@ struct Between {
     allowed: AtomicUsize,
     answered: AtomicUsize,
     asked: AtomicUsize,
+    /// How many copies it has asked for to check itself against.
+    checked: AtomicUsize,
     /// The page has reported something.
     reported: AtomicBool,
     over: AtomicBool,
@@ -341,17 +375,17 @@ pub fn replay(
     let between = Between::default();
     std::thread::scope(|scope| {
         let drives = scope.spawn(|| {
-            let done = driven(program, report, &format!("http://{site}"), &between);
+            let done = followed(program, report, &format!("http://{site}"), &between);
             between.over.store(true, Ordering::SeqCst);
             done
         });
         let served = served::serve(prepared, &listener, report, &between);
         between.over.store(true, Ordering::SeqCst);
-        let driven = drives
+        let followed = drives
             .join()
             .unwrap_or_else(|_| Err("the browser's driver stopped".to_string()))?;
         let mut replayed = served?;
-        replayed.stopped = driven;
+        replayed.stopped = followed;
         Ok(replayed)
     })
 }
@@ -377,7 +411,7 @@ fn found(on: &str) -> String {
 }
 
 /// Does each step in the browser: why it stopped before the last, if it did.
-fn driven(
+fn followed(
     program: &std::path::Path,
     report: &Report,
     site: &str,
@@ -385,7 +419,12 @@ fn driven(
 ) -> Result<Option<String>, String> {
     let mut tab = chrome::Tab::open(program)?;
     let browser = &report.document["browser"];
-    let opening = report.answers.first().cloned().flatten().unwrap_or_default();
+    let opening = report
+        .answers
+        .first()
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
     let size = |name: &str, at: usize, otherwise: u64| {
         browser[name][at]
             .as_u64()
@@ -439,6 +478,7 @@ fn driven(
     }
     std::thread::sleep(SETTLES);
     let mut asked = 0;
+    let mut checks = 0;
     let mut dragged: Option<String> = None;
     let mut typed: Option<String> = None;
     for (at, step) in report.steps.iter().enumerate() {
@@ -557,6 +597,18 @@ fn driven(
                     return Ok(missing(on));
                 }
             }
+            // The page looks at another copy of itself in its own time.
+            Step::Asked(_, "check") => {
+                checks += 1;
+                let came = until(Duration::from_secs(8), || {
+                    between.checked.load(Ordering::SeqCst) >= checks
+                        || between.reported.load(Ordering::SeqCst)
+                });
+                if !came {
+                    return Ok(None);
+                }
+                continue;
+            }
             Step::Asked(_, how) => {
                 asked += 1;
                 let came = |limit| until(limit, || between.asked.load(Ordering::SeqCst) >= asked);
@@ -576,6 +628,10 @@ fn driven(
                 continue;
             }
             Step::Arrived(..) | Step::Lost(_) => {
+                // That of a check is given as soon as it is asked for.
+                if report.checks(step) {
+                    continue;
+                }
                 let allowed = between.allowed.fetch_add(1, Ordering::SeqCst) + 1;
                 until(PATIENCE, || {
                     between.answered.load(Ordering::SeqCst) >= allowed

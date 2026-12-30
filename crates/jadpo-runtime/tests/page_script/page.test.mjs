@@ -1617,3 +1617,112 @@ test('a report made with no connection is sent once, when there is one', () => w
     assert.equal(reports().length, 1);
   }, { problems: 1 });
 }));
+
+// ---- A page that is wrong though nothing failed
+
+// A component as the server draws it, saying `text`.
+const piece = (text, inside = '') => `<div data-start="tally" data-given="{&quot;words&quot;:{},&quot;calls&quot;:[],&quot;data&quot;:{&quot;stage&quot;:&quot;${text}&quot;},&quot;settings&quot;:{}}"><p>${text}</p>${inside}</div>`;
+const checks = () => asked.filter(({ headers }) => headers['jadpo-check']).length;
+
+test('a component that still says what it did before is reported, and one that says it anew is not', async () => {
+  const stuck = 'let first;\nfunction start(el) { const p = el.querySelector("p"); first ??= p.textContent; p.textContent = first; }';
+  for (const [script, wrong] of [[stuck, true], ['function start(el) { el.querySelector("p").textContent += "."; }', false], ['function start() {}', false]]) {
+    let count = 0;
+    await withComponent(script, () => on(reporting((_, response) => {
+      count += 1;
+      drawn(response, piece(count > 1 ? 'Quoted' : 'Booked'), { sent: `${id(count)} ${AT + count} from${count} 0` });
+    }), async (tab) => {
+      await tab.see('jadpo.refresh()');
+      await wait(800);
+      assert.equal(reports().length, wrong ? 1 : 0, script);
+      if (wrong) assert.deepEqual([reports()[0].what, reports()[0].on], ['old', ['0/1 div', 'tally']]);
+      assert.equal(checks(), 0);
+    }));
+  }
+});
+
+test('a box that lost what was saved from it is reported, unless someone is typing', async () => {
+  const clears = 'function start(el) { setTimeout(() => { for (const box of document.querySelectorAll("#note")) box.value = ""; }, 100); }';
+  for (const [script, typing, wrong] of [[clears, false, true], [clears, true, false], ['function start() {}', false, false]]) {
+    let note = '';
+    let count = 0;
+    await withComponent(script, () => on(reporting(({ method, body }, response) => {
+      count += 1;
+      if (method === 'POST') note = new URLSearchParams(body).get('note');
+      drawn(response, piece(`Stage ${count}`) + form(field('note', note)), { live: ' data-press', sent: `${id(count)} ${AT + count} from${count} 0` });
+    }), async (tab) => {
+      await wait(200);
+      await tab.click('#note');
+      await tab.type('Zebedee');
+      await tab.click('#send');
+      await until(() => count === 2);
+      if (typing) {
+        await tab.click('#note');
+        await tab.type('more');
+      }
+      await wait(900);
+      assert.equal(reports().length, wrong ? 1 : 0, `${script} ${typing}`);
+      if (!wrong) return;
+      assert.deepEqual([reports()[0].what, reports()[0].on[1]], ['lost', 'note']);
+      assert.ok(!JSON.stringify(reports()).includes('Zebedee'));
+    }));
+  }
+});
+
+test('an answer that was out of date is reported where the page would have heard of a change', async () => {
+  // Its first answer after a press is one kept too long.
+  for (const listens of [true, false]) {
+    let stage = 'Booked';
+    let count = 0;
+    const draws = reporting(({ method }, response) => {
+      count += 1;
+      const said = stage;
+      if (method === 'POST') stage = 'Quoted';
+      drawn(response, `<p>${said}</p>${form('')}`, { live: listens ? LIVE : ' data-press', sent: `${id(count)} ${AT + count} ${said} 1` });
+    });
+    const work = async (tab) => {
+      await tab.click('#send');
+      await until(() => checks() > 0, 'a check');
+      await wait(700);
+      assert.equal(reports().length, listens ? 1 : 0);
+      if (!listens) return;
+      assert.equal(reports()[0].what, 'stale');
+      assert.deepEqual(reports()[0].steps.filter(([, did]) => did === 'ask').slice(-3).map(([, , , how]) => how), ['press', 'check', 'check']);
+    };
+    await (listens ? live(work, { draws }) : on(draws, work, { before: QUICK }));
+  }
+});
+
+test('two people changing the same records for long give no report', async () => {
+  let stage = 0;
+  let count = 0;
+  const change = () => {
+    stage += 1;
+    for (const socket of sockets) socket.tell('{}');
+  };
+  const draws = reporting(({ method, body }, response) => {
+    if (method === 'POST') change();
+    count += 1;
+    drawn(response, `${piece(`Stage ${stage}`, `<b>${stage}</b>`)}${form(field('note', new URLSearchParams(body).get('note') ?? ''))}`, { live: LIVE, sent: `${id(count)} ${Date.now()} from${stage} 1` });
+  });
+  await withComponent('function start(el) { el.querySelector("b").textContent += "!"; }', () => live(async (tab) => {
+    const other = await chrome.tab({ before: QUICK });
+    try {
+      await other.open(`${site}/orders/1`);
+      // Ten times as fast as it would be, so this is two minutes of it.
+      const end = Date.now() + 12000;
+      for (let n = 0; Date.now() < end; n += 1) {
+        const [who] = n % 3 ? [tab] : [other];
+        if (n % 4 === 0) await who.see('document.getElementById("note").value = "half"; document.getElementById("send").click()');
+        else change();
+        await wait(20 + ((n * 137) % 500));
+      }
+      await wait(800);
+      assert.ok(checks() > 10, String(checks()));
+      assert.deepEqual(reports(), []);
+      assert.deepEqual(other.problems, []);
+    } finally {
+      await other.close();
+    }
+  }, { draws }));
+});

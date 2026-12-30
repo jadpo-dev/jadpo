@@ -111,10 +111,14 @@ pub(crate) fn in_the_browser(
         };
         Some(format!("{} by {}", width.as_u64()?, height.as_u64()?))
     });
-    let facts: Vec<String> = [plain(&browser["time_zone"]), plain(&browser["language"]), size]
-        .into_iter()
-        .flatten()
-        .collect();
+    let facts: Vec<String> = [
+        plain(&browser["time_zone"]),
+        plain(&browser["language"]),
+        size,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     if !facts.is_empty() {
         rows.push(("browser".to_string(), facts.join(" · ")));
     }

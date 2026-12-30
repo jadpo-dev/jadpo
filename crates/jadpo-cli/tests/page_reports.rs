@@ -1084,7 +1084,11 @@ fn what_the_browser_saw_is_reported_with_what_it_was_sent() {
     let mut again = request("GET", &one, "");
     again.headers.push(("jadpo-seen".into(), page.clone()));
     let again = served.ask(&again);
-    let second = header(&again, "jadpo-sent").split(' ').next().expect("an id").to_string();
+    let second = header(&again, "jadpo-sent")
+        .split(' ')
+        .next()
+        .expect("an id")
+        .to_string();
     assert_ne!(second, page);
 
     let at = html.find("/_jadpo/repairs-stopwatch-").expect("its script");
@@ -1126,11 +1130,19 @@ fn what_the_browser_saw_is_reported_with_what_it_was_sent() {
         ]),
         "{report_said:#}"
     );
-    let message = report_said["page"]["error"]["message"].as_str().expect("words");
-    assert!(message.starts_with("Cannot read properties of undefined (reading '"), "{message}");
+    let message = report_said["page"]["error"]["message"]
+        .as_str()
+        .expect("words");
+    assert!(
+        message.starts_with("Cannot read properties of undefined (reading '"),
+        "{message}"
+    );
     assert!(message.ends_with("minutes"), "{message}");
     let steps = report_said["browser"]["steps"].as_array().expect("steps");
-    let did: Vec<&str> = steps.iter().filter_map(|step| step["did"].as_str()).collect();
+    let did: Vec<&str> = steps
+        .iter()
+        .filter_map(|step| step["did"].as_str())
+        .collect();
     assert_eq!(did, ["click", "typed", "asked", "arrived", "key"]);
     assert_eq!(steps[2]["call"], "stop");
     assert!(steps[2]["values"].get("Farthing").is_none());
@@ -1151,16 +1163,23 @@ fn what_the_browser_saw_is_reported_with_what_it_was_sent() {
     assert_eq!(counted[0]["times"], 10);
 
     // What is kept is hidden before it is written, and gone in an hour.
-    let kept = served.read("SELECT string_agg(coalesce(body, ''), ' ') || count(*)::text FROM jadpo_page_answers");
+    let kept = served.read(
+        "SELECT string_agg(coalesce(body, ''), ' ') || count(*)::text FROM jadpo_page_answers",
+    );
     says_nothing_private(&kept);
     assert!(kept.contains(REPAIR) && kept.ends_with('2'), "{kept}");
 }
 
 /// A component whose button, on its second line, does `does`.
 fn does(root: &Path, does: &str) {
-    let script = format!("function start(el, {{ call }}) {{\n  el.onclick = () => {{ {does} }};\n  el.ondblclick = () => call.stop({{ minutes: 1, done_on: '2026-01-01', said: '' }});\n}}\n");
+    let script = format!(
+        "function start(el, {{ call }}) {{\n  el.onclick = () => {{ {does} }};\n  el.ondblclick = () => call.stop({{ minutes: 1, done_on: '2026-01-01', said: '' }});\n}}\n"
+    );
     write(root, "domains/repairs/components/stopwatch.js", &script);
 }
+
+/// A component that goes on saying what it said first.
+const KEEPS: &str = "let first;\nfunction start(el, { call }) {\n  const button = el.querySelector('button');\n  first ??= button.textContent;\n  button.textContent = first;\n  el.onclick = () => call.stop({ minutes: 1, done_on: '2026-01-01', said: '' });\n}\n";
 
 /// What the page at `path` logs of `said`, once each answer in `later` was
 /// sent, so many milliseconds after the page was.
@@ -1169,7 +1188,12 @@ fn reported(root: &Path, later: &[i64], said: impl Fn(&str, &str, &[String]) -> 
     let one = format!("/times/{REPAIR}");
     let opened = served.send("GET", &one, "");
     let html = String::from_utf8_lossy(&opened.body).into_owned();
-    let page = header(&opened, "jadpo-sent").split(' ').next().expect("an id").to_string();
+    let page = header(&opened, "jadpo-sent")
+        .split(' ')
+        .next()
+        .expect("an id")
+        .to_string();
+    served.sql("UPDATE repair SET bicycle = 'Tandem'");
     let ids: Vec<String> = later
         .iter()
         .map(|after| {
@@ -1177,13 +1201,22 @@ fn reported(root: &Path, later: &[i64], said: impl Fn(&str, &str, &[String]) -> 
             let mut again = request("GET", &one, "");
             again.headers.push(("jadpo-seen".into(), page.clone()));
             let again = served.ask(&again);
-            header(&again, "jadpo-sent").split(' ').next().expect("an id").to_string()
+            header(&again, "jadpo-sent")
+                .split(' ')
+                .next()
+                .expect("an id")
+                .to_string()
         })
         .collect();
     let at = html.find("/_jadpo/repairs-stopwatch-").expect("its script");
     let script = html[at..].split('"').next().expect("a path").to_string();
     let said = said(&page, &script, &ids);
-    assert_eq!(served.send("POST", "/_jadpo/report", &said.to_string()).status, 202);
+    assert_eq!(
+        served
+            .send("POST", "/_jadpo/report", &said.to_string())
+            .status,
+        202
+    );
     let mut reports = served.reports();
     assert_eq!(reports.len(), 1, "{reports:#?}");
     reports.remove(0)
@@ -1213,8 +1246,13 @@ fn what_a_browser_reported_happens_again_from_its_report() {
     // another, and an answer that comes after a newer one.
     let nothing = "el.querySelector('.minutes').textContent = '1';";
     let day = "if (new Date('2026-07-01T20:00:00Z').getDate() !== 1) throw new RangeError('day');";
-    type Case<'a> = (&'a str, &'a str, &'a [i64], Box<dyn Fn(&str, &str, &[String]) -> Value + 'a>);
-    let cases: [Case<'_>; 3] = [
+    type Case<'a> = (
+        &'a str,
+        &'a str,
+        &'a [i64],
+        Box<dyn Fn(&str, &str, &[String]) -> Value + 'a>,
+    );
+    let cases: [Case<'_>; 5] = [
         (
             nothing,
             "TypeError in repairs.stopwatch, line 2",
@@ -1228,7 +1266,13 @@ fn what_a_browser_reported_happens_again_from_its_report() {
             "RangeError in repairs.stopwatch, line 2",
             &[],
             Box::new(|page, script, _| {
-                failed(page, script, "RangeError", "Pacific/Auckland", pressed.clone())
+                failed(
+                    page,
+                    script,
+                    "RangeError",
+                    "Pacific/Auckland",
+                    pressed.clone(),
+                )
             }),
         ),
         (
@@ -1250,9 +1294,48 @@ fn what_a_browser_reported_happens_again_from_its_report() {
                 said
             }),
         ),
+        (
+            "",
+            "it was given an answer that was out of date",
+            &[1500, 5000],
+            Box::new(|page, _, ids| {
+                let mut said = failed_component(&one, page, "");
+                said["what"] = "stale".into();
+                said["name"] = Value::Null;
+                said["at"] = json!([]);
+                // The page is asked for again, and given what it had.
+                said["steps"] = json!([
+                    [10, "ask", 1, "refresh"],
+                    [20, "got", 1, page],
+                    [30, "ask", 2, "check"],
+                    [40, "got", 2, ids[0]],
+                    [50, "ask", 3, "check"],
+                    [60, "got", 3, ids[1]],
+                ]);
+                said
+            }),
+        ),
+        (
+            KEEPS,
+            "repairs.stopwatch still shows what it did before",
+            &[1500],
+            Box::new(|page, _, ids| {
+                let mut said = failed_component(&one, page, "");
+                said["what"] = "old".into();
+                said["name"] = Value::Null;
+                said["at"] = json!([]);
+                said["on"] = json!(["0/1 div", "repairs.stopwatch"]);
+                said["steps"] = json!([[10, "ask", 1, "refresh"], [20, "got", 1, ids[0]]]);
+                said
+            }),
+        ),
     ];
     for (script, what, later, said) in &cases {
-        does(&root, script);
+        if *script == KEEPS {
+            write(&root, "domains/repairs/components/stopwatch.js", KEEPS);
+        } else {
+            does(&root, script);
+        }
         let event = reported(&root, later, said);
         std::fs::write(root.join("production.log"), event.to_string()).expect("the log");
         let done = jadpo(&root, &["replay", "production.log"]);
@@ -1260,30 +1343,43 @@ fn what_a_browser_reported_happens_again_from_its_report() {
         assert_eq!(done.code, 0, "{event:#}");
         assert!(done.stdout.contains(what), "{}", output(&done));
         assert!(done.stdout.contains("the page went wrong the same way"));
-        if later.is_empty() {
-            let kept = jadpo(&root, &["test", "new", "--from-event", "production.log"]);
-            assert_eq!(kept.code, 0, "{}", output(&kept));
-        }
+        // What the server sent can't be put right on the page.
+        let old = what.contains("answer");
+        let kept = jadpo(&root, &["test", "new", "--from-event", "production.log"]);
+        assert_eq!(kept.code != 0, old, "{}", output(&kept));
+        assert_eq!(output(&kept).contains("was only sent an old answer"), old);
     }
-    // The script is right now, so neither of the faults it had is there.
+    // The script is right now, so none of the faults it had is there.
+    does(&root, "");
     let run = || jadpo(&root, &["test", "tests/pages"]);
     let done = run();
     println!("{}", output(&done));
     assert_eq!(done.code, 0, "{}", output(&done));
-    assert!(done.stdout.contains("2 passed"), "{}", output(&done));
+    assert!(done.stdout.contains("3 passed"), "{}", output(&done));
     does(&root, day);
     let done = run();
     println!("{}", output(&done));
     assert_eq!(done.code, 1, "{}", output(&done));
     assert!(done.stdout.contains("test.page_replay_failed"));
-    assert!(done.stdout.contains("goes wrong again: RangeError in repairs.stopwatch, line 2"));
-    assert!(done.stdout.contains("1 passed"), "{}", output(&done));
+    assert!(
+        done.stdout
+            .contains("goes wrong again: RangeError in repairs.stopwatch, line 2")
+    );
+    assert!(done.stdout.contains("2 passed"), "{}", output(&done));
     // A page that no longer has what was pressed can't show it is right.
-    write(&root, "domains/repairs/components/stopwatch.html", "<p>{{ data.bicycle }}</p>\n");
+    write(
+        &root,
+        "domains/repairs/components/stopwatch.html",
+        "<p>{{ data.bicycle }}</p>\n",
+    );
     let done = run();
     println!("{}", output(&done));
     assert_eq!(done.code, 1, "{}", output(&done));
-    assert!(done.stdout.contains("can't be followed to the end"), "{}", output(&done));
+    assert!(
+        done.stdout.contains("can't be followed to the end"),
+        "{}",
+        output(&done)
+    );
 }
 
 /// Only the app's own page can send one, of a bounded size and number, and
@@ -1325,15 +1421,27 @@ fn a_browser_s_report_is_data_from_outside() {
     ] {
         let mut said = good.clone();
         said[name] = value;
-        assert_eq!(served.send("POST", "/_jadpo/report", &said.to_string()).status, 202);
+        assert_eq!(
+            served
+                .send("POST", "/_jadpo/report", &said.to_string())
+                .status,
+            202
+        );
     }
     assert_eq!(served.reports(), Vec::<Value>::new());
     // Every member may be anything.
     let mut odd = good.clone();
-    for name in ["name", "message", "zone", "language", "screen", "window", "steps", "dropped"] {
+    for name in [
+        "name", "message", "zone", "language", "screen", "window", "steps", "dropped",
+    ] {
         odd[name] = json!({ "Zebedee": ["Penny", 48213] });
     }
-    assert_eq!(served.send("POST", "/_jadpo/report", &odd.to_string()).status, 202);
+    assert_eq!(
+        served
+            .send("POST", "/_jadpo/report", &odd.to_string())
+            .status,
+        202
+    );
     let reports = served.reports();
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0]["sent_missing"], true, "{reports:#?}");
@@ -1343,9 +1451,15 @@ fn a_browser_s_report_is_data_from_outside() {
     let off = Served::new(&root, Some("false"));
     let opened = off.send("GET", &one, "");
     assert!(opened.header("jadpo-sent").is_none());
-    assert_eq!(off.send("POST", "/_jadpo/report", &good.to_string()).status, 202);
+    assert_eq!(
+        off.send("POST", "/_jadpo/report", &good.to_string()).status,
+        202
+    );
     assert_eq!(off.reports(), Vec::<Value>::new());
-    assert_eq!(off.read("SELECT count(*)::text FROM jadpo_page_answers"), "0");
+    assert_eq!(
+        off.read("SELECT count(*)::text FROM jadpo_page_answers"),
+        "0"
+    );
 }
 
 /// Replays each of `reports`, in the log `text`, on the workshop at

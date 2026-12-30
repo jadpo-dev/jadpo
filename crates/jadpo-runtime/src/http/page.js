@@ -37,7 +37,9 @@
   // It leaves the page only in a report of a fault of this script's or a
   // component's, or of an answer older than the one it had. What is typed is
   // never in it: each letter is an x there, and each digit a 1.
-  let [seen, made] = (opened ?? '').split(' '); // This page's id, and when what it shows was drawn.
+  // This page's id, when what it shows was drawn, a digest of what from, and how
+  // often it is checked.
+  let [seen, made, from, often] = (opened ?? '').split(' ');
   const began = Date.now();
   const steps = [];
   const secrets = []; // What was typed, so that no error's words repeat it.
@@ -46,7 +48,9 @@
   let dropped = 0;
   let asks = 0;
   let shows = 0; // The ask that what it shows answered.
+  let shown; // What it said as the server drew it.
   let writing; // The field being typed in.
+  let wrote = 0;
   function note(...step) {
     if (!seen) return;
     writing = null;
@@ -76,20 +80,21 @@
     if (typeof value === 'number') return secret(text) ? +mask(text) || 0 : value;
     return typeof value !== 'string' || (/^[a-z\d_-]{1,64}$/.test(text) && !secret(text)) ? value : mask(text);
   }
-  function report(what, error, file) {
+  function report(what, error, file, on) {
     // An error is this page's own when it began in a script the app serves.
     // An extension's is nobody's business here.
     const found = [...String(error?.stack).matchAll(/(?:^|[\s(@])([^\s()@]+):(\d+):(\d+)\)?$/gm)].map(([, ...at]) => at);
     const at = (found.length || !file ? found : [file]).slice(0, 20).map(([url, line, column]) => [url, +line, +column]);
     const ours = `${location.origin}/_jadpo/`;
     if (!seen || (error && !at[0]?.[0].startsWith(ours))) return;
-    const which = [what, error?.name, at[0]].join();
+    const which = [what, error?.name, at[0], on].join();
     if (faults.has(which) || faults.size > 4) return;
     faults.add(which);
     const sent = {
       what,
       page: seen,
       path: location.pathname,
+      on,
       name: error?.name,
       message: error && String(error.message).slice(0, 500).replace(/[\p{L}\p{N}_$]+/gu, (word) => (secret(word) ? mask(word) : word)),
       at: at.filter(([url]) => url.startsWith(ours)).map(([url, ...rest]) => [new URL(url).pathname, ...rest]),
@@ -121,6 +126,7 @@
     if (target.localName && (/^(Enter|Escape|Tab|Arrow\w+|Home|End|Page\w+)$/.test(key) || (key === ' ' && !target.matches('input,textarea')))) note('key', place(target), key);
   }, true);
   addEventListener('input', ({ target }) => {
+    wrote = Date.now();
     if (!seen || !target.matches?.(FIELDS) || ticked(target) || target.type === 'file') return;
     const { value } = target;
     if (writing === target) {
@@ -421,11 +427,13 @@
   });
 
   // `form` is the one just sent, when that is what brought `next`.
-  function swap({ main: next, title, around, number, drew }, form) {
+  function swap({ main: next, title, around, number, drew, held }, form) {
     // One made before what is here. Two servers' clocks may be a little apart.
     if (number < shows || drew < made - 2000) report('order');
-    [shows, made] = [number, drew];
+    [shows, made, from, shown] = [number, drew, held, next.textContent];
     const old = page();
+    const was = look(old);
+    const saved = seen && form && !next.querySelector('.refused') ? fields(old).filter((field) => field.form === form && !ticked(field) && field.name && field.value) : [];
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
     const active = document.activeElement;
@@ -529,6 +537,55 @@
     if (told) for (const start of ['__Host-', '']) document.cookie = `${start}jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
     waiting();
     sweep();
+    if (seen) check(was, saved.map((field) => [field.name, field.value]));
+  }
+
+  // ---- Whether it is right, though nothing failed
+
+  // Each component as the server drew it, and what it said then.
+  const look = (root) => [...root.querySelectorAll('[data-given]')].map((el) => [el, el.dataset.start, served.get(el)]);
+  const plain = (html) => new DOMParser().parseFromString(html, 'text/html').body.textContent;
+  let turn = 0;
+  let heard = 0; // How often it was told that something changed.
+  let hears = false;
+  let checked = 0;
+  async function check(was, saved) {
+    const mine = turn += 1;
+    const [at, before] = [Date.now(), heard];
+    const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    // Nothing has happened to it since, and nobody is in the middle of anything.
+    const still = () => mine === turn && wrote < at && before === heard && !(left || next || pressing || calling || document.hidden || busy());
+    await wait(500);
+    if (!still()) return;
+    // A component that says what it did before, though it was drawn anew.
+    look(page()).forEach(([el, name, html], nth) => {
+      const [, then, drew] = was[nth] ?? [];
+      if (then !== name || !drew || !html || el.textContent !== plain(drew) || plain(drew) === plain(html)) return;
+      report('old', null, null, [place(el), name]);
+    });
+    // A box that has lost what was saved from it.
+    const lost = (root) => saved.forEach(([name, value]) => {
+      const [[box, two], [theirs, more]] = [page(), root].map((held) => fields(held).filter((field) => field.name === name));
+      if (box && theirs && !two && !more && first(theirs) === value && now(box) !== value) report('lost', null, null, [place(box), name]);
+    });
+    lost(page());
+    // What it was sent may itself be old, which only another copy can say.
+    // `often` is over 1 where a report is done again, with nothing to hear.
+    if (Math.random() >= often || (often < 1 && Date.now() - checked < 60000)) return;
+    checked = Date.now();
+    const copy = async () => {
+      const got = await ask(new AbortController(), null, here(), true);
+      return still() && got && !got.moved && !got.refused && got.by === drawn && got.main ? got : null;
+    };
+    const one = await copy();
+    if (!one) return;
+    lost(one.main);
+    // Another person may have changed it. A page that hears of that is updated
+    // by now; one that doesn't can't tell.
+    if (one.held === from || !(hears || often > 1)) return;
+    await wait(3000);
+    const two = still() && await copy();
+    if (two && two.held === one.held && two.main.textContent !== shown) report('stale');
   }
 
   // ---- Asking the server
@@ -536,18 +593,18 @@
   // Which open page asks, so what it is sent can be found if it goes wrong.
   const known = () => seen && { 'jadpo-seen': seen };
   function arrived(number, answer) {
-    const [id, drew] = (answer.headers.get('jadpo-sent') ?? '').split(' ');
+    const [id, ...drew] = (answer.headers.get('jadpo-sent') ?? '').split(' ');
     note('got', number, id);
     return drew;
   }
 
-  async function ask(stop, sent, to = here()) {
+  async function ask(stop, sent, to = here(), checks) {
     const timer = setTimeout(() => stop.abort(), LIMIT);
     const number = asks += 1;
-    note('ask', number, sent ? 'press' : 'refresh', sent?.body.get('_press'));
+    note('ask', number, sent ? 'press' : checks ? 'check' : 'refresh', sent?.body.get('_press'));
     try {
       const answer = await fetch(to, {
-        headers: { accept: 'text/html', ...known() },
+        headers: { accept: 'text/html', ...known(), ...(checks && { 'jadpo-check': '1' }) },
         mode: 'same-origin', // Another site's answer is never read.
         credentials: 'same-origin',
         cache: 'no-store',
@@ -555,7 +612,7 @@
         ...sent,
       });
       const html = await answer.text();
-      const drew = arrived(number, answer);
+      const [drew, held] = arrived(number, answer);
       const address = answer.url.split('#')[0];
       const by = answer.headers.get('jadpo-page');
       // Nothing in it runs or loads until it is part of this page.
@@ -566,6 +623,7 @@
         by,
         number,
         drew,
+        held,
         moved: address !== to,
         refused: answer.status >= 400,
         failed: answer.status >= 500,
@@ -1000,6 +1058,7 @@
     let last = 0;
     let missed = false;
     const tell = () => {
+      heard += 1;
       // Nobody is looking, so it waits until somebody is.
       if (document.hidden) missed = true;
       else due ??= setTimeout(() => {
@@ -1013,6 +1072,7 @@
       socket = new WebSocket(location.origin.replace(/^http/, 'ws') + address);
       socket.onopen = () => {
         tries = 0;
+        hears = true;
         ping = setInterval(() => socket.send('{"type":"ping"}'), 30000);
         tell(); // Something may have changed before it was listening.
       };
@@ -1020,6 +1080,7 @@
       socket.onclose = ({ code }) => {
         clearInterval(ping);
         socket = undefined;
+        hears = false;
         // They may no longer hear it, so the page says what is so now.
         if (code === 1008) tell();
         else if (!left) again = setTimeout(open, Math.min(60000, 1000 * 2 ** tries++) * (0.5 + Math.random() / 2));

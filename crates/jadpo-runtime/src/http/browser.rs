@@ -57,6 +57,8 @@ pub const KEPT_MS: i64 = 60 * 60 * 1000;
 const MOST_STEPS: usize = 200;
 const MOST_PLACES: usize = 20;
 const MOST_MESSAGE: usize = 500;
+/// Where an answer's digest goes, as long as one.
+const UNSETTLED: &str = "------------";
 /// How deep an element or what a call sends may be.
 const MOST_DEEP: usize = 40;
 /// How long is waited for what is still being written, and how often.
@@ -81,6 +83,11 @@ pub(super) struct Drawing {
     answer: [u8; 16],
     at: i64,
     routes: Vec<Answered>,
+    /// What the routes answered, however long, in a few bytes: two answers
+    /// with the same were drawn from the same (chunk PG18).
+    digest: blake3::Hasher,
+    /// How often the page is checked once it is drawn anew.
+    often: &'static str,
     size: usize,
 }
 
@@ -131,12 +138,16 @@ pub(super) fn start(
     if !ctx.host().random(&mut answer) {
         return None;
     }
-    let page = request.header(SEEN).and_then(super::magic_links::parse_uuid);
+    let page = request
+        .header(SEEN)
+        .and_then(super::magic_links::parse_uuid);
     Some(Box::new(Drawing {
         page: page.unwrap_or(answer),
         answer,
         at: ctx.now(),
         routes: Vec::new(),
+        digest: blake3::Hasher::new(),
+        often: ctx.host().page_checks(),
         size: 0,
     }))
 }
@@ -145,6 +156,11 @@ impl Drawing {
     /// Route `route` answered with `response`, read by `people`.
     pub(super) fn called(&mut self, route: u32, response: &Response, people: &[u32]) {
         self.size = self.size.saturating_add(response.body.len());
+        self.digest.update(&route.to_be_bytes());
+        self.digest.update(&response.status.to_be_bytes());
+        self.digest
+            .update(&(response.body.len() as u64).to_be_bytes());
+        self.digest.update(&response.body);
         // More than a page may keep is kept of nothing.
         if self.size > MOST_KEPT as usize {
             self.routes.clear();
@@ -159,9 +175,39 @@ impl Drawing {
         });
     }
 
-    /// The answer's id and when it was made, as its page is told them.
+    /// The answer's id, when it was made, a digest of what it was drawn from
+    /// and how often its page is checked, as the page is told them. Not all
+    /// it is drawn from is known until it is, so [`Drawing::settle`] puts
+    /// the digest where [`UNSETTLED`] is.
     pub(super) fn sent(&self) -> String {
-        format!("{} {}", crate::uuid_text(&self.answer), self.at)
+        self.told(UNSETTLED)
+    }
+
+    fn told(&self, digest: &str) -> String {
+        let id = crate::uuid_text(&self.answer);
+        format!("{id} {} {digest} {}", self.at, self.often)
+    }
+
+    /// Puts the digest in what `response` tells the page.
+    pub(super) fn settle(&self, response: &mut Response) {
+        let digest = self.digest.finalize().to_hex();
+        let (from, to) = (
+            self.sent(),
+            self.told(digest.get(..UNSETTLED.len()).unwrap_or(UNSETTLED)),
+        );
+        for (_, value) in &mut response.headers {
+            if *value == from {
+                value.clone_from(&to);
+            }
+        }
+        // Its script is at the end.
+        let body = &mut response.body;
+        let at = body
+            .windows(from.len())
+            .rposition(|held| held == from.as_bytes());
+        if let Some(held) = at.and_then(|at| body.get_mut(at..at + to.len())) {
+            held.copy_from_slice(to.as_bytes());
+        }
     }
 }
 
@@ -218,6 +264,13 @@ pub(super) fn keep(
         at: drawing.at,
         body,
     })));
+}
+
+/// Gives the object `held` the member `name`.
+fn put(held: &mut Json, name: &str, value: Json) {
+    if let Some(held) = held.as_object_mut() {
+        held.insert(name.to_string(), value);
+    }
 }
 
 fn micros(ms: i64) -> SqlValue {
@@ -599,6 +652,13 @@ enum What {
     Script,
     /// An answer made before the one the page had was put in its place.
     Order,
+    /// Nothing failed, but a component still says what it did before its
+    /// page was drawn anew (chunk PG18).
+    Old,
+    /// A box no longer holds what was saved from it.
+    Lost,
+    /// What the page was sent was out of date, and it heard of no change.
+    Stale,
 }
 
 /// Where an error was, in a script Jadpo served.
@@ -619,6 +679,8 @@ struct Report<'r> {
     error: &'r str,
     message: &'r str,
     places: Vec<Place<'r>>,
+    /// The element that is wrong, and the component or the field it is.
+    on: Option<(&'r str, &'r str)>,
     sent: &'r Json,
 }
 
@@ -641,6 +703,9 @@ impl<'r> Report<'r> {
         let what = match text("what")? {
             "script" => What::Script,
             "order" => What::Order,
+            "old" => What::Old,
+            "lost" => What::Lost,
+            "stale" => What::Stale,
             _ => return None,
         };
         let places: Vec<Place<'r>> = sent
@@ -669,6 +734,18 @@ impl<'r> Report<'r> {
                 })
             })
             .collect();
+        let on = sent.get("on").and_then(|on| {
+            let (held, name) = (element(on.get(0)?)?, on.get(1)?.as_str()?);
+            let known = match what {
+                What::Old => app.table.components.iter().any(|held| held.name == name),
+                What::Lost => reports::asked(app).contains_key(name),
+                _ => false,
+            };
+            known.then_some((held, name))
+        });
+        if matches!(what, What::Old | What::Lost) && on.is_none() {
+            return None;
+        }
         // One of no script of the app's is somebody else's, as an
         // extension's is, or a page's from another release.
         if what == What::Script && places.is_empty() {
@@ -688,6 +765,7 @@ impl<'r> Report<'r> {
                 .unwrap_or("Error"),
             message: text("message").unwrap_or(""),
             places,
+            on,
             sent,
         })
     }
@@ -705,7 +783,11 @@ impl<'r> Report<'r> {
             self.name,
             self.did(),
             self.error,
-            place.as_deref().unwrap_or("-"),
+            match (&place, self.on) {
+                (Some(place), _) => place.as_str(),
+                (None, Some((_, name))) => name,
+                (None, None) => "-",
+            },
         ] {
             hasher.update(part.as_bytes());
             hasher.update(b"\n");
@@ -718,6 +800,9 @@ impl<'r> Report<'r> {
         match self.what {
             What::Script => "script_failed",
             What::Order => "answer_out_of_order",
+            What::Old => "component_not_updated",
+            What::Lost => "saved_value_lost",
+            What::Stale => "answer_out_of_date",
         }
     }
 
@@ -727,10 +812,16 @@ impl<'r> Report<'r> {
         let times = host.reported().times(&fingerprint);
         if times != 1 {
             // Each is counted, and said at 10, 100, 1,000 and so on.
-            if times.checked_ilog10().is_some_and(|zeros| 10u64.pow(zeros) == times) {
+            if times
+                .checked_ilog10()
+                .is_some_and(|zeros| 10u64.pow(zeros) == times)
+            {
                 let mut fields = Map::new();
                 fields.insert("fingerprint".into(), fingerprint.into());
-                fields.insert("page".into(), json!({ "name": self.name, "did": self.did() }));
+                fields.insert(
+                    "page".into(),
+                    json!({ "name": self.name, "did": self.did() }),
+                );
                 fields.insert("times".into(), times.into());
                 host.log(crate::recording::AGAIN, fields);
             }
@@ -783,6 +874,9 @@ impl<'r> Report<'r> {
                 "did": self.did(),
                 "path": walk.path(self.path, self.segments),
                 "error": error,
+                "element": self.on.map(|(element, _)| element),
+                "component": self.on.filter(|_| self.what == What::Old).map(|(_, name)| name),
+                "field": self.on.filter(|_| self.what == What::Lost).map(|(_, name)| name),
             }),
         );
         fields.insert(
@@ -817,7 +911,9 @@ impl<'r> Report<'r> {
             .collect();
         let known = |word: &str| {
             words(BROWSERS).any(|held| held.eq_ignore_ascii_case(word))
-                || sources.iter().any(|text| words(text).any(|held| held == word))
+                || sources
+                    .iter()
+                    .any(|text| words(text).any(|held| held == word))
         };
         let message: String = self.message.chars().take(MOST_MESSAGE).collect();
         let mut out = String::new();
@@ -877,37 +973,41 @@ impl<'r> Report<'r> {
                     "ask" => {
                         let how = text(3)?;
                         let mut said = json!({ "did": "asked", "ask": step.get(2)?.as_u64()? });
-                        said["for"] = match how {
-                            "refresh" => how.into(),
+                        let how = match how {
+                            "refresh" | "check" => how.into(),
                             "press" => {
-                                said["button"] = self.button(walk.app, text(4)).into();
+                                put(&mut said, "button", self.button(walk.app, text(4)).into());
                                 how.into()
                             }
                             "call" => {
                                 let (name, values) = self.call(walk, text(4)?, step.get(5)?)?;
-                                said["call"] = name.into();
-                                said["values"] = values;
+                                put(&mut said, "call", name.into());
+                                put(&mut said, "values", values);
                                 how.into()
                             }
                             _ => return None,
                         };
+                        put(&mut said, "for", how);
                         said
                     }
                     "got" => {
                         let ask = step.get(2)?.as_u64()?;
                         let id = text(3).and_then(super::magic_links::parse_uuid);
                         let number = id.map(|id| {
-                            answers.iter().position(|held| *held == id).unwrap_or_else(|| {
-                                answers.push(id);
-                                answers.len() - 1
-                            })
+                            answers
+                                .iter()
+                                .position(|held| *held == id)
+                                .unwrap_or_else(|| {
+                                    answers.push(id);
+                                    answers.len() - 1
+                                })
                         });
                         json!({ "did": "arrived", "ask": ask, "answer": number })
                     }
                     "lost" => json!({ "did": "lost", "ask": step.get(2)?.as_u64()? }),
                     _ => return None,
                 };
-                said["at"] = at.into();
+                put(&mut said, "at", at.into());
                 Some(said)
             })
             .collect();
@@ -941,7 +1041,11 @@ impl<'r> Report<'r> {
     /// What the page was sent, in the order of `ids`, and whether any of it
     /// is missing.
     async fn answers(&self, ctx: &Ctx<'_>, app: &App<'_>, ids: &[[u8; 16]]) -> (Vec<Json>, bool) {
-        let store = app.table.script.as_ref().and_then(|held| held.store.as_ref());
+        let store = app
+            .table
+            .script
+            .as_ref()
+            .and_then(|held| held.store.as_ref());
         let database = store.and_then(|store| ctx.beside(store));
         let mut rows = Vec::new();
         if let Some(database) = database {
@@ -977,11 +1081,12 @@ impl<'r> Report<'r> {
             .enumerate()
             .map(|(number, id)| {
                 let row = rows.iter().find_map(|row| match row.as_slice() {
-                    [SqlValue::Uuid(held), SqlValue::Timestamp(at), SqlValue::Text(digest), _]
-                        if held == id =>
-                    {
-                        Some((*at / 1000, digest.as_str()))
-                    }
+                    [
+                        SqlValue::Uuid(held),
+                        SqlValue::Timestamp(at),
+                        SqlValue::Text(digest),
+                        _,
+                    ] if held == id => Some((*at / 1000, digest.as_str())),
                     _ => None,
                 });
                 let held = row.and_then(|(at, digest)| {
@@ -1000,7 +1105,7 @@ impl<'r> Report<'r> {
                 said.push(digest);
                 places.push((digest, number));
                 let mut body = body.clone();
-                body["at"] = at.into();
+                put(&mut body, "at", at.into());
                 body
             })
             .collect();
@@ -1061,9 +1166,9 @@ fn element(json: &Json) -> Option<&str> {
     let (path, kind) = text.split_once(' ')?;
     let numbers = path.is_empty()
         || (path.split('/').count() <= MOST_DEEP
-            && path
-                .split('/')
-                .all(|at| !at.is_empty() && at.len() <= 5 && at.bytes().all(|b| b.is_ascii_digit())));
+            && path.split('/').all(|at| {
+                !at.is_empty() && at.len() <= 5 && at.bytes().all(|b| b.is_ascii_digit())
+            }));
     let named = kind.len() <= 30
         && kind
             .bytes()

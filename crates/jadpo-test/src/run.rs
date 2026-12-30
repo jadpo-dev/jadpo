@@ -959,7 +959,7 @@ mod tests {
             Fake::new,
             &tests,
             (&rerun, &generated),
-            &sources,
+            (&sources, &Pages::new()),
             (None, None),
             Keep::default(),
         )

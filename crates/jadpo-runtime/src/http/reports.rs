@@ -223,14 +223,19 @@ pub(super) fn sent(ctx: &Ctx<'_>) -> Option<String> {
 /// Leaves what the page was sent to be kept once it has gone.
 #[cold]
 #[inline(never)]
-pub(super) fn keep(ctx: &mut Ctx<'_>, app: &App<'_>, request: &Request, response: &Response) {
+pub(super) fn keep(ctx: &mut Ctx<'_>, app: &App<'_>, request: &Request, response: &mut Response) {
     let Some(trail) = ctx.trail_mut() else { return };
     let drawn = trail.drawn;
     let Some(drawing) = trail.drawing.take() else {
         return;
     };
+    drawing.settle(response);
     let segments = match drawn {
-        Drawn::Page(at) => app.table.pages.get(at as usize).map(|page| &page.segments[..]),
+        Drawn::Page(at) => app
+            .table
+            .pages
+            .get(at as usize)
+            .map(|page| &page.segments[..]),
         Drawn::Form(_) => None,
     };
     let locales = ctx.executor().and_then(|executor| executor.plan().locales);
