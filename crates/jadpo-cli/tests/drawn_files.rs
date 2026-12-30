@@ -88,6 +88,25 @@ entity Claim {
         "/// One more paper.\ntype MorePaper = Input {\n    extra: FileUpload\n    note: Text {\n        max_length: 5\n    }\n}\n",
     ),
     (
+        "domains/club/types/memo.jadpo",
+        "/// A memo.\ntype Memo = Input {\n    extra: Text {\n        max_length: 50\n    }\n}\n",
+    ),
+    (
+        "domains/club/actions/add_memo.jadpo",
+        r#"use club/entities { Claim, ClaimNotFound }
+use club/types { Memo }
+
+/// Retitles a claim.
+action add_memo(claim_id: Claim.id, input: Memo) fails ClaimNotFound -> Unit {
+    attempt Claim.update(claim_id) {
+        set: {
+            title: input.extra
+        }
+    }
+}
+"#,
+    ),
+    (
         "domains/club/types/claim_view.jadpo",
         "use club/entities { Claim }\n\n/// A claim.\ntype ClaimView = Output {\n    pick: [Claim.id, Claim.title, Claim.receipt, Claim.extra, Claim.stage]\n}\n",
     ),
@@ -144,10 +163,10 @@ action add_paper(claim_id: Claim.id, input: MorePaper) fails ClaimNotFound -> Un
     ),
     (
         "domains/club/routes/api_claims.jadpo",
-        r#"use club/actions { add_paper, extra_slot, make_claim, receipt_slot }
+        r#"use club/actions { add_memo, add_paper, extra_slot, make_claim, receipt_slot }
 use club/entities { Claim }
 use club/queries { claim_by_id }
-use club/types { ClaimView, MorePaper, NewClaim }
+use club/types { ClaimView, Memo, MorePaper, NewClaim }
 
 /// Claims.
 routes ApiClaims {
@@ -187,6 +206,14 @@ routes ApiClaims {
         input: MorePaper
         status: SuccessStatus.no_content
         run: add_paper(claim_id, input)
+    }
+
+    /// Retitles it.
+    POST /{claim_id: Claim.id}/memos {
+        authentication: RouteAuthentication.none
+        input: Memo
+        status: SuccessStatus.no_content
+        run: add_memo(claim_id, input)
     }
 
     /// One of them.
@@ -229,6 +256,10 @@ journey ClaimBack {
                 staff: 30d
             }
             actions: {
+                memo: {
+                    on_press: POST /api/claims/{claim_id}/memos
+                    fields: [extra]
+                }
                 add: {
                     on_press: POST /api/claims/{claim_id}/papers
                     fields: {
@@ -271,6 +302,11 @@ journey ClaimBack {
         stages: {
             waiting: "{title} is waiting" {
                 actions: {
+                    memo: "Retitle" {
+                        fields: {
+                            extra: "New title"
+                        }
+                    }
                     add: "Add a paper" {
                         fields: {
                             note: "A note"
@@ -572,11 +608,19 @@ fn sent_by_a_button(club: &Club<'_>) {
     let html = club.get(&page).html;
     let at = html.find("name=\"_press\"").expect("which button");
     assert!(at < html.find("type=\"file\"").expect("a file"), "{html}");
-    let press = club.get(&page).field("_press").expect("which button");
+    // Another button's answer by the same name is text, and stays so.
+    let sent = [
+        Part::Field("_press", "waiting.memo"),
+        Part::Field("_key", "k-memo"),
+        Part::Field("extra", "Paste"),
+    ];
+    let memo = club.post(&page, &cookie, club.origin, &sent);
+    assert_eq!(memo.status, 303, "{}", memo.html);
+    let press = "waiting.add";
     let key = club.get(&page).field("_key").expect("its key");
     let pressed = |note: &str, paper: Part<'_>| {
         let sent = [
-            Part::Field("_press", &press),
+            Part::Field("_press", press),
             Part::Field("_key", &key),
             Part::Field("note", note),
             paper,
@@ -584,16 +628,24 @@ fn sent_by_a_button(club: &Club<'_>) {
         club.post(&page, &cookie, club.origin, &sent)
     };
     let before = (club.held)();
-    let wrong = pressed("far too long", Part::File("extra", "e.pdf", "%PDF-2"));
+    let wrong = pressed(
+        "far too long",
+        Part::File("extra", "e\u{202e}.pdf", "%PDF-2"),
+    );
     assert_eq!(wrong.status, 422, "{}", wrong.html);
     assert_eq!((club.held)(), before + 1);
     assert!(wrong.html.contains("e.pdf"), "{}", wrong.html);
-    let held = wrong.field("extra").expect("held");
+    // The last by that name is the file's, after the other button's text.
+    let mut named = filled(&wrong.html)
+        .into_iter()
+        .filter(|(name, _)| name == "extra");
+    let (_, held) = named.next_back().expect("held");
     let right = pressed("ok", Part::Field("extra", &held));
     assert_eq!(right.status, 303, "{}", right.html);
     let (_, _, json) = (club.send)("GET", &format!("/api{page}"), &[], "");
     let made: serde_json::Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!(made["extra"]["name"], "e.pdf", "{json}");
+    assert_eq!(made["title"], "Paste", "{json}");
 }
 
 /// The slot's own route says how many someone may send.

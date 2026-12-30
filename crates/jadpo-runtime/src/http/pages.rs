@@ -333,6 +333,7 @@ async fn pressed(
     let from = sent_files::From {
         address: &page.segments,
         every: page.buttons().flat_map(|button| &button.fields).collect(),
+        own: &now,
         now: &now,
     };
     let posted = crate::boxed(|| sent_files::posted(app, executor, ctx, request, request_id, from))
