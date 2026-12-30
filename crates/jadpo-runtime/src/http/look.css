@@ -107,7 +107,7 @@ input[type=range]:focus-visible::-moz-range-thumb{outline:3px solid var(--text);
 .stars label span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .stars input:focus-visible+label{border-radius:var(--corner);outline:3px solid var(--text);outline-offset:-3px}
 input.code:not([type=radio],[type=checkbox]){--n:6;--line-width:1px;--box:3ch;width:calc(var(--n)*var(--box) + .75ch);max-width:none;height:3rem;padding:0;border:0;border-radius:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1.25rem;letter-spacing:2ch;text-indent:.75ch;direction:ltr;clip-path:inset(0 1.15ch 0 0);background:linear-gradient(90deg,var(--edge) calc(100% - .5ch),#0000 0) 0 0/var(--box) var(--line-width) repeat-x,linear-gradient(90deg,var(--edge) calc(100% - .5ch),#0000 0) 0 100%/var(--box) var(--line-width) repeat-x,linear-gradient(90deg,var(--edge) var(--line-width),#0000 0 calc(100% - .5ch - var(--line-width)),var(--edge) 0 calc(100% - .5ch),#0000 0) 0 0/var(--box) 100% repeat-x}
-input.code:focus{--edge:var(--text);--line-width:2px;outline:0}
+input.code:not([type=radio]):focus{--edge:var(--text);--line-width:2px;outline:0}
 input.code[aria-invalid=true]{--edge:var(--error);box-shadow:none}
 .code[size="3"]{--n:3!important}.code[size="4"]{--n:4!important}.code[size="5"]{--n:5!important}.code[size="7"]{--n:7!important}.code[size="8"]{--n:8!important}.code[size="9"]{--n:9!important}.code[size="10"]{--n:10!important}.code[size="11"]{--n:11!important}.code[size="12"]{--n:12!important}
 @media(forced-colors:active){input.code:not([type=radio],[type=checkbox]){border:1px solid;clip-path:none}}
