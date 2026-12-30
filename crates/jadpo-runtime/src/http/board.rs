@@ -44,23 +44,45 @@ pub(super) fn drawn(
                 item,
                 sent,
             };
-            out.push_str("<li>");
-            if let Some(photo) = &board.photo {
-                out.push_str(&photo::drawn(reader, photo, item, true)?);
-            }
-            out.push_str(&listing::name(
-                reader,
-                &board.card,
-                board.opens.as_ref(),
-                card,
-                ("h2", !board.buttons.is_empty()),
-            )?);
-            out.push_str(&listing::facts(reader, &board.facts, item)?);
-            if let Some(rows) = &board.rows {
-                out.push_str(&listing::rows(reader, shown, rows, sent, Some(card))?);
-            }
-            out.push_str(&row_buttons(reader, shown, &board.buttons, card, None)?);
-            out.push_str("</li>");
+            let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
+            // A template writes its own heading around what it is called.
+            let heading = match drawn {
+                Some((card, cards)) if cards.has(card, sent) => "span",
+                _ => "h2",
+            };
+            let pieces = [
+                (
+                    "photo",
+                    match &board.photo {
+                        Some(photo) => photo::drawn(reader, photo, item, true)?,
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "name",
+                    listing::name(
+                        reader,
+                        &board.card,
+                        board.opens.as_ref(),
+                        card,
+                        (heading, !board.buttons.is_empty()),
+                    )?,
+                ),
+                ("say", listing::say(reader, &board.card, item)?),
+                ("facts", listing::facts(reader, &board.facts, item)?),
+                (
+                    "rows",
+                    match &board.rows {
+                        Some(rows) => listing::rows(reader, shown, rows, sent, Some(card))?,
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "buttons",
+                    row_buttons(reader, shown, &board.buttons, card, None)?,
+                ),
+            ];
+            out.push_str(&listing::one(drawn, sent, false, &pieces));
         }
         out.push_str("</ul>");
     }
