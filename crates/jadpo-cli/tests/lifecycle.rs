@@ -683,16 +683,17 @@ fn purge_works_in_batches() {
     let runtime = Runtime::new().expect("runtime");
     runtime.block_on(async {
         // 1201 members who left a year ago, written straight to the table.
-        let mut transaction = check.begin().await.expect("begin");
-        transaction
-            .batch(
-                "INSERT INTO \"member\" (\"id\", \"name\", \"stage\", \"left_at\", \"lapsed_at\", \"changed_at\") \
-                 SELECT gen_random_uuid(), 'gone ' || n, 'pending', TIMESTAMPTZ '1999-01-01', NULL, now() \
-                 FROM generate_series(1, 1201) AS n",
-            )
-            .await
-            .expect("insert");
-        transaction.commit().await.expect("commit");
+        let left = "INSERT INTO \"member\" (\"id\", \"name\", \"stage\", \"left_at\", \"lapsed_at\", \"changed_at\") \
+             SELECT gen_random_uuid(), 'gone ' || n, 'pending', TIMESTAMPTZ '1999-01-01', NULL, now() \
+             FROM generate_series(1, 1201) AS n";
+        // The database last counted the table when it had just been emptied,
+        // as its own upkeep may, so it plans for no rows. A batch keeps to
+        // its size however the statement is planned.
+        for statements in [left, "DELETE FROM \"member\"", "ANALYZE \"member\"", left] {
+            let mut transaction = check.begin().await.expect("begin");
+            transaction.batch(statements).await.expect(statements);
+            transaction.commit().await.expect("commit");
+        }
         // A run stops at its budget; the next carries on.
         let first = jadpo_runtime::purge(&host, &plan, Clock::TEST.now(), 2)
             .await

@@ -5,12 +5,11 @@ A line of `.env.local` isn't blank, a `#` comment or `NAME=value`, or it sets a 
 ## Why Jadpo refuses it
 
 `.env.local` holds this machine's values for the settings in
-`config.jadpo`, and Jadpo reads it one way only: each line is blank, a
-`#` comment, or `NAME=value`, with a value that has spaces or other
-unusual characters in double quotation marks. A line it can't read
-might be a value meant for a setting, and guessing what it means could
-start the app with the wrong secret, so every command that reads the
-file stops instead.
+`config.jadpo`. Each line is blank, a `#` comment, or `NAME=value`, and
+a value with spaces or other unusual characters goes in double quotation
+marks. A line Jadpo can't read might be a value meant for a setting, and
+guessing could start the app with the wrong secret. So every command
+that reads the file stops instead.
 
 The error names the line by its number, never by what it holds, since
 the line may be a secret. That is also why Jadpo won't fix it for you:
@@ -53,8 +52,8 @@ and ask you which fix you want, because the choice is yours to make: it
 decides what `.env.local` holds, which may be secrets only you should
 see.
 
-A line that sets a variable a line above it already sets is refused the
-same way, since only one of the two values can be the one you meant:
+A line that sets the same variable as a line above it is refused the
+same way, since you can have meant only one of the two values:
 
 ```sh run project=e-local-syntax expect=configuration.local_syntax
 printf 'MAIL_API_KEY=mk_test_51ab\nMAIL_API_KEY=mk_test_77cd\n' > .env.local

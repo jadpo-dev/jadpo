@@ -4,13 +4,12 @@ A schedule's `run:` isn't a call of an action in the schedule's own domain, with
 
 ## Why Jadpo refuses it
 
-A schedule has no request and no event behind it, so there is nothing
-for it to pass. What a run needs, the action finds out itself: the time
-from `clock.now`, which is fixed for the whole run at the tick's time,
-and anything else from its queries. Keeping every argument out of `run:`
-keeps all of the run's logic in the action, where it is tested and
-reviewed like any other, and an action of another domain is reached by
-calling it from one of the schedule's own.
+A schedule has no request and no event behind it, so `run:` has nothing to
+pass. The action finds out what it needs itself: the time from
+`clock.now`, which is fixed for the whole run at the tick's time, and
+anything else from its queries. That keeps all of the run's logic in the
+action, where it is tested and reviewed like any other. To run an action
+of another domain, call it from one of the schedule's own.
 
 ## What it looks like
 

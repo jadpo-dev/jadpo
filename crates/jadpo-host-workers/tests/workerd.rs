@@ -50,6 +50,20 @@ fn settings_are_read_from_the_workers_bindings() {
     assert_eq!(bed().get("/variable?name=NOT_GIVEN"), "unset");
 }
 
+/// Why each invocation opens its own connections: workerd refuses one
+/// request the socket another opened, whatever speaks over it. Should a
+/// newer workerd allow it, this says so, and the drivers could keep theirs.
+#[test]
+fn a_socket_one_request_opened_is_refused_to_the_next() {
+    let path = format!("/kept-socket?port={}", bed().echo);
+    assert_eq!(bed().get(&path), "opened");
+    let next = bed().get(&path);
+    assert!(
+        next.starts_with("refused: Cannot perform I/O on behalf of a different request"),
+        "{next}"
+    );
+}
+
 /// A setting whose binding is Hyperdrive's is the binding's address
 /// (chunk 8.2i): its user, password and database, percent-encoded, at the
 /// host workerd made for it, and no `sslmode`, which the connection

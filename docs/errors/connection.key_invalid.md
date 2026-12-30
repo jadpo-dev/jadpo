@@ -4,11 +4,13 @@ A connection gives a key its package or driver doesn't take.
 
 ## Why Jadpo refuses it
 
-A connection's keys are the settings its package or driver declares, and where
-an API is comes from exactly one place: a package with fixed `hosts:` chooses
-between them with `environment:`, so a `host:` beside them would be a second
-answer. A key the package doesn't take would do nothing, and a reader would
+A connection's keys are the settings its package or driver declares. A
+key the package doesn't take would do nothing, though a reader would
 think it did.
+
+An API's address also comes from exactly one place. A package with fixed
+`hosts:` chooses between them with `environment:`, so a `host:` beside
+them would be a second answer.
 
 ## What it looks like
 
@@ -254,9 +256,9 @@ error: A connection with `driver: Driver.postgres` takes no `pool:`
 check failed: 1 error, 1 file
 ```
 
-The blocks inside a connection, such as `development:`, `webhooks:`, `polls:`
-and `credential:`, refuse a key they don't hold the same way, and so does
-each of the other drivers.
+The blocks inside a connection, such as `development:`, `webhooks:`,
+`polls:` and `credential:`, refuse an unknown key in the same way. So
+does each of the other drivers.
 
 ## How to fix it
 

@@ -4,11 +4,16 @@ A `match` arm's pattern is for a different kind of value from the one matched, s
 
 ## Why Jadpo refuses it
 
-Each kind of value has its own patterns: an enum's variants, `true` and
-`false` for a `Bool`, `some(...)` and `none` for a value that may be
-missing, and literals for text and numbers. A pattern of another kind
-can never match, so the arm would never run. It usually means the wrong
-value is matched, or an arm was copied from another `match`.
+Each kind of value has its own patterns:
+
+- an enum's variants
+- `true` and `false` for a `Bool`
+- `some(...)` and `none` for a value that may be missing
+- literals for text and numbers
+
+A pattern of another kind can never match, so the arm would never run.
+It usually means the wrong value is matched, or an arm was copied from
+another `match`.
 
 ## What it looks like
 

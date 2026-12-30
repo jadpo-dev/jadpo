@@ -4,12 +4,12 @@ The `.env.local` file that `jadpo config set` would save a value in is a link, n
 
 ## Why Jadpo refuses it
 
-`jadpo config set` saves secrets, and it writes them only where it can
-keep them safe: an ordinary `.env.local` in the project, which it adds
-to `.gitignore` and which only you can read. Through a link, the secret
-would land wherever the link points, in a file git may not ignore, a
-folder that is synced, or another project's settings. So it refuses,
-before writing anything.
+`jadpo config set` saves secrets, so it writes them only where it can
+keep them safe. That is an ordinary `.env.local` in the project, which
+only you can read and which it adds to `.gitignore`. Through a link, the
+secret would land wherever the link points. That could be a file git
+doesn't ignore, a folder that is synced, or another project's settings.
+So it refuses, before writing anything.
 
 Jadpo won't remove the link for you, since other projects may read the
 file it points to.

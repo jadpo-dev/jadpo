@@ -4,9 +4,13 @@ A `format:` is missing or isn't a built-in `TimeFormat` or the name of a declare
 
 ## Why Jadpo refuses it
 
-A format holds no value, so `format:` names one written out: a built-in
-format, `TimeFormat.` followed by `date_`, `time_` or `date_time_` and
-`full`, `long`, `medium` or `short`, or the name of a format you declared.
+`format:` names a format directly, never through a value. It is one of
+these:
+
+- a built-in format, which is `TimeFormat.` followed by `date_`, `time_`
+  or `date_time_`, and `full`, `long`, `medium` or `short`
+- the name of a format you declared
+
 Anything else isn't a format, and Jadpo can't tell what parts to show.
 
 ## What it looks like
@@ -47,8 +51,9 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-A format named as the type of a field, a parameter or a variable, or used
-as a value, is reported the same way, and so is a `format:` left out.
+The same error reports a format named as the type of a field, a
+parameter or a variable, or used as a value. It also reports a `format:`
+left out.
 
 ## How to fix it
 

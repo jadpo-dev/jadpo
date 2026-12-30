@@ -5,9 +5,9 @@ A failure is raised with `throw` or `raise` instead of `reject`.
 ## Why Jadpo refuses it
 
 `throw` raises an error in JavaScript, Java, C#, Kotlin and Swift, and
-`raise` in Python and Ruby. A Jadpo callable raises one of its declared
-failures with `reject` and lists it in `fails`, so what can go wrong is in
-the signature, never something a call throws without saying.
+`raise` in Python and Ruby. Jadpo code raises one of its declared
+failures with `reject` and lists it in `fails`. So what can go wrong is
+in the signature, never something a call throws without saying.
 
 ## What it looks like
 

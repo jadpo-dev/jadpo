@@ -4,11 +4,12 @@ A query's `where:` or `where_present:` line holds a condition the database can't
 
 ## Why Jadpo refuses it
 
-A query's conditions become one SQL statement, so each has to be one the
-database can decide and an index can serve, and it has to give the same
-answer Jadpo's own code would. A condition that needs every record read in
-turn, or that PostgreSQL would answer differently from your code, is refused
-rather than left to slow down or disagree later.
+A query's conditions become one SQL statement. So the database has to be
+able to decide each one, using an index, and give the same answer
+Jadpo's own code would. Some conditions would need every record read in
+turn, and PostgreSQL would answer others differently from your code.
+Jadpo refuses those, rather than let the query slow down or disagree
+later.
 
 Some cases are about what each section holds: `where_present:` applies one
 comparison only when its value is there, and a query ranks by one search.

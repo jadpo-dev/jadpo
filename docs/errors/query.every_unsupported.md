@@ -10,7 +10,7 @@ query that returns a `List<T>`, a map layer or a list of groups. The other
 places a list is bounded take a number:
 
 - A page holds `size:` records at a time, and its cursor reaches the
-  rest, so a page of every record would be the whole list.
+  rest. A page of every record would be the whole list.
 - An include's `limit:` bounds the records it reads for each record it
   is included in.
 - A list ordered by `nearest` returns at most 100 records, since its

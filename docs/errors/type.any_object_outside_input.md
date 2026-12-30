@@ -10,12 +10,12 @@ package declares such a field as `AnyObject`, and your app gives it one of
 its own object types, which goes out as that type's JSON.
 
 That only works in one direction. Nothing records which type an
-`AnyObject` was given, so its JSON can't be read back as one. So
-`AnyObject` is written only as a field of a provider package's object type,
-`AnyObject` or `AnyObject?`, and only an operation's `input:` may hold that
-type. Your app's own types, signatures and variables name the type they
-mean, and an operation's answer, an event, an email, an entity or a
-webhook's reply never holds one.
+`AnyObject` was given, so its JSON can't be read back as one. So it may
+appear in one place only: a field of a provider package's object type,
+as `AnyObject` or `AnyObject?`, and only an operation's `input:` may
+hold that type. Your app's own types, signatures and variables name the
+type they mean. An operation's answer, an event, an email, an entity or
+a webhook's reply never holds one.
 
 ## What it looks like
 

@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -142,7 +142,13 @@ impl Sandbox {
 
     /// Runs a small program in it and confirms it is cut off.
     fn check(&self) -> Result<(), String> {
-        let tmp = std::env::temp_dir().join(format!("jadpo-verifier-check-{}", std::process::id()));
+        // Its own, since it is deleted while another check may be running.
+        static CHECKS: AtomicU64 = AtomicU64::new(0);
+        let tmp = std::env::temp_dir().join(format!(
+            "jadpo-verifier-check-{}-{}",
+            std::process::id(),
+            CHECKS.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&tmp).map_err(|error| error.to_string())?;
         let shell = tool("sh").ok_or_else(|| "there is no `sh`".to_string())?;
         let script = match self {

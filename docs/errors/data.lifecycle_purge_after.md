@@ -5,10 +5,10 @@ A lifecycle's `purge:` has an `after:` that isn't a positive duration or a `Dura
 ## Why Jadpo refuses it
 
 `after:` is how long a hidden record is kept before purge deletes it for
-good. It is written in place, as a duration such as `30d`, or read from a
-`Duration` setting. A period of nothing would delete a record the moment
-it is hidden, which is no different from deleting it, and anything that
-isn't a duration gives purge no period to count.
+good. Write it as a duration such as `30d`, or read it from a `Duration`
+setting. A period of nothing would delete a record the moment it is
+hidden, which is no different from deleting it. Anything that isn't a
+duration gives purge no period to count.
 
 ## What it looks like
 

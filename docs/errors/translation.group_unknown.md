@@ -58,9 +58,9 @@ next: jadpo fix  fixes this error for you, then checks again
 the fix itself.
 
 A package held in two versions at once is worded under each version's
-own key, so a group that uses the plain folder name then, or a version key
-while only one version is held, is refused too. The error says which key
-to use.
+own key. A group that uses the plain folder name is then refused too,
+and so is a version key while only one version is held. The error says
+which key to use.
 
 ## How to fix it
 

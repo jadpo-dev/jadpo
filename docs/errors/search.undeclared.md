@@ -4,12 +4,12 @@ A query searches an entity by words that has no `search:` section.
 
 ## Why Jadpo refuses it
 
-A query finds records by words only in the fields its entity's
-`search:` lists: that section is where the compiler gets the column of
-words it keeps up to date, its index and its language. Without one there
-is nothing to search, and Jadpo won't pick the fields for you, since
-which fields people search by, and which come first, is the entity's
-decision. Here `Todo` has no `search:`:
+A query finds records by words only in the fields its entity's `search:`
+lists. From that section the compiler gets the column of words it keeps
+up to date, its index and its language. Without one there is nothing to
+search. Which fields people search by, and which come first, is the
+entity's decision, so Jadpo won't pick them for you. Here `Todo` has no
+`search:`:
 
 ## What it looks like
 

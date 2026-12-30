@@ -5,10 +5,9 @@ You ran `jadpo config set`, or `jadpo config push` with values to ask for, where
 ## Why Jadpo refuses it
 
 `jadpo config set` takes a value only at a prompt, never as an argument
-or from a pipe, so a secret can't land in your shell's history, a log, a
-chat or your coding agent's context. Run where no one can type, such as
-by an agent or a script, it has nowhere to ask, so it refuses before
-asking.
+or from a pipe. That keeps a secret out of your shell's history, a log,
+a chat and your coding agent's context. When an agent or a script runs
+it, there is no one to type an answer, so it refuses before asking.
 
 Jadpo won't take the value another way for you: the point of the prompt
 is that only you see the secret.
@@ -69,8 +68,8 @@ carry on: `jadpo config check` shows the setting as `set` without
 showing the value.
 
 **If a script or a server gives the value**, set the variable in its
-environment, from its secret manager, and check it with the command
-that needs no terminal:
+environment, from its secret manager. Then check it with this command,
+which needs no terminal:
 
 ```sh
 jadpo config check

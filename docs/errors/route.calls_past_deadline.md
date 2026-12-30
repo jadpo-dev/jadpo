@@ -6,10 +6,10 @@ The outside calls a route makes could, at their slowest, take longer than the ro
 
 Every route has a deadline, 10 seconds unless `deadline:` sets another.
 At the deadline the route stops, commits nothing and answers 504. Each
-outside call can wait its `timeout:` on each of its attempts: a
-connection's call 3 seconds three times by default, unless the
-connection's `timeout:` and `retry: { attempts: }` say otherwise. An
-`ai` call counts its own `timeout:` and `attempts:` the same way.
+outside call can wait its `timeout:` on each of its attempts. By default
+a connection's call waits up to 3 seconds, three times, and the
+connection's `timeout:` and `retry: { attempts: }` change that. An `ai`
+call counts its own `timeout:` and `attempts:` the same way.
 
 Jadpo adds these up along the longest way through the route's action,
 the actions it calls included. When the sum is longer than the deadline,

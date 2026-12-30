@@ -4,11 +4,12 @@ The registry's verifier refused the release.
 
 ## Why Jadpo refuses it
 
-`jadpo package publish` asks the registry to release a repository at a tag.
-The registry's verifier fetches that commit and holds it to the whole
-publishing bar with the Jadpo release the package declares and the newest,
-and everything the registry shows is worked out from what it finds. A
-release that fails never reaches a releaser to confirm.
+`jadpo package publish` asks the registry to release a repository at a
+tag. The registry's verifier fetches that commit and runs every
+publishing check on it, once with the Jadpo release the package declares
+and once with the newest. Everything the registry shows is worked out
+from what it finds. A release that fails never reaches a person to
+confirm.
 
 `jadpo package publish` runs the bar here first, so this usually means
 something differs between the two: another Jadpo release, or files the

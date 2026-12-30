@@ -6,14 +6,14 @@ A route's `confirm:` holds something other than `Confirmation.passkey`, or no si
 
 `confirm:` makes a route run only once the signed-in person presents one
 of their own passkeys for that one request, so a stolen session or token
-isn't enough. `Confirmation.passkey` is the only way a route asks for that,
-and any other value is refused rather than read as no confirmation, since
-the route you meant to protect would then run without one.
+isn't enough. The only value it takes is `Confirmation.passkey`. Jadpo
+won't read any other value as no confirmation, since the route you meant
+to protect would then run without one.
 
 It also needs a person to confirm. A route open to anyone reads no
-credential, so nobody is signed in whose passkey it could be, and a route
-that passes on `current_principal.service` runs for a service, which signs
-in with its key and holds no passkey.
+credential, so no one is signed in whose passkey it could be. A route
+that passes on `current_principal.service` runs for a service, which
+signs in with its key and holds no passkey.
 
 ## What it looks like
 

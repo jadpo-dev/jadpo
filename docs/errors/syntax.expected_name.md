@@ -124,7 +124,7 @@ type Pair = Object {
 The member is now `first`, and it can be read as `pair.first`.
 
 **If a folder's name is a reserved word**, rename the folder after the
-business area it covers, and write the new name wherever the old one names
+business area it covers. Write the new name wherever the old one names
 the domain:
 
 ```jadpo fragment

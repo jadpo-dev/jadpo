@@ -4,10 +4,10 @@ A device couldn't be reached to take it off the fabric, and `jadpo matter remove
 
 ## Why Jadpo refuses it
 
-Taking a device off the fabric needs the device's help: it deletes the
+Taking a device off the fabric needs the device's help. It deletes the
 certificate Jadpo issued it, and from then on it answers nothing signed
 by the fabric. A device that is switched off, out of range or broken
-can't be told, and keeps that certificate, so Jadpo keeps its record
+can't be told, and keeps that certificate. So Jadpo keeps its record
 too, rather than forget a device that may still answer to your fabric.
 Forgetting it anyway is your call, since only resetting the device takes
 the certificate off it.

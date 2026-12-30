@@ -4,13 +4,15 @@ A seed was run against a database that isn't on this machine, which may be produ
 
 ## Why Jadpo refuses it
 
-A seed is data for development: a few records to try the app with,
-made by calling your app's own actions. Data a production database
-needs comes from a migration's backfill, which every database gets the
-same way, in order, once. So `jadpo seed` runs only against a database
-on this machine, reached through a Unix socket, `localhost`,
-`127.0.0.1` or `::1`, and refuses any other before it runs anything,
-since one elsewhere may hold real people's data.
+A seed is data for development: a few records to try the app with, made
+by calling your app's own actions. Data a production database needs
+comes from a migration's backfill, which every database gets the same
+way, in order, once.
+
+So `jadpo seed` runs only against a database on this machine, reached
+through a Unix socket, `localhost`, `127.0.0.1` or `::1`. A database
+anywhere else may hold real people's data, so the command refuses it
+before it runs anything.
 
 Jadpo won't decide that a database elsewhere is safe to seed. Only you
 know whether it is a server you can throw away.

@@ -49,11 +49,11 @@ The question is whether your type means what the standard type means.
 jadpo fix Uuid swap
 ```
 
-Your declaration goes, every reference to it now means the standard type,
-and each field the shape matched is read by the standard field's name. A
-type that is already stored, or in an API's record, also gets the data
-migration and its records brought up to date, and a person accepts the
-change as any API or data change.
+Your declaration goes, and every reference to it now means the standard
+type. Each field whose shape matched is read by the standard field's
+name. If the type is already stored, or in an API's record, the data
+migration is written too and the records are brought up to date. A
+person accepts the change as they would any API or data change.
 
 **If it means something else**, rename it:
 

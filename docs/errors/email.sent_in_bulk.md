@@ -11,12 +11,16 @@ a one-click unsubscribe and isn't sent to anyone who used it. Sending it as
 an `EmailMessage` would skip both, and mail providers send a sender's mail
 to spam when its readers can't stop what they didn't ask for.
 
-Jadpo can't read what an email means, so it looks at how it is sent: an
-email emitted for each item of a `for` loop, or by the action a batch's
-`each:` calls, with nothing in it but `to:` and `locale:` differing from
-one item to the next. An email that names each person's own book or total
-is never reported. A notice can rightly tell everyone the same thing, such
-as a service outage, so you can keep the code and say why.
+Jadpo can't read what an email means, so it looks at how it is sent. It
+reports an email when both of these hold:
+
+- It is emitted for each item of a `for` loop, or by the action a
+  batch's `each:` calls.
+- Only its `to:` and `locale:` differ from one item to the next.
+
+An email that names each person's own book or total is never reported. A
+notice can rightly tell everyone the same thing, such as a service
+outage, so you can keep the code and say why.
 
 ## What it looks like
 

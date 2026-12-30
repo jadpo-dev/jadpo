@@ -49,9 +49,9 @@ check failed: 1 error, 3 files
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-An email needs them too, for its subject: the subject is the email's member in
-its domain's language files, so there is nothing to send it with until a
-locale words it.
+An email needs them too, for its subject. The subject is the email's
+member in its domain's language files, so there is nothing to send it
+with until a locale words it.
 
 ```jadpo check project=e-tr-locales-required-email file=app.jadpo hidden
 application {}

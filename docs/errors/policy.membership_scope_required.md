@@ -4,12 +4,12 @@ A `membership:` doesn't say what the role is held in.
 
 ## Why Jadpo refuses it
 
-A membership is what turns an enum into a role someone holds, and it says
-three things: where the role is held (`scope:`), who holds it (`member:`) and
-which field holds it (`role:`). A role means different things depending on
-where it is held: a steward of one company, or a steward of the whole
-application. Jadpo won't guess which you meant, because that decides which
-records the role reaches.
+A membership turns an enum into a role someone holds. It says where the
+role is held (`scope:`), who holds it (`member:`) and which field holds
+it (`role:`). A role means different things depending on where it is
+held: a steward of one company, or a steward of the whole application.
+Jadpo won't guess which you meant, because that decides which records
+the role reaches.
 
 ## What it looks like
 

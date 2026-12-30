@@ -4,10 +4,10 @@ A field with `generated:` isn't a required `Instant`.
 
 ## Why Jadpo refuses it
 
-A generated field is stamped by the store with the operation's clock, on
-create or on every change. What the clock gives is a time, so the field
-has to be an `Instant` and a required one: every record has that time, and
-`none` would never be written.
+The store fills in a generated field with the operation's clock, on
+create or on every change. The clock gives a time, so the field has to
+be an `Instant`. It has to be a required one too, because every record
+has that time and `none` would never be written.
 
 ## What it looks like
 

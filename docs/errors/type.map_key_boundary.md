@@ -4,11 +4,11 @@ An `Input` or an `Output` holds a map keyed by a type built on something other t
 
 ## Why Jadpo refuses it
 
-An `Input` or an `Output` crosses a boundary as JSON, where a map is an
-object and an object's keys are text. A key built on a time, a number or
-an enum would have to be written as text one way and read back another,
-and two keys that print the same would clash. Jadpo won't pick a text
-form for the key, because a client reads it.
+An `Input` or an `Output` is sent as JSON, where a map is an object and
+an object's keys are text. A key built on a time, a number or an enum
+would have to be written as text one way and read back another, and two
+keys that print the same would clash. Jadpo won't pick a text form for
+the key, because a client reads it.
 
 ## What it looks like
 

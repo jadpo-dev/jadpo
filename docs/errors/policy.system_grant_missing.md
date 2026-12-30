@@ -11,15 +11,15 @@ anyone may call reaches has to name `Access.public`. A list can fail that
 in three ways:
 
 - **It names `Access.public` and not `Access.system`.** `Access.public`
-  tests no caller, so without this check the work would run, on a list
-  that never said background work may change these records.
-- **It grants nobody.** A create, read, update or delete no list grants
-  anyone can only be refused, and without this check you would first see
-  that once it was deployed, as a delivery that failed.
-- **It names only people.** A user field, a role, `Access.authenticated`,
-  a line under `actions:` without `Access.system`, or a listed query,
-  whose line can't name it. The system is none of these, so reaching one
-  fails the delivery too.
+  tests no caller. Without this check the work would run, though nothing
+  in the list said that background work may change these records.
+- **It grants nobody.** A create, read, update or delete that no list
+  grants anyone can only be refused. Without this check you would first
+  see that once the app was deployed, as a delivery that failed.
+- **It names only people.** That means a user field, a role,
+  `Access.authenticated`, a line under `actions:` without
+  `Access.system`, or a listed query, whose line can't name it. The
+  system is none of these, so reaching one fails the delivery too.
 
 Jadpo won't choose the fix for you. Granting `Access.system` lets your
 app's background work change these records, which is a decision about
@@ -223,11 +223,12 @@ check failed: 1 error, 1 file
 ```
 
 A command to a Matter device is an update of the record its endpoint was
-read from, so that record's `update:` names `Access.system`. One to an
-endpoint read from no record, such as one an action is given or one from
-an event's `Matter.Device`, and any call on `home.devices`, needs a line
-under `actions:` that names it
-([Commands to a Matter device](../language/09-policy.md#commands-to-a-matter-device)).
+read from, so that record's `update:` names `Access.system`. An endpoint
+may come from no record, such as one an action is given, or one from an
+event's `Matter.Device`. A command to one of those, and any call on
+`home.devices`, needs a line under `actions:` that names `Access.system`
+([Commands to a Matter
+device](../language/09-policy.md#commands-to-a-matter-device)).
 
 The magic-link `send:` action, a webhook's reply action and the
 `on_first_sign_in:` action run as the system too, and are checked the

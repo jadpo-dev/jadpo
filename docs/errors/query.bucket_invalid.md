@@ -4,15 +4,18 @@ A `temporal.bucket`'s `every:` isn't a duration written out that divides a day e
 
 ## Why Jadpo refuses it
 
-`temporal.bucket(F, every:)` gives the start of the span of `every:` an
-instant falls in, each span starting at a whole multiple of it since
-midnight UTC. A span that divides a day lines up with every UTC midnight,
-so a report worked out by the database and code working from the records
-give the same starts, on every target, with no time zone database. A
-span that doesn't divide a day would start at a different time of day
-each day, and one that isn't whole seconds has starts PostgreSQL and the
-runtime don't share. The span is read while compiling, so it is written
-at the call, never a value.
+`temporal.bucket(F, every:)` puts an instant into a span of `every:`,
+and gives the time the span starts. Spans start at whole multiples of
+`every:` since midnight UTC. A span that divides a day lines up with
+every UTC midnight. A report worked out by the database, and code
+working from the records, then give the same starts on every target,
+with no time zone database.
+
+Other spans don't work that way. One that doesn't divide a day would
+start at a different time of day each day, and one that isn't whole
+seconds has starts PostgreSQL and Jadpo's own code don't share. The span
+is read while compiling, so it is written at the call, never passed as a
+value.
 
 ## What it looks like
 
@@ -126,9 +129,9 @@ Each reading is now counted in the five minutes from 00:00, 00:05, and
 so on through each day, UTC.
 
 **If the span is a day or a month in a zone**, keep the day as a
-`CalendarDate` field and group by it, or by `temporal.month` or
-`temporal.year` of it
-([The groups](../language/06-reads-and-writes.md#the-groups)):
+`CalendarDate` field. Group by it, or by `temporal.month` or
+`temporal.year` of it ([The
+groups](../language/06-reads-and-writes.md#the-groups)):
 
 ```jadpo check project=e-bucket-invalid-fix-2
 entity Measurement {

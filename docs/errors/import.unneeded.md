@@ -5,10 +5,15 @@ A file imports a name it already sees without a `use` line, such as a built-in o
 ## Why Jadpo refuses it
 
 A `use` line tells a reader where a name lives. Some names need no such
-line, because where they live is already plain: built-in types and the
-standard library, what the file declares itself, what a test file's
-subject declares, and the file's own domain. An import of one of them
-says nothing, and suggests the name lives somewhere it doesn't.
+line, because where they live is already plain:
+
+- built-in types and the standard library
+- what the file declares itself
+- what a test file's subject declares
+- the file's own domain
+
+An import of one of them says nothing, and suggests the name lives
+somewhere it doesn't.
 
 ## What it looks like
 

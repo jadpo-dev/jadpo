@@ -65,9 +65,9 @@ jadpo package check
 
 The `behaviour` row passes, and the entry leaves the change record.
 
-**If the last release was wrong**, mark the change a fix in the new
-version's section of `CHANGELOG.md`, beneath the list Jadpo writes, saying
-why it had to change:
+**If the last release was wrong**, mark the change as a fix in
+`CHANGELOG.md`. In the new version's section, beneath the list Jadpo
+writes, say why it had to change:
 
 ```markdown
 ## 2.0.1
@@ -81,8 +81,8 @@ The `behaviour` row passes with "marked a fix", and the release shows the
 reason beside the entry, so whoever upgrades can read it.
 
 **If the change is worth having but the last release wasn't wrong**,
-publish it as a new package, `Postcodes.v3`, in a folder of its own: its
-`package.jadpo` names `Postcodes.v3`. Run the bar there:
+publish it as a new package, `Postcodes.v3`, in a folder of its own. Its
+`package.jadpo` names `Postcodes.v3`. Run the publishing checks there:
 
 ```sh
 jadpo package check

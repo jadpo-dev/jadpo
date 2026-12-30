@@ -6,13 +6,15 @@ Something other than an action emits, or what is emitted isn't an event or an em
 
 An emitted event is saved in the same database transaction as an
 action's writes, and handed to its subscribers only once that
-transaction commits; if the action fails, the event is thrown away. A
+transaction commits. If the action fails, the event is thrown away. A
 function, a query, a test, a fixture or a seed has no transaction to
-save it in, so only an action emits. A function is pure, so it returns
-the event for the action that calls it to emit; a test, a fixture or a
-seed emits by calling an action. What `emit` is given must be an event, a type with the
-`Event` base, or an email to send, since only those have a contract its
-subscribers or the mail service can read.
+save it in, so only an action emits. A function returns the event for
+the action that calls it to emit. A test, a fixture or a seed calls an
+action that emits.
+
+What `emit` is given must be an email to send, or an event, which is a
+type with the `Event` base. Nothing else has a contract its subscribers
+or the mail service can read.
 
 ## What it looks like
 

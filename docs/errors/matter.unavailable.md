@@ -4,16 +4,19 @@ The running app couldn't be asked about its Matter devices, because it isn't run
 
 ## Why Jadpo refuses it
 
-Every `jadpo matter` action but `fabric new` and `fabric rotate`, and
-`jadpo thread` on its own, asks the running app, which holds the fabric and
-runs its Thread radio, never the devices or the radio themselves: in development the
-project's running `jadpo dev`, and with `--deployable <name>` a native
-deployable running on this machine. Each listens on a socket only the
-app's user can reach. When nothing answers there, there is nothing to
-ask, and Jadpo won't reach the devices behind the app's back, since the
-app is the fabric's one controller. Nor does it ask through a folder that
-belongs to another user, that others can change or that is a link, since
-whoever answers there might not be the app and could take a pairing code.
+The running app holds the fabric and runs its Thread radio. So
+`jadpo thread` on its own, and every `jadpo matter` action except
+`fabric new` and `fabric rotate`, asks the app, never the devices or the
+radio themselves. In development that is the project's running
+`jadpo dev`. With `--deployable <name>`, it is a native deployable
+running on this machine.
+
+The app listens on a socket only its own user can reach. When nothing
+answers there, Jadpo won't reach the devices behind the app's back,
+since the app is the fabric's one controller. It also won't ask through
+a folder that belongs to another user, that others can change or that is
+a link. Whoever answers there might not be the app, and could take a
+pairing code.
 
 ## What it looks like
 
@@ -94,8 +97,8 @@ A deployable that logged `matter.control_failed` as it started says why it
 couldn't listen.
 
 **If the folder isn't yours alone**, make one that only the user the app
-runs as can open, and give it to the app and the command, both run as that
-user:
+runs as can open. Give it to both the app and the command, and run both
+as that user:
 
 ```sh
 mkdir -m 700 "$HOME/matter-sockets"
@@ -114,9 +117,10 @@ jadpo matter fabric show
 
 It answers once one of those requests has ended.
 
-**If the device's pairing window is already open**, opened by another app or
-the device's own button, wait for it to close, 15 minutes at most, or close it
-where it was opened, then share the device again:
+**If the device's pairing window is already open**, opened by another
+app or the device's own button, wait for it to close, which takes 15
+minutes at most. Or close it where it was opened. Then share the device
+again:
 
 ```sh
 jadpo matter share 4c1e77a0

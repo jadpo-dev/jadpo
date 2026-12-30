@@ -61,8 +61,8 @@ the fix itself.
 ## How to fix it
 
 **If people change todos from a copy they read earlier**, give `Todo` a
-version, send it out with the record and back with the change, and map
-a stale one in `conflict:`:
+version. Send it out with the record and back with the change, and map a
+stale one in `conflict:`:
 
 ```jadpo fragment
 entity Todo {

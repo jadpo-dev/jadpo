@@ -5,14 +5,15 @@ An API lists an origin on another site, but its only way in for people is the br
 ## Why Jadpo refuses it
 
 The browser session's cookie is `SameSite=Strict`, so a browser sends it
-only on a request from the same site as the API
-([Calls from another origin](../language/07-http.md#calls-from-another-origin)).
-An origin written as text, such as a desktop app's `tauri://localhost`, is
-never `http` or `https`, so it is always on another site. A person using
-it can't sign in by browser session, and the API accepts no API token or
-external token, so the app can call only the routes anyone may call.
-Whether that is all it needs is a judgement call, so Jadpo reports it and
-lets you decline it with a reason.
+only on a request from the same site as the API ([Calls from another
+origin](../language/07-http.md#calls-from-another-origin)). An origin
+written as text, such as a desktop app's `tauri://localhost`, is never
+`http` or `https`, so it is always on another site.
+
+A person using that app can't sign in by browser session, and this API
+accepts no API token or external token. So the app can call only the
+routes anyone may call. That may be all it needs, so Jadpo reports it
+and lets you decline it with a reason.
 
 ## What it looks like
 

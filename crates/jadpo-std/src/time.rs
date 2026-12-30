@@ -4,7 +4,7 @@
 //! a day being exactly 24 hours.
 
 use std::cmp::Ordering;
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 /// A length of time, to the millisecond.
 #[derive(
@@ -382,40 +382,70 @@ pub fn clock_millis(text: &str) -> Option<u32> {
     Some(((hour * 60 + minute) * 60 + second) * 1000 + millis)
 }
 
+/// `number` in `places` digits, with zeros before it; as many as it takes
+/// when it needs more, and its sign when it is negative. A list writes two
+/// instants a row, so the digits go straight into the text they are part of,
+/// never through a text of their own (chunk 9.4b).
+fn push_padded(number: i64, places: u32, out: &mut String) {
+    if !(0..10i64.pow(places)).contains(&number) {
+        let _ = write!(out, "{number:0width$}", width = places as usize);
+        return;
+    }
+    for place in (0..places).rev() {
+        let digit = u32::try_from(number / 10i64.pow(place) % 10).unwrap_or(0);
+        out.push(char::from_digit(digit, 10).unwrap_or('0'));
+    }
+}
+
 /// `2026-10-25`.
 pub fn format_date(epoch_day: i32) -> String {
-    let (year, month, day) = civil_from_epoch_day(i64::from(epoch_day));
-    format!("{year:04}-{month:02}-{day:02}")
+    let mut out = String::with_capacity("2026-10-25".len());
+    push_date(i64::from(epoch_day), &mut out);
+    out
+}
+
+fn push_date(epoch_day: i64, out: &mut String) {
+    let (year, month, day) = civil_from_epoch_day(epoch_day);
+    push_padded(year, 4, out);
+    out.push('-');
+    push_padded(month, 2, out);
+    out.push('-');
+    push_padded(day, 2, out);
 }
 
 /// `2026-10-25T08:30:00Z`, with milliseconds only when it has some.
 pub fn format_instant(millis: i64) -> String {
-    let epoch_day = millis.div_euclid(86_400_000);
+    let mut out = String::with_capacity("2026-10-25T08:30:00.000Z".len());
+    push_date(millis.div_euclid(86_400_000), &mut out);
+    out.push('T');
     let clock = millis.rem_euclid(86_400_000);
-    let (year, month, day) = civil_from_epoch_day(epoch_day);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{}Z",
-        format_clock(u32::try_from(clock).unwrap_or(0), true)
-    )
+    push_clock(u32::try_from(clock).unwrap_or(0), true, &mut out);
+    out.push('Z');
+    out
 }
 
 /// A clock time, `08:30` or `08:30:15.250`: seconds only when there are
 /// some.
 pub fn format_clock_time(millis: u32) -> String {
-    format_clock(millis, false)
+    let mut out = String::with_capacity("08:30:15.250".len());
+    push_clock(millis, false, &mut out);
+    out
 }
 
-fn format_clock(millis: u32, seconds: bool) -> String {
+fn push_clock(millis: u32, seconds: bool, out: &mut String) {
     let (hour, minute) = (millis / 3_600_000, millis / 60_000 % 60);
     let (second, rest) = (millis / 1000 % 60, millis % 1000);
-    let mut out = format!("{hour:02}:{minute:02}");
+    push_padded(i64::from(hour), 2, out);
+    out.push(':');
+    push_padded(i64::from(minute), 2, out);
     if seconds || second != 0 || rest != 0 {
-        out.push_str(&format!(":{second:02}"));
+        out.push(':');
+        push_padded(i64::from(second), 2, out);
     }
     if rest != 0 {
-        out.push_str(&format!(".{rest:03}"));
+        out.push('.');
+        push_padded(i64::from(rest), 3, out);
     }
-    out
 }
 
 #[cfg(test)]
@@ -454,6 +484,52 @@ mod tests {
             Some("09:00")
         );
         assert_eq!(clock_millis("24:00"), None);
+    }
+
+    /// Each part has its zeros before it, in every day of 400 years, every
+    /// second of a day, and outside the years of four digits (chunk 9.4b).
+    #[test]
+    fn dates_and_clocks_are_padded_as_formatting_each_part_pads_them() {
+        let date = |day: i64| {
+            let (year, month, day) = civil_from_epoch_day(day);
+            format!("{year:04}-{month:02}-{day:02}")
+        };
+        let clock = |millis: u32, seconds: bool| {
+            let (hour, minute) = (millis / 3_600_000, millis / 60_000 % 60);
+            let (second, rest) = (millis / 1000 % 60, millis % 1000);
+            let mut out = format!("{hour:02}:{minute:02}");
+            if seconds || second != 0 || rest != 0 {
+                out += &format!(":{second:02}");
+            }
+            if rest != 0 {
+                out += &format!(".{rest:03}");
+            }
+            out
+        };
+        let years = [-1_000_000, -800_000, -719_600, 0, 2_932_800, 3_000_000];
+        for day in (-73_049..73_049).chain(years.into_iter().flat_map(|day| day..day + 200)) {
+            assert_eq!(format_date(day), date(i64::from(day)), "day {day}");
+            let at = i64::from(day) * 86_400_000;
+            let written = format!("{}T00:00:00Z", date(i64::from(day)));
+            assert_eq!(format_instant(at), written);
+            let before = format!("{}T23:59:59.999Z", date(i64::from(day) - 1));
+            assert_eq!(format_instant(at - 1), before);
+        }
+        let seconds = (0..86_400).map(|second| second * 1000);
+        for millis in seconds.chain(0..2000).chain([86_400_000, u32::MAX]) {
+            for millis in [millis, millis.saturating_add(7), millis.saturating_add(250)] {
+                assert_eq!(format_clock_time(millis), clock(millis, false));
+                if millis < 86_400_000 {
+                    let written = format!("1970-01-01T{}Z", clock(millis, true));
+                    assert_eq!(format_instant(i64::from(millis)), written);
+                }
+            }
+        }
+        for far in [i64::MIN, i64::MAX] {
+            let (day, rest) = (far.div_euclid(86_400_000), far.rem_euclid(86_400_000));
+            let written = format!("{}T{}Z", date(day), clock(rest as u32, true));
+            assert_eq!(format_instant(far), written);
+        }
     }
 
     #[test]

@@ -5,10 +5,11 @@ A constant `jadpo config move` was asked to make a setting has a type one enviro
 ## Why Jadpo refuses it
 
 A setting is read from one environment variable when the application
-starts, so its type has to be one a single piece of text decodes as: a
-text, a number, a date, an enum. A list holds any number of values and
-an object several fields, and Jadpo won't invent a format to pack them
-into one variable. So the move is refused and nothing changes.
+starts. So its type has to be one that a single piece of text can hold:
+a text, a number, a date or an enum, for example. A list holds any
+number of values and an object several fields, and Jadpo won't invent a
+format to pack them into one variable. So the move is refused and
+nothing changes.
 
 ## What it looks like
 
@@ -90,8 +91,8 @@ config move refused: nothing changed
 
 The question is what a deployment needs to change.
 
-**If it only needs to turn a way to sign in on or off**, keep the list
-a constant and add a `Bool` setting for each one that varies, by hand:
+**If it only needs to turn a way to sign in on or off**, keep the list a
+constant. Then, by hand, add a `Bool` setting for each way that varies:
 
 ```jadpo check project=e-move-type-flags file=config.jadpo
 config {

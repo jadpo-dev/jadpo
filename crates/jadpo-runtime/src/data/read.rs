@@ -98,6 +98,38 @@ pub(crate) async fn read(
     read_as(ctx, plan, json, args, site, PageCursor::Next).await
 }
 
+/// Whether [`read`] runs one statement for `plan`, whatever it finds, and
+/// asks nothing of its transaction after: every field that could make it
+/// read again is named, so one added to a plan is decided here too.
+pub(crate) fn one_statement(plan: &ReadPlan) -> bool {
+    let ReadPlan {
+        settings,
+        select,
+        recheck,
+        decided,
+        redis,
+        engine,
+        writes,
+        // Each is its one statement's: how many rows it asks for, and what
+        // they become.
+        store: _,
+        cardinality: _,
+        page: _,
+        missing: _,
+        layer: _,
+        every: _,
+        // Asked before the statement, not after.
+        gate: _,
+    } = plan;
+    settings.is_empty()
+        && select.includes.is_empty()
+        && recheck.is_none()
+        && decided.is_none()
+        && redis.is_none()
+        && engine.is_none()
+        && !writes
+}
+
 /// The cursor a page gives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PageCursor {
@@ -160,6 +192,9 @@ pub(crate) async fn read_as(
     let result = {
         // A statement that changes what it reads (chunk F3) runs in the
         // action's transaction as a write.
+        let last = ctx
+            .boundary()
+            .is_some_and(crate::boundary::Boundary::one_read);
         let transaction = if plan.writes {
             ctx.transaction(&plan.store).await
         } else {
@@ -169,6 +204,9 @@ pub(crate) async fn read_as(
             Ok(transaction) => transaction,
             Err(error) => return Err(refused(ctx, error, site)),
         };
+        if last {
+            transaction.last();
+        }
         run_read(transaction, plan, &env).await
     };
     crate::logging::read(ctx, env.accessed.take());
@@ -1830,7 +1868,7 @@ pub fn from_sql(sql: &SqlValue, column: &Column) -> Result<Value, String> {
         },
         (SqlValue::Text(text), Column::Text) => Value::text(text),
         (SqlValue::Bytes(bytes), Column::Bytes) => Value::Bytes(Rc::from(bytes.as_slice())),
-        (SqlValue::Uuid(bytes), Column::Uuid) => Value::uuid(&uuid_text(bytes)),
+        (SqlValue::Uuid(bytes), Column::Uuid) => uuid_value(bytes),
         (SqlValue::Timestamp(micros), Column::Instant) => Value::Instant(micros.div_euclid(1000)),
         (SqlValue::Date(day), Column::Date) => Value::Date(*day),
         // By the name each variant was born with, where any differs from
@@ -1873,6 +1911,12 @@ pub fn from_sql(sql: &SqlValue, column: &Column) -> Result<Value, String> {
             return Err(format!("a `{:?}` column read as {column:?}", sql.ty()));
         }
     })
+}
+
+/// A stored UUID's value: its text as [`uuid_text`] writes it, which is
+/// already the lowercase a value keeps ([`Value::uuid`]).
+fn uuid_value(bytes: &[u8; 16]) -> Value {
+    Value::Uuid(Rc::from(uuid_text(bytes)))
 }
 
 /// The value of the field whose column is at `at` of `row`: the column's
@@ -1937,7 +1981,7 @@ pub(crate) fn opened_value(
             SqlValue::Null(_) => Ok(Value::None),
             SqlValue::Bool(flag) => Ok(Value::Bool(*flag)),
             SqlValue::Bytes(bytes) => Ok(Value::Bytes(Rc::from(bytes.as_slice()))),
-            SqlValue::Uuid(bytes) => Ok(Value::uuid(&uuid_text(bytes))),
+            SqlValue::Uuid(bytes) => Ok(uuid_value(bytes)),
             SqlValue::Timestamp(micros) => Ok(Value::Instant(micros.div_euclid(1000))),
             // A `LocalTime` and a `LocalDateTime`, as microseconds, and a
             // range as its ends and whether it holds its upper one (chunk
@@ -2119,15 +2163,18 @@ fn widen(value: SqlValue) -> SqlValue {
     }
 }
 
-/// A UUID's 16 bytes from its text.
-/// A UUID as text: lowercase hexadecimal in groups of 8-4-4-4-12.
+/// A UUID as text: lowercase hexadecimal in groups of 8-4-4-4-12. A list
+/// makes one for each row's id, so each digit is written straight into the
+/// one text, never formatted into a text of its own (chunk 9.4b).
 pub fn uuid_text(bytes: &[u8; 16]) -> String {
     let mut out = String::with_capacity(36);
     for (i, byte) in bytes.iter().enumerate() {
         if matches!(i, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        out.push_str(&format!("{byte:02x}"));
+        for digit in [byte >> 4, byte & 0x0f] {
+            out.push(char::from_digit(u32::from(digit), 16).unwrap_or('0'));
+        }
     }
     out
 }
@@ -2319,6 +2366,85 @@ pub mod cursor {
 mod tests {
     use super::*;
 
+    /// Only a read that can't read again ends its transaction with its
+    /// statement: each thing that makes one read more keeps it open.
+    #[test]
+    fn a_read_that_may_read_again_is_not_one_statement() {
+        let select = Select {
+            sql: "SELECT 1".into(),
+            unpoliced: None,
+            permitted: Some(0),
+            params: Vec::new(),
+            columns: Vec::new(),
+            held: Vec::new(),
+            record: Record {
+                ty: "Note".into(),
+                fields: Vec::new(),
+            },
+            includes: Vec::new(),
+            versions: None,
+            sensitive: None,
+            rules: Vec::new(),
+        };
+        let recheck = Recheck {
+            checks: Vec::new(),
+            order: None,
+            limit: None,
+        };
+        let plan = ReadPlan {
+            store: "main".into(),
+            settings: Vec::new(),
+            cardinality: Cardinality::Page,
+            select: select.clone(),
+            page: None,
+            missing: None,
+            recheck: None,
+            layer: false,
+            decided: None,
+            gate: None,
+            redis: None,
+            every: Some(jadpo_std::read::EVERY_MOST),
+            engine: None,
+            writes: false,
+        };
+        assert!(one_statement(&plan));
+        let again: [fn(&mut ReadPlan, &Select, &Recheck); 6] = [
+            |plan, _, _| plan.settings.push("SET LOCAL hnsw.ef_search = 100".into()),
+            |plan, select, _| {
+                plan.select.includes.push(jadpo_std::read::IncludeRead {
+                    shape: jadpo_std::read::IncludeShape::List,
+                    key: 0,
+                    select: select.clone(),
+                    recheck: None,
+                });
+            },
+            |plan, _, recheck| plan.recheck = Some(recheck.clone()),
+            |plan, select, recheck| {
+                plan.decided = Some(jadpo_std::read::Decided {
+                    select: select.clone(),
+                    recheck: recheck.clone(),
+                    id: 0,
+                });
+            },
+            |plan, _, _| {
+                plan.engine = Some(Box::new(jadpo_std::search::EngineRead {
+                    entity: "Note".into(),
+                    phrase: (0, Vec::new()),
+                    filters: Vec::new(),
+                    id_column: 0,
+                    limit: None,
+                    on_postgres: String::new(),
+                }));
+            },
+            |plan, _, _| plan.writes = true,
+        ];
+        for (at, change) in again.into_iter().enumerate() {
+            let mut plan = plan.clone();
+            change(&mut plan, &select, &recheck);
+            assert!(!one_statement(&plan), "change {at}");
+        }
+    }
+
     #[test]
     fn a_statement_the_store_refused_is_jadpos_mistake() {
         let places = crate::Places::new();
@@ -2382,6 +2508,18 @@ mod tests {
         let uuid = Value::uuid("0192f0c4-3b5e-7c1a-9d2e-4f6a8b0c1d2e");
         let sql = to_sql(&uuid, SqlType::Uuid).unwrap();
         assert_eq!(from_sql(&sql, &Column::Uuid).unwrap(), uuid);
+        // Every byte as its two lowercase digits, in its place.
+        for n in 0..=u8::MAX {
+            let bytes: [u8; 16] = std::array::from_fn(|at| n.wrapping_add(17 * at as u8));
+            let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+            let groups = [0..4, 4..6, 6..8, 8..10, 10..16].map(|group| hex[group].concat());
+            let text = groups.join("-");
+            assert_eq!(uuid_text(&bytes), text);
+            let Value::Uuid(read) = from_sql(&SqlValue::Uuid(bytes), &Column::Uuid).unwrap() else {
+                panic!("a UUID");
+            };
+            assert_eq!(*read, *text);
+        }
         let instant = Value::Instant(1_760_000_000_123);
         let sql = to_sql(&instant, SqlType::Timestamp).unwrap();
         assert_eq!(from_sql(&sql, &Column::Instant).unwrap(), instant);

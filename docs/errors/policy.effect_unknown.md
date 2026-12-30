@@ -4,10 +4,10 @@ A `policy:`, a `membership:` or root `policy { }` holds something that isn't one
 
 ## Why Jadpo refuses it
 
-An entity's `policy:` has four grants, `create`, `read`, `update` and `delete`,
-and may name its `tenant:`. Every action takes its permission from those four,
-so a new word like `publish` would be a grant nothing ever checks: it would
-read like protection and protect nothing.
+An entity's `policy:` has four grants, `create`, `read`, `update` and
+`delete`, and may name its `tenant:`. Every action takes its permission
+from those four. Nothing would ever check a new word like `publish`, so
+it would read like protection and protect nothing.
 
 The other blocks are as fixed. A membership holds `scope:`, `member:`, `role:`
 and `requires:`, and root `policy { }` holds `tenant:`, `actions:` and

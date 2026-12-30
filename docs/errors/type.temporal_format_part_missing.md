@@ -4,11 +4,11 @@ Your code formats a `LocalTime` or a `LocalDateTime` with a format that shows a 
 
 ## Why Jadpo refuses it
 
-A `LocalTime` is a clock time with no date or zone, and a `LocalDateTime`
-a date and a clock time with no zone, so `text.format` shows each only in
-a format of the parts it has. A format showing a date is refused for a
-`LocalTime`, and one showing a zone for either. Nothing is made up to fill
-the part, as
+A `LocalTime` is a clock time with no date or zone, and a
+`LocalDateTime` a date and a clock time with no zone. So `text.format`
+shows each only in a format of the parts it has. A format showing a date
+is refused for a `LocalTime`, and one showing a zone for either. Jadpo
+makes nothing up to fill the part, just as
 [`type.temporal_format_requires_time`](../errors/type.temporal_format_requires_time.md)
 refuses a clock time for a date.
 

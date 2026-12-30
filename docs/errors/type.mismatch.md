@@ -7,7 +7,7 @@ A value of one type is used where a different type is required.
 Every named type says what its values mean and which rules they follow.
 A value can stand in only for its own type, or for a type it builds on.
 Going the other way, such as from a plain `Int` to a `Stock`, always
-goes through a constructor, which checks the target's rules, so a value
+goes through a constructor, which checks the target's rules. So a value
 never takes on a type whose rules nobody checked.
 
 ## What it looks like
@@ -47,9 +47,10 @@ next: jadpo fix  fixes this error for you, then checks again
 the fix itself.
 
 Where an object is required, the error shows its shape and the value
-written out. A text goes in the one field that can't be `none`, and every
-other field is given as `none`, as an edit your coding agent can apply; a
-standard type's page is one command away:
+written out as one. A text goes in the one field that can't be `none`,
+and every other field is given as `none`. Your coding agent can apply
+that as an edit. The error also names the command that shows a standard
+type's page:
 
 ```jadpo check project=e-mismatch-object expect=type.mismatch
 function author() -> PersonName {
@@ -120,10 +121,14 @@ other fields stay where they are.
 
 **If each item of a list converts to the required item**, map the list.
 A list never widens, so a list of one type goes where a list of another
-is required only through `list.map`. When each item has one field of the
-required type, has every field the required object is built from, or
-becomes the required type through a constructor that can't fail, the
-error writes the `list.map` out, as an edit:
+is required only through `list.map`. The error writes the `list.map`
+out, as an edit, when each item does one of these:
+
+- It has one field of the required type.
+- It has every field the required object is built from.
+- It becomes the required type through a constructor that can't fail.
+
+For example:
 
 ```jadpo check project=e-mismatch-list expect=type.mismatch
 type BookTitle = Text {

@@ -4,10 +4,10 @@ A function, a constant or other pure code reads a flag, which only an action, a 
 
 ## Why Jadpo refuses it
 
-A flag's value is worked out for whoever is calling, and can change while
-the app runs. A function gives the same result for the same arguments,
-so a flag read inside one would make it give different answers for the
-same call, and its tests would no longer say what it does.
+A flag's value is worked out for whoever is calling, and can change
+while the app runs. A function gives the same result for the same
+arguments. A flag read inside one would make the same call give
+different answers, and its tests would no longer say what it does.
 
 ## What it looks like
 

@@ -6,9 +6,9 @@ Code reads a whole file into memory from a file field that can hold more than th
 
 `store.read` reads a file's bytes into memory all at once, for passing
 them on, such as to an email as an attachment. A file field's
-`max_size:` says how large its files can be. When that is over 10 MB, one
-large upload could fill the server's memory, so the read is refused
-where it is written rather than failing when a large file arrives.
+`max_size:` says how large its files can be. When that is over 10 MB,
+one large upload could fill the server's memory. So Jadpo refuses the
+read where it is written, before a large file can make it fail.
 
 A file's rows, of any size, are read a batch at a time by the format
 helpers instead, which never hold the whole file.
@@ -130,9 +130,9 @@ action sheet_bytes(sheet: PriceSheet.sheet) -> FileContents {
 read any of them whole.
 
 If the code needs the sheet's rows, keep `max_size: 50mb` and read the
-file with a format helper such as `csv.read`, which reads a batch of rows
-at a time and hands each to an action
-([Data formats](../language/19-standard-library.md#data-formats-json-csv-tsv-and-json-lines)).
+file with a format helper such as `csv.read`. It reads a batch of rows
+at a time and hands each to an action ([Data
+formats](../language/19-standard-library.md#data-formats-json-csv-tsv-and-json-lines)).
 
 ## Related
 

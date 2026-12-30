@@ -6,7 +6,7 @@ The registry has no package of the name you gave, or no such release of it.
 
 `jadpo package add @acme/postcodes` installs that exact name or stops. A
 name decides whose code your app runs, and a name one letter away from a
-popular one is how a stranger's package gets installed, so Jadpo never
+popular one is how a stranger's package gets installed. So Jadpo never
 picks one that looks like it. A name with no publisher means Jadpo's own
 package, `@jadpo/<name>`, and never someone else's of that name.
 

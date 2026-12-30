@@ -4,13 +4,16 @@ A route's `sends:` isn't a media type, or what it sends isn't exactly one `Bytes
 
 ## Why Jadpo refuses it
 
-`sends:` names the media type of a body of raw bytes, on a route whose
-`Output` has exactly one field of a type built on `Bytes`, which is then the
-body. There is no JSON around it, so nothing could carry a second field. The
-media type is a lowercase `type/subtype`, with any parameters after a `;`. It
-isn't JSON, which is what an `Output`'s own fields are sent as, or
-`text/event-stream`, which is what an `AiStream` is sent as. A route with
-`settle:` can't send raw bytes, since they can't say how far the work has got.
+`sends:` names the media type of a body of raw bytes. The route's
+`Output` has exactly one field, of a type built on `Bytes`, and that
+field is the body. There is no JSON around it, so nothing could carry a
+second field.
+
+The media type is a lowercase `type/subtype`, with any parameters after
+a `;`. It can't be JSON, which is how an `Output`'s own fields are sent,
+or `text/event-stream`, which is how an `AiStream` is sent. A route with
+`settle:` can't send raw bytes, since they can't say how far the work
+has got.
 
 ## What it looks like
 

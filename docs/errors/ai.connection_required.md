@@ -109,10 +109,11 @@ the fix itself.
 
 ## How to fix it
 
-**If the app should ask a model**, connect one in `app.jadpo`: a
-connection the model is reached through, and an `ai:` block naming it,
-with the model as a `ModelId` setting and a daily budget. Here it is a model served on this
-machine through OpenAI's Chat Completions API. In `app.jadpo`:
+**If the app should ask a model**, connect one in `app.jadpo`. That
+takes a connection to reach the model through, and an `ai:` block that
+names the connection, the model as a `ModelId` setting and a daily
+budget. This one is a model served on this machine through OpenAI's Chat
+Completions API. In `app.jadpo`:
 
 ```jadpo fragment
 application {

@@ -4,14 +4,16 @@ An action makes a changing call that takes no idempotency key, and another chang
 
 ## Why Jadpo refuses it
 
-An action that makes several changing calls records each one, so that a
-retry replays the calls already answered and sends again only the one
-in doubt: sent, with no answer recorded. A call with an idempotency key
-can be sent again safely, since the provider answers a repeat under the
-same key with the first answer. A call with no key may act twice if it
-is sent again, and once its answer is lost only an operator can say
-whether it went through. So a call like that stays the only changing
-call in its action, where being in doubt holds up nothing else.
+An action that makes several changing calls records each one. A retry
+then replays the calls already answered and sends again only the one in
+doubt, which was sent but has no answer recorded.
+
+A call with an idempotency key can be sent again safely, since the
+provider answers a repeat under the same key with the first answer. A
+call with no key may act twice if it is sent again. Once its answer is
+lost, only an operator can say whether it went through. So a call like
+that has to be the only changing call in its action, where being in
+doubt holds up nothing else.
 
 ## What it looks like
 
@@ -298,9 +300,9 @@ action pay_supplier(invoice: AcmePay.Reference) -> AcmePay.Payment {
 ```
 
 Each receipt is now sent with a key made from its step, as the payment
-is, so a retry that sends it again gets the first answer back rather
-than a second receipt. Say it only if the provider does take one: the
-key goes in the header the package's `idempotency:` names.
+is. A retry that sends it again gets the first answer back rather than a
+second receipt. Say `idempotent: true` only if the provider does take a
+key, which goes in the header the package's `idempotency:` names.
 
 **If it takes none**, send the receipt from a subscriber of an event
 `pay_supplier` emits, so it is the only changing call in its own

@@ -4,7 +4,14 @@ A `jadpo domain` command names a move it doesn't make, a domain the project does
 
 ## Why Jadpo refuses it
 
-`jadpo domain` moves a domain's files and every call into them, and keeps each declaration's identity. A domain's name is written before every call into it, so a name that is generic, taken or not a domain's would leave calls that read wrongly or mean two things; and a domain splits only where nothing references across, so a split that would cut a reference in two is refused before anything changes.
+`jadpo domain` moves a domain's files and every call into them, and
+keeps each declaration's identity. A domain's name is written before
+every call into it. A name that is generic, taken or not a valid domain
+name would leave calls that read wrongly or mean two things.
+
+A domain can be split only where nothing on one side references the
+other. A split that would cut a reference in two is refused before
+anything changes.
 
 ## What it looks like
 
@@ -36,7 +43,9 @@ jadpo domain rename hello greetings
 
 The folder, every call into the domain and its `use` lines take the new name, and the identity registry gets one line.
 
-**If a split crosses references**, move what the named declarations reach too, as the `next:` line's command does, or keep the domain whole when everything in it is connected:
+**If a split crosses references**, also move what the named declarations
+reach, as the `next:` line's command does. When everything in the domain
+is connected, keep it whole:
 
 ```sh
 jadpo domain split planning notes Note add_note all_notes list_notes

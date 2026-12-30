@@ -9,7 +9,7 @@ query or a reviewer can rely on it without knowing when it ran. The time
 changes with every operation, so reading it would make the function's
 answer depend on when it was called. `clock.now` is the time the
 operation started, fixed for the whole of it, and only an action reads
-it; a function that needs the time takes it as a parameter.
+it. A function that needs the time takes it as a parameter.
 
 ## What it looks like
 
@@ -112,7 +112,7 @@ action reminder_cutoff() -> ReminderCutoff {
 ```
 
 The function now gives the same cutoff for the same time, so a test can
-pass it any time it likes, and the action passes the time its operation
+pass it any time it likes. The action passes the time its operation
 started.
 
 **If it only reads the time**, make it an action:

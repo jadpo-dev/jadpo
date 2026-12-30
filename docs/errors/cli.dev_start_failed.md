@@ -4,18 +4,19 @@ The app couldn't start under `jadpo dev`, usually because another program is usi
 
 ## Why Jadpo refuses it
 
-`jadpo dev` checks the project, starts what the app runs on, a database
-for each store and the fakes or sandboxes for its outside calls, and
-then listens on a port of this machine, 3000 unless `--port` says
-otherwise. When one of those can't be had, nothing is served, and the
-error says which it was.
+`jadpo dev` checks the project, then starts what the app runs on: a
+database for each store, and the fakes or sandboxes for its outside
+calls. Then it listens on a port of this machine, 3000 unless `--port`
+says otherwise. When it can't start one of those, it serves nothing, and
+the error says which it was.
 
-Jadpo won't pick another port for you, since the address you open and
-your scripts call would then change without you knowing, and it won't
-stop the program that holds the port. It won't let a call through to a
-provider's live API either, where a request costs money or changes real
-data; whether the calls go to the sandbox or stay faked is yours to
-decide.
+Jadpo won't pick another port for you, because the address you open and
+your scripts call would change without you knowing. It won't stop the
+program that holds the port either.
+
+It also won't let a call through to a provider's live API, where a
+request costs money or changes real data. Whether the calls go to the
+sandbox or stay faked is yours to decide.
 
 ## What it looks like
 
@@ -175,9 +176,10 @@ jadpo dev
 machine instead, run `jadpo dev --fake couriers`, which answers each
 call from the connection's fake.
 
-**If there is no database to run on**, in a project with a store,
-install PostgreSQL, so `jadpo dev` can start one of its own, give the store's address with `jadpo
-config set`, or name a database that is running:
+**If there is no database to run on**, in a project with a store, there
+are three ways to give it one. Install PostgreSQL, so `jadpo dev` can
+start one of its own, give the store's address with `jadpo config set`,
+or name a database that is running:
 
 ```sh
 jadpo dev --url postgresql://localhost:5432/couriers_dev

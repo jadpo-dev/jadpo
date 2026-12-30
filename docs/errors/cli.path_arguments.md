@@ -4,11 +4,11 @@ A `jadpo path` command isn't given a build and a path, or the build isn't this s
 
 ## Why Jadpo refuses it
 
-`jadpo path` draws the way one request went from its path's number
-alone, and the number means something only against the build that
-recorded it: which routes it has, and how each of its bodies is numbered.
-A number read against another build would draw a way no request took, so
-it is refused rather than drawn.
+`jadpo path` draws the way one request went, from its path's number
+alone. The number means something only for the build that recorded it,
+because each build has its own routes and its own numbering of the steps
+in them. Read against another build, it would draw a way no request
+took, so the command refuses it.
 
 ## What it looks like
 
@@ -33,17 +33,17 @@ error: `forty` isn't a path
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-The same error says when the build isn't one this source makes (`dev` is
-`jadpo dev`'s; any other is a deployable's build id), naming the builds it
-does make, and when the number is larger than any path through the build
-or names a route it doesn't have.
+The same error reports a build that this source doesn't make, and names
+the ones it does. `dev` is the build `jadpo dev` runs, and any other is
+a deployable's build id. It also reports a number larger than any path
+through the build, or one that names a route the build doesn't have.
 
 ## How to fix it
 
-**If the path was copied wrong**, give the two a request carries. Its
-telemetry has the build as `jadpo.build` and the path as `jadpo.path`,
-its failure's or fault's event has them as `build` and `path`, and
-`jadpo trace` shows the path of a request `jadpo dev` answered:
+**If the path was copied wrong**, use the build and path from the same
+request. Its telemetry has them as `jadpo.build` and `jadpo.path`, and
+the event of its failure or fault has them as `build` and `path`. For a
+request `jadpo dev` answered, `jadpo trace` shows the path:
 
 ```sh
 jadpo path dev 37

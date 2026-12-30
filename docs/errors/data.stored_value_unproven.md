@@ -6,22 +6,25 @@ An update by `id` works out a new value from a stored field, and the value could
 
 An update by `id`, such as a counter, lets the database work out the new
 value from the stored one as it writes. Nothing in Jadpo sees that value
-before it is stored, so it is safe only when the declared ranges prove
-it always follows its type's rules, or when a block after the
-construction maps each rule it can break to a failure, which the
-statement then checks. The database checks a number's, an amount's and
-a duration's `min` and `max`, and text's lengths; a rule it can't check
-as Jadpo does, such as a `pattern`, needs the record loaded first.
+before it is stored, so it is safe in only two cases:
+
+- The declared ranges prove the value always follows its type's rules.
+- A block after the construction maps each rule the value can break to a
+  failure, and the statement checks those rules.
+
+The database can check the `min` and `max` of a number, an amount or a
+duration, and text's lengths. A rule it can't check as Jadpo does, such
+as a `pattern`, needs the record loaded first.
 
 Here `stock` is at most 1000, and the stored value plus 1 could be 1001.
 Jadpo won't decide for you what happens at the limit: either the action
 fails there, or the limit goes.
 
-An update by `id` that leaves a field a rule across the entity's fields
-reads as it is stored checks the rule in its statement too, against the
-stored value
-([Rules across an entity's fields](../language/05-data.md#rules-across-an-entitys-fields)),
-so the rule needs a form PostgreSQL works out as Jadpo does.
+A rule across the entity's fields may read a field that an update by
+`id` leaves as it is. The statement then checks the rule too, against
+the stored value ([Rules across an entity's
+fields](../language/05-data.md#rules-across-an-entitys-fields)). So the
+rule needs a form that PostgreSQL works out as Jadpo does.
 
 ## What it looks like
 
@@ -65,9 +68,9 @@ check failed: 1 error, 1 file
 and ask you which fix you want, because the choice is yours to make: it
 decides what restocking a full product does.
 
-An update by `id` of an entity with a rule across its fields that reads a
-field it leaves as stored looks like this, its rule a `match` on a field
-that may be `none`:
+In this example, the update by `id` leaves a field as it is stored, and
+a rule across the entity's fields reads that field. The rule is a
+`match` on a field that may be `none`:
 
 ```jadpo check project=e-stored-value-unproven-rule expect=data.stored_value_unproven
 type Nights = Int {
@@ -170,13 +173,16 @@ action restock(product_id: Product.id) fails ProductNotFound, StockFull -> Produ
 ```
 
 Restocking a product that holds 1000 now fails with `StockFull`, and the
-stock stays as it was. The statement checks `max:` as it works the value
-out, so the update stays one step: the action loads no record and runs
-at read committed, and two requests restocking the same product at once
-don't make each other run again
-([A one-step update that refuses](../language/06-reads-and-writes.md#a-one-step-update-that-refuses)).
-Loading the product and building the value with `attempt` before the
-update works too, but then a request changing the same product at the
+stock stays as it was.
+
+The statement checks `max:` as it works the value out, so the update is
+still one step. The action loads no record and runs at read committed,
+so two requests restocking the same product at once don't make each
+other run again ([A one-step update that
+refuses](../language/06-reads-and-writes.md#a-one-step-update-that-refuses)).
+
+You could also load the product and build the value with `attempt`
+before the update. But then a request changing the same product at the
 same time makes the action run again.
 
 **If it may**, remove `max:` from `Stock`. A stock of at least 0 plus 1

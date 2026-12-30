@@ -4,10 +4,11 @@ A variable is changed with `++`, `--`, `+=`, `-=` or `*=`.
 
 ## Why Jadpo refuses it
 
-`++`, `--`, `+=`, `-=` and `*=` change a variable in place in JavaScript,
-Java, C#, Go, Kotlin, Swift and Python. Jadpo assigns a `var mut` with `=`,
-and a named type converts the result back with its constructor, so every
-change to a value of that type goes through the type's own rules.
+`++`, `--`, `+=`, `-=` and `*=` change a variable in place in
+JavaScript, Java, C#, Go, Kotlin, Swift and Python. Jadpo assigns a
+`var mut` with `=`, and a named type converts the result back with its
+constructor. So every change to a value of that type goes through the
+type's own rules.
 
 ## What it looks like
 

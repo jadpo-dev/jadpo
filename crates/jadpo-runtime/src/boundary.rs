@@ -145,6 +145,9 @@ pub(crate) struct Boundary {
     /// G2): the graph proved it writes nothing, so its transaction is begun
     /// `READ ONLY` and asking to write is a fault, never a write.
     read_only: bool,
+    /// Whether one statement is all its body asks of its read-only
+    /// transaction ([`ActionBody::one_read`]).
+    one_read: bool,
     /// Whether its transaction sends each write as it comes: a fixture's
     /// ([`ActionBody::each_alone`]).
     each_alone: bool,
@@ -191,6 +194,12 @@ impl Boundary {
 
     pub(crate) fn read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Whether the statement its body is about to run, once what admits
+    /// its caller has been read, ends its transaction.
+    pub(crate) fn one_read(&self) -> bool {
+        self.one_read
     }
 
     /// Answers a `HEAD` from here on: what it emits is dropped.
@@ -279,6 +288,16 @@ impl Boundary {
     pub(crate) async fn end_outside(&mut self) {
         for (_, snapshot) in std::mem::take(&mut self.outside) {
             let _ = snapshot.rollback().await;
+        }
+    }
+
+    /// Ends a transaction that only reads, and each other store's snapshot,
+    /// once its body is done with them.
+    async fn end_read(&mut self) -> Result<(), StoreError> {
+        self.end_outside().await;
+        match self.transaction.take() {
+            Some(transaction) => transaction.commit().await,
+            None => Ok(()),
         }
     }
 
@@ -642,6 +661,14 @@ pub trait ActionBody<'p> {
         None
     }
 
+    /// Whether it is one read of a store made by one statement, after which
+    /// nothing is asked of its transaction: then, run as a `GET` runs, that
+    /// statement takes the transaction's `COMMIT` with it
+    /// ([`Transaction::last`]).
+    fn one_read(&self) -> bool {
+        false
+    }
+
     /// Whether it is a fixture, which sets up a test's database: on D1
     /// its writes are sent as they come rather than as one batch at its
     /// end (area 5, "Actions on D1"; chunk Q20b).
@@ -850,6 +877,8 @@ async fn own<'p>(ctx: &mut Ctx<'p>, body: &mut dyn ActionBody<'p>) -> Outcome {
         ctx.open_boundary(isolation, own_store.clone());
         if read_only && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_read_only();
+            // One held open is ended by whoever takes it.
+            boundary.one_read = body.one_read() && !hold;
         }
         if serves_nothing && let Some(boundary) = ctx.boundary_mut() {
             boundary.set_serves_nothing();
@@ -1143,6 +1172,13 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
                 let Some(database) = ctx.capabilities().database(&store) else {
                     return Err(StoreError::Fault(format!("no store called `{store}`")));
                 };
+                // What it read is over; that transaction ends before the
+                // events' own begins, so a GET that emits uses one database
+                // connection at a time.
+                let read = match ctx.boundary_mut() {
+                    Some(boundary) => boundary.end_read().await,
+                    None => Ok(()),
+                };
                 let mut own = ctx
                     .capabilities()
                     .watched(database.begin_at(isolation).await?);
@@ -1153,6 +1189,12 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
                     return Err(error);
                 }
                 own.commit().await?;
+                // A read that couldn't end leaves its events kept and
+                // itself unanswered, as one that ends last does.
+                read.map_err(|error| match error {
+                    StoreError::ConcurrentChange => error,
+                    _ => StoreError::Unavailable,
+                })?;
             }
             None => {
                 let transaction = ctx.transaction(&store).await?;
@@ -1494,7 +1536,7 @@ fn lost(ctx: &mut Ctx<'_>, error: StoreError) -> Outcome {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use jadpo_std::policy::Callers;
@@ -2599,6 +2641,265 @@ mod tests {
         let places = Places::new();
         let mut ctx = Ctx::new(&places, host, Env::default());
         block_on(action(&mut ctx, body)).expect("nothing waits")
+    }
+
+    /// A body of one read, noting whether its boundary lets that read end
+    /// the transaction.
+    struct OneRead(Option<bool>);
+
+    impl<'p> ActionBody<'p> for OneRead {
+        fn isolation(&self) -> Isolation {
+            Isolation::RepeatableRead
+        }
+
+        fn one_read(&self) -> bool {
+            true
+        }
+
+        fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
+            self.0 = ctx.boundary().map(Boundary::one_read);
+            Box::pin(async { ok() })
+        }
+    }
+
+    /// A read ends its transaction only where nothing could follow it: not
+    /// where the transaction may write, nor where another takes it open.
+    #[test]
+    fn one_read_ends_only_a_transaction_that_is_its_own_and_only_reads() {
+        let host = TwoStores::new();
+        let ends = |asked: fn(&mut Ctx<'_>)| {
+            let places = Places::new();
+            let mut ctx = Ctx::new(&places, &host, Env::default());
+            asked(&mut ctx);
+            let mut body = OneRead(None);
+            block_on(action(&mut ctx, &mut body)).expect("nothing waits");
+            body.0
+        };
+        assert_eq!(ends(|ctx| ctx.read_only()), Some(true));
+        assert_eq!(ends(|_| ()), Some(false));
+        assert_eq!(
+            ends(|ctx| {
+                ctx.read_only();
+                ctx.hold();
+            }),
+            Some(false)
+        );
+    }
+
+    /// A store with a single connection, so only one transaction can be
+    /// open on it at a time.
+    struct OneConnection {
+        store: Named,
+        open: Rc<Cell<bool>>,
+        /// What a transaction that only reads fails to end with, and what
+        /// keeping an event fails with.
+        read_ends: Option<StoreError>,
+        keeps: Option<StoreError>,
+    }
+
+    struct OneConnectionTx {
+        tx: NamedTx,
+        open: Rc<Cell<bool>>,
+        ends: Option<StoreError>,
+        keeps: Option<StoreError>,
+    }
+
+    impl Drop for OneConnectionTx {
+        fn drop(&mut self) {
+            self.open.set(false);
+        }
+    }
+
+    impl Transaction for OneConnectionTx {
+        fn query<'a>(
+            &'a mut self,
+            sql: &'a str,
+            params: &'a [SqlValue],
+        ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+            self.tx.query(sql, params)
+        }
+
+        fn execute<'a>(
+            &'a mut self,
+            sql: &'a str,
+            _params: &'a [SqlValue],
+        ) -> LocalFuture<'a, Result<u64, StoreError>> {
+            let kept = sql == crate::outbox::INSERT_OUTBOX;
+            self.tx.0.line(if kept { "event" } else { sql });
+            let refused = self.keeps.clone().filter(|_| kept);
+            Box::pin(async move { refused.map_or(Ok(1), Err) })
+        }
+
+        fn batch<'a>(&'a mut self, sql: &'a str) -> LocalFuture<'a, Result<(), StoreError>> {
+            self.tx.batch(sql)
+        }
+
+        fn savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            self.tx.savepoint()
+        }
+
+        fn release_savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            self.tx.release_savepoint()
+        }
+
+        fn rollback_to_savepoint(&mut self) -> LocalFuture<'_, Result<(), StoreError>> {
+            self.tx.rollback_to_savepoint()
+        }
+
+        fn commit(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
+            self.tx.0.line("commit");
+            let ended = self.ends.clone().map_or(Ok(()), Err);
+            Box::pin(async { ended })
+        }
+
+        fn rollback(self: Box<Self>) -> LocalFuture<'static, Result<(), StoreError>> {
+            self.tx.0.line("rollback");
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    impl OneConnection {
+        fn new(read_ends: Option<StoreError>, keeps: Option<StoreError>) -> OneConnection {
+            OneConnection {
+                store: Named {
+                    name: "main",
+                    log: Rc::default(),
+                },
+                open: Rc::default(),
+                read_ends,
+                keeps,
+            }
+        }
+
+        fn begin(
+            &self,
+            line: String,
+            ends: Option<StoreError>,
+        ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+            Box::pin(async move {
+                std::future::poll_fn(|_| {
+                    if self.open.replace(true) {
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+                self.store.line(&line);
+                Ok(Box::new(OneConnectionTx {
+                    tx: NamedTx(Named {
+                        name: self.store.name,
+                        log: Rc::clone(&self.store.log),
+                    }),
+                    open: Rc::clone(&self.open),
+                    ends,
+                    keeps: self.keeps.clone(),
+                }) as Box<dyn Transaction>)
+            })
+        }
+    }
+
+    impl Database for OneConnection {
+        fn begin_at(
+            &self,
+            isolation: Isolation,
+        ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+            self.begin(format!("begin {}", isolation.word()), None)
+        }
+
+        fn begin_read_only(
+            &self,
+            isolation: Isolation,
+        ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+            self.begin(
+                format!("begin {} read only", isolation.word()),
+                self.read_ends.clone(),
+            )
+        }
+    }
+
+    impl Host for OneConnection {
+        fn database(&self, _store: &str) -> Option<&dyn Database> {
+            Some(self)
+        }
+
+        fn random(&self, bytes: &mut [u8]) -> bool {
+            bytes.fill(7);
+            true
+        }
+    }
+
+    /// A `GET`'s action that reads a row, then emits an event.
+    struct Counted;
+
+    impl<'p> ActionBody<'p> for Counted {
+        fn isolation(&self) -> Isolation {
+            Isolation::RepeatableRead
+        }
+
+        fn outbox(&self) -> Option<&str> {
+            Some("main")
+        }
+
+        fn run<'c>(&'c mut self, ctx: &'c mut Ctx<'p>) -> LocalFuture<'c, Outcome> {
+            Box::pin(async move {
+                if let Ok(transaction) = ctx.read_transaction("main").await {
+                    let _ = transaction.query("READ", &[]).await;
+                }
+                let _ = ctx.emit(Event {
+                    key: "type Shown".into(),
+                    value: Value::Unit,
+                    payload: "null".into(),
+                    subscribers: Vec::new(),
+                });
+                ok()
+            })
+        }
+    }
+
+    /// What a `GET` that emits comes to on `host`, or `None` when a second
+    /// transaction cannot begin while the first is still open; and what the
+    /// store saw.
+    fn counted(host: &OneConnection) -> (Option<Outcome>, Vec<String>) {
+        let places = Places::new();
+        let mut ctx = Ctx::new(&places, host, Env::default());
+        ctx.read_only();
+        let outcome = block_on(action(&mut ctx, &mut Counted)).ok();
+        (outcome, host.store.log.lines.borrow().clone())
+    }
+
+    const COUNTED: [&str; 6] = [
+        "main begin repeatable_read read only",
+        "main READ",
+        "main commit",
+        "main begin repeatable_read",
+        "main event",
+        "main commit",
+    ];
+
+    /// A `GET` keeps what it emits in a transaction of its own, begun once
+    /// the one it read in has ended, so it uses a single database
+    /// connection at a time.
+    #[test]
+    fn a_get_that_emits_ends_its_read_before_it_keeps_the_event() {
+        let (outcome, lines) = counted(&OneConnection::new(None, None));
+        assert_eq!(outcome, Some(ok()));
+        assert_eq!(lines, COUNTED);
+    }
+
+    /// A read that couldn't end still has its event kept, and answers that
+    /// the store is unavailable; an event that couldn't be kept answers so
+    /// too.
+    #[test]
+    fn a_get_that_emits_is_unavailable_when_either_transaction_fails() {
+        let lost = || Some(StoreError::Unavailable);
+        let refused = |outcome: Option<Outcome>| matches!(outcome, Some(Outcome::Failed(failure)) if failure.code == unavailable().code);
+        let (outcome, lines) = counted(&OneConnection::new(lost(), None));
+        assert!(refused(outcome));
+        assert_eq!(lines, COUNTED);
+        let (outcome, lines) = counted(&OneConnection::new(None, lost()));
+        assert!(refused(outcome));
+        assert_eq!(lines.last().map(String::as_str), Some("main rollback"));
     }
 
     #[test]

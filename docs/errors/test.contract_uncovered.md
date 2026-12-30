@@ -6,16 +6,17 @@ No case of a contract run sent the provider's sandbox an operation the app calls
 
 An operation written from the provider's documentation,
 `source: PackageSource.written`, is only as right as the reading of
-those pages. Until a real answer has been checked against it, by a
-recording `jadpo package record` keeps, nothing shows the provider
-answers it as its types say. Every build allows it, and the contract
-run, `jadpo test --kind contract`, is where it is checked: each such
-operation the app calls needs a case that sends it to the sandbox.
+those pages. Nothing shows the provider answers as its types say until a
+real answer has been checked against it, by a recording
+`jadpo package record` keeps. Every build allows such an operation. The
+contract run, `jadpo test --kind contract`, is where it is checked, so
+each one the app calls needs a case that sends it to the sandbox.
 
 A test that scripts the operation's answer in its `fakes:` reaches it,
-but its call never leaves the machine, so it checks the code around the
-call and not the operation. A run where no case sent the operation would
-pass while the provider could be answering something else entirely.
+but the call never leaves the machine. So that test checks the code
+around the call, not the operation. If no case sent the operation, the
+run would pass while the provider could be answering something else
+entirely.
 
 ## What it looks like
 
@@ -294,9 +295,9 @@ action track_parcel(lookup: AcmeCouriers.ParcelLookup) -> AcmeCouriers.Parcel {
 }
 ```
 
-In `jadpo test` its call is answered by the package's fake; in the
-contract run it goes to Acme's sandbox, and the run passes once the
-answer decodes as a `Parcel`.
+In `jadpo test`, the package's fake answers its call. In the contract
+run the call goes to Acme's sandbox, and the run passes once the answer
+decodes as a `Parcel`.
 
 ## Related
 

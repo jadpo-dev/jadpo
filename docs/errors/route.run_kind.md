@@ -5,17 +5,20 @@ A `GET` route runs an action that isn't read-only, or a route of another method 
 ## Why Jadpo refuses it
 
 HTTP promises that a `GET` only reads, so a browser, a cache or a client
-library may send one again without asking. Jadpo keeps that promise by what
-a route runs. A query can only read, so a `GET` can run one. An action can
-write, so a `GET` runs one only when the compiler can prove it writes
-nothing, emits no email and makes no changing call, itself and through every
-action it calls. `POST`, `PUT`, `PATCH` and `DELETE` run an action, which owns
-the writes and the transaction, and never a query.
+library may send one again without asking. Jadpo keeps that promise by
+what it lets a route run:
 
-A `GET` running an action that changes something could change it again each
-time it is repeated, and nothing can show whether you meant the route to read
-or to write. The message names what the action does and where, following the
-calls, so you can see which it is.
+- A `GET` can run a query, because a query can only read.
+- A `GET` can run an action only when the compiler can prove the action
+  writes nothing, emits no email and makes no changing call. That covers
+  every action it calls too.
+- `POST`, `PUT`, `PATCH` and `DELETE` run an action, which does the
+  writes and has the transaction, and never a query.
+
+If a `GET` ran an action that changes something, it could change it
+again each time the request was repeated. Jadpo can't tell whether you
+meant the route to read or to write. So the message names what the
+action does and where, following the calls.
 
 ## What it looks like
 

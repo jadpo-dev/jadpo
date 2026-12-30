@@ -5,12 +5,12 @@ What a batch's `each:` or `finished:` captures, or its `key:`, is a value an ent
 ## Why Jadpo refuses it
 
 A run carries on after a crash or a deploy, long after the action that
-started it has finished, so what `each:` and `finished:` capture from
-that action, and `key:`, are saved with the run as their types' JSON.
+started it has finished. So `key:`, and what `each:` and `finished:`
+capture from that action, are saved with the run as their types' JSON.
 They are saved the way an entity field holds a value, so a value no
 entity field could hold has no saved form for the run to read back. An
-`Input` is the shape a request arrives in, which a record keeps as an
-`Object`, so a run can't save one.
+`Input` is the shape a request arrives in, so a run can't save one. A
+record keeps that shape as an `Object`.
 
 ## What it looks like
 
@@ -91,8 +91,8 @@ check failed: 1 error, 2 files
 the fix itself.
 
 `from:`'s query arguments are saved as a request carries them, so
-`items(page)` may take the `Input`; only what `each:` and `finished:`
-capture, and `key:`, are held to what an entity field could hold.
+`items(page)` may take the `Input`. Only `key:`, and what `each:` and
+`finished:` capture, have to be something an entity field could hold.
 
 ## How to fix it
 

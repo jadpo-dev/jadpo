@@ -13,11 +13,16 @@ means the app would misread what the provider sends, such as taking an
 answer the model stopped short as whole. So the suite fails, says which
 case and why, and a package isn't published until it passes.
 
-`email`'s, `receiving`'s and `publishing`'s suites fail the same way: an
-email part the request doesn't carry, a receipt or a mapped failure not
-read, a queue's messages or their handles not read where the mapping
-says, an event's message not sent or a failure not read as declared, or
-a recording the local fake needs that the package doesn't have.
+`email`'s, `receiving`'s and `publishing`'s suites fail in the same way:
+
+- `email` fails when the request leaves out part of the email, or when a
+  receipt or a mapped failure isn't read.
+- `receiving` fails when a queue's messages or their handles aren't read
+  where the mapping says.
+- `publishing` fails when an event's message isn't sent, or a failure
+  isn't read as declared.
+- Any of them fails when the package doesn't have a recording the local
+  fake needs.
 
 ## What it looks like
 
@@ -258,10 +263,10 @@ ai doesn't conform: 1 failed, 3 passed, 2 skipped, its recordings and a local fa
 
 `(agent)` at the end of the `next:` line means your coding agent can make the fix itself.
 
-A case without a recording to answer from is refused the same way, and
-its `next:` line says to record it against the provider's sandbox; a
-suite that couldn't start, for lack of memory or of a free loopback
-port, says what to free.
+A case with no recording to answer from is refused the same way, and its
+`next:` line says to record it against the provider's sandbox. A suite
+may also fail to start because there isn't enough memory or a free
+loopback port, and its `next:` line then says what to free.
 
 ## How to fix it
 

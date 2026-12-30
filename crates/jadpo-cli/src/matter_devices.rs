@@ -268,7 +268,7 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
             )
         }
         "window_open" | "device_busy" | "device_refused" | "share_unreachable" | "not_paired"
-        | "simulated" => not_shared(code, answer),
+        | "simulated" | "revoked" => not_shared(code, answer),
         "device_ambiguous" => arguments(
             "More than one device has that label".to_string(),
             "A label names a device only when one device has it.".to_string(),
@@ -386,7 +386,7 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
             .filter(|device| standing(device) == state)
             .count()
     };
-    let facts: Vec<Fact> = ["reachable", "unreachable", "pairing", "removing"]
+    let facts: Vec<Fact> = ["reachable", "unreachable", "revoked", "pairing", "removing"]
         .into_iter()
         .filter_map(|state| match count(state) {
             0 => None,
@@ -399,7 +399,11 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
         .filter(away)
         .find(|device| device["disowned"] == true)
         .or_else(|| devices.iter().find(away));
-    let (outcome, named, reason) = match away {
+    let revoked = devices.iter().find(|device| standing(device) == "revoked");
+    let (outcome, named, reason) = match revoked.or(away) {
+        Some(device) if standing(device) == "revoked" => {
+            (Outcome::Alert, device, "says how to remove it")
+        }
         Some(device) if device["disowned"] == true => (
             Outcome::Alert,
             device,
@@ -425,10 +429,11 @@ pub fn devices_screen(devices: &[Value], connection: &str, now: i64) -> Screen {
         ))
 }
 
-/// Where a device stands: paired, whether it answers, or what is happening
-/// to it.
+/// Where a device stands: paired, whether it answers or is revoked, or what
+/// is happening to it.
 fn standing(device: &Value) -> &str {
     match device["state"].as_str().unwrap_or_default() {
+        "paired" if device["revocation"] == "revoked" => "revoked",
         "paired" if device["reachable"] == false => "unreachable",
         "paired" => "reachable",
         state => state,
@@ -462,6 +467,7 @@ fn state_cell(state: &str) -> Cell {
     match state {
         "reachable" => Cell::state(Symbol::Running, "reachable"),
         "unreachable" => Cell::state(Symbol::Warning, "unreachable"),
+        "revoked" => Cell::state(Symbol::Failure, "revoked"),
         "pairing" => Cell::state(Symbol::Pending, "pairing"),
         _ => Cell::state(Symbol::Skipped, "removing"),
     }
@@ -543,6 +549,16 @@ pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
         ("node".to_string(), node),
         ("network".to_string(), text("network")),
         ("proof".to_string(), text("attestation")),
+        (
+            "revoked".to_string(),
+            match device["revocation"].as_str() {
+                Some("revoked") => device["revoked_at"].as_str().unwrap_or("yes"),
+                Some("unknown") => "unknown",
+                Some(_) => "no",
+                None => "–",
+            }
+            .to_string(),
+        ),
         ("software".to_string(), text("software_version")),
         ("serial".to_string(), text("serial_number")),
         ("paired".to_string(), text("paired_at")),
@@ -582,6 +598,12 @@ pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
         )]));
     }
     let standing = standing(device);
+    if standing == "revoked" {
+        screen.push(Block::Alerts(vec![format!(
+            "One of its certificates was revoked, so your app sends it nothing and takes none of its reports. `jadpo matter remove {}` takes it off your fabric",
+            short(device)
+        )]));
+    }
     // Nothing proves who said so, so it is told and never acted on.
     if standing == "unreachable" && device["disowned"] == true {
         screen.push(Block::Alerts(vec![format!(
@@ -593,7 +615,7 @@ pub fn device_screen(device: &Value, route: &Value, now: i64) -> Screen {
         .as_str()
         .map_or_else(|| short(device), str::to_string);
     screen.push(Block::summary(
-        if standing == "unreachable" {
+        if matches!(standing, "unreachable" | "revoked") {
             Outcome::Alert
         } else {
             Outcome::Success
@@ -1359,6 +1381,12 @@ fn not_shared(code: &str, answer: &Value) -> Diagnostic {
             "Run `jadpo matter devices` to see where it stands".to_string(),
             Decider::Agent,
         ),
+        "revoked" => unavailable(
+            format!("{name} is revoked, so it isn't shared"),
+            "One of its certificates was revoked since it paired, so your app sends it nothing.".to_string(),
+            format!("Take it off your fabric with `jadpo matter remove {id}`"),
+            Decider::Human,
+        ),
         "simulated" => arguments(
             format!("{name} is a simulated device"),
             "`jadpo matter simulate` made it, so there is no device whose window could open.".to_string(),
@@ -1560,6 +1588,38 @@ mod tests {
         );
         assert!(one.contains("answered"), "{one}");
         assert!(one.contains("2 min ago"), "{one}");
+    }
+
+    /// A revoked device comes before one that only doesn't answer, and the
+    /// screen of one says what that means and how to take it off.
+    #[test]
+    fn a_revoked_device_is_what_the_listing_points_at() {
+        let now = 50 * 86_400_000;
+        let of =
+            |id: &str, label: &str| device(id, label, ("Example", "Plug P1"), "wifi", "1970-02-17");
+        let mut away = of("e7a5c044", "Radiator");
+        away["reachable"] = json!(false);
+        let mut lamp = of("4c1e77a0", "Desk lamp");
+        lamp["revocation"] = json!("clear");
+        let clear = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        assert!(clear.contains("revoked   no\n"), "{clear}");
+        lamp["revocation"] = json!("unknown");
+        let unknown = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        assert!(unknown.contains("revoked   unknown\n"), "{unknown}");
+        assert!(unknown.contains("✓ Desk lamp  reachable"), "{unknown}");
+        lamp["revocation"] = json!("revoked");
+        lamp["revoked_at"] = json!("1970-02-19T00:00:00Z");
+        lamp["reachable"] = Value::Null;
+        let shown = at_a_terminal(&device_screen(&lamp, &Value::Null, now));
+        assert!(shown.contains("revoked   1970-02-19T00:00:00Z"), "{shown}");
+        assert!(shown.contains("jadpo matter remove 4c1e77a0"), "{shown}");
+        assert!(shown.contains("▲ Desk lamp  revoked"), "{shown}");
+        let listed = at_a_terminal(&devices_screen(&[away, lamp], "home", now));
+        assert!(listed.contains("✗ revoked"), "{listed}");
+        assert!(
+            listed.contains("jadpo matter devices show 4c1e77a0  says how to remove it"),
+            "{listed}"
+        );
     }
 
     /// What a device says unsigned is shown, never acted on: it stays on

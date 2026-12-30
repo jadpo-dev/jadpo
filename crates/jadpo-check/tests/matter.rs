@@ -20,14 +20,20 @@ const HOME: &str = "            driver: Driver.matter\n            fabric: confi
 /// Each problem of an app whose connection `home` holds `home`, with
 /// `more` connections after it and `events` as its events section.
 fn problems_with(home: &str, more: &str, events: &str) -> Vec<String> {
+    problems_beside(home, more, events, &[])
+}
+
+/// The same, with `extra` files beside the app's.
+fn problems_beside(home: &str, more: &str, events: &str, extra: &[(&str, &str)]) -> Vec<String> {
     let app = format!(
         "application {{\n    connections: {{\n        main: {{\n            driver: Driver.postgres\n        }}\n        home: {{\n{home}        }}\n{more}    }}\n{events}}}\n"
     );
-    let files = [
+    let mut files = vec![
         ("app.jadpo", app.as_str()),
         ("config.jadpo", CONFIG),
         ("domains/lighting/entities/lamp.jadpo", LAMP),
     ];
+    files.extend_from_slice(extra);
     support::problems(Layout::Project, &files)
         .into_iter()
         .filter(|problem| {
@@ -102,6 +108,60 @@ fn a_matter_connections_settings_are_checked() {
     }
 }
 
+const EVENTS: &str = "    events: {\n        store: main\n    }\n";
+
+/// A schedule that looks at the fabric's devices each night.
+const LOOKING: [(&str, &str); 3] = [
+    (
+        "policy.jadpo",
+        "use lighting\n\npolicy {\n    actions: {\n        lighting.look_devices: [Access.system]\n    }\n}\n",
+    ),
+    (
+        "domains/lighting/actions/look_devices.jadpo",
+        "use app { home }\n\n/// Looks at the fabric's devices.\naction look_devices() -> Unit {\n    var page: Page<Matter.Device> = home.devices.list()\n    if (list.count(page.items) == 0) {\n        return\n    }\n}\n",
+    ),
+    (
+        "domains/lighting/schedules/look_nightly.jadpo",
+        "use lighting/actions { look_devices }\n\n/// Looks at the devices each night.\nschedule look_nightly {\n    every: 1d\n    run: look_devices()\n}\n",
+    ),
+];
+
+/// `border_router: true` on a connection no deployable reaches would do
+/// nothing, so it is refused (area 11, "Jadpo as a border router"): an
+/// action nothing runs doesn't reach it, and a schedule that runs it, or
+/// the devices' reports, does.
+#[test]
+fn a_border_router_nothing_reaches_is_refused() {
+    let given = |flag: &str| {
+        format!(
+            "{HOME}            thread: {{\n                dataset: config.home_thread_dataset\n                radio: config.thread_radio\n                border_router: {flag}\n            }}\n"
+        )
+    };
+    let unused = "app.jadpo connection.border_router_unused: `home` makes Jadpo a border router, and no code the app runs reaches `home`";
+    assert_eq!(problems(&given("true")), [unused]);
+    assert_eq!(problems(&given("false")), Vec::<String>::new());
+    // The action alone, which nothing runs.
+    assert_eq!(
+        problems_beside(&given("true"), "", EVENTS, &LOOKING[..2]),
+        [unused]
+    );
+    assert_eq!(
+        problems_beside(&given("true"), "", EVENTS, &LOOKING),
+        Vec::<String>::new()
+    );
+    // The devices' reports, which the deployable running subscribers takes.
+    let receiving = format!(
+        "{EVENTS}    receiving: {{\n        home: {{\n            events: [Matter.OnOff.Changed]\n        }}\n    }}\n"
+    );
+    let found = problems_beside(&given("true"), "", &receiving, &[]);
+    assert!(
+        !found
+            .iter()
+            .any(|problem| problem.contains(" connection.border_router_unused:")),
+        "{found:#?}"
+    );
+}
+
 /// `border_router: true` makes Jadpo the border router of the network its
 /// own radio is on (area 11, "Jadpo as a border router"; chunk MT16): a
 /// flag, written out, that is nothing without a radio.
@@ -115,7 +175,11 @@ fn a_border_router_is_a_flag_beside_a_radio() {
     let radio = "                radio: config.thread_radio\n";
     for flag in ["true", "false"] {
         let given = thread(&format!("{radio}                border_router: {flag}\n"));
-        assert_eq!(problems(&given), Vec::<String>::new(), "{given}");
+        assert_eq!(
+            problems_beside(&given, "", EVENTS, &LOOKING),
+            Vec::<String>::new(),
+            "{given}"
+        );
     }
     // `false` asks for nothing, so it needs no radio.
     let off = thread("                border_router: false\n");

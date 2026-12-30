@@ -124,7 +124,7 @@ fn joins_thread(controller: &Controller, device: &Device, node_id: u64, dataset:
 
 fn pairs(controller: &Controller, code: Code, node_id: u64, network: Network) {
     assert!(controller.pair(request(node_id, code)));
-    let (steps, end) = ended(controller, Duration::from_secs(120));
+    let (steps, end) = ended(controller, Duration::from_secs(200));
     let Happening::Paired { report, .. } = end else {
         panic!("expected the device to pair, got {end:?} after {steps:?}");
     };
@@ -287,6 +287,16 @@ fn a_silent_device_on_the_network_is_passed_over_for_one_out_of_its_box() {
     joins_by(&controller, &meant, meant.manual_code(), 0x26);
 }
 
+/// As on the network: a device that is busy has said nothing of the code.
+/// This one then holds the try it cut short for a minute, busy with it, since
+/// the connection ended before it heard that no one waits for it.
+#[test]
+fn a_busy_device_is_asked_again_over_bluetooth() {
+    let device = boxed(&["--busy", "2"]);
+    let controller = over(&[&device], wifi());
+    joins(&controller, &device, 0x27);
+}
+
 #[test]
 fn a_wrong_code_fails_wrong_code_over_bluetooth() {
     let device = boxed(&[]);
@@ -296,6 +306,7 @@ fn a_wrong_code_fails_wrong_code_over_bluetooth() {
         (_, Happening::Failed { refusal, .. }) => assert_eq!(refusal, Refusal::WrongCode),
         (_, other) => panic!("expected wrong_code, got {other:?}"),
     }
+    assert_eq!(device.asked(), 1);
 }
 
 /// Anything may listen where a device is looked for: what isn't one, or

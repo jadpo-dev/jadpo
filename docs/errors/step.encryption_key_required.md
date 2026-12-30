@@ -225,9 +225,9 @@ config {
 }
 ```
 
-The answers of `file_prices`'s calls are now kept encrypted with the key
-in `STEP_ENCRYPTION_KEY`, which must be at least 32 characters with no
-spaces and is checked when the app starts.
+The answers of `file_prices`'s calls are now kept encrypted, with the
+key in `STEP_ENCRYPTION_KEY`. The key must be at least 32 characters
+with no spaces, and is checked when the app starts.
 
 ## Related
 

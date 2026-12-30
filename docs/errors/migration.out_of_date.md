@@ -8,11 +8,12 @@ Entities describe the tables you want, and migrations are the steps that
 take a real database there. `jadpo check` compares the two. When they
 disagree, a deploy would run code against tables that don't match it.
 
-Outside CI, when the change needs no decision and the project has no
-other errors, `jadpo check` writes the next migration itself, named
-after what changed, and says so; you commit it with the code. Otherwise,
-and always with `CI` set, the check fails at once, rather than when the
-code first reads a missing column, and names the command to run.
+Outside CI, `jadpo check` can often write the next migration itself,
+named after what changed. It does so when the change needs no decision
+and the project has no other errors, and says so. You commit the
+migration with the code. Otherwise, and always with `CI` set, the check
+fails at once and names the command to run, so you don't find out when
+the code first reads a missing column.
 
 Beside another error, outside CI, there is nothing to run yet:
 `jadpo migrate new` stops on that error too. When the change needs no
@@ -25,12 +26,12 @@ then names the command to run:
   next: Fix the other errors first, then run `jadpo migrate new add_owner` (agent)
 ```
 
-An error that waits for a person's acceptance, `acceptance.missing` or
-`acceptance.no_reason`, is never one of those: no migration waits for an
-acceptance. Beside one, `jadpo check` still writes the migration itself,
-or the `next:` line names `jadpo migrate new` when it needs a decision,
-and `jadpo acceptance new` drafts the acceptance while the migration is
-still to write.
+`acceptance.missing` and `acceptance.no_reason` wait for a person, and
+don't count as other errors here, because no migration waits for an
+acceptance. Beside one of them, `jadpo check` still writes the migration
+itself, or its `next:` line names `jadpo migrate new` when the migration
+needs a decision. `jadpo acceptance new` drafts the acceptance even
+while the migration is still to write.
 
 ## What it looks like
 

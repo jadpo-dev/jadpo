@@ -5,11 +5,12 @@ A call through a connection whose credential is an OAuth grant doesn't say whose
 ## Why Jadpo refuses it
 
 A connection whose credential is an OAuth grant holds one grant for each
-record of its owner entity that connected, and acts at the provider with
-one of them at a time. Nothing else can say which: a schedule or a
-subscriber runs with no caller, and an action may act for an organisation,
-or for a user other than the one who called it. So every call names the
-record whose grant it uses, `on_behalf_of:`, an `id` of the owner's entity.
+record of its owner entity that connected. It acts at the provider with
+one of them at a time. Nothing else can say which one. A schedule or a
+subscriber runs with no caller, and an action may act for an
+organisation, or for a user other than the one who called it. So every
+call has an `on_behalf_of:`, which gives the `id` of the record whose
+grant it uses.
 
 ## What it looks like
 

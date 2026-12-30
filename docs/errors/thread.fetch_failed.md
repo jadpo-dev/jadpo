@@ -4,11 +4,11 @@ A border router didn't give its dataset: it didn't answer, ended the session, or
 
 ## Why Jadpo refuses it
 
-A dataset is written only once the border router has shown it holds the
-same code, has given the whole dataset, and the dataset has passed the
-checks a pasted one does. Anything short of that ends the session and
-writes nothing, since devices given half a network's credentials join no
-network.
+Jadpo writes a dataset only when three things have happened. The border
+router has shown it holds the same code, it has given the whole dataset,
+and the dataset has passed the checks a pasted one does. Anything short
+of that ends the session and writes nothing, since devices given half a
+network's credentials join no network.
 
 ## What it looks like
 

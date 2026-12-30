@@ -7,9 +7,9 @@ An entity's `retention:` would delete records that a `restricted` reference keep
 A `retention:` on an entity deletes each record when its time is up,
 with everything that cascades from it. A reference marked
 `OnDelete.restricted` says the opposite: the record it points at can't
-be deleted while it does. Here an invoice is kept for six years, but a
-payment refers to it with a restricted reference, so every invoice that
-was paid would stay past its retention, and the app would never know.
+be deleted. Here an invoice is kept for six years, but a payment refers
+to it with a restricted reference. Every invoice that was paid would
+stay past its retention, and the app would never know.
 
 Jadpo won't choose for you: what happens to a payment when its invoice
 goes is a decision about your records.
@@ -66,8 +66,8 @@ and ask you which fix you want, because the choice is yours to make: it
 decides whether a payment is kept once its invoice is deleted.
 
 A reference that holds the record through a cascade is refused the same
-way: if deleting an invoice deleted its lines, a refund holding a line
-with a restricted reference would keep the invoice too.
+way. If deleting an invoice deleted its lines, a refund with a
+restricted reference to a line would keep the invoice too.
 
 ## How to fix it
 

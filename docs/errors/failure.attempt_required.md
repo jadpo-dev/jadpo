@@ -235,11 +235,12 @@ and then it takes no `attempt`
 ([Conditions as proof](../language/02-values-and-types.md#conditions-as-proof)).
 
 
-**If a write's failure should be recovered from**, as an import skips a
-contact whose email is there, move the write into an action that passes
-its failure on, and `match` on a call to it. That action runs in a
-savepoint, so a refused write is undone alone and the caller carries on
-([An import that skips duplicates](../language/06-reads-and-writes.md#an-import-that-skips-duplicates)):
+**If the action should carry on after a write fails**, as an import
+skips a contact whose email is already there, move the write into an
+action that passes its failure on. Then `match` on a call to that
+action. It runs in a savepoint, so a refused write is undone alone and
+the caller carries on ([An import that skips
+duplicates](../language/06-reads-and-writes.md#an-import-that-skips-duplicates)):
 
 ```jadpo check project=e-attempt-write-match-fix
 entity Contact {

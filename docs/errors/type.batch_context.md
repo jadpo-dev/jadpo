@@ -4,12 +4,12 @@ Code outside an action starts a batch, reads how far a run has got or cancels on
 
 ## Why Jadpo refuses it
 
-Starting a run, reading how far it has got and cancelling it each read
-or write the row the runtime keeps for the run, in the store the
-action's own writes go to. An action does that inside its transaction:
-a run it starts begins only once the action commits, and never if the
+Jadpo keeps a row for each run, in the store the action's own writes go
+to. Starting a run, reading how far it has got and cancelling it each
+read or write that row. An action does that inside its transaction, so a
+run it starts begins only once the action commits, and never if the
 action rolls back. Code outside an action, such as a function, has no
-transaction to hold that row, so it may not touch a run.
+transaction to hold the row, so it may not touch a run.
 
 ## What it looks like
 

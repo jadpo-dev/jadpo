@@ -9,9 +9,9 @@ says who holds it. Declaring the enum gives the role to nobody, so a grant on
 it could never let anyone in, and the app would refuse everyone without saying
 why.
 
-A tenant is the same. Every grant on a tenant's records applies only within
-the tenants where the caller has a membership, so a tenant nobody can belong
-to would make every record in the app unreachable.
+The same goes for a tenant. Every grant on a tenant's records applies
+only within the tenants where the caller has a membership. So a tenant
+nobody can belong to would make every record in the app unreachable.
 
 ## What it looks like
 

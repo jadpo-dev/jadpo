@@ -85,9 +85,9 @@ next: jadpo fix  fixes this error for you, then checks again
 ## How to fix it
 
 **If the condition says who may see the record**, keep only the test of
-the record's own fields in `visible:`, and say who may read it in the
-entity's `policy:`. Here `owner_id` becomes a reference to the `User` who
-owns the todo, so `read: [owner_id]` lets that user read it:
+the record's own fields in `visible:`. Say who may read it in the
+entity's `policy:`. Here `owner_id` becomes a reference to the `User`
+who owns the todo, so `read: [owner_id]` lets that user read it:
 
 ```jadpo fragment
     owner_id: User.id {

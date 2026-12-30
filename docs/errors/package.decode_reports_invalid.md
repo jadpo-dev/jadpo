@@ -4,12 +4,12 @@ Application's `packages:` sets `report_decode_failures:` to something other than
 
 ## Why Jadpo refuses it
 
-`report_decode_failures:` says whether the app's contract runs tell the
-registry of an answer a package from it can no longer decode, sending the
-answer's shape and never a value of it. Something sent to a third party
-is sent only when the app says so plainly, so the setting is `true` or
-`false`, written once. Anything else sends nothing, and is refused, so a
-setting that reads as on is never quietly off, nor the other way round.
+The app's contract runs may meet an answer a package can no longer
+decode. `report_decode_failures:` says whether they tell the registry
+about it, sending the answer's shape and never a value of it. Something
+is sent to a third party only when the app plainly says so, so the
+setting is `true` or `false`, written once. Anything else is refused, so
+a setting that reads as on is never quietly off, or the other way round.
 
 ## What it looks like
 

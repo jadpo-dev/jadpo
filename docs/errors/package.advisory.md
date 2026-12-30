@@ -4,13 +4,16 @@ An advisory is against a declaration of an installed package that the app reache
 
 ## Why Jadpo refuses it
 
-An advisory names declarations and versions, such as `Postcodes.uk.parse`,
-2.0.0 to 2.1.2, rather than a whole package, so `jadpo package audit` can
-say whether your app's own code gets to the declaration, directly or
-through what the package calls itself. Code reached only from a test
-doesn't count. One the app reaches fails the command, so CI stops on it;
-one it doesn't reach is listed and doesn't. An app with errors has no whole
-picture of what it reaches, so every advisory counts until they are fixed.
+An advisory names declarations and versions, such as
+`Postcodes.uk.parse`, 2.0.0 to 2.1.2, rather than a whole package. So
+`jadpo package audit` can say whether your app's own code gets to the
+declaration, directly or through what the package calls itself. Code
+reached only from a test doesn't count.
+
+An advisory the app reaches fails the command, so CI stops on it. One it
+doesn't reach is listed and doesn't fail. While the app has errors,
+Jadpo can't tell what it reaches, so every advisory counts until they
+are fixed.
 
 `audit` is the one check that goes online: `jadpo check` and `jadpo build`
 never do.

@@ -5,9 +5,10 @@ A public declaration's signature names a type or entity that isn't public.
 ## Why Jadpo refuses it
 
 Whoever uses a public declaration has to build or handle everything its
-signature names: a public action's parameters, result and failures, a public
-type's fields, and a public library's functions' signatures. If one of those
-stays private, another domain can see the declaration and still can't call it.
+signature names. That is a public action's parameters, result and
+failures, a public type's fields, and the signatures of a public
+library's functions. If one of those stays private, another domain can
+see the declaration and still can't call it.
 
 A type in `shared/` or the standard library is everyone's already, so it needs
 no `public`.
