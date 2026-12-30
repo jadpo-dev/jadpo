@@ -1058,7 +1058,7 @@ fn what_a_get_runs_never_writes_even_if_the_proof_were_wrong() {
 
 /// What a `GET` runs may emit an event, so a subscriber can count a read
 /// (area 7; Richard, 2026-11-07): its reads stay `READ ONLY`, and the
-/// event is kept in a transaction of its own before the read commits.
+/// event is kept in a transaction of its own, once the read's has ended.
 #[test]
 fn what_a_get_runs_keeps_its_events_in_a_transaction_of_their_own() {
     let table = get_table();
@@ -1067,12 +1067,13 @@ fn what_a_get_runs_keeps_its_events_in_a_transaction_of_their_own() {
     let answered = send(&table, &program, &host, &get("GET", "a"), NOW);
     assert_eq!(answered.status, 204, "{:?}", host.store.lines());
     let lines = host.store.lines();
-    assert_eq!(lines[..3], ["begin read only", "read", "begin"]);
+    assert_eq!(lines[..4], ["begin read only", "read", "commit", "begin"]);
     assert!(
-        lines[3].starts_with("INSERT INTO \"jadpo_outbox\""),
+        lines[4].starts_with("INSERT INTO \"jadpo_outbox\""),
         "{lines:?}"
     );
-    assert_eq!(lines[lines.len() - 2..], ["commit", "commit"]);
+    assert_eq!(lines[lines.len() - 1], "commit");
+    assert_eq!(lines.iter().filter(|line| *line == "commit").count(), 2);
 }
 
 #[test]
