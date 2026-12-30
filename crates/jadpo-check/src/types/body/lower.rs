@@ -962,6 +962,36 @@ impl Lower<'_> {
                     }),
                 )
             }
+            TemplateWrite::Named(host, variants) => {
+                let subject = self.expr(expr);
+                let of = self.sites.len() - 1;
+                let arms = variants
+                    .into_iter()
+                    .map(|(variant, sent)| {
+                        let branch = self.branch(of, expr.syntax());
+                        let sent = typed::Expr::Literal(Literal::Text(sent));
+                        typed::Arm {
+                            pattern: Pattern::Variant(variant_key(self.names, &host, &variant)),
+                            binding: None,
+                            body: ArmBody::Value(self.made(
+                                at,
+                                text.clone(),
+                                typed::Node::Expr(sent),
+                            )),
+                            branch,
+                        }
+                    })
+                    .collect();
+                self.made(
+                    at,
+                    text.clone(),
+                    typed::Node::Expr(typed::Expr::Match {
+                        subject: Some(subject),
+                        outcome: false,
+                        arms,
+                    }),
+                )
+            }
             TemplateWrite::Direction => {
                 self.scan(expr.syntax());
                 let of = locale(self);

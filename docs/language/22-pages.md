@@ -4648,6 +4648,10 @@ one of the component's words.
 - **In an attribute a value is written plainly,** an id included, so
   `data-position` is `1000` and never `1,000`. One that is read aloud, such as
   `title` or `aria-label`, is written as text is.
+- **An enum's value is its words in text, and its own name in an attribute.**
+  `data-state="{{ errand.state }}"` is `data-state="late"` in every language, so
+  `app.css` can style `[data-state="late"]`. To draw something only for one, compare
+  it: `{{ if (errand.state == ErrandState.late) }}`.
 - **Every element is closed where it was opened,** in each `if` and `for`.
 - **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
   page's own. The page draws its title and its `say:` above the component.

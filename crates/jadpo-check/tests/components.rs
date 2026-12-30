@@ -612,10 +612,17 @@ fn a_template_writes_an_enum_s_words() {
     // Words translated or formatted go in any attribute too.
     let html = "{{ if (data.due_on != none) }}<p data-due=\"{{ text.format(data.due_on, format: TimeFormat.date_long) }}\">x</p>{{ /if }}";
     assert_eq!(told(html), Vec::<String>::new());
-    // Where a program reads it, its words aren't what is meant.
-    let found = told("<p data-stage=\"{{ data.stage }}\">x</p>");
+    // Where a program reads it, it is written by its own name, and it is
+    // compared by that too.
+    for html in [
+        "<p data-stage=\"{{ data.stage }}\" class=\"at at-{{ data.stage }}\">x</p>",
+        "{{ if (data.stage == TrolleyStage.back) }}<p>x</p>{{ else }}<p>y</p>{{ /if }}",
+        "{{ if (data.stage in [TrolleyStage.out, TrolleyStage.back]) }}<p>x</p>{{ /if }}",
+    ] {
+        assert_eq!(told(html), Vec::<String>::new(), "{html}");
+    }
+    let found = told("{{ if (data.stage == TrolleyStage.lost) }}<p>x</p>{{ /if }}");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("template.value_invalid"), "{found:?}");
 }
 
 #[test]

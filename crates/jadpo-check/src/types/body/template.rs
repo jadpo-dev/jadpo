@@ -25,7 +25,7 @@ use super::{Body, Checked, Context, Local, LocalKind};
 use crate::emails::TemplateHost;
 use crate::lookups::{Lookup, Name};
 use crate::tree;
-use crate::types::{Def, Prim, Ty};
+use crate::types::{Def, Prim, Ty, VariantDef};
 
 /// How a value a template writes out is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +48,9 @@ pub(crate) enum TemplateWrite {
     Word(usize),
     /// A value in an attribute nobody is read, as `text.from` writes it.
     Plain,
+    /// A plain enum's value by its own name, as its API sends it: the enum,
+    /// and each variant with that name.
+    Named(String, Vec<(String, String)>),
 }
 
 /// A partial a template includes (chunk 7.3c): the callable its template
@@ -542,7 +545,7 @@ impl Body<'_> {
                     .reason(format!(
                         "A template writes out text (`Text`, `PresentationText`, or a type built on one), a number (`Int` or `Decimal`), or an enum whose values have wording{}; `{written}` is `{ty}`.",
                         match (plain, host.html && host.plain.is_none()) {
-                            (true, _) => ", and in an attribute anything with one plain form, such as an id, a date, `true` or `false`",
+                            (true, _) => ", and in an attribute anything with one plain form, such as an id, a date, an enum's value, `true` or `false`",
                             (false, true) => ", and `Html` as it is",
                             (false, false) => "",
                         }
@@ -616,6 +619,17 @@ impl Body<'_> {
             }
             if self.has_plain_text(ty) {
                 return Ok(TemplateWrite::Plain);
+            }
+            if let Ty::Named(name) = self.table.structure(ty)
+                && let Some(Def::Enum { variants }) = self.table.def(&name)
+                && variants.iter().all(|variant| variant.fields.is_none())
+            {
+                let sent = |variant: &VariantDef| {
+                    let sent = variant.wire_name.as_ref().unwrap_or(&variant.name);
+                    (variant.name.clone(), sent.clone())
+                };
+                let named = variants.iter().map(sent).collect();
+                return Ok(TemplateWrite::Named(name, named));
             }
         }
         Err((
@@ -758,7 +772,8 @@ impl Body<'_> {
             };
             let what = match expr {
                 TypedExpr::Literal(_) | TypedExpr::Local(_) | TypedExpr::Field { .. } => None,
-                TypedExpr::Unary { .. } => None,
+                // Several a value may be: `stage in [Stage.out, Stage.back]`.
+                TypedExpr::Unary { .. } | TypedExpr::List { .. } => None,
                 TypedExpr::Binary { op, lhs, .. } => match op {
                     BinaryOp::Or
                     | BinaryOp::And
@@ -791,6 +806,21 @@ impl Body<'_> {
                     Callee::Variant(_) => None,
                     _ => Some(("a call", call.as_str())),
                 },
+                // A plain variant, which a value is compared with.
+                TypedExpr::Build {
+                    callee: Callee::Variant(_),
+                    fields,
+                    ..
+                } if fields.is_empty() => None,
+                // A variant's own name, as lowering writes it.
+                TypedExpr::Match {
+                    subject: Some(subject),
+                    ..
+                } if (body.site(*subject).start, body.site(*subject).end)
+                    == (site.start, site.end) =>
+                {
+                    None
+                }
                 // What `{{ if (... != none) }}` holds, as lowering writes it.
                 TypedExpr::Match { arms, .. }
                     if arms.iter().filter_map(|arm| arm.binding).any(|held| {
