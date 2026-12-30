@@ -45,8 +45,8 @@ pub(super) fn sent(
     {
         return;
     }
-    let asked_for = request.method != "POST" && request.query.is_none();
-    if page && !asked_for && identity::csrf_token(table, request).is_some() {
+    let by_address = request.method != "POST" && request.query.is_none();
+    if page && !by_address && identity::csrf_token(table, request).is_some() {
         return;
     }
     response
