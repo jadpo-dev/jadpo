@@ -518,7 +518,8 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
         "domains/picnic/actions/rare_pots.jadpo",
         "use picnic/failures { PotGone }\nuse picnic/types { PotView }\n\n/// The rare ones.\naction rare_pots() fails PotGone -> List<PotView> {\n    reject PotGone\n}\n",
     ));
-    let (wide, tall) = (png(200, 100), png(90, 120));
+    let (wide, tall, icon) = (png(200, 100), png(90, 120), png(192, 192));
+    files.push(("icon.png", &icon));
     files.push(("domains/picnic/pictures/shelf.png", &wide));
     files.push(("domains/picnic/pictures/shelf_tall.png", &tall));
     files.push((
@@ -572,6 +573,20 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
         ["public, max-age=31536000, immutable"]
     );
     assert_eq!(opened(&root, "/_jadpo/shelf-00000000.png", "").status, 404);
+
+    // The site's own icon, on every page.
+    let listed = at(&opened(&root, "/", ""), 200, "Pots");
+    let (_, address) = listed
+        .split_once("<link rel=\"icon\" href=\"")
+        .expect("an icon");
+    let address = address.split('"').next().expect("its address");
+    assert!(address.starts_with("/_jadpo/icon/"), "{address}");
+    let phone = format!("<link rel=\"apple-touch-icon\" href=\"{address}\">");
+    has(&listed, &[&phone]);
+    has(&html, &[&phone]);
+    let picture = opened(&root, address, "");
+    assert_eq!(picture.status, 200);
+    assert_eq!(picture.body, jadpo_db::picture_bytes(&icon));
 }
 
 #[test]

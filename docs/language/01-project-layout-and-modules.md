@@ -391,6 +391,7 @@ a project can have:
 app.jadpo  config.jadpo  authentication.jadpo  policy.jadpo  flags.jadpo  jadpo.lock
 access.jadpo_record  network.jadpo_record   who can do what, and the outside hosts
 app.css                                     the app's own CSS for its pages
+icon.png                                    the site's icon, on a browser's tab
 shared/
   types/          stock.jadpo  country_code.jadpo  address.jadpo
   libraries/      rounding.jadpo

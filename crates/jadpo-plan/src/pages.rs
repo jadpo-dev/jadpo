@@ -28,7 +28,7 @@ use jadpo_std::pages::{
     PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount,
     PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan,
     PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite, PageSort,
-    PageStage, PageStep, PageTimeline, PageTone, PageWords, SignInByEmail, SignInPage,
+    PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -209,6 +209,13 @@ fn served(db: &dyn Db, project: Project, path: &str) -> Option<AppPicture> {
     })
 }
 
+/// The app's icon, in a folder of its own, by which its pages know it.
+fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
+    let icon = served(db, project, jadpo_db::SITE_ICON)?;
+    let path = icon.path.replace("/_jadpo/icon-", SITE_ICONS);
+    Some(AppPicture { path, ..icon })
+}
+
 /// `name` with everything but letters, digits, `-` and `_` left out, so an
 /// address needs nothing of it escaped.
 fn plainly(name: &str) -> String {
@@ -234,6 +241,7 @@ pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
             }
         }
     }
+    out.extend(site_icon(db, project));
     out
 }
 

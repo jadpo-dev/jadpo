@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use jadpo_db::{Db, Project, is_picture, picture_bytes};
+use jadpo_db::{Db, Project, SITE_ICON, is_picture, picture_bytes};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
@@ -124,7 +124,7 @@ pub fn unused_pictures(db: &dyn Db, project: Project) -> Vec<&String> {
         .records(db)
         .iter()
         .map(|record| &record.path)
-        .filter(|path| is_picture(path))
+        .filter(|path| is_picture(path) && *path != SITE_ICON)
         .peekable();
     if pictures.peek().is_none() {
         return Vec::new();

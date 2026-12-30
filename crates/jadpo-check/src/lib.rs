@@ -104,6 +104,7 @@ pub mod search_engines;
 pub mod search_mapping;
 pub mod setting_move;
 pub mod sign_in_providers;
+mod site_icon;
 mod std_lib;
 pub mod suggest;
 pub mod surface;
@@ -596,6 +597,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         let site = journeys::site(db, project).iter();
         out.extend(site.flat_map(|site| site.problems.iter().cloned()));
         out.extend(app_css::app_css(db, project).problems.iter().cloned());
+        out.extend(site_icon::problem(db, project));
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(
             documents_mapping::mappings(db, project)

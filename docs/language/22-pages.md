@@ -2931,6 +2931,18 @@ translations {
   the browser keeps, as every page has the same link. Anything else is
   [`page.link_invalid`](../errors/page.link_invalid.md).
 
+### The site's icon
+
+Put a picture called `icon.png` beside `app.jadpo`, and every page has it. A
+browser shows it on the page's tab and beside a bookmark, and a phone shows it
+when someone adds the site to their home screen. There is nothing else to write.
+
+- **It is a square PNG,** 512 by 512 pixels for preference. From 180 to 1,024 is
+  taken, up to 200 KB. Anything else is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
+- **Make it simple.** A tab shows it 16 pixels wide.
+- **A new one is seen at once.** Its address changes when the picture does.
+
 ## Getting around
 <!-- topic: getting-around -->
 
@@ -5711,6 +5723,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Sending a file from a page, `from:` | Built, and drawn. |
 | A front page: `picture:`, and sections with pictures, links and records | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
+| The site's icon, `icon.png` | Built. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
 | Links there for whoever is signed in, `shown_to:`, and a button to sign out | Built, and drawn. |
 | A menu for them on a narrow screen | Built, and drawn. |

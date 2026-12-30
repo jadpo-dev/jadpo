@@ -107,6 +107,9 @@ pub struct PagePicture {
     pub words: TranslationEntry,
 }
 
+/// Where the app's own icon is served from. No other picture is in a folder.
+pub const SITE_ICONS: &str = "/_jadpo/icon/";
+
 /// A picture the app serves for its own pages.
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AppPicture {

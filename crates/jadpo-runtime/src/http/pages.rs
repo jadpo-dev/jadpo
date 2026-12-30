@@ -7,8 +7,8 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
-    PageSegment, PageSite, PageStage, page_class,
+    AppPicture, BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
+    PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -1265,6 +1265,14 @@ pub(super) fn finish(
                 escape_html(done)
             )
         });
+    let icon = table
+        .pictures
+        .iter()
+        .find(|held| held.path.starts_with(SITE_ICONS));
+    let icon = icon.map_or_else(String::new, |AppPicture { path, .. }| {
+        format!("<link rel=\"icon\" href=\"{path}\"><link rel=\"apple-touch-icon\" href=\"{path}\">")
+    });
+    let theme = (theme, icon.as_str());
     response.body = document(name, (body, &done), locale, theme, &script, &around).into_bytes();
     response.headers.extend(script.headers);
     // Its route has renewed the session already when it read who this is.
@@ -2117,7 +2125,7 @@ fn document(
     name: &str,
     (body, done): (&Body, &str),
     locale: u32,
-    theme: Option<&str>,
+    (theme, icon): (Option<&str>, &str),
     script: &Added,
     around: &Around,
 ) -> String {
@@ -2161,7 +2169,7 @@ fn document(
     }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}{icon}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

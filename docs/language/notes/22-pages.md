@@ -301,6 +301,14 @@ script on every page and helps people who already know the app.
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
 | What it costs | One more read on every page. A page view is one request to whoever opens it, however many routes it calls (2026-12-29): a shop's list used three of a visitor's 120 a minute, so an office sharing an address ran out after 40 views. |
 
+## The site's icon
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where it goes | `icon.png` beside `app.jadpo`, as `app.css` is. Its name says what it is, so nothing in `site:` has to. Waiting for Richard to confirm the name. |
+| How many files | One. Browsers and phones make a large square smaller well enough. A drawing, `icon.svg`, can come later: phones don't take one for a home screen. |
+| An app with none | Has no icon. Jadpo's own would say the site is Jadpo's. |
+
 ## Side by side
 
 | Question | Recommendation, to confirm |

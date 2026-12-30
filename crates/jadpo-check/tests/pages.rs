@@ -587,6 +587,28 @@ fn what_a_front_page_cant_have_is_told() {
 }
 
 #[test]
+fn a_sites_icon_is_a_square_png() {
+    let told = |icon: &str| {
+        let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+        files.push(("icon.png", icon));
+        let mut found = support::problems(Layout::Project, &files);
+        found.retain(|problem| problem.contains("icon.png"));
+        found.join("\n")
+    };
+    assert_eq!(told(&support::png(512, 512)), "");
+    for (icon, problem) in [
+        (support::png(512, 300), "`icon.png` is 512 by 300 pixels, not square"),
+        (support::png(32, 32), "`icon.png` is 32 pixels wide, and it must be"),
+        (support::png(2048, 2048), "`icon.png` is 2048 pixels wide, and it must be"),
+        (support::png(512, 512) + &"x".repeat(200_000), "`icon.png` is 200 KB, and an icon is at most"),
+        ("not a picture".to_string(), "`icon.png` isn't a PNG"),
+    ] {
+        let found = told(&icon);
+        assert!(found.contains(&format!("page.part_invalid: {problem}")), "{found}");
+    }
+}
+
+#[test]
 fn every_page_has_the_same_links() {
     let site = "    site: {\n        header: {\n            all: /recipes\n        }\n        footer: {\n            all: /recipes\n        }\n    }\n";
     let words = "    site: \"The Recipe Box\" {\n        header: {\n            all: \"Recipes\"\n        }\n        footer: {\n            all: \"All of them\"\n        }\n    }\n";

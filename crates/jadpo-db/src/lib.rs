@@ -124,13 +124,21 @@ pub fn is_record(path: &str) -> bool {
 /// `app.jadpo`.
 pub const APP_CSS: &str = "app.css";
 
+/// The app's own icon, which a browser shows on a page's tab (area 22, "The
+/// site's icon"), beside `app.jadpo`.
+pub const SITE_ICON: &str = "icon.png";
+
 /// What the pictures of an app's own pages can be, by how their names end
 /// (area 22, "A front page").
 pub const PICTURE_EXTENSIONS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
 
 /// Whether a project-relative path is a picture of the app's own,
-/// `<name>.webp` in a domain's `pictures/` folder (area 22, "A front page").
+/// `<name>.webp` in a domain's `pictures/` folder (area 22, "A front page"),
+/// or [`SITE_ICON`].
 pub fn is_picture(path: &str) -> bool {
+    if path == SITE_ICON {
+        return true;
+    }
     let parts: Vec<&str> = path.split('/').collect();
     let ["domains", _, "pictures", file] = parts.as_slice() else {
         return false;

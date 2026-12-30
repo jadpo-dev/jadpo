@@ -28,9 +28,11 @@ fn matter(db: &Database) -> Vec<File> {
 }
 
 /// The start of a PNG `width` by `height` pixels, as its record holds it.
-pub fn png(width: u8, height: u8) -> String {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0".to_vec();
-    bytes.extend([width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
+pub fn png(width: u32, height: u32) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 2, 0, 0, 0]);
     jadpo_db::picture_text(&bytes)
 }
 
