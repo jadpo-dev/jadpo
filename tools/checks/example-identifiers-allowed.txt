@@ -889,3 +889,5 @@ print
 menu
 # A rating given in stars, `Control.stars`
 stars
+# `notices:` in `site:`, what every page says above the site's name (area 22)
+notices

@@ -2228,10 +2228,13 @@ A front page often has a row of things to look along, more than fit. `layout:
 Layout.row` in the section makes one:
 
 ```jadpo fragment
-sections: {
-    newest: {
-        load: GET /api/recipes
-        layout: Layout.row
+page Home {
+    path: /
+    sections: {
+        newest: {
+            load: GET /api/recipes
+            layout: Layout.row
+        }
     }
 }
 ```
@@ -2909,11 +2912,22 @@ A shop's page often opens with a colour chosen and its sizes in sight.
 `starts_as: Choice.first` chooses the first the route lists:
 
 ```jadpo fragment
-dye_id: {
-    from: GET /api/coats/{coat_id}/dyes
-    name: DyeView.name
-    photo: DyeView.photo
-    starts_as: Choice.first
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    actions: {
+        add: {
+            on_press: POST /api/totes/{tote_id}/lines
+            fields: {
+                dye_id: {
+                    from: GET /api/coats/{coat_id}/dyes
+                    name: DyeView.name
+                    photo: DyeView.photo
+                    starts_as: Choice.first
+                }
+            }
+        }
+    }
 }
 ```
 
@@ -3019,23 +3033,27 @@ A footer with more than a few links reads better in lists, each under a heading.
 `links:` under a name makes one:
 
 ```jadpo fragment
-footer: {
-    help: {
-        links: {
-            delivery: /delivery
-            returns: /returns
+application {
+    site: {
+        footer: {
+            orders: {
+                links: {
+                    delivery: /delivery
+                    returns: /returns
+                }
+            }
+            follow: {
+                links: {
+                    pictures: "https://pictures.example/mug-shop"
+                }
+            }
+            terms: /terms
         }
     }
-    follow: {
-        links: {
-            pictures: "https://pictures.example/mug-shop"
-        }
-    }
-    terms: /terms
 }
 ```
 
-The words nest the same way: `help: "Help" { links: { delivery: "Delivery" } }`.
+The words nest the same way: `orders: "Orders" { links: { delivery: "Delivery" } }`.
 The lists are side by side, two across on a phone, and a link with no heading
 comes under them all.
 
