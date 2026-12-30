@@ -377,6 +377,7 @@ impl Pool {
             inner: stream,
             written: Rc::clone(&written),
             described,
+            to_end: slot.is_some() && self.share.of_total(),
         };
         let connected = self.config.connect_raw(stream, NoTls).await;
         if let (Err(_), Some(error), Some(trust), Endpoint::Tcp { host, .. }) =
@@ -535,7 +536,7 @@ impl Pool {
                         left,
                         slot,
                         reused: false,
-                        rested: None,
+                        idle_since: None,
                         naming: std::cell::Cell::new(naming),
                         statements: RefCell::default(),
                         changes: self.changes.get(),
@@ -565,7 +566,7 @@ impl Pool {
         }
         let of_total = self.share.of_total();
         if of_total {
-            conn.rested = Some(Instant::now());
+            conn.idle_since = Some(Instant::now());
         }
         self.idle.borrow_mut().push(conn);
         if of_total && self.idle() > 1 && !self.closing_idle.replace(true) {
@@ -604,10 +605,10 @@ impl Pool {
             if self.idle() <= 1 {
                 return None;
             }
-            let left = self.idle_for.get().checked_sub(self.rested()?);
+            let left = self.idle_for.get().checked_sub(self.longest_idle()?);
             match left.filter(|left| !left.is_zero()) {
                 Some(left) => return Some(left),
-                None => self.close_rested(),
+                None => self.close_longest_idle(),
             }
         }
     }
@@ -638,12 +639,12 @@ impl Store for Pool {
         self.idle.borrow().len()
     }
 
-    fn rested(&self) -> Option<Duration> {
-        let since = self.idle.borrow().first()?.rested?;
+    fn longest_idle(&self) -> Option<Duration> {
+        let since = self.idle.borrow().first()?.idle_since?;
         Some(since.elapsed())
     }
 
-    fn close_rested(&self) {
+    fn close_longest_idle(&self) {
         let mut idle = self.idle.borrow_mut();
         // The latest used is the first used again, so the first is the one
         // that has been idle longest.
@@ -666,6 +667,10 @@ struct Counted {
     inner: Box<dyn Stream>,
     written: Written,
     described: Described,
+    /// Whether closing it waits until the server has closed its side too.
+    /// PostgreSQL counts a session until its process ends, which is when
+    /// that happens, so a place in a server's total can't go back before.
+    to_end: bool,
 }
 
 impl tokio::io::AsyncRead for Counted {
@@ -734,7 +739,19 @@ impl tokio::io::AsyncWrite for Counted {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> Poll<std::io::Result<()>> {
-        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+        std::task::ready!(std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)?);
+        // Whatever the server had yet to send is read past.
+        let mut past = [0u8; 256];
+        while self.to_end {
+            let mut past = tokio::io::ReadBuf::new(&mut past);
+            let read =
+                tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut self.inner), cx, &mut past);
+            // An error is its end as well: a server may reset the connection.
+            if std::task::ready!(read).is_err() || past.filled().is_empty() {
+                break;
+            }
+        }
+        Poll::Ready(Ok(()))
     }
 }
 
@@ -754,7 +771,7 @@ struct Conn {
     /// round trip that finds it gone is sent again on another.
     reused: bool,
     /// Since when it has been idle, where a server's total is shared.
-    rested: Option<Instant>,
+    idle_since: Option<Instant>,
     /// Whether it names the statements it uses again.
     naming: std::cell::Cell<Naming>,
     statements: RefCell<Statements<Statement>>,
@@ -3237,6 +3254,31 @@ mod tests {
             assert_eq!((host.open.get(), host.most.get()), (3, 3));
             server.abort();
         });
+    }
+
+    /// Closing a connection of a server's total ends only once the server
+    /// has closed its side, whatever it sent before that; any other's ends
+    /// at once.
+    #[test]
+    fn a_place_in_a_total_waits_for_the_server_to_close_its_side() {
+        use tokio::io::AsyncWrite as _;
+        for to_end in [true, false] {
+            let (client, mut server) = tokio::io::duplex(1 << 12);
+            let mut stream = Counted {
+                inner: Box::new(client),
+                written: Written::default(),
+                described: Described::default(),
+                to_end,
+            };
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            let sent = std::pin::Pin::new(&mut server).poll_write(&mut cx, &[0; 700]);
+            assert!(sent.is_ready());
+            let closed = std::pin::Pin::new(&mut stream).poll_shutdown(&mut cx);
+            assert_eq!(closed.is_ready(), !to_end);
+            drop(server);
+            let closed = std::pin::Pin::new(&mut stream).poll_shutdown(&mut cx);
+            assert!(matches!(closed, Poll::Ready(Ok(()))));
+        }
     }
 
     /// Has `count` transactions open at once in `store`, then ends them.

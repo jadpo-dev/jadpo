@@ -193,7 +193,7 @@ fn start(deployable: &Deployable, log: &Log) -> Result<(), Vec<Value>> {
     let shares = shares(cores, needs)?;
     // Its checks run one after another before a worker starts, and have
     // closed what they opened by then.
-    let checking = shares_at_rest(needs)?;
+    let checking = shares_off_duty(needs)?;
     let trigger = trigger(&program);
     let unbuilt = check_stores(deployable, &program, &checking, &stop, log)?;
     if !stop.load(Ordering::SeqCst) {
@@ -350,8 +350,8 @@ fn shares(cores: usize, needs: Needs) -> Result<Shares, Vec<Value>> {
 
 /// [`shares`] for work on one thread that listens on nothing and holds no
 /// lock: what the start checks, and a `tick`.
-fn shares_at_rest(needs: Needs) -> Result<Shares, Vec<Value>> {
-    shares(1, needs.at_rest())
+fn shares_off_duty(needs: Needs) -> Result<Shares, Vec<Value>> {
+    shares(1, needs.off_duty())
 }
 
 /// What one worker's drivers are built from, its stores drawing on `share`.
@@ -383,7 +383,7 @@ fn watched() -> Result<Arc<AtomicBool>, Vec<Value>> {
 fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
     let stop = watched()?;
     let (program, values) = configured(deployable)?;
-    let shares = shares_at_rest(Needs::of(program.plan()))?;
+    let shares = shares_off_duty(Needs::of(program.plan()))?;
     let runtime = Runtime::new().map_err(|error| {
         vec![problem(
             "runtime",

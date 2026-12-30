@@ -33,7 +33,7 @@
 //! that needs a place. Two busy stores would close each other's in turn,
 //! each time paying for a new connection, so a place moves only from a
 //! store that still has as many as the one it goes to, or once its
-//! connection has been idle for [`RESTED`]. Work that has a connection
+//! connection has been idle for [`SPARE_AFTER`]. Work that has a connection
 //! already doesn't wait for either: it is keeping others waiting.
 //!
 //! **Keeping them.** A store keeps every connection it is given back, since
@@ -64,7 +64,7 @@ pub(super) const HOLDING_MS: u64 = 30_000;
 
 /// How long a store's connection is idle before any other may have its
 /// place.
-pub(super) const RESTED: Duration = Duration::from_secs(1);
+pub(super) const SPARE_AFTER: Duration = Duration::from_secs(1);
 
 /// How long a connection of a server's total may be idle before it is
 /// closed, all but its store's last, so that a quiet server gives them
@@ -103,7 +103,7 @@ struct Shared {
 
 impl fmt::Debug for Share {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Share")
+        f.debug_struct("ConnectionShare")
             .field("limit", &self.0.limit.get())
             .field("each", &self.0.each.get())
             .field("open", &self.0.open.get())
@@ -120,9 +120,9 @@ pub(super) trait Store {
     /// How many of them are idle.
     fn idle(&self) -> usize;
     /// How long the one idle longest has been.
-    fn rested(&self) -> Option<Duration>;
+    fn longest_idle(&self) -> Option<Duration>;
     /// Closes that one.
-    fn close_rested(&self);
+    fn close_longest_idle(&self);
 }
 
 /// What a store that asked for a connection does.
@@ -240,14 +240,14 @@ impl Share {
         }
         let mut soonest = None;
         for other in self.stores().iter().filter(|other| other.idle() > 0) {
-            let rested = other.rested().unwrap_or_default();
-            if held > 0 || rested >= RESTED || other.open() >= store.open() + 2 {
+            let idle_for = other.longest_idle().unwrap_or_default();
+            if held > 0 || idle_for >= SPARE_AFTER || other.open() >= store.open() + 2 {
                 // Its place comes back once its socket has closed, which
                 // wakes whoever waits.
-                other.close_rested();
+                other.close_longest_idle();
                 return Turn::Wait(None);
             }
-            let left = RESTED.saturating_sub(rested);
+            let left = SPARE_AFTER.saturating_sub(idle_for);
             soonest = Some(soonest.map_or(left, |soonest: Duration| soonest.min(left)));
         }
         Turn::Wait(soonest)
@@ -366,7 +366,7 @@ mod tests {
     struct Fixed {
         open: Rc<Cell<usize>>,
         idle: Cell<usize>,
-        rested: Cell<Duration>,
+        longest: Cell<Duration>,
         closed: Cell<usize>,
         places: RefCell<Vec<Slot>>,
     }
@@ -378,10 +378,10 @@ mod tests {
         fn idle(&self) -> usize {
             self.idle.get()
         }
-        fn rested(&self) -> Option<Duration> {
-            Some(self.rested.get())
+        fn longest_idle(&self) -> Option<Duration> {
+            Some(self.longest.get())
         }
-        fn close_rested(&self) {
+        fn close_longest_idle(&self) {
             self.idle.set(self.idle.get() - 1);
             self.closed.set(self.closed.get() + 1);
             if let Some(place) = self.places.borrow().last() {
@@ -464,13 +464,13 @@ mod tests {
 
         // Two each: neither takes the other's while it is in use.
         one.idle.set(2);
-        one.rested.set(Duration::from_millis(400));
+        one.longest.set(Duration::from_millis(400));
         assert_eq!(
             share.turn(&*two, 0),
             Turn::Wait(Some(Duration::from_millis(600)))
         );
         assert_eq!(one.closed.get(), 1);
-        one.rested.set(RESTED);
+        one.longest.set(SPARE_AFTER);
         assert_eq!(share.turn(&*two, 0), Turn::Wait(None));
         assert_eq!(one.closed.get(), 2);
     }
@@ -526,10 +526,10 @@ mod work {
         fn idle(&self) -> usize {
             self.idle.borrow().len()
         }
-        fn rested(&self) -> Option<Duration> {
-            Some(RESTED)
+        fn longest_idle(&self) -> Option<Duration> {
+            Some(SPARE_AFTER)
         }
-        fn close_rested(&self) {
+        fn close_longest_idle(&self) {
             let closed = self.idle.borrow_mut().pop();
             drop(closed);
         }

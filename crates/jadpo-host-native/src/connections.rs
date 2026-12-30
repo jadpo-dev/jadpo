@@ -78,7 +78,7 @@ impl Needs {
 
     /// The same app's, where nothing listens or holds a lock: a start's
     /// checks and a `tick`.
-    pub fn at_rest(self) -> Needs {
+    pub fn off_duty(self) -> Needs {
         Needs {
             standing: Standing::default(),
             ..self
