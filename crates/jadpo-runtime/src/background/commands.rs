@@ -39,7 +39,7 @@ use serde_json::Value as Json;
 
 use super::reports::in_transaction;
 use crate::devices::{Emitted, Held, held, int, json_text, uuid};
-use crate::{Ctx, Executor, Failure, SqlType, SqlValue, StoreError};
+use crate::{Ctx, Database as _, Executor, Failure, SqlType, SqlValue, StoreError};
 
 /// The command log's entry, written before the command goes out.
 pub(crate) const LOG_SENDING: &str = "INSERT INTO \"jadpo_matter_log\" (\"id\", \"fabric_id\", \"device_id\", \"node_id\", \"endpoint\", \"cluster\", \"command\", \"fields\", \"principal\", \"trace\", \"action\", \"request_id\", \"outcome\", \"sent_at\", \"answered_at\") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)";
@@ -358,7 +358,7 @@ pub(super) async fn find(
     held: &Held<'_>,
     device: &[u8; 16],
 ) -> Result<Option<Found>, StoreError> {
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(StoreError::Unavailable);
     };
     let rows = database
@@ -428,7 +428,7 @@ async fn permitted(
     else {
         return Ok(false);
     };
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return Err(StoreError::Unavailable);
     };
     let rows = database.query_once(&sql, &params).await?;

@@ -32,7 +32,7 @@ use jadpo_value::Value;
 
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
-use crate::{Ctx, Executor, StoreError};
+use crate::{Ctx, Database as _, Executor, StoreError};
 
 /// A way in, as `SignInMethod` holds it: the language's own, or a
 /// sign-in provider's, after them (area 8, "Providers"; chunk A7b).
@@ -735,7 +735,7 @@ pub(crate) async fn publish(
     {
         return;
     }
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return;
     };
     let Ok(mut transaction) = database.begin().await else {

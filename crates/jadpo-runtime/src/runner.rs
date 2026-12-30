@@ -50,6 +50,7 @@ use jadpo_std::Runs;
 use jadpo_std::subscriber::Target;
 use jadpo_value::{Validator, Value};
 
+use crate::Database as _;
 pub use crate::budget::RUN_LIMIT_MS;
 use crate::budget::{Budget, Cut, Invocation};
 use crate::capability::{Call, Repeat};
@@ -699,7 +700,8 @@ async fn attempt(
     }
     let events = executor.plan().events()?;
     let host = ctx.host();
-    let database = host.database(&delivery.store)?;
+    let database = ctx.beside(&delivery.store)?;
+    let database: &dyn crate::Database = &database;
     // Its lease, and its next attempt, count from when it is claimed: the
     // host's time now, or the context's on a host with no clock.
     let now = host.now_ms().unwrap_or_else(|| ctx.now());
@@ -778,7 +780,7 @@ async fn attempt(
     };
     // A repeated delivery its subscriber handled already does nothing.
     if let Some(store) = &subscriber.store {
-        let handled = match host.database(store) {
+        let handled = match ctx.beside(store) {
             Some(own) => {
                 own.query_once(outbox::FIND_HANDLED, std::slice::from_ref(&id))
                     .await
@@ -1019,7 +1021,7 @@ async fn attempt(
         Target::ErasureLog(log) => {
             match crate::erasure::log_write(ctx, log, &delivery.value) {
                 Ok(crate::erasure::LogWrite::Statement(store, params)) => {
-                    let database = ctx.host().database(&store);
+                    let database = ctx.beside(&store);
                     Ok(match database {
                         Some(kept) => {
                             match kept.query_once(crate::erasure::INSERT_LOG, &params).await {
@@ -1352,8 +1354,7 @@ async fn attempt(
         && subscriber.event == jadpo_std::email::PrivacyNotice::ErasureCompleted.key()
         && subscriber.key.starts_with("email ")
     {
-        crate::http::privacy_steps::forget_address(ctx.host(), &delivery.store, delivery.outbox)
-            .await;
+        crate::http::privacy_steps::forget_address(ctx, &delivery.store, delivery.outbox).await;
     }
     // Whether a call the run made may have acted outside in a way sending
     // it again would repeat: then the delivery is never given back nor

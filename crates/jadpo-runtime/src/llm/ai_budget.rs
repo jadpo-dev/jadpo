@@ -403,11 +403,11 @@ pub(crate) async fn take(
     {
         return Err(Refused::OverBudget);
     }
-    let Some(database) = ctx.host().database(&limits.store) else {
+    let Some(database) = ctx.beside(&limits.store) else {
         return Err(Refused::Unavailable);
     };
     reserve(
-        database,
+        &database,
         day,
         &windows,
         limit.map(|(limit, _)| limit),
@@ -484,11 +484,11 @@ pub(crate) async fn top_up(ctx: &Ctx<'_>, taken: &mut Option<Taken>, tokens: u64
     {
         return false;
     }
-    let Some(database) = ctx.host().database(&taken.store) else {
+    let Some(database) = ctx.beside(&taken.store) else {
         return false;
     };
     if reserve(
-        database,
+        &database,
         taken.day,
         &taken.windows,
         taken.cost_limit,
@@ -590,7 +590,7 @@ pub(crate) async fn debit(ctx: &mut Ctx<'_>, taken: Option<Taken>, used: Used) {
     let Some(taken) = taken else {
         return;
     };
-    let Some(database) = ctx.host().database(&taken.store) else {
+    let Some(database) = ctx.beside(&taken.store) else {
         return;
     };
     let micros = taken.price.as_ref().map_or(0, |price| cost_of(used, price));

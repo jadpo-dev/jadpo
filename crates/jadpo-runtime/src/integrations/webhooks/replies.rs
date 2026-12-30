@@ -27,6 +27,7 @@
 use jadpo_std::provider::{WebhookPlan, WebhookReply};
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::http::{App, Response};
 use crate::{Ctx, Executor, Outcome, SqlValue, System};
 
@@ -116,13 +117,13 @@ pub(crate) async fn answer(
     let Some(callable) = executor.plan().callable(&reply.action) else {
         return super::internal(request_id, "a webhook's reply with no action to run");
     };
-    let Some(database) = ctx.capabilities().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return super::internal(request_id, "a webhook's store the host doesn't give");
     };
     let now = ctx.now();
     let at = crate::outbox::micros(now);
     let key = [SqlValue::Text(source(plan)), SqlValue::Text(id.to_string())];
-    let claimed = match claim(database, &key, &at, now).await {
+    let claimed = match claim(&database, &key, &at, now).await {
         Ok(claimed) => claimed,
         Err(_) => return failure(UNAVAILABLE, request_id, None),
     };
@@ -142,25 +143,25 @@ pub(crate) async fn answer(
         Outcome::Value(answered) => answered,
         Outcome::Failed(declared) => {
             crate::logging::rejected(ctx, &declared, None);
-            release(database, &key, &at).await;
+            release(&database, &key, &at).await;
             if declared.kind.as_deref() == Some("unavailable") {
                 return failure(UNAVAILABLE, request_id, None);
             }
             return crate::http::declared_failure(app, &declared, request_id);
         }
         Outcome::Fault(fault) => {
-            release(database, &key, &at).await;
+            release(&database, &key, &at).await;
             let mut response = failure(INTERNAL_FAULT, request_id, None);
             response.fault = Some(fault);
             return response;
         }
         Outcome::Assertion(_) => {
-            release(database, &key, &at).await;
+            release(&database, &key, &at).await;
             return failure(INTERNAL_FAULT, request_id, None);
         }
     };
     let Some(codec) = webhooks.json.codec_of(reply.number) else {
-        release(database, &key, &at).await;
+        release(&database, &key, &at).await;
         return super::internal(request_id, "a webhook's reply the plan gave no codec");
     };
     // A `File` the reply holds is sent as its bytes, read from its store
@@ -169,20 +170,20 @@ pub(crate) async fn answer(
         match Box::pin(crate::files::with_bytes(ctx, &answered)).await {
             crate::files::Done::Value(sent) => sent,
             crate::files::Done::Failed(refused) => {
-                release(database, &key, &at).await;
+                release(&database, &key, &at).await;
                 if refused.kind.as_deref() == Some("unavailable") {
                     return failure(UNAVAILABLE, request_id, None);
                 }
                 return failure(INTERNAL_FAULT, request_id, None);
             }
             crate::files::Done::Fault(kind) => {
-                release(database, &key, &at).await;
+                release(&database, &key, &at).await;
                 let mut response = failure(INTERNAL_FAULT, request_id, None);
                 response.fault = Some(ctx.fault(kind, crate::Frame::ENTRY));
                 return response;
             }
             crate::files::Done::Broke(_) => {
-                release(database, &key, &at).await;
+                release(&database, &key, &at).await;
                 return super::internal(request_id, "a store of files refused a reply's read");
             }
         }
@@ -212,7 +213,7 @@ pub(crate) async fn answer(
     let written = match written {
         Ok(written) => written,
         Err(rule) => {
-            release(database, &key, &at).await;
+            release(&database, &key, &at).await;
             let mut response = failure(INTERNAL_FAULT, request_id, None);
             response.fault = Some(ctx.fault(
                 crate::FaultKind::Provider(format!("the reply can't be written as XML: `{rule}`")),

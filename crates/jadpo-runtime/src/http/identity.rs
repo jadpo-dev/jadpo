@@ -45,6 +45,7 @@ use jadpo_value::Value;
 
 use super::signed::{self, AuthSettings, Claims, SigningKey};
 use super::{Request, Response};
+use crate::Database as _;
 use crate::ctx::{Caller, SessionEffect};
 use crate::read::Interrupt;
 use crate::{
@@ -584,8 +585,7 @@ pub(crate) async fn authenticate(
             .as_ref()
             .ok_or_else(|| Refused::new(AUTHENTICATION_MISCONFIGURED))?;
         let database = ctx
-            .host()
-            .database(&user.store)
+            .beside(&user.store)
             .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
         let codec = app
             .json
@@ -897,8 +897,7 @@ async fn service_token(
         return Ok(None);
     };
     let database = ctx
-        .host()
-        .database(&identity.store)
+        .beside(&identity.store)
         .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
     let rows = database
         .query_once(
@@ -981,8 +980,7 @@ pub(crate) async fn mcp_caller(
     }
     let kept = verifier(token);
     let database = ctx
-        .host()
-        .database(&user.store)
+        .beside(&user.store)
         .ok_or_else(|| Refused::new(AUTHENTICATION_UNAVAILABLE))?;
     let rows = database
         .query_once(
@@ -1114,7 +1112,7 @@ async fn look_up(
     let Some(lookup) = plan.lookup.as_deref() else {
         return Ok(None);
     };
-    let Some(database) = ctx.host().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Err(Refused::new(AUTHENTICATION_UNAVAILABLE));
     };
     // One statement of its own: nothing else reads with it.
@@ -2150,7 +2148,7 @@ pub async fn test_credentials_scoped(
             0,
         )
     };
-    let Some(database) = ctx.host().database(&store) else {
+    let Some(database) = ctx.beside(&store) else {
         return Err(unavailable(ctx));
     };
     if database.query_once(statement, &params).await.is_err() {

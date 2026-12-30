@@ -32,6 +32,7 @@ wasm-bindgen-cli-support.workspace = true
 [dev-dependencies]
 jadpo-check.workspace = true
 jadpo-db.workspace = true
+jadpo-diag.workspace = true
 
 [lints]
 workspace = true

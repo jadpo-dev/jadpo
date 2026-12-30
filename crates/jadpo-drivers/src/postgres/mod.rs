@@ -20,6 +20,8 @@ mod driver;
 #[cfg(feature = "postgres")]
 mod extension_types;
 #[cfg(feature = "postgres")]
+mod places;
+
 mod statements;
 #[cfg(any(feature = "postgres", test))]
 mod wire;

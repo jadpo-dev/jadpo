@@ -68,7 +68,12 @@ pub fn disk_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     let value = option.value().as_ref().map(Const::from_expr);
                     match word.as_str() {
                         "driver" => {}
-                        "path" => out.extend(path_problem(&connection, value, span, folder)),
+                        "path" => {
+                            // Which folder a link leads to can change with
+                            // no file of the project's changing.
+                            db.report_untracked_read();
+                            out.extend(path_problem(&connection, value, span, folder));
+                        }
                         "free_space_floor" => {
                             let floor = match &value {
                                 Some(Const::Percentage(written)) => parse_floor(written),

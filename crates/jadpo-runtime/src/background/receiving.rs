@@ -60,6 +60,7 @@ use jadpo_std::receiving::{
 use jadpo_value::Value;
 use jadpo_value::json::Problem;
 
+use crate::Database as _;
 use crate::budget::Budget;
 use crate::outbox::{Delivery, micros};
 use crate::provider::{Calling, Done, Functions, Site};
@@ -956,7 +957,7 @@ impl Parked<'_> {
                 "no random bytes for a parked message's id".into(),
             ));
         };
-        let Some(database) = ctx.capabilities().database(&self.queue.store) else {
+        let Some(database) = ctx.beside(&self.queue.store) else {
             return Taken::Left(StoreError::Fault(format!(
                 "no store called `{}`",
                 self.queue.store

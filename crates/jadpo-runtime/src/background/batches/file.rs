@@ -47,6 +47,7 @@ use super::{
     ADVANCE, Batches, Item, LOCK, PROBLEM, Ran, Saved, Step, abandoned, arguments, at, batch,
     end_in, finish, problem, total,
 };
+use crate::Database as _;
 use crate::effects::Unanswered;
 use crate::files::{Stored, WINDOW, read, stored};
 use crate::rows::gzip::{GzipFault, Unpacker};
@@ -729,7 +730,7 @@ pub(super) async fn page(
     (now, lease_until): (i64, i64),
 ) -> Step {
     let id = SqlValue::Uuid(start.run);
-    let Some(database) = ctx.host().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Step::Ended(Ran::Paused(format!("no store called `{}`", plan.store)));
     };
     let placed = match database.query_once(PLACE, std::slice::from_ref(&id)).await {

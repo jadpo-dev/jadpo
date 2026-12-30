@@ -41,6 +41,7 @@ use jadpo_std::matter::{Element, data as model};
 use jadpo_value::Value;
 use serde_json::{Map, Value as Json, json};
 
+use crate::Database as _;
 use crate::commands;
 use crate::devices::{Emitted, Held, emitted, int, json_text, removed_event, seal};
 use crate::fabric::{Description, Reported, Watch};
@@ -131,7 +132,7 @@ pub(crate) async fn in_transaction<'c, T>(
     store: &str,
     work: impl AsyncFnOnce(&mut Ctx<'c>, &mut dyn Transaction) -> Result<T, StoreError>,
 ) -> Result<T, StoreError> {
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return Err(StoreError::Unavailable);
     };
     let mut transaction = database.begin().await?;

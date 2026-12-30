@@ -44,6 +44,7 @@ use std::rc::Rc;
 use jadpo_std::steps::{MOST_ANSWER_BYTES, RecordPlan, window_margin_ms};
 use jadpo_value::crypto::KeyRing;
 
+use crate::Database as _;
 use crate::capability::Repeat;
 use crate::effects::Unanswered;
 use crate::outbox::micros;
@@ -466,7 +467,7 @@ pub(crate) async fn open(ctx: &mut Ctx<'_>, spec: Option<Spec<'_>>) -> Result<bo
         )));
     };
     let unavailable = || Unanswered::Failure(Box::new(crate::unavailable()));
-    let Some(database) = ctx.capabilities().database(&spec.plan.store) else {
+    let Some(database) = ctx.beside(&spec.plan.store) else {
         return Err(unavailable());
     };
     let id = record_id(&call_key.scope, &call_key.key);
@@ -868,7 +869,7 @@ async fn written(ctx: &mut Ctx<'_>, at: StepAt) -> Result<(), Unanswered> {
         let Some(kept) = record.steps.get(at.position as usize - 1) else {
             return Ok(());
         };
-        let Some(database) = ctx.capabilities().database(&record.store) else {
+        let Some(database) = ctx.beside(&record.store) else {
             return Err(Unanswered::Failure(Box::new(crate::unavailable())));
         };
         let record_params = (!record.kept).then(|| {
@@ -903,7 +904,7 @@ async fn written(ctx: &mut Ctx<'_>, at: StepAt) -> Result<(), Unanswered> {
             .await
             .map_err(|_| unavailable())?;
     }
-    let written = fenced(database, SEND, TAKE_TO_SEND, SEND_TAKEN, &step_params)
+    let written = fenced(&database, SEND, TAKE_TO_SEND, SEND_TAKEN, &step_params)
         .await
         .map_err(|_| unavailable())?;
     if written.is_empty() {
@@ -991,7 +992,7 @@ pub async fn answered(ctx: &mut Ctx<'_>, at: StepAt, answer: Answered) -> Result
                 kept.operation
             ))));
         }
-        let Some(database) = ctx.capabilities().database(&record.store) else {
+        let Some(database) = ctx.beside(&record.store) else {
             return Err(Unanswered::Failure(Box::new(crate::unavailable())));
         };
         (
@@ -1023,7 +1024,7 @@ pub async fn answered(ctx: &mut Ctx<'_>, at: StepAt, answer: Answered) -> Result
         ))));
     };
     let written = fenced(
-        database,
+        &database,
         ANSWER,
         TAKE,
         ANSWER_TAKEN,
@@ -1111,13 +1112,13 @@ pub async fn new_key(ctx: &mut Ctx<'_>, at: StepAt) -> Result<StepAt, Unanswered
         if record.steps.get(at.position as usize - 1).is_none() {
             return Ok(next);
         }
-        let Some(database) = ctx.capabilities().database(&record.store) else {
+        let Some(database) = ctx.beside(&record.store) else {
             return Err(Unanswered::Failure(Box::new(crate::unavailable())));
         };
         (database, record.id, record.generation)
     };
     let written = fenced(
-        database,
+        &database,
         NEW_KEY,
         TAKE,
         NEW_KEY_TAKEN,
@@ -1324,15 +1325,27 @@ async fn diverge(ctx: &mut Ctx<'_>, problem: Diverged) -> Unanswered {
         return Unanswered::Fault(FaultKind::Diverged(problem.text("")));
     };
     let text = problem.text(record.name());
-    if record.kept
-        && let Some(database) = ctx.capabilities().database(&record.store)
-    {
+    let (kept, store, id, generation) = (
+        record.kept,
+        record.store.clone(),
+        record.id,
+        record.generation,
+    );
+    // Nothing the action did is kept, so what it has open ends first: the
+    // record is held in a statement of its own.
+    if let Some(boundary) = ctx.boundary_mut() {
+        boundary.end_outside().await;
+        if let Some(transaction) = boundary.take_transaction() {
+            let _ = transaction.rollback().await;
+        }
+    }
+    if kept && let Some(database) = ctx.beside(&store) {
         let _ = database
             .query_once(
                 DIVERGE,
                 &[
-                    SqlValue::Uuid(record.id),
-                    SqlValue::Int8(record.generation),
+                    SqlValue::Uuid(id),
+                    SqlValue::Int8(generation),
                     micros(now),
                     SqlValue::Json(problem.json()),
                 ],

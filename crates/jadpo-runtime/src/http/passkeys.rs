@@ -54,6 +54,7 @@ use super::identity::{
 };
 use super::sign_in_events::{self, SignInEvent};
 use super::{App, Problem, Request, Response, invalid_input, runtime_failure};
+use crate::Database as _;
 use crate::ctx::{Caller, SessionEffect, SignInRefused};
 use crate::{Ctx, Executor, PasskeyParts, Passkeys, SqlValue, StoreError};
 
@@ -262,7 +263,7 @@ impl Site<'_> {
         sql: &str,
         params: &[SqlValue],
     ) -> Result<Vec<crate::Row>, Stop> {
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED));
         };
         database
@@ -608,7 +609,7 @@ impl Site<'_> {
         else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED).into());
         };
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED).into());
         };
         let unavailable = || self.fail(AUTHENTICATION_UNAVAILABLE);
@@ -782,7 +783,7 @@ impl Site<'_> {
             SqlValue::Int8(PASSKEY_LIMIT),
             encoding_value(),
         ];
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED));
         };
         let unavailable = || self.fail(AUTHENTICATION_UNAVAILABLE);
@@ -879,7 +880,7 @@ impl Site<'_> {
         let id = self.passkey_id(request)?;
         self.no_body(request)?;
         let (user, _, _) = self.holder(caller)?;
-        let Some(database) = ctx.host().database(&self.plan.store) else {
+        let Some(database) = ctx.beside(&self.plan.store) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED));
         };
         let unavailable = || self.fail(AUTHENTICATION_UNAVAILABLE);
