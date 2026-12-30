@@ -1,0 +1,772 @@
+//! A picture of each record on the pages Jadpo draws (area 22, "Photos"), by
+//! the link its route gives, from a store whose files go through the app and
+//! from one with an address of its own. How a refresh keeps it is tested in a
+//! browser (`jadpo-runtime`'s `tests/page_script/`).
+
+use std::path::Path;
+
+use crate::components::Send;
+use crate::drawn_forms::{escaped, filled};
+use crate::support::cli::Jadpo;
+
+const FILES: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        r#"application {
+    connections: {
+        pictures: {
+            driver: Driver.disk
+            path: "/var/lib/gallery/pictures"
+        }
+    }
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+"#,
+    ),
+    (
+        "domains/gallery/actions/ask_to_visit.jadpo",
+        r#"use gallery/entities { PrintNotFound, Visit }
+use gallery/types { AskVisit }
+
+/// Asks to see a print.
+action ask_to_visit(input: AskVisit) fails PrintNotFound -> Unit {
+    attempt Visit.create {
+        set: {
+            print_id: input.print_id
+            guest: input.guest
+        }
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/actions/hang_print_up.jadpo",
+        r#"use app { pictures }
+use gallery/entities { Print }
+use gallery/failures { NoRoom }
+use gallery/types { HangPrint }
+
+/// Hangs a print, with its picture.
+action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
+    var picture: File = attempt pictures.put(input.picture, FileType.png) {
+        storage_full: NoRoom
+    }
+    Print.create {
+        set: {
+            title: input.title
+            artist: input.artist
+            price: input.price
+            picture: picture
+        }
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.html",
+        r#"<ul>
+  {{ for print in data }}
+  {{ if (print.picture != none) }}
+  <li><a href="{{ print.picture.url }}"><img src="{{ print.picture.url }}" alt="{{ print.title }}"></a> {{ print.picture.size }}</li>
+  {{ else }}
+  <li>{{ print.title }}</li>
+  {{ /if }}
+  {{ /for }}
+</ul>
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// The prints, picture first.
+component Covers {
+    takes: [PrintView]
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/covers.js",
+        "function start() {}\n",
+    ),
+    (
+        "domains/gallery/components/pick_cover.html",
+        r#"<ul>
+  {{ for print in data }}
+  <li><button type="button" value="{{ print.id }}">{{ if (print.picture != none) }}<img src="{{ print.picture.url }}" alt="{{ print.title }}">{{ else }}{{ print.title }}{{ /if }}</button></li>
+  {{ /for }}
+</ul>
+"#,
+    ),
+    (
+        "domains/gallery/components/pick_cover.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// The prints to choose from, picture first.
+component PickCover {
+    takes: [PrintView]
+}
+"#,
+    ),
+    (
+        "domains/gallery/components/pick_cover.js",
+        "function start(el, { answer }) {\n  el.addEventListener('click', (event) => answer(event.target.closest('button')?.value));\n}\n",
+    ),
+    (
+        "domains/gallery/actions/hold_a_print.jadpo",
+        r#"use gallery/entities { PrintNotFound }
+use gallery/queries { print_by_id }
+use gallery/types { HoldPrint, PrintView }
+
+/// Holds a print for someone.
+action hold_a_print(input: HoldPrint) fails PrintNotFound -> PrintView {
+    return attempt print_by_id(input.print_id)
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/hold_print.jadpo",
+        r#"use gallery/entities { Print }
+
+/// Which print to hold.
+type HoldPrint = Input {
+    print_id: Print.id
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/see_covers.jadpo",
+        r#"use gallery/components { Covers }
+
+/// Every print, as a wall of pictures.
+page SeeCovers {
+    path: /covers
+    load: GET /api/prints
+    component: Covers {}
+}
+"#,
+    ),
+    (
+        "domains/gallery/entities/print.jadpo",
+        r#"use gallery/types { Stage }
+
+/// A print on the wall.
+entity Print {
+    id: Uuid
+    title: Text
+    artist: Text
+    price: Money
+    picture: File? {
+        store: pictures
+        max_size: 5mb
+        types: [FileType.png, FileType.jpeg]
+    }
+    stage: Stage
+
+    lifecycle: {
+        initial: {
+            stage: Stage.hanging
+        }
+        transitions: {
+            sell: {
+                when: stage == Stage.hanging
+                set: {
+                    stage: Stage.sold
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+        update: [Access.public]
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/entities/visit.jadpo",
+        r#"use gallery/entities { Print }
+
+/// Someone coming to look at a print.
+entity Visit {
+    id: Uuid
+    print_id: Print.id {
+        on_delete: OnDelete.cascade
+    }
+    guest: Text
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/failures/no_room.jadpo",
+        r#"/// The store of pictures is full.
+type NoRoom = Failure {
+    kind: FailureKind.unavailable
+}
+"#,
+    ),
+    (
+        "domains/gallery/journeys/sell_print.jadpo",
+        r#"use gallery/components { PickCover }
+use gallery/entities { Print }
+use gallery/types { PrintView }
+
+/// A print is hung and sold.
+journey SellPrint {
+    path: /sales/{print_id}
+    load: GET /api/prints/{print_id}
+    photo: PrintView.picture
+
+    form: {
+        on_submit: POST /api/prints/holds
+        steps: {
+            which: {
+                fields: {
+                    print_id: {
+                        from: GET /api/prints
+                        name: PrintView.title
+                        component: PickCover
+                    }
+                }
+            }
+        }
+        if_refused: {
+            PrintNotFound: {
+                back_to: print_id
+            }
+        }
+    }
+
+    stages: Print.stage {
+        hanging: {
+            waits_for: {
+                buyer: 30d
+            }
+        }
+        sold: {
+            ends: Ending.goal
+        }
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/see_prints.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// Every print on the wall.
+page SeePrints {
+    path: /prints
+    load: GET /api/prints
+    each: {
+        goes_to: /prints/{print_id}
+        photo: PrintView.picture
+        show: [price]
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/show_print.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// One print, and asking to see another.
+page ShowPrint {
+    path: /prints/{print_id}
+    load: GET /api/prints/{print_id}
+    photo: PrintView.picture {
+        follows: print_id
+    }
+    show: [artist, price]
+    actions: {
+        visit: {
+            on_press: POST /api/prints/visits
+            fields: {
+                print_id: {
+                    from: GET /api/prints
+                    name: PrintView.stage
+                    price: PrintView.price
+                    photo: PrintView.picture
+                }
+                guest: {}
+            }
+        }
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/work_wall.jadpo",
+        r#"use gallery/types { PrintView }
+
+/// What staff see of the wall.
+board WorkWall {
+    path: /wall
+    load: GET /api/prints
+    photo: PrintView.picture
+    show: [artist]
+}
+"#,
+    ),
+    (
+        "domains/gallery/queries/all_prints.jadpo",
+        r#"use gallery/entities { Print }
+use gallery/types { PrintView }
+
+/// Every print.
+query all_prints() -> List<PrintView> {
+    from: Print
+    order: [Print.title asc]
+    limit: 100
+}
+"#,
+    ),
+    (
+        "domains/gallery/queries/print_by_id.jadpo",
+        r#"use gallery/entities { Print, PrintNotFound }
+use gallery/types { PrintView }
+
+/// One print.
+query print_by_id(print_id: Print.id) fails PrintNotFound -> PrintView {
+    from: Print
+    where: Print.id == print_id
+    missing: PrintNotFound
+}
+"#,
+    ),
+    (
+        "domains/gallery/routes/api_prints.jadpo",
+        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print }
+use gallery/entities { Print }
+use gallery/queries { all_prints, print_by_id }
+use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView }
+
+/// Prints.
+routes ApiPrints {
+    prefix: /api/prints
+
+    /// All of them.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<PrintView>
+        run: all_prints()
+    }
+
+    /// Hangs one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: HangPrint
+        status: SuccessStatus.no_content
+        run: hang_print_up(input)
+    }
+
+    /// Asks to see one.
+    POST /visits {
+        authentication: RouteAuthentication.none
+        input: AskVisit
+        status: SuccessStatus.no_content
+        run: ask_to_visit(input)
+    }
+
+    /// Holds one.
+    POST /holds {
+        authentication: RouteAuthentication.none
+        input: HoldPrint
+        output: PrintView
+        run: hold_a_print(input)
+    }
+
+    /// One of them.
+    GET /{print_id: Print.id} {
+        authentication: RouteAuthentication.none
+        output: PrintView
+        run: print_by_id(print_id)
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/translations/en_gb.jadpo",
+        r#"translations {
+    stage: {
+        hanging: "on the wall"
+        sold: "sold & gone"
+    }
+    see_covers: "Covers" {
+        none: "The wall is bare"
+    }
+    see_prints: "On the wall" {
+        each: "{title}" {
+            say: "By {artist}, {stage}"
+            photo: "The print {title}"
+            show: {
+                price: "Price"
+            }
+        }
+        none: "The wall is bare"
+    }
+    show_print: "{title}" {
+        photo: "{title}, a print by {artist}"
+        show: {
+            artist: "Artist"
+            price: "Price"
+        }
+        actions: {
+            visit: "Come and see one" {
+                fields: {
+                    print_id: "Which print?" {
+                        none: "The wall is bare"
+                        photo: "The print {title}"
+                    }
+                    guest: "Your name"
+                }
+            }
+        }
+    }
+    work_wall: "The wall" {
+        card: "{title}"
+        photo: "The print {title}"
+        show: {
+            artist: "Artist"
+        }
+        none: "The wall is bare"
+    }
+    sell_print: {
+        photo: "The print {title}"
+        form: {
+            steps: {
+                which: "Which one would you like?" {
+                    fields: {
+                        print_id: "Pick a print" {
+                            none: "The wall is bare"
+                        }
+                    }
+                }
+            }
+            check: "Is that the one?" {
+                send: "Hold it"
+            }
+        }
+        stages: {
+            hanging: "{title} is for sale"
+            sold: "{title} is sold"
+        }
+    }
+    no_room: "There is no room for more pictures."
+    print_not_found: "That print isn't here."
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/ask_visit.jadpo",
+        r#"use gallery/entities { Print }
+
+/// Who is coming, and to see what.
+type AskVisit = Input {
+    print_id: Print.id
+    guest: Text
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/hang_print.jadpo",
+        r#"/// A print to hang, and its picture as Base64.
+type HangPrint = Input {
+    title: Text
+    artist: Text
+    price: Money
+    picture: Bytes
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/print_view.jadpo",
+        r#"use gallery/entities { Print }
+
+/// A print, as its pages show it.
+type PrintView = Output {
+    pick: [Print.id, Print.title, Print.artist, Print.price, Print.picture, Print.stage]
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/stage.jadpo",
+        r#"/// Where a print is.
+type Stage = Enum {
+    hanging
+    sold
+}
+"#,
+    ),
+];
+
+const BARE: &str = "00000000-0000-4000-8000-0000000000f1";
+
+/// The `src` and `alt` of each picture in `html`, in order.
+fn pictures(html: &str) -> Vec<(String, String)> {
+    let part = |tag: &str, name: &str| {
+        let (_, rest) = tag.split_once(&format!(" {name}=\"")).expect("it is given");
+        let (text, _) = rest.split_once('"').expect("its end");
+        text.replace("&amp;", "&")
+    };
+    html.split("<img ")
+        .skip(1)
+        .map(|rest| format!(" {}", rest.split_once('>').expect("its end").0))
+        .map(|tag| (part(&tag, "src"), part(&tag, "alt")))
+        .collect()
+}
+
+/// The gallery, its pictures on a disk or on S3, which `jadpo dev`
+/// keeps on a disk too, and built
+/// for `target` when there is one.
+pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    let app = &mut files[0].1;
+    let mut config = String::new();
+    if s3 {
+        *app = app.replacen(
+            "            driver: Driver.disk\n            path: \"/var/lib/gallery/pictures\"\n",
+            "            driver: Driver.s3\n            host: config.s3_host\n            region: \"auto\"\n            bucket: \"pictures\"\n            credential: {\n                key_id: config.s3_key_id\n                secret: config.s3_secret\n            }\n",
+            1,
+        );
+        config.push_str("    s3_host: Text\n    s3_key_id: Text\n    s3_secret: Text {\n        secret: true\n    }\n");
+    }
+    if let Some(target) = target {
+        let (limits, counted) = match target {
+            "wasm" => (
+                "        limits: {\n            driver: Driver.cloudflare_rate_limits\n            namespace: 1001\n        }\n",
+                "    rate_limits: {\n        store: limits\n    }\n",
+            ),
+            _ => ("", ""),
+        };
+        *app = app.replacen(
+            "    connections: {\n",
+            &format!("    connections: {{\n{limits}        main: {{\n            driver: Driver.postgres\n            url: config.database_url\n        }}\n"),
+            1,
+        );
+        *app = app.replacen(
+            "    apis: {\n",
+            &format!("{counted}    deployables: {{\n        gallery: {{\n            serves: [main]\n            target: Target.{target}\n        }}\n    }}\n    apis: {{\n"),
+            1,
+        );
+        config.insert_str(0, "    database_url: PostgresUrl\n");
+    }
+    if !config.is_empty() {
+        files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
+    }
+    files
+}
+
+/// What a store on S3 is reached with, at `host`.
+pub(crate) fn settings(host: &str) -> [(&'static str, &str); 3] {
+    [
+        ("S3_HOST", host),
+        ("S3_KEY_ID", KEY_ID),
+        ("S3_SECRET", SECRET),
+    ]
+}
+
+pub(crate) const BUCKET: &str = "pictures";
+pub(crate) const KEY_ID: &str = "gallery-key";
+pub(crate) const SECRET: &str = "gallery-secret";
+
+/// Hangs a print and opens every page that shows its picture. `site` is
+/// that of the store its picture is kept in, when that has its own.
+pub(crate) fn each_page_shows_its_picture(
+    origin: &str,
+    send: Send<'_>,
+    sql: &dyn Fn(&str),
+    site: Option<&str>,
+) {
+    let (status, _, hung) = send(
+        "POST",
+        "/api/prints",
+        &[("content-type", "application/json")],
+        r#"{"title":"Kelp & <b>tide</b>","artist":"Una","price":{"amount":4000,"currency":"GBP"},"picture":"aGVsbG8="}"#,
+    );
+    assert_eq!(status, 204, "{hung}");
+    let (_, _, all) = send("GET", "/api/prints", &[], "");
+    let all: serde_json::Value = serde_json::from_str(&all).expect("JSON");
+    let id = all[0]["id"].as_str().expect("its id").to_string();
+    // One with no picture.
+    sql(&format!(
+        "INSERT INTO print (id, title, artist, price_amount, price_currency, picture, stage)
+         SELECT '{BARE}', 'Bare', artist, price_amount, price_currency, NULL, stage FROM print;"
+    ));
+    let get = |path: &str| {
+        let (status, head, html) = send("GET", path, &[], "");
+        assert_eq!(status, 200, "{path}: {html}");
+        // Its browser may load a picture from the store, and nowhere else.
+        let let_in = match site {
+            Some(site) => format!("img-src 'self' {site};"),
+            None => "img-src 'self';".to_string(),
+        };
+        assert!(head.contains(&let_in), "{path}: {head}");
+        html
+    };
+    for (path, empty) in [
+        ("/prints".to_string(), 1),
+        ("/wall".to_string(), 1),
+        (format!("/sales/{id}"), 0),
+    ] {
+        let html = get(&path);
+        let found = pictures(&html);
+        assert_eq!(found.len(), 1, "{html}");
+        let (src, alt) = &found[0];
+        assert_eq!(alt, "The print Kelp & &lt;b&gt;tide&lt;/b&gt;", "{html}");
+        assert_eq!(html.matches("<span class=\"photo\"></span>").count(), empty);
+        if let Some(site) = site {
+            assert!(src.starts_with(&format!("{site}/{BUCKET}/")), "{src}");
+            continue;
+        }
+        // What the link opens is the picture itself.
+        assert!(src.starts_with("/files/pictures/"), "{src}");
+        let (status, head, file) = send("GET", src, &[], "");
+        assert_eq!((status, file.as_str()), (200, "hello"));
+        assert!(head.contains("image/png"), "{head}");
+    }
+    // A component of the app's own draws one by the same link.
+    let html = get("/covers");
+    let found = pictures(&html);
+    assert_eq!(found.len(), 1, "{html}");
+    let (src, alt) = &found[0];
+    assert_eq!(alt, "Kelp & &lt;b&gt;tide&lt;/b&gt;", "{html}");
+    let link = src.replace('&', "&amp;");
+    assert!(html.contains(&format!("<a href=\"{link}\">")), "{html}");
+    assert!(html.contains("</a> 5</li>"), "{html}");
+    assert!(html.contains("<li>Bare</li>"), "{html}");
+    match site {
+        Some(site) => assert!(src.starts_with(&format!("{site}/{BUCKET}/")), "{src}"),
+        None => assert_eq!(send("GET", src, &[], "").2, "hello"),
+    }
+    // So does one that draws a form's question, beside Jadpo's choices.
+    let html = get("/sales");
+    let found = pictures(&html);
+    assert_eq!(found.len(), 1, "{html}");
+    assert!(html.contains("data-asks hidden><ul>"), "{html}");
+    assert_eq!(html.matches("type=\"radio\"").count(), 2, "{html}");
+    match site {
+        Some(site) => assert!(
+            found[0].0.starts_with(&format!("{site}/{BUCKET}/")),
+            "{html}"
+        ),
+        None => assert_eq!(send("GET", &found[0].0, &[], "").2, "hello"),
+    }
+    // A page about one, whose choices have pictures too, and stay laid out.
+    // Its own picture is there twice: shown, and set aside for when no
+    // choice's takes its place.
+    let page = format!("/prints/{id}");
+    let html = get(&page);
+    let found = pictures(&html);
+    assert_eq!(found.len(), 3, "{html}");
+    assert!(found[0].1.ends_with(", a print by Una"), "{html}");
+    assert!(
+        html.contains("<div data-follows=\"print_id\"><img "),
+        "{html}"
+    );
+    assert!(html.contains("/_jadpo/page-"), "{html}");
+    assert_eq!(html.matches("type=\"radio\"").count(), 2, "{html}");
+    // Its choices are named by an enum, as the language files call it.
+    assert_eq!(html.matches("on the wall").count(), 2, "{html}");
+    assert!(get("/prints").contains("By Una, on the wall"));
+    // With no script, what someone has chosen is shown once it is sent, here
+    // without a name.
+    let chosen = |page: &str, id: &str| {
+        let mut fields = filled(&get(page));
+        fields.retain(|(name, _)| name != "print_id" && name != "_press");
+        fields.push(("print_id".into(), id.into()));
+        fields.push(("_press".into(), ".visit".into()));
+        let body: Vec<String> = fields
+            .iter()
+            .map(|(name, value)| format!("{name}={}", escaped(value)))
+            .collect();
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+        ];
+        let (status, _, html) = send("POST", page, &headers, &body.join("&"));
+        assert_eq!(status, 422, "{html}");
+        pictures(&html)
+    };
+    let bare = format!("/prints/{BARE}");
+    let own = "Bare, a print by Una";
+    assert!(chosen(&page, &id)[0].1.starts_with("The print Kelp"));
+    // One with no picture leaves the page its own.
+    assert!(chosen(&page, BARE)[0].1.ends_with(", a print by Una"));
+    // A page with none of its own shows the one chosen.
+    let html = get(&bare);
+    assert!(
+        html.contains("<div data-follows=\"print_id\"><template></template></div>"),
+        "{html}"
+    );
+    let found = chosen(&bare, &id);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].1.starts_with("The print Kelp"), "{found:?}");
+    assert!(!found.iter().any(|(_, alt)| alt == own), "{found:?}");
+    // Nothing is said of a picture there isn't, on its own page.
+    let html = get(&format!("/sales/{BARE}"));
+    assert!(!html.contains("class=\"photo\""), "{html}");
+}
+
+#[test]
+fn jadpo_dev_shows_a_picture() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let name = "photos";
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    crate::sockets::write_at(&root, &files(false, None));
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        Jadpo::default().dated().succeeds(&root, args);
+    }
+    let server = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = server.create_database(name).expect("a database");
+    crate::deployable::apply(&url, &crate::deployable::migrations(&root));
+    let dev = crate::http::Dev::start_on(&root, &url);
+    let send: Send<'_> = &|method, path, headers, body| {
+        let reply = dev.send(method, path, headers, body);
+        (reply.status, reply.head(), reply.body().to_string())
+    };
+    each_page_shows_its_picture(
+        "http://localhost",
+        send,
+        &|sql| crate::drawn_people::changed(&url, sql),
+        None,
+    );
+    pictures_leave_a_visitor_their_requests(send);
+}
+
+/// Pictures load with their page, so they aren't counted among the requests
+/// an address may make in a minute; a link that opens nothing is.
+fn pictures_leave_a_visitor_their_requests(send: Send<'_>) {
+    let (_, _, html) = send("GET", "/prints", &[], "");
+    let (src, _) = pictures(&html).remove(0);
+    let status = |path: &str| send("GET", path, &[], "").0;
+    let most = jadpo_std::http::ADDRESS_LIMIT.requests;
+    assert!((0..=most).all(|_| status(&src) == 200));
+    assert_eq!(status("/prints"), 200);
+    let broken = format!("{src}x");
+    let last = (0..=most).fold(0, |_, _| status(&broken));
+    assert_eq!(last, 429);
+    assert_eq!((status("/prints"), status(&src)), (429, 200));
+}

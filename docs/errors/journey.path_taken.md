@@ -7,6 +7,10 @@ A journey's page has the address of a route or of another journey.
 One program may serve an app's pages and its routes. An address that means
 both would show some people a page and others raw data.
 
+A journey with a `form:` has two addresses. The form is at the page's `path:`
+up to its first placeholder, so with `path: /repairs/{repair_id}` it is at
+`/repairs`, and nothing else may be there either.
+
 ## What it looks like
 
 ```jadpo check project=e-journey-path-taken file=app.jadpo hidden

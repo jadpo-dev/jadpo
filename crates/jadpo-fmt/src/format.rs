@@ -200,6 +200,8 @@ fn is_decl(kind: SyntaxKind) -> bool {
             | PROVIDE_DECL
             | TOOLS_DECL
             | JOURNEY_DECL
+            | PAGE_DECL
+            | COMPONENT_DECL
             | SINGLETON_DECL
     )
 }

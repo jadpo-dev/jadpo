@@ -151,6 +151,15 @@ pub struct Caller {
     pub scopes: Option<Vec<String>>,
 }
 
+/// Who reads a page, worked out while its route still holds its caller.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PageReader {
+    /// The page, by its place in the route table's pages.
+    pub(crate) page: u32,
+    /// Each of the page's people the reader is, by place.
+    pub(crate) people: Vec<u32>,
+}
+
 /// What a generated test gives the request it sends (area 13, "Generated
 /// tests"): the caller it is answered as, in place of signing one in, since
 /// what the test checks comes after sign-in; and what its route answers
@@ -275,6 +284,12 @@ pub struct Ctx<'p> {
     /// The next action to open a boundary of its own answers a `HEAD`, so
     /// it keeps none of the events it emits ([`Ctx::set_serves_nothing`]).
     serves_nothing: bool,
+    /// The page the request being answered is drawn as (area 22; chunk
+    /// PG6), and who its reader is of the people it tells apart.
+    page: Option<Box<PageReader>>,
+    /// What a request for a page has done so far, for its report (area 17,
+    /// "A page's report"; chunk PG12); `None` for every other request.
+    trail: Option<Box<crate::http::reports::Trail>>,
     /// What a held boundary left open.
     held: Option<Held>,
     /// The signed-in caller of the request being answered (area 8).
@@ -479,6 +494,8 @@ impl<'p> Ctx<'p> {
             hold: false,
             read_only: false,
             serves_nothing: false,
+            page: None,
+            trail: None,
             held: None,
             caller: None,
             client: None,
@@ -1014,6 +1031,35 @@ impl<'p> Ctx<'p> {
             let watch = crate::timeline::Watch::new(self.host());
             self.capabilities.set_timeline(Some(watch));
         }
+    }
+
+    /// What a request for a page has done so far.
+    pub(crate) fn trail(&self) -> Option<&crate::http::reports::Trail> {
+        self.trail.as_deref()
+    }
+
+    pub(crate) fn trail_mut(&mut self) -> Option<&mut crate::http::reports::Trail> {
+        self.trail.as_deref_mut()
+    }
+
+    pub(crate) fn set_trail(&mut self, trail: Box<crate::http::reports::Trail>) {
+        self.trail = Some(trail);
+    }
+
+    /// Keeps, from now on, what replaying a page's request needs and no
+    /// more, unless a timeline is kept already.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn keep_lean_timeline(&mut self) {
+        if self.capabilities.timeline().is_none() {
+            let watch = crate::timeline::Watch::lean(self.host());
+            self.capabilities.set_timeline(Some(watch));
+        }
+    }
+
+    /// The timeline being kept.
+    pub(crate) fn watch(&self) -> Option<&crate::timeline::Watch> {
+        self.capabilities.timeline()
     }
 
     /// The timeline kept so far, with who it ran as; `None` when none is
@@ -2516,6 +2562,14 @@ impl<'p> Ctx<'p> {
     /// 7, "A `GET` that runs an action"; chunk Q16).
     pub fn set_serves_nothing(&mut self, serves_nothing: bool) {
         self.serves_nothing = serves_nothing;
+    }
+
+    pub(crate) fn set_page(&mut self, page: Option<Box<PageReader>>) {
+        self.page = page;
+    }
+
+    pub(crate) fn take_page(&mut self) -> Option<Box<PageReader>> {
+        self.page.take()
     }
 
     pub(crate) fn take_serves_nothing(&mut self) -> bool {

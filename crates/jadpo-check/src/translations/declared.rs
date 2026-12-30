@@ -100,6 +100,9 @@ pub struct Subject {
     pub params: Vec<ParamSpec>,
     /// What a wording may write as `{name}`.
     pub placeholders: Vec<(String, ParamKind)>,
+    /// The fields of a page's record that no wording can write, such as a
+    /// time.
+    pub unwritable: Vec<String>,
     pub mode: Mode,
     /// For a failure: how a client formats each client field that needs it
     /// before filling its placeholder.
@@ -141,6 +144,9 @@ pub struct Subjects {
     /// The members that word a journey with a mistake in it, reported
     /// there: nothing is checked against it.
     pub unread: Vec<String>,
+    /// The members that nest a component's words (area 22, "An app's own
+    /// components").
+    pub components: Vec<String>,
 }
 
 impl Subjects {
@@ -426,6 +432,7 @@ pub fn subjects<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Sub
             name_span: node_span(&symbol.path, decl.syntax()),
             params: Vec::new(),
             placeholders: Vec::new(),
+            unwritable: Vec::new(),
             mode: Mode::Plain,
             formats: Vec::new(),
             broken: false,
@@ -530,6 +537,7 @@ fn failure_subject(
         name_span,
         params: Vec::new(),
         placeholders,
+        unwritable: Vec::new(),
         mode: Mode::Plain,
         formats,
         broken,
@@ -685,6 +693,7 @@ fn enum_subject(
             enum_type: Some(canonical.to_string()),
         }],
         placeholders: Vec::new(),
+        unwritable: Vec::new(),
         mode: Mode::Variants(enum_variants(lookup, canonical)),
         formats: Vec::new(),
         broken: false,
@@ -783,6 +792,7 @@ fn fields_subject(
             params
         },
         placeholders,
+        unwritable: Vec::new(),
         mode,
         formats: Vec::new(),
         broken,

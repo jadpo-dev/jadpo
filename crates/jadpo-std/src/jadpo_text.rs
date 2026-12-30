@@ -69,6 +69,18 @@ pub enum Feature {
     /// provider"): the failures of a consent and of registering a client,
     /// on once `oauth_provider:` is declared.
     OAuthProvider,
+    /// A journey's page asks for something (area 22; chunk PG6b): what its
+    /// form says around the app's own words.
+    Forms,
+    /// A journey's page signs people in (area 22, "Signing in from a
+    /// page"; chunk PG6b).
+    PageSignIn,
+    /// A page has something for a script to do (area 22, "Pages with a
+    /// script"; chunk PG8).
+    PageScript,
+    /// A page's button leaves for another site (area 22; chunk PG11): what
+    /// is said when it can't.
+    Leaving,
 }
 
 impl Feature {
@@ -92,6 +104,10 @@ impl Feature {
             Feature::OutgoingWebhooks => "Outgoing webhooks",
             Feature::BotCheck => "Bot protection",
             Feature::OAuthProvider => "Acting as an OAuth provider",
+            Feature::Forms => "Forms",
+            Feature::PageSignIn => "Signing in from a page",
+            Feature::PageScript => "Pages with a script",
+            Feature::Leaving => "Leaving for another site",
         }
     }
 
@@ -114,6 +130,10 @@ impl Feature {
             Feature::OutgoingWebhooks => "outgoing_webhooks",
             Feature::BotCheck => "bot_check",
             Feature::OAuthProvider => "oauth_provider",
+            Feature::Forms => "forms",
+            Feature::PageSignIn => "page_sign_in",
+            Feature::PageScript => "page_script",
+            Feature::Leaving => "leaving",
         }
     }
 
@@ -136,10 +156,14 @@ impl Feature {
             Feature::OutgoingWebhooks => "an entity's records register webhook addresses",
             Feature::BotCheck => "a route checks a challenge token",
             Feature::OAuthProvider => "the application acts as an OAuth provider",
+            Feature::Forms => "a page asks for something",
+            Feature::PageSignIn => "a page signs people in",
+            Feature::PageScript => "a page has something for a script to do",
+            Feature::Leaving => "a page's button leaves for another site",
         }
     }
 
-    pub const ALL: [Feature; 16] = [
+    pub const ALL: [Feature; 20] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -156,6 +180,10 @@ impl Feature {
         Feature::OutgoingWebhooks,
         Feature::BotCheck,
         Feature::OAuthProvider,
+        Feature::Forms,
+        Feature::PageSignIn,
+        Feature::PageScript,
+        Feature::Leaving,
     ];
 }
 
@@ -286,11 +314,14 @@ impl Message {
                 self.key,
                 "sign_in_refused" | "sign_in_return_invalid" | "authentication_misconfigured"
             ) && features.contains(&Feature::Providers))
+            // Someone who comes back from another site is led on to the
+            // page they were on, whether or not the application has a form.
+            || (self.key == "page_continue" && features.contains(&Feature::PageSignIn))
     }
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 71] = [
+pub static MESSAGES: [Message; 106] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -750,6 +781,251 @@ pub static MESSAGES: [Message; 71] = [
         Feature::BotCheck,
         "A request that checks for bots came without a challenge token, or with one its provider didn't pass.",
         "We couldn't check that you're not a robot. Try again.",
+    ),
+    message(
+        "page_step",
+        Feature::Forms,
+        &[("step", ParamKind::Text), ("steps", ParamKind::Text)],
+        "The place someone has reached in a form of several steps.",
+        "Step {step} of {steps}",
+    ),
+    message(
+        "page_continue",
+        Feature::Forms,
+        &[],
+        "The button that goes on to a form's next step, or to a page someone comes back to.",
+        "Continue",
+    ),
+    message(
+        "page_back",
+        Feature::Forms,
+        &[],
+        "The button that goes back to a form's step before.",
+        "Back",
+    ),
+    message(
+        "page_change",
+        Feature::Forms,
+        &[],
+        "The button that goes back to change an answer, before what it is called.",
+        "Change",
+    ),
+    message(
+        "page_yes",
+        Feature::Forms,
+        &[],
+        "The answer yes, to a question of yes or no.",
+        "Yes",
+    ),
+    message(
+        "page_no",
+        Feature::Forms,
+        &[],
+        "The answer no, to a question of yes or no.",
+        "No",
+    ),
+    message(
+        "page_choose",
+        Feature::Forms,
+        &[],
+        "The first line of a list to choose from, before anything is chosen.",
+        "Choose one",
+    ),
+    message(
+        "page_check_answers",
+        Feature::Forms,
+        &[],
+        "The heading over a list of answers that can't be taken yet.",
+        "Check your answers",
+    ),
+    message(
+        "page_answer_required",
+        Feature::Forms,
+        &[],
+        "Nothing was given for an answer that is needed.",
+        "Enter an answer.",
+    ),
+    message(
+        "page_choice_required",
+        Feature::Forms,
+        &[],
+        "Nothing was chosen, or what was isn't there any more.",
+        "Choose one of these.",
+    ),
+    message(
+        "page_answer_number",
+        Feature::Forms,
+        &[],
+        "An answer that should be a number isn't one.",
+        "Enter a number, such as 12.",
+    ),
+    message(
+        "page_answer_date",
+        Feature::Forms,
+        &[],
+        "An answer that should be a date isn't one.",
+        "Enter a real date.",
+    ),
+    message(
+        "page_answer_email",
+        Feature::Forms,
+        &[],
+        "An answer that should be an email address isn't one.",
+        "Enter an email address, such as name@example.com.",
+    ),
+    message(
+        "page_answer_too_long",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer has more characters than it may.",
+        "Use {limit} characters or fewer.",
+    ),
+    message(
+        "page_answer_too_short",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer has fewer characters than it must.",
+        "Use {limit} characters or more.",
+    ),
+    message(
+        "page_answer_too_big",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer is a number over the most it may be.",
+        "Enter {limit} or less.",
+    ),
+    message(
+        "page_answer_too_small",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "An answer is a number under the least it may be.",
+        "Enter {limit} or more.",
+    ),
+    message(
+        "page_answer_invalid",
+        Feature::Forms,
+        &[],
+        "An answer breaks some other rule.",
+        "Check this answer.",
+    ),
+    message(
+        "page_sign_in",
+        Feature::PageSignIn,
+        &[],
+        "The title of the page where people sign in, and the button that finishes signing in.",
+        "Sign in",
+    ),
+    message(
+        "page_sign_in_with",
+        Feature::PageSignIn,
+        &[("provider", ParamKind::Text)],
+        "The button that signs in through another company, such as Google.",
+        "Continue with {provider}",
+    ),
+    message(
+        "page_sign_in_address",
+        Feature::PageSignIn,
+        &[],
+        "What the box for someone's email address is called.",
+        "Email address",
+    ),
+    message(
+        "page_sign_in_address_wrong",
+        Feature::PageSignIn,
+        &[],
+        "What was typed isn't an email address.",
+        "Enter an email address, such as name@example.com.",
+    ),
+    message(
+        "page_sign_in_send",
+        Feature::PageSignIn,
+        &[],
+        "The button that sends an email to sign in with.",
+        "Email me a link",
+    ),
+    message(
+        "page_sign_in_sent",
+        Feature::PageSignIn,
+        &[],
+        "The title once the email has been asked for.",
+        "Check your email",
+    ),
+    message(
+        "page_sign_in_sent_to",
+        Feature::PageSignIn,
+        &[("address", ParamKind::Text)],
+        "What to do once the email has been asked for. It mustn't say whether the address has an account.",
+        "If {address} can sign in here, we've sent it a link and a code. Open the link, or type the code.",
+    ),
+    message(
+        "page_sign_in_code",
+        Feature::PageSignIn,
+        &[],
+        "What the box for the code in the email is called.",
+        "Code from the email",
+    ),
+    message(
+        "page_sign_in_again",
+        Feature::PageSignIn,
+        &[],
+        "The button that goes back to give another email address.",
+        "Use another address",
+    ),
+    message(
+        "page_sending",
+        Feature::PageScript,
+        &[],
+        "Said when a page has been sending what was pressed for a while.",
+        "Sending…",
+    ),
+    message(
+        "page_lost",
+        Feature::PageScript,
+        &[],
+        "A page sent what was pressed and got no answer. It may have been done, and sending it again does it once.",
+        "We couldn't reach the server. What you typed is still here, so try again.",
+    ),
+    message(
+        "page_waiting",
+        Feature::PageScript,
+        &[],
+        "What was pressed is kept on the page, because there is no connection, and is sent once there is one.",
+        "We can't connect right now. This will be sent once we can, so keep this page open.",
+    ),
+    message(
+        "page_stale",
+        Feature::PageScript,
+        &[],
+        "A page tried to show what is new and couldn't.",
+        "We couldn't update this page. It may be out of date.",
+    ),
+    message(
+        "page_changed",
+        Feature::PageScript,
+        &[],
+        "There is a newer page, and showing it would lose what someone has typed. A button after it loads the page.",
+        "There's a newer version of this page. Loading it clears what you've typed.",
+    ),
+    message(
+        "page_load",
+        Feature::PageScript,
+        &[],
+        "The button that loads the newer page.",
+        "Load it",
+    ),
+    message(
+        "page_updated",
+        Feature::PageScript,
+        &[],
+        "Read out by a screen reader when a page has brought itself up to date.",
+        "This page has been updated.",
+    ),
+    message(
+        "page_cant_leave",
+        Feature::Leaving,
+        &[],
+        "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
+        "We can't open the other site just now. Try again later.",
     ),
 ];
 

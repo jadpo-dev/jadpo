@@ -2,7 +2,8 @@
 //! presses. What the route's action does to the record says whether the
 //! button can work at that stage, since a lifecycle's transition starts
 //! only where its `when:` holds; and what it fails with says what the page
-//! has to do before or after a press.
+//! has to do before or after a press. One that leaves for another site may
+//! call no route at all, when the page already has the address.
 
 use std::collections::BTreeSet;
 
@@ -10,10 +11,11 @@ use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_graph::Key;
 use jadpo_graph::body::{Expr as BodyExpr, Node};
-use jadpo_syntax::ast;
+use jadpo_syntax::ast::{self, AstNode};
 
 use super::form::{FieldModel, put_right, required};
-use super::{Named, Reader, holds, params};
+use super::leave::LeaveModel;
+use super::{Named, Reader, Takes, holds, params};
 use crate::data::lifecycle::LifecycleModel;
 use crate::lookups::Name;
 use crate::routes::{RouteModel, Segment};
@@ -23,7 +25,28 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 5] = ["on_press", "button", "fields", "needs", "if_refused"];
+const ITEMS: [&str; 8] = [
+    "on_press",
+    "leaves_for",
+    "button",
+    "fields",
+    "needs",
+    "if_refused",
+    "goes_to",
+    "keep_offline",
+];
+
+/// What a board's button holds.
+const ON_A_CARD: [&str; 8] = [
+    "on_press",
+    "at",
+    "button",
+    "fields",
+    "needs",
+    "if_refused",
+    "goes_to",
+    "keep_offline",
+];
 
 /// How a button looks, `Button.secondary`. Only `button:` reads it, so an
 /// app may still have a `Button` of its own.
@@ -31,7 +54,7 @@ const LOOKS: &str = "Button";
 
 const ON_PRESS: Named = Named {
     item: "on_press",
-    reads: false,
+    takes: Takes::Change,
     example: "POST",
     reason: "A button calls one of the app's routes, so the route's sign-in, checks and logic always apply to it.",
 };
@@ -52,8 +75,11 @@ impl Look {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ButtonModel {
     pub name: String,
-    /// The route it calls, as `jadpo routes` prints it.
-    pub on_press: String,
+    /// The route it calls, as `jadpo routes` prints it; `None` for one that
+    /// only leaves for the address the page has.
+    pub on_press: Option<String>,
+    /// The other site it leaves for, once its route has answered.
+    pub leaves_for: Option<LeaveModel>,
     pub look: Look,
     /// What it asks for first.
     pub fields: Vec<FieldModel>,
@@ -62,6 +88,18 @@ pub struct ButtonModel {
     pub needs: Option<(Option<String>, String)>,
     /// Each failure whose words are shown, and the answer to go back to.
     pub refused: Vec<(String, Option<String>)>,
+    /// Each placeholder of the route that the button's row fills, and the
+    /// field that does.
+    pub from: Vec<(String, String)>,
+    /// Those the card that holds its row fills, the same way.
+    pub above: Vec<(String, String)>,
+    /// The field of its card that holds the stage, and those it is offered
+    /// at; `None` for all of them.
+    pub at: Option<(String, Vec<String>)>,
+    /// The page it opens once it has worked, when that isn't its own again.
+    pub goes_to: Option<Vec<Segment>>,
+    /// Whether a press the connection loses is kept, to send later.
+    pub keep_offline: bool,
 }
 
 /// What the action called `name` does to records, itself or through the
@@ -127,8 +165,21 @@ pub fn moves<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> Moves {
 /// What a stage's buttons are held to.
 pub(super) struct Page<'m> {
     pub segments: &'m [Segment],
-    /// What the page's route returns.
+    /// The page's own route, as `jadpo routes` prints it, where `output` is
+    /// what it returns; none for a row.
+    pub load: Option<&'m str>,
     pub output: &'m str,
+    /// What moves the record on; none for a page that follows none.
+    pub moving: Option<Moving<'m>>,
+    /// Whether `output` is one row of its list.
+    pub row: bool,
+    /// The board's card it is on, which holds the row when that is another.
+    pub card: Option<&'m str>,
+}
+
+/// The entity whose lifecycle a page follows, and its stage field.
+#[derive(Clone, Copy)]
+pub(super) struct Moving<'m> {
     pub entity: &'m str,
     pub field: &'m str,
     pub lifecycle: &'m LifecycleModel,
@@ -172,8 +223,16 @@ impl Reader<'_> {
         page: &Page<'_>,
     ) -> Option<ButtonModel> {
         let before = self.out.len();
-        let items = self.items(entry.block(), "a button", &ITEMS, &[]);
+        let items = match page.card {
+            Some(_) => self.items(entry.block(), "a board's button", &ON_A_CARD, &[]),
+            None => self.items(entry.block(), "a button", &ITEMS, &[]),
+        };
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        if get("on_press").is_none()
+            && let Some((_, leaves, key)) = get("leaves_for")
+        {
+            return self.leaves_only(&name, &items, leaves, key, page);
+        }
         let Some((_, press, key)) = get("on_press") else {
             // A misspelt item has said so already.
             if self.out.len() == before {
@@ -192,16 +251,65 @@ impl Reader<'_> {
             .map_or_else(|| key.clone(), |value| self.span(&value));
         let (label, route) = self.route(press, key.clone(), &ON_PRESS)?;
         let has = params(page.segments);
-        if let Some(missing) = params(&route.segments)
-            .into_iter()
-            .find(|name| !has.contains(name))
-        {
+        let kept = super::kept_records(self.db, self.project);
+        let mut from = Vec::new();
+        let mut above = Vec::new();
+        let holder = page.card.filter(|card| *card != page.output);
+        let mut unfilled = None;
+        for name in params(&route.segments) {
+            if has.contains(&name) || kept.fills(route, name) {
+                continue;
+            }
+            // What a card's row doesn't say, its card does.
+            if let Some(card) = holder
+                && self
+                    .filled(page.output, name)
+                    .is_none_or(|field| !self.fills(route, name, page.output, &field))
+                && let Some(field) = self
+                    .filled(card, name)
+                    .filter(|field| self.fills(route, name, card, field))
+            {
+                above.push((name.to_string(), field));
+                continue;
+            }
+            match self.filled(page.output, name).filter(|_| page.row) {
+                Some(field) => from.push((name.to_string(), field)),
+                None => unfilled = unfilled.or(Some(name)),
+            }
+        }
+        if let Some(missing) = unfilled {
+            if page.row {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("A row doesn't say its `{{{missing}}}`"),
+                    (press_at, "nothing to fill it with"),
+                    "What a row's button needs in its route's path comes from the row, or from the page's own address.",
+                    format!("Add `{missing}` or `id` to `{}`", page.output),
+                );
+                return None;
+            }
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
                 format!("Nothing gives `on_press:` its `{{{missing}}}`"),
                 (press_at, "needs a value"),
-                "What a button's route needs in its path comes from the page's own address.",
-                format!("Put `{{{missing}}}` in the page's `path:`, or name another route"),
+                "What a button's route needs in its path comes from the page's own address, or from what the browser keeps.",
+                format!("Put `{{{missing}}}` in the page's `path:` or in `keeps:` in `application {{ }}`, or name another route"),
+            );
+            return None;
+        }
+        if let Some((name, field)) = from
+            .iter()
+            .find(|(name, field)| !self.fills(route, name, page.output, field))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!(
+                    "`{}.{field}` doesn't name what `{{{name}}}` does",
+                    page.output
+                ),
+                (press_at, "another kind of value"),
+                "The route a row's button calls finds its record by the value in its path, so both have the same type.",
+                format!("Add `{name}` to `{}`, with the type `{label}` takes", page.output),
             );
             return None;
         }
@@ -216,10 +324,25 @@ impl Reader<'_> {
                     Name::new(self.db, self.lookup.canonical_name(&run.name)),
                 )
             });
-        if let Some(moves) = action {
-            self.can_run(stage, &name, press_at.clone(), &label, moves, page);
+        if let (Some(moves), Some(moving)) = (action, page.moving) {
+            self.can_run(stage, &name, press_at.clone(), &label, moves, moving);
         }
-        let fields = self.asked(get("fields"), route, press_at);
+        let offered = get("at")
+            .zip(page.card)
+            .and_then(|((_, member, key), card)| self.at(member, key.clone(), card));
+        if let (Some(moves), Some(card)) = (action, page.card)
+            && self.out.len() == before
+        {
+            self.can_run_at(
+                &name,
+                press_at.clone(),
+                route,
+                moves,
+                offered.as_ref(),
+                card,
+            );
+        }
+        let fields = self.asked(get("fields"), route, press_at, page);
         let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
         let refused = self.button_refused(
             get("if_refused"),
@@ -234,16 +357,198 @@ impl Reader<'_> {
             Some((_, member, key)) => self.look(member, key.clone())?,
             None => Look::Primary,
         };
+        let leaves_for = get("leaves_for").and_then(|(_, member, key)| {
+            let output = match &route.output {
+                Some(Ty::Named(output)) => Some(output.as_str()),
+                _ => None,
+            };
+            self.leaves(&name, member, key, &label, output)
+        });
+        let goes_to = get("goes_to")
+            .and_then(|(_, member, key)| self.goes_to(&name, member, key.clone(), page));
+        if let Some((_, _, key)) = get("goes_to").filter(|_| get("leaves_for").is_some()) {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` can't go to a page and leave for another site"),
+                (key.clone(), "can't have both"),
+                "A button opens one page once it has worked.",
+                "Remove `goes_to:`, or `leaves_for:`",
+            );
+        }
+        let elsewhere = ["leaves_for", "goes_to"]
+            .into_iter()
+            .find(|item| get(item).is_some());
+        let keep_offline = get("keep_offline")
+            .is_some_and(|(_, member, key)| self.keep_offline(&name, member, key, elsewhere));
         if self.out.len() > before {
             return None;
         }
         Some(ButtonModel {
             name,
-            on_press: label,
+            on_press: Some(label),
+            leaves_for,
             look,
             fields,
             needs,
             refused,
+            from,
+            above,
+            at: offered,
+            goes_to,
+            keep_offline,
+        })
+    }
+
+    /// `keep_offline: true`: a press made with no connection is kept, and
+    /// sent once there is one.
+    fn keep_offline(
+        &mut self,
+        name: &str,
+        member: &ast::Member,
+        key: &Span,
+        elsewhere: Option<&str>,
+    ) -> bool {
+        const REASON: &str = "A press made with no connection is kept on the page and sent once there is one, which may be minutes later.";
+        let written = member.value().map(|value| tree::written(value.syntax()));
+        let keeps = match written.as_deref() {
+            Some("true") => true,
+            Some("false") => false,
+            _ => {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    "`keep_offline:` is `true` or `false`",
+                    (key.clone(), "neither"),
+                    REASON,
+                    "Write `keep_offline: true`, or remove it",
+                );
+                return false;
+            }
+        };
+        if keeps && let Some(item) = elsewhere {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` is kept for later, and `{item}:` leaves the page"),
+                (key.clone(), "can't have both"),
+                REASON,
+                format!("Remove `{item}:`, or `keep_offline:`"),
+            );
+            return false;
+        }
+        keeps
+    }
+
+    /// `goes_to: /basket`: the page a button opens once it has worked.
+    fn goes_to(
+        &mut self,
+        name: &str,
+        member: &ast::Member,
+        key: Span,
+        page: &Page<'_>,
+    ) -> Option<Vec<Segment>> {
+        if page.moving.is_some() {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` leaves a journey's page"),
+                (key, "stays on its page"),
+                "A journey's page shows the stage its record is at once a button is pressed.",
+                "Remove `goes_to:`",
+            );
+            return None;
+        }
+        let (segments, span) = self.leads_to("goes_to", member, key)?;
+        let has = params(page.segments);
+        if let Some(missing) = params(&segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `goes_to:` its `{{{missing}}}`"),
+                (span, "needs a value"),
+                "Where a button goes is filled in from the page's own address.",
+                "Go to a page whose `path:` has no other placeholder",
+            );
+            return None;
+        }
+        let opens = super::Opens {
+            segments: segments.clone(),
+            from: Vec::new(),
+        };
+        self.leads.push((opens, None, span));
+        Some(segments)
+    }
+
+    /// Whether `item.field` is the kind of value the route's `{name}` is.
+    fn fills(&self, route: &RouteModel, name: &str, item: &str, field: &str) -> bool {
+        let wanted = route.segments.iter().find_map(|segment| match segment {
+            Segment::Param { name: held, ty } if held == name => Some(ty),
+            _ => None,
+        });
+        let given = self
+            .lookup
+            .fields(item)
+            .and_then(|fields| fields.iter().find(|held| held.name == field));
+        match (wanted, given) {
+            (Some(wanted), Some(given)) => *wanted == given.declared || *wanted == Ty::Error,
+            _ => true,
+        }
+    }
+
+    /// A button that calls no route, and leaves for the address the page's
+    /// own route answered with.
+    fn leaves_only(
+        &mut self,
+        name: &str,
+        items: &[(&'static str, ast::Member, Span)],
+        leaves: &ast::Member,
+        key: &Span,
+        page: &Page<'_>,
+    ) -> Option<ButtonModel> {
+        let before = self.out.len();
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        for item in ["fields", "if_refused", "goes_to", "keep_offline"] {
+            if let Some((_, _, key)) = get(item) {
+                self.report(
+                    &rule::JOURNEY_BUTTON_INVALID,
+                    format!("`{name}` calls no route, so `{item}:` has nothing to do"),
+                    (key.clone(), "no `on_press:`"),
+                    "A button asks for what its route needs, and explains what its route refuses. One with only `leaves_for:` just leaves.",
+                    format!("Remove `{item}:`, or add `on_press: POST /<path>`"),
+                );
+            }
+        }
+        let Some(load) = page.load else {
+            self.report(
+                &rule::JOURNEY_BUTTON_INVALID,
+                format!("`{name}` is on a row, and calls no route"),
+                (key.clone(), "no `on_press:`"),
+                "A button with only `leaves_for:` goes to an address the page's own route returned, which says nothing of one row.",
+                "Add `on_press: POST /<path>`, for a route that returns the address",
+            );
+            return None;
+        };
+        let leaves_for = self.leaves(name, leaves, key, load, Some(page.output));
+        let needs = get("needs").and_then(|(_, member, key)| self.needs(member, key, page));
+        let look = match get("button") {
+            Some((_, member, key)) => self.look(member, key.clone())?,
+            None => Look::Primary,
+        };
+        if self.out.len() > before {
+            return None;
+        }
+        Some(ButtonModel {
+            name: name.to_string(),
+            on_press: None,
+            leaves_for: Some(leaves_for?),
+            look,
+            fields: Vec::new(),
+            needs,
+            refused: Vec::new(),
+            from: Vec::new(),
+            above: Vec::new(),
+            at: None,
+            goes_to: None,
+            keep_offline: false,
         })
     }
 
@@ -256,7 +561,7 @@ impl Reader<'_> {
         at: Span,
         label: &str,
         moves: &Moves,
-        page: &Page<'_>,
+        page: Moving<'_>,
     ) {
         let registry = crate::graph::registry(self.db, self.project);
         let made: Vec<_> = page
@@ -299,6 +604,7 @@ impl Reader<'_> {
         given: Option<&(&'static str, ast::Member, Span)>,
         route: &RouteModel,
         press: Span,
+        page: &Page<'_>,
     ) -> Vec<FieldModel> {
         let before = self.out.len();
         let empty: Vec<FieldDef> = Vec::new();
@@ -308,7 +614,9 @@ impl Reader<'_> {
             .unwrap_or(&empty);
         let mut asked = Vec::new();
         let fields = match (given, input) {
-            (Some((_, member, _)), Some(input)) => self.fields(member, input, takes, &mut asked),
+            (Some((_, member, _)), Some(input)) => {
+                self.fields(member, input, takes, &mut asked, Some(page))
+            }
             (Some((_, _, key)), None) => {
                 self.report(
                     &rule::JOURNEY_BUTTON_INVALID,
@@ -382,7 +690,11 @@ impl Reader<'_> {
                 .fields(ty)
                 .unwrap_or_default()
                 .iter()
-                .filter(|field| field.declared == Ty::Prim(Prim::Bool))
+                // A `Bool` picked from a record is still one.
+                .filter(|field| {
+                    !matches!(self.lookup.structure(&field.declared), Ty::Nullable(_))
+                        && self.lookup.representation(&field.declared) == Some(Prim::Bool)
+                })
                 .map(|field| field.name.clone())
                 .collect()
         };
@@ -467,8 +779,10 @@ impl Reader<'_> {
         if self.out.len() > before {
             return out;
         }
+        let kept = super::kept_records(self.db, self.project);
         let left: Vec<String> = put_right(self.db, self.project, &route.fails)
             .into_iter()
+            .filter(|failure| !kept.renews(route, failure))
             .filter(|failure| !out.iter().any(|(held, _)| held == failure))
             .filter(|failure| {
                 !moves.is_some_and(|moves| {
@@ -493,7 +807,7 @@ impl Reader<'_> {
     }
 
     /// `button: Button.secondary`.
-    fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
+    pub(super) fn look(&mut self, member: &ast::Member, key: Span) -> Option<Look> {
         let value = member.value();
         let written = value
             .as_ref()

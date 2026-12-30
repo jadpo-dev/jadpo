@@ -1,0 +1,560 @@
+//! What a general page draws besides its words (area 22, "General pages";
+//! chunk PG7): what it is searched by, the rows of its list, and the pages
+//! it leads to. Everything someone searched by is in the page's address, so
+//! it can be shared, kept and gone back to, and all of it is links and a
+//! form, which need no script.
+
+use std::cmp::Ordering;
+
+use jadpo_std::email::escape_html;
+use jadpo_std::http::{Codec, CodecId};
+use jadpo_std::pages::{
+    Asks, PageFact, PageField, PageFind, PageFound, PageList, PageOpens, PagePlan, PageSegment,
+    PageSort, PageWords,
+};
+use jadpo_std::translation::TranslationEntry;
+use jadpo_value::json::Path;
+use jadpo_value::{Value, order as value_order};
+
+use super::forms::{self, Answers, In, Listed, Reader, Wrong};
+use super::pages::{Row, Shown, called, field, row_buttons};
+use super::photo;
+use super::{App, Request, Response, percent_encode};
+use crate::{Ctx, Executor};
+
+/// What `request`'s address says `page` is searched by, and where in the
+/// list it starts. Anything else there, such as what a mail program adds to
+/// a link, is nobody's mistake to be told of.
+pub(super) struct Searched {
+    pub answers: Answers,
+    /// The value of what a board counts by whose cards alone are shown.
+    pub only: Option<String>,
+    /// The order its list or its cards are in, by name.
+    pub sort: Option<String>,
+    after: Option<(String, String)>,
+}
+
+impl Searched {
+    pub fn of(page: &PagePlan, request: &Request) -> Searched {
+        let sent = super::pages::pairs(request.query.as_deref().unwrap_or_default());
+        let fields = page.find.iter().flat_map(|find| &find.fields);
+        let more = page.list.as_ref().and_then(|list| list.more.as_ref());
+        let more = more.or_else(|| page.board.as_ref()?.more.as_ref());
+        let more = more.or_else(|| page.component.as_ref()?.more.as_ref());
+        let of = |name: &str| {
+            let held = sent.iter().find(|(held, _)| held == name)?;
+            Some(held.1.clone())
+        };
+        let board = page.board.as_ref();
+        // Several answers are each sent under the field's own name.
+        let several = page.find.iter().flat_map(|find| &find.fields);
+        let many = |name: &str| {
+            several
+                .clone()
+                .any(|asked| asked.name == name && forms::several(asked))
+        };
+        let answered: Vec<(String, String)> = sent
+            .iter()
+            .filter(|(_, value)| !value.is_empty())
+            .map(|(name, value)| match many(name) {
+                true => (format!("{name}.{value}"), "1".to_string()),
+                false => (name.clone(), value.clone()),
+            })
+            .collect();
+        Searched {
+            only: of(ONLY).filter(|only| {
+                let count = board.and_then(|board| board.count.as_ref());
+                count.is_some_and(|count| count.values.contains(only))
+            }),
+            sort: of(SORT).filter(|sort| {
+                let orders = page.sort.as_ref();
+                orders.is_some_and(|(_, orders)| orders.iter().any(|held| held.name == *sort))
+            }),
+            after: more.and_then(|(name, _)| {
+                sent.iter()
+                    .find(|(held, value)| held == name && !value.is_empty())
+                    .cloned()
+            }),
+            answers: Answers::of(&answered, fields),
+        }
+    }
+
+    /// The query its route is asked with: only what was answered.
+    pub fn query(&self, page: &PagePlan) -> Option<String> {
+        let mut out = self.kept(page);
+        if let Some((name, value)) = &self.after {
+            out.push(pair(name, value));
+        }
+        (!out.is_empty()).then(|| out.join("&"))
+    }
+
+    /// The query what counts them is asked with, which is the same wherever
+    /// in the list someone is.
+    pub fn counted(&self, page: &PagePlan) -> Option<String> {
+        let out = self.kept(page);
+        (!out.is_empty()).then(|| out.join("&"))
+    }
+
+    fn kept(&self, page: &PagePlan) -> Vec<String> {
+        self.given(page)
+            .map(|(asked, answer)| match (&asked.asks, answer) {
+                // As the route reads a yes or no.
+                (Asks::Flag, "yes") => pair(&asked.name, "true"),
+                (Asks::Flag, "no") => pair(&asked.name, "false"),
+                (_, answer) => pair(&asked.name, answer),
+            })
+            .collect()
+    }
+
+    /// Each answer there is, one for each of several.
+    fn given<'a>(&'a self, page: &'a PagePlan) -> impl Iterator<Item = (&'a PageField, &'a str)> {
+        let fields = page.find.iter().flat_map(|find| &find.fields);
+        fields.flat_map(|asked| {
+            let several = self.answers.picked(&asked.name).map(|(value, _)| value);
+            let one = std::iter::once(self.answers.get(&asked.name));
+            let one = one.filter(|answer| !answer.is_empty());
+            one.chain(several).map(move |answer| (asked, answer))
+        })
+    }
+
+    /// What follows the page's path to open it as it is.
+    pub fn address(&self, page: &PagePlan) -> String {
+        let mut out = self.said(page);
+        out.extend(self.after.iter().map(|(name, value)| pair(name, value)));
+        match out.is_empty() {
+            true => String::new(),
+            false => format!("?{}", out.join("&")),
+        }
+    }
+
+    /// The address of the rows after those shown, `next` their cursor.
+    fn on(&self, page: &PagePlan, name: &str, next: &str) -> String {
+        let mut out = self.said(page);
+        out.push(pair(name, next));
+        format!("?{}", out.join("&"))
+    }
+
+    /// The address of the same page with a board's cards at `only`, in the
+    /// order `sort`.
+    pub fn board(&self, page: &PagePlan, only: Option<&str>, sort: Option<&str>) -> String {
+        let other = Searched {
+            answers: self.answers.clone(),
+            only: only.map(ToString::to_string),
+            sort: sort.map(ToString::to_string),
+            after: None,
+        };
+        // An empty one would be read as the page's own address, query and
+        // all.
+        format!("?{}", other.said(page).join("&"))
+    }
+
+    /// What was picked besides, by the name its address has it under.
+    fn picked(&self) -> impl Iterator<Item = (&'static str, &String)> {
+        let only = self.only.iter().map(|only| (ONLY, only));
+        only.chain(self.sort.iter().map(|sort| (SORT, sort)))
+    }
+
+    /// What was answered, as the page's own form sends it.
+    fn said(&self, page: &PagePlan) -> Vec<String> {
+        self.given(page)
+            .map(|(asked, answer)| pair(&asked.name, answer))
+            .chain(self.picked().map(|(name, value)| pair(name, value)))
+            .collect()
+    }
+}
+
+/// What `counts` answers when it is searched with `query`.
+pub(super) async fn counted(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    (page, counts): (&PagePlan, &PageFound),
+    query: Option<String>,
+) -> Response {
+    let found = forms::call(app, &page.segments, counts.route, request, &[]);
+    let Some((mut call, found)) = found else {
+        return super::runtime_failure(super::INTERNAL_FAULT, request_id, None);
+    };
+    call.query = query;
+    crate::boxed(|| super::limited_request(app, executor, ctx, &call, request_id, found)).await
+}
+
+/// What it answered, read; `None` when it didn't count them.
+pub(super) fn count(app: &App<'_>, counts: &PageFound, answered: &Response) -> Option<Value> {
+    if answered.status != 200 {
+        return None;
+    }
+    let json: serde_json::Value = serde_json::from_slice(&answered.body).ok()?;
+    let mut wrong = Vec::new();
+    app.codecs
+        .read(counts.output, &json, &Path::default(), &mut wrong)
+}
+
+/// What a page's address holds of its own. No field an app declares starts
+/// with `_`.
+const ONLY: &str = "_only";
+const SORT: &str = "_sort";
+
+fn pair(name: &str, value: &str) -> String {
+    format!("{name}={}", percent_encode(value))
+}
+
+/// The form a page is searched with.
+pub(super) fn find(
+    reader: Reader<'_>,
+    find: &PageFind,
+    searched: &Searched,
+    wrong: &[Wrong],
+    listed: &Listed,
+) -> Option<String> {
+    let answers = &searched.answers;
+    let mut out = "<form method=\"get\" class=\"find\">".to_string();
+    for (name, value) in searched.picked() {
+        out.push_str(&forms::hidden(name, value));
+    }
+    for asked in &find.fields {
+        let any = find.any.iter().find(|(name, _)| *name == asked.name);
+        let any = match any {
+            Some((_, words)) => Some(reader.says(words)?),
+            None => None,
+        };
+        out.push_str(&reader.picked("find-", asked, answers, wrong, listed, In::Search { any })?);
+    }
+    out.push_str(&format!(
+        "<button type=\"submit\" class=\"secondary\">{}</button></form>",
+        escape_html(&reader.says(&find.find)?)
+    ));
+    Some(out)
+}
+
+/// `answered`, the list `page` loads, in the order that was picked;
+/// `None` for a page with none to pick.
+pub(super) fn ordered(
+    app: &App<'_>,
+    page: &PagePlan,
+    searched: &Searched,
+    answered: &[u8],
+) -> Option<Vec<u8>> {
+    let by = order(page, searched)?;
+    let output = app.table.routes.get(page.load? as usize)?.output?;
+    let Codec::List { item, .. } = app.codecs.codecs.get(output.0 as usize)? else {
+        return None;
+    };
+    let sent: Vec<serde_json::Value> = serde_json::from_slice(answered).ok()?;
+    let mut every = sent
+        .into_iter()
+        .map(|sent| Some((read(app, *item, &sent)?, sent)))
+        .collect::<Option<Vec<_>>>()?;
+    // Those alike stay as the route returned them.
+    every.sort_by(|(a, _), (b, _)| in_order(field(a, &by.field), field(b, &by.field), by.desc));
+    let sent: Vec<serde_json::Value> = every.into_iter().map(|(_, sent)| sent).collect();
+    serde_json::to_vec(&sent).ok()
+}
+
+/// The order `page` is in: the one that was picked, or its first.
+fn order<'p>(page: &'p PagePlan, searched: &Searched) -> Option<&'p PageSort> {
+    let (_, orders) = page.sort.as_ref()?;
+    let picked = searched.sort.as_deref();
+    let found = orders
+        .iter()
+        .find(|held| Some(held.name.as_str()) == picked);
+    found.or(orders.first())
+}
+
+/// `a` before `b`, with one that has no value last either way.
+fn in_order(a: Option<&Value>, b: Option<&Value>, desc: bool) -> Ordering {
+    let none = |value: Option<&Value>| matches!(value, None | Some(Value::None));
+    match (a, b) {
+        _ if none(a) || none(b) => none(a).cmp(&none(b)),
+        (Some(a), Some(b)) if desc => value_order::compare(b, a),
+        (Some(a), Some(b)) => value_order::compare(a, b),
+        _ => Ordering::Equal,
+    }
+}
+
+/// The orders a page's list or cards can be put in, each a link.
+pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
+    let page = shown.page;
+    let Some((label, orders)) = &page.sort else {
+        return Some(String::new());
+    };
+    let searched = shown.searched;
+    let by = order(page, searched)?;
+    let mut out = format!(
+        "<p class=\"sorts\"><span>{}</span>",
+        escape_html(&reader.says(label)?)
+    );
+    for held in orders {
+        let to = searched.board(page, searched.only.as_deref(), Some(&held.name));
+        out.push_str(&format!(
+            " <a href=\"{}\"{}>{}</a>",
+            escape_html(&to),
+            current(held.name == by.name),
+            escape_html(&reader.says(&held.words)?)
+        ));
+    }
+    out.push_str("</p>");
+    Some(out)
+}
+
+/// Says that a link leads to what is shown already.
+pub(super) fn current(is: bool) -> &'static str {
+    match is {
+        true => " aria-current=\"true\"",
+        false => "",
+    }
+}
+
+/// `words`, said where a list would be.
+pub(super) fn none(reader: Reader<'_>, words: &TranslationEntry) -> Option<String> {
+    let words = escape_html(&reader.says(words)?);
+    Some(format!("<p class=\"none\">{words}</p>"))
+}
+
+/// The items of what a route that returns a list, or a page of one,
+/// `answered`.
+pub(super) fn items(answered: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    answered.get("items").unwrap_or(answered).as_array()
+}
+
+/// A list's rows, each opening its own page, and the way to the rest;
+/// `card` is the board's card that holds them.
+pub(super) fn rows(
+    reader: Reader<'_>,
+    shown: &Shown<'_>,
+    list: &PageList,
+    answered: &serde_json::Value,
+    card: Option<Row<'_>>,
+) -> Option<String> {
+    let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
+    let mut out = laid(reader, list, answered, card, &pressed)?;
+    out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
+    Some(out)
+}
+
+/// The rows of `list`, each with what `pressed` gives it, or what is said
+/// when there are none.
+pub(super) fn laid(
+    reader: Reader<'_>,
+    list: &PageList,
+    answered: &serde_json::Value,
+    card: Option<Row<'_>>,
+    pressed: &dyn Fn(Row<'_>) -> Option<String>,
+) -> Option<String> {
+    let rows = match &list.field {
+        Some(field) => answered.get(field)?.as_array()?,
+        None => items(answered)?,
+    };
+    let mut out = String::new();
+    if let (true, Some(words)) = (rows.is_empty(), &list.none) {
+        out.push_str(&none(reader, words)?);
+    } else if !rows.is_empty() {
+        out.push_str("<ul class=\"rows\">");
+        for (at, sent) in rows.iter().enumerate() {
+            let at = match card {
+                Some(card) => format!("{}-{at}", card.at),
+                None => at.to_string(),
+            };
+            let item = item(reader, list.item, sent)?;
+            let row = Row {
+                at: &at,
+                item: &item,
+                sent,
+            };
+            out.push_str("<li>");
+            if let Some(photo) = &list.photo {
+                out.push_str(&photo::drawn(reader, photo, &item, true)?);
+            }
+            out.push_str(&name(reader, &list.each, list.opens.as_ref(), row, "span")?);
+            out.push_str(&facts(reader, &list.facts, &item)?);
+            out.push_str(&pressed(row)?);
+            out.push_str("</li>");
+        }
+        out.push_str("</ul>");
+    }
+    Some(out)
+}
+
+/// One row, read as its route wrote it.
+pub(super) fn item(reader: Reader<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value> {
+    read(reader.app, codec, sent)
+}
+
+fn read(app: &App<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value> {
+    app.codecs
+        .read(codec, sent, &Path::default(), &mut Vec::new())
+}
+
+/// What `row` is called, a link when it opens a page and in `element` when
+/// it doesn't, and the text under that.
+pub(super) fn name(
+    reader: Reader<'_>,
+    each: &PageWords,
+    opens: Option<&PageOpens>,
+    row: Row<'_>,
+    element: &str,
+) -> Option<String> {
+    let words = |entry| reader.said(entry, row.item);
+    let title = escape_html(&words(&each.title)?);
+    let mut out = match opens {
+        Some(opens) => {
+            let to = escape_html(&address(&opens.segments, &opens.from, row.sent)?);
+            let link = format!("<a href=\"{to}\">{title}</a>");
+            match element {
+                "span" => link,
+                _ => format!("<{element}>{link}</{element}>"),
+            }
+        }
+        None => format!("<{element}>{title}</{element}>"),
+    };
+    if let Some(say) = &each.say {
+        out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
+    }
+    Some(out)
+}
+
+/// The link to the rows after those `answered` holds.
+pub(super) fn more(
+    reader: Reader<'_>,
+    shown: &Shown<'_>,
+    more: Option<&(String, TranslationEntry)>,
+    answered: &serde_json::Value,
+) -> Option<String> {
+    let next = answered.get("next").and_then(|next| next.as_str());
+    let Some(((name, words), next)) = more.zip(next) else {
+        return Some(String::new());
+    };
+    Some(format!(
+        "<p class=\"more\"><a href=\"{}\" rel=\"next\">{}</a></p>",
+        escape_html(&shown.searched.on(shown.page, name, next)),
+        escape_html(&reader.says(words)?)
+    ))
+}
+
+/// A value a row sent, as an address writes it.
+pub(super) fn text(value: &serde_json::Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), ToString::to_string)
+}
+
+/// A page's address, each placeholder filled from the field of `row` that
+/// `from` names, as it was sent.
+pub(super) fn address(
+    segments: &[PageSegment],
+    from: &[(String, String)],
+    row: &serde_json::Value,
+) -> Option<String> {
+    let mut out = String::new();
+    for segment in segments {
+        out.push('/');
+        match segment {
+            PageSegment::Fixed(fixed) => out.push_str(fixed),
+            PageSegment::Param(name) => {
+                let (_, held) = from.iter().find(|(param, _)| param == name)?;
+                out.push_str(&percent_encode(&text(row.get(held)?)));
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    Some(out)
+}
+
+/// The fields a page shows beside their names; one with nothing in it is
+/// left out.
+pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> Option<String> {
+    let mut out = String::new();
+    for fact in facts {
+        let value = match field(record, &fact.field)? {
+            Value::None => continue,
+            Value::Bool(true) => reader.own("page_yes", &[])?,
+            Value::Bool(false) => reader.own("page_no", &[])?,
+            Value::Variant(at) => {
+                called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?
+            }
+            value => reader.shows(value)?,
+        };
+        out.push_str(&format!(
+            "<div><dt>{}</dt><dd>{}</dd></div>",
+            escape_html(&reader.says(&fact.label)?),
+            escape_html(&value)
+        ));
+    }
+    Some(match out.is_empty() {
+        true => out,
+        false => format!("<dl class=\"facts\">{out}</dl>"),
+    })
+}
+
+/// The other pages `page` leads to: those that look like buttons first,
+/// unless it is `empty`, when there is nothing yet to go on with.
+pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<String> {
+    let (buttons, links) = link_parts(reader, page, empty)?;
+    Some(buttons + &links)
+}
+
+/// Those that look like buttons, and the rest.
+pub(super) fn link_parts(
+    reader: Reader<'_>,
+    page: &PagePlan,
+    empty: bool,
+) -> Option<(String, String)> {
+    let (mut buttons, mut links) = (String::new(), String::new());
+    for link in &page.links {
+        let to = escape_html(&link.to);
+        let words = escape_html(&reader.says(&link.words)?);
+        match link.primary.filter(|_| !empty) {
+            Some(primary) => {
+                let look = if primary { "primary" } else { "secondary" };
+                buttons.push_str(&format!("<a class=\"{look}\" href=\"{to}\">{words}</a>"));
+            }
+            None => links.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>")),
+        }
+    }
+    if !buttons.is_empty() {
+        buttons = format!("<div class=\"buttons\">{buttons}</div>");
+    }
+    if !links.is_empty() {
+        links = format!("<ul class=\"links\">{links}</ul>");
+    }
+    Some((buttons, links))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rows_address_holds_only_what_the_row_says() {
+        let segments = [
+            PageSegment::Fixed("styles".into()),
+            PageSegment::Param("style_id".into()),
+        ];
+        let from = [("style_id".to_string(), "id".to_string())];
+        let row = serde_json::json!({ "id": "a/../b?c" });
+        assert_eq!(
+            address(&segments, &from, &row).as_deref(),
+            Some("/styles/a%2F..%2Fb%3Fc")
+        );
+        assert_eq!(address(&segments, &from, &serde_json::json!({})), None);
+        assert_eq!(address(&[], &[], &row).as_deref(), Some("/"));
+    }
+
+    #[test]
+    fn one_with_no_value_is_last_either_way() {
+        let (one, two, none) = (Value::Int(1), Value::Int(2), Value::None);
+        for desc in [false, true] {
+            assert_eq!(
+                in_order(Some(&none), Some(&one), desc),
+                Ordering::Greater,
+                "{desc}"
+            );
+        }
+        assert_eq!(in_order(Some(&one), Some(&two), false), Ordering::Less);
+        assert_eq!(in_order(Some(&one), Some(&two), true), Ordering::Greater);
+    }
+}

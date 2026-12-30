@@ -97,8 +97,11 @@ pub struct Event {
     pub code: String,
     /// The request's id.
     pub request: Option<String>,
-    /// `POST /orders`.
+    /// `POST /orders`; for a page's fault, the route it called.
     pub route: Option<String>,
+    /// The page's own address, `POST /repairs/{repair_id}`, when a page's
+    /// request went wrong (area 17, "A page's report"; chunk PG12).
+    pub page: Option<String>,
     /// Innermost first. A failure's is its site, then the callables it
     /// travelled through, which its trace names without places.
     pub stack: Vec<Frame>,
@@ -299,7 +302,13 @@ fn read(map: &Map<String, Value>) -> Option<Event> {
             stack
         }
     };
-    let route = text("route")
+    // A page's fault has a fingerprint, and names the route it called, when
+    // one of them went wrong.
+    let on_page = kind == Kind::Fault && map.contains_key("fingerprint");
+    let page = text("route")
+        .filter(|route| on_page && is_route(route))
+        .map(str::to_string);
+    let route = text(if on_page { "called" } else { "route" })
         .filter(|route| is_route(route))
         .map(str::to_string)
         .or_else(|| {
@@ -316,6 +325,7 @@ fn read(map: &Map<String, Value>) -> Option<Event> {
             .filter(|id| is_id(id))
             .map(str::to_string),
         route,
+        page,
         stack,
         trace,
         build: text("build").filter(|id| is_build(id)).map(str::to_string),
@@ -491,7 +501,7 @@ pub fn is_path(text: &str) -> bool {
 }
 
 /// `pk_` and sixteen hex digits.
-fn is_path_key(text: &str) -> bool {
+pub fn is_path_key(text: &str) -> bool {
     text.len() == 19
         && text.starts_with("pk_")
         && text[3..]
@@ -516,7 +526,7 @@ fn is_component(text: &str) -> bool {
 }
 
 /// `POST /orders/{order_id}`: a method and a path of printable characters.
-fn is_route(text: &str) -> bool {
+pub fn is_route(text: &str) -> bool {
     let Some((method, path)) = text.split_once(' ') else {
         return false;
     };

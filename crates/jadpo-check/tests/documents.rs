@@ -148,9 +148,8 @@ fn a_document_template_is_as_strict_as_an_emails() {
     );
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(
-        found[0].starts_with(
-            "domains/billing/documents/invoice_document.html email.template_not_allowed:"
-        ),
+        found[0]
+            .starts_with("domains/billing/documents/invoice_document.html template.not_allowed:"),
         "{found:#?}"
     );
     let found = problems(

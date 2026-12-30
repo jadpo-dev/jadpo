@@ -17,6 +17,8 @@ pub fn source_texts(db: &dyn Db, project: Project) -> BTreeMap<String, String> {
             let text = record.text.as_ref().ok()?;
             (record.path.ends_with(PROMPT_EXTENSION)
                 || crate::is_template(&record.path)
+                || crate::is_component_file(&record.path)
+                || record.path == crate::APP_CSS
                 || crate::record::kind_of(&record.path).is_some())
             .then(|| (record.path.clone(), text.clone()))
         }))

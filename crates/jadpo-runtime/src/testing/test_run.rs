@@ -1493,6 +1493,10 @@ impl<H: Host> Host for AtClock<H> {
         self.host.slots()
     }
 
+    fn reported(&self) -> &crate::recording::Reported {
+        self.host.reported()
+    }
+
     fn cache(&self, connection: &str) -> Option<Rc<dyn crate::caches::Cache>> {
         self.host.cache(connection)
     }

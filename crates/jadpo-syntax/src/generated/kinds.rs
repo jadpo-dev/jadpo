@@ -69,14 +69,16 @@ pub enum SyntaxKind {
     TYPE_KW,
     VAR_KW,
     ASC_KW,
+    BOARD_KW,
+    COMPONENT_KW,
     DESC_KW,
     EMITTED_KW,
-    END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
+    PAGE_KW,
     PACKAGE_KW,
     PROVIDE_KW,
     RESOURCE_KW,
@@ -128,6 +130,8 @@ pub enum SyntaxKind {
     PROVIDE_DECL,
     TOOLS_DECL,
     JOURNEY_DECL,
+    PAGE_DECL,
+    COMPONENT_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -205,7 +209,7 @@ pub enum SyntaxKind {
 
 use self::SyntaxKind::*;
 
-const ALL: [SyntaxKind; 195] = [
+const ALL: [SyntaxKind; 199] = [
     EOF,
     L_BRACE,
     R_BRACE,
@@ -269,14 +273,16 @@ const ALL: [SyntaxKind; 195] = [
     TYPE_KW,
     VAR_KW,
     ASC_KW,
+    BOARD_KW,
+    COMPONENT_KW,
     DESC_KW,
     EMITTED_KW,
-    END_KW,
     INCLUDE_KW,
     JOURNEY_KW,
     MATCHES_KW,
     METRIC_KW,
     NEAREST_KW,
+    PAGE_KW,
     PACKAGE_KW,
     PROVIDE_KW,
     RESOURCE_KW,
@@ -328,6 +334,8 @@ const ALL: [SyntaxKind; 195] = [
     PROVIDE_DECL,
     TOOLS_DECL,
     JOURNEY_DECL,
+    PAGE_DECL,
+    COMPONENT_DECL,
     METRIC_DECL,
     SINGLETON_DECL,
     VISIBILITY,
@@ -532,14 +540,16 @@ impl SyntaxKind {
     pub fn from_contextual_keyword(text: &str) -> Option<SyntaxKind> {
         let kind = match text {
             "asc" => ASC_KW,
+            "board" => BOARD_KW,
+            "component" => COMPONENT_KW,
             "desc" => DESC_KW,
             "emitted" => EMITTED_KW,
-            "end" => END_KW,
             "include" => INCLUDE_KW,
             "journey" => JOURNEY_KW,
             "matches" => MATCHES_KW,
             "metric" => METRIC_KW,
             "nearest" => NEAREST_KW,
+            "page" => PAGE_KW,
             "package" => PACKAGE_KW,
             "provide" => PROVIDE_KW,
             "resource" => RESOURCE_KW,
@@ -619,14 +629,16 @@ impl SyntaxKind {
             TYPE_KW => "type",
             VAR_KW => "var",
             ASC_KW => "asc",
+            BOARD_KW => "board",
+            COMPONENT_KW => "component",
             DESC_KW => "desc",
             EMITTED_KW => "emitted",
-            END_KW => "end",
             INCLUDE_KW => "include",
             JOURNEY_KW => "journey",
             MATCHES_KW => "matches",
             METRIC_KW => "metric",
             NEAREST_KW => "nearest",
+            PAGE_KW => "page",
             PACKAGE_KW => "package",
             PROVIDE_KW => "provide",
             RESOURCE_KW => "resource",
@@ -707,14 +719,16 @@ macro_rules! T {
     [type] => { $crate::SyntaxKind::TYPE_KW };
     [var] => { $crate::SyntaxKind::VAR_KW };
     [asc] => { $crate::SyntaxKind::ASC_KW };
+    [board] => { $crate::SyntaxKind::BOARD_KW };
+    [component] => { $crate::SyntaxKind::COMPONENT_KW };
     [desc] => { $crate::SyntaxKind::DESC_KW };
     [emitted] => { $crate::SyntaxKind::EMITTED_KW };
-    [end] => { $crate::SyntaxKind::END_KW };
     [include] => { $crate::SyntaxKind::INCLUDE_KW };
     [journey] => { $crate::SyntaxKind::JOURNEY_KW };
     [matches] => { $crate::SyntaxKind::MATCHES_KW };
     [metric] => { $crate::SyntaxKind::METRIC_KW };
     [nearest] => { $crate::SyntaxKind::NEAREST_KW };
+    [page] => { $crate::SyntaxKind::PAGE_KW };
     [package] => { $crate::SyntaxKind::PACKAGE_KW };
     [provide] => { $crate::SyntaxKind::PROVIDE_KW };
     [resource] => { $crate::SyntaxKind::RESOURCE_KW };

@@ -18,16 +18,201 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | Which refusals a button has to answer | `conflict`, `invalid_value` and `rejected`, since a page could have said each first. `not_found` isn't one, as the record is the page's own; nor is a failure given only by a transition's `conflict:`, which says someone was quicker. |
 | What `needs:` is trusted with | That it prevents one of the button's failures. Which rule of an action a field stands for can't be read from its code. |
 | `Button.primary` and `Button.secondary` | Read only at `button:`, so an app may have a `Button` of its own. |
-| A move no page offers | Not an error yet: a customer's page and a staff board share the moves between them, so it waits for boards. |
+| A move no page offers (Richard, 2026-12-29) | Not an error. Records also move on a schedule, from another service or from a phone app, so the error would often be wrong. |
+| `only:` on a general page or a board (Richard, 2026-12-29) | Not taken. The route already refuses anyone who may not see it, so it would say the same thing twice. |
 | `made_for:` and `seen_by:` | From the prototype, and not asked about on their own. A page doesn't list who reads differently, as the prototype's did: policy and `waits_for:` say it already, so only the words are written. |
 | Whose name words are kept under | The last part, `manager_id` or `payer`, since a language file's names are lower_snake_case. Two people whose names end alike are refused. |
 | What a page can't tell | A grant through another record, or a user field of one, counts as letting someone in, so the page refuses only what is always refused. |
 | `say:`, and that a stage may leave it out | From the prototype. A title is always there, so every page says something; text one language has and another lacks would tell some readers less, so then every language has it. |
 | Names (Richard, 2026-12-28) | `load:`, `form:` with `on_submit:`, `if_refused:` with `back_to:`, `on_press:`, `button:`, `stages: Order.stage`, `load_one:` on a board, `only:`, `supported_platforms:` and `platform_overrides:`. |
+| Pages that update by themselves | `refresh_on:` names a `WEBSOCKET` route of the app. A message only says that something changed, and the page is read again from its own route, so policy and the route's output apply to everything shown, and no second way of drawing one card is needed. That is why a board takes no `load_one:`. Agreed (Richard, 2026-12-29). |
+| What signing out does to a kept record | Nothing: it is held for the browser, not for whoever is signed in. Agreed (Richard, 2026-12-29). |
+| A press made offline | `keep_offline: true`, off unless written, since a late press can be wrong, as paying is. The page never shows it as done before the server says so. Agreed (Richard, 2026-12-29). |
 | Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |
 | Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
 | A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |
+| What a journey's record holds | `rows:` and `each:`, as on a general page, so an order's page lists what was bought. Its `each:` presses nothing: what can be done at a stage is under that stage. Agreed (Richard, 2026-12-29). |
+| A link that looks like a button | `button:` on a link, with the looks a button has, for the one place most people go next. Without it, a link is an ordinary link. Agreed (Richard, 2026-12-29). |
+
+## Drawing
+
+- **A page's route runs as for any caller**, and the page is made from its
+  JSON, not from the record. A field the route leaves out can't leak into a
+  page, and a page's request is counted against the route's limits.
+- **Who the reader is** is asked of the database by the grants that name each
+  person, one small read each, rather than worked out from the answer: the
+  route may not return who the manager is. If a read can't be made the page
+  answers 503, since a wrong guess would tell someone something untrue.
+- **A button is sent to the page, not to its route.** The route takes JSON and,
+  from a browser's session, a header no form can send. The page takes the form,
+  checks it came from this site whoever is signed in, and calls the route as a
+  client would. The route itself still reads no form, so the page is the only
+  way in for one.
+- **Who a button is shown to** comes from policy for its route, not from words
+  on the page. It is a courtesy: the route decides again on every press.
+- **A button pressed too late says so.** The record has moved on, so the page
+  shows where it is now, and the failure's words above it. Showing only the new
+  stage would leave someone thinking their press had done it.
+- **A form keeps nothing on the server.** Its answers go to the browser and
+  back with each step, since a half-filled form is someone's personal data with
+  nobody signed in to own it, and would need a store, a time to live and a way
+  to erase it. The cost is that closing the page forgets them.
+- **A form's steps are kept by the browser alone** (`private, no-cache`, not
+  `no-store`), so its Back button shows what was typed instead of asking to
+  send the form again. They hold only what that person typed.
+- **Sending again is a new try after a refusal**, and the same one when the
+  first may have been done: a 5xx, a rate limit, or one still running.
+- **Every form ends by showing its answers.** It is where someone catches their
+  own mistake, and the one place that says what is about to be sent.
+- **Mistakes are said by the page, not the browser**, whose own messages are in
+  the browser's language, not the app's, and vanish.
+
+Not asked about on their own: a form's address, the page that checks its
+answers, seven choices as the most shown at once, and Jadpo's own words.
+
+- **The sign-in page calls the generated routes** rather than signing anyone in
+  itself, so each limit, check and event stays in one place.
+- **A page opened from another site is opened twice.** The session's cookie is
+  `SameSite=Strict`, so a browser leaves it out when a link in an email or a
+  provider's redirect opens the page, and someone signed in looks signed out.
+  When `Sec-Fetch-Site` says so, a 401 has a `Refresh` to the same address,
+  which the browser asks for from this site with the cookie. Only a second 401
+  goes to sign in. A `Lax` cookie would avoid it and weaken every other route.
+- **A provider's button is answered with a page and a `Refresh`,** not a
+  redirect: the policy's `form-action 'self'` stops a form's redirect to another
+  site, and naming every provider's address there would loosen it.
+
+## Looks
+
+| Question | Decision |
+|---|---|
+| The default look (Richard, 2026-12-28, after seeing several drawn) | Neutral: near-black text on white, one brand colour, green until an app gives its own. The brand colour is for the main button, links and what is chosen. |
+| A button that deletes or cancels | Outlined in red, never filled, so it can't be taken for the main button of an app whose brand is red. |
+| A colour or size outside an app's design (Richard, 2026-12-28) | Refused. An app can add its own to its design. |
+| A change to Jadpo's look (Richard, 2026-12-28) | It reaches an app that changed its look only when that app takes the new version. |
+
+- **The look is inside the page**, since a file of its own costs a first visit
+  another trip to the server, and the whole of it is smaller than most icons.
+  Its hash is in the page's policy, so a style that got into a page some other
+  way isn't used.
+- **The typeface is served by the app**, at an address with its hash in it. A
+  font service would learn of everyone who opened a page. Only a deployable
+  that draws pages holds it. It is under the SIL Open Font License, which goes
+  with it.
+- **It is one CSS layer**, `jadpo`, so an app's own rule will win over it
+  whatever each one's selector.
+- **What is chosen and what has the keyboard** are outlined in the text's
+  colour, not the brand's, which may be too pale or too like an error to see.
+
+- **An app's CSS is checked, not rewritten.** It reads as any CSS does, so
+  whoever knows CSS can write it, and what is refused is what CSS itself lets by
+  in silence: a shade that drifts, a class nothing has, a misspelt name.
+- **Only colours and fixed lengths go by name.** Tools that refuse every
+  unnamed value are complained of for refusing `inherit` and one-off sizes.
+  Words, percentages, and lengths that follow the text or the window are left
+  alone, and a one-off takes a line in `theme:`.
+- **Lines up to 3 pixels wide need no name,** since `1px solid` is how a line is
+  drawn, not a spacing someone chose.
+
+## General pages
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What a page without stages is called | `page`, in `pages/`: the word everyone has for it. |
+| What it is searched by, and what a row opens | `find_by:` and `each: { goes_to: }`. |
+
+- **A search is the page's query,** so the address holds it: it can be shared
+  and gone back to, and a reload repeats it. What the page didn't ask for is
+  left out of the route's query, since mail programs add to links.
+- **How many there are is a route of its own,** `found: GET /recipes/count`,
+  since counting reads every row that fits and only some lists are worth that.
+  A `Page` that always counted would make every list pay. `found:` is agreed
+  (Richard, 2026-12-29).
+- **More rows are a link, not a number of pages.** The queries page by a
+  cursor, which knows only what comes next, and counting every row costs as much
+  as reading them.
+- **Links are checked against the app's pages,** so an address can be changed
+  safely.
+
+- **What someone is about to send is listed under `check:`,** with a route of its
+  own, as `load:`, `rows:` and `each:` do on a page. The words for that step are
+  under `check:` already. `check: { load: rows: each: }` is
+  agreed (Richard, 2026-12-29).
+- **An earlier answer fills a route's `input:` as well as its path,** by the same
+  name. An enum still can't be in a path, so a price that depends on one can now
+  be worked out, and the rule for addresses is unchanged.
+
+## An app's own components
+
+For the owner to confirm:
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Its names | `component`, with `takes:`, `calls:` and `settings:`, and `component:` on a page. |
+| Whether `calls:` lists the id in the route's path | Yes. The declaration then says all a script sends, and the page's route is checked against it. |
+| How its HTML loops | `{{ for }}` and `{{ /for }}`, as emails do. Richard chose the closing words over `{{ end }}`, which didn't say what it ended. A second way to write the same thing would be one more to learn. |
+| Who draws the title | The page, so every page has one heading in the same place. |
+| Where a journey has one | On the journey, at every stage. A stage of its own would say the same component again at each stage that shows it, and what a component shows already depends on what it is given. |
+| A value that may be `none`, in a template | `{{ if (note != none) }}` lets the block write `note`, in a component, an email and a document. An action uses `match`, which names the value; a template changes nothing it reads, so what its `if` asked still holds, and a name for it would say nothing new. Waiting for Richard to confirm. |
+| A photo in one | `{{ garment.photo.url }}`, the link the route already sends, and only that may start an `<img>`'s `src` or an `<a>`'s `href`. Waiting for Richard to confirm. |
+| How its script starts | `function start(...)`, not `export default`. An export needs a module, or the file rewritten, and what is served should be what was written. |
+
+- **A form's question keeps Jadpo's own choices underneath** the component that
+  draws it, rather than the component holding the answer. Forms work without a
+  script, and what checks and sends an answer stays in one place. To confirm:
+  `component:` beside `from:`, and `answer`.
+- **A call goes to the page, not to the route.** The page's plan says which
+  route each name is, so a browser chooses among a page's own calls and nothing
+  else. It also gets the check on where a form came from, which a route called
+  directly doesn't make.
+- **The script's file is let in by its hash,** never by `'self'`, which would
+  let in whatever else the app serves, such as an upload.
+- **The check on the script is a small reader of its own.** A whole JavaScript
+  parser would be exact, and brings many crates for one check. What it can't
+  tell apart it refuses, such as `/` after `}`.
+- **It isn't a sandbox, and says so.** A component is the app's own code, and one
+  from elsewhere is reviewed like any other.
+- **Classes in the script are read loosely:** any word in quotes counts. Refusing
+  a class that is real is worse than missing one that is misspelt.
+
+## Photos
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a page shows a picture | `photo:`, naming a `File` field as `rows:` names a list. In `show:` it would sit among named facts, and have no place for what it shows. |
+| Whether what it shows must be worded | Yes, always. A picture nobody describes is lost on whoever can't see it, and is the most common fault on the web. |
+| When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
+| How a page's photo changes with a choice (Richard, 2026-12-29) | `follows:` in the photo, naming the answer. Written rather than assumed, since a choice's picture isn't always of the same thing: the paper a present is wrapped in, say. |
+| Whether the address changes with the choice, so a link opens it chosen | Not yet. |
+| Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
+
+## What a page is about
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Whether every page must have a `description:` | No. Its `say:` is used without one, so most pages need nothing written twice. |
+| Whether a journey has one | No. It is one person's, and a card that says what they ordered would tell whoever they send the link to. |
+
+## A page of words
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How it is written | A `page` with no `load:`. Another word for it would be one more to learn, for something that differs only in what it leaves out. |
+| How a long page is divided | `sections:`, names whose headings and text are in the language files, as every other word is. |
+| Bold, lists and links within the text | Not yet. A language file is translated, and markup in it is easily broken. An app that wants a page laid out its own way has components. |
+
+## A header and footer
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where they are declared | `application { site: }`, with `header:` and `footer:`. They belong to the whole app, as its brand colour does. |
+| Where their words are | `shared/translations/`, under `site`. A domain's file would make one domain the owner of every page. |
+| What a phone shows | The same links, on more lines. A button that opens a menu hides where someone can go, and needs a script. |
+| Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
+| Something in the header that changes, such as how many are in a basket (Richard, 2026-12-29) | `count:` on the link, with `from:` and `name:` as what someone agrees to has. When its route refuses or fails, the link says its plain words and the page is still drawn. |
+| What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
+| What it costs | One more read on every page, counted against the visitor's limit as any other. |
 
 ## Related areas
 

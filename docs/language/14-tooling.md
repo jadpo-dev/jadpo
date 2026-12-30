@@ -2418,7 +2418,9 @@ whether it gets the same results: the same status, code and path
 Nothing reaches production or a provider, and nothing is written in the project.
 
 A deployment that sets `JADPO_RECORD_FAILING_REQUESTS=true` logs each failing
-request as a `request.recorded` event. `jadpo replay <file>` reads that event from a
+request as a `request.recorded` event, and every deployment logs a page's fault
+as one ([A page's report](17-debugging-and-review.md#a-pages-report)).
+`jadpo replay <file>` reads that event from a
 file of the deployment's log, and `jadpo replay -` from standard input. `--request
 <id>` names one of several by any start of its request id.
 
@@ -4674,7 +4676,9 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   ([When the collector can't be reached](16-built-in-services.md#when-the-collector-cant-be-reached));
 - `request.recorded`, a failing request's recording, once
   `JADPO_RECORD_FAILING_REQUESTS=true` asks for them
-  ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request));
+  ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)),
+  and a page's fault without being asked, unless it is `false`
+  ([A page's report](17-debugging-and-review.md#a-pages-report));
 - `runtime.started`, with the address, workers, `trigger` (`native` or
   `external`), each connection whose driver wasn't built (`unbuilt`), where
   the log's hashes get their key (`log_hash_key`, `variable` or

@@ -550,6 +550,14 @@ impl Reply {
             .map(|(_, value)| value.as_str())
     }
 
+    /// Its headers, a line each.
+    pub(super) fn head(&self) -> String {
+        self.headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect()
+    }
+
     /// Every header called `name`, compared without case.
     pub(super) fn headers(&self, name: &str) -> Vec<&str> {
         self.headers

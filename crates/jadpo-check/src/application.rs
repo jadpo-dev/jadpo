@@ -16,7 +16,7 @@ use crate::tree::{self, node_span};
 
 /// The sections `application { }` holds and this compiler builds, in the
 /// order the error lists them, each read by its area's check.
-pub const SECTIONS: [&str; 24] = [
+pub const SECTIONS: [&str; 27] = [
     // Area 1: the Jadpo release line.
     "jadpo",
     // Area 8: the app's name, and how long a revoked caller may act.
@@ -58,6 +58,12 @@ pub const SECTIONS: [&str; 24] = [
     "privacy",
     // Area 16: the connection bot checks are made through.
     "bot_check",
+    // Area 22: the colour of the app's pages.
+    "theme",
+    // Area 22: what each browser holds between visits.
+    "keeps",
+    // Area 22: the links every page has.
+    "site",
 ];
 
 /// The sections an area page decides that this compiler doesn't build,

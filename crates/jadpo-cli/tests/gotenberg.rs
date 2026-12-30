@@ -241,24 +241,18 @@ fn jadpo_dev_renders_an_invoice_through_gotenberg() {
     assert_eq!(issued.status, 201, "{issued:?}");
 
     let kept = root.join(".jadpo/files/invoices");
+    // Looked for afresh each time: it is written under another name, then
+    // given its own.
+    let is_pdf = |file: &PathBuf| fs::read(file).is_ok_and(|bytes| bytes == PDF);
     let started = Instant::now();
-    let file = loop {
-        if let Some(file) = files_in(&kept).into_iter().next() {
-            break file;
-        }
+    while !files_in(&kept).iter().any(is_pdf) {
         assert!(
             started.elapsed() < Duration::from_secs(60),
             "no PDF was kept:\n{}",
             dev.log()
         );
         std::thread::sleep(Duration::from_millis(50));
-    };
-    let started = Instant::now();
-    while fs::read(&file).map(|bytes| bytes.len()).unwrap_or(0) < PDF.len() {
-        assert!(started.elapsed() < Duration::from_secs(10), "{}", dev.log());
-        std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(fs::read(&file).expect("the PDF"), PDF);
 
     let containers = engine.containers();
     assert_eq!(containers.len(), 1, "{containers:?}");

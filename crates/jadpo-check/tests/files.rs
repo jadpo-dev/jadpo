@@ -953,7 +953,7 @@ fn a_template_reading_a_part_of_a_file_is_refused() {
     for read in [
         "{{ sheet.key }}\n",
         "{{ sheet.nope }}\n",
-        "{{ if (sheet.size > 0) }}\nA sheet.\n{{ end }}\n",
+        "{{ if (sheet.size > 0) }}\nA sheet.\n{{ /if }}\n",
     ] {
         let found = emailing(
             "    sheet: File {\n        store: sheets\n        max_size: 5mb\n    }\n",

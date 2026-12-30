@@ -66,7 +66,7 @@ fn a_comment_on_its_own_line_leads_the_next_member() {
 
 #[test]
 fn templates_hold_jadpo_inside_double_braces() {
-    let text = "Hello {{ display_name }},\n{{ if (due_at != none) }}Due {{ temporal.format(due_at) }}.{{ else if (late) }}Late.{{ else }}No date.{{ end }}\n{{ for todo in todos }}- {{ todo.title }}\n{{ end }}{{ include button(label: t.open_app, url: app_url) }}\n";
+    let text = "Hello {{ display_name }},\n{{ if (due_at != none) }}Due {{ temporal.format(due_at) }}.{{ else if (late) }}Late.{{ else }}No date.{{ /if }}\n{{ for todo in todos }}- {{ todo.title }}\n{{ /for }}{{ include button(label: t.open_app, url: app_url) }}\n";
     let parse = parse_template(text);
     assert!(parse.errors().is_empty(), "{:#?}", parse.errors());
     assert_eq!(parse.syntax().to_string(), text);
@@ -87,13 +87,45 @@ fn templates_hold_jadpo_inside_double_braces() {
 fn an_unclosed_template_block_is_reported_where_it_opens() {
     let parse = parse_template("{{ if (a) }}text");
     let error = &parse.errors()[0];
-    assert_eq!(error.message, "This `{{ if }}` has no `{{ end }}`");
+    assert_eq!(error.message, "This `{{ if }}` has no `{{ /if }}`");
     assert_eq!(error.start, 0);
-    let parse = parse_template("text {{ end }}");
+    let parse = parse_template("text {{ /if }}");
     assert_eq!(
         parse.errors()[0].message,
-        "`{{ end }}` has no matching `{{ if }}` or `{{ for }}`"
+        "`{{ /if }}` has no matching `{{ if }}` or `{{ for }}`"
     );
+}
+
+#[test]
+fn a_template_block_is_closed_by_its_own_word() {
+    let messages = |text: &str| -> Vec<String> {
+        let parse = parse_template(text);
+        let errors = parse.errors().iter();
+        errors.map(|error| error.message.clone()).collect()
+    };
+    let nested = "{{ for a in b }}\n{{ if (c) }}x{{ /if }}\n{{ /for }}";
+    assert_eq!(messages(nested), Vec::<String>::new());
+    assert_eq!(
+        messages("{{ for a in b }}{{ if (c) }}x{{ /for }}"),
+        ["This `{{ if }}` has no `{{ /if }}`"]
+    );
+    // What closed both before is told what closes each.
+    let text = "{{ for a in b }}\n{{ if (c) }}x{{ end }}\n{{ end }}";
+    assert_eq!(
+        messages(text),
+        [
+            "This `{{ if }}` is closed by `{{ /if }}`",
+            "This `{{ for }}` is closed by `{{ /for }}`"
+        ]
+    );
+    let parse = parse_template(text);
+    let mut edits: Vec<_> = parse.errors().iter().flat_map(|e| &e.edits).collect();
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    let mut fixed = text.to_string();
+    for edit in edits {
+        fixed.replace_range(edit.start as usize..edit.end as usize, &edit.text);
+    }
+    assert_eq!(fixed, nested);
 }
 
 #[test]

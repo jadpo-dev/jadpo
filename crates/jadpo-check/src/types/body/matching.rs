@@ -150,7 +150,7 @@ impl Body<'_> {
     }
 
     /// The type `some(name)` binds: the value without `none`.
-    fn non_null(&self, ty: &Ty) -> Ty {
+    pub(super) fn non_null(&self, ty: &Ty) -> Ty {
         match ty {
             Ty::Nullable(inner) => (**inner).clone(),
             Ty::Field(host, path) => match self.table.field(host, path) {

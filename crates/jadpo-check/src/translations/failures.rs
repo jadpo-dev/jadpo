@@ -63,6 +63,8 @@ pub fn failure_scopes(db: &dyn Db, project: Project) -> Vec<String> {
 /// One failure's text for client apps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailureText {
+    /// The failure's name; `None` for one of Jadpo's own.
+    pub name: Option<String>,
     pub code: String,
     /// The placeholders a client formats, and how, by name.
     pub formats: Vec<(String, ClientFormat)>,
@@ -93,8 +95,9 @@ pub fn texts(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<FailureText>
         )
         .map(|words| {
             (
-                words.name,
+                words.name.clone(),
                 FailureText {
+                    name: Some(words.name),
                     code: words.code,
                     formats: words.formats,
                     wordings: words.wordings,

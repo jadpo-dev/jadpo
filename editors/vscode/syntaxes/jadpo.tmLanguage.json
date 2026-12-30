@@ -288,7 +288,7 @@
         },
         {
           "comment": "callables and the named blocks, where they are declared.",
-          "match": "\\b(public)?\\s*\\b(action|function|query|fixture|library|routes|schedule|subscriber|tools|journey)\\b\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(public)?\\s*\\b(action|function|query|fixture|library|routes|schedule|subscriber|tools|journey|page|board|component)\\b\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {
               "name": "storage.modifier.jadpo"
@@ -368,7 +368,7 @@
         },
         {
           "name": "keyword.declaration.jadpo",
-          "match": "\\b(type|entity|action|function|query|fixture|library|routes|schedule|subscriber|tools|journey)\\b"
+          "match": "\\b(type|entity|action|function|query|fixture|library|routes|schedule|subscriber|tools|journey|page|board|component)\\b"
         }
       ]
     },
@@ -447,8 +447,8 @@
       ]
     },
     "contextual-keywords": {
-      "comment": "`include: [Todo]` names a member, and `{{ end }}` closes a template block.",
-      "match": "\\b(include)\\b(?=\\s*:)|\\b(end)\\b(?=\\s*\\}\\})",
+      "comment": "`include: [Todo]` names a member, and `{{ /if }}` closes a template block.",
+      "match": "\\b(include)\\b(?=\\s*:)|(?<=\\{\\{)\\s*(/\\s*(?:if|for))\\b",
       "captures": {
         "1": {
           "name": "keyword.other.jadpo"

@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use jadpo_std::HttpMethod;
 use jadpo_std::http::{HEALTH_LIVE, HEALTH_READY, RouteTable, Segment};
+use jadpo_std::pages::{PageSegment, SIGN_IN};
 use jadpo_std::provider::WebhookPlan;
 
 /// What a request's path and method find in the trie.
@@ -34,6 +35,15 @@ pub enum Found {
     /// The erasure log, served to a backup service's own key (area 15,
     /// "What a backup service reads"; chunk O5).
     ErasureLog,
+    /// The page at this place in the table's pages, for a `GET`, or for a
+    /// `POST` of one of its buttons (area 22; chunks PG6 and PG6b).
+    Page(u32),
+    /// The form at this place in the table's forms, for a `GET` or a `POST`
+    /// (chunk PG6b).
+    Form(u32),
+    /// The page that signs people in, or with `link` the one an email's
+    /// link opens, for a `GET` or a `POST` (chunk PG6b).
+    SignIn { link: bool },
     /// No route has this path.
     NotFound,
     /// Routes have this path: `route` the one for the method, by its
@@ -47,6 +57,11 @@ pub enum Found {
 pub struct Methods(u8);
 
 impl Methods {
+    /// `method` alone.
+    pub fn of(method: HttpMethod) -> Methods {
+        Methods(Methods::bit(method))
+    }
+
     fn bit(method: HttpMethod) -> u8 {
         1 << (method as u8)
     }
@@ -99,6 +114,14 @@ struct Node {
     /// The route for each method a path ending here answers, by number.
     routes: [Option<u32>; 5],
     methods: Methods,
+    /// The page a `GET` of a path ending here draws, by its place.
+    page: Option<u32>,
+    /// Whether that page takes a `POST` too.
+    sent_to: bool,
+    /// The form asked at a path ending here, by its place.
+    form: Option<u32>,
+    /// The page that signs people in, or the one an email's link opens.
+    sign_in: Option<bool>,
 }
 
 /// Every path a program answers: see the module.
@@ -108,6 +131,10 @@ pub struct Routes {
     nodes: Vec<Node>,
     /// Each route's label, by its number.
     labels: Vec<Arc<str>>,
+    /// Each page's labels, by its place: opened, and sent to.
+    pages: Vec<[Arc<str>; 2]>,
+    /// Each form's, the same.
+    forms: Vec<[Arc<str>; 2]>,
     /// Each webhook's label, by its place.
     webhooks: Vec<Arc<str>>,
     /// `GET /health/live` and `GET /health/ready`.
@@ -134,6 +161,19 @@ impl Routes {
                 .routes
                 .iter()
                 .map(|route| Arc::from(route.label()))
+                .collect(),
+            pages: table
+                .pages
+                .iter()
+                .map(|page| ["GET", "POST"].map(|method| Arc::from(page.label(method))))
+                .collect(),
+            forms: table
+                .forms
+                .iter()
+                .map(|form| {
+                    let path = form.path.join("/");
+                    ["GET", "POST"].map(|method| Arc::from(format!("{method} /{path}")))
+                })
                 .collect(),
             webhooks: webhooks
                 .iter()
@@ -174,13 +214,7 @@ impl Routes {
             if table.is_tool(number) {
                 continue;
             }
-            let mut at = 0;
-            for segment in &route.segments {
-                at = match segment {
-                    Segment::Fixed(text) => routes.fixed_child(at, text),
-                    Segment::Param { .. } => routes.param_child(at),
-                };
-            }
+            let at = routes.path(&route.segments);
             // Two routes alike for a method: the later answers, as it did
             // when the route table was searched in order.
             if let Some(node) = routes.nodes.get_mut(at)
@@ -190,7 +224,55 @@ impl Routes {
                 node.methods.0 |= Methods::bit(route.method);
             }
         }
+        // The compiler refuses a page at a route's `GET`, so neither hides
+        // the other.
+        for (number, page) in (0u32..).zip(&table.pages) {
+            let at = page.segments.iter().fold(0, |at, segment| match segment {
+                PageSegment::Fixed(text) => routes.fixed_child(at, text),
+                PageSegment::Param(_) => routes.param_child(at),
+            });
+            if let Some(node) = routes.nodes.get_mut(at) {
+                node.page = Some(number);
+                node.methods.0 |= Methods::bit(HttpMethod::Get);
+                if page.is_sent_to() {
+                    node.methods.0 |= Methods::bit(HttpMethod::Post);
+                    node.sent_to = true;
+                }
+            }
+        }
+        for (number, form) in (0u32..).zip(&table.forms) {
+            let at = routes.fixed_path(form.path.iter().map(String::as_str));
+            if let Some(node) = routes.nodes.get_mut(at) {
+                node.form = Some(number);
+                node.methods.0 |= Methods::bit(HttpMethod::Get) | Methods::bit(HttpMethod::Post);
+            }
+        }
+        // An app's own page or route there is kept in place of Jadpo's.
+        if let Some(sign_in) = &table.sign_in {
+            let link = sign_in
+                .email
+                .iter()
+                .map(|email| (email.link.as_slice(), true));
+            let own = [SIGN_IN.to_string()];
+            for (path, link) in [(own.as_slice(), false)].into_iter().chain(link) {
+                let at = routes.fixed_path(path.iter().map(String::as_str));
+                if let Some(node) = routes.nodes.get_mut(at)
+                    && node.methods.is_empty()
+                {
+                    node.sign_in = Some(link);
+                    node.methods.0 |=
+                        Methods::bit(HttpMethod::Get) | Methods::bit(HttpMethod::Post);
+                }
+            }
+        }
         routes
+    }
+
+    fn path(&mut self, segments: &[Segment]) -> usize {
+        segments.iter().fold(0, |at, segment| match segment {
+            Segment::Fixed(text) => self.fixed_child(at, text),
+            Segment::Param { .. } => self.param_child(at),
+        })
     }
 
     fn fixed_path<'t>(&mut self, path: impl Iterator<Item = &'t str>) -> usize {
@@ -245,6 +327,9 @@ impl Routes {
             method,
             own: None,
             route: None,
+            page: None,
+            form: None,
+            sign_in: None,
             allow: Methods::default(),
         };
         self.walk(0, segments(path), true, &mut walk);
@@ -253,9 +338,14 @@ impl Routes {
             Some(Own::Webhook(at)) => Found::Webhook(at),
             Some(Own::ErasureLog) => Found::ErasureLog,
             None if walk.allow.is_empty() => Found::NotFound,
-            None => Found::Route {
-                route: walk.route,
-                allow: walk.allow,
+            None => match (walk.page, walk.form, walk.sign_in) {
+                (Some(page), _, _) => Found::Page(page),
+                (None, Some(form), _) => Found::Form(form),
+                (None, None, Some(link)) => Found::SignIn { link },
+                (None, None, None) => Found::Route {
+                    route: walk.route,
+                    allow: walk.allow,
+                },
             },
         }
     }
@@ -276,10 +366,26 @@ impl Routes {
                 return;
             }
             walk.allow.0 |= node.methods.0;
+            // The first of a route or a page: fixed text earliest wins.
             if walk.route.is_none()
+                && walk.page.is_none()
+                && walk.form.is_none()
+                && walk.sign_in.is_none()
                 && let Some(method) = walk.method
             {
                 walk.route = node.routes.get(method as usize).copied().flatten();
+                if walk.route.is_none()
+                    && (method == HttpMethod::Get || (method == HttpMethod::Post && node.sent_to))
+                {
+                    walk.page = node.page;
+                }
+                if walk.route.is_none()
+                    && walk.page.is_none()
+                    && matches!(method, HttpMethod::Get | HttpMethod::Post)
+                {
+                    walk.form = node.form;
+                    walk.sign_in = node.sign_in;
+                }
             }
             return;
         };
@@ -312,6 +418,19 @@ impl Routes {
     /// Route number `route`'s label, `POST /todos`.
     pub fn label(&self, route: u32) -> Option<Arc<str>> {
         self.labels.get(route as usize).cloned()
+    }
+
+    /// Page `at`'s label, `GET /orders/{order_id}`, or with `sent` its
+    /// `POST`'s.
+    pub fn page_label(&self, at: u32, sent: bool) -> Option<Arc<str>> {
+        let [opened, posted] = self.pages.get(at as usize)?;
+        Some(Arc::clone(if sent { posted } else { opened }))
+    }
+
+    /// Form `at`'s label, `GET /orders`, or with `sent` its `POST`'s.
+    pub fn form_label(&self, at: u32, sent: bool) -> Option<Arc<str>> {
+        let [opened, posted] = self.forms.get(at as usize)?;
+        Some(Arc::clone(if sent { posted } else { opened }))
     }
 
     /// How many places a request's path names its route among: the
@@ -354,6 +473,9 @@ struct Walk {
     method: Option<HttpMethod>,
     own: Option<Own>,
     route: Option<u32>,
+    page: Option<u32>,
+    form: Option<u32>,
+    sign_in: Option<bool>,
     allow: Methods,
 }
 
@@ -441,7 +563,9 @@ pub(crate) fn readable(raw: &str) -> bool {
 mod tests {
     use super::*;
     use jadpo_std::http::{Authentication, CodecId, RoutePlan, Run};
+    use jadpo_std::pages::PageForm;
     use jadpo_std::provider::SignatureScheme;
+    use jadpo_std::translation::TranslationEntry;
 
     fn route(method: HttpMethod, path: &str) -> RoutePlan {
         let segments: Vec<Segment> = path
@@ -569,6 +693,40 @@ mod tests {
                 .map(|(number, _)| *number)
         });
         Found::Route { route, allow }
+    }
+
+    #[test]
+    fn a_form_is_found_at_its_own_address() {
+        let words = || TranslationEntry {
+            key: String::new(),
+            params: Vec::new(),
+            wordings: Vec::new(),
+        };
+        let table = RouteTable {
+            forms: vec![PageForm {
+                name: "BookRepair".into(),
+                path: vec!["repairs".into()],
+                opens: Vec::new(),
+                from: Vec::new(),
+                submit: 0,
+                api: "main".into(),
+                steps: Vec::new(),
+                check: words(),
+                send: words(),
+                refused: Vec::new(),
+                agreed: Vec::new(),
+                shows: None,
+            }],
+            ..table()
+        };
+        let routes = Routes::new(&table, &[]);
+        for method in ["GET", "HEAD", "POST"] {
+            assert_eq!(routes.find(method, "/repairs"), Found::Form(0), "{method}");
+        }
+        assert_eq!(routes.find("GET", "/repairs/7"), Found::NotFound);
+        assert_eq!(routes.form_label(0, false).as_deref(), Some("GET /repairs"));
+        assert_eq!(routes.form_label(0, true).as_deref(), Some("POST /repairs"));
+        assert_eq!(routes.form_label(1, false), None);
     }
 
     #[test]

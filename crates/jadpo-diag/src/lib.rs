@@ -350,6 +350,18 @@ rules! {
         "A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing";
     CLIENT_EDITED: "client.edited", area 7, Error, Agent,
         "A file of a TypeScript client that `jadpo client ts` writes was changed by hand, or is missing";
+    COMPONENT_DECLARATION_INVALID: "component.declaration_invalid", area 22, Error, Agent,
+        "A component's declaration doesn't say what it is given, what a call sends or what a setting is";
+    COMPONENT_FILE_MISSING: "component.file_missing", area 22, Error, Agent,
+        "A component has no script or no template beside it, or one of those files belongs to no component";
+    COMPONENT_SCRIPT_INVALID: "component.script_invalid", area 22, Error, Agent,
+        "A component's script has no `start`, or uses something its declaration doesn't list or a component can't have";
+    COMPONENT_TEMPLATE_INVALID: "component.template_invalid", area 22, Error, Agent,
+        "A component's template isn't whole HTML, or has something the page around it can't hold";
+    COMPONENT_UNUSED: "component.unused", area 22, Error, Agent,
+        "No page uses a component";
+    COMPONENT_USE_INVALID: "component.use_invalid", area 22, Error, Agent,
+        "A page doesn't give a component what its declaration asks for, or gives it something else";
     CONFIGURATION_BINDING_EMPTY: "configuration.binding_empty", area 10, Error, Agent,
         "A setting's `binding:` names no environment variable";
     CONFIGURATION_BINDING_INVALID: "configuration.binding_invalid", area 10, Error, Agent,
@@ -690,10 +702,6 @@ rules! {
         "An application's `email:` or `display_name:` setting is invalid";
     EMAIL_TEMPLATE_MISSING: "email.template_missing", area 16, Error, Agent,
         "An email or a document has no template, or a template has neither";
-    EMAIL_TEMPLATE_NOT_ALLOWED: "email.template_not_allowed", area 16, Error, Agent,
-        "An email's or a document's template calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
-    EMAIL_TEMPLATE_VALUE_INVALID: "email.template_value_invalid", area 16, Error, Agent,
-        "An email's or a document's template writes out a value that isn't text, a number or an enum with wording, such as a date";
     EMAIL_UNSUBSCRIBE_MISSING: "email.unsubscribe_missing", area 16, Error, Agent,
         "A bulk email's template doesn't write its unsubscribe link";
     EVENT_EMIT_INVALID: "event.emit_invalid", area 12, Error, Agent,
@@ -836,6 +844,10 @@ rules! {
         "A form doesn't say which answer to go back to when its route refuses it, or names a refusal the route never gives";
     JOURNEY_ITEM_INVALID: "journey.item_invalid", area 22, Error, Agent,
         "A journey or one of its stages holds an item it doesn't take, gives one twice, leaves one out, or gives one a value it can't have";
+    JOURNEY_LEAVE_ADDRESS_INVALID: "journey.leave_address_invalid", area 22, Error, Agent,
+        "A page's button leaves for something its route doesn't return, or that isn't a web address";
+    JOURNEY_LEAVE_SITE_REQUIRED: "journey.leave_site_required", area 22, Error, Agent,
+        "A page's button leaves for another site without naming the setting that holds the only one it may be";
     JOURNEY_ONLY_INVALID: "journey.only_invalid", area 22, Error, Human,
         "A page's `only:` names something that isn't a role, or people its routes refuse, or is on a page anyone may open";
     JOURNEY_PATH_INVALID: "journey.path_invalid", area 22, Error, Agent,
@@ -845,7 +857,7 @@ rules! {
     JOURNEY_PERSON_INVALID: "journey.person_invalid", area 22, Error, Agent,
         "A page doesn't say whom its words are for, or names someone who can't open it or can't do what it waits for";
     JOURNEY_ROUTE_INVALID: "journey.route_invalid", area 22, Error, Agent,
-        "A journey's `load:` names no `GET` route of the app, one its address can't give what it needs, or one that doesn't return the stage";
+        "A page names a route the app doesn't have, one its address can't give what it needs, or one that doesn't return or send what the page needs";
     JOURNEY_STAGE_MISSING: "journey.stage_missing", area 22, Error, Agent,
         "A journey leaves out a stage its record can be at";
     JOURNEY_STAGE_NEXT_REQUIRED: "journey.stage_next_required", area 22, Error, Agent,
@@ -970,6 +982,12 @@ rules! {
         "A provider package's field or failure says how it is sent in a way it can't";
     PACKAGE_WIRE_NAME_INVALID: "package.wire_name_invalid", area 11, Error, Agent,
         "A `wire_name:` is outside a provider package, or repeats or empties a spelling";
+    PAGE_KEPT_INVALID: "page.kept_invalid", area 22, Error, Agent,
+        "What `keeps:` has each browser hold between visits can't be made, kept or used as written";
+    PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
+        "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
+    PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
+        "A page shows, searches by or does something the route it loads doesn't give or take";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,
         "A batch reaches a tenant's records but saves no value naming which tenant, so every run would find none of them";
     POLICY_BINDING_INVALID: "policy.binding_invalid", area 9, Error, Agent,
@@ -1538,6 +1556,10 @@ rules! {
         "A `telemetry.` call names a metric its domain doesn't declare, records it the wrong way, or gives a value, label or attribute of a type it can't carry";
     TELEMETRY_SETTINGS_INVALID: "telemetry.settings_invalid", area 16, Error, Agent,
         "The application's `telemetry:` section holds something it doesn't take, or a value it can't use";
+    TEMPLATE_NOT_ALLOWED: "template.not_allowed", area 16, Error, Agent,
+        "A template of an email, a document or a component calls a function, does arithmetic or builds a value, when it may only read its fields, translate and format";
+    TEMPLATE_VALUE_INVALID: "template.value_invalid", area 16, Error, Agent,
+        "A template of an email, a document or a component writes out a value that isn't text, a number or an enum with wording, such as a date";
     TEST_ASSERTION_FAILED: "test.assertion_failed", area 13, Error, Agent,
         "A test's `assert` doesn't hold: its condition is false, or a call checked with `assert … fails` returned or failed differently";
     TEST_CONTRACT_REFUSED: "test.contract_refused", area 14, Error, Human,
@@ -1566,6 +1588,12 @@ rules! {
         "A subscriber failed for good during a test, or its rerun no longer matched the record of its steps";
     TEST_UNEXPECTED_FAILURE: "test.unexpected_failure", area 13, Error, Agent,
         "A test ended in a failure it didn't check for";
+    THEME_CSS_INVALID: "theme.css_invalid", area 22, Error, Agent,
+        "An app's `app.css` can't be read as CSS, loads something from elsewhere, or uses a name or a class the app's pages don't have";
+    THEME_SETTINGS_INVALID: "theme.settings_invalid", area 22, Error, Agent,
+        "The application's `theme:` is empty, or gives a colour, a size or a name it can't have, or something `theme:` doesn't have";
+    THEME_VALUE_RAW: "theme.value_raw", area 22, Error, Agent,
+        "An app's `app.css` writes a colour or a fixed size itself, where the app's design has names for them";
     THREAD_BORDER_ROUTER_UNAVAILABLE: "thread.border_router_unavailable", area 14, Error, Human,
         "No border router on the network takes a one-time code now, the one named doesn't, or several do and none was named";
     THREAD_CODE_REFUSED: "thread.code_refused", area 14, Error, Human,

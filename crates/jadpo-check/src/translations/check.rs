@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_std::translation::{
-    ParamKind, PluralCategory, Template, TranslationEntry, Wording, plural_categories,
+    ParamKind, PluralCategory, Template, TranslationEntry, TranslationParam, Wording,
+    plural_categories,
 };
 use jadpo_std::{LOCALES, LocalePlan};
 
@@ -25,6 +26,13 @@ use crate::lookups::Name;
 pub struct Analysis {
     pub problems: Vec<Diagnostic>,
     pub entries: Vec<TranslationEntry>,
+    /// What the scope's journeys say (area 22), by the member's dotted key,
+    /// each with the fields of its route's answer that a wording writes.
+    pub pages: Vec<TranslationEntry>,
+    /// The fields a page's wording writes, each with its type's name and
+    /// where: what one that is an enum is called may be another scope's to
+    /// say.
+    pub written: Vec<(String, String, Span)>,
     /// The wording of each failure, in each supported locale that gave it
     /// cleanly, for the export client apps read.
     pub failures: Vec<FailureWords>,
@@ -70,18 +78,16 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         features: None,
         package_code: None,
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &files {
         ctx.file(file);
     }
     ctx.completeness(&files);
-    out.problems.extend(ctx.problems);
+    out.problems.append(&mut ctx.problems);
+    out.written.append(&mut ctx.written);
     for subject in &subjects.list {
-        // Nothing draws a page yet, so nothing writes a journey's words.
-        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
-            continue;
-        }
         let wordings = ctx.found.remove(&subject.key).unwrap_or_default();
         let worded = !wordings.is_empty();
         if subject.kind == Kind::Failure {
@@ -104,6 +110,10 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         if subject.broken || (subject.kind != Kind::Message && !worded) {
             continue;
         }
+        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+            out.pages.push(page_entry(subject, wordings));
+            continue;
+        }
         out.entries.push(TranslationEntry {
             key: format!("{scope_name}.{}", subject.key),
             params: subject.call_params(),
@@ -111,6 +121,30 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         });
     }
     out
+}
+
+/// A page's wording, with the fields any language's writes as its
+/// parameters.
+fn page_entry(subject: &Subject, wordings: Vec<(u32, Wording)>) -> TranslationEntry {
+    let params = subject
+        .placeholders
+        .iter()
+        .filter(|(name, _)| {
+            wordings.iter().any(|(_, wording)| match wording {
+                Wording::Plain(template) => template.fields().any(|field| field == name),
+                Wording::Variants(_) | Wording::Forms(_) => false,
+            })
+        })
+        .map(|(name, kind)| TranslationParam {
+            name: name.clone(),
+            kind: *kind,
+        })
+        .collect();
+    TranslationEntry {
+        key: subject.key.clone(),
+        params,
+        wordings,
+    }
 }
 
 pub(super) struct Ctx<'a> {
@@ -129,6 +163,8 @@ pub(super) struct Ctx<'a> {
     pub(super) package_code: Option<&'a str>,
     /// The wording each subject got, complete and clean, in each locale.
     pub(super) found: BTreeMap<String, Vec<(u32, Wording)>>,
+    /// What becomes [`Analysis::written`].
+    pub(super) written: Vec<(String, String, Span)>,
     pub(super) problems: Vec<Diagnostic>,
 }
 
@@ -277,6 +313,12 @@ impl Ctx<'_> {
         }
     }
 
+    /// Whether a dotted name is under a component's.
+    fn component(&self, name: &str) -> bool {
+        let block = pages::parent(name);
+        self.subjects.components.iter().any(|key| key == block)
+    }
+
     /// Words nested under a journey's name that its page never shows.
     fn unknown_words(&self, file: &LanguageFile, member: &Member) -> Diagnostic {
         let name = pages::last(&member.name);
@@ -294,7 +336,15 @@ impl Ctx<'_> {
             format!("`{}` words nothing", member.name),
         )
         .at(member.key_span.clone(), "the page never shows it")
-        .reason(if listed.is_empty() {
+        .reason(if self.component(&member.name) {
+            format!(
+                "A component's words are the ones its script and its template read as `words.<name>`. They read {}.",
+                match listed.is_empty() {
+                    true => "none".to_string(),
+                    false => crate::and_list(&listed),
+                }
+            )
+        } else if listed.is_empty() {
             "A journey's words nest as the journey does: `form:` with its `steps:`, and `stages:` with each stage's title. Nothing in the journey is here.".to_string()
         } else {
             format!(
@@ -736,6 +786,11 @@ impl Ctx<'_> {
         for field in uses {
             used.push(field.name.clone());
             if let Some((_, kind)) = allowed.iter().find(|(name, _)| *name == field.name) {
+                if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+                    let of = subject.type_name.clone();
+                    let at = written.range(field.start, field.end);
+                    self.written.push((of, field.name.clone(), at));
+                }
                 // An amount of money and a percentage are each written with
                 // its style, and nothing else is (area 19, "`Money` and the operator table").
                 if jadpo_std::translation::Style::of(*kind) != field.style {
@@ -746,6 +801,24 @@ impl Ctx<'_> {
                 continue;
             }
             clean = false;
+            if subject.unwritable.contains(&field.name) {
+                self.problems.push(
+                    Diagnostic::new(
+                        &rule::TRANSLATION_PLACEHOLDER_UNKNOWN,
+                        format!("A page's words can't write `{{{}}}`", field.name),
+                    )
+                    .at(written.range(field.start, field.end), "can't be written here")
+                    .reason(format!(
+                        "`{}` has a field `{}`, but a page's words write only text, numbers, money, percentages and enums. A date or a time goes under `show:`.",
+                        subject.type_name, field.name
+                    ))
+                    .next(format!(
+                        "Remove `{{{}}}`, and list `{}` in `show:` to show it",
+                        field.name, field.name
+                    )),
+                );
+                continue;
+            }
             let names: Vec<String> = allowed.iter().map(|(name, _)| name.clone()).collect();
             let near = nearest(&field.name, names.iter().map(String::as_str));
             let choice = subject
@@ -948,6 +1021,9 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
         ),
         Kind::Email => format!(
             "An email's subject line is its member in its domain's language files, worded in every supported locale that isn't in progress, so an email sent in `Locale.{tag}` has one."
+        ),
+        Kind::PageWords if subject.symbol.kind == jadpo_db::ItemKind::Component => format!(
+            "A component holds no words, so what its script and its template read is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` uses it too."
         ),
         Kind::PageWords if subject.key.contains(".form.") => format!(
             "A page holds no words, so what its form asks is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` fills it in too."

@@ -1,0 +1,781 @@
+// The script of a page that has something for it to do (area 22, "Pages with
+// a script"). It is sent as it is written here, and every page works without
+// it. No value of the page's is ever read as HTML or a selector, and none but
+// `data-live` as an address, which is always one of this site.
+//
+// - `data-start="name"`: work of the feature `name`, begun by the function it
+//   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it.
+// - `data-press`: the forms in it are sent from the page, without leaving it.
+// - `data-csrf`, on `main`: whose session drew it, as its forms send it back.
+// - `data-keep`, on such a form: a press the connection loses is kept, and sent
+//   once there is one again.
+// - `jadpo.refresh()`: brings the page up to date.
+// - `jadpo.component(name, begin)`: a component of the app's own, in an element
+//   whose `data-given` says what it is given. Only its script calls this.
+(() => {
+  'use strict';
+  const LIMIT = 20000; // How long an answer is waited for, in milliseconds.
+  const drawn = document.currentScript.dataset.page; // What drew this page.
+  const notice = document.querySelector('[data-notice]');
+  const words = notice.dataset;
+  const said = notice.querySelector('p');
+  const load = notice.querySelector('button');
+  const FIELDS = 'input:not([type=hidden]),select,textarea';
+
+  const COUNTS = ':is(.site,.foot) a[data-count]'; // Outside `main`.
+
+  const page = () => document.querySelector('main');
+  const here = () => location.href.split('#')[0];
+  // An answer called `closest` or `contains` hides its form's own.
+  const up = (el, what) => Element.prototype.closest.call(el, what);
+  const holds = (el, other) => Node.prototype.contains.call(el, other);
+  const later = (error) => { setTimeout(() => { throw error; }); };
+
+  // ---- What it says, in the server's words
+
+  let saying;
+  let offered;
+  function say(text, shown, address) {
+    clearTimeout(saying);
+    if (shown && text === said.textContent && address === offered) return;
+    offered = address;
+    notice.toggleAttribute('data-shown', !!shown);
+    load.hidden = !address;
+    // Emptied first, so the same words are announced again.
+    said.textContent = '';
+    if (text) saying = setTimeout(() => { said.textContent = text; }, 50);
+  }
+  load.addEventListener('click', () => go(offered));
+
+  let left = false;
+  function go(address) {
+    left = true;
+    location.assign(address);
+  }
+
+  // ---- Features
+
+  const features = new Map();
+  const works = new Map();
+  const served = new WeakMap(); // A component's element as the server drew it.
+  function attempt(work, element) {
+    try {
+      return work(element);
+    } catch (error) {
+      later(error);
+    }
+  }
+  function sweep() {
+    for (const [el, stop] of works) {
+      if (el.isConnected) continue;
+      works.delete(el);
+      if (typeof stop === 'function') attempt(stop);
+    }
+    for (const el of document.querySelectorAll('[data-start]')) {
+      const begin = features.get(el.getAttribute('data-start'));
+      if (!begin || works.has(el) || !el.isConnected) continue;
+      if (el.hasAttribute('data-given')) served.set(el, el.outerHTML);
+      works.set(el);
+      works.set(el, attempt(begin, el));
+    }
+  }
+  function start(name, begin) {
+    if (features.has(name)) throw new Error(`${name} has started already`);
+    features.set(name, begin);
+    sweep();
+  }
+
+  // ---- What someone has filled in
+
+  const base = new WeakMap(); // What a field held when its form was sent.
+  const ticked = (field) => field.type === 'radio' || field.type === 'checkbox';
+  function first(field) {
+    if (base.has(field)) return base.get(field);
+    if (ticked(field)) return field.defaultChecked;
+    if (field.localName !== 'select') return field.defaultValue;
+    const options = [...field.options];
+    return (options.find((option) => option.defaultSelected) || options.find((option) => !option.disabled))?.value ?? '';
+  }
+  const now = (field) => (ticked(field) ? field.checked : field.value);
+  const changed = (field) => now(field) !== first(field);
+  // Half a date can't be read, so it can't be kept either.
+  const halfway = (field) => field.validity.badInput || (field.type === 'file' && field.value);
+  const fields = (root) => [...root.querySelectorAll(FIELDS)];
+  const typed = () => fields(page()).some((field) => halfway(field) || changed(field));
+  function fill(field, from) {
+    const { value } = field;
+    if (ticked(field)) field.checked = from.checked;
+    else field.value = from.value;
+    // A choice that isn't there any more can't be kept.
+    if (field.selectedIndex < 0) field.value = value;
+  }
+  // A refusal is drawn with what was typed, which nobody else has.
+  function keep(root) {
+    if (!root.querySelector('.refused')) return;
+    for (const field of fields(root)) if (first(field)) base.set(field, null);
+  }
+
+  // ---- Finding an element again in a newer page
+
+  function called(el) {
+    const id = el.getAttribute('id');
+    if (id) return '#' + id;
+    const name = el.getAttribute('name');
+    if (name) return [el.localName, name, ticked(el) || el.localName === 'button' ? el.value : ''].join(' ');
+    if (el.localName === 'a') return 'a ' + el.getAttribute('href');
+    if (el.localName === 'summary') return 'summary ' + el.textContent;
+    if (el.localName === 'details') return 'details ' + el.querySelector('summary')?.textContent;
+    return '';
+  }
+  // Two called the same are left out: what is typed never goes to another.
+  function index(root) {
+    const found = new Map();
+    for (const el of root.querySelectorAll(`[id],a,button,details,summary,${FIELDS}`)) {
+      const name = called(el);
+      if (name) found.set(name, found.has(name) ? null : el);
+    }
+    return found;
+  }
+  function pairs(old, next) {
+    const [from, to] = [index(old), index(next)];
+    return (el) => {
+      const name = called(el);
+      return (from.get(name) === el && to.get(name)) || null;
+    };
+  }
+
+  // ---- Text marked on the page, by where it is
+
+  function marked(root) {
+    const selection = getSelection();
+    if (selection.isCollapsed || !root.contains(selection.anchorNode) || !root.contains(selection.focusNode)) return null;
+    const range = selection.getRangeAt(0);
+    const before = document.createRange();
+    before.setStart(root, 0);
+    before.setEnd(range.startContainer, range.startOffset);
+    return { from: before.toString().length, text: range.toString() };
+  }
+  function mark(root, { from, text }) {
+    const to = from + text.length;
+    if (root.textContent.slice(from, to) !== text) return;
+    const range = document.createRange();
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let at = 0;
+    for (let node; at < to && (node = walk.nextNode()); at += node.length) {
+      if (from >= at && from < at + node.length) range.setStart(node, from - at);
+      if (to <= at + node.length) range.setEnd(node, to - at);
+    }
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+
+  // ---- Putting a newer page in place of this one
+
+  const owed = new Map(); // The key of each press nobody knows the end of.
+  const keyOf = (form) => Element.prototype.querySelector.call(form, 'input[name="_key"]');
+  // Which button it is: rows of a list have the same one, each for its row.
+  const pressed = (button) => [button.name, button.value, ...[...Element.prototype.querySelectorAll.call(button.form, 'input[name^="_row."]')].map((row) => `${row.name}=${row.value}`)].join(' ');
+
+  function focus(el, options) {
+    if (!el) return false;
+    el.focus(options);
+    if (document.activeElement !== el && !el.hasAttribute('tabindex')) {
+      el.setAttribute('tabindex', '-1');
+      el.focus(options);
+    }
+    return document.activeElement === el;
+  }
+
+  // Each component drawn just as it was: its element stays, so whatever
+  // someone is doing in it isn't begun again.
+  function same(old, next) {
+    const drawnNow = [...next.querySelectorAll('[data-given]')];
+    return [...old.querySelectorAll('[data-given]')].flatMap((mine) => {
+      const theirs = drawnNow.find((el) => el.outerHTML === served.get(mine));
+      return theirs ? [[mine, theirs]] : [];
+    });
+  }
+
+  // The first answer `next` asks for that the button just pressed, in `form`,
+  // didn't: some of what a button asks for waits for an earlier answer.
+  function added(form, next) {
+    const of = (el) => el && Element.prototype.querySelector.call(el, 'button[name="_press"]');
+    const button = of(form);
+    const twin = button && [...next.querySelectorAll('button[name="_press"]')].find((el) => el.form && pressed(el) === pressed(button));
+    const had = new Set([...form.elements].map((field) => field.name));
+    return twin && fields(next).find((field) => field.form === twin.form && !had.has(field.name));
+  }
+
+  // The photo that follows a choice shows what someone has chosen, or the
+  // page's own while that is nothing or has no picture.
+  function follow(root) {
+    for (const el of root.querySelectorAll('[data-follows]')) {
+      const chosen = [...root.querySelectorAll('input[type=radio]:checked')].find((field) => field.name === el.dataset.follows);
+      const theirs = (chosen && up(chosen, '.choice')?.querySelector('img.photo')) || el.querySelector('template').content.querySelector('img');
+      const mine = el.querySelector('img');
+      if (mine && mine.dataset.file === theirs?.dataset.file) {
+        mine.alt = theirs.alt;
+        continue;
+      }
+      mine?.remove();
+      if (theirs) el.prepend(theirs.cloneNode());
+    }
+  }
+
+  // `form` is the one just sent, when that is what brought `next`.
+  function swap({ main: next, title, counts }, form) {
+    const old = page();
+    const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
+    const text = old.textContent;
+    const active = document.activeElement;
+    const inside = old.contains(active);
+    const mine = form && (!inside || holds(form, active));
+    const caret = inside && active.selectionStart != null
+      && [active.selectionStart, active.selectionEnd, active.selectionDirection];
+    const selection = marked(old);
+    const [left, top] = [scrollX, scrollY];
+    const pair = pairs(old, next);
+    const kept = same(old, next);
+    const holding = (el) => kept.some(([mine]) => holds(mine, el));
+
+    for (const field of fields(old)) {
+      const twin = changed(field) && pair(field);
+      if (twin) fill(twin, field);
+    }
+    for (const list of old.querySelectorAll('details')) {
+      const twin = pair(list);
+      if (twin) twin.open = list.open;
+    }
+    const scrolled = [...old.querySelectorAll(`[id],${FIELDS}`)]
+      .filter((el) => el.scrollTop || el.scrollLeft)
+      .concat(kept.flatMap(([mine]) => [...mine.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft)))
+      .map((el) => [holding(el) ? el : pair(el), el.scrollLeft, el.scrollTop]);
+    for (const button of next.querySelectorAll('button')) {
+      const key = button.form && owed.has(pressed(button)) && keyOf(button.form);
+      if (key) key.value = owed.get(pressed(button));
+    }
+    // Why the last press was refused stays until the next one.
+    const refused = !form && heading === newer && old.querySelector('.refused');
+    if (refused && !next.querySelector('.refused')) {
+      for (const wrong of old.querySelectorAll('.field .wrong')) {
+        const field = up(wrong, '.field');
+        const control = field.querySelector(FIELDS);
+        const twin = control && pair(control);
+        if (twin) up(twin, '.field')?.replaceWith(field);
+      }
+      refused.removeAttribute('role'); // It has been announced.
+      next.prepend(refused);
+    }
+
+    follow(next);
+    // A picture already here isn't loaded again: only its link is new.
+    const pictures = [...old.querySelectorAll('img[data-file]')].filter((img) => !holding(img));
+    for (const img of next.querySelectorAll('img[data-file]')) {
+      const at = pictures.findIndex((mine) => mine.dataset.file === img.dataset.file && mine.naturalWidth);
+      if (at < 0) continue;
+      const [mine] = pictures.splice(at, 1);
+      mine.alt = img.alt;
+      img.replaceWith(mine);
+    }
+    for (const [mine, theirs] of kept) theirs.replaceWith(mine);
+    old.replaceWith(next);
+    document.title = title;
+    document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });
+    if (form) keep(next);
+    for (const [el, x, y] of scrolled) if (el) [el.scrollLeft, el.scrollTop] = [x, y];
+    scrollTo({ left, top, behavior: 'instant' });
+
+    const h1 = next.querySelector('h1');
+    const why = mine && next.querySelector('.refused');
+    const more = mine && !why && added(form, next);
+    if (why) {
+      focus(next.querySelector(':is(input,select,textarea)[aria-invalid=true],[aria-invalid=true] input:enabled') || why);
+    } else if (mine && heading !== newer) {
+      focus(h1);
+    } else if (more) {
+      focus(more);
+    } else if (inside) {
+      // Where it was, or as near to that as there still is.
+      const quiet = { preventScroll: true };
+      let near = active;
+      while (near && !focus(next.contains(near) ? near : pair(near), quiet)) near = near.parentElement;
+      if (!near) focus(h1, quiet);
+      else if (near === active && caret) document.activeElement.setSelectionRange(...caret);
+    }
+    if (selection) mark(next, selection);
+
+    const news = next.textContent !== text && !why && !(mine && heading !== newer);
+    say(news && (heading === newer ? words.updated : newer));
+    waiting();
+    sweep();
+  }
+
+  // ---- Asking the server
+
+  async function ask(stop, sent, to = here()) {
+    const timer = setTimeout(() => stop.abort(), LIMIT);
+    try {
+      const answer = await fetch(to, {
+        headers: { accept: 'text/html' },
+        mode: 'same-origin', // Another site's answer is never read.
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: stop.signal,
+        ...sent,
+      });
+      const html = await answer.text();
+      const address = answer.url.split('#')[0];
+      const by = answer.headers.get('jadpo-page');
+      // Nothing in it runs or loads until it is part of this page.
+      const next = by && new DOMParser().parseFromString(html, 'text/html');
+      return {
+        address,
+        by,
+        moved: address !== to,
+        refused: answer.status >= 400,
+        failed: answer.status >= 500,
+        unsettled: answer.headers.has('jadpo-unsettled'),
+        main: next && next.querySelector('main'),
+        title: next && next.title,
+        counts: next && [...next.querySelectorAll(COUNTS)].map((link) => link.textContent),
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  // Another page, or this one from another release, is loaded whole.
+  function leave(address) {
+    if (typed()) say(words.changed, true, address);
+    else go(address);
+  }
+
+  let pressing = null;
+  let loading = null;
+  let stale = false;
+  let next = null;
+  let last = Promise.resolve();
+
+  // Asked for while one runs, it runs once more after it: that one may have
+  // been answered before whatever this one is for.
+  function refresh() {
+    next ??= last = last.then(() => {
+      next = null;
+      return renew().catch((error) => { later(error); return false; });
+    });
+    return next;
+  }
+  // Whether taking the field away would break off what someone is doing.
+  let composed = 0;
+  const open = CSS.supports('selector(:open)') && ':is(select,input):open';
+  const busy = () => Date.now() < composed || (open && document.activeElement?.matches(open));
+
+  async function renew() {
+    for (;;) {
+      while (pressing || calling || busy()) await (pressing || (calling ? calls : new Promise((done) => { setTimeout(done, 250); })));
+      // The answers of a form of several steps are nowhere but in the page.
+      if (left || page().querySelector('[name="_step"]')) return false;
+      loading = new AbortController();
+      const got = await ask(loading);
+      if (left) return false;
+      if (pressing || calling || busy()) continue;
+      stale = !got || got.refused;
+      if (stale) {
+        if (!waiting()) say(words.stale, true);
+      }
+      else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
+      else {
+        const pair = pairs(page(), got.main);
+        const kept = same(page(), got.main);
+        const lost = fields(page()).filter((field) => !kept.some(([mine]) => holds(mine, field))).some((field) => halfway(field) || (changed(field) && !pair(field)));
+        if (!lost) {
+          swap(got);
+          flush(); // There is a connection.
+          return true;
+        }
+        say(words.changed, true, here());
+      }
+      return false;
+    }
+  }
+
+  // ---- Sending a form
+
+  function body(form, button) {
+    const data = new FormData(form, button);
+    // A browser that doesn't know the second argument leaves it out.
+    if (button?.name && !data.has(button.name)) data.append(button.name, button.value);
+    const lines = (text) => text.replace(/\r\n?|\n/g, '\r\n');
+    const out = new URLSearchParams();
+    for (const [name, value] of data) out.append(lines(name), lines(value.name ?? value));
+    return out;
+  }
+
+  async function send(form, button) {
+    const sent = { method: 'POST', body: body(form, button) };
+    const held = fields(page()).filter((field) => field.form === form).map((field) => [field, now(field)]);
+    const key = button && keyOf(form);
+    if (key) owed.set(pressed(button), key.value);
+    say('');
+    const slow = setTimeout(() => say(words.sending, true), 1000);
+    form.setAttribute('aria-busy', 'true');
+    button?.setAttribute('aria-disabled', 'true');
+    const got = await ask(new AbortController(), sent);
+    clearTimeout(slow);
+    form.removeAttribute('aria-busy');
+    button?.removeAttribute('aria-disabled');
+    if (left) return;
+    const why = got?.main?.querySelector('.refused');
+    if (!got || (!got.moved && got.refused && (!got.main || (got.failed && !why)))) {
+      say(words.lost, true);
+      return;
+    }
+    if (button && !got.unsettled) owed.delete(pressed(button));
+    for (const [field, value] of held) base.set(field, value);
+    if (got.moved) go(got.address);
+    else if (!got.refused && (got.by !== drawn || !got.main)) leave(got.address);
+    else swap(got, form);
+  }
+
+  // ---- Presses kept until there is a connection
+
+  // Each has the key it was first pressed with, so whichever try arrives, and
+  // however many do, it is done once. They outlive the page being loaded again,
+  // and are the tab's own.
+  const KEPT = 'jadpo-kept ';
+  const HELD = KEPT + location.pathname;
+  // A key is remembered for 24 hours: later, the same press might be done again.
+  const recent = ({ at }) => Date.now() - at < 72000000;
+  // Pressed in the session that is here now, which nobody else shares.
+  const ours = ({ body: sent }) => (new URLSearchParams(sent).get('_csrf') ?? '') === (page().dataset.csrf ?? '');
+  const knows = () => 'press' in page().dataset;
+  function read(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key)) || [];
+    } catch { return []; }
+  }
+  function write(key, presses) {
+    try {
+      if (presses.length) sessionStorage.setItem(key, JSON.stringify(presses));
+      else sessionStorage.removeItem(key);
+    } catch { /* They are kept until the page is left. */ }
+  }
+  let kept = read(HELD);
+  const store = () => write(HELD, kept);
+  // Lets go of every press that is too old, or of another session, whichever
+  // page it was made on.
+  function tidy() {
+    if (!knows()) return;
+    const still = (press) => recent(press) && ours(press);
+    let keys = [];
+    try {
+      keys = Object.keys(sessionStorage).filter((key) => key.startsWith(KEPT) && key !== HELD);
+    } catch { /* This browser keeps nothing. */ }
+    for (const key of keys) write(key, read(key).filter(still));
+    if (kept.every(still)) return;
+    kept = kept.filter(still);
+    store();
+    say(words.lost, true);
+  }
+  // Says that some wait, and on which buttons.
+  function waiting() {
+    tidy();
+    for (const form of page().querySelectorAll('form[data-keep]')) {
+      const button = Element.prototype.querySelector.call(form, 'button[name="_press"]');
+      const held = !!button && kept.some(({ which }) => which === pressed(button));
+      if (held === form.hasAttribute('data-kept')) continue;
+      form.toggleAttribute('data-kept', held);
+      if (held) button.setAttribute('aria-disabled', 'true');
+      else button.removeAttribute('aria-disabled');
+    }
+    if (kept.length && !flushing) say(words.waiting, true);
+    return kept.length > 0;
+  }
+  function hold(form, button) {
+    const which = pressed(button);
+    if (!kept.some((held) => held.which === which)) {
+      kept.push({ which, to: here(), at: Date.now(), body: String(body(form, button)), tries: 0 });
+      for (const field of fields(form)) base.set(field, now(field));
+      store();
+    }
+    waiting();
+    flush();
+  }
+  let flushing = false;
+  let again;
+  let pause = 1000;
+  async function flush() {
+    if (flushing || left || !kept.length) return;
+    flushing = true;
+    clearTimeout(again);
+    let over = true;
+    try {
+      while (over && kept.length && !left) {
+        tidy();
+        if (!kept.length) waiting();
+        else if (!knows()) over = false;
+        else if (pressing) await pressing;
+        else {
+          const [press] = kept;
+          // After whatever a component was doing, as any press is.
+          pressing = (calling ? calls.then(() => deliver(press)) : deliver(press)).catch((error) => { later(error); return false; });
+          over = await pressing;
+          pressing = null;
+        }
+      }
+    } finally {
+      flushing = false;
+      store();
+    }
+    if (over) pause = 1000;
+    else if (!left) {
+      waiting();
+      again = setTimeout(flush, pause);
+      pause = Math.min(60000, pause * 2);
+    }
+  }
+  // Whether it is known what became of it.
+  async function deliver(press) {
+    const slow = setTimeout(() => say(words.sending, true), 1000);
+    const got = await ask(new AbortController(), { method: 'POST', body: new URLSearchParams(press.body) }, press.to);
+    clearTimeout(slow);
+    if (left || !got) return false;
+    if (!got.moved && (got.unsettled || (got.refused && !got.main))) {
+      press.tries += 1;
+      if (press.tries < 5) return false;
+    }
+    kept.shift();
+    store();
+    if (got.moved || !got.main) say(words.lost, true, got.address);
+    else if (got.by !== drawn) leave(got.address);
+    else if (press.to === here()) {
+      swap(got);
+      keep(page());
+    }
+    waiting();
+    return true;
+  }
+
+  document.addEventListener('submit', (event) => {
+    const { target: form, submitter: button } = event;
+    // Any other form is the browser's to send. So is one of several steps, whose
+    // Back button goes from step to step, and one that ends at another site,
+    // whose answer this could never read.
+    if (event.defaultPrevented || !up(form, '[data-press]') || form.hasAttribute('data-leaves')
+      || form.getAttribute('method')?.toLowerCase() !== 'post'
+      || ['action', 'enctype', 'target'].some((name) => form.hasAttribute(name) || button?.hasAttribute('form' + name))
+      || Element.prototype.querySelector.call(form, '[name="_step"]')) return;
+    event.preventDefault();
+    if (button && form.hasAttribute('data-keep')) {
+      hold(form, button);
+      return;
+    }
+    if (pressing) {
+      say(words.sending, true);
+      return;
+    }
+    const work = () => send(form, button);
+    // Whatever a component was doing is done first, in the order it was asked.
+    pressing = (calling ? calls.then(work) : work()).catch(later).finally(() => { pressing = null; });
+    loading?.abort();
+  });
+
+  // ---- A component, and the calls it makes
+
+  let calls = Promise.resolve(); // They go one at a time, as they were made.
+  let calling = 0;
+  const unsure = new Map(); // The key of each call nobody knows the end of.
+  const refusals = new WeakSet();
+  const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+
+  async function tell(sent) {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), LIMIT);
+    try {
+      const answer = await fetch(here(), {
+        method: 'POST',
+        headers: { accept: 'application/json' },
+        body: new URLSearchParams(sent),
+        mode: 'same-origin',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: stop.signal,
+      });
+      const text = await answer.text();
+      // Anything else between here and the app answered in its place.
+      if (!answer.headers.has('jadpo-page')) return null;
+      return {
+        status: answer.status,
+        unsettled: answer.headers.has('jadpo-unsettled'),
+        json: text ? JSON.parse(text) : undefined,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function refusal(message, more) {
+    const error = Object.assign(new Error(message), more);
+    refusals.add(error);
+    return error;
+  }
+  async function make(sent, what) {
+    const slow = setTimeout(() => say(words.sending, true), 1000);
+    // Tried again, it is the same call, so the server does it once.
+    const key = unsure.get(what) || fresh();
+    unsure.set(what, key);
+    const got = await tell({ ...sent, _key: key });
+    clearTimeout(slow);
+    if (said.textContent === words.sending) say('');
+    if (!got) throw refusal(words.lost, { lost: true });
+    if (!got.unsettled) unsure.delete(what);
+    if (got.status < 400) return got.json;
+    if (got.status === 401) leave(here()); // It asks them to sign in.
+    const { code, message, details } = got.json?.error ?? {};
+    throw refusal(message || words.lost, { code, details });
+  }
+  function component(name, begin) {
+    start(name, (el) => {
+      const given = JSON.parse(el.getAttribute('data-given'));
+      const filled = (pieces) => (values = {}) => pieces.map((piece, at) => (at % 2 ? String(values[piece] ?? '') : piece)).join('');
+      const texts = Object.entries(given.words).map(([word, text]) => [word, Array.isArray(text) ? filled(text) : text]);
+      const call = given.calls.map((which) => [which, async (values = {}) => {
+        const sent = { _call: which, _sent: JSON.stringify(values), ...(given.csrf && { _csrf: given.csrf }) };
+        const before = pressing;
+        const made = calls.then(() => before).then(() => make(sent, `${name} ${which} ${sent._sent}`));
+        calling += 1;
+        loading?.abort();
+        calls = made.then(() => {}, () => {}).then(() => { calling -= 1; });
+        return made;
+      }]);
+      const more = {
+        data: given.data,
+        settings: Object.freeze(given.settings),
+        words: Object.freeze(Object.fromEntries(texts)),
+        call: Object.freeze(Object.fromEntries(call)),
+      };
+      if (!el.hasAttribute('data-asks')) return begin(el, more);
+      // It stands in for the choices beside it, which hold the answer. They
+      // are looked for each time, since a newer page has its own.
+      const choices = () => [...el.parentElement.querySelectorAll(':scope > .choices input')];
+      more.answer = (id) => {
+        if (id === undefined) return choices().find((choice) => choice.checked)?.value ?? '';
+        const choice = choices().find((held) => held.value === String(id) && !held.disabled);
+        if (choice) choice.checked = true;
+        return Boolean(choice);
+      };
+      // None of its buttons is the form's.
+      el.addEventListener('click', (event) => {
+        if (event.target.closest?.('button')?.type === 'submit') event.preventDefault();
+      });
+      el.hidden = false;
+      try {
+        return begin(el, more);
+      } catch (error) {
+        el.hidden = true;
+        throw error;
+      }
+    });
+  }
+  // A refusal its script does nothing about is said, never passed over.
+  addEventListener('unhandledrejection', ({ reason }) => {
+    if (refusals.has(reason) && !left) say(reason.message, true);
+  });
+
+  for (const name of ['compositionstart', 'compositionupdate']) {
+    document.addEventListener(name, () => { composed = Date.now() + 3000; });
+  }
+  document.addEventListener('compositionend', () => { composed = 0; });
+  addEventListener('online', () => {
+    if (kept.length) flush();
+    else if (stale) refresh();
+  });
+  addEventListener('beforeunload', (event) => { if (kept.length && !left) event.preventDefault(); });
+  addEventListener('pagehide', () => {
+    left = true;
+    loading?.abort();
+  });
+  addEventListener('pageshow', (event) => {
+    left = false;
+    follow(page()); // A browser may have ticked what was chosen before.
+    if (event.persisted) refresh();
+  });
+
+  // ---- Pages that update by themselves
+
+  // `data-live`, on `main`, is the address of a socket of this site. Every
+  // message on it only says that something changed: what it holds is never
+  // read, and the page is asked for again as whoever is looking at it.
+  const sockets = new Map();
+  function listen(address) {
+    let socket;
+    let ping;
+    let again;
+    let due;
+    let tries = 0;
+    let last = 0;
+    let missed = false;
+    const tell = () => {
+      // Nobody is looking, so it waits until somebody is.
+      if (document.hidden) missed = true;
+      else due ??= setTimeout(() => {
+        [due, last, missed] = [undefined, Date.now(), false];
+        refresh();
+      }, Math.max(0, last + 1000 - Date.now()));
+    };
+    const seen = () => { if (missed && !document.hidden) tell(); };
+    const open = () => {
+      clearTimeout(again);
+      socket = new WebSocket(location.origin.replace(/^http/, 'ws') + address);
+      socket.onopen = () => {
+        tries = 0;
+        ping = setInterval(() => socket.send('{"type":"ping"}'), 30000);
+        tell(); // Something may have changed before it was listening.
+      };
+      socket.onmessage = ({ data }) => { if (data !== '{"type":"pong"}') tell(); };
+      socket.onclose = ({ code }) => {
+        clearInterval(ping);
+        socket = undefined;
+        // They may no longer hear it, so the page says what is so now.
+        if (code === 1008) tell();
+        else if (!left) again = setTimeout(open, Math.min(60000, 1000 * 2 ** tries++) * (0.5 + Math.random() / 2));
+      };
+    };
+    const back = () => { if (!socket) open(); };
+    document.addEventListener('visibilitychange', seen);
+    // On a connection that is back, or a page that is shown again.
+    for (const name of ['online', 'pageshow']) addEventListener(name, back);
+    open();
+    return () => {
+      for (const timer of [again, due]) clearTimeout(timer);
+      clearInterval(ping);
+      document.removeEventListener('visibilitychange', seen);
+      for (const name of ['online', 'pageshow']) removeEventListener(name, back);
+      if (!socket) return;
+      socket.onopen = socket.onmessage = socket.onclose = null;
+      socket.close();
+    };
+  }
+  start('live', (el) => {
+    const address = el.dataset.live;
+    if (!sockets.has(address)) sockets.set(address, listen(address));
+    // A newer page has a `main` of its own, begun just after this one stops.
+    return () => {
+      setTimeout(() => {
+        if (page().dataset.live === address) return;
+        sockets.get(address)?.();
+        sockets.delete(address);
+      });
+    };
+  });
+
+  document.addEventListener('change', () => follow(page()));
+  keep(page());
+  follow(page());
+  waiting();
+  flush();
+  Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh, component }) });
+})();

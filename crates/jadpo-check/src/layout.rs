@@ -37,6 +37,10 @@ fn holding(folder: Folder) -> &'static str {
         Folder::Documents => "one document per file, each with its `.html` template beside it",
         Folder::Channels => "one channel per file",
         Folder::Journeys => "one journey per file",
+        Folder::Pages => "one page per file",
+        Folder::Components => {
+            "one component per file, each with its `.js` script and `.html` template beside it"
+        }
         Folder::Fixtures => "test data shared by the domain's tests",
         Folder::Resources => "one resource of the provider's API per file",
         Folder::Provides => "one capability mapping per file",

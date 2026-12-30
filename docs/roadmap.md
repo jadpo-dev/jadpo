@@ -419,41 +419,27 @@ by a maintainer.
 
 The chunks are taken in order, each its own pull request. None merges into
 `main` before the release now being prepared is out: until then each branches
-from the one before. After PG6 a maintainer looks at one real journey, drawn, before PG7
-starts.
+from the one before. Richard asked for
+them to be built without waiting for a look at each (2026-12-28).
 
-- [ ] **PG6 Draw a journey** `opus · xhigh`, **needs a maintainer** before the
-  styling, to decide whether a colour or size outside the design is refused
-  (Recommended: yes) and how a change to Jadpo's look reaches an app that
-  restyled it (Recommended: only when the app takes the new version), and at
-  the end, to look at one real journey: area 22 and area 14, "Declared deployables".
-  The page and its form as finished HTML from the app's own program, in
-  `jadpo dev` and `jadpo build`, working without JavaScript, with sign-in,
-  escaped text, a content security policy and pages no shared cache keeps.
-  Jadpo's look sits apart from the HTML, in a CSS layer; an app changes its
-  settings, adds CSS or replaces a component. If it outgrows a session,
-  signing in is split off first. Done when the store's journey passes the
-  prototype's checks in the interpreter, natively and on Workers.
-  Rows: area 22, "Drawing pages".
-- [ ] **PG7 General pages** `opus · xhigh`: `page`, for a search, a list with
-  more to load, or one record that has no stages. Names to confirm.
-- [ ] **PG8 An app's own components** `opus · xhigh`: `component`, with what it
-  is given, the routes it may call and its settings. Its script can reach the
-  app only through those. Names to confirm.
-- [ ] **PG9 Boards** `opus · xhigh`: `board`, a live list staff work from, with
-  `load_one:`. Changes reach open pages through channels (area 12), and a
-  press made offline is kept or refused as the page says. A lifecycle move that
-  no page or board offers is found here, since until then the staff half of an
-  app has nowhere to offer its moves.
-- [ ] **PG10 Baskets** `opus · high`: something kept between visits with nobody
-  signed in, choices that depend on each other, and stock or a price that
-  changes before paying. Names to confirm.
-- [ ] **PG11 Paying on another site** `opus · xhigh`: a button that leaves for
-  one named site, and coming back paid, refused, given up or before the
-  payment is known. Pressing twice pays once. Stock held by an order nobody
-  pays for goes back. Names to confirm.
-- [ ] **PG12 Reports of what went wrong** `opus · high`: a page that goes wrong
-  saves a report that replays it, with personal data left out.
+- [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
+  end, to look at one real journey. Its brand colour, its own
+  colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
+  and `app.css`). Left: an app may replace a component, and a change to Jadpo's
+  look reaches an app that changed its own only when the app takes the new
+  version. The look so far
+  covers what pages draw; the rest of the agreed component set, such as a
+  record's stages and what it has cost, comes with the pages that need it.
+  Names to confirm. Done when the store's journey passes the prototype's
+  checks.
+  Rows: area 22, "Replacing a part of a page, and keeping a look until
+  you choose the new one".
+- [ ] **PG13 A picture for sharing** `sonnet · high`: a page with a `photo:`
+  gives it to whoever shows a card for its link. A picture's own link ends
+  after a few minutes, so the card needs an address on the app that lasts and
+  leads to a fresh one, checked by the page's route as the page is. Done when a
+  card drawn a day later still has its picture.
+  Rows: area 22, "A picture for sharing".
 
 ## Without a chunk yet
 

@@ -111,6 +111,18 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if locales(db, project).declared {
         out.insert(Feature::Locales);
     }
+    if crate::journeys::any_asks(db, project) {
+        out.insert(Feature::Forms);
+    }
+    if *crate::journeys::signs_in(db, project) {
+        out.insert(Feature::PageSignIn);
+    }
+    if !crate::page_script::journeys(db, project).is_empty() {
+        out.insert(Feature::PageScript);
+    }
+    if crate::journeys::any_leaves(db, project) {
+        out.insert(Feature::Leaving);
+    }
     if crate::identity::identity(db, project).passkeys().is_some() {
         out.insert(Feature::Passkey);
     }
@@ -256,6 +268,7 @@ fn subject(message: &Message) -> Subject {
         name_span: Span::new("", 0, 0),
         params,
         placeholders,
+        unwritable: Vec::new(),
         mode,
         formats: Vec::new(),
         broken: false,
@@ -270,6 +283,7 @@ pub fn subjects() -> Subjects {
         list: jadpo_text::MESSAGES.iter().map(subject).collect(),
         problems: Vec::new(),
         unread: Vec::new(),
+        components: Vec::new(),
     }
 }
 
@@ -359,6 +373,7 @@ fn analyse(db: &dyn Db, project: Project) -> Analysis {
         features: Some(on),
         package_code: None,
         found: BTreeMap::new(),
+        written: Vec::new(),
         problems: Vec::new(),
     };
     for file in &files {
@@ -797,6 +812,7 @@ pub fn failure_texts(
                 jadpo_text::message_named(&words.code).is_some_and(|message| message.enabled(&on))
             })
             .map(|words| super::failures::FailureText {
+                name: None,
                 code: words.code.clone(),
                 formats: words.formats.clone(),
                 wordings: words.wordings.clone(),

@@ -43,6 +43,11 @@ pub(crate) enum TemplateWrite {
     /// `{{ locale.direction }}`: the locale's text direction in Jadpo's
     /// wording, `ltr` or `rtl`.
     Direction,
+    /// `{{ words.help }}` in a component's template: the text it is given
+    /// for the word.
+    Word(usize),
+    /// A value in an attribute nobody is read, as `text.from` writes it.
+    Plain,
 }
 
 /// A partial a template includes (chunk 7.3c): the callable its template
@@ -97,6 +102,7 @@ pub fn template_body<'db>(db: &'db dyn Db, project: Project, path: Name<'db>) ->
     checker.context = Context::Template;
     checker.word = "template";
     checker.flow.name = host.label.clone();
+    checker.links = host.plain.is_some();
     checker.template(&host, &template);
     let body = super::lower::lower_template(&checker, &lookup, text, &template, &host);
     let mut problems = std::mem::take(&mut checker.out);
@@ -232,28 +238,12 @@ impl Body<'_> {
                     }
                 }
                 ast::TemplatePart::TemplateIf(branch) => {
-                    let conditions = std::iter::once(
-                        branch
-                            .template_if_tag()
-                            .and_then(|tag| tag.condition())
-                            .and_then(|c| c.expr()),
-                    );
-                    if let Some(condition) = conditions.flatten().next() {
-                        self.condition(&condition);
-                    }
-                    self.scopes.push(Vec::new());
-                    self.template_parts(branch.template_body(), host);
-                    self.pop_scope();
-                    for other in branch.template_elses() {
-                        if let Some(condition) = other
-                            .template_else_tag()
-                            .and_then(|tag| tag.condition())
-                            .and_then(|c| c.expr())
-                        {
-                            self.condition(&condition);
+                    for block in super::present::blocks(&branch) {
+                        if let Some(condition) = &block.condition {
+                            self.condition(condition);
                         }
                         self.scopes.push(Vec::new());
-                        self.template_parts(other.template_body(), host);
+                        self.inside(&block, |body| body.template_parts(block.body.clone(), host));
                         self.pop_scope();
                     }
                 }
@@ -285,6 +275,10 @@ impl Body<'_> {
     /// this template may reach, with its template of this one's kind, given
     /// each of its fields once by name; its `locale` goes with it.
     fn include(&mut self, include: &ast::TemplateInclude, host: &TemplateHost) {
+        // The template's own reader says a component includes nothing.
+        if host.plain.is_some() {
+            return;
+        }
         const REASON: &str = "A partial is a `type Name = EmailPartial { ... }` in `shared/emails/` or the domain's own `emails/`, its `.html` and `.txt` beside it; a template includes it as `{{ include name(field: value, ...) }}`, giving each of its fields once by name, and its locale goes with it.";
         let invalid = |message: String, span: Span, label: &str, next: String| {
             Diagnostic::new(&rule::EMAIL_PARTIAL_INVALID, message)
@@ -502,7 +496,32 @@ impl Body<'_> {
         if self.out.len() > before || ty.has_error() {
             return;
         }
-        match self.writable(&ty, host) {
+        let own = |(object, path): &(String, Vec<String>)| {
+            object == jadpo_std::files::FILE_LINK && path.as_slice() == ["url"]
+        };
+        if let Some(attribute) = host.links.get(&self.span(expr).start)
+            && !self
+                .facts
+                .fields
+                .get(&node_key(expr.syntax()))
+                .is_some_and(own)
+        {
+            let at = self.span(expr);
+            self.out
+                .push(crate::journeys::components::template::could_lead_anywhere(
+                    attribute, at,
+                ));
+            return;
+        }
+        let plain = host
+            .plain
+            .as_ref()
+            .is_some_and(|plain| plain.contains(&self.span(expr).start));
+        let write = match plain {
+            true => self.plainly(&ty),
+            false => self.writable(&ty, host),
+        };
+        match write {
             Ok(write) => {
                 self.facts
                     .template_writes
@@ -510,15 +529,23 @@ impl Body<'_> {
             }
             Err((label, next)) => {
                 let written = tree::written(expr.syntax());
+                let next = match self.table.is_nullable(&ty) {
+                    true => super::present::ask(&written),
+                    false => next,
+                };
                 self.out.push(
                     Diagnostic::new(
-                        &rule::EMAIL_TEMPLATE_VALUE_INVALID,
+                        &rule::TEMPLATE_VALUE_INVALID,
                         format!("`{{{{ {written} }}}}` can't be written out"),
                     )
                     .at(self.span(expr), label)
                     .reason(format!(
                         "A template writes out text (`Text`, `PresentationText`, or a type built on one), a number (`Int` or `Decimal`), or an enum whose values have wording{}; `{written}` is `{ty}`.",
-                        if host.html { ", and `Html` as it is" } else { "" }
+                        match (plain, host.html && host.plain.is_none()) {
+                            (true, _) => ", and in an attribute anything with one plain form, such as an id, a date, `true` or `false`",
+                            (false, true) => ", and `Html` as it is",
+                            (false, false) => "",
+                        }
                     ))
                     .next(next),
                 );
@@ -539,6 +566,11 @@ impl Body<'_> {
         let member = field
             .name_ref()
             .and_then(|name| tree::name_ref_text(&name))?;
+        if head == "words"
+            && let Some(local) = self.find(&crate::journeys::components::word_param(&member))
+        {
+            return Some(TemplateWrite::Word(local.id));
+        }
         match (head.as_str(), member.as_str()) {
             ("app", "display_name") if !self.is_local("app") => {
                 let settings = crate::emails::settings(self.db, self.project);
@@ -569,6 +601,23 @@ impl Body<'_> {
         }
     }
 
+    /// How a value in an attribute nobody is read is written: as a program
+    /// reads it back, so an id stays an id and `1000` has no comma.
+    fn plainly(&self, ty: &Ty) -> Result<TemplateWrite, (String, String)> {
+        if !self.table.is_nullable(ty) {
+            if let Some(Prim::Text | Prim::PresentationText) = self.table.representation(ty) {
+                return Ok(TemplateWrite::Text);
+            }
+            if self.has_plain_text(ty) {
+                return Ok(TemplateWrite::Plain);
+            }
+        }
+        Err((
+            format!("this is `{ty}`"),
+            "Write one of its fields, or compare it in `{{ if (...) }} ... {{ /if }}`; the script has all of it in `data`".to_string(),
+        ))
+    }
+
     /// How a value of type `ty` is written out, or the label and next step
     /// saying why it can't be.
     fn writable(&self, ty: &Ty, host: &TemplateHost) -> Result<TemplateWrite, (String, String)> {
@@ -593,7 +642,12 @@ impl Body<'_> {
             _ => false,
         };
         if is_html {
-            return if html {
+            return if host.plain.is_some() {
+                Err((
+                    "HTML someone else wrote".to_string(),
+                    "Give the component `Text`, and write the elements around it here".to_string(),
+                ))
+            } else if html {
                 Ok(TemplateWrite::Html)
             } else {
                 Err((
@@ -608,7 +662,9 @@ impl Body<'_> {
             Some(Prim::Int | Prim::Decimal) => return Ok(TemplateWrite::Number),
             _ => {}
         }
-        if let Ty::Named(name) = ty.strip_nullable()
+        // `Dye.shade`, picked into a type, is the enum it was declared as.
+        let declared = self.table.structure(ty);
+        if let Ty::Named(name) = &declared
             && let Some(Def::Enum { .. }) = self.table.def(name)
         {
             return match self.enum_wording(name) {
@@ -621,15 +677,21 @@ impl Body<'_> {
         }
         let shown = ty.to_string();
         let next = if self.table.representation(ty) == Some(Prim::Bool) {
-            "Use it as a condition: `{{ if (...) }} ... {{ end }}`".to_string()
-        } else if matches!(self.table.structure(ty), Ty::List(_) | Ty::Set(_)) {
-            "Walk it with `{{ for item in ... }} ... {{ end }}`, writing each item".to_string()
-        } else if let Ty::Named(name) = ty
+            "Use it as a condition: `{{ if (...) }} ... {{ /if }}`".to_string()
+        } else if matches!(declared, Ty::List(_) | Ty::Set(_)) {
+            "Walk it with `{{ for item in ... }} ... {{ /for }}`, writing each item".to_string()
+        } else if let Ty::Named(name) = &declared
             && let Some(Def::Fields { .. }) = self.table.def(name)
         {
             format!("Write `{name}`'s fields one by one, `{{{{ value.field }}}}`")
-        } else {
+        } else if self.has_format(ty) {
             format!("Format it with `text.format(...)`, which writes it in the {noun}'s locale")
+        } else if self.links
+            && matches!(&declared, Ty::Opaque(name, _) if name == jadpo_std::files::FILE)
+        {
+            "Write its link, `url`, in an `<img>`'s `src` or an `<a>`'s `href`".to_string()
+        } else {
+            format!("Give the {noun} text that says it, as a field")
         };
         Err((format!("this is `{shown}`"), next))
     }
@@ -658,7 +720,7 @@ impl Body<'_> {
     }
 
     /// What a template's typed body does besides reading its names,
-    /// translating and formatting: `email.template_not_allowed` at each.
+    /// translating and formatting: `template.not_allowed` at each.
     pub(super) fn template_outside(
         &self,
         body: &typed::Body,
@@ -676,10 +738,10 @@ impl Body<'_> {
         );
         let reason = format!(
             "Templates are strict: they read their {noun}'s fields, call translations and `text.format`, compare values in `{{{{ if }}}}` and walk lists with `{{{{ for }}}}`, so what {} says is decided where it is {made}, and a reviewer reads its words in one place.",
-            if noun == "email" {
-                "an email"
-            } else {
-                "a document"
+            match noun {
+                "email" => "an email",
+                "component" => "a component",
+                _ => "a document",
             }
         );
         let mut out = Vec::new();
@@ -717,9 +779,23 @@ impl Body<'_> {
                     // (chunk C6), which lowering writes.
                     Callee::Function(key) if *key == crate::documents::layout_key() => None,
                     Callee::Std(jadpo_std::Op::TextFormat | jadpo_std::Op::LocaleDirection) => None,
+                    // A component's value in an attribute, as lowering
+                    // writes it.
+                    Callee::Std(jadpo_std::Op::TextFrom) if host.plain.is_some() => None,
                     Callee::Variant(_) => None,
                     _ => Some(("a call", call.as_str())),
                 },
+                // What `{{ if (... != none) }}` holds, as lowering writes it.
+                TypedExpr::Match { arms, .. }
+                    if arms.iter().filter_map(|arm| arm.binding).any(|held| {
+                        self.facts
+                            .narrowed
+                            .values()
+                            .any(|id| *id == held.0 as usize)
+                    }) =>
+                {
+                    None
+                }
                 _ => Some(("not a read", read.as_str())),
             };
             let Some((label, next)) = what else { continue };
@@ -733,7 +809,7 @@ impl Body<'_> {
             seen.push((site.start, site.end));
             out.push(
                 Diagnostic::new(
-                    &rule::EMAIL_TEMPLATE_NOT_ALLOWED,
+                    &rule::TEMPLATE_NOT_ALLOWED,
                     "A template only reads its fields, translates and formats",
                 )
                 .at(Span::new(self.path, site.start, site.end), label)

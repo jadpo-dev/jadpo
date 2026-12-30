@@ -38,6 +38,7 @@ mod batches;
 mod caches;
 mod callables;
 mod compiled;
+mod components;
 mod config;
 mod connections;
 mod constant;
@@ -51,6 +52,8 @@ mod identity;
 mod later;
 mod mqtt;
 mod outgoing;
+mod page_script;
+mod pages;
 mod policy;
 mod providers;
 mod purge;
@@ -60,6 +63,7 @@ mod routes;
 mod search;
 mod serving;
 mod sites;
+mod theme;
 mod types;
 mod uses;
 mod writes;
@@ -1102,6 +1106,7 @@ impl Plan {
                 .collect(),
         );
         let channel_plans = queries::channel_plans(db, project, &mut types, &json_types);
+        let page_people = pages::people(db, project, &mut types, &json_types);
         let cached = caches::cached_queries(db, project, pruning, &queries, &types, &json_types);
         let query_ids: HashMap<Key, u32> = queries
             .iter()
@@ -1393,6 +1398,32 @@ impl Plan {
             &numbering,
             &setting_number,
         );
+        let components = components::Components::new(db, project, &callable_number);
+        let (pages, forms) = pages::pages(
+            db,
+            project,
+            &routes,
+            page_people,
+            &components,
+            &setting_number,
+            pruning.is_some(),
+        );
+        routes.components = components.scripts();
+        routes.sign_in = pages::sign_in(&routes, identity.as_ref(), &pages, &forms);
+        routes.refusals = pages::refusals(db, project, &pages, &forms, routes.sign_in.as_ref());
+        (routes.pages, routes.forms) = (pages, forms);
+        routes.form_words = pages::form_words(db, project, &routes);
+        if !(routes.pages.is_empty() && routes.forms.is_empty()) {
+            routes.keeps = pages::keeps(db, project, &routes);
+            routes.files = pages::files(db, project);
+            routes.enums = pages::enums(db, project, &routes);
+            routes.site = pages::site(db, project, &routes);
+            routes.script = page_script::script(db, project, &routes.pages);
+            routes.theme = theme::look(
+                jadpo_check::theme::theme(db, project),
+                jadpo_check::app_css::app_css(db, project).text.as_deref(),
+            );
+        }
         // What each committed change clears, from every cache the
         // application keeps (area 5, "Caches"; chunk Q9).
         let tables = caches::Tables::of(db, project);
@@ -1596,6 +1627,13 @@ impl Plan {
     pub fn with_build(mut self, build: String) -> Plan {
         Arc::make_mut(&mut self.runtime).build = build.clone();
         self.build = build;
+        self
+    }
+
+    /// The same plan with the script on the pages of `journeys` (area 22,
+    /// "Pages with a script"), for the tests of what such a page is sent.
+    pub fn with_page_script<J: ToString>(mut self, journeys: &[J]) -> Plan {
+        Arc::make_mut(&mut self.runtime).routes.script = Some(page_script::in_english(journeys));
         self
     }
 

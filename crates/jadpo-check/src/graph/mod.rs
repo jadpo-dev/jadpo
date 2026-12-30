@@ -69,6 +69,8 @@ pub fn kind_of(kind: &ItemKind) -> Option<Kind> {
         ItemKind::Package
         | ItemKind::Tools
         | ItemKind::Journey
+        | ItemKind::Page
+        | ItemKind::Component
         | ItemKind::Resource
         | ItemKind::Provide
         | ItemKind::Metric

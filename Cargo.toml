@@ -113,6 +113,10 @@ spdx = { version = "=0.13.6", default-features = false }
 # `markup::plain_text`, which walks the tree the sanitiser keeps.
 ammonia = { version = "=4.2.7", default-features = false }
 html5ever = { version = "=0.40.1", default-features = false }
+# An app's own CSS (area 22, "Your own CSS"; jadpo-check only): the
+# tokenizer ammonia brings already, pinned to the release it takes. It is
+# read to check it, never rewritten by it.
+cssparser = { version = "=0.38.0", default-features = false }
 # CommonMark for `markup.to_html` (area 19, "Text formats"; jadpo-value
 # only): pulldown-cmark, MIT, pure Rust and built for wasm32, with only its
 # HTML writer; what it writes is then made safe by the sanitiser above.

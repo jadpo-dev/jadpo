@@ -2577,6 +2577,15 @@ pub const ADDRESS_LIMIT: RateLimit = RateLimit {
     window_ms: 60_000,
 };
 
+/// The limit on the pictures an address loads from the app's own files, 20
+/// for each page [`ADDRESS_LIMIT`] lets it open: a page's pictures load with
+/// it, so they are counted apart from its requests. The driver whose files
+/// the app serves itself is a disk's, so no Cloudflare binding counts it.
+pub const PICTURE_LIMIT: RateLimit = RateLimit {
+    requests: 2_400,
+    window_ms: 60_000,
+};
+
 /// The shortest window a `rate_limit:` may count over: `Retry-After` and
 /// `RateLimit-Policy` say seconds.
 pub const SHORTEST_LIMIT_WINDOW_MS: u32 = 1_000;
@@ -2761,6 +2770,49 @@ pub struct RouteTable {
     /// `routes`, where no request's path finds them.
     #[serde(default)]
     pub mcp: Vec<McpPlan>,
+    /// Each journey's page (area 22; chunk PG6), which a `GET` finds beside
+    /// the routes.
+    #[serde(default)]
+    pub pages: Vec<crate::pages::PagePlan>,
+    /// What a page says of each failure its route can answer with, by the
+    /// failure's code.
+    #[serde(default)]
+    pub refusals: Vec<crate::pages::PageRefusal>,
+    /// Each journey's form, which a `GET` finds and a `POST` fills in.
+    #[serde(default)]
+    pub forms: Vec<crate::pages::PageForm>,
+    /// What Jadpo says around them; `None` when nothing is asked.
+    #[serde(default)]
+    pub form_words: Option<crate::pages::FormWords>,
+    /// The page that signs people in, when any other needs them to be.
+    #[serde(default)]
+    pub sign_in: Option<crate::pages::SignInPage>,
+    /// The styles that give its pages the app's own brand colour, once
+    /// `application { theme: }` gives one (area 22; chunk PG6c).
+    #[serde(default)]
+    pub theme: Option<String>,
+    /// What every page has at its top and its foot.
+    #[serde(default)]
+    pub site: Option<crate::pages::PageSite>,
+    /// What each browser holds between visits for its pages' routes.
+    #[serde(default)]
+    pub keeps: Vec<crate::pages::PageKept>,
+    /// The pages that are sent a script, when any needs one (area 22;
+    /// chunk PG8).
+    #[serde(default)]
+    pub script: Option<crate::page_script::PageScript>,
+    /// The stores of files its records' files are kept in, in name order: a
+    /// page may show a picture from any that has an address of its own.
+    #[serde(default)]
+    pub files: Vec<String>,
+    /// What the language files call each enum its pages may write, by the
+    /// enum's name.
+    #[serde(default)]
+    pub enums: Vec<(String, crate::translation::TranslationEntry)>,
+    /// The scripts of the components its pages use (area 22, "An app's own
+    /// components"; chunk PG8).
+    #[serde(default)]
+    pub components: Vec<crate::components::ComponentScript>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

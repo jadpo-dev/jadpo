@@ -19,16 +19,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
+use jadpo_db::{Db, Folder, ItemKind, Ownership, Place, Project, Symbol, symbols};
+use jadpo_diag::Span;
 use jadpo_std::translation::ParamKind;
 
-use super::declared::{Class, Kind, Mode, Subject, Subjects, classify, scope_of, subjects};
+use super::declared::{Class, Kind, Mode, SHARED, Subject, Subjects, classify, scope_of, subjects};
 use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
-use crate::journeys::{FieldModel, FormModel, journeys_in};
+use crate::journeys::{
+    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Shows, asked_type,
+    components, components_in, has_site, journeys_in, pages_in, site,
+};
 use crate::lookups::{Lookup, Name, file_at};
-use crate::types::TypeView;
+use crate::types::{Def, Ty, TypeView};
 
 /// The block that holds what a journey says at each stage.
 const STAGES: &str = "stages";
@@ -36,13 +40,26 @@ const STAGES: &str = "stages";
 /// The member that holds a stage's text, under its title.
 pub(super) const SAY: &str = "say";
 
-/// A scope's journeys, in path order.
+/// The member that nests the words of the journey called `name`.
+pub fn page_key(name: &str) -> String {
+    to_snake(name)
+}
+
+/// Whether a declaration is drawn, with words of its own.
+fn has_words(symbol: &Symbol) -> bool {
+    matches!(
+        symbol.kind,
+        ItemKind::Journey | ItemKind::Page | ItemKind::Component
+    ) && !symbol.test
+}
+
+/// A scope's journeys, pages and components, in path order.
 fn journeys<'a>(db: &'a dyn Db, project: Project, scope: &str) -> Vec<&'a Symbol> {
     let mut found: Vec<&Symbol> = symbols(db, project)
         .declarations
         .values()
         .flatten()
-        .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .filter(|symbol| has_words(symbol))
         .filter(|symbol| scope_of(&symbol.ownership).as_deref() == Some(scope))
         .collect();
     found.sort_by(|a, b| (&a.path, a.index).cmp(&(&b.path, b.index)));
@@ -55,9 +72,75 @@ pub(super) fn scopes(db: &dyn Db, project: Project) -> BTreeSet<String> {
         .declarations
         .values()
         .flatten()
-        .filter(|symbol| symbol.kind == ItemKind::Journey && !symbol.test)
+        .filter(|symbol| has_words(symbol))
         .filter_map(|symbol| scope_of(&symbol.ownership))
+        .chain(has_site(db, project).then(|| SHARED.to_string()))
         .collect()
+}
+
+/// The member that nests what every page says.
+pub const SITE: &str = "site";
+
+/// What `application { site: }` says on every page: the site's name, and
+/// each link's. It is in no declaration, so its words stand at `site:`.
+fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
+    let Some(read) = site(db, project) else {
+        return;
+    };
+    let symbol = Symbol {
+        name: SITE.to_string(),
+        kind: ItemKind::Page,
+        public: false,
+        path: read.at.path.clone(),
+        index: Symbol::PROVIDED,
+        library: None,
+        ownership: Ownership::Shared,
+        place: Place::Folder(Folder::Translations),
+        test: false,
+        transitions: Vec::new(),
+        provided: None,
+        scope: None,
+        canonical: SITE.to_string(),
+    };
+    let nothing = Shown {
+        of: SITE.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    let mut say = sayer(&mut out.list, &symbol, &read.at);
+    say(
+        SITE.to_string(),
+        Kind::PageWords,
+        &nothing,
+        "What the site is called, at the top of every page.".to_string(),
+    );
+    for (place, links) in PLACES.iter().zip([&read.header, &read.footer]) {
+        for link in links {
+            say(
+                format!("{SITE}.{place}.{}", link.name),
+                Kind::PageWords,
+                &nothing,
+                format!("The link `{}` in the {place} of every page.", link.name),
+            );
+            let Some(count) = &link.count else {
+                continue;
+            };
+            let number = Shown {
+                of: count.output.clone(),
+                fields: vec![(count.shows.clone(), ParamKind::Number)],
+                ..Shown::default()
+            };
+            say(
+                format!("{SITE}.{place}.{}.count", link.name),
+                Kind::PageWords,
+                &number,
+                format!(
+                    "The link `{}` in the {place} of every page, when there are any of what it leads to.",
+                    link.name
+                ),
+            );
+        }
+    }
 }
 
 /// The members of a scope's language files that nest a journey's words.
@@ -70,6 +153,7 @@ pub(super) fn journey_keys<'db>(
     journeys(db, project, scope.text(db))
         .into_iter()
         .map(|symbol| to_snake(&symbol.name))
+        .chain((scope.text(db) == SHARED && has_site(db, project)).then(|| SITE.to_string()))
         .collect()
 }
 
@@ -79,6 +163,9 @@ pub(super) fn journey_keys<'db>(
 #[salsa::tracked(returns(ref))]
 pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subjects {
     let mut out = subjects(db, project, scope).clone();
+    if scope.text(db) == SHARED && out.get(SITE).is_none() {
+        site_words(db, project, &mut out);
+    }
     for symbol in journeys(db, project, scope.text(db)) {
         let key = to_snake(&symbol.name);
         // A name another subject of the scope took is the naming rules' to
@@ -86,7 +173,53 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
         if out.get(&key).is_some() {
             continue;
         }
-        let read = file_at(db, project, Name::new(db, symbol.path.clone())).and_then(|file| {
+        let file = file_at(db, project, Name::new(db, symbol.path.clone()));
+        let lookup = Lookup::within(db, project, &symbol.ownership);
+        if symbol.kind == ItemKind::Component {
+            let read = file.and_then(|file| {
+                components_in(db, project, file)
+                    .iter()
+                    .find(|read| read.name == symbol.name && read.model.is_some())
+            });
+            // Which words it reads is known once its files read.
+            let Some(read) = read.filter(|read| read.problems.is_empty()) else {
+                out.unread.push(key);
+                continue;
+            };
+            out.components.push(key.clone());
+            let mut say = sayer(&mut out.list, symbol, &read.at);
+            for (word, fills) in components::words(db, project, scope.text(db), read) {
+                let shown = Shown {
+                    of: symbol.name.clone(),
+                    fields: fills
+                        .into_iter()
+                        .map(|name| (name, ParamKind::Text))
+                        .collect(),
+                    ..Shown::default()
+                };
+                say(
+                    format!("{key}.{word}"),
+                    Kind::PageWords,
+                    &shown,
+                    format!("What the component `{}` says as `{word}`.", symbol.name),
+                );
+            }
+            continue;
+        }
+        if symbol.kind == ItemKind::Page {
+            let read = file.and_then(|file| {
+                let mut pages = pages_in(db, project, file).iter();
+                pages.find(|read| read.name == symbol.name)
+            });
+            match read.and_then(|read| Some((&read.at, read.model.as_ref()?))) {
+                Some((at, model)) => {
+                    general_words(&lookup, &key, model, &mut sayer(&mut out.list, symbol, at));
+                }
+                None => out.unread.push(key),
+            }
+            continue;
+        }
+        let read = file.and_then(|file| {
             journeys_in(db, project, file)
                 .iter()
                 .find(|read| read.name == symbol.name)
@@ -95,27 +228,29 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             out.unread.push(key);
             continue;
         };
-        let lookup = Lookup::within(db, project, &symbol.ownership);
-        let mut say = |key: String, kind: Kind, shown: &Shown, what: String| {
-            out.list.push(Subject {
-                key,
-                type_name: shown.of.clone(),
-                kind,
-                symbol: symbol.clone(),
-                name_span: read.stages_span.clone(),
-                params: Vec::new(),
-                placeholders: shown.fields.clone(),
-                mode: Mode::Plain,
-                formats: Vec::new(),
-                broken: false,
-                builtin: None,
-                description: Some(what),
-            });
-        };
+        let mut say = sayer(&mut out.list, symbol, &read.stages_span);
         if let Some(form) = &model.form {
             form_words(&lookup, &key, &symbol.name, form, &mut say);
         }
+        fact_words(&key, &symbol.name, &model.facts, &mut say);
         let shown = written(&lookup, &model.output);
+        photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
+        if let Some(rows) = &model.rows {
+            row_words(&lookup, &key, &symbol.name, rows, &mut say);
+            say(
+                format!("{key}.none"),
+                Kind::PageWords,
+                &Shown {
+                    of: symbol.name.clone(),
+                    fields: Vec::new(),
+                    ..Shown::default()
+                },
+                format!(
+                    "What the page `{}` says when its list is empty.",
+                    symbol.name
+                ),
+            );
+        }
         for stage in &model.stages {
             let buttons = &stage.buttons;
             let next = &stage.next;
@@ -189,29 +324,405 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
     out
 }
 
+/// What adds each thing `symbol` says to `list`.
+fn sayer<'a>(
+    list: &'a mut Vec<Subject>,
+    symbol: &'a Symbol,
+    at: &'a Span,
+) -> impl FnMut(String, Kind, &Shown, String) + 'a {
+    move |key, kind, shown, what| {
+        list.push(Subject {
+            key,
+            type_name: shown.of.clone(),
+            kind,
+            symbol: symbol.clone(),
+            name_span: at.clone(),
+            params: Vec::new(),
+            placeholders: shown.fields.clone(),
+            unwritable: shown.unwritable.clone(),
+            mode: Mode::Plain,
+            formats: Vec::new(),
+            broken: false,
+            builtin: None,
+            description: Some(what),
+        });
+    }
+}
+
+/// What the picture of a record shows, for whoever can't see it.
+fn photo_words(
+    key: &str,
+    page: &str,
+    photo: Option<&String>,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if photo.is_some() {
+        say(
+            format!("{key}.photo"),
+            Kind::PageWords,
+            about,
+            format!("What the photo on the page `{page}` shows, for whoever can't see it."),
+        );
+    }
+}
+
+/// What each of a page's facts is called.
+fn fact_words(
+    key: &str,
+    page: &str,
+    facts: &[String],
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    for fact in facts {
+        say(
+            format!("{key}.show.{fact}"),
+            Kind::PageWords,
+            &nothing,
+            format!("What `{fact}` is called on the page `{page}`."),
+        );
+    }
+}
+
+/// What each row of a list says, under `each` in `key`.
+fn row_words(
+    lookup: &Lookup<'_>,
+    key: &str,
+    page: &str,
+    rows: &Listing,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let key = format!("{key}.each");
+    let row = written(lookup, &rows.item);
+    say(
+        key.clone(),
+        Kind::PageWords,
+        &row,
+        format!("What each row of the page `{page}` is called."),
+    );
+    say(
+        format!("{key}.{SAY}"),
+        Kind::PageText,
+        &row,
+        format!("The text under each row of the page `{page}`."),
+    );
+    photo_words(&key, page, rows.photo.as_ref(), &row, say);
+    fact_words(&key, page, &rows.facts, say);
+    for button in &rows.buttons {
+        button_words(lookup, &key, page, button, &row, say);
+    }
+}
+
+/// What a general page says (area 22, "General pages").
+fn general_words(
+    lookup: &Lookup<'_>,
+    key: &str,
+    model: &PageModel,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let page = &model.name;
+    let nothing = Shown {
+        of: page.clone(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    let about = match &model.shows {
+        Shows::Record { output, .. } => written(lookup, output),
+        Shows::List { .. } | Shows::Board(_) | Shows::Drawn { .. } | Shows::Words { .. } => Shown {
+            of: page.clone(),
+            fields: Vec::new(),
+            ..Shown::default()
+        },
+    };
+    say(
+        key.to_string(),
+        Kind::PageWords,
+        &about,
+        format!("The title of the page `{page}`."),
+    );
+    say(
+        format!("{key}.{SAY}"),
+        Kind::PageText,
+        &about,
+        format!("The text under the title of the page `{page}`."),
+    );
+    say(
+        format!("{key}.description"),
+        Kind::PageText,
+        &about,
+        format!("What search engines, and wherever it is shared, say of the page `{page}`."),
+    );
+    if !model.find_by.is_empty() {
+        field_words(lookup, key, page, &model.find_by, say);
+        for field in &model.find_by {
+            let ty = model
+                .input
+                .as_deref()
+                .and_then(|input| asked_type(lookup, input, &field.name));
+            // Only one that is picked has a way to pick nothing.
+            // Several are left open by ticking none.
+            if field.many {
+                continue;
+            }
+            let picked = field.choices.is_some()
+                || ty.is_some_and(|ty| {
+                    matches!(classify(lookup, &ty), Class::Enum(_))
+                        || lookup.representation(&ty) == Some(crate::types::Prim::Bool)
+                });
+            if !picked {
+                continue;
+            }
+            say(
+                format!("{key}.fields.{}.any", field.name),
+                Kind::PageWords,
+                &nothing,
+                format!(
+                    "What leaving `{}` open is called on the page `{page}`.",
+                    field.name
+                ),
+            );
+        }
+        say(
+            format!("{key}.find"),
+            Kind::PageWords,
+            &nothing,
+            format!("The button that searches the page `{page}`."),
+        );
+    }
+    let presses = |key: &str, buttons: &[ButtonModel], about: &Shown, say: &mut _| {
+        for button in buttons {
+            button_words(lookup, key, page, button, about, say);
+        }
+    };
+    if let Some(found) = &model.found {
+        say(
+            format!("{key}.found"),
+            Kind::PageWords,
+            &written(lookup, &found.output),
+            format!("How many the page `{page}` says there are."),
+        );
+    }
+    if let Some(rows) = model.rows() {
+        row_words(lookup, key, page, rows, say);
+    }
+    for order in &model.sort {
+        say(
+            format!("{key}.sort.{}", order.name),
+            Kind::PageWords,
+            &nothing,
+            format!("The order `{}` on the page `{page}`.", order.name),
+        );
+    }
+    if !model.sort.is_empty() {
+        say(
+            format!("{key}.sort"),
+            Kind::PageWords,
+            &nothing,
+            format!("What is said before the orders the page `{page}` can be put in."),
+        );
+    }
+    if model.rows().is_some() || matches!(model.shows, Shows::Board(_) | Shows::Drawn { .. }) {
+        say(
+            format!("{key}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the page `{page}` says when its list is empty."),
+        );
+    }
+    if model.keeps && matches!(model.shows, Shows::Record { rows: None, .. }) {
+        say(
+            format!("{key}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("The title of the page `{page}` while there is nothing to show."),
+        );
+    }
+    let after = match &model.shows {
+        Shows::List { after, .. } | Shows::Drawn { after, .. } => after.as_ref(),
+        Shows::Board(board) => board.after.as_ref(),
+        Shows::Record { .. } | Shows::Words { .. } => None,
+    };
+    if after.is_some() {
+        say(
+            format!("{key}.more"),
+            Kind::PageWords,
+            &nothing,
+            format!("The link to the rows after those the page `{page}` shows."),
+        );
+    }
+    match &model.shows {
+        Shows::List { .. } => {}
+        Shows::Board(board) => {
+            let card = written(lookup, &board.item);
+            board_words(key, page, board, &card, say);
+            presses(key, &board.buttons, &card, say);
+        }
+        // The component says it in words of its own.
+        Shows::Drawn { .. } => {}
+        Shows::Words { sections } => {
+            for section in sections {
+                let key = format!("{key}.sections.{section}");
+                say(
+                    key.clone(),
+                    Kind::PageWords,
+                    &nothing,
+                    format!("The heading of the section `{section}` of the page `{page}`."),
+                );
+                say(
+                    format!("{key}.{SAY}"),
+                    Kind::PageText,
+                    &nothing,
+                    format!("The text of the section `{section}` of the page `{page}`."),
+                );
+            }
+        }
+        Shows::Record {
+            photo,
+            facts,
+            buttons,
+            ..
+        } => {
+            photo_words(key, page, photo.as_ref(), &about, say);
+            fact_words(key, page, facts, say);
+            presses(key, buttons, &about, say);
+        }
+    }
+    for Link { name, .. } in &model.links {
+        say(
+            format!("{key}.links.{name}"),
+            Kind::PageWords,
+            &nothing,
+            format!("The link `{name}` on the page `{page}`."),
+        );
+    }
+}
+
+/// What a board says of its cards, but for their buttons (area 22,
+/// "Boards").
+fn board_words(
+    key: &str,
+    page: &str,
+    board: &Board,
+    card: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    say(
+        format!("{key}.card"),
+        Kind::PageWords,
+        card,
+        format!("What each card of the board `{page}` is called."),
+    );
+    say(
+        format!("{key}.card.{SAY}"),
+        Kind::PageText,
+        card,
+        format!("The text under the name of each card of the board `{page}`."),
+    );
+    photo_words(key, page, board.photo.as_ref(), card, say);
+    fact_words(key, page, &board.facts, say);
+    if board.count.is_some() {
+        say(
+            format!("{key}.all"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the board `{page}` calls every one of them, beside how many there are."),
+        );
+    }
+}
+
+/// What the button `button` says, worded under `above`.
+fn button_words(
+    lookup: &Lookup<'_>,
+    above: &str,
+    page: &str,
+    button: &ButtonModel,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let label = format!("{above}.actions.{}", button.name);
+    let of = format!("the button `{}` on the page `{page}`", button.name);
+    say(
+        label.clone(),
+        Kind::PageWords,
+        about,
+        format!("What {of} says."),
+    );
+    if button.needs.is_some() {
+        say(
+            format!("{label}.needs"),
+            Kind::PageWords,
+            about,
+            format!("Why {of} can't be pressed yet."),
+        );
+    }
+    field_words(lookup, &label, page, &button.fields, say);
+}
+
 /// What a wording can write: the fields of the type of this name.
+#[derive(Default)]
 struct Shown {
     of: String,
     fields: Vec<(String, ParamKind)>,
+    /// The fields it has that no wording can write.
+    unwritable: Vec<String>,
+}
+
+/// Whether no value of the enum called `name` holds more than its name.
+pub fn plain(lookup: &Lookup<'_>, name: &str) -> bool {
+    matches!(lookup.def(name), Some(Def::Enum { variants })
+        if variants.iter().all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty)))
+}
+
+/// Whether a value of this type is always one of a [`plain`] enum's: `false`
+/// for one that may be missing.
+fn always_worded(lookup: &Lookup<'_>, ty: &Ty) -> bool {
+    let mut ty = ty.clone();
+    while let Ty::Field(host, path) = &ty {
+        let Some(field) = lookup.field(host, path) else {
+            return false;
+        };
+        ty = field.declared.clone();
+    }
+    matches!(&ty, Ty::Named(name) if plain(lookup, name))
 }
 
 /// The fields of an output that a wording can write.
 fn written(lookup: &Lookup<'_>, output: &str) -> Shown {
-    let fields = lookup
-        .fields(output)
-        .iter()
-        .flat_map(|fields| fields.iter())
+    let held = lookup.fields(output);
+    let held = || held.iter().flat_map(|fields| fields.iter());
+    let fields: Vec<(String, ParamKind)> = held()
         .filter_map(|field| match classify(lookup, &field.declared) {
             Class::Kind(
                 kind
                 @ (ParamKind::Text | ParamKind::Number | ParamKind::Money | ParamKind::Percent),
             ) => Some((field.name.clone(), kind)),
+            // An enum, one picked from a record too, is written as the
+            // language files call its value.
+            Class::Enum(_) | Class::Unsupported if always_worded(lookup, &field.declared) => {
+                Some((field.name.clone(), ParamKind::Text))
+            }
             _ => None,
         })
+        .collect();
+    let unwritable = held()
+        .map(|field| &field.name)
+        .filter(|name| fields.iter().all(|(written, _)| written != *name))
+        .cloned()
         .collect();
     Shown {
         of: output.to_string(),
         fields,
+        unwritable,
     }
 }
 
@@ -227,6 +738,7 @@ fn field_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     for field in fields {
         let label = format!("{above}.fields.{}", field.name);
@@ -255,7 +767,7 @@ fn field_words(
                 format!("{what}, for the answer {of}."),
             );
         };
-        if field.many {
+        if field.rows.is_some() {
             more("none", &nothing, "What is said before anything is added");
             more("add", &item, "The button that adds one");
             more("count", &item, "What the number of one is called");
@@ -270,10 +782,16 @@ fn field_words(
                 "What is said when there is nothing to choose",
             );
         }
+        if choices.photo.is_some() {
+            more("photo", &item, "What the photo of one shows");
+        }
         if choices.left.is_some() {
             more("left.some", &item, "How many are left");
             more("left.none", &item, "What is said when none are left");
-            more("left.short", &item, "What is said when too few are left");
+            // Only a basket asks for more than one.
+            if field.rows.is_some() {
+                more("left.short", &item, "What is said when too few are left");
+            }
         }
     }
 }
@@ -291,6 +809,7 @@ fn form_words(
     let nothing = Shown {
         of: page.to_string(),
         fields: Vec::new(),
+        ..Shown::default()
     };
     let form_key = format!("{journey}.form");
     for step in &form.steps {
@@ -312,6 +831,17 @@ fn form_words(
         );
         field_words(lookup, &title, page, &step.fields, say);
     }
+    for agreed in &form.agreed {
+        say(
+            format!("{form_key}.agrees_to.{}", agreed.name),
+            Kind::PageWords,
+            &nothing,
+            format!(
+                "What `{}` is called where the answers to the page `{page}` are checked.",
+                agreed.name
+            ),
+        );
+    }
     let check = format!("{form_key}.check");
     say(
         check.clone(),
@@ -327,6 +857,15 @@ fn form_words(
         &nothing,
         format!("The button that sends the answers to the page `{page}`."),
     );
+    if let Some(shown) = &form.check {
+        row_words(lookup, &check, page, &shown.rows, say);
+        say(
+            format!("{check}.none"),
+            Kind::PageWords,
+            &nothing,
+            format!("What is said when the page `{page}` has nothing to list there."),
+        );
+    }
 }
 
 /// The last name of a dotted key.

@@ -23,6 +23,25 @@ pub fn run(text: &str) {
     }
     clean_edits_converge(text);
     formats(text);
+    component(text);
+}
+
+/// A page component's script and HTML (area 22, "An app's own components"),
+/// read without running either: what is wrong is said inside the text.
+fn component(text: &str) {
+    use jadpo_check::journeys::components::{script, template};
+    let script = script::read("lanes.js", text, &["move"], &["wide"]);
+    let template = template::read("lanes.html", text);
+    for problem in script.problems.iter().chain(&template.problems) {
+        let Some(label) = &problem.primary else {
+            panic!("a problem that points at nothing: {problem:?}");
+        };
+        let (start, end) = (label.span.start as usize, label.span.end as usize);
+        assert!(
+            start <= end && text.get(start..end).is_some(),
+            "a problem points outside the text: {problem:?}"
+        );
+    }
 }
 
 /// Errors and their edits stay in the text, and no line has two errors.

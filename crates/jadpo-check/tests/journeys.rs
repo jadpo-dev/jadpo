@@ -79,6 +79,71 @@ fn a_whole_journey_has_no_problems() {
     assert_eq!(every(JOURNEY, &[]), Vec::<String>::new());
 }
 
+/// The problems in the journey and its words once it holds `items`, its
+/// route returns the order's lines, and `words` are in the English file.
+fn listing(items: &str, words: &str) -> Vec<String> {
+    let journey = JOURNEY
+        .replace("{ Order }\n", "{ Order }\nuse orders/types { OrderView }\n")
+        .replace("    stages:", &format!("{items}\n    stages:"));
+    let mut files = vec![APP, (PATH, &journey)];
+    files.push((
+        "domains/orders/types/line_view.jadpo",
+        "/// One thing in an order.\ntype LineView = Output {\n    title: Text\n    how_many: Int\n}\n",
+    ));
+    let edited: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let text = text
+                .replace(
+                    "use orders/types { OrderStage }\n\n/// An order as",
+                    "use orders/types { LineView, OrderStage }\n\n/// An order as",
+                )
+                .replace(
+                    "    paid: Bool\n}\n",
+                    "    paid: Bool\n    lines: List<LineView>\n}\n",
+                )
+                .replace("place_order: {\n", &format!("place_order: {{\n{words}"));
+            (*path, text)
+        })
+        .collect();
+    files.extend(edited.iter().map(|(path, text)| (*path, text.as_str())));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| problem.starts_with(PATH) || problem.contains("translation"));
+    found
+}
+
+#[test]
+fn a_journey_lists_what_its_record_holds() {
+    let rows = "    rows: OrderView.lines\n    each: {\n        show: [how_many]\n    }\n";
+    let words = "        each: \"{title}\" {\n            show: {\n                how_many: \"How many\"\n            }\n        }\n        none: \"Nothing in it\"\n";
+    assert_eq!(listing(rows, words), Vec::<String>::new());
+    let unsaid = listing(rows, "").join("\n");
+    for word in ["each", "each.show.how_many", "none"] {
+        assert!(unsaid.contains(&format!("place_order.{word}`")), "{unsaid}");
+    }
+    let found = listing("    each: {\n        show: [how_many]\n    }\n", "").join("\n");
+    assert!(
+        found.contains(
+            "journey.item_invalid: `each:` is about a list's rows, and this journey has no `rows:`"
+        ),
+        "{found}"
+    );
+    one(
+        &listing("    rows: OrderView.paid\n", ""),
+        "page.part_invalid",
+        "`rows:` isn't a list the page is given",
+    );
+    let lost = "    rows: OrderView.lines\n    each: {\n        goes_to: /titles/{title}\n    }\n";
+    one(
+        &listing(
+            lost,
+            "        each: \"{title}\"\n        none: \"Nothing in it\"\n",
+        ),
+        "page.link_invalid",
+        "No page of the app is at `/titles/{title}`",
+    );
+}
+
 #[test]
 fn every_stage_is_covered() {
     one(
@@ -212,6 +277,33 @@ fn a_pages_placeholder_is_only_its_name() {
     );
 }
 
+/// What a `when:` can refuse isn't known until it can be read, so nothing is
+/// said of the `conflict:` that names it.
+#[test]
+fn a_mistake_in_a_when_isnt_said_of_what_it_refuses_too() {
+    let mut files = vec![APP];
+    files.extend(FILES);
+    files.push((PATH, JOURNEY));
+    let entity = "domains/orders/entities/order.jadpo";
+    let held = files.iter_mut().find(|(path, _)| *path == entity);
+    let (_, text) = held.expect("the order");
+    let pack = "pack: {\n                when: stage == OrderStage.placed";
+    assert_eq!(text.matches(pack).count(), 1);
+    let wrong = text.replace(
+        pack,
+        "pack: {\n                when: stage in [OrderStage.placed, OrderStage.ready]",
+    );
+    *text = &wrong;
+    let found: Vec<String> = support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect();
+    assert!(
+        matches!(found.as_slice(), [one] if one.starts_with(entity) && one.contains("isn't a condition a lifecycle can use")),
+        "{found:#?}"
+    );
+}
+
 #[test]
 fn a_page_never_has_a_routes_address() {
     one(
@@ -240,9 +332,12 @@ fn two_pages_never_share_an_address() {
 #[test]
 fn a_later_part_is_not_built_yet_and_never_ignored() {
     one(
-        &with("    stages: ", "    show: {}\n\n    stages: "),
+        &with(
+            "    stages: ",
+            "    supported_platforms: []\n\n    stages: ",
+        ),
         "toolchain.not_built_yet",
-        "`show:` in a journey isn't built yet",
+        "`supported_platforms:` in a journey isn't built yet",
     );
 }
 

@@ -120,6 +120,60 @@ fn moment_of(value: &Value, zone: &Value) -> Result<Moment, Fault> {
     })
 }
 
+/// A client field of a failure as a page that Jadpo draws writes it (area
+/// 10, "Failures for client apps"): a number, a date, a time or a duration
+/// for a reader of `tag`, a moment with no zone of its own in UTC, saying
+/// so; `None` for anything else, which is text already.
+pub fn client_field(value: &Value, tag: &str) -> Result<Option<String>, Fault> {
+    let medium = |part| {
+        TimeFormatSpec::Builtin(BuiltinFormat {
+            part,
+            length: FormatLength::Medium,
+        })
+    };
+    let moment = match value {
+        Value::Int(_) | Value::Decimal(_) => return number(value, tag).map(Some),
+        Value::Duration(millis) => return duration_words(*millis, tag).map(Some),
+        Value::Date(_) => {
+            return format(
+                moment_of(value, &Value::None)?,
+                tag,
+                &medium(FormatPart::Date),
+            )
+            .map(Some);
+        }
+        Value::Instant(millis) => {
+            let utc = ZONES
+                .iter()
+                .position(|(_, iana)| *iana == "UTC")
+                .and_then(|at| u32::try_from(at).ok())
+                .ok_or(Fault::Shape)?;
+            moment_of(
+                &Value::Zoned(Zoned {
+                    millis: *millis,
+                    zone: utc,
+                }),
+                &Value::None,
+            )?
+        }
+        Value::Zoned(_) => moment_of(value, &Value::None)?,
+        _ => return Ok(None),
+    };
+    format(
+        moment,
+        tag,
+        &TimeFormatSpec::Components(vec![
+            (Component::Day, ComponentStyle::Numeric),
+            (Component::Month, ComponentStyle::Long),
+            (Component::Year, ComponentStyle::Numeric),
+            (Component::Hour, ComponentStyle::Numeric),
+            (Component::Minute, ComponentStyle::TwoDigit),
+            (Component::ZoneName, ComponentStyle::Short),
+        ]),
+    )
+    .map(Some)
+}
+
 /// A `Locale` value's BCP 47 tag.
 pub(crate) fn tag_of(locale: &Value) -> Result<&'static str, Fault> {
     match locale {

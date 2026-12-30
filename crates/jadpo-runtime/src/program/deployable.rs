@@ -310,6 +310,11 @@ impl Logged {
         let code: Option<String> = serde_json::from_slice::<Value>(&answered.response.body)
             .ok()
             .and_then(|body| body.get("error")?.get("code")?.as_str().map(str::to_string));
+        // A page's body is HTML, so what its route said is on the response.
+        let code = code.or_else(|| {
+            page_fault(answered)?;
+            answered.response.code.clone()
+        });
         let Some(code) = code else {
             return;
         };
@@ -348,6 +353,12 @@ impl Logged {
     }
 }
 
+/// Which of a page's routes went wrong, and the fingerprint its report has
+/// too (area 17, "A page's report"; chunk PG12).
+fn page_fault<'a>(answered: &'a Answered<'_>) -> Option<&'a crate::telemetry::incoming::PageFault> {
+    answered.response.outside.as_ref()?.page.as_deref()
+}
+
 /// The path the request took (area 16, "Path IDs"; chunk E1), which the
 /// build's manifest decodes.
 fn path(answered: &Answered<'_>) -> Value {
@@ -368,7 +379,11 @@ pub fn request_stack(answered: &Answered<'_>, fault: &crate::Fault) -> Vec<Strin
         stack.push(format!("{}requests", crate::RUNTIME_FRAME));
     }
     let plan = answered.program.plan();
-    let route = answered.response.route.as_deref().and_then(|label| {
+    // A page has no line of its own to name: the route it called has.
+    let label = page_fault(answered)
+        .and_then(|page| page.called.as_deref())
+        .or(answered.response.route.as_deref());
+    let route = label.and_then(|label| {
         plan.routes?
             .routes
             .iter()
@@ -404,6 +419,13 @@ impl Logged {
         }
         if let Some(id) = crate::socket::hook_id(answered.request) {
             map.insert("socket_id".into(), id.into());
+        }
+        if let Some(page) = page_fault(answered) {
+            map.insert(
+                "called".into(),
+                page.called.as_deref().map_or(Value::Null, Value::from),
+            );
+            map.insert("fingerprint".into(), page.fingerprint.as_str().into());
         }
         self.log.event_of("operation.failed", map);
     }

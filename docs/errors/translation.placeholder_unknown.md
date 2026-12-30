@@ -10,7 +10,8 @@ fill it, so the sentence could never be written. It is most often a
 field's name that was translated or mistyped along with the text.
 
 The words of a [journey](../language/22-pages.md#words) can write the fields
-its `load:` route returns, and no others.
+its `load:` route returns: text, numbers, money, percentages and enums, but not
+a date, a time or a list. Show those with `show:`.
 
 ## What it looks like
 

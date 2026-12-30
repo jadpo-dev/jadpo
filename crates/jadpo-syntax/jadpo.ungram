@@ -79,6 +79,8 @@ Decl =
 | ProvideDecl
 | ToolsDecl
 | JourneyDecl
+| PageDecl
+| ComponentDecl
 | MetricDecl
 | SingletonDecl
 
@@ -166,6 +168,17 @@ ToolsDecl =
 // does from start to finish, as pages (area 22, "Journeys").
 JourneyDecl =
   'journey' Name MemberList
+
+// `page SeeStyles { path: /styles ... }`: one page that follows nothing, such
+// as a list or a search (area 22, "General pages"); `board PackingBoard { }`:
+// one that staff work from ("Boards").
+PageDecl =
+  kind:('page' | 'board') Name MemberList
+
+// `component Lanes { takes: [LaneView] ... }`: a part of a page the app draws
+// and scripts itself (area 22, "An app's own components").
+ComponentDecl =
+  'component' Name MemberList
 
 // `metric checkouts_completed = Counter { by: [plan] }`: a metric a
 // domain's `monitoring.jadpo` declares and its code records (area 16,
@@ -541,7 +554,7 @@ TemplateForTag =
   '{{' 'for' Name 'in' Expr '}}'
 
 TemplateEndTag =
-  '{{' 'end' '}}'
+  '{{' '/' ('if' | 'for') '}}'
 
 TemplateInclude =
   '{{' 'include' Expr '}}'

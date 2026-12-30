@@ -55,6 +55,7 @@ mod matching;
 mod numbers;
 mod ops;
 mod outcome;
+mod present;
 mod prompt;
 mod provider;
 mod quantities;
@@ -633,6 +634,12 @@ struct Body<'a> {
     /// What the conditions around the code being checked say about the
     /// numbers they compare (area 2, "Conditions as proof").
     known: known::Known,
+    /// What a template's conditions around the code being checked say is
+    /// there.
+    present: Vec<present::Present>,
+    /// Whether a `File` is read as the link a route sends for it, as in a
+    /// component's template, which is given what a route returned.
+    links: bool,
     /// Each `var mut` assigned so far, in order, so a block forgets what
     /// it knew of the ones assigned inside it.
     assigned: Vec<usize>,
@@ -733,6 +740,8 @@ impl<'a> Body<'a> {
             arm: Arm::None,
             facts: Facts::default(),
             known: known::Known::default(),
+            present: Vec::new(),
+            links: false,
             assigned: Vec::new(),
             endpoints: BTreeMap::new(),
             set: None,
@@ -1298,7 +1307,7 @@ impl Body<'_> {
         local.used = true;
         let (id, ty) = (local.id, local.ty.clone());
         self.facts.reads.insert(node_key(name.syntax()), id);
-        Some(ty)
+        Some(self.known_present(name.syntax(), id, &[], ty))
     }
 
     fn is_local(&self, name: &str) -> bool {
@@ -1856,7 +1865,10 @@ impl Body<'_> {
                 .reason(format!(
                     "A condition is a `Bool` that is never `none`; `{written}` may be `none`."
                 ))
-                .next("Use `match` to handle `none` first")
+                .next(match self.context {
+                    Context::Template => present::ask(&written),
+                    _ => "Use `match` to handle `none` first".to_string(),
+                })
         } else {
             problem
                 .reason(
@@ -1891,7 +1903,10 @@ impl Body<'_> {
                 .reason(format!(
                     "`for` loops over a `List` or a `Set`, and `{written}` may be `none`."
                 ))
-                .next("Use `match` to handle `none` before the loop")
+                .next(match self.context {
+                    Context::Template => present::ask(&written),
+                    _ => "Use `match` to handle `none` before the loop".to_string(),
+                })
         } else if let Ty::Map(key, _) = self.table.structure(&items) {
             // A map is walked through its keys, a set (area 19, "Maps").
             let keys = format!("map.keys({written})");

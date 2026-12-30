@@ -8,6 +8,10 @@ mod support;
 #[path = "../../jadpo-syntax/tests/support/examples.rs"]
 mod syntax_examples;
 
+// The expense claims several kinds of people open, the checker's sample.
+#[path = "../../jadpo-check/tests/support/claims.rs"]
+mod claims_app;
+
 // The border router of crates/jadpo-matter's tests, for `thread_fetch` and
 // for the fuzz target's seeds in `matter_fuzz`.
 #[expect(
@@ -80,6 +84,7 @@ mod client_metadata;
 mod client_ts;
 mod cloudflare_queues;
 mod compiled;
+mod components;
 mod config;
 mod config_push;
 mod conformance_runs;
@@ -103,6 +108,19 @@ mod disk_files;
 mod documents;
 mod documents_pdf;
 mod domain;
+mod drawn_baskets;
+mod drawn_board;
+mod drawn_choices;
+mod drawn_forms;
+mod drawn_kept;
+mod drawn_leaving;
+mod drawn_lists;
+mod drawn_pages;
+mod drawn_payments;
+mod drawn_people;
+mod drawn_photos;
+mod drawn_rows;
+mod drawn_sign_in;
 mod driver_factory;
 mod emails;
 mod encrypted_fields;
@@ -200,6 +218,8 @@ mod package_translation_versions;
 mod package_translations;
 mod package_upgrades;
 mod packages;
+mod page_reports;
+mod page_script;
 mod passkey_tokens;
 mod passkeys;
 mod password_snapshots;

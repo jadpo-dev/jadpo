@@ -2682,6 +2682,7 @@ name = "jadpo-check"
 version = "0.10.1"
 dependencies = [
  "blake3",
+ "cssparser",
  "jadpo-db",
  "jadpo-diag",
  "jadpo-fmt",

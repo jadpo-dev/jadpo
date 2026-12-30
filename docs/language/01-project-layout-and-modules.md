@@ -390,6 +390,7 @@ a project can have:
 ```text
 app.jadpo  config.jadpo  authentication.jadpo  policy.jadpo  flags.jadpo  jadpo.lock
 access.jadpo_record  network.jadpo_record   who can do what, and the outside hosts
+app.css                                     the app's own CSS for its pages
 shared/
   types/          stock.jadpo  country_code.jadpo  address.jadpo
   libraries/      rounding.jadpo
@@ -525,6 +526,8 @@ the page that covers each:
 | `privacy:` | Where the erasure log is kept, and the data requests people make, with their routes and emails | [Data requests](15-personal-data.md#data-requests) |
 | `telemetry:` | Where traces, metrics and logs are sent | [Telemetry](16-built-in-services.md#telemetry) |
 | `bot_check:` | The connection bot checks are made through, and whether a request passes while its provider is down | [Bot protection](16-built-in-services.md#bot-protection) |
+| `theme:` | The brand colour of the app's pages | [Your brand colour](22-pages.md#your-brand-colour) |
+| `keeps:` | What each browser holds between visits | [Kept between visits](22-pages.md#kept-between-visits) |
 
 `documents:` ([Documents](16-built-in-services.md#documents)) names the
 document layout and the connection that makes PDFs.
@@ -576,7 +579,9 @@ A domain contains only these folders, and only the ones that have files:
 | `events/` | Event definitions | |
 | `subscribers/` | Event triggers, including long-running coordination | |
 | `channels/` | One `type X = Channel { }` per file: the messages sent to the clients holding a WebSocket open | [Channels](12-jobs-and-events.md#channels) |
-| `journeys/` | One `journey` per file: a form and the page that follows what it made; checked, and not drawn yet | [Journeys](22-pages.md#journeys) |
+| `journeys/` | One `journey` per file: a form and the page that follows what it made | [Journeys](22-pages.md#journeys) |
+| `pages/` | One `page` per file: a list or one record, following nothing | [General pages](22-pages.md#general-pages) |
+| `components/` | One `component` per file, with its script and its template beside it (`lanes.jadpo`, `lanes.js`, `lanes.html`): a part of a page the app draws itself | [An app's own components](22-pages.md#an-apps-own-components) |
 | (none) | Outside APIs are provider packages: connections in `app.jadpo`, installed packages in the root `packages/`, pinned in `jadpo.lock`, and the app's own in `shared/providers/` | [External services](11-integrations.md); there is no `integrations/` folder and no `integration` keyword |
 | `emails/` | Email types and their templates, one email per name (`welcome_email.jadpo`, `welcome_email.html`, `welcome_email.txt`), and the domain's own email partials, laid out the same way | [Email](16-built-in-services.md#email) |
 | `translations/` | One `type X = Message` per file; one `translations { }` language file per locale, named after it (`de_de.jadpo`), wording the domain's messages, failures, enums and email subjects; and the generated, committed `sources.jadpo_record` ([Review and records](18-records-and-manifest.md)) | [Translations as messages](10-configuration-and-time.md#translations-as-messages); a message a second domain uses goes in `shared/translations/`. A language file is named after its locale, not after its `translations { }` |

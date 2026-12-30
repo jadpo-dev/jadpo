@@ -12,8 +12,8 @@ use jadpo_syntax::ast::{self, AstNode, Expr};
 
 use super::{JourneyModel, Next, Reader, moves};
 use crate::lookups::Name;
-use crate::policy::reach::{admits, readers};
-use crate::policy::{ActionWho, Policies, caller_kind};
+use crate::policy::reach::{admits, named_for, readers};
+use crate::policy::{ActionWho, Grant, Policies, caller_kind};
 use crate::routes::{RouteModel, Run};
 use crate::tree::{self, node_span};
 
@@ -25,6 +25,37 @@ pub struct Person {
     /// What their words are kept under: `payer`, `manager_id`.
     pub name: String,
     pub who: ActionWho,
+}
+
+impl Person {
+    /// Whether `grant` lets this kind of person in by name, whatever a
+    /// `when:` asks besides.
+    pub fn is_named_by(&self, grant: &Grant) -> bool {
+        match (grant.unconditional(), &self.who) {
+            (Grant::Caller { field, .. }, ActionWho::Field { field: own, .. }) => field == own,
+            (
+                Grant::Role {
+                    membership, role, ..
+                },
+                ActionWho::Role {
+                    membership: held,
+                    role: own,
+                },
+            ) => membership == held && role == own,
+            _ => false,
+        }
+    }
+}
+
+/// Who may use a route that a button calls.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Pressers {
+    /// The route, as `jadpo routes` prints it.
+    pub route: String,
+    /// The kinds of people it lets in.
+    pub people: Vec<Person>,
+    /// Whether it lets in everyone who opens the page.
+    pub everyone: bool,
 }
 
 /// Who a journey's page is for.
@@ -41,6 +72,8 @@ pub struct People {
     pub others: Vec<Person>,
     /// Whether anyone else may, such as everyone signed in.
     pub open: bool,
+    /// Who may use each button's route, once a route.
+    pub pressers: Vec<Pressers>,
 }
 
 impl People {
@@ -204,6 +237,8 @@ impl Reader<'_> {
         self.turns(model, written, &kinds, open);
         self.pressed(model, written, &kinds, open, sign_in);
 
+        let pressers = self.pressers(model, &kinds, open);
+
         // Two people whose words would be kept under one name.
         let others: Vec<Person> = kinds
             .into_iter()
@@ -231,7 +266,51 @@ impl Reader<'_> {
             made_for,
             others,
             open,
+            pressers,
         }
+    }
+
+    /// Who may use each route the page's buttons call: of the people who
+    /// open it, or, when anyone may, of those policy names for the route.
+    fn pressers(&self, model: &JourneyModel, kinds: &[Person], open: bool) -> Vec<Pressers> {
+        let mut out: Vec<Pressers> = Vec::new();
+        for button in model.stages.iter().flat_map(|stage| &stage.buttons) {
+            // One that only leaves for another site is for whoever opens the
+            // page.
+            let Some(on_press) = &button.on_press else {
+                continue;
+            };
+            if out.iter().any(|held| held.route == *on_press) {
+                continue;
+            }
+            let run = self.found(on_press).and_then(|route| route.run.as_ref());
+            let mut people = kinds.to_vec();
+            if open && let Some(run) = run.filter(|run| run.generated.is_none() && !run.query) {
+                let name = self.lookup.canonical_name(&run.name);
+                people.extend(
+                    named_for(self.db, self.project, &name, &model.entity)
+                        .into_iter()
+                        .filter_map(|who| self.called(who)),
+                );
+            }
+            let mut named: Vec<Person> = Vec::new();
+            for person in people {
+                if self.lets(run, &model.entity, &person.who)
+                    && !named.iter().any(|held| held.who == person.who)
+                {
+                    named.push(person);
+                }
+            }
+            out.push(Pressers {
+                route: on_press.clone(),
+                // One kind of person opens the page, and may use every
+                // button on it.
+                everyone: (!open && kinds.len() < 2)
+                    || self.lets(run, &model.entity, &ActionWho::Signed),
+                people: named,
+            });
+        }
+        out
     }
 
     /// `who` with the name policy writes them by.
@@ -443,7 +522,12 @@ impl Reader<'_> {
                     continue;
                 }
                 let helps = held.buttons.iter().any(|button| {
-                    self.found(&button.on_press).is_some_and(|route| {
+                    // Someone who leaves for another site does their part
+                    // there.
+                    let Some(on_press) = &button.on_press else {
+                        return true;
+                    };
+                    self.found(on_press).is_some_and(|route| {
                         self.lets(route.run.as_ref(), &model.entity, &person.who)
                             && route.run.as_ref().is_some_and(|run| {
                                 !moves(
@@ -492,7 +576,7 @@ impl Reader<'_> {
                     .buttons
                     .iter()
                     .find(|button| button.name == name)
-                    .and_then(|button| self.found(&button.on_press))
+                    .and_then(|button| self.found(button.on_press.as_deref()?))
                 else {
                     continue;
                 };

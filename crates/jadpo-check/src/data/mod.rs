@@ -5475,6 +5475,8 @@ pub struct TransitionRule {
     /// Whether its `when:` can refuse a visible record: a rule it can
     /// break, keyed `Entity.transition` in `conflict:`.
     pub guarded: bool,
+    /// Whether its `when:` was refused where it is written.
+    pub unread: bool,
     /// The fields it sets.
     pub sets: Vec<String>,
     /// Each with its fixed value, as written (chunk Q17).
@@ -5589,6 +5591,7 @@ pub fn write_rules<'db>(
             .map(|t| TransitionRule {
                 name: t.name.clone(),
                 guarded: t.guarded,
+                unread: t.unread,
                 sets: t.set.iter().map(|(field, _)| field.clone()).collect(),
                 values: t.set.clone(),
             })

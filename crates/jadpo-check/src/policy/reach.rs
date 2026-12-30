@@ -730,6 +730,49 @@ fn entry_meets(entry: &ActionWho, entity: &str, who: &ActionWho) -> bool {
     }
 }
 
+/// Each person, by a field of `entity` or by a role, that policy names for
+/// what the action called `run` does: its own line's where it is listed,
+/// and otherwise the grants of what it writes.
+pub(crate) fn named_for(db: &dyn Db, project: Project, run: &str, entity: &str) -> Vec<ActionWho> {
+    let access = Policies::new(db, project);
+    let mut out: Vec<ActionWho> = Vec::new();
+    if let Some(line) = access.root().action(run) {
+        out.extend(line.who.iter().cloned());
+    } else {
+        let (reached, _) = reached(db, project, &access, run, false);
+        for reach in reached.iter().filter(|reach| reach.effect != Effect::Read) {
+            for grant in &reach.grants {
+                out.extend(match grant.unconditional() {
+                    Grant::Caller { field, kind } => Some(ActionWho::Field {
+                        entity: reach.entity.clone(),
+                        field: field.clone(),
+                        kind: *kind,
+                    }),
+                    Grant::Role {
+                        membership, role, ..
+                    } => Some(ActionWho::Role {
+                        membership: membership.clone(),
+                        role: role.clone(),
+                    }),
+                    _ => None,
+                });
+            }
+        }
+    }
+    let mut seen: Vec<ActionWho> = Vec::new();
+    for who in out {
+        let named = match &who {
+            ActionWho::Field { entity: on, .. } => on == entity,
+            ActionWho::Role { .. } => true,
+            _ => false,
+        };
+        if named && !seen.contains(&who) {
+            seen.push(who);
+        }
+    }
+    seen
+}
+
 /// Whether the action, or with `true` the query, called `run` lets `who`
 /// in on a page that follows a record of `entity` (area 22, "Who sees
 /// what"): its own line where it is listed, and otherwise the grants of

@@ -49,12 +49,16 @@ pub mod account_chooser;
 pub mod address;
 #[cfg(test)]
 mod blank_body;
+mod board;
 mod client_metadata;
+mod component;
 pub(crate) mod confirmation;
 pub mod cors;
+mod counts;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
+mod forms;
 pub mod grants;
 #[cfg(test)]
 mod guarantees;
@@ -63,17 +67,26 @@ pub mod idempotency;
 pub mod identity;
 #[cfg(test)]
 mod int_forms;
+mod kept;
+mod leaving;
+mod listing;
 #[cfg(feature = "testing")]
 pub mod local_issuer;
+mod look;
 pub mod magic_links;
 mod mcp;
 pub mod oauth_provider;
+mod pages;
 pub(crate) mod passkeys;
+mod photo;
 pub mod privacy;
 pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
+pub(crate) mod reports;
+mod script;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
+mod sign_in_page;
 pub mod signed;
 pub mod test_passkeys;
 #[cfg(feature = "testing")]
@@ -87,8 +100,8 @@ use std::collections::BTreeMap;
 
 pub use jadpo_std::http::BODY_LIMIT;
 use jadpo_std::http::{
-    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, RateLimit, RouteLimit, RoutePlan,
-    RouteRateLimit, RouteTable, Run, Segment,
+    ADDRESS_LIMIT, ArgRoot, CALLER_LIMIT, Codec, CodecId, PICTURE_LIMIT, RateLimit, RouteLimit,
+    RoutePlan, RouteRateLimit, RouteTable, Run, Segment,
 };
 use jadpo_std::types::FailurePlan;
 use jadpo_std::{HttpMethod, Idempotency, RateLimitKey};
@@ -102,6 +115,8 @@ use crate::ratelimit::Allowed;
 use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 use idempotency::{Claim, Guard};
+pub use look::FONT;
+pub use script::SCRIPT;
 pub use trie::{Found, Methods, Routes};
 
 /// A request, as a host hands it over.
@@ -592,7 +607,7 @@ async fn served(
         crate::recording::finish(&ctx, app, host, &id, &response);
     }
     if ctx.watching() && host.keeps_timelines() {
-        hand_on_timeline(&ctx, host, &id, response.path());
+        hand_on_timeline(&ctx, app, host, &id, response.path());
     }
     response
 }
@@ -679,12 +694,14 @@ async fn socket_checked(
 #[inline(never)]
 fn hand_on_timeline(
     ctx: &Ctx<'_>,
+    app: &App<'_>,
     host: &dyn Host,
     id: &str,
     path: Option<&crate::path_ids::PathId>,
 ) {
     if let Some(mut timeline) = ctx.timeline() {
         timeline.path = path.cloned();
+        timeline.page = reports::shown(ctx, app).map(Box::new);
         host.timeline_kept(id, timeline);
     }
 }
@@ -754,6 +771,13 @@ async fn answer_request(
         crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
+    if ctx.trail().is_some() {
+        reports::settle(ctx, app, request, &mut response);
+        // Only for a report about to be written, and never on the answer.
+        if reports::recovers(ctx) {
+            crate::boxed(|| reports::recover(ctx, app)).await;
+        }
+    }
     response.client = ctx.client().map(str::to_string);
     response.refused = ctx.take_sign_in_refused();
     if scope != cors::Scope::None {
@@ -910,6 +934,13 @@ async fn respond(
         response.route = Some(app.routes.health_label(readiness));
         return response;
     }
+    // What its pages are drawn with (area 22).
+    if let Some(font) = look::font(request, executor.plan().font) {
+        return font;
+    }
+    if let Some(script) = script::file(request, app.table, executor.plan().script) {
+        return script;
+    }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything
     // in it is read, whatever credential it carries.
@@ -960,6 +991,49 @@ async fn respond(
         response.route = app.routes.erasure_log_label();
         return response;
     }
+    // A page is what its route answers this request, drawn, and what is
+    // sent to it goes to one of its buttons' routes (area 22).
+    if let Found::Page(number) = found {
+        if ready.is_some() {
+            reports::start(ctx, reports::Drawn::Page(number));
+        }
+        return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
+            .await;
+    }
+    if let Found::Form(number) = found {
+        if ready.is_some() {
+            reports::start(ctx, reports::Drawn::Form(number));
+        }
+        return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
+            .await;
+    }
+    if let Found::SignIn { link } = found {
+        return crate::boxed(|| {
+            sign_in_page::answer(app, executor, ctx, request, request_id, link)
+        })
+        .await;
+    }
+    limited_request(app, executor, ctx, request, request_id, found).await
+}
+
+/// Answers `request` with the route `found`, counting it against its
+/// limits.
+async fn limited_request(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    found: Found,
+) -> Response {
+    // Which route a page's request calls, for its report (chunk PG12).
+    let called = match found {
+        Found::Route { route, .. } if ctx.trail().is_some() => route,
+        _ => None,
+    };
+    if called.is_some() {
+        reports::calling(ctx);
+    }
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against
     // its address, here. A route with a limit of its own (`rate_limit:`,
@@ -977,6 +1051,9 @@ async fn respond(
         _ => None,
     };
     if let Some(response) = limited {
+        if let Some(number) = called {
+            reports::called(ctx, app, number, &response);
+        }
         return response;
     }
     let mut response =
@@ -988,6 +1065,9 @@ async fn respond(
         response = limited;
     }
     response.counted = false;
+    if let Some(number) = called {
+        reports::called(ctx, app, number, &response);
+    }
     response
 }
 
@@ -995,12 +1075,19 @@ async fn respond(
 /// counts it: an IPv6 client by its /64 ([`address::counted_as`]), on
 /// every route this guards, the magic-link and passkey routes among them.
 async fn by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
-    let key = format!(
-        "address {}",
-        ctx.client()
-            .map_or_else(|| "unknown".to_string(), address::counted_as)
-    );
+    let key = format!("address {}", client_address(ctx));
     counted(ctx, &key, ADDRESS_LIMIT, request_id).await
+}
+
+/// 429 when `request`'s address has loaded its allowance of pictures.
+async fn pictures_by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
+    let key = format!("pictures address {}", client_address(ctx));
+    counted(ctx, &key, PICTURE_LIMIT, request_id).await
+}
+
+fn client_address(ctx: &Ctx<'_>) -> String {
+    ctx.client()
+        .map_or_else(|| "unknown".to_string(), address::counted_as)
 }
 
 /// The limit the found route writes with `rate_limit:`, its own or its
@@ -1019,12 +1106,7 @@ fn own_limit<'a>(app: &App<'a>, found: &Found) -> Option<&'a RouteLimit> {
 
 /// 429 when `request`'s address has used `own`'s allowance.
 async fn own_by_address(ctx: &Ctx<'_>, own: &RouteRateLimit, request_id: &str) -> Option<Response> {
-    let key = format!(
-        "{} address {}",
-        own.counted,
-        ctx.client()
-            .map_or_else(|| "unknown".to_string(), address::counted_as)
-    );
+    let key = format!("{} address {}", own.counted, client_address(ctx));
     counted(ctx, &key, own.limit, request_id).await
 }
 
@@ -1863,6 +1945,11 @@ async fn run_route(
         }
     };
     response.counted = response.counted || was_counted || ctx.caller().is_some();
+    // Who reads the page this is drawn as, while the caller is known.
+    if let Some(reader) = ctx.take_page() {
+        response =
+            crate::boxed(|| pages::read_by(app, ctx, request, request_id, reader, response)).await;
+    }
     ctx.set_caller(None);
     response
 }

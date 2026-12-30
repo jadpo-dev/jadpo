@@ -51,9 +51,19 @@ pub const DECLARATION_KEYWORDS: &[SyntaxKind] = &[
 
 /// The words that start a declaration only where one is written
 /// ([`contextual_decl`]): `test "..."`, `seed`, `package`, `resource`,
-/// `provide`, `tools` and `journey`.
+/// `provide`, `tools`, `journey`, `page`, `board` and
+/// `component`.
 pub const CONTEXTUAL_DECLARATIONS: &[&str] = &[
-    "test", "seed", "package", "resource", "provide", "tools", "journey",
+    "test",
+    "seed",
+    "package",
+    "resource",
+    "provide",
+    "tools",
+    "journey",
+    "page",
+    "board",
+    "component",
 ];
 
 /// The reserved words that start a statement ([`block_item`]).
@@ -139,7 +149,7 @@ pub(crate) fn template(p: &mut Parser<'_>) {
     let m = p.start();
     template_body(p);
     while !p.at_eof() {
-        // A stray `{{ else }}` or `{{ end }}` at the top level.
+        // A stray `{{ else }}`, `{{ /if }}` or `{{ /for }}` at the top level.
         let (start, end) = p.range();
         let tag = template_tag_text(p);
         p.push_error(
@@ -151,7 +161,7 @@ pub(crate) fn template(p: &mut Parser<'_>) {
             )
             .label("nothing to close here")
             .reason(
-                "`{{ else }}` and `{{ end }}` belong to an `{{ if }}` or `{{ for }}` above them.",
+                "`{{ else }}` and `{{ /if }}` belong to an `{{ if }}` above them, and `{{ /for }}` to a `{{ for }}`.",
             )
             .next(format!(
                 "Remove `{{{{ {tag} }}}}`, or add the `{{{{ if }}}}` it belongs to"
@@ -207,6 +217,8 @@ fn expected_declaration(p: &mut Parser<'_>) {
                 "subscriber",
                 "tools",
                 "journey",
+                "page",
+                "component",
             ]
             .iter(),
         );
@@ -470,6 +482,8 @@ fn contextual_decl(p: &Parser<'_>, n: usize) -> Option<SyntaxKind> {
         "provide" if next == IDENT && p.nth(n + 2) == L_BRACE => PROVIDE_DECL,
         "tools" if next == IDENT && p.nth(n + 2) == L_BRACE => TOOLS_DECL,
         "journey" if next == IDENT && p.nth(n + 2) == L_BRACE => JOURNEY_DECL,
+        "page" | "board" if next == IDENT && p.nth(n + 2) == L_BRACE => PAGE_DECL,
+        "component" if next == IDENT && p.nth(n + 2) == L_BRACE => COMPONENT_DECL,
         "metric" if next == IDENT && p.nth(n + 2) == EQ => METRIC_DECL,
         _ if next == L_BRACE && SINGLETONS.contains(&word) => SINGLETON_DECL,
         _ => return None,
@@ -584,21 +598,29 @@ fn decl(p: &mut Parser<'_>) {
                 m.complete(p, PACKAGE_DECL);
             }
             Some(METRIC_DECL) => metric_decl(p, m),
-            Some(kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL | JOURNEY_DECL)) => {
+            Some(
+                kind @ (RESOURCE_DECL | PROVIDE_DECL | TOOLS_DECL | JOURNEY_DECL | PAGE_DECL
+                | COMPONENT_DECL),
+            ) => {
                 p.bump_remap(match kind {
                     RESOURCE_DECL => RESOURCE_KW,
                     PROVIDE_DECL => PROVIDE_KW,
                     TOOLS_DECL => TOOLS_KW,
-                    _ => JOURNEY_KW,
+                    JOURNEY_DECL => JOURNEY_KW,
+                    _ if p.at_word("board") => BOARD_KW,
+                    PAGE_DECL => PAGE_KW,
+                    _ => COMPONENT_KW,
                 });
                 name(p, "this declaration");
-                p.in_page = kind == JOURNEY_DECL;
+                p.in_page = matches!(kind, JOURNEY_DECL | PAGE_DECL);
                 body_start(p, true);
                 p.in_page = false;
                 m.complete(p, kind);
             }
             Some(_) => {
                 let translations = p.at_word("translations");
+                // `keeps:` names a route too (area 22).
+                p.in_page = p.at_word("application");
                 p.bump(IDENT);
                 member_list(
                     p,
@@ -608,6 +630,7 @@ fn decl(p: &mut Parser<'_>) {
                         Members::Declaration
                     },
                 );
+                p.in_page = false;
                 m.complete(p, SINGLETON_DECL);
             }
             None if habits::function_keyword_at(p, 0).is_some() => {
@@ -3599,7 +3622,7 @@ fn template_tag_text(p: &Parser<'_>) -> String {
         words.push(p.nth_text(i).to_string());
         i += 1;
     }
-    words.join(" ")
+    words.join(" ").replace("/ ", "/")
 }
 
 fn skip_template_tag(p: &mut Parser<'_>) {
@@ -3618,9 +3641,15 @@ fn at_tag_word(p: &Parser<'_>, word: &str) -> bool {
     p.at(L_DBRACE) && p.nth_word(1, word)
 }
 
-/// Parts up to the end of the input, or to an `{{ else }}` or `{{ end }}`
-/// when inside a block. Past the depth limit, the rest of the template is
-/// skipped without recursing.
+/// Whether a tag closes a block: `{{ /if }}`, `{{ /for }}`, or `{{ end }}`,
+/// which once closed both and is still read, to say what does now.
+fn at_end_tag(p: &Parser<'_>) -> bool {
+    at_tag(p, SLASH) || at_tag_word(p, "end")
+}
+
+/// Parts up to the end of the input, or to an `{{ else }}` or the tag that
+/// closes a block when inside one. Past the depth limit, the rest of the
+/// template is skipped without recursing.
 fn template_body(p: &mut Parser<'_>) {
     let m = p.start();
     if !p.enter() {
@@ -3631,7 +3660,7 @@ fn template_body(p: &mut Parser<'_>) {
         return;
     }
     while !p.at_eof() {
-        if at_tag(p, ELSE_KW) || at_tag_word(p, "end") {
+        if at_tag(p, ELSE_KW) || at_end_tag(p) {
             break;
         }
         match p.current() {
@@ -3709,7 +3738,7 @@ fn template_if(p: &mut Parser<'_>) {
         template_body(p);
         branch.complete(p, TEMPLATE_ELSE);
     }
-    end_tag(p, open, "if");
+    end_tag(p, open, IF_KW, "if");
     m.complete(p, TEMPLATE_IF);
 }
 
@@ -3735,30 +3764,49 @@ fn template_for(p: &mut Parser<'_>) {
     close_template_tag(p);
     tag.complete(p, TEMPLATE_FOR_TAG);
     template_body(p);
-    end_tag(p, open, "for");
+    end_tag(p, open, FOR_KW, "for");
     m.complete(p, TEMPLATE_FOR);
 }
 
-fn end_tag(p: &mut Parser<'_>, open: (u32, u32), what: &str) {
-    if at_tag_word(p, "end") {
+fn end_tag(p: &mut Parser<'_>, open: (u32, u32), word: SyntaxKind, what: &str) {
+    if at_tag(p, SLASH) && p.nth(2) == word {
         let tag = p.start();
         p.bump(L_DBRACE);
-        p.bump_remap(END_KW);
+        p.bump(SLASH);
+        p.bump(word);
         close_template_tag(p);
         tag.complete(p, TEMPLATE_END_TAG);
         return;
     }
+    if at_tag_word(p, "end") {
+        let (start, end) = p.nth_range(1);
+        let error = SyntaxError::new(
+            &rule::SYNTAX_UNEXPECTED_TOKEN,
+            format!("This `{{{{ {what} }}}}` is closed by `{{{{ /{what} }}}}`"),
+            start,
+            end,
+        )
+        .label("doesn't say what it closes")
+        .reason("The tag that closes a block says which block it closes, as an HTML tag does.")
+        .next(format!("Write `{{{{ /{what} }}}}`"))
+        .edit(TextEdit::replace(start, end, format!("/{what}")));
+        p.push_error(error);
+        let e = p.start();
+        skip_template_tag(p);
+        e.complete(p, ERROR);
+        return;
+    }
     let error = SyntaxError::new(
         &rule::SYNTAX_UNEXPECTED_TOKEN,
-        format!("This `{{{{ {what} }}}}` has no `{{{{ end }}}}`"),
+        format!("This `{{{{ {what} }}}}` has no `{{{{ /{what} }}}}`"),
         open.0,
         open.1,
     )
     .label("never closed")
     .reason(format!(
-        "Every `{{{{ {what} }}}}` block ends with `{{{{ end }}}}`."
+        "Every `{{{{ {what} }}}}` block ends with `{{{{ /{what} }}}}`, inside the block around it."
     ))
-    .next("Add `{{ end }}` where the block ends");
+    .next(format!("Add `{{{{ /{what} }}}}` where the block ends"));
     p.push_error(error);
 }
 

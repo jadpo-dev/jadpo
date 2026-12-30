@@ -1,0 +1,1479 @@
+//! General pages (area 22, "General pages"; chunk PG7): a `page` follows no
+//! record through stages. It shows a list one of the app's `GET` routes
+//! returns, searched by what that route takes and each row opening another
+//! page, or one record; and it can link to the app's other pages.
+//!
+//! Where a page leads is written as an address, so it is held to the
+//! project's pages once each has been read ([`link_problems`]).
+
+use std::sync::Arc;
+
+use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
+use jadpo_diag::{Diagnostic, Span, nearest, rule};
+use jadpo_syntax::ast::{self, Decl, Expr};
+
+use super::board::{self, Board, SortModel};
+use super::button::{self, ButtonModel, Look};
+use super::components::uses::{Page, UseModel, used};
+use super::form::{FieldModel, required};
+use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
+use crate::lookups::Lookup;
+use crate::routes::{RouteModel, Segment, path_text};
+use crate::tree;
+use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
+
+/// What a `page` holds.
+pub const ITEMS: [&str; 14] = [
+    "path",
+    "load",
+    "sections",
+    "refresh_on",
+    "find_by",
+    "found",
+    "sort",
+    "rows",
+    "each",
+    "photo",
+    "show",
+    "actions",
+    "component",
+    "links",
+];
+
+/// What a page has only when it loads something.
+const LOADED: [&str; 10] = [
+    "found",
+    "sort",
+    "refresh_on",
+    "find_by",
+    "rows",
+    "each",
+    "photo",
+    "show",
+    "actions",
+    "component",
+];
+
+const COUNTED: Named = Named {
+    item: "from",
+    takes: Takes::Get,
+    example: "GET",
+    reason: "A link says how many there are of what it leads to, as one of the app's `GET` routes counts them.",
+};
+
+/// What a page will hold, each a later chunk's.
+const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
+
+/// A link at the foot of a page, to another of the app's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Link {
+    pub name: String,
+    pub segments: Vec<Segment>,
+    /// The button it looks like, when it looks like one.
+    pub look: Option<Look>,
+    /// How many of something it says there are.
+    pub count: Option<Count>,
+}
+
+/// How many of something a link on every page leads to.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Count {
+    /// The route that says it, as `jadpo routes` prints it, what that
+    /// returns, and the field of it that holds the number.
+    pub from: String,
+    pub output: String,
+    pub shows: String,
+}
+
+/// `found:`: how many there are of what a list shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Found {
+    /// The route that counts them, as `jadpo routes` prints it.
+    pub load: String,
+    /// The type it returns, whose fields the words may write.
+    pub output: String,
+}
+
+const FOUND: Named = Named {
+    item: "found",
+    takes: Takes::Get,
+    example: "GET",
+    reason: "How many there are is what one of the app's `GET` routes returns, since a page of a list holds only some of them.",
+};
+
+/// Where a page leads: another page's address, and the field that gives
+/// each of its placeholders.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Opens {
+    pub segments: Vec<Segment>,
+    pub from: Vec<(String, String)>,
+}
+
+/// The rows of a list, and what each is for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Listing {
+    /// The record's field that holds them; `None` when they are all the
+    /// route returns.
+    pub field: Option<String>,
+    /// What each row is.
+    pub item: String,
+    /// The page each row opens.
+    pub opens: Option<Opens>,
+    /// The field each has a picture in.
+    pub photo: Option<String>,
+    /// The fields each shows beside their names.
+    pub facts: Vec<String>,
+    /// What can be done with each.
+    pub buttons: Vec<ButtonModel>,
+}
+
+/// What a page shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Shows {
+    /// One record, and what can be done with it.
+    Record {
+        output: String,
+        photo: Option<String>,
+        /// The answer of one of its buttons whose choice's picture takes
+        /// that one's place.
+        follows: Option<String>,
+        facts: Vec<String>,
+        buttons: Vec<ButtonModel>,
+        rows: Option<Listing>,
+    },
+    List {
+        rows: Listing,
+        /// The field of the route's input that asks for the rows after the
+        /// ones shown, when the route returns a `Page`.
+        after: Option<String>,
+    },
+    /// A board's cards.
+    Board(Board),
+    /// A list its component draws: what each item is, and what asks for the
+    /// items after those shown.
+    Drawn { item: String, after: Option<String> },
+    /// Words alone, and the name of each section of them under its own.
+    Words { sections: Vec<String> },
+}
+
+/// One page, without positions.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PageModel {
+    pub name: String,
+    pub segments: Vec<Segment>,
+    /// The route it reads, as `jadpo routes` prints it; `None` for a page
+    /// of words alone.
+    pub load: Option<String>,
+    /// The `WEBSOCKET` route whose messages bring it up to date.
+    pub refresh_on: Option<Vec<Segment>>,
+    /// The type that route is searched by.
+    pub input: Option<String>,
+    /// The answers it is searched by: fields of the route's input.
+    pub find_by: Vec<FieldModel>,
+    /// What counts them all.
+    pub found: Option<Found>,
+    /// Whether what it shows is something the browser keeps, which it may
+    /// have none of yet.
+    pub keeps: bool,
+    pub shows: Shows,
+    /// The orders its list can be put in; the first is the one it starts
+    /// in.
+    pub sort: Vec<SortModel>,
+    /// The app's own component it is drawn with, given what it loads.
+    pub component: Option<UseModel>,
+    /// Each link by name, and the address it opens.
+    pub links: Vec<Link>,
+}
+
+/// One page read from its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageRead {
+    pub name: String,
+    /// `None` when anything in it is wrong.
+    pub model: Option<Arc<PageModel>>,
+    pub address: Option<(Vec<Segment>, Span)>,
+    /// Where its words are missed: its `load:`, or its name.
+    pub at: Span,
+    /// Every address it leads to and where that is written.
+    pub leads: Vec<(Opens, Option<String>, Span)>,
+    /// The component its `component:` names.
+    pub uses: Option<String>,
+    pub problems: Vec<Diagnostic>,
+}
+
+/// The pages one file declares.
+#[salsa::tracked(returns(ref))]
+pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
+    let items = item_tree(db, file);
+    if !items.items.iter().any(|item| item.kind == ItemKind::Page) {
+        return Vec::new();
+    }
+    let Some(source) = tree::source(db, file) else {
+        return Vec::new();
+    };
+    let ownership = &location(db, project, file).ownership;
+    let lookup = Lookup::within(db, project, ownership);
+    let mut out = Vec::new();
+    for item in items.items.iter().filter(|i| i.kind == ItemKind::Page) {
+        let Some(Decl::PageDecl(decl)) = tree::decl_at(&source, item.index) else {
+            continue;
+        };
+        let mut reader = Reader {
+            db,
+            project,
+            lookup: &lookup,
+            path: file.path(db),
+            out: Vec::new(),
+            leads: Vec::new(),
+        };
+        let mut read = reader.general(&decl, &item.name);
+        read.model = read.model.filter(|_| reader.out.is_empty());
+        read.leads = reader.leads;
+        read.problems = reader.out;
+        out.push(read);
+    }
+    out
+}
+
+/// Every page of the project that reads.
+pub fn models(db: &dyn Db, project: Project) -> impl Iterator<Item = &Arc<PageModel>> {
+    project
+        .files(db)
+        .iter()
+        .flat_map(move |file| pages_in(db, project, *file))
+        .filter_map(|read| read.model.as_ref())
+}
+
+/// The addresses pages lead to that no page of the app is at, or that a
+/// row's field can't fill.
+pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    // Each address, and the route that types its placeholders.
+    let mut known: Vec<(&[Segment], Option<&str>)> = Vec::new();
+    for file in project.files(db) {
+        for read in journeys_in(db, project, *file) {
+            let Some((segments, _)) = &read.address else {
+                continue;
+            };
+            let load = read.model.as_ref().map(|model| model.load.as_str());
+            known.push((segments, load));
+            if read.model.as_ref().is_none_or(|model| model.form.is_some()) {
+                known.push((form_address(segments), None));
+            }
+        }
+        for read in pages_in(db, project, *file) {
+            if let Some((segments, _)) = &read.address {
+                known.push((
+                    segments,
+                    read.model.as_ref().and_then(|model| model.load.as_deref()),
+                ));
+            }
+        }
+    }
+    let same = |a: &[Segment], b: &[Segment]| path_text(a) == path_text(b);
+    let groups = crate::routes::groups(db, project);
+    let leads = project.files(db).iter().flat_map(|file| {
+        let journeys = journeys_in(db, project, *file).iter();
+        let pages = pages_in(db, project, *file).iter();
+        journeys
+            .map(|read| &read.leads)
+            .chain(pages.map(|read| &read.leads))
+    });
+    let every_page = super::site(db, project).iter().map(|site| &site.leads);
+    for leads in leads.chain(every_page) {
+        for (opens, item, span) in leads {
+            let Some((_, load)) = known
+                .iter()
+                .find(|(segments, _)| same(segments, &opens.segments))
+            else {
+                let written = path_text(&opens.segments);
+                let paths: Vec<String> = known.iter().map(|(held, _)| path_text(held)).collect();
+                let near = nearest(&written, paths.iter().map(String::as_str));
+                let problem = Diagnostic::new(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("No page of the app is at `{written}`"),
+                )
+                .at(span.clone(), "leads nowhere")
+                .reason("Someone who follows it would be told there is no such page.");
+                out.push(match near {
+                    Some(near) => problem
+                        .next(format!("Use `{near}`"))
+                        .edit(span.clone(), near),
+                    None => problem
+                        .next("Write the `path:` of a page or a journey, or a journey's form"),
+                });
+                continue;
+            };
+            let (Some(item), Some(load)) = (item, load) else {
+                continue;
+            };
+            let Some((_, route)) = groups.routes().find(|(_, route)| route.label() == *load) else {
+                continue;
+            };
+            let lookup = Lookup::new(db, project);
+            for (name, field) in &opens.from {
+                let wanted = route.segments.iter().find_map(|segment| match segment {
+                    Segment::Param { name: held, ty } if held == name => Some(ty),
+                    _ => None,
+                });
+                let given = lookup
+                    .fields(item)
+                    .and_then(|fields| fields.iter().find(|held| held.name == *field));
+                if let (Some(wanted), Some(given)) = (wanted, given)
+                    && *wanted != given.declared
+                    && *wanted != Ty::Error
+                {
+                    out.push(
+                        Diagnostic::new(
+                            &rule::PAGE_LINK_INVALID,
+                            format!("`{item}.{field}` doesn't name what the page's `{{{name}}}` does"),
+                        )
+                        .at(span.clone(), "another kind of value")
+                        .reason("The page a row opens reads its record by the value in its address, so both have the same type.")
+                        .next(format!("Add `{name}` to `{item}`, with the type `{load}` takes")),
+                    );
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a page can show a field's value beside its name.
+pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
+    if let Ty::Named(name) = lookup.structure(ty)
+        && let Some(Def::Enum { variants }) = lookup.def(&name)
+    {
+        return variants
+            .iter()
+            .all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty));
+    }
+    matches!(
+        lookup.representation(ty),
+        Some(
+            Prim::Text
+                | Prim::PresentationText
+                | Prim::Int
+                | Prim::Decimal
+                | Prim::Money
+                | Prim::Bool
+                | Prim::CalendarDate
+                | Prim::Instant
+                | Prim::Duration
+        )
+    )
+}
+
+impl<'a> Reader<'a> {
+    fn general(&mut self, decl: &ast::PageDecl, name: &str) -> PageRead {
+        let at = decl
+            .name()
+            .map_or_else(|| self.span(decl), |name| self.span(&name));
+        let mut read = PageRead {
+            name: name.to_string(),
+            model: None,
+            address: None,
+            at: at.clone(),
+            leads: Vec::new(),
+            uses: None,
+            problems: Vec::new(),
+        };
+        let boards = decl.kind().is_some_and(|word| word.text() == "board");
+        let items = match boards {
+            true => self.items(decl.member_list(), "a board", &board::ITEMS, &board::LATER),
+            false => self.items(decl.member_list(), "a page", &ITEMS, &LATER),
+        };
+        let get = |item: &str| {
+            items
+                .iter()
+                .find(|(held, _, _)| *held == item)
+                .map(|(_, member, span)| (member, span.clone()))
+        };
+        for (item, why, next) in [
+            (
+                "path",
+                "A page has an address people can open, share and come back to.",
+                "Add `path: /<name>`",
+            ),
+            (
+                "load",
+                "A page shows what one of the app's routes returns, so the route's checks always apply.",
+                "Add `load: GET /<path>`",
+            ),
+        ] {
+            // A page of words alone loads nothing.
+            let plain = item == "load" && !boards && LOADED.iter().all(|item| get(item).is_none());
+            if get(item).is_none() && !plain {
+                self.report(
+                    &rule::JOURNEY_ITEM_INVALID,
+                    format!("`{name}` has no `{item}:`"),
+                    (at.clone(), "not given"),
+                    why,
+                    next,
+                );
+            }
+        }
+        read.address = get("path").and_then(|(member, _)| self.address(member));
+        let links = match get("links") {
+            Some((member, _)) => self.links(member, false),
+            None => Vec::new(),
+        };
+        let Some((member, key)) = get("load") else {
+            let sections = match get("sections") {
+                Some((member, _)) => self.sections(member),
+                None => Vec::new(),
+            };
+            if let Some((segments, span)) = read.address.clone() {
+                if let Some(param) = params(&segments).first() {
+                    self.report(
+                        &rule::JOURNEY_ROUTE_INVALID,
+                        format!("Nothing uses `{{{param}}}` in the path of `{name}`"),
+                        (span, "the page loads nothing"),
+                        "A page with no `load:` says the same whatever its address holds, so an address that names nothing would look like a page.",
+                        format!("Remove `{{{param}}}`, or add the `load:` that needs it"),
+                    );
+                }
+                read.model = Some(Arc::new(PageModel {
+                    name: name.to_string(),
+                    segments,
+                    load: None,
+                    refresh_on: None,
+                    input: None,
+                    find_by: Vec::new(),
+                    found: None,
+                    keeps: false,
+                    sort: Vec::new(),
+                    shows: Shows::Words { sections },
+                    component: None,
+                    links,
+                }));
+            }
+            return read;
+        };
+        if let Some((_, span)) = get("sections") {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` is for a page that loads nothing",
+                (span, "this page has a `load:`"),
+                "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
+                "Remove `sections:`, or put them on a page of their own and link to it",
+            );
+        }
+        read.at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let load_at = read.at.clone();
+        let Some((load, route)) = self.route(member, key, &LOAD) else {
+            return read;
+        };
+        let has = read
+            .address
+            .as_ref()
+            .map(|(segments, _)| params(segments))
+            .unwrap_or_default();
+        let kept = super::kept_records(self.db, self.project);
+        let mut keeps = false;
+        let mut missing = None;
+        for name in params(&route.segments) {
+            if has.contains(&name) {
+                continue;
+            }
+            if kept.fills(route, name) {
+                keeps = true;
+            } else {
+                missing = missing.or(Some(name));
+            }
+        }
+        if let Some(missing) = missing.filter(|_| read.address.is_some()) {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `load:` its `{{{missing}}}`"),
+                (load_at, "needs a value"),
+                "What a route needs in its path comes from the page's own address, or from what the browser keeps.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or in `keeps:` in `application {{ }}`"),
+            );
+            return read;
+        }
+        let path: Vec<Segment> = read
+            .address
+            .iter()
+            .flat_map(|(segments, _)| segments.clone())
+            .collect();
+        let refresh_on =
+            get("refresh_on").and_then(|(member, key)| self.refresh_on(member, key, Some(&path)));
+        let find_by = self.find_by(get("find_by"), route, load_at.clone());
+        let listed = match &route.output {
+            Some(Ty::List(item)) => Some((item.as_ref(), false)),
+            Some(Ty::Opaque(name, args)) if name == "Page" && args.len() == 1 => {
+                Some((&args[0], true))
+            }
+            _ => None,
+        };
+        let component = match get("component") {
+            Some((member, key)) => {
+                if let Some((_, span)) = get("each") {
+                    self.report(
+                        &rule::COMPONENT_USE_INVALID,
+                        "A page has `each:` or `component:`, not both",
+                        (span, "the component draws the list"),
+                        "Both say what the list the page loads looks like.",
+                        "Remove `each:`, and link to a row's page from the component's template",
+                    );
+                }
+                read.uses = used(member);
+                let page = Page {
+                    segments: read
+                        .address
+                        .as_ref()
+                        .map(|(segments, _)| segments.as_slice())
+                        .unwrap_or_default(),
+                    route,
+                };
+                let found = self.uses(member, key, &page);
+                // What is wrong with it is told here, or where it is
+                // declared.
+                let Some(found) = found else {
+                    return read;
+                };
+                Some(found)
+            }
+            None => None,
+        };
+        let shows = match (listed, &route.output) {
+            (Some((Ty::Named(item), paged)), _) if boards => {
+                let after = match paged {
+                    true => self.after(route, load_at),
+                    false => None,
+                };
+                Shows::Board(self.board(&get, item, &path, &load, (paged, after)))
+            }
+            _ if boards => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{load}` doesn't return a list"),
+                    (load_at, "nothing to make cards of"),
+                    "A board shows a card for each record its route returns.",
+                    "Name a route whose `output:` is a `List` of an `Output`, or write a `page`",
+                );
+                return read;
+            }
+            (Some((Ty::Named(item), paged)), _) if component.is_some() => {
+                self.about_one(&get, &load);
+                Shows::Drawn {
+                    item: item.clone(),
+                    after: match paged {
+                        true => self.after(route, load_at),
+                        false => None,
+                    },
+                }
+            }
+            (Some((Ty::Named(item), paged)), _) => {
+                self.about_one(&get, &load);
+                let after = match paged {
+                    true => self.after(route, load_at),
+                    false => None,
+                };
+                Shows::List {
+                    rows: self.each(get("each"), None, item, &path, None),
+                    after,
+                }
+            }
+            (None, Some(Ty::Named(output))) => {
+                let rows = get("rows")
+                    .and_then(|(member, key)| self.rows(member, key, output))
+                    .map(|(field, item)| self.each(get("each"), Some(field), &item, &path, None));
+                if let Some((_, span)) = get("each")
+                    && get("rows").is_none()
+                {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`each:` is about a list's rows, and `{load}` returns one record"),
+                        (span, "no rows"),
+                        "`each:` says what a row of a list opens, and what can be done with it.",
+                        format!("Add `rows: {output}.<field>` to list one of its fields, or load a route that returns a `List` or a `Page`"),
+                    );
+                }
+                let facts = match get("show") {
+                    Some((member, _)) => self.facts(member, output),
+                    None => Vec::new(),
+                };
+                let page = button::Page {
+                    segments: &path,
+                    load: Some(&load),
+                    output,
+                    moving: None,
+                    row: false,
+                    card: None,
+                };
+                let before = self.out.len();
+                let buttons = get("actions")
+                    .map(|(member, _)| self.buttons("", member, &page))
+                    .unwrap_or_default();
+                let read = self.out.len() == before;
+                let photo = get("photo").and_then(|(member, key)| {
+                    let (value, held) = opened(member);
+                    let field = self.photo_of(value.as_ref(), key, output)?;
+                    Some((field, self.follows(held, &buttons, read)))
+                });
+                let (photo, follows) = photo.unzip();
+                Shows::Record {
+                    output: output.clone(),
+                    photo,
+                    follows: follows.flatten(),
+                    facts,
+                    buttons,
+                    rows,
+                }
+            }
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{load}` returns nothing a page can show"),
+                    (load_at, "not a record or a list of them"),
+                    "A page shows the fields of an `Output`, or a `List` or a `Page` of them.",
+                    "Name a route whose `output:` is one of those",
+                );
+                return read;
+            }
+        };
+        let sort = match (&shows, listed) {
+            (Shows::Record { .. } | Shows::Words { .. }, _) | (_, None) => {
+                if let Some((_, span)) = get("sort") {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`sort:` is about a list, and `{load}` returns one record"),
+                        (span, "nothing to put in order"),
+                        "`sort:` names the orders people can put a page's list in.",
+                        "Remove `sort:`, or load a route that returns a `List`",
+                    );
+                }
+                Vec::new()
+            }
+            (
+                Shows::Board(Board { item, .. })
+                | Shows::Drawn { item, .. }
+                | Shows::List {
+                    rows: Listing { item, .. },
+                    ..
+                },
+                Some((_, paged)),
+            ) => {
+                let each = if boards { "cards" } else { "rows" };
+                self.sorts(&get, (item, each), &load, paged)
+            }
+        };
+        let listed = matches!(shows, Shows::List { .. } | Shows::Drawn { .. });
+        let found = match get("found") {
+            Some((_, span)) if !listed => {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`found:` is about a list, and `{load}` returns one record"),
+                    (span, "nothing to count"),
+                    "`found:` says how many there are of what a page lists.",
+                    "Remove `found:`, or load a route that returns a `List` or a `Page`",
+                );
+                None
+            }
+            Some((member, key)) => self.counted(member, key, &path, &find_by),
+            None => None,
+        };
+        if let Some((segments, _)) = &read.address {
+            read.model = Some(Arc::new(PageModel {
+                name: name.to_string(),
+                segments: segments.clone(),
+                load: Some(load),
+                refresh_on,
+                input: route.input.clone(),
+                find_by,
+                found,
+                keeps,
+                shows,
+                sort,
+                component,
+                links,
+            }));
+        }
+        read
+    }
+
+    /// The name of each section of a page of words, in order.
+    fn sections(&mut self, member: &ast::Member) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let Some(Expr::ListExpr(list)) = member.value() else {
+            let span = self.span(member);
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` doesn't list the page's sections",
+                (span, "not a list of names"),
+                "Each section has a name, and its heading and text are under that name in the language files.",
+                "Write `sections: [<name>]`",
+            );
+            return out;
+        };
+        for name in list.exprs() {
+            let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&name));
+            let span = self.span(&name);
+            if !matches!(name, Expr::NameRef(_)) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` doesn't name a section"),
+                    (span, "not a name"),
+                    "A section's heading and text are in the language files, under its name.",
+                    "Write a name, such as `sending`",
+                );
+            } else if out.contains(&written) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("The section `{written}` is listed twice"),
+                    (span, "listed again"),
+                    "Its words would be on the page twice.",
+                    format!("Remove one `{written}`"),
+                );
+            } else {
+                out.push(written);
+            }
+        }
+        out
+    }
+
+    /// What a page that loads a list can't have.
+    fn about_one<'m>(
+        &mut self,
+        get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
+        load: &str,
+    ) {
+        for item in ["photo", "show", "actions", "rows"] {
+            if let Some((_, span)) = get(item) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{item}:` is about one record, and `{load}` returns a list"),
+                    (span, "not for a list"),
+                    "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
+                    match item {
+                        "actions" | "photo" => format!("Put `{item}:` in `each:`"),
+                        _ => format!("Remove `{item}:`, or put it on the page a row opens"),
+                    },
+                );
+            }
+        }
+    }
+
+    /// `find_by:`, held to the route's input, and whatever that needs which
+    /// nobody is asked.
+    fn find_by(
+        &mut self,
+        given: Option<(&ast::Member, Span)>,
+        route: &RouteModel,
+        load: Span,
+    ) -> Vec<FieldModel> {
+        let before = self.out.len();
+        let empty: Vec<FieldDef> = Vec::new();
+        let input = route.input.as_deref();
+        let takes = input
+            .and_then(|input| self.lookup.fields(input))
+            .unwrap_or(&empty);
+        let mut asked = Vec::new();
+        let found = match (given, input) {
+            (None, _) => Vec::new(),
+            (Some((_, key)), None) => {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{}` can't be searched", route.label()),
+                    (key, "nothing takes these"),
+                    "A page is searched by what its route's input takes.",
+                    "Give the route an `input:`, or remove `find_by:`",
+                );
+                return Vec::new();
+            }
+            (Some((member, key)), Some(input)) => {
+                let found = self.fields(member, input, takes, &mut asked, None);
+                if found.is_empty() && self.out.len() == before {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        "`find_by:` asks for nothing",
+                        (key.clone(), "no fields"),
+                        "`find_by:` lists what people can narrow the page down by.",
+                        "Write `find_by: [<field>]`, or remove it",
+                    );
+                }
+                if let Some(many) = found.iter().find(|field| field.rows.is_some()) {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`{}` asks how many of each", many.name),
+                        (key, "a basket"),
+                        "A page is searched by what is picked, one or several, and not by how many of each.",
+                        format!(
+                            "Give the route a list of ids or of an enum's values, or leave out `{}`",
+                            many.name
+                        ),
+                    );
+                }
+                found
+            }
+        };
+        let missing: Vec<String> = takes
+            .iter()
+            .filter(|field| required(field))
+            .filter(|field| !asked.iter().any(|(held, _)| *held == field.name))
+            .map(|field| format!("`{}`", field.name))
+            .collect();
+        if !missing.is_empty() && self.out.len() == before {
+            let list = crate::and_list(&missing);
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `load:` its {list}"),
+                (load, "needs a value"),
+                "The page is opened before anyone has filled anything in, so its route has to answer without.",
+                format!("Make {list} `optional: true` or give it a `default:`"),
+            );
+        }
+        // An answer nobody has given yet can't be needed either.
+        let needed = takes
+            .iter()
+            .find(|field| required(field) && found.iter().any(|held| held.name == field.name));
+        if let (Some(needed), Some((_, at))) = (needed, asked.first()) {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("The page can't open before `{}` is given", needed.name),
+                (at.clone(), "always needed"),
+                "Someone who opens the page hasn't searched yet, so the route has to answer without it.",
+                format!("Make `{}` `optional: true`", needed.name),
+            );
+        }
+        found
+    }
+
+    /// `found: GET /clothes/count`: a route that counts what the page lists,
+    /// searched by all the page is.
+    fn counted(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        path: &[Segment],
+        find_by: &[FieldModel],
+    ) -> Option<Found> {
+        let at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (load, route) = self.route(member, key, &FOUND)?;
+        let has = params(path);
+        if let Some(missing) = params(&route.segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `found:` its `{{{missing}}}`"),
+                (at, "needs a value"),
+                "What the route that counts needs in its path comes from the page's own address.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or count with a route that doesn't need it"),
+            );
+            return None;
+        }
+        let output = match &route.output {
+            Some(Ty::Named(output)) if self.lookup.fields(output).is_some() => output.clone(),
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{load}` doesn't return one record"),
+                    (at, "nothing to say how many"),
+                    FOUND.reason,
+                    "Name a route whose `output:` is an `Output` with the number in a field",
+                );
+                return None;
+            }
+        };
+        let takes = route
+            .input
+            .as_deref()
+            .and_then(|input| self.lookup.fields(input))
+            .unwrap_or_default();
+        // A filter it doesn't know would leave it counting others too.
+        let ignored = find_by.iter().find(|asked| {
+            !takes
+                .iter()
+                .any(|field| field.name == asked.name && field.header.is_none())
+        });
+        if let Some(ignored) = ignored {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("`{load}` doesn't take `{}`", ignored.name),
+                (at, "would count others too"),
+                "The page is searched by it, so a count that leaves it out isn't of what the page shows.",
+                format!("Add `{}` to the input of `{load}`", ignored.name),
+            );
+            return None;
+        }
+        if let Some(needed) = takes.iter().find(|field| required(field)) {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `found:` its `{}`", needed.name),
+                (at, "needs a value"),
+                "The page is opened before anyone has searched it, so the route has to answer without.",
+                format!("Make `{}` `optional: true` or give it a `default:`", needed.name),
+            );
+            return None;
+        }
+        Some(Found { load, output })
+    }
+
+    /// The field of a `Page` route's input that asks for the rows after.
+    fn after(&mut self, route: &RouteModel, load: Span) -> Option<String> {
+        let found = route
+            .input
+            .as_deref()
+            .and_then(|input| self.lookup.fields(input))
+            .into_iter()
+            .flatten()
+            .find(|field| {
+                let ty = match &field.declared {
+                    Ty::Nullable(inner) => inner.as_ref(),
+                    ty => ty,
+                };
+                *ty == Ty::Prim(Prim::PageCursor)
+                    || self.lookup.base_prim(ty) == Some(Prim::PageCursor)
+            })
+            .map(|field| field.name.clone());
+        if found.is_none() {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("`{}` can't be asked for more rows", route.label()),
+                (load, "no `PageCursor` in its input"),
+                "It returns a `Page`, so there can be more rows than are shown, and nobody could reach them.",
+                "Give its `Input` a field such as `after: PageCursor { optional: true }`",
+            );
+        }
+        found
+    }
+
+    /// `photo: StyleView.picture`: the field of `of` that holds the picture
+    /// shown of it.
+    pub(super) fn photo(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
+        let (value, held) = opened(member);
+        if held.is_some() {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`photo:` holds nothing here",
+                (key.clone(), "a field alone"),
+                "Only the photo of a page about one record can follow what someone chooses on it.",
+                format!("Write `photo: {of}.<field>` alone"),
+            );
+        }
+        self.photo_of(value.as_ref(), key, of)
+    }
+
+    /// `photo: GarmentView.photo { follows: colour_id }`: the answer that
+    /// one of the page's own `buttons` asks for, whose choices have pictures
+    /// of their own. `read` is whether the buttons had nothing wrong.
+    fn follows(
+        &mut self,
+        held: Option<ast::MemberList>,
+        buttons: &[ButtonModel],
+        read: bool,
+    ) -> Option<String> {
+        let items = self.items(held, "a photo", &["follows"], &[]);
+        let (_, held, key) = items.first()?;
+        let value = held.value();
+        let span = value
+            .as_ref()
+            .map_or_else(|| key.clone(), |value| self.span(value));
+        let named = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .filter(|(_, rest)| rest.is_empty())
+            .and_then(|(name, _)| tree::name_ref_text(&name));
+        let mut fields = buttons.iter().flat_map(|button| &button.fields);
+        let pictured = |field: &FieldModel| {
+            !field.many
+                && field.rows.is_none()
+                && field
+                    .choices
+                    .as_ref()
+                    .is_some_and(|held| held.photo.is_some())
+        };
+        let Some(named) = named else {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`follows:` doesn't name an answer",
+                (span, "not an answer"),
+                "The photo gives way to the picture of what someone chooses for one of the page's buttons.",
+                "Write `follows: <field>`, a field one of the page's buttons asks for",
+            );
+            return None;
+        };
+        if fields
+            .clone()
+            .any(|field| field.name == named && pictured(field))
+        {
+            return Some(named);
+        }
+        if !read {
+            return None;
+        }
+        match fields.any(|field| field.name == named) {
+            true => self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("`{named}` has no pictures to follow"),
+                (span, "no `photo:` of its own"),
+                "The photo gives way to the picture of the one choice someone makes.",
+                format!("Give `{named}` a `photo:` where the button asks for it, and one answer only"),
+            ),
+            false => self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("Nothing on the page asks for `{named}`"),
+                (span, "not asked for"),
+                "The photo gives way to the picture of what someone chooses for one of the page's buttons.",
+                "Name a field in the `fields:` of one of the page's `actions:`",
+            ),
+        }
+        None
+    }
+
+    /// The field of `of` that `value` names, which holds a file.
+    fn photo_of(&mut self, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = value.and_then(tree::dotted).and_then(|(first, rest)| {
+            let [field] = rest.as_slice() else {
+                return None;
+            };
+            (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
+                .then(|| tree::name_ref_text(field))?
+        });
+        let files: Vec<String> = self
+            .lookup
+            .fields(of)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| {
+                matches!(
+                    self.lookup.structure(field.declared.strip_nullable()),
+                    Ty::Opaque(held, args) if args.is_empty() && held == jadpo_std::files::FILE
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        let found = files.iter().find(|file| named.as_ref() == Some(file));
+        if found.is_none() {
+            let all: Vec<String> = files.iter().map(|file| format!("`{of}.{file}`")).collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`photo:` isn't a file the page is given",
+                (span, "not a file its route returns"),
+                "A page shows a picture from a `File` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Pick a `File` field into `{of}`, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found.cloned()
+    }
+
+    /// `rows: BasketView.lines`: the list the page's record holds, as its
+    /// field and what each row is.
+    pub(super) fn rows(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        output: &str,
+    ) -> Option<(String, String)> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let named = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                    .then(|| tree::name_ref_text(field))?
+            });
+        let lists: Vec<(String, String)> = self
+            .lookup
+            .fields(output)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|field| match self.lookup.structure(&field.declared) {
+                Ty::List(item) => match *item {
+                    Ty::Named(item) if self.lookup.fields(&item).is_some() => {
+                        Some((field.name.clone(), item))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let found = lists
+            .iter()
+            .find(|(field, _)| named.as_ref() == Some(field))
+            .cloned();
+        if found.is_none() {
+            let all: Vec<String> = lists
+                .iter()
+                .map(|(field, _)| format!("`{output}.{field}`"))
+                .collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`rows:` isn't a list the page is given",
+                (span, "not a list of what its route returns"),
+                "A page that shows one record can list the rows one of its fields holds.",
+                match all.is_empty() {
+                    true => format!("Give `{output}` a field that is a `List` of an `Output`"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found
+    }
+
+    /// `each: { goes_to: /styles/{style_id} actions: { } }`: the page a row
+    /// opens, what it shows and what can be done with it. `card` is the
+    /// board's card that holds the list.
+    pub(super) fn each(
+        &mut self,
+        given: Option<(&ast::Member, Span)>,
+        field: Option<String>,
+        item: &str,
+        path: &[Segment],
+        card: Option<&str>,
+    ) -> Listing {
+        let mut out = Listing {
+            field,
+            item: item.to_string(),
+            opens: None,
+            photo: None,
+            facts: Vec::new(),
+            buttons: Vec::new(),
+        };
+        let Some((member, _)) = given else {
+            return out;
+        };
+        for (what, entry, key) in self.items(
+            member.block(),
+            "a list's `each:`",
+            &["goes_to", "photo", "show", "actions"],
+            &[],
+        ) {
+            if what == "goes_to" {
+                out.opens = self.opened(&entry, key, item);
+                continue;
+            }
+            if what == "photo" {
+                out.photo = self.photo(&entry, key, item);
+                continue;
+            }
+            if what == "show" {
+                out.facts = self.facts(&entry, item);
+                continue;
+            }
+            let page = button::Page {
+                segments: path,
+                load: None,
+                output: item,
+                moving: None,
+                row: true,
+                card,
+            };
+            out.buttons = self.buttons("", &entry, &page);
+        }
+        out
+    }
+
+    pub(super) fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
+        let (segments, span) = self.leads_to("goes_to", member, key)?;
+        let mut from = Vec::new();
+        for name in params(&segments) {
+            let Some(found) = self.filled(item, name) else {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("A row doesn't say its `{{{name}}}`"),
+                    (span, "nothing to fill it with"),
+                    "Each row opens a page of its own, whose address is filled in from the row.",
+                    format!("Add `{name}` or `id` to `{item}`"),
+                );
+                return None;
+            };
+            from.push((name.to_string(), found));
+        }
+        let opens = Opens { segments, from };
+        self.leads
+            .push((opens.clone(), Some(item.to_string()), span));
+        Some(opens)
+    }
+
+    /// The field of a row that fills the placeholder `name`: the one called
+    /// that, or its `id`.
+    pub(super) fn filled(&self, item: &str, name: &str) -> Option<String> {
+        let fields = self.lookup.fields(item).unwrap_or_default();
+        [name, "id"]
+            .into_iter()
+            .find(|wanted| fields.iter().any(|field| field.name == *wanted))
+            .map(ToString::to_string)
+    }
+
+    /// `links: { book: /repairs }`: other pages, whose address is always
+    /// the same. One that looks like a button is written
+    /// `book: { goes_to: /repairs button: Button.primary }`.
+    ///
+    /// One on `every_page` may say how many there are of what it leads to.
+    pub(super) fn links(&mut self, member: &ast::Member, every_page: bool) -> Vec<Link> {
+        let known: &[&'static str] = match every_page {
+            true => &["goes_to", "button", "count"],
+            false => &["goes_to", "button"],
+        };
+        let mut out: Vec<Link> = Vec::new();
+        for (name, entry) in tree::members(member.block()) {
+            let Some(text) = tree::name_text(&name) else {
+                continue;
+            };
+            let key = self.span(&name);
+            if out.iter().any(|held| held.name == text) {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("`{text}` is given twice"),
+                    (key, "given again"),
+                    "Each link has its own name, which its words are kept under.",
+                    format!("Rename one `{text}`"),
+                );
+                continue;
+            }
+            let (mut look, mut goes_to, mut count) = (None, None, None);
+            if entry.block().is_some() {
+                let held = self.items(entry.block(), "a link", known, &[]);
+                for (what, member, key) in held {
+                    match what {
+                        "goes_to" => goes_to = Some((member, key)),
+                        "count" => count = self.link_count(&text, &member, key),
+                        _ => look = self.look(&member, key),
+                    }
+                }
+            }
+            let (named, entry, key) = match goes_to {
+                Some((member, key)) => ("goes_to", member, key),
+                None => (text.as_str(), entry, key),
+            };
+            let Some((segments, span)) = self.leads_to(named, &entry, key) else {
+                continue;
+            };
+            if let Some(needs) = params(&segments).first() {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("Nothing gives `{text}` its `{{{needs}}}`"),
+                    (span, "needs a value"),
+                    "A link leads to the same page for everyone. A page about one record is opened from its row in a list.",
+                    "Link to a page whose `path:` has no placeholder",
+                );
+                continue;
+            }
+            self.leads.push((
+                Opens {
+                    segments: segments.clone(),
+                    from: Vec::new(),
+                },
+                None,
+                span,
+            ));
+            out.push(Link {
+                name: text,
+                segments,
+                look,
+                count,
+            });
+        }
+        out
+    }
+
+    /// `count: { from: GET /api/baskets/{basket_id} name: BasketView.lines }`:
+    /// how many there are of what the link `name` leads to. Its route is
+    /// read for every page, so nothing but what the browser keeps can fill
+    /// its placeholders.
+    fn link_count(&mut self, link: &str, member: &ast::Member, key: Span) -> Option<Count> {
+        let items = self.items(member.block(), "a count", &["from", "name"], &[]);
+        let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+        let (Some((_, from, from_key)), Some((_, shows, shows_key))) = (get("from"), get("name"))
+        else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`count:` doesn't say what is counted",
+                (key, "needs `from:` and `name:`"),
+                COUNTED.reason,
+                "Write `count: { from: GET /<path> name: <Output>.<field> }`",
+            );
+            return None;
+        };
+        let at = |member: &ast::Member, key: &Span, reader: &Self| {
+            let value = member.value();
+            value.map_or_else(|| key.clone(), |value| reader.span(&value))
+        };
+        let from_at = at(from, from_key, self);
+        let (label, route) = self.route(from, from_key.clone(), &COUNTED)?;
+        let kept = super::kept_records(self.db, self.project);
+        if let Some(needs) = params(&route.segments)
+            .into_iter()
+            .find(|name| !kept.fills(route, name))
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `{link}` its `{{{needs}}}`"),
+                (from_at, "needs a value"),
+                "The same count is on every page, so only something the browser keeps can say whose it is.",
+                format!("Name a route with no placeholder, or keep `{needs}` under `keeps:`"),
+            );
+            return None;
+        }
+        let output = match &route.output {
+            Some(Ty::Named(output)) if self.lookup.fields(output).is_some() => output.clone(),
+            _ => {
+                self.report(
+                    &rule::JOURNEY_ROUTE_INVALID,
+                    format!("`{label}` doesn't return one record"),
+                    (from_at, "nothing to count by"),
+                    COUNTED.reason,
+                    "Name a route whose output is one type with fields",
+                );
+                return None;
+            }
+        };
+        let shows_at = at(shows, shows_key, self);
+        let numbers: Vec<String> = self
+            .lookup
+            .fields(&output)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| self.lookup.representation(&field.declared) == Some(Prim::Int))
+            .map(|field| field.name.clone())
+            .collect();
+        let named = shows
+            .value()
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [field] = rest.as_slice() else {
+                    return None;
+                };
+                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                    .then(|| tree::name_ref_text(field))?
+            });
+        let found = numbers.iter().find(|name| named.as_ref() == Some(name));
+        if found.is_none() {
+            let all: Vec<String> = numbers
+                .iter()
+                .map(|name| format!("`{output}.{name}`"))
+                .collect();
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`count:` isn't a number",
+                (shows_at, "not a number its route returns"),
+                "A count is an `Int` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Add an `Int` field to `{output}`, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        Some(Count {
+            from: label,
+            output,
+            shows: found.cloned()?,
+        })
+    }
+
+    pub(super) fn leads_to(
+        &mut self,
+        item: &str,
+        member: &ast::Member,
+        key: Span,
+    ) -> Option<(Vec<Segment>, Span)> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let segments = match value {
+            Some(Expr::RoutePathExpr(path)) => self.segments(path.route_path()).ok(),
+            _ => None,
+        };
+        let Some(segments) = segments else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("`{item}:` doesn't say which page"),
+                (span, "not a page's address"),
+                "A page is named by its address, as its `path:` writes it.",
+                format!("Write `{item}: /<path>`, with each placeholder as `{{<name>}}`"),
+            );
+            return None;
+        };
+        Some((segments, span))
+    }
+
+    /// `show: [price, about]`: fields of the record, each beside its name.
+    pub(super) fn facts(&mut self, member: &ast::Member, output: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let fields = self.lookup.fields(output).unwrap_or_default();
+        let Some(Expr::ListExpr(list)) = member.value() else {
+            let span = self.span(member);
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`show:` doesn't list what to show",
+                (span, "not a list of fields"),
+                "A page shows fields its route returns, each beside the name its words give it.",
+                "Write `show: [<field>]`",
+            );
+            return out;
+        };
+        for name in list.exprs() {
+            let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&name));
+            let span = self.span(&name);
+            let field = fields.iter().find(|field| field.name == written);
+            let problem = match field {
+                Some(_) if out.contains(&written) => {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        format!("`{written}` is shown twice"),
+                        (span, "shown again"),
+                        "Each field is shown once.",
+                        format!("Remove one `{written}`"),
+                    );
+                    continue;
+                }
+                Some(field) if shown(self.lookup, &field.declared) => {
+                    out.push(written);
+                    continue;
+                }
+                Some(_) => Diagnostic::new(
+                    &rule::PAGE_PART_INVALID,
+                    format!("A page can't show `{output}.{written}` yet"),
+                )
+                .at(span.clone(), "not a single value people read")
+                .reason("`show:` takes text, numbers, money, dates, times, yes or no, and an enum whose values hold nothing."),
+                None => Diagnostic::new(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{output}` has no field `{written}`"),
+                )
+                .at(span.clone(), "the page isn't given it")
+                .reason("A page shows only what its route returns."),
+            };
+            let near = nearest(&written, fields.iter().map(|field| field.name.as_str()))
+                .filter(|_| field.is_none());
+            self.out.push(match near {
+                Some(near) => problem
+                    .next(format!("Use `{near}` instead of `{written}`"))
+                    .edit(span, near),
+                None if field.is_none() => {
+                    problem.next(format!("Add `{written}` to `{output}`, or remove it"))
+                }
+                None => problem.next(format!(
+                    "Remove `{written}`, or write it into the page's words"
+                )),
+            });
+        }
+        out
+    }
+}
+
+/// What `member` is and what it holds besides: `GarmentView.photo` and the
+/// block after it.
+fn opened(member: &ast::Member) -> (Option<Expr>, Option<ast::MemberList>) {
+    match member.value() {
+        Some(Expr::RecordExpr(record)) => (record.expr(), record.member_list()),
+        value => (value, member.block()),
+    }
+}

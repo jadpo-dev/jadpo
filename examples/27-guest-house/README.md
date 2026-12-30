@@ -19,7 +19,7 @@ reviewer reads its words in one place.
 ## What it teaches
 
 1. **An email type.** `type X = EmailMessage { ... }` in a domain's `emails/` folder: its fields are what its templates write, and every email has `to:` and `locale:`. See `domains/lodging/emails/booking_confirmed.jadpo` and [area 16, Email](../../docs/language/16-built-in-services.md#email).
-2. **Templates.** `booking_confirmed.html` and `booking_confirmed.txt` sit beside the type. `{{ value }}` writes a field, escaped in HTML; `translations.lodging.<message>(...)` and `text.format(...)` write in the email's language without `locale:`; `{{ if (...) }} ... {{ else }} ... {{ end }}` and `{{ for item in list }} ... {{ end }}` choose and repeat; an enum with wording writes its wording. Anything else is a compile error. See `domains/lodging/emails/booking_confirmed.html` and `domains/lodging/emails/booking_confirmed.txt`.
+2. **Templates.** `booking_confirmed.html` and `booking_confirmed.txt` sit beside the type. `{{ value }}` writes a field, escaped in HTML; `translations.lodging.<message>(...)` and `text.format(...)` write in the email's language without `locale:`; `{{ if (...) }} ... {{ else }} ... {{ /if }}` and `{{ for item in list }} ... {{ /for }}` choose and repeat; an enum with wording writes its wording. Anything else is a compile error. See `domains/lodging/emails/booking_confirmed.html` and `domains/lodging/emails/booking_confirmed.txt`.
 3. **The subject.** An email's member in the domain's language files is its subject line, its fields its placeholders, worded in every supported language. See `domains/lodging/translations/en_gb.jadpo` and `domains/lodging/translations/cy_gb.jadpo`.
 4. **The layout.** `shared/emails/layout.html` and `layout.txt` wrap every email: `{{ content }}` is the email's own text, `{{ subject }}` its subject, `{{ locale.direction }}` `ltr` or `rtl`, and `{{ app.display_name }}` the application's name. See `shared/emails/layout.html` and [area 16, Level 3: branding](../../docs/language/16-built-in-services.md#built-in-emails).
 5. **Sending is emitting.** `emit BookingConfirmed { ... }` keeps the email with the booking, and it is sent once the booking commits, rendered whole as it is sent. See `domains/lodging/actions/book_stay.jadpo`.
@@ -52,10 +52,10 @@ target/release/jadpo fmt --check examples/27-guest-house
 
 ## Try next
 
-- In `booking_confirmed.html`, write the arrival date as it is, `{{ arrives_on }}`. `jadpo check` reports `email.template_value_invalid`: a date is shown to a guest formatted, in their language, with `text.format`.
-  <!-- try {"file": "domains/lodging/emails/booking_confirmed.html", "replace": "<p>{{ booked_room }}</p>", "with": "<p>{{ booked_room }}, {{ arrives_on }}</p>", "check": ["email.template_value_invalid"]} -->
-- In `booking_confirmed.txt`, shout the guest's name with `text.upper(guest_name)`. `jadpo check` reports `email.template_not_allowed`: a template only reads its fields, translates and formats, and anything else is worked out where the email is sent.
-  <!-- try {"file": "domains/lodging/emails/booking_confirmed.txt", "replace": "{{ booked_room }}", "with": "{{ text.upper(guest_name) }}", "check": ["email.template_not_allowed"]} -->
+- In `booking_confirmed.html`, write the arrival date as it is, `{{ arrives_on }}`. `jadpo check` reports `template.value_invalid`: a date is shown to a guest formatted, in their language, with `text.format`.
+  <!-- try {"file": "domains/lodging/emails/booking_confirmed.html", "replace": "<p>{{ booked_room }}</p>", "with": "<p>{{ booked_room }}, {{ arrives_on }}</p>", "check": ["template.value_invalid"]} -->
+- In `booking_confirmed.txt`, shout the guest's name with `text.upper(guest_name)`. `jadpo check` reports `template.not_allowed`: a template only reads its fields, translates and formats, and anything else is worked out where the email is sent.
+  <!-- try {"file": "domains/lodging/emails/booking_confirmed.txt", "replace": "{{ booked_room }}", "with": "{{ text.upper(guest_name) }}", "check": ["template.not_allowed"]} -->
 - In `cy_gb.jadpo`, leave out the subject, `booking_confirmed`. `jadpo check` reports `translation.wording_missing`: an email has a subject in every language the guest house writes.
   <!-- try {"file": "domains/lodging/translations/cy_gb.jadpo", "replace": "    booking_confirmed: \"Eich arhosiad yn Nhŷ Gwyn, {guest_name}\"\n", "with": "", "check": ["translation.wording_missing"]} -->
 - In `booking_confirmed.html`, give the button a `link:` in place of its `url:`. `jadpo check` reports `email.partial_invalid`: a partial is given each of its own fields, by name.

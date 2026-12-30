@@ -1166,6 +1166,13 @@ pub trait Host {
         crate::slots::Slots::process()
     }
 
+    /// The page faults reported so far, each saved once (area 17, "A
+    /// page's report"; chunk PG12): the app instance's own, as its slots
+    /// are; a test's host keeps its own.
+    fn reported(&self) -> &crate::recording::Reported {
+        crate::recording::Reported::process()
+    }
+
     /// The cache connection `connection` names (area 5, "Caches"; chunk
     /// Q9): its Redis driver, or this server's memory for `Driver.memory`;
     /// every cache in memory under `jadpo dev`, and a test's own, emptied
@@ -1366,6 +1373,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn slots(&self) -> &crate::slots::Slots {
         (**self).slots()
+    }
+
+    fn reported(&self) -> &crate::recording::Reported {
+        (**self).reported()
     }
 
     fn cache(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::caches::Cache>> {

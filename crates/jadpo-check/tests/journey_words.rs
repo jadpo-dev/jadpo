@@ -213,7 +213,7 @@ fn a_translation_service_is_sent_each_wording() {
         .iter()
         .find(|entry| entry.member == "book_repair.stages.booked.say")
         .expect("the text");
-    assert_eq!(text.placeholders, ["bicycle"]);
+    assert_eq!(text.placeholders, ["bicycle", "stage"]);
     assert!(text.description.is_some());
 }
 

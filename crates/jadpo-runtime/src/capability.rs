@@ -450,6 +450,11 @@ pub trait Capability {
 /// What a store gives of its own addresses (area 16, "The S3 driver"): each
 /// signed to expire at `expires_ms`, at `now_ms` on the program's clock.
 pub trait DirectFiles {
+    /// The site its links open, as a browser names it:
+    /// `https://eu.example.com`. A page that shows a picture lets the
+    /// browser load one from there.
+    fn site(&self) -> Option<String>;
+
     /// A signed link to download file `key` straight from the store, sent
     /// with `media` as its type and `disposition` as how it is offered.
     /// `None` when it can't be signed.
@@ -1110,6 +1115,10 @@ impl<H: Host> Host for Faked<H> {
 
     fn slots(&self) -> &crate::slots::Slots {
         self.host.slots()
+    }
+
+    fn reported(&self) -> &crate::recording::Reported {
+        self.host.reported()
     }
 
     fn cache(&self, connection: &str) -> Option<Rc<dyn crate::caches::Cache>> {

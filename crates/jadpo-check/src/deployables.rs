@@ -920,6 +920,7 @@ fn reachable_bodies(db: &dyn Db, project: Project) -> BTreeMap<Key, Arc<Body>> {
     for path in crate::emails::template_paths(db, project)
         .into_iter()
         .chain(crate::documents::template_paths(db, project))
+        .chain(crate::journeys::components::template_paths(db, project))
     {
         let checked =
             crate::types::template_body(db, project, crate::lookups::Name::new(db, path.clone()));
@@ -959,6 +960,18 @@ fn named_by_the_runtime(db: &dyn Db, project: Project, deployable: &Deployable) 
             out.extend(checked.key.clone());
         }
     }
+    // The template of each component on a page it serves (area 22, "An
+    // app's own components").
+    out.extend(crate::journeys::components::drawn_by(
+        db,
+        project,
+        |route| {
+            let groups = crate::routes::groups(db, project);
+            groups
+                .routes()
+                .any(|(group, held)| held.label() == route && deployable.serves(&group.api))
+        },
+    ));
     let operations = crate::providers::operations(db, project);
     for decoder in &operations.decoders {
         out.push(decoder.decode.clone());

@@ -113,9 +113,15 @@ pub(crate) fn scope(app: &App<'_>, origins: &Origins, request: &Request) -> Scop
         return Scope::Files;
     }
     match app.routes.find(&request.method, &request.path) {
-        Found::Health { .. } | Found::Webhook(_) | Found::ErasureLog | Found::Unreadable => {
-            Scope::None
-        }
+        // No other site's script reads a page (area 22), which shows what
+        // its reader's session may see.
+        Found::Health { .. }
+        | Found::Webhook(_)
+        | Found::ErasureLog
+        | Found::Page(_)
+        | Found::Form(_)
+        | Found::SignIn { .. }
+        | Found::Unreadable => Scope::None,
         Found::Route {
             route: Some(number),
             ..

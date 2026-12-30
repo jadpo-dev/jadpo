@@ -936,7 +936,7 @@ mod tests {
 
     #[test]
     fn templates_alternate_text_and_code() {
-        let text = "Hi {{ name }}, {{ if (a) }}x{{ end }}";
+        let text = "Hi {{ name }}, {{ if (a) }}x{{ /if }}";
         let (tokens, errors) = lex(text, LexMode::Template);
         assert!(errors.is_empty());
         let total: u32 = tokens.iter().map(|t| t.len).sum();

@@ -368,3 +368,130 @@ fn jadpo_dev_signs_a_member_of_staff_in_with_google_through_the_chooser() {
     let kept = std::fs::read_to_string(root.join("build/dev/accounts.json")).expect("kept");
     assert!(kept.contains("ann@desk.example"), "{kept}");
 }
+
+/// Jadpo's own sign-in page offers the company (area 22, "Signing in from a
+/// page"; chunk PG6b), and what goes wrong there is said on it.
+#[test]
+fn a_page_signs_someone_in_with_google_and_brings_them_back() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let dir = tempdir::Dir::new("dev-provider-pages");
+    let root = dir.path().join("desk");
+    for (path, text) in FILES {
+        write(&root, path, text);
+    }
+    for (path, text) in crate::magic_links::loans() {
+        write(
+            &root,
+            &path.replace("domains/notes", "domains/desk"),
+            &text
+                .replace("use notes/", "use desk/")
+                .replace("Member", "Librarian"),
+        );
+    }
+    write(
+        &root,
+        "domains/desk/translations/en_gb.jadpo",
+        &format!(
+            "translations {{\n{}    not_on_the_staff: \"You aren't on the staff.\"\n}}\n",
+            crate::magic_links::LOAN_WORDS
+        ),
+    );
+    let (_, app) = FILES
+        .iter()
+        .find(|(path, _)| *path == "app.jadpo")
+        .expect("app.jadpo");
+    write(
+        &root,
+        "app.jadpo",
+        &format!(
+            "{app}\nlocales {{\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}}\n"
+        ),
+    );
+    for args in [
+        &["migrate", "new", "initial"][..],
+        &["records", "update"],
+        &["check"],
+    ] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
+    }
+    let dev = Dev::start(&root);
+    librarian(dev.url(), "ann@desk.example", "Ann");
+
+    let away = dev.send("GET", "/loans", &[], "");
+    assert_eq!(away.status, 303, "{away:?}");
+    let page = away.header("location").expect("to sign in").to_string();
+    assert_eq!(page, "/sign-in?return_to=%2Floans");
+    let page = dev.send("GET", &page, &[], "");
+    assert!(
+        page.body()
+            .contains("value=\"0\">Continue with Google</button>"),
+        "{}",
+        page.body()
+    );
+    assert!(!page.body().contains("name=\"address\""), "{page:?}");
+
+    let press = || {
+        let pressed = dev.send(
+            "POST",
+            "/sign-in",
+            &[
+                ("origin", SITE),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            "return_to=%2Floans&with=0",
+        );
+        assert_eq!(pressed.status, 200, "{pressed:?}");
+        let sent = pressed.header("refresh").expect("sent on").to_string();
+        let path = sent
+            .strip_prefix(&format!("0;url={}", dev.sign_in_page()))
+            .unwrap_or_else(|| panic!("{sent} isn't the chooser"))
+            .to_string();
+        let binding = cookie(&pressed, "desk_session_provider").expect("the binding cookie");
+        (path, format!("desk_session_provider={binding}"))
+    };
+    let (path, binding) = press();
+    let callback = choose(
+        &dev,
+        &path,
+        "choice=add&name=Ann%20Example&email=ann%40desk.example&email_verified=true&subject=104829365172093846251",
+    );
+    let back = dev.send("GET", &callback, &[("cookie", &binding)], "");
+    assert_eq!(back.header("location"), Some("/loans"), "{back:?}");
+    let session = format!(
+        "desk_session={}",
+        cookie(&back, "desk_session").expect("a browser session")
+    );
+    // The browser leaves a `SameSite=Strict` cookie out of what the company
+    // led to, so the page is opened again before anyone is asked twice.
+    let cross = [("sec-fetch-site", "cross-site")];
+    let first = dev.send("GET", "/loans", &cross, "");
+    assert_eq!(first.header("refresh"), Some("0;url=/loans"), "{first:?}");
+    let link = "<a class=\"link\" href=\"/loans\">Continue</a>";
+    assert!(first.body().contains(link), "{}", first.body());
+    let form = dev.send("GET", "/loans", &[("cookie", &session)], "");
+    assert_eq!(form.status, 200, "{form:?}");
+
+    // Turned away there, they are told so where they can try again.
+    let (path, binding) = press();
+    let callback = choose(&dev, &path, "choice=cancel");
+    let back = dev.send("GET", &callback, &[("cookie", &binding)], "");
+    let refused = back.header("location").expect("back").to_string();
+    let first = dev.send("GET", &refused, &cross, "");
+    let again = first.header("refresh").expect("again").to_string();
+    let again = again.strip_prefix("0;url=").expect("an address");
+    let away = dev.send("GET", again, &[], "");
+    let page = away.header("location").expect("to sign in").to_string();
+    assert_eq!(
+        page,
+        "/sign-in?return_to=%2Floans&error=sign_in_provider_failed"
+    );
+    let page = dev.send("GET", &page, &[], "");
+    assert!(
+        page.body().contains("class=\"refused\" role=\"alert\""),
+        "{}",
+        page.body()
+    );
+}

@@ -269,6 +269,7 @@ opening
 order
 other
 outcome
+board
 page
 pair
 party
@@ -403,6 +404,7 @@ currency
 # `InvoiceNumber` and `UkCompanyNumber` (area 19, chunk 5.5i)
 payment
 card
+cards
 card_number
 invoice
 company
@@ -867,3 +869,20 @@ stage
 # it (`BatchState.cancelled`), and Rust's word for what an iterator gathered
 cancelled
 collected
+# `--corner`, a size of Jadpo's look that an app's CSS may use (area 22)
+corner
+# CSS's own words for a size of text, such as `font-size: larger` (area 22)
+larger
+# `page.link_invalid`, the rule for a page's links (area 22)
+page_link
+# A form's answer that says how many of each (area 22)
+basket
+# `renewed_on:` in `keeps:`, and what a browser keeps between visits (area 22)
+renewed
+visits
+# `photo:`, a picture of a record on a page (area 22), and what a passport or a
+# QR code is a picture of
+photo
+picture
+# What a program does with a line of text
+print

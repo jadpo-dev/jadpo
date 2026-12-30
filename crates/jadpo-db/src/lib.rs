@@ -91,7 +91,8 @@ pub struct Record {
 /// a migration's folder that isn't source, a generated record of any kind,
 /// one under its old name, a prompt's text in a `prompts/` folder (area
 /// 21), or an email's template in an `emails/` folder or a document's in
-/// a `documents/` folder (area 16).
+/// a `documents/` folder (area 16), a component's script or template in a
+/// `components/` folder (area 22), or [`APP_CSS`].
 pub fn is_record(path: &str) -> bool {
     if record::kind_of(path).is_some() || record::renamed(path).is_some() {
         return true;
@@ -99,7 +100,12 @@ pub fn is_record(path: &str) -> bool {
     if places::is_package_data(path) {
         return true;
     }
-    if is_prompt_text(path) || is_prompt_recording(path) || is_template(path) {
+    if is_prompt_text(path)
+        || is_prompt_recording(path)
+        || is_template(path)
+        || is_component_file(path)
+        || path == APP_CSS
+    {
         return true;
     }
     matches!(
@@ -111,6 +117,24 @@ pub fn is_record(path: &str) -> bool {
             "snapshot.json" | "postgres.sql" | "sqlite.sql"
         ]
     )
+}
+
+/// The app's own CSS for its pages (area 22, "Your own CSS"), beside
+/// `app.jadpo`.
+pub const APP_CSS: &str = "app.css";
+
+/// Whether a project-relative path is a component's script or template,
+/// `<name>.js` or `<name>.html` in a domain's `components/` folder (area 22,
+/// "An app's own components").
+pub fn is_component_file(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let ["domains", _, "components", file] = parts.as_slice() else {
+        return false;
+    };
+    [".js", ".html"].iter().any(|extension| {
+        file.strip_suffix(extension)
+            .is_some_and(|stem| !stem.is_empty())
+    })
 }
 
 /// The extension of a prompt's text (area 21).

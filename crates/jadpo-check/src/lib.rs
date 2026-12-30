@@ -17,6 +17,7 @@ pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
 pub mod app_breaks;
+pub mod app_css;
 pub mod application;
 pub mod approval;
 pub mod assets;
@@ -72,6 +73,7 @@ pub mod own_sources;
 pub mod package_code;
 pub mod package_labels;
 pub mod packages;
+pub mod page_script;
 pub mod personal_data;
 pub mod personal_held;
 pub mod personal_reads;
@@ -106,6 +108,7 @@ mod std_lib;
 pub mod suggest;
 pub mod surface;
 pub mod telemetry;
+pub mod theme;
 pub mod thresholds;
 pub mod tools;
 pub mod translations;
@@ -552,6 +555,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(routes::table_problems(db, project).iter().cloned());
         out.extend(tools::table_problems(db, project).iter().cloned());
         out.extend(journeys::table_problems(db, project).iter().cloned());
+        out.extend(
+            journeys::components::component_problems(db, project)
+                .iter()
+                .cloned(),
+        );
         out.extend(routes::signin_problems(db, project).iter().cloned());
         out.extend(records::record_problems(db, project).iter().cloned());
         out.extend(acceptances::problems(db, project).iter().cloned());
@@ -583,6 +591,11 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(ai_mapping::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
+        out.extend(theme::theme(db, project).problems.iter().cloned());
+        out.extend(journeys::kept_records(db, project).problems.iter().cloned());
+        let site = journeys::site(db, project).iter();
+        out.extend(site.flat_map(|site| site.problems.iter().cloned()));
+        out.extend(app_css::app_css(db, project).problems.iter().cloned());
         out.extend(provides::problems(db, project).iter().cloned());
         out.extend(
             documents_mapping::mappings(db, project)

@@ -580,8 +580,28 @@ const BOUNDARIES: &[(&str, Option<&str>)] = &[
 /// anywhere else, a new crate's above all, fails here.
 const MAY_ENCODE: &[(&str, &str)] = &[
     (
+        "crates/jadpo-plan/src/pages.rs",
+        "decides which kind of box a page's form shows for an answer, by the built-in type its codec reads, and encodes no value (chunk PG6b)",
+    ),
+    (
+        "crates/jadpo-runtime/src/http/reports.rs",
+        "decides which of a component's sent values a report hides, by the built-in type their codec reads, and encodes no value (chunk PG8)",
+    ),
+    (
+        "crates/jadpo-runtime/src/http/forms.rs",
+        "shows an amount of money among a form's words through the contract's own `present`, read by people and never read back as data (chunk PG6b)",
+    ),
+    (
         "crates/jadpo-check/src/journeys.rs",
         "reads how long a journey's stage usually waits, `store: 4h`, as a duration in milliseconds, by the contract's own reader",
+    ),
+    (
+        "crates/jadpo-check/src/journeys/kept.rs",
+        "reads how long a browser keeps a record, `lasts: 30d`, as a duration in milliseconds, by the contract's own reader",
+    ),
+    (
+        "crates/jadpo-check/src/journeys/leave.rs",
+        "decides whether the field a button leaves for, and the setting naming the site, are a `Url`, and encodes no value (chunk PG11)",
     ),
     (
         "crates/jadpo-check/src/data/entity_rules.rs",
@@ -634,6 +654,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
     (
         "crates/jadpo-check/src/approval/evidence.rs",
         "writes the times production path counts were taken over into the approval report, which is read and never read back as data (chunk E1c)",
+    ),
+    (
+        "crates/jadpo-runtime/src/observability/standins.rs",
+        "makes the stand-in for a number or a date someone typed on a page, which a page's report holds in its place, and reads the text they typed by the contract's own reader (chunk PG12)",
     ),
     (
         "crates/jadpo-runtime/src/observability/recording.rs",

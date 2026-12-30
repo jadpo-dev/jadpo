@@ -707,9 +707,17 @@ pub(crate) fn exchanged_with(
         .iter()
         .map(|(name, value)| format!("{name}: {value}\r\n"))
         .collect();
+    let typed = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let kind = if typed {
+        ""
+    } else {
+        "Content-Type: application/json\r\n"
+    };
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{kind}Content-Length: {}\r\n{extra}Connection: close\r\n\r\n{body}",
         body.len()
     )
     .expect("sent");
@@ -1511,6 +1519,432 @@ fn a_deployable_counts_a_routes_own_limit_as_dev_does() {
         let (status, head, _) = exchanged(&address, method, path, "");
         (status, head)
     });
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// A journey's page (area 22, "Who sees what"; chunk PG6) compiled: each
+/// person reads what they read on `jadpo dev` (`drawn_people.rs`).
+#[test]
+fn a_deployable_draws_a_page_for_each_person() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built("deployable/pages", "native");
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    // Its pages have a script, which no feature gives one yet (chunk PG8).
+    let build = at(&root, &shared_cache()).with_page_script(&["ClaimMoney"]);
+    let output = run(&["build".to_string(), "--json".to_string()], &build);
+    assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("pages").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/claims/claims"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_people::reads_as_on_every_host(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, _, text) = exchanged_with(address, method, path, headers, body);
+            (status, text)
+        },
+        &|sql| super::drawn_people::changed(&url, sql),
+    );
+    let get = |path: &str| exchanged_with(address, "GET", path, &[], "");
+    let (_, head, html) = get(super::drawn_people::PAGE);
+    super::page_script::has_it(&html, &head, &get);
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// General pages (area 22; chunk PG7) compiled: a list is searched and
+/// walked as on `jadpo dev` (`drawn_lists.rs`).
+#[test]
+fn a_deployable_draws_a_list() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/lists",
+        &super::drawn_lists::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("lists").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/recipes/recipes"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_lists::a_recipe_is_found_and_cooked(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, _, text) = exchanged_with(address, method, path, headers, body);
+            (status, text)
+        },
+        &|sql| super::drawn_people::changed(&url, sql),
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// Choices that depend on an earlier answer, and an agreed price (area 22;
+/// chunk PG10) compiled: a coat is bought as on `jadpo dev`
+/// (`drawn_choices.rs`).
+#[test]
+fn a_deployable_sells_a_coat() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/choices",
+        &super::drawn_choices::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("choices").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/coats/coats"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_choices::a_coat_is_chosen_and_bought(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, _, text) = exchanged_with(address, method, path, headers, body);
+            (status, text)
+        },
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// An app's own component (area 22; chunk PG8) compiled: a board is drawn
+/// and its errands moved as on `jadpo dev` (`components.rs`).
+#[test]
+fn a_deployable_draws_a_component() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/components",
+        &super::components::files(Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("components").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/errands/errands"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    let origin = format!("http://{address}");
+    let send: super::components::Send<'_> =
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
+    super::components::a_board_is_drawn_and_its_errands_are_moved(&origin, send, &|sql| {
+        super::drawn_people::changed(&url, sql);
+    });
+    super::components::a_call_too_large_is_answered_as_one(&origin, send);
+    super::components::a_journey_and_a_long_list_have_components(&origin, send, &|sql| {
+        super::drawn_people::changed(&url, sql);
+    });
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// A picture of each record (area 22, "Photos"), compiled, from a store
+/// with an address of its own (`drawn_photos.rs`).
+#[test]
+fn a_deployable_shows_pictures() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let root = super::drawn_people::built_from(
+        "deployable/photos",
+        &super::drawn_photos::files(true, Some("native")),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("photos").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let s3 = crate::support::fake_s3::FakeS3::start(
+        super::drawn_photos::BUCKET,
+        super::drawn_photos::KEY_ID,
+        super::drawn_photos::SECRET,
+    );
+    let host = s3.address();
+    let [at, key_id, secret] = super::drawn_photos::settings(&host);
+    let (mut child, lines) = start(
+        &root.join("build/target/gallery/gallery"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            at,
+            key_id,
+            secret,
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    let send: super::components::Send<'_> =
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
+    super::drawn_photos::each_page_shows_its_picture(
+        &format!("http://{address}"),
+        send,
+        &|sql| super::drawn_people::changed(&url, sql),
+        Some(&host),
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
+/// goes from its form to its end (`drawn_sign_in.rs`).
+#[test]
+fn a_deployable_signs_people_in_from_a_page() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let mail = crate::support::fake_smtp::FakeSmtp::start();
+    let root = super::drawn_people::built_from(
+        "deployable/signing_in",
+        &super::drawn_sign_in::files("native", mail.port),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("signing_in").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/claims/claims"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("SITE", super::drawn_sign_in::SITE),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::drawn_sign_in::a_claim_reaches_its_end(
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body),
+        &mail,
+        &url,
+    );
+    // None of its pages needs a script, so it holds none.
+    let get = |path: &str| exchanged_with(address, "GET", path, &[], "");
+    let (_, head, html) = get("/sign-in");
+    super::page_script::has_none(&html, &head, &get);
+    let program = std::fs::read(root.join("build/target/claims/claims")).expect("the program");
+    let script = jadpo_runtime::http::SCRIPT.as_bytes();
+    let line = &script[..64];
+    assert!(!program.windows(line.len()).any(|held| held == line));
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
+/// What goes wrong on a page compiled (area 17, "A page's report"; chunk
+/// PG12): the workshop of `page_reports.rs`, its requests sent at once so
+/// several worker threads answer some, logs each fault's report once.
+#[test]
+fn a_deployable_reports_each_fault_on_a_page_once() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/page_reports");
+    super::sockets::write_at(&root, &super::page_reports::deployed_files("native"));
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("page_reports").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    super::drawn_people::changed(&url, &super::page_reports::repairs());
+    let (mut child, lines) = start(
+        &root.join("build/target/workshop/workshop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"]
+        .as_str()
+        .expect("its address")
+        .to_string();
+    // Eight at once of each, one kind after another.
+    for (method, path, body) in super::page_reports::going_wrong() {
+        std::thread::scope(|scope| {
+            for sender in 0..8 {
+                let (address, path) = (&address, &path);
+                scope.spawn(move || {
+                    let origin = format!("http://{address}");
+                    let headers = [
+                        ("Host", address.as_str()),
+                        ("Origin", origin.as_str()),
+                        ("Content-Type", "application/x-www-form-urlencoded"),
+                    ];
+                    // Eight people's, not one sent eight times.
+                    let body = body.replace("typed-key-", &format!("typed-key-{sender}-"));
+                    let (status, _, text) = exchanged_with(address, method, path, &headers, &body);
+                    assert_eq!(status, 500, "{method} {path}: {text}");
+                });
+            }
+        });
+    }
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+    let logged: Vec<Value> = lines.iter().collect();
+    let text = super::page_reports::log_text(&logged);
+    super::page_reports::says_nothing_private(&text);
+    let reports = super::page_reports::reports(&logged);
+    assert_eq!(reports.len(), 4, "{reports:#?}");
+    super::page_reports::says_what_was_done(&reports);
+    let failed: Vec<Value> = logged
+        .into_iter()
+        .filter(|event| event["event"] == "operation.failed")
+        .collect();
+    assert_eq!(failed.len(), 32);
+    super::page_reports::events_name_the_route(&root, &failed, &reports);
+    super::page_reports::captured_from_event(&failed[0]);
+    super::page_reports::replays_each(&root, &reports, &text);
+}
+
+/// A button that leaves for a payment site (area 22, "Leaving for another
+/// site"; chunk PG11), compiled: as on `jadpo dev` (`drawn_payments.rs`).
+#[test]
+fn a_deployable_takes_someone_to_pay_and_back() {
+    use super::drawn_payments::{
+        Answered, PAY_KEY, PAY_SECRET, PAY_SITE, Till, built, header, pays_as_on_every_host,
+    };
+    if !jadpo_test::live() {
+        return;
+    }
+    let till = Till::start();
+    let root = built("deployable/payments", "native");
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("payments").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/shop/shop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("PAY_HOST", till.url()),
+            ("PAY_KEY", PAY_KEY),
+            ("PAY_SITE", PAY_SITE),
+            ("PAY_WEBHOOK_SECRET", PAY_SECRET),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    pays_as_on_every_host(
+        &format!("http://{address}"),
+        &|method, path, headers, body| {
+            let (status, head, body) = exchanged_with(address, method, path, headers, body);
+            Answered {
+                status,
+                location: header(&head, "location"),
+                policy: header(&head, "content-security-policy"),
+                body,
+            }
+        },
+        &till,
+        &|sql| super::drawn_people::changed(&url, sql),
+    );
     let stopped = Command::new("kill")
         .args(["-TERM", &child.id().to_string()])
         .status()

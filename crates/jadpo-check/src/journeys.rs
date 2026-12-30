@@ -8,8 +8,14 @@
 //! lifecycle: a stage the app gains later is an error here until the page
 //! covers it.
 
+mod board;
 mod button;
+pub mod components;
+mod every_page;
 mod form;
+mod general;
+mod kept;
+mod leave;
 mod people;
 
 use std::sync::Arc;
@@ -28,14 +34,33 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 6] = ["path", "load", "only", "made_for", "form", "stages"];
+pub const ITEMS: [&str; 12] = [
+    "path",
+    "load",
+    "refresh_on",
+    "only",
+    "made_for",
+    "form",
+    "component",
+    "photo",
+    "show",
+    "rows",
+    "each",
+    "stages",
+];
 
+pub use self::kept::{KeptModel, kept_records};
+pub use board::{Board, SortModel};
 pub use button::{ButtonModel, Look, Moves, moves};
-pub use form::{Choices, FieldModel, FormModel, StepModel};
-pub use people::{People, Person};
+pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
+pub use every_page::{PLACES, Site, has_site, site};
+pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
+pub use general::{Count, Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use leave::LeaveModel;
+pub use people::{People, Person, Pressers};
 
 /// What a journey will hold, each a later chunk's.
-const LATER: [&str; 3] = ["show", "supported_platforms", "platform_overrides"];
+const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
 const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
@@ -77,10 +102,21 @@ pub struct JourneyModel {
     pub segments: Vec<Segment>,
     /// The route it reads, as `jadpo routes` prints it.
     pub load: String,
+    /// The `WEBSOCKET` route whose messages bring its page up to date.
+    pub refresh_on: Option<Vec<Segment>>,
     /// What the route returns, which is all the page can show.
     pub output: String,
     /// What it asks before there is a record, when it asks anything.
     pub form: Option<FormModel>,
+    /// The app's own component it is drawn with at every stage, given what
+    /// it loads.
+    pub component: Option<components::uses::UseModel>,
+    /// The field its record has a picture in, shown at every stage.
+    pub photo: Option<String>,
+    /// The fields it shows at every stage, each beside its name.
+    pub facts: Vec<String>,
+    /// The list it shows at every stage, a field of its record.
+    pub rows: Option<Listing>,
     /// The entity it follows, and the field that holds the stage.
     pub entity: String,
     pub field: String,
@@ -100,6 +136,10 @@ pub struct JourneyRead {
     pub address: Option<(Vec<Segment>, Span)>,
     /// Where its stages are, or its name when it has none.
     pub stages_span: Span,
+    /// Every address it leads to and where that is written.
+    pub leads: Vec<(Opens, Option<String>, Span)>,
+    /// The component its `component:` names.
+    pub uses: Option<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -129,6 +169,7 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             lookup: &lookup,
             path: file.path(db),
             out: Vec::new(),
+            leads: Vec::new(),
         };
         let stages_span = tree::members(decl.member_list())
             .into_iter()
@@ -136,12 +177,18 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             .map(|(key, _)| node_span(file.path(db), key.syntax()))
             .or_else(|| Some(node_span(file.path(db), decl.name()?.syntax())))
             .unwrap_or_else(|| node_span(file.path(db), decl.syntax()));
+        let uses = tree::members(decl.member_list())
+            .into_iter()
+            .find(|(key, _)| tree::name_text(key).as_deref() == Some("component"))
+            .and_then(|(_, member)| components::uses::used(&member));
         let (address, model) = reader.journey(&decl, &item.name);
         out.push(JourneyRead {
             name: item.name.clone(),
             model: model.filter(|_| reader.out.is_empty()).map(Arc::new),
             address,
             stages_span,
+            leads: reader.leads,
+            uses,
             problems: reader.out,
         });
     }
@@ -151,63 +198,332 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
 /// Area 22's problems in one file.
 #[salsa::tracked(returns(ref))]
 pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
-    journeys_in(db, project, file)
-        .iter()
-        .flat_map(|read| read.problems.iter().cloned())
+    let journeys = journeys_in(db, project, file).iter();
+    let pages = pages_in(db, project, file).iter();
+    let components = components_in(db, project, file).iter();
+    journeys
+        .flat_map(|read| &read.problems)
+        .chain(pages.flat_map(|read| &read.problems))
+        .chain(components.flat_map(|read| &read.problems))
+        .cloned()
         .collect()
 }
 
+impl JourneyModel {
+    /// Every answer it asks for: the route's input that takes it, and the
+    /// field.
+    fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
+        let input = |label: &str| input_of(db, project, label);
+        let form = self.form.iter().flat_map(|form| {
+            let input = input(&form.on_submit);
+            form.steps
+                .iter()
+                .flat_map(|step| &step.fields)
+                .filter_map(move |field| Some((input?, field)))
+        });
+        let buttons = self.stages.iter().flat_map(|stage| &stage.buttons);
+        form.chain(buttons.flat_map(|button| {
+            let input = button.on_press.as_deref().and_then(input);
+            button
+                .fields
+                .iter()
+                .filter_map(move |field| Some((input?, field)))
+        }))
+        .collect()
+    }
+}
+
+/// The input of the route `label` names.
+fn input_of<'d>(db: &'d dyn Db, project: Project, label: &str) -> Option<&'d str> {
+    crate::routes::groups(db, project)
+        .routes()
+        .find(|(_, route)| route.label() == label)
+        .and_then(|(_, route)| route.input.as_deref())
+}
+
+impl PageModel {
+    /// The rows it lists.
+    pub fn rows(&self) -> Option<&Listing> {
+        match &self.shows {
+            Shows::Record { rows, .. } => rows.as_ref(),
+            Shows::List { rows, .. } => Some(rows),
+            Shows::Board(board) => board.rows.as_ref(),
+            Shows::Drawn { .. } | Shows::Words { .. } => None,
+        }
+    }
+
+    /// What can be done with its record, and with each of its rows.
+    pub fn buttons(&self) -> impl Iterator<Item = &ButtonModel> {
+        let own: &[ButtonModel] = match &self.shows {
+            Shows::Record { buttons, .. } => buttons,
+            Shows::List { .. } | Shows::Drawn { .. } | Shows::Words { .. } => &[],
+            Shows::Board(board) => &board.buttons,
+        };
+        own.iter()
+            .chain(self.rows().into_iter().flat_map(|rows| &rows.buttons))
+    }
+
+    fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
+        let mut out = Vec::new();
+        if let Some(input) = self.input.as_deref() {
+            out.extend(self.find_by.iter().map(|field| (input, field)));
+        }
+        for button in self.buttons() {
+            let input = button.on_press.as_deref();
+            if let Some(input) = input.and_then(|route| input_of(db, project, route)) {
+                out.extend(button.fields.iter().map(|field| (input, field)));
+            }
+        }
+        out
+    }
+
+    /// The fields it shows beside their names or counts by, and of what.
+    fn facts(&self) -> Vec<(&str, &str)> {
+        let mut out: Vec<(&str, &str)> = Vec::new();
+        let (own, facts, count) = match &self.shows {
+            Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
+            Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
+            Shows::Drawn { item, .. } => (item.as_str(), [].as_slice(), None),
+            Shows::Words { .. } => return out,
+            Shows::Board(board) => (
+                board.item.as_str(),
+                board.facts.as_slice(),
+                board.count.as_ref(),
+            ),
+        };
+        out.extend(facts.iter().map(|name| (own, name.as_str())));
+        if let Some(count) = count.filter(|count| !facts.contains(count)) {
+            out.push((own, count));
+        }
+        if let Some(rows) = self.rows() {
+            let facts = rows.facts.iter();
+            out.extend(facts.map(|name| (rows.item.as_str(), name.as_str())));
+        }
+        out
+    }
+}
+
+/// Where a journey's form is asked: its page's address up to the first
+/// placeholder, which names a record there isn't one of yet.
+pub fn form_address(segments: &[Segment]) -> &[Segment] {
+    let fixed = segments
+        .iter()
+        .take_while(|segment| matches!(segment, Segment::Fixed(_)))
+        .count();
+    segments.get(..fixed).unwrap_or_default()
+}
+
+/// Whether any page asks for something, or answers yes or no, which Jadpo
+/// has the words for.
+pub fn any_asks(db: &dyn Db, project: Project) -> bool {
+    let lookup = Lookup::new(db, project);
+    let says_yes = |of: &str, name: &str| {
+        asked_type(&lookup, of, name)
+            .is_some_and(|ty| lookup.representation(&ty) == Some(crate::types::Prim::Bool))
+    };
+    if models(db, project).any(|page| {
+        !page.find_by.is_empty()
+            || page.buttons().any(|button| !button.fields.is_empty())
+            || page.facts().iter().any(|(of, name)| says_yes(of, name))
+    }) {
+        return true;
+    }
+    project.files(db).iter().any(|file| {
+        journeys_in(db, project, *file).iter().any(|read| {
+            read.model.as_ref().is_some_and(|model| {
+                model.form.is_some()
+                    || model.facts.iter().any(|name| says_yes(&model.output, name))
+                    || model
+                        .stages
+                        .iter()
+                        .flat_map(|stage| &stage.buttons)
+                        .any(|button| !button.fields.is_empty())
+            })
+        })
+    })
+}
+
+/// Whether a journey's page can ask someone to sign in without a script:
+/// by an email link, or through a provider (area 22, "Signing in from a
+/// page").
+#[salsa::tracked]
+pub fn signs_in(db: &dyn Db, project: Project) -> bool {
+    let identity = crate::identity::identity(db, project);
+    (identity.magic_link_routes().is_some() || !identity.providers.is_empty())
+        && (models(db, project).next().is_some()
+            || project.files(db).iter().any(|file| {
+                journeys_in(db, project, *file)
+                    .iter()
+                    .any(|read| read.model.is_some())
+            }))
+}
+
+/// Whether any page has a button that leaves for another site.
+pub fn any_leaves(db: &dyn Db, project: Project) -> bool {
+    let leaves = |button: &ButtonModel| button.leaves_for.is_some();
+    models(db, project).any(|page| page.buttons().any(leaves))
+        || project.files(db).iter().any(|file| {
+            journeys_in(db, project, *file).iter().any(|read| {
+                read.model.as_ref().is_some_and(|model| {
+                    let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
+                    buttons.any(leaves)
+                })
+            })
+        })
+}
+
 /// The addresses checked together: a page never shares one with a route or
-/// with another page.
+/// with another page, nor does its form; and the choices of each enum a
+/// page asks for have words.
 #[salsa::tracked(returns(ref))]
 pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    let mut taken: Vec<(&str, &[Segment], &Span)> = Vec::new();
+    // Each address, what is there, and where it is written.
+    let mut taken: Vec<(String, &[Segment], &Span)> = Vec::new();
     for file in project.files(db) {
         for read in journeys_in(db, project, *file) {
             let Some((segments, span)) = &read.address else {
                 continue;
             };
-            if let Some((other, _, first)) = taken
-                .iter()
-                .find(|(_, held, _)| crate::routes::overlaps(held, segments))
+            let mut here = vec![(format!("`{}`", read.name), segments.as_slice())];
+            if read
+                .model
+                .as_ref()
+                .is_some_and(|model| model.form.is_some())
             {
-                out.push(
-                    Diagnostic::new(
-                        &rule::JOURNEY_PATH_TAKEN,
-                        format!("`{}` and `{other}` have the same address", read.name),
-                    )
-                    .at(span.clone(), "the same address")
-                    .also((*first).clone(), format!("`{other}` is here"))
-                    .reason("One address opens one page, so nobody is shown a page they didn't ask for.")
-                    .next(format!("Give `{}` another `path:`", read.name)),
-                );
-                continue;
+                here.push((format!("`{}`'s form", read.name), form_address(segments)));
             }
-            taken.push((&read.name, segments, span));
-            let routes = crate::routes::groups(db, project);
-            if let Some((_, route)) = routes
-                .routes()
-                .find(|(_, route)| crate::routes::overlaps(&route.segments, segments))
-            {
-                out.push(
-                    Diagnostic::new(
-                        &rule::JOURNEY_PATH_TAKEN,
-                        format!(
-                            "`{}` is at `{}`, which `{}` answers",
-                            read.name,
-                            path_text(segments),
-                            route.label()
-                        ),
-                    )
-                    .at(span.clone(), "a route's address")
-                    .reason("One program may serve an app's pages and its routes, and one address can't be both.")
-                    .next("Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with"),
-                );
+            for (what, segments) in here {
+                clash(db, project, &mut taken, (what, segments, span), &mut out);
+            }
+            if let Some(model) = &read.model {
+                let asked = model.asked(db, project);
+                let facts = model.facts.iter();
+                let facts = facts
+                    .map(|name| (model.output.as_str(), name.as_str()))
+                    .collect();
+                let page = (read.name.as_str(), &read.stages_span);
+                out.extend(unworded(db, project, page, asked, facts));
+            }
+        }
+        for read in pages_in(db, project, *file) {
+            if let Some((segments, span)) = &read.address {
+                let what = format!("`{}`", read.name);
+                clash(db, project, &mut taken, (what, segments, span), &mut out);
+            }
+            if let Some(model) = &read.model {
+                let asked = model.asked(db, project);
+                out.extend(unworded(
+                    db,
+                    project,
+                    (&read.name, &read.at),
+                    asked,
+                    model.facts(),
+                ));
             }
         }
     }
+    out.extend(general::link_problems(db, project));
     out
+}
+
+fn clash<'r>(
+    db: &dyn Db,
+    project: Project,
+    taken: &mut Vec<(String, &'r [Segment], &'r Span)>,
+    (what, segments, span): (String, &'r [Segment], &'r Span),
+    out: &mut Vec<Diagnostic>,
+) {
+    if let Some((other, _, first)) = taken
+        .iter()
+        .find(|(_, held, _)| crate::routes::overlaps(held, segments))
+    {
+        out.push(
+            Diagnostic::new(
+                &rule::JOURNEY_PATH_TAKEN,
+                format!("{what} and {other} have the same address"),
+            )
+            .at(span.clone(), "the same address")
+            .also((*first).clone(), format!("{other} is here"))
+            .reason("One address opens one page, so nobody is shown a page they didn't ask for.")
+            .next(format!(
+                "Give {} another `path:`",
+                what.trim_end_matches("'s form")
+            )),
+        );
+        return;
+    }
+    let routes = crate::routes::groups(db, project);
+    if let Some((_, route)) = routes
+        .routes()
+        .find(|(_, route)| crate::routes::overlaps(&route.segments, segments))
+    {
+        out.push(
+            Diagnostic::new(
+                &rule::JOURNEY_PATH_TAKEN,
+                format!(
+                    "{what} is at `{}`, which `{}` answers",
+                    path_text(segments),
+                    route.label()
+                ),
+            )
+            .at(span.clone(), "a route's address")
+            .reason("One program may serve an app's pages and its routes, and one address can't be both.")
+            .next("Give the page another `path:`, or the API a `prefix:` under `apis:` in `app.jadpo`, such as `/api`, which its route groups' prefixes start with"),
+        );
+    }
+    taken.push((what, segments, span));
+}
+
+/// The enums a page asks for or shows whose values have no words, so nobody
+/// could tell one from another.
+fn unworded(
+    db: &dyn Db,
+    project: Project,
+    (page, at): (&str, &Span),
+    asked: Vec<(&str, &FieldModel)>,
+    facts: Vec<(&str, &str)>,
+) -> Vec<Diagnostic> {
+    let lookup = Lookup::new(db, project);
+    let mut out: Vec<Diagnostic> = Vec::new();
+    // Each choice is known by its name.
+    let named = asked.iter().filter_map(|(_, field)| {
+        let choices = field.choices.as_ref()?;
+        Some((choices.item.as_str(), choices.name.as_str(), "shows"))
+    });
+    let shown = facts.into_iter().map(|(of, name)| (of, name, "shows"));
+    let shown: Vec<_> = named.chain(shown).collect();
+    let asked = asked
+        .into_iter()
+        .map(|(input, field)| (input, field.name.as_str(), "asks for"));
+    for (of, field, does) in asked.chain(shown) {
+        let Some(Ty::Named(name)) = asked_type(&lookup, of, field) else {
+            continue;
+        };
+        if crate::translations::pages::plain(&lookup, &name)
+            && crate::translations::enum_words(db, project, &name).is_none()
+        {
+            let label = format!("`{page}` {does} `{field}`");
+            out.push(crate::translations::no_words(&name, at.clone(), label));
+        }
+    }
+    out
+}
+
+/// The type of the answer `field` of `input`, without its `?`: the enum
+/// itself when it is one picked from a record (`Recipe.course`).
+pub fn asked_type(lookup: &Lookup<'_>, input: &str, field: &str) -> Option<Ty> {
+    let field = lookup
+        .fields(input)?
+        .iter()
+        .find(|held| held.name == field)?;
+    let own = lookup.structure(&field.declared);
+    if let Ty::Named(name) = &own
+        && matches!(lookup.def(name), Some(Def::Enum { .. }))
+    {
+        return Some(own);
+    }
+    Some(field.declared.strip_nullable().clone())
 }
 
 /// Whether `condition` holds for a record whose `field` is `stage`, as far
@@ -285,17 +601,45 @@ fn leaves<'m>(
 
 /// A member that names a route: what it takes, for what is said when it
 /// doesn't.
-struct Named {
-    item: &'static str,
-    /// Whether it takes a `GET`, or anything but.
-    reads: bool,
+struct Named<'n> {
+    item: &'n str,
+    takes: Takes,
     example: &'static str,
     reason: &'static str,
 }
 
+/// The kind of route an item names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    /// A `GET`.
+    Get,
+    /// A route that changes something.
+    Change,
+    /// A `WEBSOCKET`.
+    Socket,
+}
+
+impl Takes {
+    /// The kind a route written with `method` is.
+    fn of(method: &str) -> Takes {
+        match method {
+            jadpo_std::http::WEBSOCKET => Takes::Socket,
+            method if method == HttpMethod::Get.word() => Takes::Get,
+            _ => Takes::Change,
+        }
+    }
+}
+
+const REFRESH_ON: Named = Named {
+    item: "refresh_on",
+    takes: Takes::Socket,
+    example: "WEBSOCKET",
+    reason: "An open page listens to one of the app's `WEBSOCKET` routes, so the route's sign-in and its channel's policy decide who hears it.",
+};
+
 const LOAD: Named = Named {
     item: "load",
-    reads: true,
+    takes: Takes::Get,
     example: "GET",
     reason: "A page shows what one of the app's `GET` routes returns, so the route's sign-in, checks and logic always apply to it.",
 };
@@ -306,6 +650,9 @@ struct Reader<'a> {
     lookup: &'a Lookup<'a>,
     path: &'a str,
     out: Vec<Diagnostic>,
+    /// Every address read so far that a page leads to, the row that fills
+    /// it when one does, and where that is written.
+    leads: Vec<(Opens, Option<String>, Span)>,
 }
 
 impl<'a> Reader<'a> {
@@ -376,6 +723,17 @@ impl<'a> Reader<'a> {
                 .copied()
                 .zip(member)
             else {
+                // A journey takes it, so it is a fair thing to try.
+                if written == "only" {
+                    self.report(
+                        &rule::JOURNEY_ITEM_INVALID,
+                        format!("{} doesn't take `{written}`", capital(of)),
+                        (span, "not an item here"),
+                        "Whoever may call the route in `load:` may open the page, so who that is is said once, by the route's sign-in and the policy.",
+                        "Remove `only:`, and narrow the policy of what the route reads if too many may read it".to_string(),
+                    );
+                    continue;
+                }
                 let near = nearest(&written, known.iter().copied());
                 let mut problem = Diagnostic::new(
                     &rule::JOURNEY_ITEM_INVALID,
@@ -414,6 +772,41 @@ impl<'a> Reader<'a> {
             found.push((name, member, span));
         }
         found
+    }
+
+    /// The list a journey shows at every stage.
+    fn record_rows(
+        &mut self,
+        rows: Option<&(&'static str, ast::Member, Span)>,
+        each: Option<&(&'static str, ast::Member, Span)>,
+        output: &str,
+        segments: &[Segment],
+    ) -> Option<Listing> {
+        let Some((_, member, key)) = rows else {
+            if let Some((_, _, span)) = each {
+                self.report(
+                    &rule::JOURNEY_ITEM_INVALID,
+                    "`each:` is about a list's rows, and this journey has no `rows:`",
+                    (span.clone(), "no rows"),
+                    "`each:` says what a row of a list shows, and what it opens.",
+                    format!("Add `rows: {output}.<field>` to list what one of its fields holds"),
+                );
+            }
+            return None;
+        };
+        let (field, item) = self.rows(member, key.clone(), output)?;
+        let given = each.map(|(_, member, span)| (member, span.clone()));
+        let listing = self.each(given, Some(field), &item, segments, None);
+        if let Some((_, _, span)) = each.filter(|_| !listing.buttons.is_empty()) {
+            self.report(
+                &rule::JOURNEY_ITEM_INVALID,
+                "A row of a journey has no buttons",
+                (span.clone(), "`actions:` in it"),
+                "What can be done on a journey depends on the stage its record is at, so each stage says it.",
+                "Put the buttons under a stage's `actions:`, or on a page of their own with `rows:`",
+            );
+        }
+        Some(listing)
     }
 
     #[allow(clippy::type_complexity)]
@@ -475,18 +868,39 @@ impl<'a> Reader<'a> {
                     .map(|((segments, _), (load, _))| (segments.as_slice(), load.as_str()));
                 self.form(member, span.clone(), opens)
             });
+        let refresh_on = items
+            .iter()
+            .find(|(held, _, _)| *held == "refresh_on")
+            .and_then(|(_, member, span)| {
+                let address = address.as_ref().map(|(segments, _)| segments.as_slice());
+                self.refresh_on(member, span.clone(), address)
+            });
         let form = match form {
             Some(None) => return (address, None),
             form => form.flatten(),
         };
         let model = match (&address, route, followed) {
             (Some((segments, _)), Some((load, output)), Some(followed)) => {
+                let item = |item: &str| items.iter().find(|(held, _, _)| *held == item);
+                let component = item("component").and_then(|(_, member, span)| {
+                    let route = crate::routes::groups(self.db, self.project)
+                        .routes()
+                        .find(|(_, route)| route.label() == load)?
+                        .1;
+                    let page = components::uses::Page { segments, route };
+                    self.uses(member, span.clone(), &page)
+                });
                 let page = button::Page {
                     segments,
+                    load: Some(&load),
                     output: &output,
-                    entity: &followed.entity,
-                    field: &followed.field,
-                    lifecycle: &followed.lifecycle,
+                    moving: Some(button::Moving {
+                        entity: &followed.entity,
+                        field: &followed.field,
+                        lifecycle: &followed.lifecycle,
+                    }),
+                    row: false,
+                    card: None,
                 };
                 let mut stages: Vec<StageModel> = followed
                     .stages
@@ -503,6 +917,14 @@ impl<'a> Reader<'a> {
                         held.buttons = buttons;
                     }
                 }
+                let shown = items.iter().find(|(held, _, _)| *held == "show");
+                let facts = match shown {
+                    Some((_, member, _)) => self.facts(member, &output),
+                    None => Vec::new(),
+                };
+                let photo = item("photo")
+                    .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
+                let rows = self.record_rows(item("rows"), item("each"), &output, segments);
                 let Followed {
                     entity,
                     field,
@@ -513,8 +935,13 @@ impl<'a> Reader<'a> {
                     name: name.to_string(),
                     segments: segments.clone(),
                     load,
+                    refresh_on,
                     output,
                     form,
+                    component,
+                    photo,
+                    facts,
+                    rows,
                     entity,
                     field,
                     stages,
@@ -522,7 +949,6 @@ impl<'a> Reader<'a> {
                 };
                 // What is wrong already would only be said again.
                 if self.out.is_empty() {
-                    let item = |item: &str| items.iter().find(|(held, _, _)| *held == item);
                     let written = people::Written {
                         at: at.clone(),
                         only: item("only"),
@@ -619,7 +1045,7 @@ impl<'a> Reader<'a> {
         &mut self,
         member: &ast::Member,
         key: Span,
-        named: &Named,
+        named: &Named<'_>,
     ) -> Option<(String, &'a RouteModel)> {
         let item = named.item;
         let write = format!(
@@ -649,20 +1075,34 @@ impl<'a> Reader<'a> {
             );
             return None;
         };
-        let reads = method == HttpMethod::Get.word();
-        if reads != named.reads {
-            let (message, label, next) = if named.reads {
-                (
+        let takes = Takes::of(&method);
+        if takes != named.takes {
+            let (message, label, next) = match (named.takes, takes) {
+                (Takes::Socket, _) => (
+                    format!("`{item}:` listens for messages, and `{method}` sends none"),
+                    "not a `WEBSOCKET`",
+                    "Name a `WEBSOCKET` route that has `subscribe:`",
+                ),
+                (Takes::Get, Takes::Socket) => (
+                    format!("`{item}:` reads once, and `{method}` stays open"),
+                    "not a `GET`",
+                    "Name a `GET` route",
+                ),
+                (Takes::Get, _) => (
                     format!("`{item}:` only reads, and `{method}` may change something"),
                     "not a `GET`",
                     "Name a `GET` route",
-                )
-            } else {
-                (
+                ),
+                (Takes::Change, Takes::Socket) => (
+                    format!("`{item}:` sends one request, and `{method}` stays open"),
+                    "a `WEBSOCKET`",
+                    "Name a route that changes something, such as a `POST`",
+                ),
+                (Takes::Change, _) => (
                     format!("`{item}:` calls a route that changes something, and `GET` only reads"),
                     "a `GET`",
                     "Name a route that changes something, such as a `POST`",
-                )
+                ),
             };
             self.report(
                 &rule::JOURNEY_ROUTE_INVALID,
@@ -679,7 +1119,7 @@ impl<'a> Reader<'a> {
             groups
                 .routes()
                 .map(|(_, route)| route)
-                .filter(|route| (route.method == HttpMethod::Get) == named.reads && !route.socket)
+                .filter(|route| Takes::of(route.word()) == named.takes)
         };
         if let Some(route) = fitting().find(|route| route.label() == label) {
             return Some((label, route));
@@ -693,7 +1133,7 @@ impl<'a> Reader<'a> {
         let labels: Vec<String> = fitting().map(RouteModel::label).collect();
         let near = fitting()
             .find(|route| {
-                route.method.word() == method && crate::routes::overlaps(&route.segments, &segments)
+                route.word() == method && crate::routes::overlaps(&route.segments, &segments)
             })
             .map(RouteModel::label)
             .or_else(|| nearest(&label, labels.iter().map(String::as_str)).map(str::to_string));
@@ -761,6 +1201,46 @@ impl<'a> Reader<'a> {
             return None;
         }
         Some((label, output?.clone()))
+    }
+
+    /// `refresh_on:`: a `WEBSOCKET` route with `subscribe:`, given what it
+    /// needs by the page's address. What a message holds is never shown: the
+    /// page is read again from its own route.
+    fn refresh_on(
+        &mut self,
+        member: &ast::Member,
+        key: Span,
+        address: Option<&[Segment]>,
+    ) -> Option<Vec<Segment>> {
+        let span = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(member, key, &REFRESH_ON)?;
+        if route.subscribe.is_none() {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing is ever sent on `{label}`"),
+                (span, "no `subscribe:`"),
+                "A page is brought up to date by the messages the app puts on a channel, and a route sends those when it has `subscribe:`.",
+                "Add `subscribe: <Channel>` to the route, or name one that has it",
+            );
+            return None;
+        }
+        let has = params(address?);
+        if let Some(missing) = params(&route.segments)
+            .into_iter()
+            .find(|name| !has.contains(name))
+        {
+            self.report(
+                &rule::JOURNEY_ROUTE_INVALID,
+                format!("Nothing gives `refresh_on:` its `{{{missing}}}`"),
+                (span, "needs a value"),
+                "What a route needs in its path comes from the page's own address.",
+                format!("Put `{{{missing}}}` in the page's `path:`, or name a route that doesn't need it"),
+            );
+            return None;
+        }
+        Some(route.segments.clone())
     }
 
     /// `stages:`: the entity, its stage field and what happens at each.

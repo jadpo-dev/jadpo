@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use jadpo_runtime::recording::placeholders;
 
+use crate::page_report::OnPage;
 use crate::run::{Call, Reply};
 
 /// Where `jadpo dev` keeps each request whole, relative to the project.
@@ -49,7 +50,12 @@ pub(crate) fn document(
     let started = captured.started?;
     let response = answered.response;
     let route = response.route.as_deref()?;
-    let names = placeholders(route);
+    // A page's holds the values of the route it is replayed by (chunk
+    // PG12), which is among those it called.
+    let page = timeline.page.as_deref();
+    let called =
+        page.map(|page| page["calls"][page["replays"].as_u64()? as usize]["route"].as_str());
+    let names = placeholders(called.unwrap_or(Some(route)).unwrap_or_default());
     let params: serde_json::Map<String, Value> = names
         .iter()
         .zip(&captured.params)
@@ -68,7 +74,7 @@ pub(crate) fn document(
             Err(code) => json!({ "operation": operation, "condition": code }),
         })
         .collect();
-    Some(json!({
+    let mut document = json!({
         "schemaVersion": SCHEMA_VERSION,
         "requestId": response.header("x-request-id").unwrap_or_default(),
         "at": jadpo_std::format_instant(started),
@@ -83,7 +89,11 @@ pub(crate) fn document(
         "records": records,
         "recordsDropped": captured.records_dropped,
         "calls": calls,
-    }))
+    });
+    if let (Some(document), Some(page)) = (document.as_object_mut(), page) {
+        document.insert("page".into(), page.clone());
+    }
+    Some(document)
 }
 
 /// `value` as a kept request holds it: each kind of value told apart, so
@@ -148,7 +158,8 @@ impl Kept {
                             fields
                                 .iter()
                                 .filter_map(|pair| {
-                                    Some((pair[0].as_str()?.to_string(), Kept::read(&pair[1])))
+                                    let name = pair[0].as_str().filter(|name| is_name(name))?;
+                                    Some((name.to_string(), Kept::read(&pair[1])))
                                 })
                                 .collect()
                         })
@@ -157,7 +168,11 @@ impl Kept {
                 if object.contains_key("unit") {
                     Kept::Unit
                 } else if let Some(decimal) = text("decimal") {
-                    Kept::Decimal(decimal)
+                    if is_number(&decimal) {
+                        Kept::Decimal(decimal)
+                    } else {
+                        Kept::Unkept("Decimal".into())
+                    }
                 } else if let Some(uuid) = text("uuid") {
                     Kept::Uuid(uuid)
                 } else if let Some(ms) = object.get("instant").and_then(Value::as_i64) {
@@ -169,6 +184,9 @@ impl Kept {
                 } else if let Some(items) = object.get("set").and_then(Value::as_array) {
                     Kept::Set(items.iter().map(Kept::read).collect())
                 } else if let Some(ty) = text("record") {
+                    if !is_type(&ty) {
+                        return Kept::Unkept("value".into());
+                    }
                     Kept::Record {
                         ty,
                         fields: fields("fields"),
@@ -185,9 +203,13 @@ impl Kept {
                             .unwrap_or_default(),
                     }
                 } else if let Some(ty) = text("variant") {
+                    let name = text("name").unwrap_or_default();
+                    if !is_type(&ty) || !is_name(&name) {
+                        return Kept::Unkept("value".into());
+                    }
                     Kept::Variant {
                         ty,
-                        name: text("name").unwrap_or_default(),
+                        name,
                         fields: fields("fields"),
                     }
                 } else if let Some(kind) = text("secret") {
@@ -217,6 +239,54 @@ impl Kept {
             _ => None,
         }
     }
+}
+
+// What is read back is written into source, and a log is anybody's text, so
+// each word that isn't quoted there has to be one word.
+
+/// A name as Jadpo declares one: `owner_id`, `Loan`.
+fn is_name(text: &str) -> bool {
+    text.len() <= 200
+        && text
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Names joined by dots: `AcmeCouriers.Booking`, `couriers.bookings.create`.
+fn is_type(text: &str) -> bool {
+    text.split('.').all(is_name)
+}
+
+/// A decimal's digits: `-12.50`.
+fn is_number(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    let (whole, places) = digits.split_once('.').unwrap_or((digits, "0"));
+    let all = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    text.len() <= 80 && all(whole) && all(places)
+}
+
+/// The failure a provider's fake raises: `ProviderFailure.timeout`, or one
+/// with its own values, which a recording has none of.
+fn is_condition(text: &str) -> bool {
+    is_type(text)
+}
+
+/// `text` for a comment, which ends with its line.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+        .take(400)
+        .collect()
+}
+
+/// `id` as a request's id is written; what isn't one is left out.
+fn request_id(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(80)
+        .collect()
 }
 
 // --- the command --------------------------------------------------------------
@@ -349,6 +419,27 @@ struct Captured {
 }
 
 impl Captured {
+    /// The route `document`'s request is sent to, and what it answered: for
+    /// a page's, the route it called (chunk PG12), or none when it was the
+    /// page that went wrong.
+    fn answered(&mut self, document: &Value) {
+        if let Some(page) = OnPage::read(document) {
+            if let Some(called) = page.replays() {
+                self.route.clone_from(&called.route);
+                self.status = called.status;
+                self.code.clone_from(&called.code);
+            }
+            return;
+        }
+        let text = |key: &str| document[key].as_str().map(str::to_string);
+        self.route = text("route").unwrap_or_default();
+        self.status = document["status"]
+            .as_u64()
+            .and_then(|s| u16::try_from(s).ok())
+            .unwrap_or(0);
+        self.code = text("code").map(|code| one_line(&code));
+    }
+
     /// The id of the user it ran as: a caller's key is `user` and the id,
     /// quoted as JSON writes it.
     fn caller_user(&self) -> Option<&str> {
@@ -424,13 +515,22 @@ fn kept_request(root: &Path, id: &str) -> Result<Captured, Box<Diagnostic>> {
     let text = |key: &str| document[key].as_str().map(str::to_string);
     let mut captured = values(document);
     captured.request = text("requestId").unwrap_or_default();
-    captured.route = text("route").unwrap_or_default();
-    captured.status = document["status"]
-        .as_u64()
-        .and_then(|s| u16::try_from(s).ok())
-        .unwrap_or(0);
-    captured.code = text("code");
+    captured.answered(document);
+    if captured.route.is_empty() {
+        return Err(Box::new(undeclared(&captured.request)));
+    }
     Ok(captured)
+}
+
+/// Why a page's request that no route of the app's went wrong in has no
+/// test.
+fn undeclared(request: &str) -> Diagnostic {
+    arguments(
+        format!("No route went wrong in request `{request}`"),
+        "It was for a page, and each route the page called answered it, or none was called. A route test sends its request to one of the app's routes, so none reaches what went wrong.",
+        "Read what the page did in its `request.recorded` event, and open the page to see it"
+            .to_string(),
+    )
 }
 
 /// What a kept request's or a recording's document holds of the request's
@@ -471,9 +571,13 @@ fn values(document: &Value) -> Captured {
                 calls
                     .iter()
                     .filter_map(|call| {
-                        let operation = call["operation"].as_str()?.to_string();
+                        let operation = call["operation"]
+                            .as_str()
+                            .filter(|operation| is_type(operation))?
+                            .to_string();
                         Some(match call["condition"].as_str() {
-                            Some(code) => (operation, Err(code.to_string())),
+                            Some(code) if is_condition(code) => (operation, Err(code.to_string())),
+                            Some(_) => return None,
                             None => (operation, Ok(Kept::read(&call["answer"]))),
                         })
                     })
@@ -503,8 +607,8 @@ pub(crate) struct Replaying {
     pub fakes: Vec<String>,
     /// What couldn't be copied and was left to the builder.
     pub left: Vec<String>,
-    /// How many records the request read, and whether it read more than
-    /// were kept.
+    /// How many records the request read, and whether it read or changed
+    /// others that weren't kept.
     pub records: usize,
     pub records_dropped: bool,
 }
@@ -517,15 +621,9 @@ pub(crate) fn replaying(
     event: &Value,
 ) -> Result<Replaying, Box<Diagnostic>> {
     let recording = &event["recording"];
-    let text = |key: &str| event[key].as_str().map(str::to_string);
     let mut captured = values(recording);
-    captured.request = text("request_id").unwrap_or_default();
-    captured.route = text("route").unwrap_or_default();
-    captured.status = event["status"]
-        .as_u64()
-        .and_then(|s| u16::try_from(s).ok())
-        .unwrap_or(0);
-    captured.code = text("code");
+    captured.request = request_id(event["request_id"].as_str().unwrap_or_default());
+    captured.answered(event);
     let known = Known::of(loaded);
     let Some((group, route)) = known.route(&captured.route) else {
         return Err(Box::new(
@@ -577,6 +675,10 @@ fn event_request(cwd: &Path, file: &str) -> Result<Captured, Box<Diagnostic>> {
         events.insert(0, whole);
     }
     let route_of = |event: &Value| -> Option<String> {
+        // A page's fault names the route it called; empty when none did.
+        if event.get("fingerprint").is_some() && event.get("called").is_some() {
+            return Some(event["called"].as_str().unwrap_or_default().to_string());
+        }
         if let Some(route) = event["route"].as_str() {
             return Some(route.to_string());
         }
@@ -601,12 +703,18 @@ fn event_request(cwd: &Path, file: &str) -> Result<Captured, Box<Diagnostic>> {
         )));
     };
     let text = |key: &str| event[key].as_str().map(str::to_string);
+    if route.is_empty() {
+        return Err(Box::new(undeclared(&request_id(
+            event["request_id"].as_str().unwrap_or_default(),
+        ))));
+    }
     let failure = text("event").as_deref() == Some("failure.rejected");
     let code = if failure {
         text("code")
     } else {
         text("classification")
-    };
+    }
+    .map(|code| one_line(&code));
     let status = if failure {
         text("kind")
             .and_then(|kind| jadpo_graph::catalogue::status_of(&kind))
@@ -639,13 +747,13 @@ fn event_request(cwd: &Path, file: &str) -> Result<Captured, Box<Diagnostic>> {
         .filter(|at| jadpo_std::instant_millis(at).is_some())
         .map(str::to_string);
     Ok(Captured {
-        request: text("request_id").unwrap_or_default(),
+        request: request_id(event["request_id"].as_str().unwrap_or_default()),
         at,
         route,
         status,
         code,
         event: text("event"),
-        site: text("site"),
+        site: text("site").map(|site| one_line(&site)),
         internal,
         ..Captured::default()
     })
@@ -2142,10 +2250,14 @@ fn reply(
     if captured.records_dropped {
         rows.push((
             "records".to_string(),
-            format!(
-                "the first {} it read; give the rest",
-                jadpo_runtime::timeline::MOST_RECORDS
-            ),
+            if captured.records.len() < jadpo_runtime::timeline::MOST_RECORDS {
+                "not each one it changed could be kept; give the rest".to_string()
+            } else {
+                format!(
+                    "the first {} it read; give the rest",
+                    jadpo_runtime::timeline::MOST_RECORDS
+                )
+            },
         ));
     }
     if !written.left.is_empty() {

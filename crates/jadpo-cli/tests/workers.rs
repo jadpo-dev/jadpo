@@ -53,6 +53,8 @@ mod kiosk;
 mod limits;
 /// After the response (chunk 8.2h) and a Worker's limits (chunk 8.4a).
 mod newsroom;
+/// A journey's page, drawn for each person (chunk PG6).
+mod pages;
 /// Publishing to Cloudflare Queues (chunk J5).
 mod publishing;
 /// Cloudflare Queues' consumer (chunk 8.2k).
@@ -621,8 +623,16 @@ impl Workerd {
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
             .expect("a timeout");
+        let typed = headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        let kind = if typed {
+            ""
+        } else {
+            "Content-Type: application/json\r\n"
+        };
         let mut head = format!(
-            "{method} {path} HTTP/1.1\r\nHost: kiosk\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: kiosk\r\nConnection: close\r\n{kind}Content-Length: {}\r\n",
             body.len()
         );
         for (name, value) in headers {
