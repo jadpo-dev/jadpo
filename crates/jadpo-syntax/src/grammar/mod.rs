@@ -2574,8 +2574,12 @@ fn for_stmt(p: &mut Parser<'_>) {
     // `foreach` was reported with its brackets, and is read as `for`.
     p.bump_remap(FOR_KW);
     if p.at(L_PAREN) && !p.on_new_line() {
-        habits::for_brackets(p, for_start);
-        if p.at(L_BRACE) {
+        // A loop that walks a list is read as Jadpo's form, so it needs its
+        // block too: without that error, the brackets' edit would seem to
+        // make the loop whole.
+        if habits::for_brackets(p, for_start) {
+            loop_block(p);
+        } else if p.at(L_BRACE) {
             block(p);
         }
         m.complete(p, FOR_STMT);
@@ -2597,6 +2601,12 @@ fn for_stmt(p: &mut Parser<'_>) {
         p.push_error(error);
     }
     p.with_records(false, |p| expr(p));
+    loop_block(p);
+    m.complete(p, FOR_STMT);
+}
+
+/// The block a loop runs, or the error that it has none.
+fn loop_block(p: &mut Parser<'_>) {
     if p.at(L_BRACE) {
         block(p);
     } else {
@@ -2611,7 +2621,6 @@ fn for_stmt(p: &mut Parser<'_>) {
             .next("Add the loop's block in braces");
         p.push_error(error);
     }
-    m.complete(p, FOR_STMT);
 }
 
 fn keyword_stmt(p: &mut Parser<'_>, keyword: SyntaxKind, kind: SyntaxKind) {
