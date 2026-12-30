@@ -25,7 +25,7 @@ use super::kept::{self, Reads};
 use super::language;
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
-use super::look::{FONT_PATH, LOOK, Sites, policy};
+use super::look::{FONT_PATH, Sites, look, policy};
 use super::script::{Added, added};
 use super::sent_files;
 use super::trie::{Found, Methods, segments};
@@ -1389,8 +1389,7 @@ pub(super) fn finish(
     cache: Cache,
     sites: &Sites,
 ) -> Response {
-    let theme = table.theme.as_deref();
-    let script = added(table, name, locale, policy(theme, sites), &response);
+    let script = added(table, name, locale, policy(table, sites), &response);
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));
@@ -1438,7 +1437,7 @@ pub(super) fn finish(
         name,
         (body, &done),
         locale,
-        (theme, &icon, origin),
+        (look(table), table.theme.as_deref(), &icon, origin),
         &script,
         &around,
     );
@@ -2367,7 +2366,7 @@ fn document(
     name: &str,
     (body, done): (&Body, &str),
     locale: u32,
-    (theme, icon, origin): (Option<&str>, &str, Option<&str>),
+    (look, theme, icon, origin): (&str, Option<&str>, &str, Option<&str>),
     script: &Added,
     around: &Around,
 ) -> String {
@@ -2435,7 +2434,7 @@ fn document(
     }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}{icon}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}{icon}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{look}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

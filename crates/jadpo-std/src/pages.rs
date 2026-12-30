@@ -705,6 +705,10 @@ pub struct SignInByEmail {
 /// The address of [`SignInPage`].
 pub const SIGN_IN: &str = "sign-in";
 
+/// The newest of Jadpo's looks, which are numbered from 1. An app keeps the
+/// one its `theme: { look: }` names, or the first, whatever comes after it.
+pub const NEWEST_LOOK: u32 = 1;
+
 /// The colours of Jadpo's look by the names CSS has them under, `--brand`
 /// (area 22, "Your own CSS"), with each one's light shade.
 pub const LOOK_COLOURS: [(&str, [u8; 3]); 14] = [

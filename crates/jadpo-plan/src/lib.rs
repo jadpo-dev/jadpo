@@ -1430,6 +1430,7 @@ impl Plan {
             routes.enums = pages::enums(db, project, &routes);
             routes.site = pages::site(db, project, &routes);
             routes.script = page_script::script(db, project, &routes.pages);
+            routes.look = jadpo_check::theme::theme(db, project).look;
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),

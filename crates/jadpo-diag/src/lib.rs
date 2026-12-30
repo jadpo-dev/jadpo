@@ -1595,7 +1595,7 @@ rules! {
     THEME_CSS_INVALID: "theme.css_invalid", area 22, Error, Agent,
         "An app's `app.css` can't be read as CSS, loads something from elsewhere, or uses a name or a class the app's pages don't have";
     THEME_SETTINGS_INVALID: "theme.settings_invalid", area 22, Error, Agent,
-        "The application's `theme:` is empty, or gives a colour, a size or a name it can't have, or something `theme:` doesn't have";
+        "The application's `theme:` is empty, or gives a look, a colour, a size or a name it can't have, or something `theme:` doesn't have";
     THEME_VALUE_RAW: "theme.value_raw", area 22, Error, Agent,
         "An app's `app.css` writes a colour or a fixed size itself, where the app's design has names for them";
     THREAD_BORDER_ROUTER_UNAVAILABLE: "thread.border_router_unavailable", area 14, Error, Human,

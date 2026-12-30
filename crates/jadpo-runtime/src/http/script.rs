@@ -216,7 +216,7 @@ mod tests {
             table,
             name,
             3,
-            look::policy(None, &look::Sites::default()),
+            look::policy(table, &look::Sites::default()),
             response,
         )
     }
@@ -254,7 +254,7 @@ mod tests {
             (table(), "PlaceOrder", 4),
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
-            let policy = look::policy(None, &look::Sites::default());
+            let policy = look::policy(&table, &look::Sites::default());
             let left = added(&table, name, locale, policy.clone(), &Response::default());
             assert_eq!(left.policy, policy);
             assert!(left.headers.is_empty() && left.style.is_empty() && left.after.is_empty());
@@ -281,11 +281,15 @@ mod tests {
             page.after
         );
         // Another release's page is told apart by its styles too.
+        let own = RouteTable {
+            theme: Some("h1{margin:0}".into()),
+            ..table()
+        };
         let themed = added(
             &table(),
             "PlaceOrder",
             3,
-            look::policy(Some("h1{margin:0}"), &look::Sites::default()),
+            look::policy(&own, &look::Sites::default()),
             &Response::default(),
         );
         assert_ne!(themed.headers, page.headers);

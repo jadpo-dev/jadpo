@@ -2794,6 +2794,10 @@ pub struct RouteTable {
     /// The page that signs people in, when any other needs them to be.
     #[serde(default)]
     pub sign_in: Option<crate::pages::SignInPage>,
+    /// Which of Jadpo's looks its pages have, as `application { theme:
+    /// { look: } }` says; `None` for the first.
+    #[serde(default)]
+    pub look: Option<u32>,
     /// The styles that give its pages the app's own brand colour, once
     /// `application { theme: }` gives one (area 22; chunk PG6c).
     #[serde(default)]

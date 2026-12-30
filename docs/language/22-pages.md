@@ -5824,6 +5824,27 @@ asks.
 - **Text can be made larger** in the browser, and everything grows with it.
 - **Someone who asks their device for less motion** sees none.
 
+### Keeping a look
+
+Jadpo's look will change over time, and yours shouldn't change because you
+upgraded. So each look has a number, and an app keeps the one it names:
+
+```jadpo check project=kept-look file=app.jadpo
+application {
+    theme: {
+        look: 1
+    }
+}
+```
+
+- **There is one so far.** When there is a newer one, your pages stay as they
+  are until you write its number.
+- **With no `look:` an app has the first,** for good.
+- **A new part of a page comes in every look,** and so does a fix for something
+  that couldn't be read or used.
+- **Your brand colour, `app.css` and your own components** go on top of whichever
+  look you have. Look at your pages again when you change it.
+
 ### Your brand colour
 
 Give the app its brand colour in `app.jadpo`, and its pages' main buttons,
@@ -6047,7 +6068,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
 | Drawing the cards of a list yourself (`replaces: Part.card`) | Built. |
-| Replacing other parts of a page, and keeping a look until you choose the new one | Not built yet. |
+| Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
+| Replacing other parts of a page | Not built yet. |
 
 ### Errors
 
