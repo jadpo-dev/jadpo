@@ -782,13 +782,14 @@ fn bytes_held_from_two_databases_go_once_neither_holds_them() {
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
     let databases = jadpo_test::database::TestDatabases::new(steps, false);
     let copy = databases.acquire().expect("a test database");
-    let mut stores = std::collections::BTreeMap::new();
-    for (store, (_, url)) in &copy.stores {
-        stores.insert(
-            store.clone(),
-            jadpo_host_native::postgres(url).expect("a store"),
-        );
-    }
+    // Asking one database whether it holds a file while the other's mark
+    // is open must take no more connections than a worker is sure to have.
+    let stores = jadpo_test::host::on_the_fewest_connections(
+        jadpo_runtime::Executor::plan(&program),
+        copy.stores
+            .iter()
+            .map(|(store, (_, url))| (store.as_str(), url.as_str())),
+    );
     let (_, main) = copy.stores.get("main").expect("main");
     let bakery = TwoBakeries {
         clock: Harness::postgres(main).at(T0).random_from(0),
@@ -1214,13 +1215,14 @@ fn a_file_a_structured_value_holds_in_a_second_database_stays_until_it_lets_go()
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
     let databases = jadpo_test::database::TestDatabases::new(steps, false);
     let copy = databases.acquire().expect("a test database");
-    let mut stores = std::collections::BTreeMap::new();
-    for (store, (_, url)) in &copy.stores {
-        stores.insert(
-            store.clone(),
-            jadpo_host_native::postgres(url).expect("a store"),
-        );
-    }
+    // Asking one database whether it holds a file while the other's mark
+    // is open must take no more connections than a worker is sure to have.
+    let stores = jadpo_test::host::on_the_fewest_connections(
+        jadpo_runtime::Executor::plan(&program),
+        copy.stores
+            .iter()
+            .map(|(store, (_, url))| (store.as_str(), url.as_str())),
+    );
     let (_, main) = copy.stores.get("main").expect("main");
     let bakery = TwoBakeries {
         clock: Harness::postgres(main).at(T0).random_from(0),

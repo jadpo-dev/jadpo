@@ -21,6 +21,7 @@ use jadpo_value::crypto::KeyRing;
 
 use super::magic_links::{Stop, json_body, text};
 use super::{Request, Response, runtime_failure};
+use crate::Database as _;
 use crate::{Ctx, SqlValue};
 
 /// What the token's MAC is taken over, before the address's digest: keeps
@@ -76,7 +77,7 @@ pub(crate) async fn unsubscribed(
     store: &str,
     address: &str,
 ) -> Result<bool, &'static str> {
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return Err("a bulk email with no store for its unsubscribes");
     };
     let rows = database
@@ -142,7 +143,7 @@ async fn run(
     let Some(address) = named(&ring, &token) else {
         return Err(fail(LINK_INVALID));
     };
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return Err(fail(super::UNAVAILABLE));
     };
     let now = ctx.now();

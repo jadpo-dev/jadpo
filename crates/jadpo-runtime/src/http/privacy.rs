@@ -43,7 +43,7 @@ use super::{App, Request, Response, runtime_failure};
 use crate::ctx::Caller;
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
-use crate::{Ctx, Executor, FaultKind, SqlValue, Stored};
+use crate::{Ctx, Database as _, Executor, FaultKind, SqlValue, Stored};
 
 pub(crate) const LINK_EXPIRED: (u16, &str, &str) = (
     401,
@@ -328,9 +328,8 @@ impl Site<'_> {
         }
     }
 
-    fn database<'c>(&self, ctx: &Ctx<'c>) -> Result<&'c dyn crate::Database, Refused> {
-        ctx.host()
-            .database(&self.plan.store)
+    fn database<'c>(&self, ctx: &Ctx<'c>) -> Result<crate::Beside<'c>, Refused> {
+        ctx.beside(&self.plan.store)
             .ok_or(Refused::Failure(AUTHENTICATION_MISCONFIGURED, None))
     }
 
@@ -504,7 +503,7 @@ impl Site<'_> {
             return Err(Box::new(problem(self.request_id, "token", "required")));
         };
         let database = self.database(ctx).map_err(|why| self.stop(why))?;
-        let cancelled = cancel_through(ctx, database, &token).await;
+        let cancelled = cancel_through(ctx, &database, &token).await;
         match cancelled {
             Ok(Some((request, person))) => {
                 crate::logging::privacy_cancelled(ctx, &request, &person);
@@ -1055,14 +1054,14 @@ pub async fn cancel_op(
     let [Value::Text(token)] = args else {
         return defect(ctx, "`privacy.cancel` called with the wrong arguments", at);
     };
-    let Some(database) = ctx.host().database(&privacy.store) else {
+    let Some(database) = ctx.beside(&privacy.store) else {
         return raised(
             ctx,
             Refused::Failure(AUTHENTICATION_MISCONFIGURED, None),
             at,
         );
     };
-    match cancel_through(ctx, database, token).await {
+    match cancel_through(ctx, &database, token).await {
         Ok(Some((request, person))) => {
             crate::logging::privacy_cancelled(ctx, &request, &person);
             Stored::Value(Value::Unit)
@@ -1340,7 +1339,7 @@ pub(crate) async fn mint(
     let Some(bytes) = token_bytes(&token) else {
         return Err("an address-check token that isn't one");
     };
-    let Some(database) = ctx.host().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Err("an address-check email with no store for its checks");
     };
     let now = ctx.now();

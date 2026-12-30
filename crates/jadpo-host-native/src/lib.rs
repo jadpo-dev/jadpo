@@ -341,6 +341,9 @@ pub struct NativeHost {
     /// Each connection's driver, as the factory built it from the plan
     /// (chunk 8.1d).
     drivers: Drivers,
+    /// The most connections one piece of work has open at once, as its
+    /// stores were told ([`Postgres::for_work`]; chunk 9.8a).
+    at_once: usize,
     /// Stores given in place of the factory's: `jadpo dev`'s databases,
     /// which it chooses itself, and a test's.
     stores: BTreeMap<String, Postgres>,
@@ -478,6 +481,7 @@ impl NativeHost {
     /// plan's connections table (chunk 8.1d): what a deployable and `jadpo
     /// dev` run on, `jadpo dev` with its fakes in front.
     pub fn with_drivers(mut self, drivers: Drivers) -> NativeHost {
+        self.at_once = self.at_once.max(drivers.at_once());
         self.drivers = drivers;
         self
     }
@@ -523,6 +527,7 @@ impl NativeHost {
     /// factory built for it: `jadpo dev`'s, which it chooses itself, and a
     /// test's.
     pub fn with_store(mut self, name: impl Into<String>, store: Postgres) -> NativeHost {
+        self.at_once = self.at_once.max(store.at_once());
         self.stores.insert(name.into(), store);
         self
     }
@@ -687,6 +692,10 @@ impl Host for NativeHost {
             .get(store)
             .map(|store| store as &dyn Database)
             .or_else(|| self.drivers.store(store))
+    }
+
+    fn at_once(&self) -> usize {
+        self.at_once.max(1)
     }
 
     /// HTTPS to public addresses only ([`fetch::Outward`]).

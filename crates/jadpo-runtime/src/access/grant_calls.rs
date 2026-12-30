@@ -39,7 +39,7 @@ use crate::http::grants::{
     ANSWER_BYTES, END, END_REVOKING, EXCHANGE_MS, basic, form, owner_text, ring, token_context,
     tokens,
 };
-use crate::{Ctx, SqlValue};
+use crate::{Ctx, Database as _, SqlValue};
 
 /// How long before its access token expires a grant is renewed: a
 /// minute, so a token doesn't expire between being read and being sent.
@@ -191,10 +191,7 @@ pub(crate) async fn token(
     let ring = ring(&started, grant.grants).ok_or(Unready::Misconfigured)?;
     let now = ctx.now();
     if refused.is_none() {
-        let database = ctx
-            .host()
-            .database(&grant.plan.store)
-            .ok_or(Unready::Unavailable)?;
+        let database = ctx.beside(&grant.plan.store).ok_or(Unready::Unavailable)?;
         let rows = database
             .query_once(READ, &grant.keys())
             .await
@@ -213,10 +210,7 @@ pub(crate) async fn token(
         // A token address that couldn't be reached leaves a token that
         // hasn't expired yet to be sent while it lasts.
         Err(Unready::Unavailable) if refused.is_none() => {
-            let database = ctx
-                .host()
-                .database(&grant.plan.store)
-                .ok_or(Unready::Unavailable)?;
+            let database = ctx.beside(&grant.plan.store).ok_or(Unready::Unavailable)?;
             let rows = database
                 .query_once(READ, &grant.keys())
                 .await
@@ -257,10 +251,7 @@ async fn refresh_grant(
     refused: Option<&Held>,
     now: i64,
 ) -> Result<Held, Unready> {
-    let database = ctx
-        .host()
-        .database(&grant.plan.store)
-        .ok_or(Unready::Unavailable)?;
+    let database = ctx.beside(&grant.plan.store).ok_or(Unready::Unavailable)?;
     let mut transaction = database.begin().await.map_err(|_| Unready::Unavailable)?;
     let held = transaction.query(HOLD, &grant.keys()).await;
     let found = match held {
@@ -415,7 +406,7 @@ async fn refresh_grant(
 /// just renewed for it: the provider honours the grant no longer. A grant
 /// another call renewed since is left to that call.
 pub(crate) async fn end_refused(ctx: &mut Ctx<'_>, grant: Grant<'_>, newer: &Held) -> Unready {
-    let Some(database) = ctx.host().database(&grant.plan.store) else {
+    let Some(database) = ctx.beside(&grant.plan.store) else {
         return Unready::Unavailable;
     };
     let Ok(mut transaction) = database.begin().await else {
@@ -564,8 +555,7 @@ pub(crate) async fn fake(ctx: &mut Ctx<'_>, grant: Grant<'_>) -> Result<(), crat
     let now = ctx.now();
     let [connection, owner] = grant.keys();
     let database = ctx
-        .host()
-        .database(&grant.plan.store)
+        .beside(&grant.plan.store)
         .ok_or(crate::StoreError::Unavailable)?;
     database
         .query_once(

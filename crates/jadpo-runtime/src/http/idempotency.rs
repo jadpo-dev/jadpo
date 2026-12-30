@@ -29,6 +29,7 @@ use jadpo_value::Value;
 use jadpo_value::json::Codecs;
 
 use super::{Request, Response};
+use crate::Database as _;
 use crate::{Ctx, SqlValue};
 
 /// The header a client sends its key in.
@@ -272,7 +273,7 @@ fn micros(millis: i64) -> SqlValue {
 /// or on a store that speaks SQLite in two, the second only for a key
 /// another request holds.
 pub async fn claim(ctx: &mut Ctx<'_>, guard: &Guard, deadline_ms: u32) -> Claim {
-    let Some(database) = ctx.host().database(&guard.store) else {
+    let Some(database) = ctx.beside(&guard.store) else {
         return Claim::Unavailable;
     };
     let lease = guard
@@ -464,7 +465,7 @@ pub(crate) const SETTLED: &str = "UPDATE \"jadpo_idempotency_keys\" SET \"status
 /// of its own. Best effort: a kept answer that can't be changed repeats
 /// 202, which never says the work finished when it may not have.
 pub async fn settled(ctx: &mut Ctx<'_>, guard: &Guard, status: u16) {
-    let Some(database) = ctx.host().database(&guard.store) else {
+    let Some(database) = ctx.beside(&guard.store) else {
         return;
     };
     let _ = database
@@ -484,7 +485,7 @@ pub async fn settled(ctx: &mut Ctx<'_>, guard: &Guard, status: u16) {
 /// statement of its own. Best effort: a claim that can't be dropped lapses
 /// with its deadline.
 pub async fn release(ctx: &mut Ctx<'_>, guard: &Guard) {
-    let Some(database) = ctx.host().database(&guard.store) else {
+    let Some(database) = ctx.beside(&guard.store) else {
         return;
     };
     let _ = database

@@ -58,8 +58,8 @@ use crate::budget::{Budget, Invocation};
 use crate::read::{JsonCodecs, uuid_text};
 use crate::runner::{Batch, Deferred};
 use crate::{
-    Clock, Ctx, Env, Executor, FaultKind, Frame, Host, Outcome, Row, SqlType, SqlValue, StoreError,
-    StoreOp, Stored, System,
+    Clock, Ctx, Database as _, Env, Executor, FaultKind, Frame, Host, Outcome, Row, SqlType,
+    SqlValue, StoreError, StoreOp, Stored, System,
 };
 
 /// What a program's batches run with: each `batches.each` call's plan, the
@@ -377,8 +377,7 @@ pub async fn start(
         crate::read::encoding_value(),
     ];
     let sqlite = ctx
-        .host()
-        .database(&plan.store)
+        .beside(&plan.store)
         .is_some_and(|database| database.speaks_sqlite());
     // On D1 a run this action started with the same key is found first:
     // its insert is held for the action's commit, so no read finds it.
@@ -637,7 +636,7 @@ async fn status_elsewhere(
             let transaction = ctx.read_transaction(store).await?;
             transaction.query(STATUS, &[SqlValue::Uuid(id)]).await?
         } else {
-            let Some(database) = ctx.capabilities().database(store) else {
+            let Some(database) = ctx.beside(store) else {
                 return Err(StoreError::Fault(format!("no store called `{store}`")));
             };
             database.query_once(STATUS, &[SqlValue::Uuid(id)]).await?

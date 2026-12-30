@@ -358,4 +358,26 @@ fn an_external_subject_no_user_has_is_taken_on_once_and_linked() {
         rows("SELECT count(*) FROM \"jadpo_sign_in_links\" WHERE \"subject\" = 'cy'"),
         [["0"]]
     );
+
+    // Each first sign-in holds its lock while the action runs in a
+    // transaction of its own, and none waits for another's connection for
+    // good, on the fewest a worker can have.
+    let mut stores = jadpo_test::host::on_the_fewest_connections(
+        jadpo_runtime::Executor::plan(&program),
+        [("main", url.as_str())],
+    );
+    let host = NativeHost::new()
+        .with_store("main", stores.remove("main").expect("main"))
+        .with_local_issuer(LocalIssuer::from_seed(tokens.seed()).expect("the same issuer"));
+    let together: Vec<Request> = ["di", "ed", "flo", "gus", "hal", "ida"]
+        .into_iter()
+        .map(request)
+        .collect();
+    let answered = runtime.block_on(all(together
+        .iter()
+        .map(|request| serve_request(&app, &program, &host, &worker, request))
+        .collect()));
+    for response in &answered {
+        assert_eq!(response.status, 200, "{}", shown(response));
+    }
 }

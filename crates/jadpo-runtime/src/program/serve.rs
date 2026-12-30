@@ -28,6 +28,67 @@ use crate::http::{Request, Response, Worker};
 use crate::schedules::{self, Ticked};
 use crate::{Executor, Host, LocalFuture, runner};
 
+/// The most database connections one piece of `plan`'s work has open at
+/// once, in all its PostgreSQL stores (chunk 9.8a). Each store keeps enough
+/// free for work that has one already to finish.
+///
+/// That is one for each store: an action's own transaction, and a snapshot
+/// of each other store it reads. Some work takes one more beside those,
+/// for a transaction or a statement that is kept whatever the action does
+/// next: a magic link used up, a data request cancelled, an `ai` call or a
+/// grant's token counted or renewed, a file's slot recorded, a Matter
+/// device read, a batch's status in another store. So does a first
+/// sign-in, which holds its lock while `on_first_sign_in:`'s action runs. A
+/// magic link that an action redeems may run that action too, with as many
+/// open as any other, while its own waits.
+///
+/// Whatever asks for one beside another uses [`crate::Ctx::beside`], and
+/// belongs in this list. A debug build refuses work that has more open than
+/// this says, naming where it asked.
+pub fn at_once(plan: crate::Plan<'_>) -> usize {
+    let stores = plan
+        .connections
+        .iter()
+        .filter(|connection| {
+            matches!(
+                connection.driver,
+                jadpo_std::connections::ConnectionDriver::Postgres { .. }
+            )
+        })
+        .count();
+    if stores == 0 {
+        return 1;
+    }
+    let identity = plan.routes.and_then(|routes| routes.identity.as_ref());
+    let links = identity.and_then(|identity| identity.magic_links.as_ref());
+    if links.is_some_and(|links| links.first_sign_in.is_some()) {
+        return most_at_once(stores);
+    }
+    let signs_in = identity.is_some_and(|identity| {
+        identity.magic_links.is_some()
+            || identity.privacy.is_some()
+            || identity.providers.is_some()
+            || identity.grants.is_some()
+            || identity
+                .external_token
+                .as_ref()
+                .is_some_and(|token| token.first_sign_in.is_some())
+    });
+    let beside = signs_in
+        || plan.ai.is_some_and(|ai| ai.limits.is_some())
+        || !plan.uploads.is_empty()
+        || jadpo_std::connections::matter(plan.connections).is_some()
+        || (stores > 1 && !plan.batches.is_empty());
+    stores + usize::from(beside)
+}
+
+/// The most [`at_once`] says for any program with `stores` PostgreSQL
+/// stores: for a host whose program changes while it runs, as `jadpo dev`'s
+/// does.
+pub fn most_at_once(stores: usize) -> usize {
+    (2 * stores).max(1)
+}
+
 /// One request answered, as an [`Observer`] hears it.
 pub struct Answered<'a> {
     pub request: &'a Request,

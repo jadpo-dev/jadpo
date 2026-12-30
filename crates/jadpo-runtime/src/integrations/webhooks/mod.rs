@@ -40,6 +40,7 @@ use jadpo_std::provider::{SignatureScheme, WebhookHandshake, WebhookPlan, WireEn
 use jadpo_value::Value;
 use jadpo_value::json::{Path, Problem};
 
+use crate::Database as _;
 use crate::http::{Request, Response};
 use crate::outbox::{Delivery, Sealed};
 use crate::provider::Credentials;
@@ -846,8 +847,7 @@ pub(crate) async fn keep_claimed(
         });
     }
     let database = ctx
-        .capabilities()
-        .database(kept.store)
+        .beside(kept.store)
         .ok_or_else(|| StoreError::Fault(format!("no store called `{}`", kept.store)))?;
     let mut transaction = database.begin_at(Isolation::ReadCommitted).await?;
     let first = transaction.query(claim, &params).await;

@@ -66,7 +66,7 @@ use crate::ctx::{Binding, SessionEffect, SignInRefused, System};
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
 use crate::store::Stored;
-use crate::{Ctx, Executor, FaultKind, Outcome, SqlValue};
+use crate::{Ctx, Database as _, Executor, FaultKind, Outcome, SqlValue};
 
 pub(crate) const LINK_EXPIRED: (u16, &str, &str) = (
     401,
@@ -485,9 +485,8 @@ impl Site<'_> {
         stop(failure, self.request_id)
     }
 
-    fn database<'c>(&self, ctx: &Ctx<'c>) -> Result<&'c dyn crate::Database, Refused> {
-        ctx.host()
-            .database(&self.plan.store)
+    fn database<'c>(&self, ctx: &Ctx<'c>) -> Result<crate::Beside<'c>, Refused> {
+        ctx.beside(&self.plan.store)
             .ok_or(refused(AUTHENTICATION_MISCONFIGURED))
     }
 
@@ -1865,7 +1864,7 @@ pub(crate) async fn mint(
     let Some(bytes) = token_bytes(&token) else {
         return Err("a magic-link token that isn't one");
     };
-    let Some(database) = ctx.host().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Err("a magic-link email with no store for its requests");
     };
     let now = ctx.now();

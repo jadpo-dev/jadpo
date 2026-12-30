@@ -1050,6 +1050,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.database(store)
     }
 
+    fn at_once(&self) -> usize {
+        self.host.at_once()
+    }
+
     fn defer(&self, work: LocalFuture<'static, ()>) {
         self.host.defer(work);
     }

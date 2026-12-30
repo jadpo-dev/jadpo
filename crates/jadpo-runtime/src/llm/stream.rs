@@ -412,7 +412,8 @@ impl Keeping {
         };
         let prompt = self.pending.prompt().to_string();
         let answer = (!self.received.is_empty()).then_some(self.received.as_str());
-        let kept = self.pending.write(host, answer, partial).await.is_ok();
+        let database = host.database(self.pending.store());
+        let kept = self.pending.write(database, answer, partial).await.is_ok();
         if !kept {
             let mut fields = serde_json::Map::new();
             fields.insert("prompt".into(), prompt.into());
@@ -1120,7 +1121,9 @@ async fn streamed(
                 reply.received(0);
             }
             Ok(Some(pending)) => {
-                if pending.write(ctx.host(), None, false).await.is_err() {
+                let database = ctx.beside(pending.store());
+                let database = database.as_ref().map(|database| database as _);
+                if pending.write(database, None, false).await.is_err() {
                     return Done::Failed(Box::new(crate::unavailable()));
                 }
             }

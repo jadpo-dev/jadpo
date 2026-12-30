@@ -119,6 +119,7 @@ use jadpo_value::Value;
 use jadpo_value::json::reading::{At, InputReader, Reading, TextReader, Writer};
 use jadpo_value::json::{Codecs, Doc, Members, Path, Problem, write_string};
 
+use crate::Database as _;
 use crate::race::{First, race};
 use crate::ratelimit::Allowed;
 use crate::socket::{Socket, Socketed};
@@ -2468,7 +2469,7 @@ async fn tenant_member(
         })
         .collect();
     // No action runs, so the statement is asked of the store alone.
-    let Some(database) = ctx.host().database(&member.store) else {
+    let Some(database) = ctx.beside(&member.store) else {
         return false;
     };
     let found = database.query_once(&member.sql, &values).await;

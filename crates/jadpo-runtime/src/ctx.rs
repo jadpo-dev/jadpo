@@ -21,12 +21,13 @@ use std::fmt;
 
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::boundary::Boundary;
 use crate::outcome::{Assertion, AssertionDetail, Part};
 use crate::runner::Deferred;
 use crate::{
-    Env, Event, Failure, Fault, FaultKind, Frame, Host, Isolation, MAX_DEPTH, Places, SqlType,
-    SqlValue, StoreError, Transaction,
+    Beside, Env, Event, Failure, Fault, FaultKind, Frame, Host, Isolation, MAX_DEPTH, Places,
+    SqlType, SqlValue, StoreError, Transaction,
 };
 
 mod background;
@@ -771,11 +772,10 @@ impl<'p> Ctx<'p> {
     /// with the run's place. `Err` when it couldn't be, the store
     /// unreachable or the run's place not where the item was read.
     pub(crate) async fn item_starting(&mut self) -> Result<(), ()> {
-        let host = self.host();
-        let Some(start) = self.item_start.as_mut().filter(|start| !start.written) else {
+        let Some(start) = self.item_start.as_ref().filter(|start| !start.written) else {
             return Ok(());
         };
-        let Some(database) = host.database(&start.store) else {
+        let Some(database) = self.beside(&start.store) else {
             return Err(());
         };
         let params = [
@@ -788,7 +788,9 @@ impl<'p> Ctx<'p> {
         ];
         match database.query_once(ITEM_STARTED, &params).await {
             Ok(rows) if !rows.is_empty() => {
-                start.written = true;
+                if let Some(start) = self.item_start.as_mut() {
+                    start.written = true;
+                }
                 Ok(())
             }
             _ => Err(()),
@@ -802,7 +804,6 @@ impl<'p> Ctx<'p> {
     /// unreachable or the delivery another runner's by now, so nothing may
     /// be sent. Nothing to do outside a delivery.
     pub(crate) async fn delivery_sending(&mut self) -> Result<(), ()> {
-        let host = self.host();
         let Some(claimed) = self
             .background_mut()
             .claimed_mut()
@@ -810,19 +811,22 @@ impl<'p> Ctx<'p> {
         else {
             return Ok(());
         };
-        let Some(database) = host.database(&claimed.store) else {
-            return Err(());
-        };
+        let store = claimed.store.clone();
         let params = [
             SqlValue::Uuid(claimed.id),
             SqlValue::Int4(i32::try_from(claimed.attempt).unwrap_or(i32::MAX)),
         ];
+        let Some(database) = self.beside(&store) else {
+            return Err(());
+        };
         match database
             .query_once(crate::outbox::MARK_SENDING, &params)
             .await
         {
             Ok(rows) if !rows.is_empty() => {
-                claimed.marked = true;
+                if let Some(claimed) = self.background_mut().claimed_mut() {
+                    claimed.marked = true;
+                }
                 Ok(())
             }
             _ => Err(()),
@@ -1551,6 +1555,15 @@ impl<'p> Ctx<'p> {
 
     pub(crate) fn give_boundary(&mut self, boundary: Option<Boundary>) {
         self.boundary = boundary;
+    }
+
+    /// The store called `store`, for a transaction or a statement beside
+    /// whatever the work has open: the running action's own transaction,
+    /// its snapshots of other stores, and those of one that waits.
+    #[track_caller]
+    pub(crate) fn beside(&self, store: &str) -> Option<Beside<'p>> {
+        let database = self.capabilities.database(store)?;
+        Some(Beside::new(database, self.capabilities.held().here()))
     }
 
     /// Sets the request's signed-in caller, for what a route runs; the
