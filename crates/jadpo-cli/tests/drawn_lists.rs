@@ -66,7 +66,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n                cook: \"Cook {name}\"\n                use_up: \"Use up {name}\" {\n                    dialog: \"Use it all up?\"\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        show: {\n            minutes: \"Minutes\" {\n                hint: \"Not counting <washing up>.\"\n            }\n            name: \"Called\"\n            source: \"From\"\n        }\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n                cook: \"Cook {name}\"\n                use_up: \"Use up {name}\" {\n                    dialog: \"Use it all up?\"\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_tiles: \"On tiles\" {\n        each: \"{name}\" {\n            show: {\n                minutes: \"Minutes\"\n            }\n            actions: {\n                cook: \"Cook {name}\"\n            }\n        }\n        none: \"No tiles.\"\n    }\n    recipe_tile_card: {\n        quick: \"Quick\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        show: {\n            minutes: \"Minutes\" {\n                hint: \"Not counting <washing up>.\"\n            }\n            name: \"Called\"\n            source: \"From\"\n        }\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
     (
         "domains/cooking/entities/shelf.jadpo",
@@ -99,6 +99,30 @@ const FILES: &[(&str, &str)] = &[
     (
         "domains/cooking/pages/see_picks.jadpo",
         "use cooking/types { RecipeRow, ShelfView }\n\n/// Every recipe, by any of several courses and shelves.\npage SeePicks {\n    path: /picks\n    load: GET /api/picks\n    find_by: {\n        courses: {}\n        shelf_ids: {\n            from: GET /api/picks/shelves\n            name: ShelfView.label\n        }\n    }\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            time: {\n                on_press: POST /api/picks/{recipe_id}/time\n                fields: {\n                    minutes: {\n                        starts_as: RecipeRow.minutes\n                    }\n                    course: {\n                        starts_as: RecipeRow.course\n                    }\n                }\n            }\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n            }\n            use_up: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.destructive\n                dialog: Dialog.center\n            }\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/types/recipe_tile.jadpo",
+        "use cooking/entities { Recipe }\n\n/// A recipe on a tile the app draws.\ntype RecipeTile = Output {\n    pick: [Recipe.id, Recipe.name, Recipe.minutes]\n}\n",
+    ),
+    (
+        "domains/cooking/queries/tiled_recipes.jadpo",
+        "use cooking/entities { Recipe }\nuse cooking/types { RecipeTile }\n\n/// The recipes, by name.\nquery tiled_recipes() -> List<RecipeTile> {\n    from: Recipe\n    order: [Recipe.name asc]\n    limit: 100\n}\n",
+    ),
+    (
+        "domains/cooking/routes/api_tiles.jadpo",
+        "use cooking/queries { tiled_recipes }\nuse cooking/types { RecipeTile }\n\n/// Recipes on tiles.\nroutes ApiTiles {\n    prefix: /api/tiles\n\n    /// All of them.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<RecipeTile>\n        run: tiled_recipes()\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/pages/see_tiles.jadpo",
+        "/// Every recipe, on tiles the app draws itself.\npage SeeTiles {\n    path: /tiles\n    load: GET /api/tiles\n    layout: Layout.grid\n    each: {\n        goes_to: /recipes/{recipe_id}\n        show: [minutes]\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n            }\n        }\n    }\n}\n",
+    ),
+    (
+        "domains/cooking/components/recipe_tile_card.jadpo",
+        "use cooking/types { RecipeTile }\n\n/// A recipe's tile.\ncomponent RecipeTileCard {\n    replaces: Part.card\n    takes: RecipeTile\n}\n",
+    ),
+    (
+        "domains/cooking/components/recipe_tile_card.html",
+        "{{ if (data.minutes < 40) }}\n<b class=\"quick\">{{ words.quick }}</b>\n{{ /if }}\n<div class=\"actions\">{{ jadpo.buttons }}</div>\n<h2 title=\"{{ data.name }}\">{{ jadpo.name }}</h2>\n",
     ),
     (
         "domains/cooking/pages/see_cards.jadpo",
@@ -173,6 +197,37 @@ fn rows(html: &str) -> Vec<(&str, &str)> {
             Some((to.split('"').next()?, rest.split_once("</a>")?.0))
         })
         .collect()
+}
+
+/// Cards the app draws itself, with Jadpo's own name and buttons where its
+/// template puts them, whatever a record holds.
+fn tiles_are_the_app_s(send: Send<'_>, sql: &dyn Fn(&str)) {
+    let opened = |path: &str| send("GET", path, &[], "");
+    // Text that looks like the place of a piece is only text.
+    sql("UPDATE recipe SET name = U&'Curry \\E0000\\E001' WHERE name = 'Curry';");
+    let (status, html) = opened("/tiles");
+    assert_eq!(status, 200, "{html}");
+    let tiles: Vec<&str> = html
+        .split("<li class=\"component-recipe-tile-card\">")
+        .skip(1)
+        .collect();
+    assert_eq!(tiles.len(), 5, "{html}");
+    for tile in &tiles {
+        assert_eq!(tile.matches("<form").count(), 1, "{tile}");
+        assert_eq!(tile.matches("<a href=\"/recipes/").count(), 1, "{tile}");
+        let (buttons, name) = tile.split_once("<h2").expect("its heading");
+        assert!(buttons.contains("<div class=\"actions\"><"), "{tile}");
+        assert!(name.contains("<a href=\"/recipes/"), "{tile}");
+        assert!(!tile.contains("<dt>Minutes</dt>"), "{tile}");
+    }
+    let quick = tiles.iter().filter(|tile| tile.contains(">Quick</b>"));
+    let quick: Vec<_> = quick.collect();
+    assert_eq!(quick.len(), 1, "{html}");
+    assert!(
+        quick[0].contains("title=\"Soup &amp; &lt;bread&gt;\""),
+        "{html}"
+    );
+    sql("UPDATE recipe SET name = 'Curry' WHERE name LIKE 'Curry%';");
 }
 
 /// Several courses and shelves ticked at once, by the address alone, in an
@@ -548,6 +603,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
             || html.contains("We don&#39;t have that recipe."),
         "{html}"
     );
+    tiles_are_the_app_s(send, sql);
     buttons_ask_first(origin, send, sql);
     several_are_ticked(origin, send, sql);
 }

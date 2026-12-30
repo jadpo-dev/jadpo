@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod board;
+mod cards;
 mod chart;
 mod client_metadata;
 mod component;

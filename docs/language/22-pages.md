@@ -4842,6 +4842,58 @@ function start(el, { answer }) {
   basket, several answers, something typed and a button's own questions stay
   Jadpo's.
 
+### Changing how a card is drawn
+
+When Jadpo draws a list and only its cards should look different, a component
+can draw each card and leave the rest alone. `replaces: Part.card` says so, and
+`takes:` says which records it is for:
+
+```jadpo fragment
+component MugCard {
+    replaces: Part.card
+    takes: MugRow
+}
+```
+
+It has a template, `mug_card.html`, and no script. The template says where
+Jadpo's own pieces go, and writes anything else from `data`:
+
+```text
+<div class="top">{{ jadpo.photo }}</div>
+<h2>{{ jadpo.name }}</h2>
+{{ if (data.left < 5) }}
+<p class="few">{{ words.nearly_gone }}</p>
+{{ /if }}
+{{ jadpo.price }}
+{{ jadpo.buttons }}
+```
+
+| Piece | What Jadpo draws there |
+|---|---|
+| `{{ jadpo.name }}` | What the record is called, and its `say:`. It opens the record's page. Every card has it. |
+| `{{ jadpo.photo }}` | Its [picture](#photos-and-prices). |
+| `{{ jadpo.price }}` | Its price, and what it was. |
+| `{{ jadpo.facts }}` | The fields in the page's `show:`. |
+| `{{ jadpo.buttons }}` | The page's [buttons](#buttons-in-a-list) for the record. A card has it when a page that lists the record has some. |
+| `{{ jadpo.rows }}` | The list in a [board](#boards)'s card, needed when it has one. |
+
+- **It is used wherever the type is listed as cards:** a list, a grid, a row that
+  slides, a front page's section and a board. The page doesn't name it. A type
+  has one at most, so a list that should look different returns an `Output` of
+  its own.
+- **A piece keeps what Jadpo gives it,** such as links, dialogs and what a screen
+  reader is told. A piece the page doesn't have is empty.
+- **Each piece is written once, between tags.** It can't go in an attribute, or in
+  an element such as a `<p>` or an `<a>` that can't hold it.
+- **[A list as a table](#a-list-as-a-table) has no cards,** so nothing in it is
+  replaced.
+- **`app.css` styles `.component-mug-card`,** which is each card.
+- **If the template fails, Jadpo draws the cards itself,** so people can still use
+  the page, and the fault is reported.
+
+When the pieces aren't enough, draw the whole list with a component of your own,
+named in the page's [`component:`](#its-page).
+
 ### Its looks
 
 `app.css` can style `.component-piles`, which the component is drawn in, and any
@@ -5985,7 +6037,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Jadpo's script, on a page that needs it | Built. |
 | A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
-| Replacing a part of a page, and keeping a look until you choose the new one | Not built yet. |
+| Drawing the cards of a list yourself (`replaces: Part.card`) | Built. |
+| Replacing other parts of a page, and keeping a look until you choose the new one | Not built yet. |
 
 ### Errors
 

@@ -425,14 +425,14 @@ them to be built without waiting for a look at each (2026-12-28).
 - [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
   end, to look at one real journey. Its brand colour, its own
   colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
-  and `app.css`). Left: an app may replace a component, and a change to Jadpo's
-  look reaches an app that changed its own only when the app takes the new
-  version. The look so far
+  and `app.css`). An app draws the cards of a list itself with `replaces:
+  Part.card`. Left: replacing other parts, and a change to Jadpo's look
+  reaches an app that changed its own only when the app takes the new version. The look so far
   covers what pages draw; the rest of the agreed component set, such as a
   record's stages and what it has cost, comes with the pages that need it.
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
-  Rows: area 22, "Replacing a part of a page, and keeping a look until
+  Rows: area 22, "Replacing other parts of a page, and keeping a look until
   you choose the new one".
 - [ ] **PG15 A map on a page** `opus · high`: `map:` draws where a record is, or
   a pin for each row of a list. The pictures of a map come from a service, so

@@ -1289,6 +1289,7 @@ impl Page<'_> {
         let lookup = Lookup::new(self.db, self.project);
         Some(PageBoard {
             item,
+            card_drawn: self.components.card(&board.item),
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
@@ -1349,6 +1350,7 @@ impl Page<'_> {
         Some(PageList {
             field: rows.field.clone(),
             item,
+            card: self.components.card(&rows.item),
             laid_out: None,
             each: self.words(&each)?,
             none,

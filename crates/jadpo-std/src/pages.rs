@@ -356,6 +356,9 @@ pub struct PageList {
     /// are all its route returns.
     pub field: Option<String>,
     pub item: CodecId,
+    /// The app's own card for each row, when it is drawn as one.
+    #[serde(default)]
+    pub card: Option<PageCard>,
     /// How the rows are laid out.
     #[serde(default)]
     pub laid_out: Option<PageRows>,
@@ -379,11 +382,28 @@ pub struct PageList {
     pub more: Option<(String, TranslationEntry)>,
 }
 
+/// The app's own component that draws each card in place of Jadpo's (area
+/// 22, "Changing how a card is drawn").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageCard {
+    /// The class of each card: `component-mug-card`.
+    pub class: String,
+    /// Its template's callable, given the record, the language, each of
+    /// `written` in it, and a mark for each of `pieces`.
+    pub template: u32,
+    pub written: Vec<TranslationEntry>,
+    /// The pieces of Jadpo's own it puts somewhere, by name.
+    pub pieces: Vec<String>,
+}
+
 /// What staff work from (area 22, "Boards"; chunk PG9): a card for each
 /// record the page's route returns.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageBoard {
     pub item: CodecId,
+    /// As [`PageList::card`].
+    #[serde(default)]
+    pub card_drawn: Option<PageCard>,
     /// What each card is called, and the text under that.
     pub card: PageWords,
     /// What is said when there are none.

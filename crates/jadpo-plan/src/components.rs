@@ -5,13 +5,13 @@
 use std::cell::RefCell;
 
 use jadpo_check::journeys::SettingValue;
-use jadpo_check::journeys::components::{self, uses::UseModel};
+use jadpo_check::journeys::components::{self, parts, uses::UseModel};
 use jadpo_check::lookups::Name;
 use jadpo_check::translations::{analyse, page_key};
 use jadpo_db::{Db, Project};
 use jadpo_graph::Key;
 use jadpo_std::components::{ComponentScript, PageCall, PageComponent, Setting};
-use jadpo_std::pages::component_class;
+use jadpo_std::pages::{PageCard, component_class};
 
 pub(crate) struct Components<'a> {
     db: &'a dyn Db,
@@ -106,6 +106,33 @@ impl<'a> Components<'a> {
             none: None,
             calls,
             script: self.script(used, read)?,
+        })
+    }
+
+    /// The app's own card for each `item`; `None` when Jadpo draws it, or
+    /// nothing this deployable serves lists it.
+    pub(crate) fn card(&self, item: &str) -> Option<PageCard> {
+        let (db, project) = (self.db, self.project);
+        let read = parts::card_of(db, project, item)?;
+        let model = read.model.as_ref()?;
+        let template = Name::new(db, read.template.clone()?);
+        let checked = jadpo_check::types::template_body(db, project, template);
+        let words = &analyse(db, project, Name::new(db, model.domain.clone())).pages;
+        let word = |name: &str| {
+            let key = format!("{}.{name}", page_key(&model.name));
+            words.iter().find(|entry| entry.key == key).cloned()
+        };
+        Some(PageCard {
+            class: component_class(&model.name),
+            template: (self.callable)(checked.key.as_ref()?)?,
+            written: components::template_words(read)
+                .into_iter()
+                .map(word)
+                .collect::<Option<_>>()?,
+            pieces: parts::pieces(read)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
         })
     }
 

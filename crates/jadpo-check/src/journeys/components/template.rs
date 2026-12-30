@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use jadpo_diag::{Diagnostic, Span, rule};
 use jadpo_syntax::ast::{self, AstNode};
 
+use super::parts::{Piece, named};
 use crate::tree::{self, node_span};
 
 /// Elements with nothing inside, which are never closed.
@@ -203,6 +204,8 @@ pub struct TemplateRead {
     pub links: BTreeMap<u32, String>,
     /// The words it reads, by name, and where.
     pub words: Vec<(String, Span)>,
+    /// Where it puts the pieces Jadpo draws.
+    pub pieces: Vec<Piece>,
     /// The classes it gives its elements.
     pub classes: BTreeSet<String>,
     pub problems: Vec<Diagnostic>,
@@ -227,6 +230,7 @@ pub fn read(path: &str, text: &str) -> TemplateRead {
         },
         out: TemplateRead::default(),
         broken: false,
+        around: (0, 0),
     };
     walk.parts(template.template_body());
     walk.end(text.len());
@@ -283,6 +287,8 @@ struct Walk<'t> {
     /// Whether something couldn't be read, so what follows may be
     /// anywhere: one mistake is told once.
     broken: bool,
+    /// How many `for`s and `if`s are open.
+    around: (u32, u32),
 }
 
 impl Walk<'_> {
@@ -324,14 +330,18 @@ impl Walk<'_> {
                     let bodies: Vec<_> = std::iter::once(branch.template_body())
                         .chain(branch.template_elses().map(|other| other.template_body()))
                         .collect();
+                    self.around.1 += 1;
                     self.branches(bodies, at);
+                    self.around.1 -= 1;
                 }
                 ast::TemplatePart::TemplateFor(each) => {
                     let at = each.template_for_tag().map_or_else(
                         || node_span(self.path, each.syntax()),
                         |tag| node_span(self.path, tag.syntax()),
                     );
+                    self.around.0 += 1;
                     self.branches(vec![each.template_body()], at);
+                    self.around.0 -= 1;
                 }
                 ast::TemplatePart::TemplateInclude(include) => {
                     let at = node_span(self.path, include.syntax());
@@ -433,6 +443,17 @@ impl Walk<'_> {
             return;
         };
         let at = node_span(self.path, value.syntax());
+        if let Some(name) = named(&expr) {
+            let open = self.here.open.iter();
+            self.out.pieces.push(Piece {
+                name,
+                at: node_span(self.path, expr.syntax()),
+                quoted: self.here.place != Place::Text,
+                inside: open.map(|(name, _)| name.clone()).collect(),
+                repeated: self.around.0 > 0,
+                sometimes: self.around.1 > 0,
+            });
+        }
         match &mut self.here.place {
             Place::Text => {}
             Place::Value {
