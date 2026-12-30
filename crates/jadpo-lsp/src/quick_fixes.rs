@@ -39,11 +39,9 @@ impl Server {
         start: u32,
         end: u32,
     ) -> Vec<CodeAction> {
-        let Some(loaded) = self.loaded() else {
-            return Vec::new();
-        };
-        let problems: Vec<Diagnostic> = jadpo_check::check(&loaded.db, loaded.project)
-            .into_iter()
+        let problems: Vec<Diagnostic> = self
+            .problems()
+            .iter()
             .filter(|problem| {
                 problem.primary.as_ref().is_some_and(|label| {
                     label.span.path == path && label.span.start <= end && start <= label.span.end
@@ -52,6 +50,7 @@ impl Server {
                     .as_ref()
                     .is_some_and(|next| !next.edits.is_empty())
             })
+            .cloned()
             .collect();
         let resolves = self.resolves_edits;
         problems
@@ -79,16 +78,16 @@ impl Server {
         offset: u32,
         rule: &str,
     ) -> Option<CodeAction> {
-        let loaded = self.loaded()?;
-        let problem = jadpo_check::check(&loaded.db, loaded.project)
-            .into_iter()
-            .find(|problem| {
-                problem.rule.id == rule
-                    && problem
-                        .primary
-                        .as_ref()
-                        .is_some_and(|label| label.span.path == path && label.span.start == offset)
-            })?;
+        let problem =
+            self.problems()
+                .iter()
+                .find(|problem| {
+                    problem.rule.id == rule
+                        && problem.primary.as_ref().is_some_and(|label| {
+                            label.span.path == path && label.span.start == offset
+                        })
+                })
+                .cloned()?;
         self.fix(&problem, true)
     }
 

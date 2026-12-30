@@ -3414,7 +3414,8 @@ installers are out.
 
 `jadpo lsp` gives the errors `jadpo check` gives while you type. It keeps
 one database of the project for its whole life, so an edit rechecks only
-what it changes.
+what it changes. Checking runs in the background: hover, completion and
+going to a definition wait only for the part of it they use.
 
 Hovering over a name shows:
 
