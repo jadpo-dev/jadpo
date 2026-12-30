@@ -126,6 +126,11 @@ impl Cards {
         }
     }
 
+    /// Whether `card` draws the record `sent`.
+    pub fn has(&self, card: &PageCard, sent: &Json) -> bool {
+        !self.drawn.is_empty() && self.drawn.contains_key(&(card.template, sent.to_string()))
+    }
+
     /// The record `sent` as `card` draws it, with each of `pieces` where its
     /// template puts it; `None` when Jadpo draws it.
     pub fn drawn(
@@ -176,7 +181,12 @@ fn filled(html: &str, names: &[String], pieces: &Pieces<'_>) -> String {
             .iter()
             .find(|(piece, _)| name.is_some_and(|name| name == piece))
         {
-            out.push_str(piece);
+            // The whole card opens its record, by this link and no other
+            // that the template writes.
+            out.push_str(&match name.map(String::as_str) {
+                Some("name") => piece.replacen("<a ", "<a data-opens ", 1),
+                _ => piece.clone(),
+            });
         }
         out.push_str(rest);
     }
@@ -218,6 +228,11 @@ mod tests {
                 &pieces
             ),
             "<i><img></i><b>\u{e000}1\u{e001}</b>!"
+        );
+        let link = [("name", "<a href=\"/x\">X</a>".to_string())];
+        assert_eq!(
+            filled("\u{e000}0\u{e001}", &names, &link),
+            "<a data-opens href=\"/x\">X</a>"
         );
         // A mark for nothing the template puts somewhere holds nothing.
         assert_eq!(filled("a\u{e000}9\u{e001}b", &names, &pieces), "ab");

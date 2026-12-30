@@ -18,9 +18,10 @@ use crate::tree;
 pub const CARD: &str = "Part.card";
 
 /// The pieces of a card Jadpo draws, and what each is.
-pub const PIECES: [(&str, &str); 6] = [
+pub const PIECES: [(&str, &str); 7] = [
     ("photo", "its picture"),
     ("name", "what it is called, which opens its page"),
+    ("say", "the text under that"),
     ("price", "what it costs"),
     ("facts", "the fields its page shows"),
     ("rows", "the list a board's card holds"),
@@ -35,9 +36,9 @@ const NEVER: [&str; 22] = [
 ];
 
 /// Whether the piece `name` may be in an element called `outer`: a name is
-/// a link or a phrase, so it may be a heading's text.
+/// a link or a phrase, so it may be in what holds text.
 fn fits(name: &str, outer: &str) -> bool {
-    !NEVER.contains(&outer) || (name == "name" && ["h2", "h3", "h4"].contains(&outer))
+    !NEVER.contains(&outer) || (name == "name" && ["h2", "h3", "h4", "p", "span"].contains(&outer))
 }
 
 /// The name a template's callable is given a piece by, which no declaration

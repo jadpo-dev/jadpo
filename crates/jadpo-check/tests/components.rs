@@ -889,8 +889,8 @@ fn a_card_puts_each_piece_once_where_it_can_go() {
             "`jadpo.name` is only sometimes there",
         ),
         (
-            "<p>{{ jadpo.name }}</p>",
-            "`jadpo.name` can't be in a `<p>`",
+            "{{ jadpo.name }}<p>{{ jadpo.say }}</p>",
+            "`jadpo.say` can't be in a `<p>`",
         ),
         (
             "<i title=\"{{ jadpo.name }}\"></i>",

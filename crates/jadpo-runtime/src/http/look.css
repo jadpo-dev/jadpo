@@ -196,7 +196,7 @@ input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outlin
 .facts>div{display:grid;grid-template-columns:1fr 2fr;column-gap:1rem;padding:.75rem 0;border-bottom:1px solid var(--line)}
 .facts dt{color:var(--muted)}
 .facts dd{min-width:0}
-.find+.none,*+[class^=component-]{margin-top:1.5rem}
+.find+.none,*+[class^=component-]:not(li){margin-top:1.5rem}
 [class^=component-] a{color:var(--mark);text-decoration-thickness:1px;text-underline-offset:3px}
 [class^=component-] a:hover{text-decoration-thickness:2px}
 .find{display:flex;flex-wrap:wrap;align-items:flex-start;gap:1rem}
@@ -447,6 +447,11 @@ main:has(>.grid)>:is(p,.find,.facts,.price){max-width:40rem}
 .rows.messages .facts>div{grid-template-columns:auto 1fr}
 .rows.messages .facts{color:var(--muted);font-size:.8125rem;line-height:1.5385}
 @media(forced-colors:active){.rows.messages>li{border:1px solid}}
+.rows li[class*=component-]{min-height:0;padding-inline-start:0}
+.rows li[class*=component-] .photo{position:static}
+:is(.rows.grid,.across>.rows,.picked .rows)>li[class*=component-] .photo:not(.person){width:100%;height:auto;aspect-ratio:1;object-fit:cover}
+li[class*=component-] a:not([data-opens],.buttons a){position:relative}
+li[class*=component-] a:not([data-opens])::after{content:none}
 .facts a,.records td a,.rows .facts a{position:relative;color:var(--mark);font-weight:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
 .rows .facts a::after{content:none}
 .facts .attached{font-weight:500}

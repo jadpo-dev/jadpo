@@ -44,6 +44,12 @@ pub(super) fn drawn(
                 item,
                 sent,
             };
+            let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
+            // A template writes its own heading around what it is called.
+            let heading = match drawn {
+                Some((card, cards)) if cards.has(card, sent) => "span",
+                _ => "h2",
+            };
             let pieces = [
                 (
                     "photo",
@@ -59,9 +65,10 @@ pub(super) fn drawn(
                         &board.card,
                         board.opens.as_ref(),
                         card,
-                        ("h2", !board.buttons.is_empty()),
+                        (heading, !board.buttons.is_empty()),
                     )?,
                 ),
+                ("say", listing::say(reader, &board.card, item)?),
                 ("facts", listing::facts(reader, &board.facts, item)?),
                 (
                     "rows",
@@ -75,7 +82,6 @@ pub(super) fn drawn(
                     row_buttons(reader, shown, &board.buttons, card, None)?,
                 ),
             ];
-            let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
             out.push_str(&listing::one(drawn, sent, false, &pieces));
         }
         out.push_str("</ul>");

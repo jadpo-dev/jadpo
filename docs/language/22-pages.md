@@ -4870,7 +4870,8 @@ Jadpo's own pieces go, and writes anything else from `data`:
 
 | Piece | What Jadpo draws there |
 |---|---|
-| `{{ jadpo.name }}` | What the record is called, and its `say:`. It opens the record's page. Every card has it. |
+| `{{ jadpo.name }}` | What the record is called, which opens its page. Every card has it, in a heading if you write one. |
+| `{{ jadpo.say }}` | The text under that, its `say:`. |
 | `{{ jadpo.photo }}` | Its [picture](#photos-and-prices). |
 | `{{ jadpo.price }}` | Its price, and what it was. |
 | `{{ jadpo.facts }}` | The fields in the page's `show:`. |
@@ -4881,6 +4882,8 @@ Jadpo's own pieces go, and writes anything else from `data`:
   slides, a front page's section and a board. The page doesn't name it. A type
   has one at most, so a list that should look different returns an `Output` of
   its own.
+- **Pressing anywhere on the card opens the record,** as on Jadpo's own. A link
+  the template writes itself is pressed on its own.
 - **A piece keeps what Jadpo gives it,** such as links, dialogs and what a screen
   reader is told. A piece the page doesn't have is empty.
 - **Each piece is written once, between tags.** It can't go in an attribute, or in
