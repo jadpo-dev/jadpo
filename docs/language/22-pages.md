@@ -4958,6 +4958,12 @@ way it names the zone. These stay as they were sent:
 
 Text from a record is always shown as text, never read as HTML.
 
+**Pages and scripts are sent compressed,** as gzip, to a browser that reads it,
+which every current one does. A page is then about a fifth of the size. On a
+Worker, Cloudflare compresses them instead. Someone signed in gets a page as it
+is when its address has a `?`, or it answers what they sent: how long such a page
+is once compressed could tell somebody watching the network what is on it.
+
 ## Pressing a button
 <!-- topic: pressing-buttons -->
 

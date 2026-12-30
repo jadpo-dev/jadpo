@@ -604,6 +604,9 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
         "{html}"
     );
     tiles_are_the_app_s(send, sql);
+    // The app has no icon, and a browser that asks for one is told nothing
+    // is wrong.
+    assert_eq!(send("GET", "/favicon.ico", &[], "").0, 204);
     buttons_ask_first(origin, send, sql);
     several_are_ticked(origin, send, sql);
 }
@@ -631,6 +634,19 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
         },
         &|sql| crate::drawn_people::changed(&url, sql),
     );
+
+    // A browser that reads gzip is sent a page, and its script, that way.
+    let gzip = [("accept-encoding", "gzip, deflate, br")];
+    let plain = dev.send("GET", "/tiles", &[], "");
+    let squeezed = dev.send("GET", "/tiles", &gzip, "");
+    assert_eq!(plain.header("content-encoding"), None);
+    assert_eq!(squeezed.header("content-encoding"), Some("gzip"));
+    for page in [&plain, &squeezed] {
+        assert!(page.headers("vary").contains(&"accept-encoding"));
+    }
+    assert!(squeezed.bytes().len() < plain.bytes().len() / 2);
+    let route = dev.send("GET", "/api/tiles", &gzip, "");
+    assert_eq!(route.header("content-encoding"), None);
 
     // The list and how many it has come from two routes, and are one request
     // to whoever opens the page. Another server has counted nothing yet.

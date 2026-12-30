@@ -32,9 +32,9 @@ h1+p{margin-top:.25rem;color:var(--muted);text-wrap:pretty}
 .skip{position:absolute;inset:.5rem auto auto .5rem;z-index:3;padding:.75rem 1.25rem;border-radius:var(--corner);background:var(--text);color:var(--page);font-weight:500;translate:0 -200%}
 .skip:focus{translate:none}
 .breadcrumbs{margin-bottom:1rem;font-size:.875rem;line-height:1.4286}
-.breadcrumbs ol{display:flex;flex-wrap:wrap;gap:.25rem .5rem;margin:0;padding:0;list-style:none}
+.breadcrumbs ol{display:flex;flex-wrap:wrap;gap:.5rem;margin:0;padding:0;list-style:none}
 .breadcrumbs li::after{content:"/";margin-inline-start:.5rem;color:var(--muted)}
-.breadcrumbs a{color:var(--muted);text-underline-offset:3px}
+.breadcrumbs a{display:inline-block;min-width:1.5rem;padding-block:.25rem;margin-block:-.25rem;color:var(--muted);text-underline-offset:3px}
 .search{position:relative;flex:0 1 18rem;margin:.375rem 0}
 .search input:not([type=radio],[type=checkbox]){min-height:2.5rem;margin:0;padding:.375rem 2.75rem .375rem .75rem}
 .search button{position:absolute;inset:0 0 0 auto;width:2.5rem;min-height:0;padding:0;border:0;background:none;color:var(--text);cursor:pointer}
