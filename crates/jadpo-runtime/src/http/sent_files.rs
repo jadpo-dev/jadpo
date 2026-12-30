@@ -80,7 +80,12 @@ const STRETCH_MS: u64 = 30_000;
 const FILE_MS: u64 = 60 * 60 * 1000;
 /// The longest all the rest of a form is waited for, as any form is.
 const FORM_MS: u64 = 30_000;
-/// The longest the rest of a file that isn't taken is.
+/// The longest a file held in memory is, and how much longer once it is
+/// large: the room it has is everybody's.
+const HELD_MS: u64 = 20 * 60 * 1000;
+const LARGE: usize = 10_000_000;
+const LARGE_MS: u64 = 5 * 60 * 1000;
+/// The longest the rest of a file is that there was no place for.
 const SKIP_MS: u64 = 60_000;
 
 /// What `asked` says of the file it asks for, when it asks for one.
@@ -389,10 +394,15 @@ async fn read(
             claimed: claimed_type(head.kind.as_deref()),
         };
         parts.pace = Pace::file();
-        let taken = match Arriving::from(&sender(ctx)) {
-            Some(mut arriving) => keep(ctx, file, &given.slot, kept, (parts, &mut arriving)).await,
+        // Counted until the last of it has come, taken or not.
+        let mut arriving = Arriving::from(&sender(ctx));
+        let taken = match &mut arriving {
+            Some(arriving) => keep(ctx, file, &given.slot, kept, (parts, arriving)).await,
             None => Err(LATER),
         };
+        if let Some(arriving) = &mut arriving {
+            arriving.release();
+        }
         match taken {
             Ok(()) => {
                 let browser = match own {
@@ -430,7 +440,10 @@ async fn read(
                 };
                 out.unkept.push((asked.name.clone(), why));
                 // The rest of it, so what was answered after it is kept.
-                parts.pace = Pace::within(SKIP_MS);
+                parts.pace = match &arriving {
+                    Some(_) => Pace::file(),
+                    None => Pace::within(SKIP_MS),
+                };
                 loop {
                     match parts.piece().await {
                         Ok(Some(_)) => {}
@@ -573,15 +586,24 @@ impl Arriving {
         self.held += bytes;
         true
     }
+
+    /// Gives back the room it has, though it is still arriving.
+    fn release(&mut self) {
+        let mut now = arriving();
+        now.all = now.all.saturating_sub(self.held);
+        if let Some((_, own)) = now.by.get_mut(&self.who) {
+            *own = own.saturating_sub(self.held);
+        }
+        self.held = 0;
+    }
 }
 
 impl Drop for Arriving {
     fn drop(&mut self) {
+        self.release();
         let mut now = arriving();
-        now.all = now.all.saturating_sub(self.held);
-        if let Some((files, own)) = now.by.get_mut(&self.who) {
+        if let Some((files, _)) = now.by.get_mut(&self.who) {
             *files = files.saturating_sub(1);
-            *own = own.saturating_sub(self.held);
             if *files == 0 {
                 now.by.remove(&self.who);
             }
@@ -612,6 +634,13 @@ impl Pace {
             left: FILE_MS,
             waited: 0,
             came: 0,
+        }
+    }
+
+    /// Allows it no more than `millis` from here.
+    fn most(&mut self, millis: u64) {
+        if let Pace::Within(left) | Pace::File { left, .. } = self {
+            *left = millis.min(*left);
         }
     }
 
@@ -677,6 +706,7 @@ async fn keep(
     let Some(direct) = driver.and_then(|driver| driver.direct(&file.store)) else {
         return received(ctx, parts, &file.store, slot, sent).await;
     };
+    parts.pace.most(HELD_MS);
     let mut whole: Vec<u8> = Vec::new();
     let mut known = false;
     loop {
@@ -691,7 +721,11 @@ async fn keep(
         if !arriving.more(piece.len() as u64) {
             return Err(LATER);
         }
+        let small = whole.len() <= LARGE;
         whole.extend_from_slice(&piece);
+        if small && whole.len() > LARGE {
+            parts.pace.most(LARGE_MS);
+        }
         if !known && whole.len() >= HEAD_BYTES {
             known = typed(&whole, &sent, slot);
             if !known {
@@ -1036,6 +1070,10 @@ mod tests {
         assert!(other.more(1) && !other.more(2));
         drop(alone);
         assert!(other.more(2) && next.more(1));
+        // One that isn't taken gives its room back, and is still counted.
+        other.release();
+        assert_eq!(arriving().all, 1);
+        assert_eq!(arriving().by.len(), 2);
         // Several from one sender take half between them.
         let mut last = from("a");
         assert!(!last.more(HELD_AT_ONCE / 2));
@@ -1119,6 +1157,9 @@ mod tests {
         // A file has them only while too little comes, and an hour if not.
         assert_eq!(waited(1, Pace::file()), 31);
         assert_eq!(waited(15_000, Pace::file()), 3_601);
+        let mut held = Pace::file();
+        held.most(HELD_MS);
+        assert_eq!(waited(15_000, held), 1_201);
     }
 
     #[test]
