@@ -327,7 +327,7 @@ impl<'a> Reader<'a> {
             section.picture = self.picture(member, key);
         }
         if let Some((member, _)) = get("links") {
-            section.links = self.links(member, false);
+            section.links = self.links(member, false, None);
         }
         let name = &section.name;
         match (get("load"), get("each")) {

@@ -98,7 +98,8 @@ impl Reader<'_> {
         }
         Board {
             item: item.to_string(),
-            opens: get("goes_to").and_then(|(member, key)| self.opened(member, key, item)),
+            opens: get("goes_to")
+                .and_then(|(member, key)| self.opened("goes_to", member, key, item)),
             photo: get("photo").and_then(|(member, key)| self.photo(member, key, item)),
             facts: get("show")
                 .map(|(member, _)| self.facts(member, item))

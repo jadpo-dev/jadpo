@@ -756,11 +756,13 @@ fn general_words(
             presses(key, buttons, &about, say);
         }
     }
-    for Link { name, .. } in &model.links {
+    for Link { name, opens, .. } in &model.links {
+        // Only one about the record is never there without it.
+        let gives = if opens.is_some() { &about } else { &nothing };
         say(
             format!("{key}.links.{name}"),
             Kind::PageWords,
-            &nothing,
+            gives,
             format!("The link `{name}` on the page `{page}`."),
         );
     }

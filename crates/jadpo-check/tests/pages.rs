@@ -144,7 +144,7 @@ fn a_page_leads_only_to_pages_there_are() {
         "all: /recipes\n",
         "all: /recipes/{recipe_id}\n",
         "page.link_invalid",
-        "Nothing gives `all` its `{recipe_id}`",
+        "`RecipeView` doesn't say its `{recipe_id}`",
     );
 }
 
@@ -180,7 +180,7 @@ fn a_row_fills_in_the_address_it_opens() {
     assert_eq!(
         found,
         [format!(
-            "{LIST} page.link_invalid: A row doesn't say its `{{recipe_id}}`"
+            "{LIST} page.link_invalid: `RecipeRow` doesn't say its `{{recipe_id}}`"
         )]
     );
 }

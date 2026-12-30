@@ -1581,6 +1581,31 @@ show_recipe: "{name}" {
   `only:`. Someone the route refuses gets its status, and the words for that
   failure.
 
+### From one record to another
+
+A page about one record can link to others it names. A recipe says who wrote it,
+so its page can lead to theirs:
+
+```jadpo fragment
+page ShowRecipe {
+    path: /recipes/{recipe_id}
+    load: GET /api/recipes/{recipe_id}
+    links: {
+        cook: /cooks/{cook_id}
+        all: /recipes
+    }
+}
+```
+
+- **The record fills in the address,** by its field of that name or its `id`, as
+  a row does for `goes_to:`. It has to name the record the other page shows.
+- **Its words can use the record's fields,** as in `cook: "More from
+  {cook_name}"`.
+- **It is left out when there is nothing to lead to,** because the field is
+  `none`.
+- **It can open the page [with a choice made](#opening-a-page-with-a-choice-made),**
+  written `{ goes_to: /cooks/{cook_id} chosen: [course_id] }`.
+
 ### Explaining what is shown
 
 A name such as "Total before delivery" may need explaining, and only to some
@@ -5743,6 +5768,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
 | A page opened with a choice already made, `chosen:` | Built, and drawn. |
+| Links from the page of one record to another it names | Built, and drawn. |
 | Several photos of a record, `more:` | Built, and drawn. |
 | A record's price and its old one, `price:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |

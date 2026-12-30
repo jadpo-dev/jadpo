@@ -477,23 +477,15 @@ pub(super) fn name(
         false => String::new(),
     };
     let mut out = match opens {
-        Some(opens) => {
-            let mut to = address(&opens.segments, &opens.from, row.sent)?;
-            for (name, by) in &opens.chosen {
-                // A row that has none opens the page with nothing chosen.
-                if let Some(held) = row.sent.get(by).filter(|held| !held.is_null()) {
-                    to.push(if to.contains('?') { '&' } else { '?' });
-                    to.push_str(&pair(name, &text(held)));
-                }
-            }
-            let to = escape_html(&to);
+        Some(opens) if names_all(opens, row.sent) => {
+            let to = escape_html(&leads_to(opens, row.sent)?);
             let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
             match element {
                 "span" => link(&id),
                 _ => format!("<{element}{id}>{}</{element}>", link("")),
             }
         }
-        None => format!("<{element}{id}>{title}</{element}>"),
+        _ => format!("<{element}{id}>{title}</{element}>"),
     };
     if let Some(say) = &each.say {
         out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
@@ -548,6 +540,26 @@ pub(super) fn address(
         out.push('/');
     }
     Some(out)
+}
+
+/// Whether `record` holds everything in the address of the page it `opens`:
+/// one with no customer leads to none.
+fn names_all(opens: &PageOpens, record: &serde_json::Value) -> bool {
+    let mut from = opens.from.iter();
+    from.all(|(_, held)| record.get(held).is_none_or(|held| !held.is_null()))
+}
+
+/// The address of the page `record` opens, with what it has chosen there.
+fn leads_to(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
+    let mut to = address(&opens.segments, &opens.from, record)?;
+    for (name, by) in &opens.chosen {
+        // One that has none opens the page with nothing chosen.
+        if let Some(held) = record.get(by).filter(|held| !held.is_null()) {
+            to.push(if to.contains('?') { '&' } else { '?' });
+            to.push_str(&pair(name, &text(held)));
+        }
+    }
+    Some(to)
 }
 
 /// The name `label` of what `field` holds, and a small button that opens
@@ -683,8 +695,12 @@ pub(super) fn local(at: i64, said: &str) -> String {
 
 /// The other pages `page` leads to: those that look like buttons first,
 /// unless it is `empty`, when there is nothing yet to go on with.
-pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<String> {
-    let (buttons, links) = link_parts(reader, &page.links, empty)?;
+pub(super) fn links(
+    reader: Reader<'_>,
+    page: &PagePlan,
+    record: Option<(&Value, &serde_json::Value)>,
+) -> Option<String> {
+    let (buttons, links) = link_parts(reader, &page.links, record, record.is_none())?;
     Some(buttons + &links)
 }
 
@@ -692,12 +708,19 @@ pub(super) fn links(reader: Reader<'_>, page: &PagePlan, empty: bool) -> Option<
 pub(super) fn link_parts(
     reader: Reader<'_>,
     held: &[PageLink],
+    record: Option<(&Value, &serde_json::Value)>,
     empty: bool,
 ) -> Option<(String, String)> {
     let (mut buttons, mut links) = (String::new(), String::new());
     for link in held {
-        let to = escape_html(&link.to);
-        let words = escape_html(&reader.says(&link.words)?);
+        let (to, words) = match (&link.opens, record) {
+            (None, _) => (link.to.clone(), reader.says(&link.words)?),
+            (Some(opens), Some((record, sent))) if names_all(opens, sent) => {
+                (leads_to(opens, sent)?, reader.said(&link.words, record)?)
+            }
+            (Some(_), _) => continue,
+        };
+        let (to, words) = (escape_html(&to), escape_html(&words));
         match link.primary.filter(|_| !empty) {
             Some(primary) => {
                 let look = if primary { "primary" } else { "secondary" };

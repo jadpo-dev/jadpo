@@ -402,7 +402,7 @@ fn a_row_opens_a_page_with_an_answer_chosen() {
         (
             "chosen: [dye_id]",
             "chosen: [cut_id]",
-            "A row's `id` isn't the `cut_id` that `/coats/{coat_id}` asks for",
+            "`id` isn't the `cut_id` that `/coats/{coat_id}` asks for",
         ),
         (
             "chosen: [dye_id]",
@@ -422,7 +422,7 @@ fn a_row_opens_a_page_with_an_answer_chosen() {
         (
             "    id: Dye.id\n    coat_id",
             "    hue: Dye.id\n    coat_id",
-            "A row doesn't say its `dye_id`",
+            "`HueView` doesn't say its `dye_id`",
         ),
     ] {
         let mut changed = HUED.to_vec();
@@ -433,5 +433,42 @@ fn a_row_opens_a_page_with_an_answer_chosen() {
                 "domains/coats/pages/see_hues.jadpo page.link_invalid: {told}"
             )]
         );
+    }
+}
+
+/// The coat's page with one link, worded `words`.
+fn linked(link: &str, words: &str) -> Vec<String> {
+    let page = format!(
+        "    load: GET /api/shelf/{{coat_id}}\n    links: {{\n        same: {link}\n    }}\n"
+    );
+    let says = format!(
+        "choose_coat: \"{{name}}\" {{\n        links: {{\n            same: \"{words}\"\n        }}\n"
+    );
+    problems(&[
+        ("    load: GET /api/shelf/{coat_id}\n", &page),
+        ("choose_coat: \"{name}\" {\n", &says),
+    ])
+}
+
+#[test]
+fn a_records_page_links_to_what_the_record_names() {
+    // Its words may hold what the record does.
+    let none = Vec::<String>::new();
+    assert_eq!(linked("/coats/{coat_id}", "{name} again"), none);
+    let chosen =
+        "{\n            goes_to: /coats/{coat_id}\n            button: Button.secondary\n        }";
+    assert_eq!(linked(chosen, "Again"), none);
+    let page = "domains/coats/pages/choose_coat.jadpo page.link_invalid: ";
+    for (link, told) in [
+        (
+            "/hats/{hat_id}",
+            "No page of the app is at `/hats/{hat_id}`",
+        ),
+        (
+            "{\n            goes_to: /coats/{coat_id}\n            chosen: [dye_id]\n        }",
+            "`id` isn't the `dye_id` that `/coats/{coat_id}` asks for",
+        ),
+    ] {
+        assert_eq!(linked(link, "Again"), [format!("{page}{told}")]);
     }
 }

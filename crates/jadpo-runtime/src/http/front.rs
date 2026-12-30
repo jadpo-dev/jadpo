@@ -67,7 +67,7 @@ pub(super) fn body(
         Some(say) => reader.says(say)?,
         None => String::new(),
     };
-    let (buttons, links) = listing::link_parts(reader, &page.links, false)?;
+    let (buttons, links) = listing::link_parts(reader, &page.links, None, false)?;
     let mut inside = format!("{}{buttons}", paragraphs(&say));
     let mut above = String::new();
     if let Some(held) = &page.picture {
@@ -120,7 +120,7 @@ fn under(
     if let Some(held) = &section.picture {
         inside.push_str(&picture(reader, held, false)?);
     }
-    let (buttons, links) = listing::link_parts(reader, &section.links, false)?;
+    let (buttons, links) = listing::link_parts(reader, &section.links, None, false)?;
     inside.push_str(&(buttons + &links));
     let title = escape_html(&reader.says(title)?);
     Some(Some((format!("<h2>{title}</h2>"), inside)))
@@ -137,7 +137,7 @@ fn part(
     if let Some(say) = say {
         words.push_str(&paragraphs(&reader.says(say)?));
     }
-    let (buttons, links) = listing::link_parts(reader, &section.links, false)?;
+    let (buttons, links) = listing::link_parts(reader, &section.links, None, false)?;
     if let Some((_, list)) = &section.list {
         let Some(answered) = answered else {
             return Some(String::new());

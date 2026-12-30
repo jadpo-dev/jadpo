@@ -99,7 +99,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
             }
             _ => {}
         }
-        let links = reader.links(&entry, true);
+        let links = reader.links(&entry, true, None);
         if let Some(link) = links.iter().find(|link| link.look.is_some()) {
             reader.report(
                 &rule::PAGE_LINK_INVALID,

@@ -738,7 +738,7 @@ fn nothing(
                 main: String::new(),
                 above: String::new(),
                 title: escape_html(&title),
-                inside: listing::links(Reader { app, locale, plan }, page, true)?,
+                inside: listing::links(Reader { app, locale, plan }, page, None)?,
             })
         });
     let Some(mut drawn) = drawn else {
@@ -1539,7 +1539,7 @@ fn body(
     if let Some(timeline) = &page.timeline {
         inside.push_str(&timeline::drawn(reader, timeline, &record)?);
     }
-    inside.push_str(&listing::links(reader, page, false)?);
+    inside.push_str(&listing::links(reader, page, Some((&record, &sent)))?);
     Some(Body {
         about: about(reader, page, &record, &say)?,
         main: scripted(page, refresh_on.as_deref(), shown.csrf),

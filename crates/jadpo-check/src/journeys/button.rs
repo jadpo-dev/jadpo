@@ -543,7 +543,8 @@ impl Reader<'_> {
         match (wanted, given) {
             (Some(wanted), Some(given)) => {
                 *wanted == Ty::Error
-                    || super::general::same_record(self.lookup, wanted, &given.declared)
+                    || !matches!(given.declared, Ty::Nullable(_))
+                        && super::general::same_record(self.lookup, wanted, &given.declared)
             }
             _ => true,
         }

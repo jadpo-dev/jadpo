@@ -305,6 +305,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                 Some(PageLink {
                     words: word(format!("site.{place}.{}", link.name))?,
                     to: jadpo_check::routes::path_text(&link.segments),
+                    opens: link.opens.as_ref().map(opened),
                     primary: None,
                     count: counted(place, link),
                     press: link
@@ -1558,6 +1559,7 @@ impl Page<'_> {
                 Some(PageLink {
                     words: self.entry(&format!("{key}.links.{}", link.name))?,
                     to: jadpo_check::routes::path_text(&link.segments),
+                    opens: link.opens.as_ref().map(opened),
                     primary: link.look.map(|look| look == Look::Primary),
                     count: None,
                     press: None,

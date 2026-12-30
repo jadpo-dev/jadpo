@@ -987,10 +987,10 @@ fn jadpo_dev_sells_a_coat() {
 
 /// Every colour there is, with the coat it is a colour of; Rust was dropped,
 /// and one is of no coat's.
-const HUES: [(&str, &str); 4] = [
+const HUES: [(&str, &str); 6] = [
     (
         "domains/coats/types/hue_view.jadpo",
-        "use coats/entities { Coat, Dye }\n\n/// A coat in one colour.\ntype HueView = Output {\n    id: Dye.id\n    coat_id: Coat.id\n    dye_id: Dye.id?\n    name: Text\n}\n",
+        "use coats/entities { Coat, Dye }\n\n/// A coat in one colour.\ntype HueView = Output {\n    id: Dye.id\n    coat_id: Coat.id?\n    dye_id: Dye.id?\n    name: Text\n}\n",
     ),
     (
         "domains/coats/actions/list_hues.jadpo",
@@ -1013,10 +1013,45 @@ action list_hues() -> List<HueView> {
             coat_id: coat_id
             dye_id: none
             name: "In any"
+        },
+        HueView {
+            id: moss
+            coat_id: none
+            dye_id: moss
+            name: "On nothing"
         }
     ]
 }
 "#,
+    ),
+    (
+        "domains/coats/actions/show_hue.jadpo",
+        r#"use coats/entities { Coat, Dye }
+use coats/types { HueView }
+
+/// One coat's own colour; the second coat's is on nothing.
+action show_hue(coat_id: Coat.id) -> HueView {
+    var moss: Dye.id = Dye.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+    if (coat_id == Coat.id(Uuid("00000000-0000-4000-8000-0000000000e2"))) {
+        return HueView {
+            id: moss
+            coat_id: none
+            dye_id: moss
+            name: "Moss"
+        }
+    }
+    return HueView {
+        id: moss
+        coat_id: coat_id
+        dye_id: moss
+        name: "Moss"
+    }
+}
+"#,
+    ),
+    (
+        "domains/coats/pages/one_hue.jadpo",
+        "/// One colour.\npage OneHue {\n    path: /hue/{coat_id}\n    load: GET /api/shelf/every/hue/{coat_id}\n    links: {\n        coat: {\n            goes_to: /coats/{coat_id}\n            chosen: [dye_id]\n            button: Button.primary\n        }\n        all: /hues\n    }\n}\n",
     ),
     (
         "domains/coats/pages/see_hues.jadpo",
@@ -1035,17 +1070,17 @@ fn a_page_opens_with_what_a_row_had_chosen() {
         .map(|(path, text)| {
             let mut text = text.replace(
                 "translations {\n    choose_coat",
-                "translations {\n    see_hues: \"Colours\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    buy_hues: \"Colours to buy\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    choose_coat",
+                "translations {\n    see_hues: \"Colours\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    one_hue: \"{name}\" {\n        links: {\n            coat: \"The coat in {name}\"\n            all: \"Every colour\"\n        }\n    }\n    buy_hues: \"Colours to buy\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    choose_coat",
             );
             text = text.replace(
                 "        coats.list_dyes: [Access.public]\n",
-                "        coats.list_dyes: [Access.public]\n        coats.list_hues: [Access.public]\n",
+                "        coats.list_dyes: [Access.public]\n        coats.list_hues: [Access.public]\n        coats.show_hue: [Access.public]\n",
             );
             if path.ends_with("/api_shelf.jadpo") {
                 let first = text.find("\n    /// ").expect("a route");
-                text.insert_str(first, "\n    /// Every coat in every colour.\n    GET /every/hue {\n        authentication: RouteAuthentication.none\n        output: List<HueView>\n        run: list_hues()\n    }\n");
+                text.insert_str(first, "\n    /// Every coat in every colour.\n    GET /every/hue {\n        authentication: RouteAuthentication.none\n        output: List<HueView>\n        run: list_hues()\n    }\n\n    /// One coat's own.\n    GET /every/hue/{coat_id: Coat.id} {\n        authentication: RouteAuthentication.none\n        output: HueView\n        run: show_hue(coat_id)\n    }\n");
                 text = text.replace("DyeView, LineInput", "DyeView, HueView, LineInput");
-                text = text.replace("list_coat_dyes, show", "list_coat_dyes, list_hues, show");
+                text = text.replace("list_coat_dyes, show", "list_coat_dyes, list_hues, show_hue, show");
             }
             (*path, text)
         })
@@ -1064,6 +1099,16 @@ fn a_page_opens_with_what_a_row_had_chosen() {
             &format!("<a href=\"{COAT}?dye_id={MOSS}\">In moss</a>"),
             &format!("<a href=\"{COAT}\">In any</a>"),
         ],
+    );
+    // One that names no coat leads to none.
+    assert!(!rows.contains("On nothing</a>"), "{rows}");
+    let hue = |coat: &str| at(&open(&coat.replace("coats", "hue")), 200, "Moss");
+    let to = format!("<a class=\"primary\" href=\"{COAT}?dye_id={MOSS}\">The coat in Moss</a>");
+    has(&hue(COAT), &[&to, ">Every colour</a>"]);
+    let html = hue("/coats/00000000-0000-4000-8000-0000000000e2");
+    assert!(
+        !html.contains("The coat in") && html.contains(">Every colour</a>"),
+        "{html}"
     );
     let ticked = format!("value=\"{MOSS}\" checked");
     // The colour is chosen, its sizes are asked for, and nothing is wrong.

@@ -146,6 +146,8 @@ impl Viewer {
 pub struct Link {
     pub name: String,
     pub segments: Vec<Segment>,
+    /// What the page's own record gives it, when it is about that record.
+    pub opens: Option<Opens>,
     /// The button it looks like, when it looks like one.
     pub look: Option<Look>,
     /// How many of something it says there are.
@@ -471,11 +473,11 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                                 if !same_record(&lookup, &wanted, &given) =>
                             {
                                 (
-                                    format!(
-                                        "A row's `{by}` isn't the `{name}` that `{page}` asks for"
-                                    ),
+                                    format!("`{by}` isn't the `{name}` that `{page}` asks for"),
                                     "another kind of value",
-                                    format!("Add `{name}` to the row, with the type `{on}` takes"),
+                                    format!(
+                                        "Add `{name}` to the record, with the type `{on}` takes"
+                                    ),
                                 )
                             }
                             _ => continue,
@@ -716,11 +718,11 @@ impl<'a> Reader<'a> {
             }
         }
         read.address = get("path").and_then(|(member, _)| self.address(member));
-        let links = match get("links") {
-            Some((member, _)) => self.links(member, false),
-            None => Vec::new(),
-        };
         let Some((member, key)) = get("load") else {
+            let links = match get("links") {
+                Some((member, _)) => self.links(member, false, None),
+                None => Vec::new(),
+            };
             let picture = get("picture").and_then(|(member, key)| self.picture(member, key));
             let sections = match get("sections") {
                 Some((member, _)) => self.sections(member),
@@ -787,6 +789,14 @@ impl<'a> Reader<'a> {
         let load_at = read.at.clone();
         let Some((load, route)) = self.route(member, key, &LOAD) else {
             return read;
+        };
+        let record = match &route.output {
+            Some(Ty::Named(output)) => Some(output.as_str()),
+            _ => None,
+        };
+        let links = match get("links") {
+            Some((member, _)) => self.links(member, false, record),
+            None => Vec::new(),
         };
         let has = read
             .address
@@ -1691,7 +1701,7 @@ impl<'a> Reader<'a> {
             &[],
         ) {
             if what == "goes_to" {
-                out.opens = self.opened(&entry, key, item);
+                out.opens = self.opened("goes_to", &entry, key, item);
                 continue;
             }
             if what == "chosen" {
@@ -1729,7 +1739,7 @@ impl<'a> Reader<'a> {
     /// `chosen: [dye_id]`: the questions of the page a row `opens` that the
     /// row answers.
     fn already(&mut self, member: &ast::Member, key: Span, item: &str, opens: &mut Option<Opens>) {
-        const REASON: &str = "The page a row opens can start with something chosen already, which the row's field of the same name says, or its `id`.";
+        const REASON: &str = "The page it opens can start with something chosen already, which the record's field of the same name says, or its `id`.";
         let Some(opens) = opens else {
             self.report(
                 &rule::PAGE_LINK_INVALID,
@@ -1761,7 +1771,7 @@ impl<'a> Reader<'a> {
             let Some(by) = self.filled(item, &name) else {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
-                    format!("A row doesn't say its `{name}`"),
+                    format!("`{item}` doesn't say its `{name}`"),
                     (span, "nothing to choose it by"),
                     REASON,
                     format!("Add `{name}` or `id` to `{item}`, or remove it from `chosen:`"),
@@ -1782,16 +1792,23 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub(super) fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
-        let (segments, span) = self.leads_to("goes_to", member, key)?;
+    /// The page `named:` opens, its address filled in from `item`.
+    pub(super) fn opened(
+        &mut self,
+        named: &str,
+        member: &ast::Member,
+        key: Span,
+        item: &str,
+    ) -> Option<Opens> {
+        let (segments, span) = self.leads_to(named, member, key)?;
         let mut from = Vec::new();
         for name in params(&segments) {
             let Some(found) = self.filled(item, name) else {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
-                    format!("A row doesn't say its `{{{name}}}`"),
+                    format!("`{item}` doesn't say its `{{{name}}}`"),
                     (span, "nothing to fill it with"),
-                    "Each row opens a page of its own, whose address is filled in from the row.",
+                    "The address is filled in from the record: a row of a list, or what the page is about.",
                     format!("Add `{name}` or `id` to `{item}`"),
                 );
                 return None;
@@ -1822,11 +1839,18 @@ impl<'a> Reader<'a> {
     /// the same. One that looks like a button is written
     /// `book: { goes_to: /repairs button: Button.primary }`.
     ///
-    /// One on `every_page` may say how many there are of what it leads to.
-    pub(super) fn links(&mut self, member: &ast::Member, every_page: bool) -> Vec<Link> {
-        let known: &[&'static str] = match every_page {
-            true => &["goes_to", "button", "count", "on_press", "shown_to"],
-            false => &["goes_to", "button"],
+    /// One on `every_page` may say how many there are of what it leads to. One
+    /// on the page of one `record` may lead to another the record names.
+    pub(super) fn links(
+        &mut self,
+        member: &ast::Member,
+        every_page: bool,
+        record: Option<&str>,
+    ) -> Vec<Link> {
+        let known: &[&'static str] = match (every_page, record) {
+            (true, _) => &["goes_to", "button", "count", "on_press", "shown_to"],
+            (false, Some(_)) => &["goes_to", "chosen", "button"],
+            (false, None) => &["goes_to", "button"],
         };
         let mut out: Vec<Link> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
@@ -1845,12 +1869,13 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let (mut look, mut goes_to, mut count) = (None, None, None);
-            let (mut on_press, mut shown_to) = (None, None);
+            let (mut on_press, mut shown_to, mut chosen) = (None, None, None);
             if entry.block().is_some() {
                 let held = self.items(entry.block(), "a link", known, &[]);
                 for (what, member, key) in held {
                     match what {
                         "goes_to" => goes_to = Some((member, key)),
+                        "chosen" => chosen = Some((member, key)),
                         "count" => count = self.link_count(&text, &member, key),
                         "on_press" => on_press = Some((member, key)),
                         "shown_to" => shown_to = self.shown_to(&member, key),
@@ -1894,6 +1919,35 @@ impl<'a> Reader<'a> {
                 }
                 None => None,
             };
+            let about = record.filter(|_| {
+                let to = goes_to.as_ref().map_or(&entry, |(member, _)| member);
+                chosen.is_some()
+                    || matches!(to.value(), Some(Expr::RoutePathExpr(path))
+                    if self.segments(path.route_path()).is_ok_and(|path| !params(&path).is_empty()))
+            });
+            if let Some(item) = about {
+                let mut opens = match goes_to {
+                    Some((member, key)) => self.opened("goes_to", &member, key, item),
+                    None => self.opened(&text, &entry, key.clone(), item),
+                };
+                if let Some((entry, key)) = chosen
+                    && opens.is_some()
+                {
+                    self.already(&entry, key, item, &mut opens);
+                }
+                if let Some(opens) = opens {
+                    out.push(Link {
+                        name: text,
+                        segments: opens.segments.clone(),
+                        opens: Some(opens),
+                        look,
+                        count: None,
+                        on_press: None,
+                        shown_to: None,
+                    });
+                }
+                continue;
+            }
             let (named, entry, key) = match goes_to {
                 Some((member, key)) => ("goes_to", member, key),
                 None => (text.as_str(), entry, key),
@@ -1906,7 +1960,7 @@ impl<'a> Reader<'a> {
                     &rule::PAGE_LINK_INVALID,
                     format!("Nothing gives `{text}` its `{{{needs}}}`"),
                     (span, "needs a value"),
-                    "A link leads to the same page for everyone. A page about one record is opened from its row in a list.",
+                    "This link leads to the same page for everyone. A page about one record is opened from its row in a list, or from the page of a record that names it.",
                     "Link to a page whose `path:` has no placeholder",
                 );
                 continue;
@@ -1923,6 +1977,7 @@ impl<'a> Reader<'a> {
             out.push(Link {
                 name: text,
                 segments,
+                opens: None,
                 look,
                 count,
                 on_press,

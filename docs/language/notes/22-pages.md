@@ -191,6 +191,7 @@ For the owner to confirm:
 | When choices are small buttons | When every name is 12 characters or fewer and none has a price, up to 16 of them. Decided by Jadpo, so there is nothing to write, and one long name makes them a list again. |
 | Whether the address changes with the choice, so sharing it opens it chosen | Not yet. |
 | How a list opens a page with a choice made | `chosen: [dye_id]` beside `goes_to:`. The word waits for Richard to confirm. An address with `?dye_id={id}` in it was the other way: it would be the only address in Jadpo with a query, and would say nothing about what the page does with it. |
+| How a record's page links to another record | The placeholder in the link's address, as in a row's `goes_to:`. No new word. |
 | What an address may choose | Only a question some row's `chosen:` names, and only one answered from a list. A link can't put words in someone's form for them to send. |
 | Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
 

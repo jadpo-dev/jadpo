@@ -199,6 +199,9 @@ pub struct PageLink {
     pub words: TranslationEntry,
     /// The other page's address.
     pub to: String,
+    /// What fills that in from the record its page is about.
+    #[serde(default)]
+    pub opens: Option<PageOpens>,
     /// Whether it looks like a button, and like the one most people want.
     pub primary: Option<bool>,
     /// How many there are of what it leads to.
