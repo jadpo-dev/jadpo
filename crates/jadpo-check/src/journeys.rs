@@ -36,7 +36,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 13] = [
+pub const ITEMS: [&str; 14] = [
     "path",
     "load",
     "refresh_on",
@@ -49,6 +49,7 @@ pub const ITEMS: [&str; 13] = [
     "timeline",
     "rows",
     "each",
+    "links",
     "stages",
 ];
 
@@ -125,6 +126,8 @@ pub struct JourneyModel {
     pub facts: Vec<String>,
     /// The stages its record has been through, shown at every stage.
     pub timeline: Option<Timeline>,
+    /// Where else its page leads, in the order written.
+    pub links: Vec<Link>,
     /// The list it shows at every stage, a field of its record.
     pub rows: Option<Listing>,
     /// The entity it follows, and the field that holds the stage.
@@ -992,6 +995,10 @@ impl<'a> Reader<'a> {
                 let timeline = item("timeline")
                     .and_then(|(_, member, key)| self.timeline(member, key.clone(), &output));
                 let rows = self.record_rows(item("rows"), item("each"), &output, segments);
+                let links = match item("links") {
+                    Some((_, member, _)) => self.links(member, false, Some(&output)),
+                    None => Vec::new(),
+                };
                 let Followed {
                     entity,
                     field,
@@ -1009,6 +1016,7 @@ impl<'a> Reader<'a> {
                     photo,
                     facts,
                     timeline,
+                    links,
                     rows,
                     entity,
                     field,

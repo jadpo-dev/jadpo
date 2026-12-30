@@ -1118,7 +1118,7 @@ impl Page<'_> {
                 None => None,
             },
             find: None,
-            links: Vec::new(),
+            links: self.links(&key, &model.links)?,
         })
     }
 
