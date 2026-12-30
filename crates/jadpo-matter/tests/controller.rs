@@ -121,11 +121,14 @@ impl Device {
         }
     }
 
-    /// How many tries to pair with it there were, since it last said.
+    /// The most tries one controller made to pair with it, of those it said
+    /// since it was last asked for them. Another test's controller may find
+    /// it by a code whose discriminator Jadpo drew ([`hold`] can't keep that
+    /// one apart), and is counted on its own.
     pub(crate) fn asked(&self) -> u64 {
         let mut asked = 0;
         while let Some(count) = self.said("asked", Duration::from_secs(1)) {
-            asked = count.as_u64().expect("a count");
+            asked = asked.max(count.as_u64().expect("a count"));
         }
         asked
     }
