@@ -429,12 +429,6 @@ them to be built without waiting for a look at each (2026-12-28).
   checks.
   Rows: area 22, "Replacing a part of a page, and keeping a look until
   you choose the new one".
-- [ ] **PG13 A picture for sharing** `sonnet · high`: a page with a `photo:`
-  gives it to whoever shows a card for its link. A picture's own link ends
-  after a few minutes, so the card needs an address on the app that lasts and
-  leads to a fresh one, checked by the page's route as the page is. Done when a
-  card drawn a day later still has its picture.
-  Rows: area 22, "A picture for sharing".
 
 ## Without a chunk yet
 

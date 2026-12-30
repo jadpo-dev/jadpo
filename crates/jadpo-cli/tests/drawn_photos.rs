@@ -12,7 +12,9 @@ use crate::support::cli::Jadpo;
 const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
-        r#"application {
+        r#"use gallery/entities { Friend }
+
+application {
     connections: {
         pictures: {
             driver: Driver.disk
@@ -29,6 +31,46 @@ const FILES: &[(&str, &str)] = &[
 locales {
     default: Locale.en_gb
     supported: [Locale.en_gb]
+}
+
+principal {
+    user: {
+        subject: Friend.handle
+        active: Friend.welcome == true
+    }
+}
+"#,
+    ),
+    // Where it says it is, which a card of a page needs.
+    (
+        "authentication.jadpo",
+        r#"authentication {
+    browser_session: {
+        cookie: "gallery_session"
+        origin: config.site
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/handle.jadpo",
+        "/// What a friend of the gallery is called.\ntype Handle = Text {\n    min_length: 3\n    max_length: 40\n}\n",
+    ),
+    (
+        "domains/gallery/entities/friend.jadpo",
+        r#"use gallery/types { Handle }
+
+/// A friend of the gallery.
+entity Friend {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+    welcome: Bool
+
+    policy: {
+        read: [Access.public]
+    }
 }
 "#,
     ),
@@ -482,6 +524,10 @@ routes ApiPrints {
         hanging: "on the wall"
         sold: "sold & gone"
     }
+    come_in: "Come <in>" {
+        say: "Free on Sundays."
+        picture: "The \"front\" door"
+    }
     see_covers: "Covers" {
         none: "The wall is bare"
     }
@@ -632,7 +678,7 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         .map(|(path, text)| (*path, (*text).to_string()))
         .collect();
     let app = &mut files[0].1;
-    let mut config = String::new();
+    let mut config = String::from("    site: Url\n");
     if s3 {
         *app = app.replacen(
             "            driver: Driver.disk\n            path: \"/var/lib/gallery/pictures\"\n",
@@ -661,33 +707,39 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         );
         config.insert_str(0, "    database_url: PostgresUrl\n");
     }
-    if !config.is_empty() {
-        files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
-    }
+    files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
+    files.push((
+        "domains/gallery/pages/come_in.jadpo",
+        "/// Where it is.\npage ComeIn {\n    path: /welcome\n    picture: \"door.png\"\n}\n"
+            .into(),
+    ));
+    files.push((
+        "domains/gallery/pictures/door.png",
+        crate::drawn_kept::png(200, 100),
+    ));
+    files.push((".env.local", format!("SITE={SITE}\n")));
     files
 }
 
 /// What a store on S3 is reached with, at `host`.
-pub(crate) fn settings(host: &str) -> [(&'static str, &str); 3] {
+pub(crate) fn settings(host: &str) -> [(&'static str, &str); 4] {
     [
+        ("SITE", SITE),
         ("S3_HOST", host),
         ("S3_KEY_ID", KEY_ID),
         ("S3_SECRET", SECRET),
     ]
 }
 
+/// Where the gallery says it is, which is never where a test asks for it.
+pub(crate) const SITE: &str = "https://gallery.example";
 pub(crate) const BUCKET: &str = "pictures";
 pub(crate) const KEY_ID: &str = "gallery-key";
 pub(crate) const SECRET: &str = "gallery-secret";
 
 /// Hangs a print and opens every page that shows its picture. `site` is
 /// that of the store its picture is kept in, when that has its own.
-pub(crate) fn each_page_shows_its_picture(
-    origin: &str,
-    send: Send<'_>,
-    sql: &dyn Fn(&str),
-    site: Option<&str>,
-) {
+pub(crate) fn each_page_shows_its_picture(send: Send<'_>, sql: &dyn Fn(&str), site: Option<&str>) {
     let (status, _, hung) = send(
         "POST",
         "/api/prints",
@@ -792,7 +844,7 @@ pub(crate) fn each_page_shows_its_picture(
             .collect();
         let headers = [
             ("content-type", "application/x-www-form-urlencoded"),
-            ("origin", origin),
+            ("origin", SITE),
         ];
         let (status, _, html) = send("POST", page, &headers, &body.join("&"));
         assert_eq!(status, 422, "{html}");
@@ -823,6 +875,63 @@ pub(crate) fn each_page_shows_its_picture(
     // Nothing is said of a picture there isn't, on its own page.
     let html = get(&format!("/sales/{BARE}"));
     assert!(!html.contains("class=\"photo\""), "{html}");
+    a_card_shows_the_picture(send, &id, site);
+}
+
+/// The picture on a card of a page, such as a message shows of a link to it,
+/// is at an address that lasts, and each time leads to a link made then.
+fn a_card_shows_the_picture(send: Send<'_>, id: &str, site: Option<&str>) {
+    let get = |path: &str| send("GET", path, &[], "");
+    let lasting = format!("/_jadpo/photo/prints/{id}");
+    let (_, _, html) = get(&format!("/prints/{id}"));
+    assert!(
+        html.contains(&format!(
+            "<meta property=\"og:image\" content=\"{SITE}{lasting}\"><meta property=\"og:image:alt\" content=\"Kelp &amp; &lt;b&gt;tide&lt;/b&gt;, a print by Una\">"
+        )),
+        "{html}"
+    );
+    let (status, head, body) = get(&lasting);
+    assert_eq!((status, body.as_str()), (302, ""), "{head}");
+    let head = head.to_string();
+    let line = |name: &str| {
+        let found = head.lines().find_map(|line| {
+            let (held, value) = line.split_once(':')?;
+            held.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        });
+        found.unwrap_or_default().to_string()
+    };
+    assert_eq!(line("cache-control"), "no-store", "{head}");
+    let link = line("location");
+    match site {
+        Some(site) => assert!(link.starts_with(&format!("{site}/{BUCKET}/")), "{link}"),
+        None => assert_eq!(get(&link).2, "hello"),
+    }
+    // Neither a print with no picture, nor one that isn't there, nor a page
+    // about one person's own, nor one that shows no record, has one.
+    let gone = "00000000-0000-4000-8000-0000000000f9";
+    for (page, shown) in [
+        (format!("/prints/{BARE}"), 200),
+        (format!("/sales/{id}"), 200),
+        ("/prints".to_string(), 200),
+        (format!("/prints/{gone}"), 404),
+    ] {
+        let (status, _, html) = get(&page);
+        assert_eq!(status, shown, "{page}: {html}");
+        assert!(!html.contains("og:image"), "{page}: {html}");
+        let (status, head, _) = get(&format!("/_jadpo/photo{page}"));
+        assert_eq!(status, 404, "{page}: {head}");
+        assert!(!head.to_lowercase().contains("location:"), "{head}");
+    }
+    // A page of words has its own picture, which is always at one address.
+    let (_, _, html) = get("/welcome");
+    let start = format!("<meta property=\"og:image\" content=\"{SITE}/_jadpo/door-");
+    let (_, rest) = html.split_once(&start).expect("its picture");
+    assert!(
+        rest.contains(".png\"><meta property=\"og:image:alt\" content=\"The &quot;front&quot; door\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta property=\"og:image:width\" content=\"200\"><meta property=\"og:image:height\" content=\"100\">"),
+        "{html}"
+    );
+    let nothing = send("POST", &lasting, &[("origin", SITE)], "");
+    assert_eq!(nothing.0, 404, "{}", nothing.2);
 }
 
 /// Several pictures to move through, what it costs and used to, and choices
@@ -867,12 +976,7 @@ fn jadpo_dev_shows_a_picture() {
         let reply = dev.send(method, path, headers, body);
         (reply.status, reply.head(), reply.body().to_string())
     };
-    each_page_shows_its_picture(
-        "http://localhost",
-        send,
-        &|sql| crate::drawn_people::changed(&url, sql),
-        None,
-    );
+    each_page_shows_its_picture(send, &|sql| crate::drawn_people::changed(&url, sql), None);
     pictures_leave_a_visitor_their_requests(send);
 }
 

@@ -198,12 +198,13 @@ fn workerd_shows_pictures() {
         drawn_photos::SECRET,
     );
     let host = s3.address();
-    let [at, key_id, secret] = drawn_photos::settings(&host);
+    let [site, at, key_id, secret] = drawn_photos::settings(&host);
     let worker = Workerd::start(
         &out,
         &wrangler,
         &[
             ("DATABASE_URL", database.worker.as_str()),
+            site,
             at,
             key_id,
             secret,
@@ -218,7 +219,7 @@ fn workerd_shows_pictures() {
         (status, head, String::from_utf8(bytes).expect("text"))
     };
     let sql = |sql: &str| changed(&database.native, sql);
-    drawn_photos::each_page_shows_its_picture("http://kiosk", send, &sql, Some(&host));
+    drawn_photos::each_page_shows_its_picture(send, &sql, Some(&host));
 }
 
 /// A file sent from a page (area 22, "Sending a file"; chunk PG14), to a
@@ -247,7 +248,7 @@ fn workerd_takes_a_file_from_a_page() {
         drawn_photos::SECRET,
     );
     let host = s3.address();
-    let [at, key_id, secret] = drawn_photos::settings(&host);
+    let [_, at, key_id, secret] = drawn_photos::settings(&host);
     let worker = Workerd::start(
         &out,
         &wrangler,

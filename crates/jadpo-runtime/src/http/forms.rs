@@ -2293,6 +2293,7 @@ impl Drawing<'_> {
         out.push_str("</form>");
         Some(Body {
             about: String::new(),
+            card: None,
             main: String::new(),
             above,
             title: escape_html(&title),

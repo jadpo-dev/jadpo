@@ -1736,13 +1736,14 @@ fn a_deployable_shows_pictures() {
         super::drawn_photos::SECRET,
     );
     let host = s3.address();
-    let [at, key_id, secret] = super::drawn_photos::settings(&host);
+    let [site, at, key_id, secret] = super::drawn_photos::settings(&host);
     let (mut child, lines) = start(
         &root.join("build/target/gallery/gallery"),
         &[
             ("DATABASE_URL", url.as_str()),
             ("HOST", "127.0.0.1"),
             ("PORT", "0"),
+            site,
             at,
             key_id,
             secret,
@@ -1754,7 +1755,6 @@ fn a_deployable_shows_pictures() {
     let send: super::components::Send<'_> =
         &|method, path, headers, body| exchanged_with(address, method, path, headers, body);
     super::drawn_photos::each_page_shows_its_picture(
-        &format!("http://{address}"),
         send,
         &|sql| super::drawn_people::changed(&url, sql),
         Some(&host),
@@ -1793,7 +1793,7 @@ fn a_deployable_takes_a_file_from_a_page() {
         super::drawn_photos::SECRET,
     );
     let host = s3.address();
-    let [at, key_id, secret] = super::drawn_photos::settings(&host);
+    let [_, at, key_id, secret] = super::drawn_photos::settings(&host);
     let (mut child, lines) = start(
         &root.join("build/target/club/club"),
         &[

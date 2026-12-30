@@ -10,7 +10,7 @@ use jadpo_std::pages::{AppPicture, PagePicture, PagePlan, PageSection, PageWords
 use super::forms::{Reader, call};
 use super::kept::{Reads, reads};
 use super::listing;
-use super::pages::{Body, laid_out, paragraphs};
+use super::pages::{Body, Card, laid_out, paragraphs};
 use super::{App, Request, Response, limited_request};
 use crate::ctx::Ctx;
 use crate::executor::Executor;
@@ -89,6 +89,10 @@ pub(super) fn body(
     inside.push_str(&links);
     Some(Body {
         about: about(&say)?,
+        card: match &page.picture {
+            Some(held) => Some(card(reader, held)?),
+            None => None,
+        },
         main: String::new(),
         above,
         title: escape_html(&reader.says(&words.title)?),
@@ -151,6 +155,16 @@ fn part(
             picture(reader, held, false)?
         ),
         None => format!("<section>{words}{buttons}{links}</section>"),
+    })
+}
+
+/// The app's own picture, for a card of the page.
+fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
+    let own = reader.app.table.pictures.get(held.file as usize)?;
+    Some(Card {
+        address: own.path.clone(),
+        shows: escape_html(&reader.says(&held.words)?),
+        size: Some((own.width, own.height)),
     })
 }
 

@@ -1635,8 +1635,26 @@ show_recipe: "{name}" {
 - **It can use the record's fields,** as the title does.
 - **A journey isn't described,** nor is a form, since they are about one person's
   order or request.
-- **There is no picture on the card yet.** A picture's link ends after a few
-  minutes, and a card is often drawn later.
+- **The card has the page's picture:** its [`photo:`](#photos), or the
+  [`picture:`](#a-front-page) of a page of words. There is nothing to write.
+
+A card needs the picture's whole address, so your app has to say where it is:
+the `origin:` of its
+[`browser_session:`](08-identity.md#browser_session). Without one, a card has
+the title and the words alone. Jadpo never takes it from the request, whose
+sender could name another site.
+
+A link to a photo ends after a few minutes, and a card is often drawn later.
+So the card is given an address on your app that lasts,
+`/_jadpo/photo/recipes/<id>` for the page at `/recipes/<id>`. Each time it is
+opened, it leads to a link made then:
+
+- **The page's route is asked first,** as someone who isn't signed in. When it
+  gives no record, or one with no photo, the answer is 404.
+- **A page whose route needs someone signed in** puts no picture on its card,
+  and neither does a journey.
+- **It counts as a request** to the page's route, by its `rate_limit:` or the
+  default one.
 
 ## Photos and prices
 <!-- topic: photos-and-prices -->
@@ -5573,7 +5591,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Several photos of a record, `more:` | Built, and drawn. |
 | A record's price and its old one, `price:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |
-| A picture for sharing | Not built yet. |
+| A picture for sharing | Built. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
 | Sections or texts folded or in tabs, `layout:` | Built, and drawn. |
 | Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
