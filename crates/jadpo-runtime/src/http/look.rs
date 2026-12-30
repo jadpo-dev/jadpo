@@ -50,6 +50,9 @@ pub(super) struct Sites {
     pub origin: Option<String>,
     /// What is on every page, as [`super::counts::around`] gives it.
     pub around: super::counts::Around,
+    /// The id of what the page is sent, for a report its browser may send
+    /// (chunk PG16).
+    pub sent: Option<String>,
 }
 
 impl Sites {
@@ -70,6 +73,7 @@ impl Sites {
             photos,
             origin: ctx.started().address().map(str::to_string),
             around: super::counts::Around::default(),
+            sent: super::reports::sent(ctx),
         }
     }
 }

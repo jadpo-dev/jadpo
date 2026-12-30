@@ -18,6 +18,42 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
     names
 }
 
+/// The database what those pages were sent is kept in for an hour (area 22,
+/// "When a page goes wrong"; chunk PG16): the one the app's sessions are in,
+/// or else the first by name that holds any of its records. `None` when no
+/// page has the script or the app keeps no records.
+pub fn store(db: &dyn Db, project: Project) -> Option<String> {
+    if journeys(db, project).is_empty() {
+        return None;
+    }
+    let entities = &crate::data::data_model(db, project).entities;
+    let mut holding: Vec<&String> = entities
+        .iter()
+        .filter(|entity| !entity.redis)
+        .filter_map(|entity| entity.store.as_ref())
+        .collect();
+    holding.sort();
+    let sessions = crate::identity::identity(db, project).sessions_store();
+    let sessions = sessions.filter(|name| holding.iter().any(|held| held.as_str() == *name));
+    sessions
+        .map(str::to_string)
+        .or_else(|| holding.first().map(|name| name.to_string()))
+}
+
+/// Whether any of those pages is one whose own route is `served`.
+pub fn sent(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> bool {
+    let names = journeys(db, project);
+    let pages = crate::journeys::models(db, project);
+    let mut pages = pages.filter(|page| names.contains(&page.name));
+    let files = project.files(db).iter();
+    let mut read = files
+        .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
+        .filter_map(|read| read.model.as_ref())
+        .filter(|journey| names.contains(&journey.name));
+    pages.any(|page| page.load.as_ref().is_none_or(|load| served(load)))
+        || read.any(|journey| served(&journey.load))
+}
+
 /// Those that bring themselves up to date (area 22, "Pages that update by
 /// themselves"; chunk PG9), and those with a button whose press is kept while
 /// there is no connection ("Pressing with no connection") or that asks in a

@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod board;
+pub(crate) mod browser;
 mod chart;
 mod client_metadata;
 mod component;
@@ -790,6 +791,7 @@ async fn answer_request(
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     if ctx.trail().is_some() {
+        reports::keep(ctx, app, request, &response);
         reports::settle(ctx, app, request, &mut response);
         // Only for a report about to be written, and never on the answer.
         if reports::recovers(ctx) {
@@ -962,6 +964,10 @@ async fn respond(
     if let Some(script) = script::file(request, app.table, executor.plan().script) {
         return script;
     }
+    // What a page says went wrong in its browser (chunk PG16).
+    if browser::is_report(request, app) {
+        return crate::boxed(|| browser::answer(app, ctx, request, request_id)).await;
+    }
     // A button that is on every page belongs to none of them.
     if counts::is_press(request, app.table) {
         return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
@@ -1033,14 +1039,14 @@ async fn respond(
     }
     if let Found::Page(number) = found {
         if ready.is_some() {
-            reports::start(ctx, reports::Drawn::Page(number));
+            reports::start(ctx, app, request, reports::Drawn::Page(number));
         }
         return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
             .await;
     }
     if let Found::Form(number) = found {
         if ready.is_some() {
-            reports::start(ctx, reports::Drawn::Form(number));
+            reports::start(ctx, app, request, reports::Drawn::Form(number));
         }
         return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
             .await;

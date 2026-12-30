@@ -2592,6 +2592,11 @@ impl<'p> Ctx<'p> {
         self.page = page;
     }
 
+    /// Each of the people of the page being drawn that its reader is.
+    pub(crate) fn page_people(&self) -> &[u32] {
+        self.page.as_ref().map_or(&[], |page| &page.people)
+    }
+
     pub(crate) fn take_page(&mut self) -> Option<Box<PageReader>> {
         self.page.take()
     }

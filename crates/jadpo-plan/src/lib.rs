@@ -762,6 +762,7 @@ fn schedules_plan(
         steps: holding(STEP_RECORDS.table).collect(),
         parked: holding(jadpo_std::system::PARKED_MESSAGES.table).next(),
         ai_usage: holding(jadpo_std::system::AI_USAGE.table).next(),
+        page_answers: holding(jadpo_std::system::PAGE_ANSWERS.table).next(),
         // The calls `ai: { keep_content: }` keeps, deleted at `keep:`
         // (chunk K6).
         ai_content: holding(jadpo_std::system::AI_CONTENT.table)

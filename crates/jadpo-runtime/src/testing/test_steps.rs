@@ -184,6 +184,7 @@ fn pool_up(pool: &mut Vec<Piece>, work: Vec<Deferred>) {
                 pool.extend(deliveries.into_iter().map(Piece::Delivery));
             }
             Deferred::Batch(start) => add_run(pool, start),
+            Deferred::Page(_) => {}
         }
     }
 }
@@ -228,6 +229,7 @@ pub async fn after_step(
             // Read again from the outbox, with any older one now due.
             Deferred::Deliveries(deliveries) => emitted |= !deliveries.is_empty(),
             Deferred::Batch(start) => add_run(&mut pool, start),
+            Deferred::Page(_) => {}
         }
     }
     // The tick picks up a run waiting with no lease once the clock moves.

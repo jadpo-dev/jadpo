@@ -600,6 +600,8 @@ impl Served {
         if let Some(variable) = variable {
             host = host.variable(jadpo_runtime::recording::VARIABLE, variable);
         }
+        // A report waits for what may still be being written.
+        host.set_timer(300, jadpo_test::host::Timer::Now);
         let served = Served {
             runtime: Runtime::new().expect("a runtime"),
             program: Program::new(prepared),
@@ -618,18 +620,40 @@ impl Served {
             .expect("it ran");
     }
 
+    /// The one text `sql` answers.
+    fn read(&self, sql: &str) -> String {
+        let rows = self
+            .runtime
+            .block_on(self.host.store().query_once(sql, &[]))
+            .expect("it ran");
+        match rows.first().and_then(|row| row.first()) {
+            Some(SqlValue::Text(text)) => text.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn ask(&self, request: &Request) -> Response {
+        let app = self.program.app();
+        self.answered(&app, request)
+    }
+
+    /// What `request` is answered, once what it left for after is done.
+    fn answered(&self, app: &App<'_>, request: &Request) -> Response {
+        self.runtime.block_on(async {
+            let mut answered =
+                serve_request(app, &self.program, &self.host, &self.worker, request).await;
+            let work = std::mem::take(&mut answered.deferred);
+            jadpo_runtime::runner::run_deferred(&self.program, &self.host, work).await;
+            answered
+        })
+    }
+
     fn send(&self, method: &str, path: &str, body: &str) -> Response {
         self.send_to(&self.program.app(), method, path, body)
     }
 
     fn send_to(&self, app: &App<'_>, method: &str, path: &str, body: &str) -> Response {
-        self.runtime.block_on(serve_request(
-            app,
-            &self.program,
-            &self.host,
-            &self.worker,
-            &request(method, path, body),
-        ))
+        self.answered(app, &request(method, path, body))
     }
 
     /// What `send` answers, with each statement it sent.
@@ -939,13 +963,9 @@ const TIMED: &[(&str, &str)] = &[
     ),
 ];
 
-/// A component's call is said by its name, and none of what it sent is.
-#[test]
-fn a_component_s_call_is_reported_with_none_of_its_values() {
-    if !jadpo_test::live() {
-        return;
-    }
-    let (_dir, root) = project();
+/// The workshop with a page that times a repair in a component.
+fn timed() -> (tempdir::Dir, PathBuf) {
+    let (dir, root) = project();
     for (path, text) in TIMED {
         write(&root, path, text);
     }
@@ -965,9 +985,21 @@ fn a_component_s_call_is_reported_with_none_of_its_values() {
         let text = std::fs::read_to_string(&path).expect("the file");
         std::fs::write(&path, text.replacen(was, is, 1)).expect("written");
     }
-    let done = jadpo(&root, &["check"]);
-    assert_eq!(done.code, 0, "{}", output(&done));
+    // It has a script, so what it is sent is kept for an hour.
+    for args in [&["migrate", "new", "answers"][..], &["check"]] {
+        let done = jadpo(&root, args);
+        assert_eq!(done.code, 0, "{args:?}: {}", output(&done));
+    }
+    (dir, root)
+}
 
+/// A component's call is said by its name, and none of what it sent is.
+#[test]
+fn a_component_s_call_is_reported_with_none_of_its_values() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = timed();
     let served = Served::new(&root, None);
     let one = format!("/times/{REPAIR}");
     assert_eq!(served.send("GET", &one, "").status, 200);
@@ -999,6 +1031,191 @@ fn a_component_s_call_is_reported_with_none_of_its_values() {
     let done = jadpo(&root, &["replay", "production.log", "--request", id]);
     assert_eq!(done.code, 0, "{}", output(&done));
     assert!(done.stdout.contains("TimeWork"), "{}", output(&done));
+}
+
+/// The header `name` of `response`.
+fn header<'r>(response: &'r Response, name: &str) -> &'r str {
+    response.header(name).unwrap_or_else(|| panic!("no {name}"))
+}
+
+/// What the browser of the page at `path` says of a component that failed.
+fn failed_component(path: &str, page: &str, script: &str) -> Value {
+    json!({
+        "what": "script",
+        "page": page,
+        "path": path,
+        "name": "TypeError",
+        "message": "Cannot read properties of undefined (reading 'Zebedee') minutes",
+        "at": [[script, 3, 9]],
+        "zone": "Europe/London",
+        "language": "en-GB",
+        "screen": [390, 844],
+        "window": [390, 700],
+        "steps": [
+            [10, "click", "1/0 button"],
+            [20, "typed", "1/2 input", "Penny 48213", "story"],
+            [30, "ask", 1, "call", "stop", { "minutes": 48213, "said": "Zebedee whistles", "Farthing": 1 }],
+            [40, "got", 1, "00000000-0000-4000-8000-00000000abcd"],
+            [50, "key", "1/0 button", "Enter"],
+            [60, "typed", "Penny", "x", "y"],
+        ],
+        "dropped": 0,
+    })
+}
+
+/// A page's half of a report is logged once with what the server had sent
+/// it, and nothing typed or personal is in either, or in the database
+/// (chunk PG16).
+#[test]
+fn what_the_browser_saw_is_reported_with_what_it_was_sent() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = timed();
+    let served = Served::new(&root, None);
+    let one = format!("/times/{REPAIR}");
+    let opened = served.send("GET", &one, "");
+    assert_eq!(opened.status, 200);
+    let sent = header(&opened, "jadpo-sent").to_string();
+    let page = sent.split(' ').next().expect("an id").to_string();
+    let html = String::from_utf8_lossy(&opened.body).into_owned();
+    assert!(html.contains(&format!("data-sent=\"{sent}\"")), "{html}");
+    // The same page asked for again is another answer of the open one.
+    let mut again = request("GET", &one, "");
+    again.headers.push(("jadpo-seen".into(), page.clone()));
+    let again = served.ask(&again);
+    let second = header(&again, "jadpo-sent").split(' ').next().expect("an id").to_string();
+    assert_ne!(second, page);
+
+    let at = html.find("/_jadpo/repairs-stopwatch-").expect("its script");
+    let script = html[at..].split('"').next().expect("a path").to_string();
+    let mut said = failed_component(&one, &page, &script);
+    said["steps"][3][3] = second.clone().into();
+    let report = |said: &Value| served.send("POST", "/_jadpo/report", &said.to_string());
+    for _ in 0..12 {
+        assert_eq!(report(&said).status, 202);
+    }
+    let logged = served.host.logged();
+    let text = log_text(&logged);
+    says_nothing_private(&text);
+    // The open page's id would undo its stand-ins.
+    assert!(!text.contains(&page), "{text}");
+    let reports = served.reports();
+    assert_eq!(reports.len(), 1, "{text}");
+    let report_said = &reports[0];
+    assert_eq!(
+        json!([
+            report_said["page"]["name"],
+            report_said["page"]["did"],
+            report_said["page"]["path"],
+            report_said["page"]["error"]["name"],
+            report_said["page"]["error"]["at"],
+            report_said["browser"]["time_zone"],
+            report_said["browser"]["screen"],
+            report_said["sent_missing"],
+        ]),
+        json!([
+            "TimeWork",
+            "script_failed",
+            one,
+            "TypeError",
+            [{ "script": "repairs.stopwatch", "line": 2, "column": 9 }],
+            "Europe/London",
+            [390, 844],
+            false,
+        ]),
+        "{report_said:#}"
+    );
+    let message = report_said["page"]["error"]["message"].as_str().expect("words");
+    assert!(message.starts_with("Cannot read properties of undefined (reading '"), "{message}");
+    assert!(message.ends_with("minutes"), "{message}");
+    let steps = report_said["browser"]["steps"].as_array().expect("steps");
+    let did: Vec<&str> = steps.iter().filter_map(|step| step["did"].as_str()).collect();
+    assert_eq!(did, ["click", "typed", "asked", "arrived", "key"]);
+    assert_eq!(steps[2]["call"], "stop");
+    assert!(steps[2]["values"].get("Farthing").is_none());
+    assert_eq!(steps[3]["answer"], 1);
+    let answers = report_said["sent"].as_array().expect("answers");
+    assert_eq!(answers.len(), 2, "{answers:#?}");
+    assert_eq!(answers[1]["same_as"], 0, "{answers:#?}");
+    let route = &answers[0]["routes"][0];
+    assert_eq!(route["route"], "GET /api/repairs/{repair_id}");
+    assert_eq!(route["answer"]["id"], REPAIR);
+    assert_eq!(route["answer"]["stage"], "booked");
+    // Met again, it is only counted.
+    let counted: Vec<&Value> = logged
+        .iter()
+        .filter(|event| event["event"] == "request.recorded_again")
+        .collect();
+    assert_eq!(counted.len(), 1);
+    assert_eq!(counted[0]["times"], 10);
+
+    // What is kept is hidden before it is written, and gone in an hour.
+    let kept = served.read("SELECT string_agg(coalesce(body, ''), ' ') || count(*)::text FROM jadpo_page_answers");
+    says_nothing_private(&kept);
+    assert!(kept.contains(REPAIR) && kept.ends_with('2'), "{kept}");
+}
+
+/// Only the app's own page can send one, of a bounded size and number, and
+/// one that names nothing the app has says nothing (chunk PG16).
+#[test]
+fn a_browser_s_report_is_data_from_outside() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = timed();
+    let served = Served::new(&root, None);
+    let one = format!("/times/{REPAIR}");
+    let opened = served.send("GET", &one, "");
+    let html = String::from_utf8_lossy(&opened.body).into_owned();
+    let at = html.find("/_jadpo/repairs-stopwatch-").expect("its script");
+    let script = html[at..].split('"').next().expect("a path").to_string();
+    // Of a page the server knows nothing of.
+    let page = "00000000-0000-4000-8000-00000000ffff";
+    let good = failed_component(&one, page, &script);
+
+    let mut elsewhere = request("POST", "/_jadpo/report", &good.to_string());
+    for (name, value) in &mut elsewhere.headers {
+        if name == "origin" {
+            *value = "https://elsewhere.test".into();
+        }
+    }
+    assert_eq!(served.ask(&elsewhere).status, 403);
+    let long = format!("{{\"path\":\"{}\"}}", "x".repeat(65 * 1024));
+    assert_eq!(served.send("POST", "/_jadpo/report", &long).status, 413);
+    assert_eq!(served.send("POST", "/_jadpo/report", "Zebedee").status, 400);
+    for (name, value) in [
+        ("at", json!([["chrome-extension://abc/x.js", 1, 1]])),
+        ("at", json!([])),
+        ("path", json!("/nowhere")),
+        ("path", json!("/repairs-zelda.quux")),
+        ("what", json!("whistles")),
+        ("page", json!("Penny")),
+        ("page", json!({ "a": [1, 2] })),
+    ] {
+        let mut said = good.clone();
+        said[name] = value;
+        assert_eq!(served.send("POST", "/_jadpo/report", &said.to_string()).status, 202);
+    }
+    assert_eq!(served.reports(), Vec::<Value>::new());
+    // Every member may be anything.
+    let mut odd = good.clone();
+    for name in ["name", "message", "zone", "language", "screen", "window", "steps", "dropped"] {
+        odd[name] = json!({ "Zebedee": ["Penny", 48213] });
+    }
+    assert_eq!(served.send("POST", "/_jadpo/report", &odd.to_string()).status, 202);
+    let reports = served.reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0]["sent_missing"], true, "{reports:#?}");
+    says_nothing_private(&log_text(&served.host.logged()));
+
+    // Turned off, a page is told no id, and nothing is kept or logged.
+    let off = Served::new(&root, Some("false"));
+    let opened = off.send("GET", &one, "");
+    assert!(opened.header("jadpo-sent").is_none());
+    assert_eq!(off.send("POST", "/_jadpo/report", &good.to_string()).status, 202);
+    assert_eq!(off.reports(), Vec::<Value>::new());
+    assert_eq!(off.read("SELECT count(*)::text FROM jadpo_page_answers"), "0");
 }
 
 /// Replays each of `reports`, in the log `text`, on the workshop at

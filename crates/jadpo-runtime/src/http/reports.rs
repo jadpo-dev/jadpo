@@ -79,6 +79,9 @@ pub(crate) struct Trail {
     /// What a form with a file in it was sent with, but for its files.
     posted: Vec<(String, String)>,
     language: &'static str,
+    /// What a page with a script is being sent, for a report its browser may
+    /// send (chunk PG16).
+    drawing: Option<Box<super::browser::Drawing>>,
     /// What was done, and the call to replay, once it is answered and there
     /// is something to say of it.
     settled: Option<Settled>,
@@ -184,7 +187,12 @@ pub(super) fn posted(ctx: &mut Ctx<'_>, fields: &[(String, String)]) {
 /// so answering any other request keeps no room for it.
 #[cold]
 #[inline(never)]
-pub(super) fn start(ctx: &mut Ctx<'_>, drawn: Drawn) {
+pub(super) fn start(ctx: &mut Ctx<'_>, app: &App<'_>, request: &Request, drawn: Drawn) {
+    let name = match drawn {
+        Drawn::Page(at) => app.table.pages.get(at as usize).map(|page| &page.name),
+        Drawn::Form(at) => app.table.forms.get(at as usize).map(|form| &form.name),
+    };
+    let drawing = name.and_then(|name| super::browser::start(ctx, app, name, request));
     let host = ctx.host();
     // `jadpo dev` keeps every request's timeline already, and shows what
     // went wrong itself.
@@ -202,8 +210,33 @@ pub(super) fn start(ctx: &mut Ctx<'_>, drawn: Drawn) {
         created: Vec::new(),
         answer: Vec::new(),
         language: "en",
+        drawing,
         settled: None,
     }));
+}
+
+/// The id of what a page with a script is being sent, as it is told it.
+pub(super) fn sent(ctx: &Ctx<'_>) -> Option<String> {
+    Some(ctx.trail()?.drawing.as_ref()?.sent())
+}
+
+/// Leaves what the page was sent to be kept once it has gone.
+#[cold]
+#[inline(never)]
+pub(super) fn keep(ctx: &mut Ctx<'_>, app: &App<'_>, request: &Request, response: &Response) {
+    let Some(trail) = ctx.trail_mut() else { return };
+    let drawn = trail.drawn;
+    let Some(drawing) = trail.drawing.take() else {
+        return;
+    };
+    let segments = match drawn {
+        Drawn::Page(at) => app.table.pages.get(at as usize).map(|page| &page.segments[..]),
+        Drawn::Form(_) => None,
+    };
+    let locales = ctx.executor().and_then(|executor| executor.plan().locales);
+    let language = super::pages::tag(super::pages::locale(locales, request));
+    let segments = segments.unwrap_or_default();
+    super::browser::keep(ctx, app, &drawing, segments, language, (request, response));
 }
 
 fn drawn_bytes(ctx: &Ctx<'_>) -> usize {
@@ -236,9 +269,13 @@ pub(super) fn called(ctx: &mut Ctx<'_>, app: &App<'_>, number: u32, response: &R
         None => None,
     };
     let random = drawn_bytes(ctx);
+    let people = ctx.page_people().to_vec();
     let Some(trail) = ctx.trail_mut() else {
         return;
     };
+    if let Some(drawing) = &mut trail.drawing {
+        drawing.called(number, response, &people);
+    }
     let loads = match trail.drawn {
         Drawn::Page(page) => app
             .table
@@ -626,10 +663,10 @@ fn page(
 
 /// The names of the fields any page or form of the app asks for a number or
 /// a date by, or is searched by, with the limits each is asked with.
-type Asked<'a> = BTreeMap<&'a str, Vec<Held>>;
+pub(super) type Asked<'a> = BTreeMap<&'a str, Vec<Held>>;
 
 /// Every answer the pages and the forms of the app ask for.
-fn every<'a>(app: &App<'a>) -> impl Iterator<Item = &'a PageField> {
+pub(super) fn every<'a>(app: &App<'a>) -> impl Iterator<Item = &'a PageField> {
     let pages = app.table.pages.iter().flat_map(|page| {
         let buttons = page.stages.iter().flat_map(|stage| &stage.buttons);
         let searched = page.find.iter().flat_map(|find| &find.fields);
@@ -639,7 +676,7 @@ fn every<'a>(app: &App<'a>) -> impl Iterator<Item = &'a PageField> {
     pages.chain(forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields)))
 }
 
-fn asked<'a>(app: &App<'a>) -> Asked<'a> {
+pub(super) fn asked<'a>(app: &App<'a>) -> Asked<'a> {
     let mut asked = Asked::new();
     for field in every(app) {
         if matches!(field.asks, Asks::Whole { .. } | Asks::Decimal | Asks::Date) {
@@ -824,13 +861,16 @@ fn answers(
 }
 
 /// Whether `text` is an id as Jadpo or a counting column writes one.
-fn is_id(text: &str) -> bool {
-    let uuid = text.len() == 36
+pub(super) fn is_id(text: &str) -> bool {
+    is_uuid(text) || text.parse::<i64>().is_ok()
+}
+
+pub(super) fn is_uuid(text: &str) -> bool {
+    text.len() == 36
         && text.bytes().enumerate().all(|(at, byte)| match at {
             8 | 13 | 18 | 23 => byte == b'-',
             _ => byte.is_ascii_hexdigit(),
-        });
-    uuid || text.parse::<i64>().is_ok()
+        })
 }
 
 /// The fields what was done sends, and the route they are sent to.
@@ -974,7 +1014,7 @@ impl Doing {
 }
 
 /// The button `at` names, `booked.quote`, with its stage.
-fn pressed<'p>(page: &'p PagePlan, at: &str) -> Option<(&'p PageStage, &'p PageButton)> {
+pub(super) fn pressed<'p>(page: &'p PagePlan, at: &str) -> Option<(&'p PageStage, &'p PageButton)> {
     let (stage, button) = at.split_once('.')?;
     let stage = page.stages.iter().find(|held| held.name == stage)?;
     let button = stage.buttons.iter().find(|held| held.name == button)?;

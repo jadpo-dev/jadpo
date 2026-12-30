@@ -5034,6 +5034,16 @@ can't turn back into the secret.
   ([Keeping prompts and answers](21-ai.md#keeping-prompts-and-answers)).
   Beside the sessions, so it goes with them.
 
+### What a page was sent
+
+An app with a [page that has a script](22-pages.md#pages-with-a-script) has one
+table more, in the database its sessions are in, or else the first by name that
+holds any of its records:
+
+- `jadpo_page_answers`: what each such page was sent, hidden as a report hides
+  it and deleted after an hour, for [a report of what goes wrong in a
+  browser](17-debugging-and-review.md#what-the-browser-saw).
+
 ### The audit trail's table
 
 An audited entity's history commits with the changes it records, so it

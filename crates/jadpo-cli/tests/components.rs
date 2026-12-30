@@ -534,4 +534,10 @@ fn jadpo_dev_draws_a_component_and_answers_its_calls() {
     a_journey_and_a_long_list_have_components("http://localhost", send, &|sql| {
         crate::drawn_people::changed(&url, sql)
     });
+    // One address may send twenty reports a minute (chunk PG16).
+    let here = [("origin", "http://localhost")];
+    let report = |_| send("POST", "/_jadpo/report", &here, "{}").0;
+    let answered: Vec<u16> = (0..21).map(report).collect();
+    assert_eq!(answered[..20], [202; 20]);
+    assert_eq!(answered[20], 429);
 }

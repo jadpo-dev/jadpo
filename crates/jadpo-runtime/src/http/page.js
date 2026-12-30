@@ -15,12 +15,13 @@
 (() => {
   'use strict';
   const LIMIT = 20000; // How long an answer is waited for, in milliseconds.
-  const drawn = document.currentScript.dataset.page; // What drew this page.
+  const { page: drawn, sent: opened } = document.currentScript.dataset; // What drew this page, and its first answer.
   const notice = document.querySelector('[data-notice]');
   const words = notice.dataset;
   const said = notice.querySelector('p');
   const load = notice.querySelector('button');
   const FIELDS = 'input:not([type=hidden]),select,textarea';
+  const ticked = (field) => field.type === 'radio' || field.type === 'checkbox';
 
   const AROUND = ['.site', '.sidebar', '.foot']; // What every page has, outside `main`.
 
@@ -30,6 +31,107 @@
   const up = (el, what) => Element.prototype.closest.call(el, what);
   const holds = (el, other) => Node.prototype.contains.call(el, other);
   const later = (error) => { setTimeout(() => { throw error; }); };
+
+  // ---- What was done here, kept in case something goes wrong
+
+  // It leaves the page only in a report of a fault of this script's or a
+  // component's, or of an answer older than the one it had. What is typed is
+  // never in it: each letter is an x there, and each digit a 1.
+  let [seen, made] = (opened ?? '').split(' '); // This page's id, and when what it shows was drawn.
+  const began = Date.now();
+  const steps = [];
+  const secrets = []; // What was typed, so that no error's words repeat it.
+  const faults = new Set();
+  const unsent = [];
+  let dropped = 0;
+  let asks = 0;
+  let shows = 0; // The ask that what it shows answered.
+  let writing; // The field being typed in.
+  function note(...step) {
+    if (!seen) return;
+    writing = null;
+    steps.push([Date.now() - began, ...step]);
+    if (steps.length > 100) {
+      steps.shift();
+      dropped += 1;
+    }
+  }
+  // An element by its place, from the body down.
+  function place(el) {
+    const at = [];
+    for (let on = el; on.parentElement && on !== document.body; on = on.parentElement) at.unshift([...on.parentElement.children].indexOf(on));
+    return `${at.join('/')} ${el.localName}`;
+  }
+  function mask(text) {
+    if (/^\d{4}-\d\d-\d\d$/.test(text)) return Date.parse(text) > Date.now() ? '2999-11-11' : '1999-11-11';
+    if (/^[0.]*$/.test(text)) return text;
+    return text.slice(0, 1000).normalize('NFD').replace(/\p{Lu}/gu, 'X').replace(/(?!X)\p{L}/gu, 'x').replace(/\p{N}/gu, '1').normalize('NFC');
+  }
+  const secret = (word) => secrets.some((text) => text.toLowerCase().includes(word.toLowerCase()));
+  // What a call sends: a word of the app's own stays, unless it was typed.
+  function hidden(value) {
+    if (Array.isArray(value)) return value.map(hidden);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([name, held]) => [name, hidden(held)]));
+    const text = String(value);
+    if (typeof value === 'number') return secret(text) ? +mask(text) || 0 : value;
+    return typeof value !== 'string' || (/^[a-z\d_-]{1,64}$/.test(text) && !secret(text)) ? value : mask(text);
+  }
+  function report(what, error, file) {
+    // An error is this page's own when it began in a script the app serves.
+    // An extension's is nobody's business here.
+    const found = [...String(error?.stack).matchAll(/(?:^|[\s(@])([^\s()@]+):(\d+):(\d+)\)?$/gm)].map(([, ...at]) => at);
+    const at = (found.length || !file ? found : [file]).slice(0, 20).map(([url, line, column]) => [url, +line, +column]);
+    const ours = `${location.origin}/_jadpo/`;
+    if (!seen || (error && !at[0]?.[0].startsWith(ours))) return;
+    const which = [what, error?.name, at[0]].join();
+    if (faults.has(which) || faults.size > 4) return;
+    faults.add(which);
+    const sent = {
+      what,
+      page: seen,
+      path: location.pathname,
+      name: error?.name,
+      message: error && String(error.message).slice(0, 500).replace(/[\p{L}\p{N}_$]+/gu, (word) => (secret(word) ? mask(word) : word)),
+      at: at.filter(([url]) => url.startsWith(ours)).map(([url, ...rest]) => [new URL(url).pathname, ...rest]),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      language: navigator.language,
+      screen: [screen.width, screen.height],
+      window: [innerWidth, innerHeight],
+      steps,
+      dropped,
+    };
+    const text = JSON.stringify(sent);
+    post(text.length < 20000 ? text : JSON.stringify({ ...sent, steps: [], dropped: dropped + steps.length }));
+  }
+  // What can't be sent now is once there is a connection again.
+  const post = (text) => fetch('/_jadpo/report', { method: 'POST', body: text, keepalive: true }).catch(() => unsent.push(text));
+  addEventListener('error', ({ error, filename, lineno, colno }) => {
+    if (filename) report('script', error || { name: 'Error', message: '' }, [filename, lineno, colno]);
+  });
+  // One from the keyboard has no count, and a label's own press makes another:
+  // what led to either is here already.
+  let labelled;
+  addEventListener('click', ({ target, detail }) => {
+    if (detail && target !== labelled) note('click', place(target));
+    const control = up(target, 'label')?.control;
+    labelled = control !== target && control;
+  }, true);
+  for (const name of ['dragstart', 'drop']) addEventListener(name, ({ target }) => { if (target.localName) note(name, place(target)); }, true);
+  addEventListener('keydown', ({ target, key }) => {
+    if (target.localName && (/^(Enter|Escape|Tab|Arrow\w+|Home|End|Page\w+)$/.test(key) || (key === ' ' && !target.matches('input,textarea')))) note('key', place(target), key);
+  }, true);
+  addEventListener('input', ({ target }) => {
+    if (!seen || !target.matches?.(FIELDS) || ticked(target) || target.type === 'file') return;
+    const { value } = target;
+    if (writing === target) {
+      steps.pop();
+      secrets.pop();
+    }
+    const chosen = target.localName === 'select';
+    secrets.push(chosen ? '' : value);
+    note('typed', place(target), chosen ? value : mask(value), target.getAttribute('name') ?? '');
+    writing = target;
+  }, true);
 
   // ---- What it says, in the server's words
 
@@ -142,7 +244,6 @@
   // ---- What someone has filled in
 
   const base = new WeakMap(); // What a field held when its form was sent.
-  const ticked = (field) => field.type === 'radio' || field.type === 'checkbox';
   function first(field) {
     if (base.has(field)) return base.get(field);
     if (ticked(field)) return field.defaultChecked;
@@ -320,7 +421,10 @@
   });
 
   // `form` is the one just sent, when that is what brought `next`.
-  function swap({ main: next, title, around }, form) {
+  function swap({ main: next, title, around, number, drew }, form) {
+    // One made before what is here. Two servers' clocks may be a little apart.
+    if (number < shows || drew < made - 2000) report('order');
+    [shows, made] = [number, drew];
     const old = page();
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
@@ -429,11 +533,21 @@
 
   // ---- Asking the server
 
+  // Which open page asks, so what it is sent can be found if it goes wrong.
+  const known = () => seen && { 'jadpo-seen': seen };
+  function arrived(number, answer) {
+    const [id, drew] = (answer.headers.get('jadpo-sent') ?? '').split(' ');
+    note('got', number, id);
+    return drew;
+  }
+
   async function ask(stop, sent, to = here()) {
     const timer = setTimeout(() => stop.abort(), LIMIT);
+    const number = asks += 1;
+    note('ask', number, sent ? 'press' : 'refresh', sent?.body.get('_press'));
     try {
       const answer = await fetch(to, {
-        headers: { accept: 'text/html' },
+        headers: { accept: 'text/html', ...known() },
         mode: 'same-origin', // Another site's answer is never read.
         credentials: 'same-origin',
         cache: 'no-store',
@@ -441,6 +555,7 @@
         ...sent,
       });
       const html = await answer.text();
+      const drew = arrived(number, answer);
       const address = answer.url.split('#')[0];
       const by = answer.headers.get('jadpo-page');
       // Nothing in it runs or loads until it is part of this page.
@@ -449,6 +564,8 @@
       return {
         address,
         by,
+        number,
+        drew,
         moved: address !== to,
         refused: answer.status >= 400,
         failed: answer.status >= 500,
@@ -458,6 +575,7 @@
         around: next && AROUND.map((what) => next.querySelector(what)),
       };
     } catch {
+      note('lost', number);
       return null;
     } finally {
       clearTimeout(timer);
@@ -746,10 +864,12 @@
   async function tell(sent) {
     const stop = new AbortController();
     const timer = setTimeout(() => stop.abort(), LIMIT);
+    const number = asks += 1;
+    note('ask', number, 'call', sent._call, hidden(JSON.parse(sent._sent)));
     try {
       const answer = await fetch(here(), {
         method: 'POST',
-        headers: { accept: 'application/json' },
+        headers: { accept: 'application/json', ...known() },
         body: new URLSearchParams(sent),
         mode: 'same-origin',
         credentials: 'same-origin',
@@ -758,6 +878,7 @@
         signal: stop.signal,
       });
       const text = await answer.text();
+      arrived(number, answer);
       // Anything else between here and the app answered in its place.
       if (!answer.headers.has('jadpo-page')) return null;
       return {
@@ -766,6 +887,7 @@
         json: text ? JSON.parse(text) : undefined,
       };
     } catch {
+      note('lost', number);
       return null;
     } finally {
       clearTimeout(timer);
@@ -836,7 +958,8 @@
   }
   // A refusal its script does nothing about is said, never passed over.
   addEventListener('unhandledrejection', ({ reason }) => {
-    if (refusals.has(reason) && !left) say(reason.message, true);
+    if (!refusals.has(reason)) report('script', reason instanceof Error ? reason : {});
+    else if (!left) say(reason.message, true);
   });
 
   for (const name of ['compositionstart', 'compositionupdate']) {
@@ -844,6 +967,7 @@
   }
   document.addEventListener('compositionend', () => { composed = 0; });
   addEventListener('online', () => {
+    unsent.splice(0).forEach(post);
     if (kept.length) flush();
     else if (stale) refresh();
   });

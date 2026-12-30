@@ -53,6 +53,7 @@ fn stores(plan: &SchedulesPlan) -> Vec<String> {
     stores.extend(plan.parked.iter().cloned());
     stores.extend(plan.ai_usage.iter().cloned());
     stores.extend(plan.ai_content.iter().map(|(store, _)| store.clone()));
+    stores.extend(plan.page_answers.iter().cloned());
     stores.extend(plan.steps.iter().cloned());
     stores.sort();
     stores.dedup();
@@ -163,6 +164,7 @@ pub(super) async fn run(
             parked,
             ai_usage,
             ai_content,
+            page_answers,
             answers,
             step_records,
             ..
@@ -209,6 +211,13 @@ pub(super) async fn run(
                 crate::ai_keep::OLD_CONTENT,
                 now.saturating_sub(i64::try_from(*keep_ms).unwrap_or(i64::MAX)),
                 ai_content,
+            ));
+        }
+        if plan.page_answers.as_ref() == Some(&store) {
+            tasks.push((
+                crate::http::browser::OLD,
+                now.saturating_sub(crate::http::browser::KEPT_MS),
+                page_answers,
             ));
         }
         if plan.steps.contains(&store) {

@@ -5689,6 +5689,14 @@ hidden](17-debugging-and-review.md#a-pages-report) says which. The same fault is
 reported once, not once a visitor. A refusal the app meant, such as "that time
 is taken", isn't reported.
 
+[A page with a script](#pages-with-a-script) also reports what goes wrong in the
+browser: that script or a component's stopping with an error, and an answer
+arriving that is older than the one on the page. The report has two halves. The
+browser says what was pressed, which answers arrived and in what order, and its
+time zone, language and size. The server adds [what it had sent the
+page](17-debugging-and-review.md#what-the-browser-saw). An error of a browser
+extension's isn't reported.
+
 Set `JADPO_RECORD_FAILING_REQUESTS=false` to turn reports off, or `true` to
 record refusals too. [A page's report](17-debugging-and-review.md#a-pages-report)
 says what is in one and how to replay it.
@@ -5720,11 +5728,12 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 10 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 15 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | The component's script, `/_jadpo/<domain>-<name>-<hash>.js` | Kept the same way. Its comments are sent too. |
 | `script-src` in its policy, with each file's hash | Those files run and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
 | `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
+| `jadpo-sent`, a header with an id and a time, also on the script's element | If something goes wrong in the browser, [its report](#when-a-page-goes-wrong) says which answers the page had. The page sends the first id back as `jadpo-seen`. |
 | `jadpo-unsettled`, a header on some refusals | What was pressed may still be done, so pressing again sends the same key. |
 
 **When the page brings itself up to date,** the person keeps their place, the

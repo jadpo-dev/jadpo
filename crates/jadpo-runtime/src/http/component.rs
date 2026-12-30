@@ -277,6 +277,7 @@ pub(super) async fn call(
         locale,
         policy(theme, &Sites::default()),
         &response,
+        super::reports::sent(ctx).as_deref(),
     );
     // A raw answer or a redirect is the route's own, and no script's.
     response.headers.retain(|(name, _)| {

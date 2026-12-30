@@ -15,9 +15,9 @@ pub const SCRIPT: &str = include_str!("page.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-08efe1df.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-ada8a39b.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-CO/h31TGZAvqjaO48Z5Rbp8qRp7SQyUm7bVCgmZ/xCo=";
+const SCRIPT_HASH: &str = "sha256-raijm4l/2c7Ws0T/5FN5vb7VIzP01XFItMxGHK4R7pU=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -77,6 +77,7 @@ pub(super) fn added(
     locale: u32,
     policy: String,
     response: &Response,
+    sent: Option<&str>,
 ) -> Added {
     let words = table
         .script
@@ -153,6 +154,12 @@ pub(super) fn added(
     if unsettled(table, response) {
         headers.push((UNSETTLED.to_string(), "1".to_string()));
     }
+    // An id and a time, which say nothing of what is in it.
+    let mut answer = String::new();
+    if let Some(sent) = sent {
+        headers.push((super::browser::SENT.to_string(), sent.to_string()));
+        answer = format!(" data-sent=\"{sent}\"");
+    }
     let mut said = String::new();
     let mut load = "";
     for word in words {
@@ -167,7 +174,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{answers_tag}{theirs_tag}",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\"{answer} defer></script>{answers_tag}{theirs_tag}",
             escape_html(load)
         ),
     }
@@ -206,6 +213,7 @@ mod tests {
                     3,
                     vec![word("lost", "Say \"no\" <b>"), word("load", "Load")],
                 )],
+                store: None,
             }),
             ..RouteTable::default()
         }
@@ -218,6 +226,7 @@ mod tests {
             3,
             look::policy(None, &look::Sites::default()),
             response,
+            None,
         )
     }
 
@@ -255,7 +264,7 @@ mod tests {
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
             let policy = look::policy(None, &look::Sites::default());
-            let left = added(&table, name, locale, policy.clone(), &Response::default());
+            let left = added(&table, name, locale, policy.clone(), &Response::default(), None);
             assert_eq!(left.policy, policy);
             assert!(left.headers.is_empty() && left.style.is_empty() && left.after.is_empty());
         }
@@ -287,6 +296,7 @@ mod tests {
             3,
             look::policy(Some("h1{margin:0}"), &look::Sites::default()),
             &Response::default(),
+            None,
         );
         assert_ne!(themed.headers, page.headers);
     }

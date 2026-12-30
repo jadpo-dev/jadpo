@@ -58,6 +58,12 @@ pub struct SchedulesPlan {
     /// the tick deletes it (area 21, "Prompts and answers in logs"; chunk
     /// K6); `None` when nothing is kept.
     pub ai_content: Option<(String, u64)>,
+    /// The store what pages with a script were sent is kept in
+    /// (`jadpo_page_answers`), whose rows the tick deletes after an hour
+    /// (area 22, "When a page goes wrong"; chunk PG16); `None` when the app
+    /// has no such page.
+    #[serde(default)]
+    pub page_answers: Option<String>,
     /// What ticks a native deployable, `schedules: { trigger: }` (area 12,
     /// question 16; chunk 8.2g): the server's own timer, or another
     /// scheduler running its `tick` command. `jadpo dev` ticks on its

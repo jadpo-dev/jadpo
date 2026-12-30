@@ -1353,6 +1353,32 @@ pub const AI_USAGE: SystemTable = SystemTable {
     indexes: &[],
 };
 
+/// What a page with a script was sent, for an hour, so a report of what went
+/// wrong in a browser says what the page was drawn from (area 22, "When a
+/// page goes wrong"; chunk PG16): one row per answer, by the page that is
+/// open and the answer's own id. `body` holds what each of the app's routes
+/// answered, hidden as a report hides it, and is `NULL` when an earlier row
+/// of the page with the same `digest` holds the same.
+pub const PAGE_ANSWERS: SystemTable = SystemTable {
+    table: "jadpo_page_answers",
+    columns: &[
+        column("page", SqlType::Uuid, false),
+        column("answer", SqlType::Uuid, false),
+        column("sent_at", SqlType::Timestamp, false),
+        column("digest", SqlType::Text, false),
+        // How much of what one page may keep it takes.
+        column("size", SqlType::Int8, false),
+        column("body", SqlType::Text, true),
+    ],
+    primary_key: &["page", "answer"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["sent_at"],
+        reason: "system page answers",
+    }],
+};
+
 /// The prompts and answers `ai: { keep_content: }` keeps (area 21,
 /// "Prompts and answers in logs"; chunks K6 and K14), in the store it
 /// names: one row per `ai.generate` call of a prompt it lists that a model
@@ -1819,7 +1845,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 55] = [
+pub const ALL: [&SystemTable; 56] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1858,6 +1884,7 @@ pub const ALL: [&SystemTable; 55] = [
     &MQTT_SESSIONS,
     &AI_USAGE,
     &AI_CONTENT,
+    &PAGE_ANSWERS,
     &AUDIT,
     &ERASURE_LOG,
     &FLAGS,

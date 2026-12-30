@@ -556,6 +556,7 @@ pub fn ticked_fields(
         deleted.parked,
         deleted.ai_usage,
         deleted.ai_content,
+        deleted.page_answers,
     ]
     .iter()
     .fold(0u64, |sum, rows| sum.saturating_add(*rows));

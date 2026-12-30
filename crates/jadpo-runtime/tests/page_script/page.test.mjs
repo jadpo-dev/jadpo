@@ -92,7 +92,7 @@ after(async () => {
 });
 
 // Sends a page as Jadpo draws it, holding `inside`.
-function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '', sites = '', top = '' } = {}) {
+function drawn(response, inside, { status = 200, title = 'Order', above = '', by = 'one', headers = {}, live = '', sites = '', top = '', sent = '' } = {}) {
   const theirs = component && ` '${hashed(component)}'`;
   const tag = component && `<script src="/_jadpo/component.js" integrity="${hashed(component)}" defer></script>`;
   const words = Object.entries(WORDS).map(([name, text]) => ` data-${name}="${text}"`).join('');
@@ -101,9 +101,10 @@ function drawn(response, inside, { status = 200, title = 'Order', above = '', by
     'cache-control': 'no-store',
     'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'${sites}; base-uri 'none'; script-src '${HASH}'${theirs}; connect-src 'self'`,
     'jadpo-page': by,
+    ...(sent && { 'jadpo-sent': sent }),
     ...headers,
   });
-  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body>${top}<main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}" defer></script>${tag}</body></html>`);
+  response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>${title}</title></head><body>${top}<main${live}>${above}<h1>${title}</h1>${inside}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/_jadpo/page.js" integrity="${HASH}" data-page="${by}"${sent && ` data-sent="${sent}"`} defer></script>${tag}</body></html>`);
 }
 const refused = (why) => `<p class="refused" role="alert">${why}</p>`;
 const form = (inside, name = 'note', key = 'key-1') => `<div data-press><form method="post">${inside}<input type="hidden" name="_key" value="${key}"><input type="hidden" name="_csrf" value="token"><button type="submit" name="_press" value="placed.${name}" id="send">Send</button></form></div>`;
@@ -1498,3 +1499,121 @@ test('Escape and a press elsewhere close what is open behind a button', async ()
     assert.equal(await tab.see(open), false);
   });
 });
+
+// ---- What a page says when something goes wrong
+
+// An answer's id, and when it was made.
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const AT = 1700000000000;
+const reports = () => asked.filter(({ url }) => url === '/_jadpo/report').map(({ body }) => JSON.parse(body));
+const reporting = (draws) => (request, response) => {
+  if (request.url === '/_jadpo/report') response.writeHead(202).end();
+  else draws(request, response);
+};
+const GIVEN = '<div data-start="tally" data-given="{&quot;words&quot;:{},&quot;calls&quot;:[&quot;add&quot;],&quot;data&quot;:{},&quot;settings&quot;:{}}"><input id="many" aria-label="Many"><button type="button" id="add">Add</button></div>';
+async function withComponent(text, work) {
+  component = `jadpo.component('tally', (() => { 'use strict';\n${text}\nreturn start; })());\n`;
+  try {
+    await work();
+  } finally {
+    component = '';
+  }
+}
+
+test('a component that fails is reported once, with what was done and none of what was typed', () => withComponent(`function start(el, { call }) {
+  el.querySelector('#add').addEventListener('click', async () => {
+    const text = el.querySelector('#many').value;
+    await call.add({ stage: 'done', note: text });
+    throw new TypeError('no room for ' + text);
+  });
+}`, () => on(reporting(({ method }, response) => {
+  if (method === 'POST') response.writeHead(200, { 'jadpo-page': 'one', 'jadpo-sent': `${id(2)} ${AT + 1}` }).end('{}');
+  else drawn(response, GIVEN + field('name') + '<label for="agree" id="says">I agree</label><input type="checkbox" id="agree" name="agree">', { sent: `${id(1)} ${AT}` });
+}), async (tab) => {
+  await tab.click('#name');
+  await tab.type('Zoë Quill');
+  await tab.click('#says');
+  await tab.click('#many');
+  await tab.type('zoe.quill@example.com 4111');
+  await tab.click('#add');
+  await until(() => reports().length === 1);
+  await tab.click('#add');
+  await until(() => asked.filter(({ method, url }) => method === 'POST' && url !== '/_jadpo/report').length === 2);
+  await wait(200);
+  assert.equal(reports().length, 1);
+  const [sent] = reports();
+  assert.equal(sent.what, 'script');
+  assert.equal(sent.page, id(1));
+  assert.equal(sent.path, '/orders/1');
+  assert.equal(sent.name, 'TypeError');
+  assert.equal(sent.message, 'no room for xxx.xxxxx@xxxxxxx.xxx 1111');
+  assert.deepEqual(sent.at[0].slice(0, 2), ['/_jadpo/component.js', 6]);
+  assert.ok(sent.zone && sent.language && sent.screen[0] && sent.window[0]);
+  const steps = sent.steps.map(([, ...step]) => step);
+  assert.deepEqual(steps.map(([did]) => did), ['click', 'typed', 'click', 'click', 'typed', 'click', 'ask', 'got']);
+  assert.deepEqual(steps[1].slice(2), ['Xxë Xxxxx'.replace('xë', 'xẍ'), 'name']);
+  assert.deepEqual(steps[6], ['ask', 1, 'call', 'add', { stage: 'done', note: 'xxx.xxxxx@xxxxxxx.xxx 1111' }]);
+  assert.deepEqual(steps[7], ['got', 1, id(2)]);
+  const all = asked.find(({ url }) => url === '/_jadpo/report').body;
+  for (const typed of ['Zo', 'Quill', 'quill', 'example', '4111']) assert.ok(!all.includes(typed), typed);
+  // Each request says which open page it is from.
+  assert.ok(asked.filter(({ method, url }) => method === 'POST' && url !== '/_jadpo/report').every(({ headers }) => headers['jadpo-seen'] === id(1)));
+}, { problems: 2 })));
+
+test('an answer older than the one shown is reported, and one made just after is not', async () => {
+  let at = AT;
+  let count = 0;
+  await on(reporting((_, response) => {
+    count += 1;
+    drawn(response, `<p>${count}</p>`, { sent: `${id(count)} ${at}` });
+  }), async (tab) => {
+    at += 5000;
+    await tab.see('jadpo.refresh()');
+    at -= 1000; // Another server's clock.
+    await tab.see('jadpo.refresh()');
+    await wait(100);
+    assert.equal(reports().length, 0);
+    at -= 9000;
+    await tab.see('jadpo.refresh()');
+    await until(() => reports().length === 1);
+    const [sent] = reports();
+    assert.equal(sent.what, 'order');
+    assert.deepEqual(sent.steps.filter(([, did]) => did === 'got').map(([, , , which]) => which), [id(2), id(3), id(4)]);
+  });
+});
+
+test('an error of anything else in the browser is not reported, nor any by a page that was given no id', async () => {
+  const fail = `setTimeout(() => { throw new Error('mine'); }); Promise.reject(new Error('mine too')); jadpo.start('bad', () => { throw new Error('theirs'); });`;
+  await on(reporting((_, response) => drawn(response, '<div data-start="bad"></div>', { sent: `${id(1)} ${AT}` })), async (tab) => {
+    await tab.see(`(() => { ${fail} })()`);
+    await wait(200);
+    assert.equal(reports().length, 0);
+  }, { problems: 3 });
+  await withComponent("function start() { throw new Error('begins'); }", () => on(reporting((_, response) => drawn(response, GIVEN)), async () => {
+    await wait(200);
+    assert.equal(reports().length, 0);
+    assert.ok(asked.every(({ headers }) => !headers['jadpo-seen']));
+  }, { problems: 1 }));
+});
+
+test('a report made with no connection is sent once, when there is one', () => withComponent(`function start(el) {
+  el.querySelector('#add').addEventListener('click', () => { throw new Error('begins'); });
+}`, async () => {
+  let up = false;
+  await on((request, response) => {
+    if (request.url !== '/_jadpo/report') drawn(response, GIVEN, { sent: `${id(1)} ${AT}` });
+    else if (up) response.writeHead(202).end();
+    else response.destroy();
+  }, async (tab) => {
+    await tab.click('#add');
+    await until(() => reports().length > 0);
+    await wait(300);
+    up = true;
+    asked = [];
+    await tab.see("dispatchEvent(new Event('online'))");
+    await tab.see("dispatchEvent(new Event('online'))");
+    await until(() => reports().length === 1);
+    await wait(200);
+    assert.equal(reports().length, 1);
+  }, { problems: 1 });
+}));

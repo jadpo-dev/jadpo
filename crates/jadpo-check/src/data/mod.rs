@@ -4339,6 +4339,17 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             );
         }
     }
+    // What a page with a script was sent is kept for an hour, for a report
+    // of what goes wrong in a browser (area 22, "When a page goes wrong";
+    // chunk PG16).
+    if let Some(store) = crate::page_script::store(db, project)
+        && let Some(found) = schema.stores.get_mut(&store)
+    {
+        found.tables.insert(
+            system::PAGE_ANSWERS.table.to_string(),
+            columns::system_table(&system::PAGE_ANSWERS),
+        );
+    }
     // The erasure log goes in the database `privacy: { erasure_log: }`
     // names, which may hold no entity (area 15; chunk P4c).
     if let Some((store, crate::data::ConnectionKind::Postgres | crate::data::ConnectionKind::D1)) =

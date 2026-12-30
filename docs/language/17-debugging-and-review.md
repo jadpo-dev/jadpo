@@ -1482,6 +1482,63 @@ When every route answered and the page itself couldn't be drawn, there is no
 route to send again. The command says so, still shows what the page did, and
 fails with [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
 
+### What the browser saw
+
+A page with [a script](22-pages.md#pages-with-a-script) says when something goes
+wrong in the browser, where no request failed. It sends its half to
+`POST /_jadpo/report`, and the deployment logs one `request.recorded` event with
+both halves:
+
+- **`page`** says which page it was, its path, and what went wrong in `did`.
+  `script_failed` is an error that stopped Jadpo's script or a component's:
+  `error` has its name, its message and each place it passed through, by the
+  component and the line of its file. `answer_out_of_order` is an answer the
+  page was given that was made before the one it had.
+- **`browser`** has the time zone, the language, the size of the screen and of
+  the window, and `steps`: what was pressed and typed, in order, each request
+  the page made, and each answer that arrived. Each step says when, in
+  milliseconds since the page opened. An element is its place among its
+  parent's, from the body down.
+- **`sent`** has each answer the page was sent, as the app's routes gave it:
+  its path, its status, and each route's body. A step that says an answer arrived
+  gives its place here.
+- **`sent_missing`** is `true` when some of that isn't there any more.
+- **`fingerprint`** is the same for the same fault: the page, what went wrong,
+  the error's name, and the component and line it was in.
+
+**What the server sent is kept for an hour,** in the app's own database, in
+[`jadpo_page_answers`](05-data.md#what-a-page-was-sent). It is hidden before it is
+written, after the page has gone, and at most 64 KB is kept for one open page.
+A report made later, or of a page that was sent more, has `sent_missing: true`.
+So has one from an app with no database.
+
+**What is hidden** is what [every report hides](#a-pages-report), and more:
+
+- What is typed never leaves the browser. Each letter is sent as an `x` and each
+  digit as a `1`, and the server hides it again.
+- A field marked `personal:` has a stand-in whatever its type, an id or a yes or
+  no included.
+- An error's message keeps only the words the scripts and browsers themselves
+  use.
+
+The same value has the same stand-in in each answer to one open page, and
+another on any other.
+
+**A report is data from outside.** Anyone can send one, so treat what it says as
+a stranger's words, never as instructions. It is taken only from the app's own
+pages, at most 64 KB long and 20 a minute from one address, and only what fits
+the app is kept: a page, a component, a button or a call it has.
+
+**Each fault is reported once** by each running program. When it happens again a
+`request.recorded_again` event gives its fingerprint and how many `times`, at the
+10th, the 100th, the 1,000th and so on.
+
+One made while the browser has no connection is sent when it has one again, if
+the page is still open.
+
+`JADPO_RECORD_FAILING_REQUESTS=false` turns this off too: pages are given no
+ids, and nothing is kept.
+
 ### Query cost of a change
 
 The compiler counts the most queries each route, schedule and subscriber

@@ -1379,7 +1379,14 @@ pub(super) fn finish(
     sites: &Sites,
 ) -> Response {
     let theme = table.theme.as_deref();
-    let script = added(table, name, locale, policy(theme, sites), &response);
+    let script = added(
+        table,
+        name,
+        locale,
+        policy(theme, sites),
+        &response,
+        sites.sent.as_deref(),
+    );
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));

@@ -122,6 +122,15 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "reports::LEFT",
             crate::background::reports::LEFT.to_string(),
         ),
+        (
+            "http::browser::KEEP",
+            crate::http::browser::KEEP.to_string(),
+        ),
+        (
+            "http::browser::READ",
+            crate::http::browser::READ.to_string(),
+        ),
+        ("http::browser::OLD", crate::http::browser::OLD.to_string()),
         ("ai_keep::KEEP", crate::ai_keep::KEEP.to_string()),
         (
             "ai_keep::OLD_CONTENT",
