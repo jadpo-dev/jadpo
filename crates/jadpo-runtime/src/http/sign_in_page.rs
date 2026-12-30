@@ -127,6 +127,7 @@ fn leading(address: &str, words: &str) -> Body {
     let words = escape_html(words);
     Body {
         about: String::new(),
+        card: None,
         main: String::new(),
         above: String::new(),
         inside: format!(
@@ -418,6 +419,7 @@ impl At<'_> {
         }
         Some(Body {
             about: String::new(),
+            card: None,
             main: String::new(),
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in")?,
@@ -440,6 +442,7 @@ impl At<'_> {
         let back = hidden(RETURN_TO, back);
         Some(Body {
             about: String::new(),
+            card: None,
             main: String::new(),
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in_sent")?,
@@ -459,6 +462,7 @@ impl At<'_> {
         let title = self.own("page_sign_in")?;
         Some(Body {
             about: String::new(),
+            card: None,
             main: String::new(),
             above: refused.map_or_else(String::new, alert),
             inside: format!(

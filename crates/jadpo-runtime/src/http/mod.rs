@@ -968,6 +968,10 @@ async fn respond(
     if language::is_pick(request, app.table) {
         return language::pick(app, ctx, request, request_id);
     }
+    if let Some(path) = pages::is_photo(request) {
+        return crate::boxed(|| pages::shared_photo(app, executor, ctx, request, request_id, path))
+            .await;
+    }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything
     // in it is read, whatever credential it carries.

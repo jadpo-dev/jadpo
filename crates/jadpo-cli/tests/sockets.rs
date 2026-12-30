@@ -370,8 +370,12 @@ pub(crate) fn write_at(root: &Path, files: &[(&str, String)]) {
     for (path, text) in files {
         let path = root.join(path);
         std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-            std::fs::write(&path, text).expect("written");
+        let bytes = match path.extension().is_some_and(|kind| kind == "png") {
+            true => jadpo_db::picture_bytes(text),
+            false => text.clone().into_bytes(),
+        };
+        if std::fs::read(&path).ok().as_ref() != Some(&bytes) {
+            std::fs::write(&path, bytes).expect("written");
         }
     }
 }

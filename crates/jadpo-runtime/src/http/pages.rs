@@ -265,6 +265,7 @@ pub(super) async fn answer(
     let shown = Shown {
         page,
         found: found.as_ref(),
+        shared: shared(app, page, request),
         refresh_on: page.refresh_on.as_ref().map(|to| filled(to, page, request)),
         element,
         searched: &searched,
@@ -288,6 +289,89 @@ pub(super) async fn answer(
     if response.fault.is_none() {
         response.fault = fault;
     }
+    response
+}
+
+/// Before a page's own address, where the picture of its record is for a
+/// card of it.
+const PHOTO: &str = "/_jadpo/photo";
+
+/// Where the picture of `page`'s record is for a card of it. Whoever draws
+/// one isn't signed in and keeps nothing, so only a page they could open
+/// has one, and a journey, which is its reader's own, has none.
+fn shared(app: &App<'_>, page: &PagePlan, request: &Request) -> Option<String> {
+    page.photo.as_ref()?;
+    let load = page.load?;
+    let route = app.table.routes.get(load as usize)?;
+    if page.stage.is_some() || route.authentication.needs_caller() {
+        return None;
+    }
+    asked(app.table, &page.segments, load, request, &[])?;
+    Some(format!("{PHOTO}{}", request.path))
+}
+
+/// The address of the page whose picture `request` asks for.
+pub(super) fn is_photo(request: &Request) -> Option<&str> {
+    if !matches!(request.method.as_str(), "GET" | "HEAD") {
+        return None;
+    }
+    let path = request.path.strip_prefix(PHOTO)?;
+    path.starts_with('/').then_some(path)
+}
+
+/// The picture of the record of the page at `path`, by a link made now,
+/// since each lasts a few minutes and a card is drawn whenever someone
+/// shares the page. The page's route is asked as it is for the page, by
+/// nobody: whoever is signed in sees no more here than a card does.
+pub(super) async fn shared_photo(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    path: &str,
+) -> Response {
+    let none = || runtime_failure(ROUTE_NOT_FOUND, request_id, None);
+    let Found::Page(number) = app.routes.find("GET", path) else {
+        return none();
+    };
+    let Some(page) = app.table.pages.get(number as usize) else {
+        return none();
+    };
+    let nobody = Request {
+        method: "GET".to_string(),
+        path: path.to_string(),
+        headers: Vec::new(),
+        body: Vec::new(),
+        stream: None,
+        too_large: false,
+        ..request.clone()
+    };
+    let call = shared(app, page, &nobody)
+        .and_then(|_| asked(app.table, &page.segments, page.load?, &nobody, &[]));
+    let Some((call, route)) = call else {
+        return none();
+    };
+    let answered =
+        crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, route)).await;
+    // Why it may not be read is nobody's here; that it can't be just now is.
+    let mut response = match answered.status {
+        200 => {
+            let held = page.photo.as_ref().zip(stage(app, page, &answered.body));
+            let link = held
+                .and_then(|(photo, (record, _))| photo::link(photo, &record).map(str::to_string));
+            match link {
+                Some(link) => Response {
+                    status: 302,
+                    ..redirect(link)
+                },
+                None => none(),
+            }
+        }
+        429 | 500.. => answered,
+        _ => none(),
+    };
+    response.route = app.routes.page_label(number, false);
     response
 }
 
@@ -735,6 +819,7 @@ fn nothing(
             let title = Reader { app, locale, plan }.says(words)?;
             Some(Body {
                 about: String::new(),
+                card: None,
                 main: String::new(),
                 above: String::new(),
                 title: escape_html(&title),
@@ -1122,6 +1207,9 @@ pub(super) struct Shown<'a> {
     refresh_on: Option<String>,
     /// How many its list has, as what counts them answered.
     found: Option<&'a Value>,
+    /// Where its record's picture is for whoever isn't signed in, when they
+    /// may open the page.
+    shared: Option<String>,
     /// Its component, drawn.
     element: Option<String>,
     /// What its address says it is searched by.
@@ -1240,6 +1328,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
     };
     Some(Body {
         about: String::new(),
+        card: None,
         main: String::new(),
         above: alert(&above),
         title: escape_html(&title),
@@ -1317,8 +1406,16 @@ pub(super) fn finish(
             "<link rel=\"icon\" href=\"{path}\"><link rel=\"apple-touch-icon\" href=\"{path}\">"
         )
     });
-    let theme = (theme, icon.as_str());
-    response.body = document(name, (body, &done), locale, theme, &script, &around).into_bytes();
+    let origin = sites.origin.as_deref();
+    let drawn = document(
+        name,
+        (body, &done),
+        locale,
+        (theme, &icon, origin),
+        &script,
+        &around,
+    );
+    response.body = drawn.into_bytes();
     response.headers.extend(script.headers);
     // Its route has renewed the session already when it read who this is.
     let set = |(name, _): &(String, String)| name.eq_ignore_ascii_case("set-cookie");
@@ -1367,11 +1464,23 @@ pub(super) struct Body {
     /// What it is about, for search engines and wherever it is shared;
     /// empty for one only its reader can open.
     pub about: String,
+    /// The picture shown with it where it is shared.
+    pub card: Option<Card>,
     /// What its `main` tells the page's script, as attributes.
     pub main: String,
     pub above: String,
     pub title: String,
     pub inside: String,
+}
+
+/// The picture on a card of the page, such as a message shows of a link to
+/// it (area 22, "What a page is about").
+pub(super) struct Card {
+    /// Its path here, escaped.
+    pub address: String,
+    /// What it shows, escaped.
+    pub shows: String,
+    pub size: Option<(u32, u32)>,
 }
 
 /// Why what was just sent was refused, over everything else on the page.
@@ -1385,6 +1494,7 @@ pub(super) fn alert(why: &str) -> String {
 pub(super) fn message(text: &str) -> Body {
     Body {
         about: String::new(),
+        card: None,
         main: String::new(),
         above: String::new(),
         title: escape_html(text),
@@ -1542,6 +1652,10 @@ fn body(
     inside.push_str(&listing::links(reader, page, Some((&record, &sent)))?);
     Some(Body {
         about: about(reader, page, &record, &say)?,
+        card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
+            Some((held, address)) => photo::card(reader, held, &record, address)?,
+            None => None,
+        },
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
         above: String::new(),
         title: escape_html(&title),
@@ -2170,7 +2284,7 @@ fn document(
     name: &str,
     (body, done): (&Body, &str),
     locale: u32,
-    (theme, icon): (Option<&str>, &str),
+    (theme, icon, origin): (Option<&str>, &str, Option<&str>),
     script: &Added,
     around: &Around,
 ) -> String {
@@ -2195,6 +2309,7 @@ fn document(
     let class = page_class(name);
     let Body {
         about,
+        card,
         main,
         above,
         title,
@@ -2202,10 +2317,33 @@ fn document(
     } = body;
     // Who shares it is shown its title too, without the site's name.
     let mut described = String::new();
-    if !about.is_empty() {
-        described = format!(
-            "<meta name=\"description\" content=\"{about}\"><meta property=\"og:type\" content=\"website\"><meta property=\"og:title\" content=\"{title}\"><meta property=\"og:description\" content=\"{about}\">"
-        );
+    // Where it is shared takes a picture by its whole address alone.
+    let card = card.as_ref().zip(origin);
+    if !about.is_empty() || card.is_some() {
+        described.push_str(&format!(
+            "<meta property=\"og:type\" content=\"website\"><meta property=\"og:title\" content=\"{title}\">"
+        ));
+        if !about.is_empty() {
+            described.push_str(&format!(
+                "<meta name=\"description\" content=\"{about}\"><meta property=\"og:description\" content=\"{about}\">"
+            ));
+        }
+        if let Some((card, origin)) = card {
+            let Card {
+                address,
+                shows,
+                size,
+            } = card;
+            described.push_str(&format!(
+                "<meta property=\"og:image\" content=\"{}{address}\"><meta property=\"og:image:alt\" content=\"{shows}\"><meta name=\"twitter:card\" content=\"summary_large_image\">",
+                escape_html(origin)
+            ));
+            if let Some((width, height)) = size {
+                described.push_str(&format!(
+                    "<meta property=\"og:image:width\" content=\"{width}\"><meta property=\"og:image:height\" content=\"{height}\">"
+                ));
+            }
+        }
         if !called.is_empty() {
             described.push_str(&format!(
                 "<meta property=\"og:site_name\" content=\"{called}\">"

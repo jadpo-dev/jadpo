@@ -364,7 +364,17 @@ script on every page and helps people who already know the app.
 | When nothing is stored | When the sender is over a limit, the form came from another site, the page doesn't ask for the file, the route refuses it, or its size or type is wrong. When only another answer is wrong the file is kept, so nobody chooses it again. |
 | Who may use a file that waits | The browser that sent it, signed in or not, by a cookie with a random number in it. A signed-in person's file stays theirs, since only their browser has the cookie. |
 | Files waiting to be put on S3 | Held in memory, 200 MB at once on a server and 20 MB in an isolate, and refused past that with "try again". Several from one sender have half of it at most. |
-| How slowly a file may come | 300 kB in every 30 seconds, for an hour at most: a poor phone connection keeps up, and a sender who hardly sends isn't waited for. The rest of a form has 30 seconds in all. |
+| How slowly a file may come | 300 kB in every 30 seconds, for an hour at most: a poor phone connection keeps up, and a sender who hardly sends isn't waited for. The rest of a form has 30 seconds in all. One held in memory has 20 minutes, and 5 once 10 MB has come, so a large one doesn't hold the room for long. |
 | How many files at once | Eight from one person, or one address when nobody is signed in, so an office that shares an address still can. |
 | Several files in one answer | Later. |
 | Pressing twice without JavaScript | The second press sends a second file, and is refused as a changed repeat, so the thing is done once. |
+
+## A picture for sharing (chunk PG13)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Which picture | The page's `photo:`, or its `picture:`. Nothing new is written, since a page with a picture has already said which one stands for it. |
+| Where the app's address comes from | `browser_session: { origin: }`, the only place an app says it. An app that signs nobody in has nowhere to say it, so its cards have no picture until there is a setting of its own for that. |
+| Who the lasting address answers | Nobody signed in, even when the request has a session. What draws a card has none, so this shows what a card will, and no session is spent on it. |
+| What it answers with | A redirect to a link made then, kept by no cache. The file still comes from its store. |
+| A journey | None. It is about one person's own. |

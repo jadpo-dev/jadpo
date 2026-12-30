@@ -45,6 +45,9 @@ pub(super) struct Sites {
     /// Those its pictures come from: the app's own stores of files that
     /// have addresses of their own.
     pub photos: Vec<String>,
+    /// Where the app says it is, for an address a page gives to whoever
+    /// isn't reading it in a browser.
+    pub origin: Option<String>,
     /// What is on every page, as [`super::counts::around`] gives it.
     pub around: super::counts::Around,
 }
@@ -65,6 +68,7 @@ impl Sites {
         Sites {
             forms: Vec::new(),
             photos,
+            origin: ctx.started().auth().origin().map(str::to_string),
             around: super::counts::Around::default(),
         }
     }

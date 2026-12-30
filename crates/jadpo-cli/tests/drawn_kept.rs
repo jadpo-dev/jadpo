@@ -481,7 +481,7 @@ fn a_press_that_worked_is_told_once() {
 
 /// A PNG `width` by `height` pixels, which is all of it that is read, as a
 /// test's files hold it.
-fn png(width: u8, height: u8) -> String {
+pub(crate) fn png(width: u8, height: u8) -> String {
     let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0".to_vec();
     bytes.extend([width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
     jadpo_db::picture_text(&bytes)
@@ -540,6 +540,8 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
             "<section class=\"beside\"><div><h2>How it began</h2><p>With clay.</p></div><picture><img class=\"picture\"",
         ],
     );
+    // An app that says nowhere what its address is has no picture to share.
+    assert!(!html.contains("og:image"), "{html}");
     // What a route refuses is left out, and the page is there without it.
     assert!(!html.contains("Rare ones"), "{html}");
 

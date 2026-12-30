@@ -8,7 +8,7 @@ use jadpo_std::pages::{PagePhoto, PagePhotos};
 use jadpo_value::Value;
 
 use super::forms::Reader;
-use super::pages::field;
+use super::pages::{Card, field};
 use super::signed::unbase64url;
 
 /// `record`'s picture. When it has none, or its file isn't one a browser
@@ -105,6 +105,29 @@ pub(super) fn several(
     Some(format!(
         "<div class=\"photos\"><div id=\"photos\" role=\"region\" aria-label=\"{title}\" tabindex=\"0\">{strip}</div><ul>{small}</ul></div>"
     ))
+}
+
+/// The same picture for a card of the page, which is drawn long after the
+/// link to it has ended: it is at `address`, which finds a new one.
+pub(super) fn card(
+    reader: Reader<'_>,
+    photo: &PagePhoto,
+    record: &Value,
+    address: &str,
+) -> Option<Option<Card>> {
+    if picture(field(record, &photo.field)?).is_none() {
+        return Some(None);
+    }
+    Some(Some(Card {
+        address: escape_html(address),
+        shows: escape_html(&reader.said(&photo.words, record)?),
+        size: None,
+    }))
+}
+
+/// The link of `record`'s picture, as `photo` names it.
+pub(super) fn link<'v>(photo: &PagePhoto, record: &'v Value) -> Option<&'v str> {
+    Some(picture(field(record, &photo.field)?)?.0)
 }
 
 /// The link of `file`, and which file it is: each link to one is different,
