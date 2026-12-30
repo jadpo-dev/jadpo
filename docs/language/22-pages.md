@@ -5262,7 +5262,8 @@ file is not taken, and the page asks the sender to try again in a minute.
 With the S3 driver, each file is held in memory on its way. A server has room for
 200 MB at once, and an isolate on Workers for 20 MB, so keep a page's
 `max_size:` to 10 MB or less there. Someone sending several files at once has at
-most half the room. When there is no room, the page asks the sender to try again
+most half the room. A file held there may take 20 minutes, and has 5 minutes
+more once 10 MB of it has come. When there is no room, the page asks the sender to try again
 in a minute. With the disk driver a file goes to the disk as it arrives.
 
 ## Signing in from a page
