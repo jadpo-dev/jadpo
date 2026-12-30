@@ -19,10 +19,13 @@
 //! ci`, so a test checks a Wrangler file `jadpo build` writes with
 //! Wrangler's own `deploy --dry-run` ([`wrangler`]), kept off the network
 //! by `tools/fixtures/workers/offline.mjs`.
+//!
+//! [`serve`] starts workerd on ports the system picks, and says which.
 
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// How many times `npm ci` is run before the install is given up.
 const ATTEMPTS: usize = 3;
@@ -87,6 +90,91 @@ fn install() -> Result<PathBuf, String> {
     Err(format!(
         "`npm ci` in tools/fixtures/workers/ gave no workerd {pinned} for this platform in {ATTEMPTS} tries; the last ended {said}"
     ))
+}
+
+/// The address a configuration gives a socket [`serve`] waits for.
+pub const ANY_PORT: &str = "127.0.0.1:0";
+
+/// Where [`serve`] keeps what workerd logs, beside its configuration.
+const LOG: &str = "workerd.log";
+
+/// How long workerd is given to listen.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
+
+/// Serves the `config.capnp` in `folder` with `args`, once workerd listens
+/// on each of `sockets`: the process, and each socket's port in turn. What
+/// workerd logs is read with [`logged`].
+///
+/// Each socket's address is [`ANY_PORT`]: workerd takes a free port and
+/// says which (`--control-fd`). A port picked here and let go could be
+/// another program's by the time workerd bound it, and a connection to it
+/// would be that program's.
+pub fn serve(folder: &Path, args: &[&str], sockets: &[&str]) -> Result<(Child, Vec<u16>), String> {
+    let path = folder.join(LOG);
+    let log = fs::File::create(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut child = Command::new(workerd()?)
+        .args(["serve", "config.capnp", "--control-fd=1"])
+        .args(args)
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(|error| error.to_string())?)
+        .stderr(log)
+        .spawn()
+        .map_err(|error| format!("workerd didn't start: {error}"))?;
+    let until = Instant::now() + STARTS_WITHIN;
+    let why = loop {
+        // Read after the process is asked, so what an ended one said is
+        // all there.
+        let ended = child.try_wait();
+        let said = String::from_utf8_lossy(&fs::read(&path).unwrap_or_default()).into_owned();
+        match ended {
+            Ok(Some(status)) => break format!("workerd ended ({status}):\n{said}"),
+            Err(error) => break format!("workerd can't be waited for: {error}"),
+            Ok(None) => {}
+        }
+        let ports: Option<Vec<u16>> = sockets.iter().map(|name| port(&said, name)).collect();
+        if let Some(ports) = ports {
+            return Ok((child, ports));
+        }
+        if Instant::now() > until {
+            break format!("workerd didn't listen within a minute:\n{said}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(why)
+}
+
+/// What the workerd [`serve`] started in `folder` has logged, but for the
+/// lines saying where it listens, which are [`serve`]'s own.
+pub fn logged(folder: &Path) -> String {
+    let said = fs::read(folder.join(LOG)).unwrap_or_default();
+    String::from_utf8_lossy(&said)
+        .split_inclusive('\n')
+        .filter(|line| listening(line).is_none())
+        .collect()
+}
+
+/// The port workerd has `said` its socket `name` listens on, from a whole
+/// line.
+fn port(said: &str, name: &str) -> Option<u16> {
+    said.split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .filter_map(listening)
+        .find(|(socket, _)| socket == name)
+        .map(|(_, port)| port)
+}
+
+/// The socket and port in a line saying where workerd listens:
+/// `{"event":"listen","socket":"http","port":52939}`.
+fn listening(line: &str) -> Option<(String, u16)> {
+    let line: serde_json::Value = serde_json::from_str(line).ok()?;
+    if line.get("event")?.as_str()? != "listen" {
+        return None;
+    }
+    let port = u16::try_from(line.get("port")?.as_u64()?).ok()?;
+    Some((line.get("socket")?.as_str()?.to_string(), port))
 }
 
 /// Wrangler's command line, `node_modules/wrangler/bin/wrangler.js` in

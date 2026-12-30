@@ -13,11 +13,12 @@
 //! for a Worker whose D1 binding reaches them.
 
 use std::fs;
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::workerd_install::{ANY_PORT, logged, serve};
 
 /// The Durable Object every database is, and the entry that routes to it.
 pub const MODULE: &str = include_str!("local_d1.mjs");
@@ -28,6 +29,9 @@ pub const MODULE_NAME: &str = "jadpo-local-d1.mjs";
 /// The service holding every database, in a configuration [`services`]
 /// writes.
 pub const SERVICE: &str = "jadpo-d1";
+
+/// How many this process has started, so each one's own folder is its own.
+static STARTED: AtomicU64 = AtomicU64::new(0);
 
 /// workerd serving local D1 databases, stopped when dropped.
 pub struct LocalD1 {
@@ -97,14 +101,11 @@ impl LocalD1 {
     /// Serves local D1 databases kept in `keep`, or in a folder of its own,
     /// removed when it stops, when `None`.
     pub fn start(keep: Option<&Path>) -> Result<LocalD1, String> {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .map_err(|error| format!("no port for the local D1: {error}"))?
-            .port();
         let folder = match keep {
             Some(folder) => folder.join(".workerd"),
             None => {
-                std::env::temp_dir().join(format!("jadpo-local-d1-{}-{port}", std::process::id()))
+                let number = STARTED.fetch_add(1, Ordering::Relaxed);
+                std::env::temp_dir().join(format!("jadpo-local-d1-{}-{number}", std::process::id()))
             }
         };
         fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -121,41 +122,26 @@ impl LocalD1 {
                  using Workerd = import \"/workerd/workerd.capnp\";\n\n\
                  const config :Workerd.Config = (\n\
                  \x20 services = [\n{services}  ],\n\
-                 \x20 sockets = [(name = \"http\", address = \"127.0.0.1:{port}\", http = (), service = \"{SERVICE}\")],\n\
+                 \x20 sockets = [(name = \"http\", address = \"{ANY_PORT}\", http = (), service = \"{SERVICE}\")],\n\
                  );\n"
             ),
         )
         .map_err(|error| format!("the local D1's configuration wasn't written: {error}"))?;
-        let log =
-            fs::File::create(folder.join("workerd.log")).map_err(|error| error.to_string())?;
-        let child = Command::new(crate::workerd_install::workerd()?)
-            .args(["serve", "config.capnp", "--experimental"])
-            .current_dir(&folder)
-            .stdin(Stdio::null())
-            .stdout(log.try_clone().map_err(|error| error.to_string())?)
-            .stderr(log)
-            .spawn()
-            .map_err(|error| format!("workerd didn't start: {error}"))?;
-        let mut local = LocalD1 {
-            child,
-            port,
-            folder,
-            own: keep.is_none(),
-        };
-        let until = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if let Ok(Some(status)) = local.child.try_wait() {
-                return Err(format!("the local D1 ended ({status}):\n{}", local.log()));
+        let own = keep.is_none();
+        match serve(&folder, &["--experimental"], &["http"]) {
+            Ok((child, ports)) => Ok(LocalD1 {
+                child,
+                port: ports[0],
+                folder,
+                own,
+            }),
+            Err(why) => {
+                if own {
+                    let _ = fs::remove_dir_all(&folder);
+                }
+                Err(format!("the local D1: {why}"))
             }
-            if Instant::now() > until {
-                return Err(format!(
-                    "the local D1 didn't listen within a minute:\n{}",
-                    local.log()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
         }
-        Ok(local)
     }
 
     /// Where database `database` is: `http://127.0.0.1:<port>/<database>`.
@@ -165,7 +151,7 @@ impl LocalD1 {
 
     /// What workerd has logged.
     pub fn log(&self) -> String {
-        fs::read_to_string(self.folder.join("workerd.log")).unwrap_or_default()
+        logged(&self.folder)
     }
 
     /// The D1 store `database`, its `tables` the plan's, over HTTP.
@@ -273,5 +259,38 @@ mod tests {
             let mut transaction = other.begin().await.expect("begun");
             assert!(transaction.query("SELECT \"a\" FROM \"t\"", &[]).await.is_err());
         });
+    }
+
+    /// Many at once each answer for their own databases: no two share a
+    /// port, and none is taken for another program's.
+    #[test]
+    fn local_d1s_started_together_are_each_their_own() {
+        use jadpo_std::sqlite::Tables;
+        let started: Vec<LocalD1> = std::thread::scope(|scope| {
+            let starting: Vec<_> = (0..6)
+                .map(|_| scope.spawn(|| LocalD1::start(None)))
+                .collect();
+            starting
+                .into_iter()
+                .map(|one| {
+                    one.join()
+                        .expect("a start")
+                        .unwrap_or_else(|why| panic!("{why}"))
+                })
+                .collect()
+        });
+        let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
+        for local in &started {
+            let store = local.store("one", Tables { tables: Vec::new() });
+            runtime.block_on(async {
+                let mut transaction = store.begin().await.expect("begun");
+                // Refused if this one's database were another's.
+                transaction
+                    .batch("CREATE TABLE \"only_here\" (\"a\" INTEGER)")
+                    .await
+                    .expect("created");
+                transaction.commit().await.expect("committed");
+            });
+        }
     }
 }

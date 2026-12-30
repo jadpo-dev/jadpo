@@ -33,11 +33,11 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Child;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use jadpo_diag::{Rule, rule};
 use jadpo_host_workers::testing::{Answered, Asked};
@@ -48,6 +48,7 @@ use crate::database::TestDatabases;
 use crate::outcome::{Ending, fake_rule};
 use crate::postgres::{ADMIN_DATABASE, Server};
 use crate::run::{CrashRun, Crashed, crash_runs};
+use crate::workerd_install::{ANY_PORT, logged, serve};
 use crate::{Options, Ran, Test, TestKind, TestRecord};
 
 /// The test Worker's package.
@@ -515,7 +516,7 @@ fn judged(answered: &Answered, fakes: bool) -> Option<&'static Rule> {
 struct Workerd {
     child: Child,
     port: u16,
-    log: PathBuf,
+    folder: PathBuf,
 }
 
 impl Workerd {
@@ -523,10 +524,6 @@ impl Workerd {
     /// JavaScript), at the Workers host's compatibility date, its network
     /// this machine's alone.
     fn start(out: &Path) -> Result<Workerd, String> {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .map_err(|error| format!("no port for workerd: {error}"))?
-            .port();
         fs::write(
             out.join("config.capnp"),
             format!(
@@ -537,7 +534,7 @@ impl Workerd {
                  \x20   (name = \"tests\", worker = .tests),\n\
                  \x20   (name = \"machine\", network = (allow = [\"local\"])),\n\
                  \x20 ],\n\
-                 \x20 sockets = [(name = \"http\", address = \"127.0.0.1:{port}\", http = (), service = \"tests\")],\n\
+                 \x20 sockets = [(name = \"http\", address = \"{ANY_PORT}\", http = (), service = \"tests\")],\n\
                  );\n\n\
                  const tests :Workerd.Worker = (\n\
                  \x20 modules = [\n\
@@ -552,36 +549,17 @@ impl Workerd {
             ),
         )
         .map_err(|error| format!("workerd's configuration wasn't written: {error}"))?;
-        let log = out.join("workerd.log");
-        let file = fs::File::create(&log).map_err(|error| error.to_string())?;
-        let child = Command::new(crate::workerd_install::workerd()?)
-            .args(["serve", "config.capnp"])
-            .current_dir(out)
-            .stdin(Stdio::null())
-            .stdout(file.try_clone().map_err(|error| error.to_string())?)
-            .stderr(file)
-            .spawn()
-            .map_err(|error| format!("workerd didn't start: {error}"))?;
-        let mut workerd = Workerd { child, port, log };
-        let until = Instant::now() + Duration::from_secs(60);
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
-            if let Ok(Some(status)) = workerd.child.try_wait() {
-                return Err(format!("workerd ended ({status}):\n{}", workerd.log()));
-            }
-            if Instant::now() > until {
-                return Err(format!(
-                    "workerd didn't listen within a minute:\n{}",
-                    workerd.log()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        Ok(workerd)
+        let (child, ports) = serve(out, &[], &["http"])?;
+        Ok(Workerd {
+            child,
+            port: ports[0],
+            folder: out.to_path_buf(),
+        })
     }
 
     /// What workerd has logged.
     fn log(&self) -> String {
-        fs::read_to_string(&self.log).unwrap_or_default()
+        logged(&self.folder)
     }
 
     /// One HTTP/1.1 exchange posting `body` as JSON to `path`: the status
