@@ -988,6 +988,8 @@ rules! {
         "What `keeps:` has each browser hold between visits can't be made, kept or used as written";
     PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
         "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
+    PAGE_ORIGIN_INVALID: "page.origin_invalid", area 22, Error, Agent,
+        "A site's `origin:` doesn't read a `Url` setting, or `browser_session:` says the app's address too";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
         "A page shows, searches by or does something the route it loads doesn't give or take";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,

@@ -68,7 +68,7 @@ impl Sites {
         Sites {
             forms: Vec::new(),
             photos,
-            origin: ctx.started().auth().origin().map(str::to_string),
+            origin: ctx.started().address().map(str::to_string),
             around: super::counts::Around::default(),
         }
     }

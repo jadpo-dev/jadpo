@@ -334,6 +334,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
         })
     });
     Some(PageSite {
+        origin: site.origin.clone(),
         name: word("site".to_string())?,
         notice: word("site.notice".to_string()),
         header: links("header", &site.header)?,

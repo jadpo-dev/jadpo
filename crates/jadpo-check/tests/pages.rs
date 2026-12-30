@@ -624,6 +624,68 @@ fn a_sites_icon_is_a_square_png() {
 }
 
 #[test]
+fn an_app_says_its_address_once() {
+    let words = "    site: \"The Recipe Box\"\n";
+    let said = |origin: &str, config: &str, signs_in: bool| {
+        let site = format!("    site: {{\n        origin: {origin}\n    }}\n");
+        let app = FILES.iter().find(|(path, _)| *path == "app.jadpo");
+        let (_, app) = app.expect("app.jadpo");
+        let app = app.replacen("application {\n", &format!("application {{\n{site}"), 1);
+        let words = format!("translations {{\n{words}}}\n");
+        let config = format!("config {{\n    {config}\n}}\n");
+        let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+        files.retain(|(path, _)| *path != "app.jadpo");
+        files.push(("app.jadpo", &app));
+        files.push(("config.jadpo", &config));
+        files.push(("shared/translations/en_gb.jadpo", &words));
+        if signs_in {
+            files.push((
+                "authentication.jadpo",
+                "authentication {\n    browser_session: {\n        cookie: \"box\"\n        origin: config.home\n    }\n}\n",
+            ));
+        }
+        let mut found = support::problems(Layout::Project, &files);
+        found.retain(|problem| problem.contains("page.") || problem.contains("configuration."));
+        found
+    };
+    assert_eq!(
+        said("config.home", "home: Url", false),
+        Vec::<String>::new()
+    );
+    for (origin, config, signs_in, told) in [
+        (
+            "\"https://box.example\"",
+            "home: Url",
+            false,
+            "The app's address is written in the source",
+        ),
+        (
+            "home",
+            "home: Url",
+            false,
+            "`origin:` doesn't read a setting",
+        ),
+        (
+            "config.home",
+            "home: Text",
+            false,
+            "`origin:` reads `home`, which isn't a `Url`",
+        ),
+        (
+            "config.home",
+            "home: Url",
+            true,
+            "The app's address is said twice",
+        ),
+    ] {
+        assert_eq!(
+            said(origin, config, signs_in),
+            [format!("app.jadpo page.origin_invalid: {told}")]
+        );
+    }
+}
+
+#[test]
 fn every_page_has_the_same_links() {
     let site = "    site: {\n        header: {\n            all: /recipes\n        }\n        footer: {\n            all: /recipes\n        }\n    }\n";
     let words = "    site: \"The Recipe Box\" {\n        header: {\n            all: \"Recipes\"\n        }\n        footer: {\n            all: \"All of them\"\n        }\n    }\n";

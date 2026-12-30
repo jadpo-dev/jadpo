@@ -374,7 +374,7 @@ script on every page and helps people who already know the app.
 | Question | Recommendation, to confirm |
 |---|---|
 | Which picture | The page's `photo:`, or its `picture:`. Nothing new is written, since a page with a picture has already said which one stands for it. |
-| Where the app's address comes from | `browser_session: { origin: }`, the only place an app says it. An app that signs nobody in has nowhere to say it, so its cards have no picture until there is a setting of its own for that. |
+| Where the app's address comes from | `browser_session: { origin: }`, or `site: { origin: }` for an app that has none. Both at once are refused, so they can't differ. |
 | Who the lasting address answers | Nobody signed in, even when the request has a session. What draws a card has none, so this shows what a card will, and no session is spent on it. |
 | What it answers with | A redirect to a link made then, kept by no cache. The file still comes from its store. |
 | A journey | None. It is about one person's own. |

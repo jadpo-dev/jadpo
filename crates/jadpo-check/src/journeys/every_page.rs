@@ -5,24 +5,34 @@
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, rule};
-use jadpo_syntax::ast::{self, AstNode};
+use jadpo_std::AuthenticationMethod;
+use jadpo_syntax::ast::{self, AstNode, Expr};
 
 use super::{Link, Opens, Reader};
 use crate::emails::application;
 use crate::lookups::Lookup;
 use crate::routes::{Segment, path_text};
-use crate::tree::{name_text, node_span, written};
+use crate::tree::{dotted, name_ref_text, name_text, node_span, written};
 use crate::types::{Prim, TypeView};
 
 /// What `site:` holds, and what nests its words in the language files.
 pub const PLACES: [&str; 3] = ["header", "sidebar", "footer"];
 
 /// The rest of what `site:` holds.
-const ITEMS: [&str; 5] = ["header", "sidebar", "footer", "breadcrumbs", "search"];
+const ITEMS: [&str; 6] = [
+    "origin",
+    "header",
+    "sidebar",
+    "footer",
+    "breadcrumbs",
+    "search",
+];
 
 /// `site:` as read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
+    /// The setting that holds the app's own address, when it is said here.
+    pub origin: Option<String>,
     /// Its links at the top of a page, in order.
     pub header: Vec<Link>,
     /// Its links down the side.
@@ -86,9 +96,13 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
     };
     let at = node_span(path, key.syntax());
     let (mut header, mut sidebar, mut footer) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut breadcrumbs, mut search) = (false, None);
+    let (mut breadcrumbs, mut search, mut origin) = (false, None, None);
     for (place, entry, span) in reader.items(member.block(), "a site", &ITEMS, &[]) {
         match place {
+            "origin" => {
+                origin = reader.origin(&entry, span);
+                continue;
+            }
             "breadcrumbs" => {
                 breadcrumbs = reader.breadcrumbs(&entry, span);
                 continue;
@@ -116,6 +130,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
         }
     }
     Some(Site {
+        origin,
         header,
         sidebar,
         footer,
@@ -128,6 +143,70 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
 }
 
 impl Reader<'_> {
+    /// `origin: config.<name>`: where the app's pages are, which a browser
+    /// session says when there is one.
+    fn origin(&mut self, member: &ast::Member, key: Span) -> Option<String> {
+        const NEXT: &str =
+            "Declare `<name>: Url` in `config.jadpo`, and write `origin: config.<name>`";
+        let value = member.value();
+        let at = value
+            .as_ref()
+            .map_or_else(|| key.clone(), |value| node_span(self.path, value.syntax()));
+        let read = value.as_ref().and_then(dotted).and_then(|(first, rest)| {
+            let [name] = rest.as_slice() else {
+                return None;
+            };
+            (name_ref_text(&first)? == "config").then_some(())?;
+            name_ref_text(name)
+        });
+        let Some(name) = read else {
+            let literal = matches!(value, Some(Expr::Literal(_)));
+            let (message, label) = match literal {
+                true => (
+                    "The app's address is written in the source",
+                    "written in source",
+                ),
+                false => ("`origin:` doesn't read a setting", "not `config.<name>`"),
+            };
+            self.report(
+                &rule::PAGE_ORIGIN_INVALID,
+                message,
+                (at, label),
+                "The address an app's pages are at differs from one deployment to the next, so it is a `Url` setting.",
+                NEXT,
+            );
+            return None;
+        };
+        // One there isn't is `configuration.field_unknown`.
+        let found = crate::config::config(self.db, self.project)
+            .setting(&name)?
+            .ty
+            .clone();
+        if self.lookup.base_prim(&found) != Some(Prim::Url) {
+            self.report(
+                &rule::PAGE_ORIGIN_INVALID,
+                format!("`origin:` reads `{name}`, which isn't a `Url`"),
+                (at, &format!("`{name}` is `{found}`")),
+                "The address an app's pages are at is a scheme and a host, such as `https://recipes.example`.",
+                NEXT,
+            );
+            return None;
+        }
+        let identity = crate::identity::identity(self.db, self.project);
+        let session = identity.method(AuthenticationMethod::BrowserSession);
+        if session.is_some_and(|session| session.origin.is_some()) {
+            self.report(
+                &rule::PAGE_ORIGIN_INVALID,
+                "The app's address is said twice",
+                (key, "`browser_session:` says it too"),
+                "`browser_session: { origin: }` in `authentication { }` already says where the app's pages are, and two could differ.",
+                "Remove `origin:` from `site:`",
+            );
+            return None;
+        }
+        Some(name)
+    }
+
     /// `breadcrumbs: true`.
     fn breadcrumbs(&mut self, member: &ast::Member, key: Span) -> bool {
         match member
