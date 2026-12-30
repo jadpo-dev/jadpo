@@ -17,16 +17,22 @@
 //! - **To a host with no IPv6**: a socket for each session, held to that
 //!   network and connected to that host.
 //!
+//! What is to a host waits until the kernel has heard from another machine
+//! there. The machine may be given an address at any moment, also between
+//! Jadpo's last look at those it has and the packet's leaving, which the
+//! kernel would then hand to the machine itself. One it is given is nobody
+//! else's, so nothing was on its way there.
+//!
 //! All of them are gone with the process, however it ends, and so is what
 //! they did.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::io::IoSliceMut;
-use std::net::{IpAddr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 use std::os::fd::AsRawFd as _;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_io::Async;
 use futures_lite::future;
@@ -54,6 +60,18 @@ use crate::srp::Registered;
 /// another machine's.
 const TO_THIS_MACHINE: u8 = 0;
 
+/// How long the kernel's word that a host is another machine's is taken: one
+/// that has gone is found out by what is sent to it, within seconds.
+const TAKEN: Duration = Duration::from_secs(1);
+
+/// How long what is to a host waits for it to be found, as long as the
+/// kernel asks for it; how often it is looked at; and how much waits, in all
+/// and for one host, as the kernel keeps for one.
+const FINDING: Duration = Duration::from_secs(3);
+const AGAIN: Duration = Duration::from_millis(20);
+const WAITING: usize = 32;
+const WAITING_EACH: usize = 3;
+
 /// The gate, and its sockets while it is open.
 pub(super) struct Relay {
     gate: Gate,
@@ -68,12 +86,45 @@ struct Sockets {
     heard: Async<OwnedFd>,
     says: OwnedFd,
     /// What the kernel is asked of an address through, and those it said
-    /// are other machines'.
+    /// are other machines', each with how long that is taken.
     asks: OwnedFd,
-    others: HashSet<IpAddr>,
+    others: HashMap<IpAddr, Instant>,
+    /// What is to hosts that are being found, in order, and when they are
+    /// looked at again.
+    waiting: VecDeque<Waiting>,
+    again: Instant,
     sessions: HashMap<u32, OwnedFd>,
-    /// Which of those have something to read.
+    /// Who each session is with, from when it is to begin.
+    hosts: HashMap<u32, Ipv4Addr>,
+    /// Which of the sessions have something to read.
     answered: Async<OwnedFd>,
+}
+
+/// Something to a host that is being found.
+struct Waiting {
+    passing: Passing,
+    to: IpAddr,
+    since: Instant,
+}
+
+/// Whose an address is, by the kernel's word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    /// Another machine's, which it has heard from.
+    Another,
+    /// This machine's, or it can't be told.
+    Here,
+    /// Nobody's yet: it is looking.
+    Unknown,
+}
+
+/// What becomes of something that is to be sent.
+enum Sending {
+    Now(Passing),
+    /// It is kept until its host is found.
+    Later,
+    /// It isn't sent: it is to this machine, or its host wasn't found.
+    Not(Passing, Undelivered),
 }
 
 impl Relay {
@@ -145,7 +196,9 @@ impl Relay {
 
     /// When something is over by itself.
     pub(super) fn next(&self) -> Option<Instant> {
-        self.gate.next()
+        let waiting = self.on.as_ref().filter(|on| !on.waiting.is_empty());
+        let again = waiting.map(|on| on.again);
+        self.gate.next().into_iter().chain(again).min()
     }
 
     /// Waits until there is something to hear.
@@ -225,17 +278,37 @@ impl Relay {
         more
     }
 
+    /// Sends all there is to send, first what waited longest.
     fn send(&mut self, side: &Side, now: Instant) {
-        while let Some(passing) = self.gate.poll() {
+        let waited = self.on.as_mut().map(|on| on.waited(now));
+        let mut waited = waited.unwrap_or_default();
+        loop {
+            let (passing, since) = match waited.pop_front() {
+                Some(waiting) => (waiting.passing, waiting.since),
+                None => match self.gate.poll() {
+                    Some(passing) => (passing, now),
+                    None => return,
+                },
+            };
             let Some(on) = &mut self.on else {
                 continue;
             };
-            match passing {
-                Passing::Home(packet) => {
-                    if !on.put(&packet) {
-                        self.gate.was_here();
-                    }
+            let passing = match on.sending(passing, since, now) {
+                Sending::Now(passing) => passing,
+                Sending::Later => continue,
+                Sending::Not(Passing::Begins(number, _) | Passing::Says(number, _), why) => {
+                    self.gate.session_failed(number, why, now);
+                    continue;
                 }
+                Sending::Not(_, Undelivered::Prohibited) => {
+                    self.gate.was_here();
+                    continue;
+                }
+                // Lost, as what the kernel finds no host for is.
+                Sending::Not(..) => continue,
+            };
+            match passing {
+                Passing::Home(packet) => on.put(&packet),
                 Passing::Thread(packet) => {
                     if !side.enter(packet) {
                         self.gate.lost();
@@ -255,9 +328,7 @@ impl Relay {
                         self.gate.session_failed(number, why, now);
                     }
                 }
-                Passing::Ends(number) => {
-                    on.sessions.remove(&number);
-                }
+                Passing::Ends(number) => on.end(number),
             }
         }
     }
@@ -293,8 +364,11 @@ impl Sockets {
             heard: watched(heard)?,
             says,
             asks: netlink::socket()?,
-            others: HashSet::new(),
+            others: HashMap::new(),
+            waiting: VecDeque::new(),
+            again: Instant::now(),
             sessions: HashMap::new(),
+            hosts: HashMap::new(),
             answered: watched(epoll::create(epoll::CreateFlags::CLOEXEC)?)?,
         })
     }
@@ -324,45 +398,100 @@ impl Sockets {
         events.iter().filter_map(number).collect()
     }
 
-    /// Whether `host` is another machine, by the kernel's word, which is
-    /// what decides where a packet goes: it is asked once of each until the
-    /// machine's addresses change, and one it doesn't answer for isn't.
-    fn is_another(&mut self, host: IpAddr) -> bool {
-        if self.others.contains(&host) {
-            return true;
+    /// Whose `host` is, by the kernel's word, which is what decides where a
+    /// packet goes. It is asked again once the machine's addresses change,
+    /// or after a while.
+    fn holder(&mut self, host: IpAddr, now: Instant) -> Holder {
+        if self.others.get(&host).is_some_and(|until| now < *until) {
+            return Holder::Another;
         }
-        let is_another = netlink::is_here(&self.asks, host) == Ok(false);
-        if is_another {
-            if self.others.len() >= COUNTED {
-                self.others.clear();
+        if netlink::is_here(&self.asks, host) != Ok(false) {
+            return Holder::Here;
+        }
+        let index = self.link.index;
+        match netlink::is_there(&self.asks, index, host) {
+            // Before Linux 5.0 there is no asking, only its way there.
+            Ok(true) | Err(Errno::OPNOTSUPP) => {
+                if self.others.len() >= COUNTED {
+                    self.others.clear();
+                }
+                self.others.insert(host, now + TAKEN);
+                Holder::Another
             }
-            self.others.insert(host);
+            Ok(false) | Err(_) => {
+                let _ = netlink::look_for(&self.asks, index, host);
+                Holder::Unknown
+            }
         }
-        is_another
     }
 
-    /// Sends a device's packet to the host it is to, unless that is this
-    /// machine: whether it isn't. One the network has no room for is lost,
-    /// as it may lose any.
-    fn put(&mut self, packet: &[u8]) -> bool {
-        let to = packet.get(24..40).and_then(<[u8]>::first_chunk::<16>);
-        let Some(to) = to.map(|to| Ipv6Addr::from(*to)) else {
-            return true;
+    /// The host `passing` is to, if it is to one.
+    fn to(&mut self, passing: &Passing) -> Option<IpAddr> {
+        match passing {
+            Passing::Home(packet) => destination(packet).map(IpAddr::V6),
+            Passing::Begins(number, far) => {
+                self.hosts.insert(*number, far.host());
+                Some(IpAddr::V4(far.host()))
+            }
+            Passing::Says(number, _) => self.hosts.get(number).copied().map(IpAddr::V4),
+            Passing::Thread(_) | Passing::Ends(_) => None,
+        }
+    }
+
+    /// Whether `passing`, there to be sent `since`, is sent now: behind
+    /// whatever waits for the same host.
+    fn sending(&mut self, passing: Passing, since: Instant, now: Instant) -> Sending {
+        let Some(to) = self.to(&passing) else {
+            return Sending::Now(passing);
         };
-        let is_another = self.is_another(to.into());
-        if is_another {
+        let before = self.waiting.iter().filter(|one| one.to == to).count();
+        if before == 0 {
+            match self.holder(to, now) {
+                Holder::Another => return Sending::Now(passing),
+                Holder::Here => return Sending::Not(passing, Undelivered::Prohibited),
+                Holder::Unknown => {}
+            }
+        }
+        let fits = before < WAITING_EACH && self.waiting.len() < WAITING;
+        if !fits || now >= since + FINDING {
+            return Sending::Not(passing, Undelivered::NoHost);
+        }
+        if self.waiting.is_empty() {
+            self.again = now + AGAIN;
+        }
+        self.waiting.push_back(Waiting { passing, to, since });
+        Sending::Later
+    }
+
+    /// What waited, when it is time to look again.
+    fn waited(&mut self, now: Instant) -> VecDeque<Waiting> {
+        match now >= self.again {
+            true => std::mem::take(&mut self.waiting),
+            false => VecDeque::new(),
+        }
+    }
+
+    /// Ends the session `number`, with all that waits to be said in it.
+    fn end(&mut self, number: u32) {
+        self.sessions.remove(&number);
+        self.hosts.remove(&number);
+        self.waiting.retain(|one| {
+            !matches!(one.passing, Passing::Begins(of, _) | Passing::Says(of, _) if of == number)
+        });
+    }
+
+    /// Sends a device's packet to the host it is to. One the network has no
+    /// room for is lost, as it may lose any.
+    fn put(&self, packet: &[u8]) {
+        if let Some(to) = destination(packet) {
             let to = SocketAddrV6::new(to, 0, 0, self.link.index);
             let _ = sendto(&self.says, packet, SendFlags::NOSIGNAL, &to);
         }
-        is_another
     }
 
     /// Opens the socket of the session `number`, connected to who it is
     /// with, so that nobody else is heard by it.
     fn begin(&mut self, number: u32, far: Far) -> rustix::io::Result<()> {
-        if !self.is_another(far.host().into()) {
-            return Err(Errno::PERM);
-        }
         let (socket, to) = match far {
             Far::Datagrams(to) => (
                 socket(AddressFamily::INET, SocketType::DGRAM, ipproto::UDP)?,
@@ -385,6 +514,12 @@ impl Sockets {
         self.sessions.insert(number, socket);
         Ok(())
     }
+}
+
+/// Where an IPv6 packet is to.
+fn destination(packet: &[u8]) -> Option<Ipv6Addr> {
+    let to = packet.get(24..40).and_then(<[u8]>::first_chunk::<16>);
+    to.map(|to| Ipv6Addr::from(*to))
 }
 
 fn socket(
