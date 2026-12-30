@@ -527,6 +527,12 @@ routes ApiPrints {
     come_in: "Come <in>" {
         say: "Free on Sundays."
         picture: "The \"front\" door"
+        sections: {
+            newest: "Just hung" {
+                each: "{title}"
+                none: "The wall is bare"
+            }
+        }
     }
     see_covers: "Covers" {
         none: "The wall is bare"
@@ -735,7 +741,7 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
     }
     files.push((
         "domains/gallery/pages/come_in.jadpo",
-        "/// Where it is.\npage ComeIn {\n    path: /welcome\n    picture: \"door.png\"\n}\n"
+        "use gallery/types { PrintView }\n\n/// Where it is.\npage ComeIn {\n    path: /welcome\n    picture: \"door.png\"\n    sections: {\n        newest: {\n            load: GET /api/prints\n            each: {\n                price: PrintView.price\n            }\n        }\n    }\n}\n"
             .into(),
     ));
     files.push((
@@ -973,6 +979,12 @@ fn a_card_shows_the_picture(send: Send<'_>, id: &str, site: Option<&str>) {
     let (_, rest) = html.split_once(&start).expect("its picture");
     assert!(
         rest.contains(".png\"><meta property=\"og:image:alt\" content=\"The &quot;front&quot; door\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta property=\"og:image:width\" content=\"200\"><meta property=\"og:image:height\" content=\"100\">"),
+        "{html}"
+    );
+    // Its section says what each record costs.
+    assert!(
+        html.contains("<section class=\"picked\"><h2>Just hung</h2>")
+            && html.contains("<p class=\"cost\">£40.00</p>"),
         "{html}"
     );
     let nothing = send("POST", &lasting, &[("origin", SITE)], "");

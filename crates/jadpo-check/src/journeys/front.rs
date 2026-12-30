@@ -398,7 +398,7 @@ impl<'a> Reader<'a> {
             self.items(
                 member.block(),
                 "a list's `each:` in a section",
-                &["goes_to", "photo", "show"],
+                &["goes_to", "chosen", "photo", "price", "show"],
                 &[],
             );
         }

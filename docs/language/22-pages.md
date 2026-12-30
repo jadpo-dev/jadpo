@@ -2054,7 +2054,7 @@ page Home {
 | `phone: "stove_tall.webp"` | Another shown in its place on a narrow screen, such as a taller one. Without it, write `picture: "stove.webp"`. |
 | `sections: {` | Its parts, in order. A block says what else each has besides words. |
 | `load: GET /api/recipes` | Shows the records this route lists, as many as it returns. |
-| `each: {` | What each one opens, and its `photo:` and `show:`, as on [a page that lists records](#general-pages). |
+| `each: {` | What each one opens, and its `photo:`, `price:` and `show:`, as on [a page that lists records](#general-pages). |
 | `picture: "onions.webp"` | Puts a picture beside the section's words. |
 
 What a picture shows is said with the other words, for people who can't see it:

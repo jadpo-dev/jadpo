@@ -3,7 +3,7 @@
 
 use jadpo_db::{Db, Project};
 
-use crate::journeys::{ButtonModel, Listing, Shows};
+use crate::journeys::{ButtonModel, FieldModel, Listing, Shows};
 use crate::lookups::Lookup;
 use crate::types::{Prim, TypeView};
 
@@ -23,8 +23,8 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
 /// there is no connection ("Pressing with no connection") or that asks in a
 /// dialog, which an older browser can't open by itself, and those drawn with
 /// a component of the app's own, to begin its script and make its calls, and
-/// those whose photo follows a choice, to change it at once, and those that
-/// show a time or a timeline, to write it in its reader's own time zone.
+/// those whose photo follows a choice, to change it at once, or that start
+/// with one made, to put another in the address, and those that show a time or a timeline, to write it in its reader's own time zone.
 fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     let lookup = Lookup::new(db, project);
     let timed = |(item, shown): (&str, &str)| {
@@ -86,5 +86,6 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
 }
 
 fn helps(button: &ButtonModel) -> bool {
-    button.keep_offline || button.dialog.is_some()
+    let begins = |field: &FieldModel| field.choices.as_ref().is_some_and(|held| held.first);
+    button.keep_offline || button.dialog.is_some() || button.fields.iter().any(begins)
 }
