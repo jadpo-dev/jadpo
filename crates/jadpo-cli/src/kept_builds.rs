@@ -147,8 +147,17 @@ mod tests {
         clear(&cache, "own", later);
         assert!(kept(&cache, "building"));
         drop(building);
-        clear(&cache, "own", later);
-        assert!(!kept(&cache, "building"));
+        // A program another test is starting holds a copy of every open
+        // file, this lock's too, until it has begun.
+        let gone = (0..500).any(|_| {
+            clear(&cache, "own", later);
+            let gone = !kept(&cache, "building");
+            if !gone {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            gone
+        });
+        assert!(gone);
         let _ = std::fs::remove_dir_all(&cache);
     }
 }
