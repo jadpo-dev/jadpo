@@ -542,7 +542,7 @@ impl Site<'_> {
         // supports it, else the best match for `Accept-Language`.
         let locale = self.locale(
             text(&body, "locale").and_then(|asked| locale_named(&asked)),
-            request.header("accept-language"),
+            super::language::wanted(request).as_deref(),
         );
         let now = ctx.now();
         let (Some(row), Some(asked)) = (ctx.new_id(), ctx.new_id()) else {
@@ -1665,6 +1665,59 @@ pub(crate) fn unseal(token: &[u8; 32], sealed: &[u8]) -> Option<String> {
         .filter(|address| jadpo_std::is_email(address))
 }
 
+/// The start of a name that has browsers take a cookie from its own site
+/// alone.
+const OWN_SITE: &str = "__Host-";
+
+/// Whether `host`, as a request names it, is the machine it was sent from.
+pub(super) fn this_machine(host: &str) -> bool {
+    let host = host.trim();
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
+    };
+    ["localhost", "127.0.0.1", "::1"]
+        .iter()
+        .any(|own| name.eq_ignore_ascii_case(own))
+}
+
+/// `request` as one a browser sent to `jadpo dev` on its own machine: each
+/// cookie under its whole name too. Safari takes no `__Host-` cookie over
+/// plain HTTP, even there, so [`named_locally`] sets them without that start.
+/// `None` for any other host or address: a deployment behind a proxy may be
+/// asked for by an address of its own machine, and keeps the names it has.
+pub(super) fn from_this_machine(host: &dyn crate::Host, request: &Request) -> Option<Request> {
+    let here = request.header("host").is_some_and(this_machine);
+    if !here || !host.keeps_timelines() {
+        return None;
+    }
+    let mut request = request.clone();
+    for (header, value) in &mut request.headers {
+        if !header.eq_ignore_ascii_case("cookie") {
+            continue;
+        }
+        let whole: Vec<String> = value
+            .split(';')
+            .map(str::trim)
+            .filter(|pair| !pair.is_empty() && !pair.starts_with(OWN_SITE))
+            .map(|pair| format!("; {OWN_SITE}{pair}"))
+            .collect();
+        value.push_str(&whole.concat());
+    }
+    Some(request)
+}
+
+/// Names the cookies `response` sets as [`from_this_machine`] reads them.
+pub(super) fn named_locally(response: &mut super::Response) {
+    for (name, value) in &mut response.headers {
+        if name.eq_ignore_ascii_case("set-cookie")
+            && let Some(rest) = value.strip_prefix(OWN_SITE)
+        {
+            *value = rest.to_string();
+        }
+    }
+}
+
 /// The value of cookie `name`, when the request sends it exactly once.
 pub(crate) fn cookie_value<'r>(request: &'r Request, name: &str) -> Option<&'r str> {
     let mut found = request
@@ -1883,6 +1936,52 @@ mod tests {
         assert_ne!(sealed, b"ada@example.com".to_vec());
         assert_eq!(unseal(&token, &sealed).as_deref(), Some("ada@example.com"));
         assert_eq!(unseal(&[8u8; 32], &sealed), None);
+    }
+
+    /// A host that keeps timelines, as `jadpo dev`'s alone does, or doesn't.
+    struct Keeps(bool);
+
+    impl crate::Host for Keeps {
+        fn database(&self, _store: &str) -> Option<&dyn crate::Database> {
+            None
+        }
+
+        fn random(&self, _bytes: &mut [u8]) -> bool {
+            false
+        }
+
+        fn keeps_timelines(&self) -> bool {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_cookie_goes_without_its_start_in_development_alone() {
+        let asked = |host: &str| Request {
+            headers: vec![
+                ("host".to_string(), host.to_string()),
+                ("cookie".to_string(), "a=1; jadpo_kept=2".to_string()),
+            ],
+            ..Request::default()
+        };
+        for host in ["localhost:3000", "127.0.0.1:3000", "[::1]:3000"] {
+            let local = from_this_machine(&Keeps(true), &asked(host)).expect(host);
+            assert_eq!(cookie_value(&local, "__Host-jadpo_kept"), Some("2"));
+            assert_eq!(cookie_value(&local, "a"), Some("1"));
+            // A proxy may ask a deployment by its own machine's address.
+            assert!(from_this_machine(&Keeps(false), &asked(host)).is_none());
+        }
+        assert!(from_this_machine(&Keeps(true), &asked("shop.example")).is_none());
+
+        let mut response = super::super::Response {
+            headers: vec![(
+                "set-cookie".to_string(),
+                "__Host-jadpo_kept=2; Path=/; Secure".to_string(),
+            )],
+            ..Default::default()
+        };
+        named_locally(&mut response);
+        assert_eq!(response.headers[0].1, "jadpo_kept=2; Path=/; Secure");
     }
 
     #[test]

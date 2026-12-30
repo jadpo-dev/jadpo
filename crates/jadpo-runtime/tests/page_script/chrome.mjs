@@ -158,8 +158,11 @@ export async function launch() {
   return {
     tab,
     async close() {
-      await send('Browser.close').catch(() => {});
+      // One that never goes by itself would hold the tests up for good.
+      const stop = setTimeout(() => child.kill('SIGKILL'), 5000);
+      send('Browser.close').catch(() => {});
       await ended;
+      clearTimeout(stop);
       socket.close();
       rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },

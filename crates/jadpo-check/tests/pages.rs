@@ -144,7 +144,7 @@ fn a_page_leads_only_to_pages_there_are() {
         "all: /recipes\n",
         "all: /recipes/{recipe_id}\n",
         "page.link_invalid",
-        "Nothing gives `all` its `{recipe_id}`",
+        "`RecipeView` doesn't say its `{recipe_id}`",
     );
 }
 
@@ -180,7 +180,7 @@ fn a_row_fills_in_the_address_it_opens() {
     assert_eq!(
         found,
         [format!(
-            "{LIST} page.link_invalid: A row doesn't say its `{{recipe_id}}`"
+            "{LIST} page.link_invalid: `RecipeRow` doesn't say its `{{recipe_id}}`"
         )]
     );
 }
@@ -432,6 +432,30 @@ fn a_page_of_words_loads_nothing() {
             "journey.route_invalid: Nothing uses `{topic}` in the path of `About`",
         ),
         (
+            format!("{path}    sections: [story]\n    layout: Layout.tabs\n"),
+            "page.part_invalid: `layout:` has too little to lay out",
+        ),
+        (
+            format!("{path}    sections: [story]\n    layout: Layout.columns\n"),
+            "page.part_invalid: `layout:` has too little to lay out",
+        ),
+        (
+            format!("{path}    sections: [story, sending]\n    layout: Layout.grid\n"),
+            "page.part_invalid: `Layout.grid` is for a list, and this page has none",
+        ),
+        (
+            format!("{path}    load: GET /api/recipes\n    layout: Layout.messages\n"),
+            "page.part_invalid: `Layout.messages` can't tell who wrote each `RecipeRow`",
+        ),
+        (
+            format!("{path}    sections: [story]\n    layout: Layout.pile\n"),
+            "page.part_invalid: `layout:` doesn't say how the page is laid out",
+        ),
+        (
+            format!("{path}    load: GET /api/recipes\n    layout: Layout.tabs\n"),
+            "page.part_invalid: `Layout.tabs` is for words, and this page is a list",
+        ),
+        (
             format!("{path}    show: [name]\n"),
             "journey.item_invalid: `About` has no `load:`",
         ),
@@ -442,6 +466,222 @@ fn a_page_of_words_loads_nothing() {
     ] {
         let found = of_words(&items).join("\n");
         assert!(found.contains(told), "{items}\n{found}");
+    }
+}
+
+/// A page of words in a project that has the pictures `kitchen.png` and
+/// `kitchen_tall.png`, 4 by 3 pixels and 3 by 4, and `notes.png`, which is
+/// no picture.
+fn with_pictures(items: &str) -> Vec<String> {
+    let page = format!(
+        "use cooking/types {{ RecipeRow }}\n\n/// The way in.\npage Home {{\n    path: /\n{items}}}\n"
+    );
+    let page = match items.contains("RecipeRow") {
+        true => page,
+        false => page.replace("use cooking/types { RecipeRow }\n\n", ""),
+    };
+    let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+    let (wide, tall) = (support::png(4, 3), support::png(3, 4));
+    files.push(("domains/cooking/pages/home.jadpo", &page));
+    files.push(("domains/cooking/pictures/kitchen.png", &wide));
+    files.push(("domains/cooking/pictures/kitchen_tall.png", &tall));
+    files.push(("domains/cooking/pictures/notes.png", "not a picture"));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| !problem.contains("`api/main.jadpo_record` is missing"));
+    found
+}
+
+const FRONT: &str = "    picture: {\n        file: \"kitchen.png\"\n        phone: \"kitchen_tall.png\"\n    }\n    sections: {\n        picked: {\n            load: GET /api/recipes\n            each: {\n                goes_to: /recipes/{recipe_id}\n            }\n        }\n        story: {\n            picture: \"kitchen.png\"\n            links: {\n                all: {\n                    goes_to: /recipes\n                    button: Button.primary\n                }\n            }\n        }\n        sending: {}\n    }\n";
+
+#[test]
+fn a_front_page_has_pictures_buttons_and_records() {
+    let found = with_pictures(FRONT);
+    // What nothing shows is told of, and every word is asked for.
+    assert!(
+        found.iter().any(|problem| problem
+            == "domains/cooking/pictures/notes.png layout.asset_unreferenced: `notes.png` isn't used by any declaration"),
+        "{found:#?}"
+    );
+    let told = found.join("\n");
+    for key in [
+        "home`",
+        "home.picture`",
+        "home.sections.picked`",
+        "home.sections.picked.each`",
+        "home.sections.picked.none`",
+        "home.sections.story.picture`",
+        "home.sections.story.links.all`",
+        "home.sections.sending`",
+    ] {
+        assert!(told.contains(key), "{key}\n{told}");
+    }
+    assert!(!told.contains("kitchen"), "{told}");
+    for wrong in ["page.", "journey."] {
+        assert!(!told.contains(wrong), "{told}");
+    }
+}
+
+#[test]
+fn what_a_front_page_cant_have_is_told() {
+    for (from, to, told) in [
+        (
+            "picture: \"kitchen.png\"",
+            "picture: \"kitchn.png\"",
+            "page.part_invalid: `domains/cooking/pictures/` holds no `kitchn.png`",
+        ),
+        (
+            "picture: \"kitchen.png\"",
+            "picture: \"notes.png\"",
+            "page.part_invalid: `notes.png` isn't a picture a browser shows",
+        ),
+        (
+            "picture: \"kitchen.png\"",
+            "picture: kitchen",
+            "page.part_invalid: `picture:` doesn't name a picture",
+        ),
+        (
+            "        file: \"kitchen.png\"\n",
+            "",
+            "page.part_invalid: `picture:` has no `file:`",
+        ),
+        (
+            "goes_to: /recipes\n",
+            "goes_to: /recipe\n",
+            "page.link_invalid: No page of the app is at `/recipe`",
+        ),
+        (
+            "load: GET /api/recipes\n",
+            "load: GET /api/recipes/{recipe_id}\n",
+            "journey.route_invalid: Nothing gives `load:` its `{recipe_id}`",
+        ),
+        (
+            "            load: GET /api/recipes\n",
+            "",
+            "page.part_invalid: `each:` is about a list's rows, and the section `picked` loads none",
+        ),
+        (
+            "load: GET /api/recipes\n",
+            "load: GET /api/recipes\n            picture: \"kitchen.png\"\n",
+            "page.part_invalid: The section `picked` has a list and a picture",
+        ),
+        (
+            "goes_to: /recipes/{recipe_id}\n",
+            "goes_to: /recipes/{recipe_id}\n                actions: {\n                    cook: {\n                        on_press: POST /api/recipes\n                    }\n                }\n",
+            "A list's `each:` in a section doesn't take `actions`",
+        ),
+    ] {
+        assert_eq!(FRONT.matches(from).count(), 1, "{from}");
+        let found = with_pictures(&FRONT.replace(from, to)).join("\n");
+        assert!(found.contains(told), "{told}\n{found}");
+    }
+    let loaded = with(&[(
+        RECORD,
+        "    show: [course",
+        "    picture: \"kitchen.png\"\n    show: [course",
+    )])
+    .join("\n");
+    assert!(
+        loaded.contains("page.part_invalid: `picture:` is for a page that loads nothing"),
+        "{loaded}"
+    );
+}
+
+#[test]
+fn a_sites_icon_is_a_square_png() {
+    let told = |icon: &str| {
+        let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+        files.push(("icon.png", icon));
+        let mut found = support::problems(Layout::Project, &files);
+        found.retain(|problem| problem.contains("icon.png"));
+        found.join("\n")
+    };
+    assert_eq!(told(&support::png(512, 512)), "");
+    for (icon, problem) in [
+        (
+            support::png(512, 300),
+            "`icon.png` is 512 by 300 pixels, not square",
+        ),
+        (
+            support::png(32, 32),
+            "`icon.png` is 32 pixels wide, and it must be",
+        ),
+        (
+            support::png(2048, 2048),
+            "`icon.png` is 2048 pixels wide, and it must be",
+        ),
+        (
+            support::png(512, 512) + &"x".repeat(200_000),
+            "`icon.png` is 200 KB, and an icon is at most",
+        ),
+        ("not a picture".to_string(), "`icon.png` isn't a PNG"),
+    ] {
+        let found = told(&icon);
+        assert!(
+            found.contains(&format!("page.part_invalid: {problem}")),
+            "{found}"
+        );
+    }
+}
+
+#[test]
+fn an_app_says_its_address_once() {
+    let words = "    site: \"The Recipe Box\"\n";
+    let said = |origin: &str, config: &str, signs_in: bool| {
+        let site = format!("    site: {{\n        origin: {origin}\n    }}\n");
+        let app = FILES.iter().find(|(path, _)| *path == "app.jadpo");
+        let (_, app) = app.expect("app.jadpo");
+        let app = app.replacen("application {\n", &format!("application {{\n{site}"), 1);
+        let words = format!("translations {{\n{words}}}\n");
+        let config = format!("config {{\n    {config}\n}}\n");
+        let mut files: Vec<(&str, &str)> = FILES.iter().chain(&PAGES).copied().collect();
+        files.retain(|(path, _)| *path != "app.jadpo");
+        files.push(("app.jadpo", &app));
+        files.push(("config.jadpo", &config));
+        files.push(("shared/translations/en_gb.jadpo", &words));
+        if signs_in {
+            files.push((
+                "authentication.jadpo",
+                "authentication {\n    browser_session: {\n        cookie: \"box\"\n        origin: config.home\n    }\n}\n",
+            ));
+        }
+        let mut found = support::problems(Layout::Project, &files);
+        found.retain(|problem| problem.contains("page.") || problem.contains("configuration."));
+        found
+    };
+    assert_eq!(
+        said("config.home", "home: Url", false),
+        Vec::<String>::new()
+    );
+    for (origin, config, signs_in, told) in [
+        (
+            "\"https://box.example\"",
+            "home: Url",
+            false,
+            "The app's address is written in the source",
+        ),
+        (
+            "home",
+            "home: Url",
+            false,
+            "`origin:` doesn't read a setting",
+        ),
+        (
+            "config.home",
+            "home: Text",
+            false,
+            "`origin:` reads `home`, which isn't a `Url`",
+        ),
+        (
+            "config.home",
+            "home: Url",
+            true,
+            "The app's address is said twice",
+        ),
+    ] {
+        assert_eq!(
+            said(origin, config, signs_in),
+            [format!("app.jadpo page.origin_invalid: {told}")]
+        );
     }
 }
 
@@ -544,6 +784,44 @@ fn a_photo_is_a_file_its_route_returns_and_is_put_into_words() {
     assert!(
         found.iter().any(|told| told
             .contains("`photo:` is about one record, and `GET /api/recipes` returns a list")),
+        "{found:#?}"
+    );
+}
+
+#[test]
+fn a_price_is_money_and_more_photos_are_a_list_its_route_returns() {
+    let told = |from: &str, to: &str| {
+        let mut all = PICTURED.to_vec();
+        all.push((RECORD, from, to));
+        with(&all)
+    };
+    let photo = "photo: RecipeView.picture";
+    for (to, message) in [
+        (
+            "price: RecipeView.name",
+            "`price:` isn't money the page is given",
+        ),
+        (
+            "photo: RecipeView.picture { more: RecipeView.name }",
+            "`more:` isn't a list the page is given",
+        ),
+    ] {
+        let found = told(photo, to);
+        assert!(
+            found.contains(&format!("{RECORD} page.part_invalid: {message}")),
+            "{found:#?}"
+        );
+    }
+    let mut all = PICTURED.to_vec();
+    all.push((
+        LIST,
+        "    each: {",
+        "    price: RecipeRow.name\n    each: {",
+    ));
+    let found = with(&all);
+    assert!(
+        found.iter().any(|told| told
+            .contains("`price:` is about one record, and `GET /api/recipes` returns a list")),
         "{found:#?}"
     );
 }

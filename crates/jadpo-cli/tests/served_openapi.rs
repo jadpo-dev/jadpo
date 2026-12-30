@@ -68,9 +68,15 @@ routes V1Memos {
 ];
 
 fn write(root: &Path, path: &str, text: &str) {
+    // A picture is held as text there, each letter one of its bytes.
+    let picture = jadpo_db::is_picture(path);
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
-    fs::write(path, text).expect("write");
+    let bytes = match picture {
+        true => jadpo_db::picture_bytes(text),
+        false => text.as_bytes().to_vec(),
+    };
+    fs::write(path, bytes).expect("write");
 }
 
 fn jadpo(cwd: &Path, args: &[&str]) -> Output {
@@ -97,7 +103,7 @@ pub fn project(files: &[(&str, &str)]) -> (tempdir::Dir, PathBuf) {
     (dir, root)
 }
 
-fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Response {
+pub fn get(root: &Path, path: &str, query: Option<&str>) -> jadpo_runtime::http::Response {
     answer(
         root,
         jadpo_runtime::http::Request {

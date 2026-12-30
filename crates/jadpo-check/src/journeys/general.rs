@@ -6,6 +6,7 @@
 //! Where a page leads is written as an address, so it is held to the
 //! project's pages once each has been read ([`link_problems`]).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
@@ -13,9 +14,11 @@ use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, Decl, Expr};
 
 use super::board::{self, Board, SortModel};
-use super::button::{self, ButtonModel, Look};
+use super::button::{self, ButtonModel, Look, OneOf};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
+use super::front::{Picture, Section};
+use super::records::{Chart, Timeline};
 use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
@@ -23,10 +26,12 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 14] = [
+pub const ITEMS: [&str; 19] = [
     "path",
     "load",
+    "picture",
     "sections",
+    "layout",
     "refresh_on",
     "find_by",
     "found",
@@ -34,14 +39,67 @@ pub const ITEMS: [&str; 14] = [
     "rows",
     "each",
     "photo",
+    "price",
     "show",
+    "timeline",
+    "chart",
     "actions",
     "component",
     "links",
 ];
 
+/// How a page lays out what it says at length, `Layout.tabs`. Only
+/// `layout:` reads it, so an app may still have a `Layout` of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Layout {
+    /// Each closed under its heading until it is opened.
+    Accordion,
+    /// Side by side, one of them open.
+    Tabs,
+    /// All open, side by side.
+    Columns,
+    /// A list's rows as cards side by side, each under its picture.
+    Grid,
+    /// A list's rows as what people wrote to each other.
+    Messages,
+}
+
+impl Layout {
+    /// Whether it lays out the rows of a list, and not what a page says at
+    /// length.
+    pub fn of_rows(self) -> bool {
+        matches!(self, Layout::Grid | Layout::Messages)
+    }
+
+    fn written(self) -> &'static str {
+        match self {
+            Layout::Accordion => "Layout.accordion",
+            Layout::Tabs => "Layout.tabs",
+            Layout::Columns => "Layout.columns",
+            Layout::Grid => "Layout.grid",
+            Layout::Messages => "Layout.messages",
+        }
+    }
+}
+
+const LAYOUT: OneOf<'static, Layout> = OneOf {
+    rule: &rule::PAGE_PART_INVALID,
+    kind: "Layout",
+    names: &[
+        ("accordion", Layout::Accordion),
+        ("tabs", Layout::Tabs),
+        ("columns", Layout::Columns),
+        ("grid", Layout::Grid),
+        ("messages", Layout::Messages),
+    ],
+    usual: "accordion",
+    says: "how the page is laid out",
+    not: "not a layout",
+    reason: "`Layout.accordion` closes each part under its heading until someone opens it, `Layout.tabs` puts their headings side by side with one part open, and `Layout.columns` puts the parts themselves side by side. `Layout.grid` and `Layout.messages` are for a list's rows.",
+};
+
 /// What a page has only when it loads something.
-const LOADED: [&str; 10] = [
+const LOADED: [&str; 13] = [
     "found",
     "sort",
     "refresh_on",
@@ -49,7 +107,10 @@ const LOADED: [&str; 10] = [
     "rows",
     "each",
     "photo",
+    "price",
     "show",
+    "timeline",
+    "chart",
     "actions",
     "component",
 ];
@@ -64,15 +125,39 @@ const COUNTED: Named = Named {
 /// What a page will hold, each a later chunk's.
 const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
+/// Whom `shown_to:` names by whether they are signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Viewer {
+    SignedIn,
+    SignedOut,
+}
+
+const VIEWER: &str = "Viewer";
+
+impl Viewer {
+    const NAMES: [(&str, Viewer); 2] = [
+        ("signed_in", Viewer::SignedIn),
+        ("signed_out", Viewer::SignedOut),
+    ];
+}
+
 /// A link at the foot of a page, to another of the app's.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Link {
     pub name: String,
     pub segments: Vec<Segment>,
+    /// What the page's own record gives it, when it is about that record.
+    pub opens: Option<Opens>,
     /// The button it looks like, when it looks like one.
     pub look: Option<Look>,
     /// How many of something it says there are.
     pub count: Option<Count>,
+    /// The route it calls, as `jadpo routes` prints it, when it is a button
+    /// on every page rather than a link: `segments` is then where whoever
+    /// pressed it is taken.
+    pub on_press: Option<String>,
+    /// Who sees it; `None` for everyone.
+    pub shown_to: Option<Viewer>,
 }
 
 /// How many of something a link on every page leads to.
@@ -107,6 +192,26 @@ const FOUND: Named = Named {
 pub struct Opens {
     pub segments: Vec<Segment>,
     pub from: Vec<(String, String)>,
+    /// The page's questions that open answered, and the field that answers
+    /// each.
+    pub chosen: Vec<(String, String)>,
+}
+
+/// What a record costs: the field that says, and the one that holds what it
+/// cost before.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Price {
+    pub field: String,
+    pub was: Option<String>,
+}
+
+/// The pictures after a record's first: the field that lists them, what each
+/// is, and the field of that with the file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Photos {
+    pub field: String,
+    pub item: String,
+    pub photo: String,
 }
 
 /// The rows of a list, and what each is for.
@@ -121,6 +226,7 @@ pub struct Listing {
     pub opens: Option<Opens>,
     /// The field each has a picture in.
     pub photo: Option<String>,
+    pub price: Option<Price>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     /// What can be done with each.
@@ -137,6 +243,9 @@ pub enum Shows {
         /// The answer of one of its buttons whose choice's picture takes
         /// that one's place.
         follows: Option<String>,
+        /// The pictures after that one.
+        more: Option<Photos>,
+        price: Option<Price>,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
         rows: Option<Listing>,
@@ -152,8 +261,11 @@ pub enum Shows {
     /// A list its component draws: what each item is, and what asks for the
     /// items after those shown.
     Drawn { item: String, after: Option<String> },
-    /// Words alone, and the name of each section of them under its own.
-    Words { sections: Vec<String> },
+    /// Words alone, with a picture beside them and sections under them.
+    Words {
+        picture: Option<Picture>,
+        sections: Vec<Section>,
+    },
 }
 
 /// One page, without positions.
@@ -176,6 +288,10 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The stages its record has been through.
+    pub timeline: Option<Timeline>,
+    /// A chart of the rows it lists.
+    pub chart: Option<Chart>,
     /// The orders its list can be put in; the first is the one it starts
     /// in.
     pub sort: Vec<SortModel>,
@@ -183,6 +299,11 @@ pub struct PageModel {
     pub component: Option<UseModel>,
     /// Each link by name, and the address it opens.
     pub links: Vec<Link>,
+    /// How its sections, or the texts it shows, are laid out.
+    pub layout: Option<Layout>,
+    /// The field of each row that says who wrote it, when they are laid out
+    /// as messages.
+    pub written_by: Option<String>,
 }
 
 /// One page read from its file.
@@ -198,6 +319,8 @@ pub struct PageRead {
     pub leads: Vec<(Opens, Option<String>, Span)>,
     /// The component its `component:` names.
     pub uses: Option<String>,
+    /// The app's own pictures it shows, by path.
+    pub pictures: Vec<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -225,10 +348,12 @@ pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
             path: file.path(db),
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let mut read = reader.general(&decl, &item.name);
         read.model = read.model.filter(|_| reader.out.is_empty());
         read.leads = reader.leads;
+        read.pictures = reader.pictures;
         read.problems = reader.out;
         out.push(read);
     }
@@ -272,6 +397,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     let same = |a: &[Segment], b: &[Segment]| path_text(a) == path_text(b);
     let groups = crate::routes::groups(db, project);
+    let asked = questions(db, project);
     let leads = project.files(db).iter().flat_map(|file| {
         let journeys = journeys_in(db, project, *file).iter();
         let pages = pages_in(db, project, *file).iter();
@@ -304,6 +430,67 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 });
                 continue;
             };
+            for (name, by) in &opens.chosen {
+                let asks = asked
+                    .iter()
+                    .filter(|(segments, _, _)| same(segments, &opens.segments));
+                let question = asks.clone().find(|(_, _, field)| field.name == *name);
+                let lookup = Lookup::new(db, project);
+                let typed = |of: &str, name: &str| {
+                    let fields = lookup.fields(of)?;
+                    let field = fields.iter().find(|field| field.name == name)?;
+                    Some(field.declared.clone())
+                };
+                let page = path_text(&opens.segments);
+                let (title, label, next) = match question {
+                    None => {
+                        let names: Vec<String> = asks
+                            .filter(|(_, _, field)| chosen_one(field))
+                            .map(|(_, _, field)| format!("`{}`", field.name))
+                            .collect();
+                        (
+                            format!("`{page}` doesn't ask for `{name}`"),
+                            "not one of its questions",
+                            match names.is_empty() {
+                                true => format!("Remove `{name}` from `chosen:`"),
+                                false => format!("Use {}", crate::or_list(&names)),
+                            },
+                        )
+                    }
+                    Some((_, _, field)) if !chosen_one(field) => (
+                        format!("`{name}` isn't chosen from a list"),
+                        "typed, or several at once",
+                        format!("Remove `{name}` from `chosen:`"),
+                    ),
+                    Some((_, on, _)) => {
+                        let route = groups.routes().find(|(_, route)| route.label() == **on);
+                        let wanted = route
+                            .and_then(|(_, route)| route.input.clone())
+                            .and_then(|input| typed(&input, name));
+                        let given = item.as_deref().and_then(|item| typed(item, by));
+                        match (wanted, given) {
+                            (Some(wanted), Some(given))
+                                if !same_record(&lookup, &wanted, &given) =>
+                            {
+                                (
+                                    format!("`{by}` isn't the `{name}` that `{page}` asks for"),
+                                    "another kind of value",
+                                    format!(
+                                        "Add `{name}` to the record, with the type `{on}` takes"
+                                    ),
+                                )
+                            }
+                            _ => continue,
+                        }
+                    }
+                };
+                out.push(
+                    Diagnostic::new(&rule::PAGE_LINK_INVALID, title)
+                        .at(span.clone(), label)
+                        .reason("`chosen:` names a question the page asks with one answer from a list, `from:`, so whoever opens it sees what was chosen.")
+                        .next(next),
+                );
+            }
             let (Some(item), Some(load)) = (item, load) else {
                 continue;
             };
@@ -320,7 +507,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .fields(item)
                     .and_then(|fields| fields.iter().find(|held| held.name == *field));
                 if let (Some(wanted), Some(given)) = (wanted, given)
-                    && *wanted != given.declared
+                    && !same_record(&lookup, wanted, &given.declared)
                     && *wanted != Ty::Error
                 {
                     out.push(
@@ -336,7 +523,95 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
+    out.extend(super::every_page::search_problem(db, project));
     out
+}
+
+/// Whether two values name a record of the same entity: a field that points
+/// at a record is what it points at.
+pub(super) fn same_record(lookup: &Lookup<'_>, a: &Ty, b: &Ty) -> bool {
+    let named = |ty: &Ty| {
+        let mut held = ty.strip_nullable().clone();
+        // An entity can point at itself, though not without end.
+        for _ in 0..8 {
+            let Ty::Field(entity, path) = &held else {
+                break;
+            };
+            let [name] = path.as_slice() else { break };
+            let fields = lookup.fields(entity).unwrap_or_default();
+            let field = fields.iter().find(|field| field.name == *name);
+            let to = field.map(|field| field.declared.strip_nullable());
+            match to {
+                Some(to @ Ty::Field(..)) if *to != held => held = to.clone(),
+                _ => break,
+            }
+        }
+        held
+    };
+    named(a) == named(b)
+}
+
+/// Whether `field` is answered with one of the records a route lists.
+fn chosen_one(field: &FieldModel) -> bool {
+    field.choices.is_some() && !field.many && field.rows.is_none()
+}
+
+/// Every question the pages of the app ask of someone on their own, by the
+/// page's address, with the route it is an answer to.
+fn questions(db: &dyn Db, project: Project) -> Vec<(Vec<Segment>, &String, &FieldModel)> {
+    let mut out = Vec::new();
+    let files = project.files(db).iter();
+    let journeys = files.flat_map(|file| journeys_in(db, project, *file));
+    for model in journeys.filter_map(|read| read.model.as_ref()) {
+        if let Some(form) = &model.form {
+            let at = form_address(&model.segments).to_vec();
+            for field in form.steps.iter().flat_map(|step| &step.fields) {
+                out.push((at.clone(), &form.on_submit, field));
+            }
+        }
+        for button in model.stages.iter().flat_map(|stage| &stage.buttons) {
+            let Some(on) = &button.on_press else { continue };
+            out.extend(
+                button
+                    .fields
+                    .iter()
+                    .map(|field| (model.segments.clone(), on, field)),
+            );
+        }
+    }
+    for model in models(db, project) {
+        let Shows::Record { buttons, .. } = &model.shows else {
+            continue;
+        };
+        for button in buttons {
+            let Some(on) = &button.on_press else { continue };
+            out.extend(
+                button
+                    .fields
+                    .iter()
+                    .map(|field| (model.segments.clone(), on, field)),
+            );
+        }
+    }
+    out
+}
+
+/// The questions of the page at `segments` that some row that opens it
+/// answers.
+pub fn chosen_at(db: &dyn Db, project: Project, segments: &[Segment]) -> Vec<String> {
+    let files = project.files(db).iter();
+    let leads = files.flat_map(|file| {
+        let journeys = journeys_in(db, project, *file).iter();
+        let pages = pages_in(db, project, *file).iter();
+        let journeys = journeys.flat_map(|read| &read.leads);
+        journeys.chain(pages.flat_map(|read| &read.leads))
+    });
+    let wanted = path_text(segments);
+    let found: BTreeSet<&String> = leads
+        .filter(|(opens, _, _)| !opens.chosen.is_empty() && path_text(&opens.segments) == wanted)
+        .flat_map(|(opens, _, _)| opens.chosen.iter().map(|(name, _)| name))
+        .collect();
+    found.into_iter().cloned().collect()
 }
 
 /// Whether a page can show a field's value beside its name.
@@ -364,6 +639,34 @@ pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
     )
 }
 
+/// What a page has a link to in place of a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadsOut {
+    /// A `File`, or a `List` of them.
+    File,
+    /// A `Point`, on a map.
+    Map,
+}
+
+/// What a page leads to for a value of `ty`, when it isn't one people read.
+pub fn leads_out(lookup: &Lookup<'_>, ty: &Ty) -> Option<LeadsOut> {
+    let mut held = lookup.structure(ty.strip_nullable());
+    if let Ty::List(item) = &held {
+        held = lookup.structure(item);
+        if !matches!(&held, Ty::Opaque(name, _) if name == jadpo_std::files::FILE) {
+            return None;
+        }
+    }
+    match held {
+        Ty::Opaque(name, args) if args.is_empty() => match name.as_str() {
+            jadpo_std::files::FILE => Some(LeadsOut::File),
+            "Point" => Some(LeadsOut::Map),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl<'a> Reader<'a> {
     fn general(&mut self, decl: &ast::PageDecl, name: &str) -> PageRead {
         let at = decl
@@ -376,6 +679,7 @@ impl<'a> Reader<'a> {
             at: at.clone(),
             leads: Vec::new(),
             uses: None,
+            pictures: Vec::new(),
             problems: Vec::new(),
         };
         let boards = decl.kind().is_some_and(|word| word.text() == "board");
@@ -414,15 +718,18 @@ impl<'a> Reader<'a> {
             }
         }
         read.address = get("path").and_then(|(member, _)| self.address(member));
-        let links = match get("links") {
-            Some((member, _)) => self.links(member, false),
-            None => Vec::new(),
-        };
         let Some((member, key)) = get("load") else {
+            let links = match get("links") {
+                Some((member, _)) => self.links(member, false, None),
+                None => Vec::new(),
+            };
+            let picture = get("picture").and_then(|(member, key)| self.picture(member, key));
             let sections = match get("sections") {
                 Some((member, _)) => self.sections(member),
                 None => Vec::new(),
             };
+            let layout = self.layout(get("layout"), sections.len(), "sections", None);
+            let layout = layout.map(|(layout, _)| layout);
             if let Some((segments, span)) = read.address.clone() {
                 if let Some(param) = params(&segments).first() {
                     self.report(
@@ -443,21 +750,38 @@ impl<'a> Reader<'a> {
                     found: None,
                     keeps: false,
                     sort: Vec::new(),
-                    shows: Shows::Words { sections },
+                    shows: Shows::Words { picture, sections },
+                    timeline: None,
+                    chart: None,
                     component: None,
                     links,
+                    layout,
+                    written_by: None,
                 }));
             }
             return read;
         };
-        if let Some((_, span)) = get("sections") {
-            self.report(
-                &rule::PAGE_PART_INVALID,
-                "`sections:` is for a page that loads nothing",
-                (span, "this page has a `load:`"),
+        for (item, what, next) in [
+            (
+                "sections",
                 "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
                 "Remove `sections:`, or put them on a page of their own and link to it",
-            );
+            ),
+            (
+                "picture",
+                "`picture:` is the app's own, the same for everyone, and a page with a `load:` shows what its route returns.",
+                "Write `photo:` to show a `File` its route returns, or remove `picture:`",
+            ),
+        ] {
+            if let Some((_, span)) = get(item) {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{item}:` is for a page that loads nothing"),
+                    (span, "this page has a `load:`"),
+                    what,
+                    next,
+                );
+            }
         }
         read.at = member
             .value()
@@ -465,6 +789,14 @@ impl<'a> Reader<'a> {
         let load_at = read.at.clone();
         let Some((load, route)) = self.route(member, key, &LOAD) else {
             return read;
+        };
+        let record = match &route.output {
+            Some(Ty::Named(output)) => Some(output.as_str()),
+            _ => None,
+        };
+        let links = match get("links") {
+            Some((member, _)) => self.links(member, false, record),
+            None => Vec::new(),
         };
         let has = read
             .address
@@ -613,13 +945,26 @@ impl<'a> Reader<'a> {
                 let photo = get("photo").and_then(|(member, key)| {
                     let (value, held) = opened(member);
                     let field = self.photo_of(value.as_ref(), key, output)?;
-                    Some((field, self.follows(held, &buttons, read)))
+                    let (mut follows, mut more) = (None, None);
+                    for (what, member, key) in
+                        self.items(held, "a photo", &["follows", "more"], &[])
+                    {
+                        match what {
+                            "follows" => follows = self.follows(&member, key, &buttons, read),
+                            _ => more = self.more_photos(&member, key, output),
+                        }
+                    }
+                    Some((field, (follows, more)))
                 });
-                let (photo, follows) = photo.unzip();
+                let (photo, besides) = photo.unzip();
+                let (follows, more) = besides.unwrap_or_default();
+                let price = get("price").and_then(|(member, key)| self.price(member, key, output));
                 Shows::Record {
                     output: output.clone(),
                     photo,
-                    follows: follows.flatten(),
+                    follows,
+                    more,
+                    price,
                     facts,
                     buttons,
                     rows,
@@ -634,6 +979,50 @@ impl<'a> Reader<'a> {
                     "Name a route whose `output:` is one of those",
                 );
                 return read;
+            }
+        };
+        let timeline = match (&shows, get("timeline")) {
+            (Shows::Record { output, .. }, Some((member, key))) => {
+                self.timeline(member, key, output)
+            }
+            _ => None,
+        };
+        let chart = get("chart").and_then(|(member, key)| {
+            let item = match &shows {
+                Shows::List { rows, after: None }
+                | Shows::Record {
+                    rows: Some(rows), ..
+                } => Some(rows.item.as_str()),
+                _ => None,
+            };
+            self.chart(member, key, item)
+        });
+        let layout = match &shows {
+            Shows::Record {
+                output,
+                facts,
+                rows,
+                ..
+            } => {
+                let texts = facts
+                    .iter()
+                    .filter(|name| is_text(self.lookup, output, name))
+                    .count();
+                let item = rows.as_ref().map(|rows| rows.item.as_str());
+                self.layout(get("layout"), texts, "show", item)
+            }
+            Shows::List { rows, .. } => self.layout(get("layout"), 0, "show", Some(&rows.item)),
+            _ => {
+                if let Some((_, span)) = get("layout") {
+                    self.report(
+                        &rule::PAGE_PART_INVALID,
+                        "`layout:` has nothing to lay out",
+                        (span, "a board or a component is laid out already"),
+                        "`layout:` says how a page's sections, the texts it shows of a record, or the rows of a list are laid out.",
+                        "Remove `layout:`",
+                    );
+                }
+                None
             }
         };
         let sort = match (&shows, listed) {
@@ -688,52 +1077,117 @@ impl<'a> Reader<'a> {
                 found,
                 keeps,
                 shows,
+                timeline,
+                chart,
                 sort,
                 component,
                 links,
+                layout: layout.as_ref().map(|(layout, _)| *layout),
+                written_by: layout.and_then(|(_, by)| by),
             }));
         }
         read
     }
 
-    /// The name of each section of a page of words, in order.
-    fn sections(&mut self, member: &ast::Member) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        let Some(Expr::ListExpr(list)) = member.value() else {
-            let span = self.span(member);
+    /// `layout: Layout.tabs`, for `parts` of what `item` lists, or for rows
+    /// that are each a `row`; with the field that says who wrote each, for
+    /// messages.
+    fn layout(
+        &mut self,
+        written: Option<(&ast::Member, Span)>,
+        parts: usize,
+        item: &str,
+        row: Option<&str>,
+    ) -> Option<(Layout, Option<String>)> {
+        let (member, key) = written?;
+        let layout = self.one_of(member, key.clone(), &LAYOUT)?;
+        let needs = match (layout, row) {
+            (Layout::Grid, Some(_)) => return Some((layout, None)),
+            (Layout::Messages, Some(row)) => {
+                return Some((layout, Some(self.written_by(key, row)?)));
+            }
+            (Layout::Grid | Layout::Messages, None) => {
+                let written = layout.written();
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` is for a list, and this page has none"),
+                    (key, "no rows to lay out"),
+                    "It lays out the rows of a page whose route returns a list, or those a record's page has under `rows:`.",
+                    "Remove `layout:`, or write `Layout.columns`, `Layout.tabs` or `Layout.accordion`",
+                );
+                return None;
+            }
+            (_, Some(_)) if parts == 0 => {
+                let written = layout.written();
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    format!("`{written}` is for words, and this page is a list"),
+                    (key, "not how rows are laid out"),
+                    "A list's rows can be `Layout.grid`, cards side by side, or `Layout.messages`, what people wrote to each other.",
+                    "Write `layout: Layout.grid`, or remove it",
+                );
+                return None;
+            }
+            (Layout::Accordion, _) => 1,
+            (Layout::Tabs | Layout::Columns, _) => 2,
+        };
+        if parts < needs {
+            let kind = if item == "show" { " `Text` field" } else { "" };
             self.report(
                 &rule::PAGE_PART_INVALID,
-                "`sections:` doesn't list the page's sections",
-                (span, "not a list of names"),
-                "Each section has a name, and its heading and text are under that name in the language files.",
-                "Write `sections: [<name>]`",
+                "`layout:` has too little to lay out",
+                (key, "nothing to move between"),
+                "`layout:` is for the sections of a page of words, or for the texts a page shows of a record. An accordion needs one of them, and tabs and columns need two.",
+                format!("Add another{kind} to `{item}:`, or remove `layout:`"),
             );
-            return out;
-        };
-        for name in list.exprs() {
-            let written = tree::written(jadpo_syntax::ast::AstNode::syntax(&name));
-            let span = self.span(&name);
-            if !matches!(name, Expr::NameRef(_)) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("`{written}` doesn't name a section"),
-                    (span, "not a name"),
-                    "A section's heading and text are in the language files, under its name.",
-                    "Write a name, such as `sending`",
-                );
-            } else if out.contains(&written) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("The section `{written}` is listed twice"),
-                    (span, "listed again"),
-                    "Its words would be on the page twice.",
-                    format!("Remove one `{written}`"),
-                );
-            } else {
-                out.push(written);
-            }
+            return None;
         }
-        out
+        Some((layout, None))
+    }
+
+    /// The field of `row` that says who wrote it: the one that is the `id`
+    /// of someone who can sign in.
+    fn written_by(&mut self, key: Span, row: &str) -> Option<String> {
+        let callers = &crate::identity::identity(self.db, self.project).variants;
+        let user = callers
+            .iter()
+            .find(|caller| caller.kind == jadpo_std::http::PrincipalKind::User)
+            .map(|caller| caller.entity.clone());
+        let fields = self.lookup.fields(row).unwrap_or_default();
+        let by: Vec<String> = fields
+            .iter()
+            .filter(|field| {
+                matches!(
+                    field.declared.strip_nullable(),
+                    Ty::Field(entity, named) if Some(entity) == user.as_ref() && *named == ["id"]
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        if let [by] = by.as_slice() {
+            return Some(by.clone());
+        }
+        let who = user.map_or_else(
+            || "the `id` of whoever `principal { user: }` names".to_string(),
+            |user| format!("`{user}.id`"),
+        );
+        self.report(
+            &rule::PAGE_PART_INVALID,
+            format!("`Layout.messages` can't tell who wrote each `{row}`"),
+            (
+                key,
+                match by.is_empty() {
+                    true => "nothing says whose each is",
+                    false => "more than one field could say it",
+                },
+            ),
+            "Someone's own messages are on the other side from everyone else's. Jadpo tells by the one field of each row that is the `id` of someone who can sign in.",
+            match by.is_empty() {
+                true => format!("Add a field to `{row}` that is {who}"),
+                false => format!("Leave one field of `{row}` that is {who}"),
+            },
+        );
+        None
     }
 
     /// What a page that loads a list can't have.
@@ -742,7 +1196,7 @@ impl<'a> Reader<'a> {
         get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
         load: &str,
     ) {
-        for item in ["photo", "show", "actions", "rows"] {
+        for item in ["photo", "price", "show", "timeline", "actions", "rows"] {
             if let Some((_, span)) = get(item) {
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -750,7 +1204,7 @@ impl<'a> Reader<'a> {
                     (span, "not for a list"),
                     "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
                     match item {
-                        "actions" | "photo" => format!("Put `{item}:` in `each:`"),
+                        "actions" | "photo" | "price" => format!("Put `{item}:` in `each:`"),
                         _ => format!("Remove `{item}:`, or put it on the page a row opens"),
                     },
                 );
@@ -760,7 +1214,7 @@ impl<'a> Reader<'a> {
 
     /// `find_by:`, held to the route's input, and whatever that needs which
     /// nobody is asked.
-    fn find_by(
+    pub(super) fn find_by(
         &mut self,
         given: Option<(&ast::Member, Span)>,
         route: &RouteModel,
@@ -955,7 +1409,7 @@ impl<'a> Reader<'a> {
                 &rule::PAGE_PART_INVALID,
                 "`photo:` holds nothing here",
                 (key.clone(), "a field alone"),
-                "Only the photo of a page about one record can follow what someone chooses on it.",
+                "Only the photo of a page about one record can follow what someone chooses on it, or have more after it.",
                 format!("Write `photo: {of}.<field>` alone"),
             );
         }
@@ -967,16 +1421,13 @@ impl<'a> Reader<'a> {
     /// of their own. `read` is whether the buttons had nothing wrong.
     fn follows(
         &mut self,
-        held: Option<ast::MemberList>,
+        held: &ast::Member,
+        key: Span,
         buttons: &[ButtonModel],
         read: bool,
     ) -> Option<String> {
-        let items = self.items(held, "a photo", &["follows"], &[]);
-        let (_, held, key) = items.first()?;
         let value = held.value();
-        let span = value
-            .as_ref()
-            .map_or_else(|| key.clone(), |value| self.span(value));
+        let span = value.as_ref().map_or(key, |value| self.span(value));
         let named = value
             .as_ref()
             .and_then(tree::dotted)
@@ -1069,6 +1520,84 @@ impl<'a> Reader<'a> {
         found.cloned()
     }
 
+    /// `more: GarmentView.others { photo: PhotoView.file }`: the pictures
+    /// after the first.
+    fn more_photos(&mut self, member: &ast::Member, key: Span, output: &str) -> Option<Photos> {
+        let (value, held) = opened(member);
+        let (field, item) = self.listed("more", value.as_ref(), key.clone(), output)?;
+        let items = self.items(held, "more photos", &["photo"], &[]);
+        let Some((_, member, key)) = items.first() else {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`more:` doesn't say where each picture is",
+                (key, "no `photo:`"),
+                "Each of them is a record, and one of its fields holds the file.",
+                format!("Write `more: {output}.{field} {{ photo: {item}.<field> }}`"),
+            );
+            return None;
+        };
+        let photo = self.photo_of(member.value().as_ref(), key.clone(), &item)?;
+        Some(Photos { field, item, photo })
+    }
+
+    /// `price: GarmentView.price { was: GarmentView.was_price }`.
+    fn price(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<Price> {
+        let (value, held) = opened(member);
+        let field = self.money("price", value.as_ref(), key, of)?;
+        let items = self.items(held, "a price", &["was"], &[]);
+        let was = match items.first() {
+            Some((_, member, key)) => {
+                Some(self.money("was", member.value().as_ref(), key.clone(), of)?)
+            }
+            None => None,
+        };
+        Some(Price { field, was })
+    }
+
+    /// The field of `of` that `value` names, which holds money.
+    fn money(&mut self, item: &str, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = self.field_of(value, of);
+        let all: Vec<String> = self
+            .lookup
+            .fields(of)
+            .unwrap_or_default()
+            .iter()
+            .filter(|field| {
+                matches!(
+                    self.lookup.structure(field.declared.strip_nullable()),
+                    Ty::Prim(Prim::Money)
+                )
+            })
+            .map(|field| field.name.clone())
+            .collect();
+        let found = named.filter(|named| all.contains(named));
+        if found.is_none() {
+            let all: Vec<String> = all.iter().map(|held| format!("`{of}.{held}`")).collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                format!("`{item}:` isn't money the page is given"),
+                (span, "not money its route returns"),
+                "A page says what a record costs from a `Money` field of what its route returns.",
+                match all.is_empty() {
+                    true => format!("Give `{of}` a `Money` field, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found
+    }
+
+    /// The field `value` names, when it is one of `of`: `GarmentView.price`.
+    pub(super) fn field_of(&self, value: Option<&Expr>, of: &str) -> Option<String> {
+        let (first, rest) = value.and_then(tree::dotted)?;
+        let [field] = rest.as_slice() else {
+            return None;
+        };
+        (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == of)
+            .then(|| tree::name_ref_text(field))?
+    }
+
     /// `rows: BasketView.lines`: the list the page's record holds, as its
     /// field and what each row is.
     pub(super) fn rows(
@@ -1077,18 +1606,26 @@ impl<'a> Reader<'a> {
         key: Span,
         output: &str,
     ) -> Option<(String, String)> {
-        let value = member.value();
-        let span = value.as_ref().map_or(key, |value| self.span(value));
-        let named = value
-            .as_ref()
-            .and_then(tree::dotted)
-            .and_then(|(first, rest)| {
-                let [field] = rest.as_slice() else {
-                    return None;
-                };
-                (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
-                    .then(|| tree::name_ref_text(field))?
-            });
+        self.listed("rows", member.value().as_ref(), key, output)
+    }
+
+    /// The field of `output` that `value` names, which holds a list, and
+    /// what each in it is.
+    pub(super) fn listed(
+        &mut self,
+        what: &str,
+        value: Option<&Expr>,
+        key: Span,
+        output: &str,
+    ) -> Option<(String, String)> {
+        let span = value.map_or(key, |value| self.span(value));
+        let named = value.and_then(tree::dotted).and_then(|(first, rest)| {
+            let [field] = rest.as_slice() else {
+                return None;
+            };
+            (self.lookup.canonical_name(&tree::name_ref_text(&first)?) == output)
+                .then(|| tree::name_ref_text(field))?
+        });
         let lists: Vec<(String, String)> = self
             .lookup
             .fields(output)
@@ -1115,9 +1652,15 @@ impl<'a> Reader<'a> {
                 .collect();
             self.report(
                 &rule::PAGE_PART_INVALID,
-                "`rows:` isn't a list the page is given",
+                format!("`{what}:` isn't a list the page is given"),
                 (span, "not a list of what its route returns"),
-                "A page that shows one record can list the rows one of its fields holds.",
+                match what {
+                    "timeline" => "A timeline shows the stages one of the record's fields lists.",
+                    "rows" => {
+                        "A page that shows one record can list the rows one of its fields holds."
+                    }
+                    _ => "A page about one record can show the pictures one of its fields lists.",
+                },
                 match all.is_empty() {
                     true => format!("Give `{output}` a field that is a `List` of an `Output`"),
                     false => format!("Use {}", crate::or_list(&all)),
@@ -1143,24 +1686,34 @@ impl<'a> Reader<'a> {
             item: item.to_string(),
             opens: None,
             photo: None,
+            price: None,
             facts: Vec::new(),
             buttons: Vec::new(),
         };
         let Some((member, _)) = given else {
             return out;
         };
+        let mut chosen = None;
         for (what, entry, key) in self.items(
             member.block(),
             "a list's `each:`",
-            &["goes_to", "photo", "show", "actions"],
+            &["goes_to", "chosen", "photo", "price", "show", "actions"],
             &[],
         ) {
             if what == "goes_to" {
-                out.opens = self.opened(&entry, key, item);
+                out.opens = self.opened("goes_to", &entry, key, item);
+                continue;
+            }
+            if what == "chosen" {
+                chosen = Some((entry, key));
                 continue;
             }
             if what == "photo" {
                 out.photo = self.photo(&entry, key, item);
+                continue;
+            }
+            if what == "price" {
+                out.price = self.price(&entry, key, item);
                 continue;
             }
             if what == "show" {
@@ -1177,26 +1730,96 @@ impl<'a> Reader<'a> {
             };
             out.buttons = self.buttons("", &entry, &page);
         }
+        if let Some((entry, key)) = chosen {
+            self.already(&entry, key, item, &mut out.opens);
+        }
         out
     }
 
-    pub(super) fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
-        let (segments, span) = self.leads_to("goes_to", member, key)?;
+    /// `chosen: [dye_id]`: the questions of the page a row `opens` that the
+    /// row answers.
+    fn already(&mut self, member: &ast::Member, key: Span, item: &str, opens: &mut Option<Opens>) {
+        const REASON: &str = "The page it opens can start with something chosen already, which the record's field of the same name says, or its `id`.";
+        let Some(opens) = opens else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`chosen:` is for a row that opens a page",
+                (key, "no `goes_to:`"),
+                REASON,
+                "Add `goes_to: /<path>`, or remove `chosen:`",
+            );
+            return;
+        };
+        let names: Vec<(String, Span)> = match member.value() {
+            Some(Expr::ListExpr(list)) => list
+                .exprs()
+                .map(|name| (tree::written(ast::AstNode::syntax(&name)), self.span(&name)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if names.is_empty() {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`chosen:` doesn't list what is chosen",
+                (key, "not a list of questions"),
+                REASON,
+                "Write `chosen: [<question>]`",
+            );
+            return;
+        }
+        for (name, span) in names {
+            let Some(by) = self.filled(item, &name) else {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("`{item}` doesn't say its `{name}`"),
+                    (span, "nothing to choose it by"),
+                    REASON,
+                    format!("Add `{name}` or `id` to `{item}`, or remove it from `chosen:`"),
+                );
+                continue;
+            };
+            if !opens.chosen.iter().any(|(held, _)| *held == name) {
+                opens.chosen.push((name, by));
+            }
+        }
+        if let Some((held, _, _)) = self
+            .leads
+            .iter_mut()
+            .rev()
+            .find(|(held, _, _)| held.segments == opens.segments && held.from == opens.from)
+        {
+            held.chosen.clone_from(&opens.chosen);
+        }
+    }
+
+    /// The page `named:` opens, its address filled in from `item`.
+    pub(super) fn opened(
+        &mut self,
+        named: &str,
+        member: &ast::Member,
+        key: Span,
+        item: &str,
+    ) -> Option<Opens> {
+        let (segments, span) = self.leads_to(named, member, key)?;
         let mut from = Vec::new();
         for name in params(&segments) {
             let Some(found) = self.filled(item, name) else {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
-                    format!("A row doesn't say its `{{{name}}}`"),
+                    format!("`{item}` doesn't say its `{{{name}}}`"),
                     (span, "nothing to fill it with"),
-                    "Each row opens a page of its own, whose address is filled in from the row.",
+                    "The address is filled in from the record: a row of a list, or what the page is about.",
                     format!("Add `{name}` or `id` to `{item}`"),
                 );
                 return None;
             };
             from.push((name.to_string(), found));
         }
-        let opens = Opens { segments, from };
+        let opens = Opens {
+            segments,
+            from,
+            chosen: Vec::new(),
+        };
         self.leads
             .push((opens.clone(), Some(item.to_string()), span));
         Some(opens)
@@ -1216,11 +1839,18 @@ impl<'a> Reader<'a> {
     /// the same. One that looks like a button is written
     /// `book: { goes_to: /repairs button: Button.primary }`.
     ///
-    /// One on `every_page` may say how many there are of what it leads to.
-    pub(super) fn links(&mut self, member: &ast::Member, every_page: bool) -> Vec<Link> {
-        let known: &[&'static str] = match every_page {
-            true => &["goes_to", "button", "count"],
-            false => &["goes_to", "button"],
+    /// One on `every_page` may say how many there are of what it leads to. One
+    /// on the page of one `record` may lead to another the record names.
+    pub(super) fn links(
+        &mut self,
+        member: &ast::Member,
+        every_page: bool,
+        record: Option<&str>,
+    ) -> Vec<Link> {
+        let known: &[&'static str] = match (every_page, record) {
+            (true, _) => &["goes_to", "button", "count", "on_press", "shown_to"],
+            (false, Some(_)) => &["goes_to", "chosen", "button"],
+            (false, None) => &["goes_to", "button"],
         };
         let mut out: Vec<Link> = Vec::new();
         for (name, entry) in tree::members(member.block()) {
@@ -1239,15 +1869,84 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let (mut look, mut goes_to, mut count) = (None, None, None);
+            let (mut on_press, mut shown_to, mut chosen) = (None, None, None);
             if entry.block().is_some() {
                 let held = self.items(entry.block(), "a link", known, &[]);
                 for (what, member, key) in held {
                     match what {
                         "goes_to" => goes_to = Some((member, key)),
+                        "chosen" => chosen = Some((member, key)),
                         "count" => count = self.link_count(&text, &member, key),
-                        _ => look = self.look(&member, key),
+                        "on_press" => on_press = Some((member, key)),
+                        "shown_to" => shown_to = self.shown_to(&member, key),
+                        _ => look = Some((member, key)),
                     }
                 }
+            }
+            let look = look.and_then(|(member, key)| match on_press {
+                Some(_) => self.look(&member, key),
+                None => self.link_look(&text, &member, key),
+            });
+            let on_press = match on_press {
+                Some((member, pressed)) => {
+                    let label = self.link_press(&text, &member, pressed.clone());
+                    if goes_to.is_none() || count.is_some() {
+                        let (message, label, next) = match count.is_some() {
+                            true => (
+                                format!("`{text}` is a button, and counts something"),
+                                "a button",
+                                "Remove `count:`, or give the count to a link of its own",
+                            ),
+                            false => (
+                                format!("`{text}` doesn't say which page comes next"),
+                                "needs `goes_to:`",
+                                "Add `goes_to: /<path>`, such as `goes_to: /`",
+                            ),
+                        };
+                        self.report(
+                            &rule::PAGE_LINK_INVALID,
+                            message,
+                            (pressed, label),
+                            "A button on every page is pressed from any of them, so it says itself where whoever pressed it is taken.",
+                            next,
+                        );
+                        continue;
+                    }
+                    if label.is_none() {
+                        continue;
+                    }
+                    label
+                }
+                None => None,
+            };
+            let about = record.filter(|_| {
+                let to = goes_to.as_ref().map_or(&entry, |(member, _)| member);
+                chosen.is_some()
+                    || matches!(to.value(), Some(Expr::RoutePathExpr(path))
+                    if self.segments(path.route_path()).is_ok_and(|path| !params(&path).is_empty()))
+            });
+            if let Some(item) = about {
+                let mut opens = match goes_to {
+                    Some((member, key)) => self.opened("goes_to", &member, key, item),
+                    None => self.opened(&text, &entry, key.clone(), item),
+                };
+                if let Some((entry, key)) = chosen
+                    && opens.is_some()
+                {
+                    self.already(&entry, key, item, &mut opens);
+                }
+                if let Some(opens) = opens {
+                    out.push(Link {
+                        name: text,
+                        segments: opens.segments.clone(),
+                        opens: Some(opens),
+                        look,
+                        count: None,
+                        on_press: None,
+                        shown_to: None,
+                    });
+                }
+                continue;
             }
             let (named, entry, key) = match goes_to {
                 Some((member, key)) => ("goes_to", member, key),
@@ -1261,7 +1960,7 @@ impl<'a> Reader<'a> {
                     &rule::PAGE_LINK_INVALID,
                     format!("Nothing gives `{text}` its `{{{needs}}}`"),
                     (span, "needs a value"),
-                    "A link leads to the same page for everyone. A page about one record is opened from its row in a list.",
+                    "This link leads to the same page for everyone. A page about one record is opened from its row in a list, or from the page of a record that names it.",
                     "Link to a page whose `path:` has no placeholder",
                 );
                 continue;
@@ -1270,6 +1969,7 @@ impl<'a> Reader<'a> {
                 Opens {
                     segments: segments.clone(),
                     from: Vec::new(),
+                    chosen: Vec::new(),
                 },
                 None,
                 span,
@@ -1277,11 +1977,102 @@ impl<'a> Reader<'a> {
             out.push(Link {
                 name: text,
                 segments,
+                opens: None,
                 look,
                 count,
+                on_press,
+                shown_to,
             });
         }
         out
+    }
+
+    /// How the link `name` looks: any button but one that deletes, which a
+    /// link never does.
+    fn link_look(&mut self, name: &str, member: &ast::Member, key: Span) -> Option<Look> {
+        let look = self.look(member, key.clone())?;
+        if look == Look::Destructive {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("`{name}` only opens a page, so it can't look like it deletes something"),
+                (key, "for a button"),
+                "`Button.destructive` is for a button whose route deletes or cancels, and a link calls no route.",
+                "Write `button: Button.secondary`",
+            );
+            return None;
+        }
+        Some(look)
+    }
+
+    /// `on_press: DELETE /api/session`, for a button on every page. No page
+    /// says what its route is about, so it is one that needs nothing.
+    fn link_press(&mut self, link: &str, member: &ast::Member, key: Span) -> Option<String> {
+        let at = member
+            .value()
+            .map_or_else(|| key.clone(), |value| self.span(&value));
+        let (label, route) = self.route(member, key, &button::ON_PRESS)?;
+        let asks = route
+            .input
+            .as_deref()
+            .and_then(|input| self.lookup.fields(input))
+            .and_then(|fields| fields.iter().find(|field| required(field)));
+        let needs = params(&route.segments)
+            .first()
+            .map(ToString::to_string)
+            .or_else(|| asks.map(|field| field.name.clone()));
+        if let Some(needs) = needs {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("Nothing gives `{link}` its `{needs}`"),
+                (at, "needs a value"),
+                "The same button is on every page, so it can only do what needs nothing said, such as signing out.",
+                "Name a route that needs nothing, or put the button on the page it is about",
+            );
+            return None;
+        }
+        Some(label)
+    }
+
+    /// `shown_to: Viewer.signed_in`: who sees a link on every page.
+    fn shown_to(&mut self, member: &ast::Member, key: Span) -> Option<Viewer> {
+        let value = member.value();
+        let written = value
+            .as_ref()
+            .and_then(tree::dotted)
+            .and_then(|(first, rest)| {
+                let [variant] = rest.as_slice() else {
+                    return None;
+                };
+                (tree::name_ref_text(&first)? == VIEWER).then(|| tree::name_ref_text(variant))?
+            });
+        let found = Viewer::NAMES
+            .iter()
+            .find(|(name, _)| written.as_deref() == Some(*name));
+        let span = value.map_or(key, |value| self.span(&value));
+        let Some((_, visitor)) = found else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`shown_to:` doesn't say who sees it",
+                (span, "neither signed in nor signed out"),
+                "A link on every page is for everyone unless it says otherwise. What a page itself holds is kept by its route's policy, whoever sees a link to it.",
+                "Write `shown_to: Viewer.signed_in` or `shown_to: Viewer.signed_out`",
+            );
+            return None;
+        };
+        if crate::identity::identity(self.db, self.project)
+            .cookie()
+            .is_none()
+        {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "Nobody is signed in on this app's pages",
+                (span, "always the same"),
+                "A page knows who is signed in by the browser session, and the app has none.",
+                "Remove `shown_to:`, or add `browser_session:` to the app's `authentication`",
+            );
+            return None;
+        }
+        Some(*visitor)
     }
 
     /// `count: { from: GET /api/baskets/{basket_id} name: BasketView.lines }`:
@@ -1434,7 +2225,10 @@ impl<'a> Reader<'a> {
                     );
                     continue;
                 }
-                Some(field) if shown(self.lookup, &field.declared) => {
+                Some(field)
+                    if shown(self.lookup, &field.declared)
+                        || leads_out(self.lookup, &field.declared).is_some() =>
+                {
                     out.push(written);
                     continue;
                 }
@@ -1443,7 +2237,7 @@ impl<'a> Reader<'a> {
                     format!("A page can't show `{output}.{written}` yet"),
                 )
                 .at(span.clone(), "not a single value people read")
-                .reason("`show:` takes text, numbers, money, dates, times, yes or no, and an enum whose values hold nothing."),
+                .reason("`show:` takes text, numbers, money, dates, times, yes or no, an enum whose values hold nothing, a `Point`, and a `File` or a `List` of them."),
                 None => Diagnostic::new(
                     &rule::PAGE_PART_INVALID,
                     format!("`{output}` has no field `{written}`"),
@@ -1476,4 +2270,10 @@ fn opened(member: &ast::Member) -> (Option<Expr>, Option<ast::MemberList>) {
         Some(Expr::RecordExpr(record)) => (record.expr(), record.member_list()),
         value => (value, member.block()),
     }
+}
+
+/// Whether the field `name` of `output` is text, which may be long.
+pub fn is_text(lookup: &Lookup<'_>, output: &str, name: &str) -> bool {
+    super::asked_type(lookup, output, name)
+        .is_some_and(|ty| lookup.structure(&ty) == Ty::Prim(Prim::Text))
 }

@@ -152,10 +152,16 @@ const ACTIONS: [(&str, &str); 4] = [
 
 /// What is wrong with the app once each of `changes` is made to it.
 fn problems(changes: &[(&str, &str)]) -> Vec<String> {
+    problems_with(changes, &[])
+}
+
+/// The same with the files in `more` beside its own.
+fn problems_with(changes: &[(&str, &str)], more: &[(&str, &str)]) -> Vec<String> {
     let mut left = changes.to_vec();
     let files: Vec<(String, String)> = FILES
         .iter()
         .chain(&ACTIONS)
+        .chain(more)
         .map(|(path, text)| {
             let mut text = (*text).to_string();
             left.retain(|(from, to)| {
@@ -320,5 +326,149 @@ fn a_photo_follows_a_choice_that_has_pictures() {
                 "domains/coats/pages/choose_coat.jadpo page.part_invalid: {told}"
             )]
         );
+    }
+}
+
+/// A list of every coat in every colour, whose rows open the coat in it.
+const HUES: [(&str, &str); 3] = [
+    (
+        "domains/coats/types/hue_view.jadpo",
+        "use coats/entities { Coat, Dye }\n\n/// A coat in one colour.\ntype HueView = Output {\n    id: Dye.id\n    coat_id: Coat.id\n    name: Text\n}\n",
+    ),
+    (
+        "domains/coats/actions/list_hues.jadpo",
+        "use coats/types { HueView }\n\n/// Every coat in every colour.\naction list_hues() -> List<HueView> {\n    return []\n}\n",
+    ),
+    (
+        "domains/coats/pages/see_hues.jadpo",
+        "/// Every coat in every colour.\npage SeeHues {\n    path: /hues\n    load: GET /api/shelf/every/hue\n    each: {\n        goes_to: /coats/{coat_id}\n        chosen: [dye_id]\n    }\n}\n",
+    ),
+];
+
+const HUED: [(&str, &str); 5] = [
+    (
+        "use coats/actions { add_coat, list_cuts, list_dyes, show_coat }\n",
+        "use coats/actions { add_coat, list_cuts, list_dyes, list_hues, show_coat }\n",
+    ),
+    (
+        "use coats/types { CoatView, CutView, DyeView, LineInput }\n",
+        "use coats/types { CoatView, CutView, DyeView, HueView, LineInput }\n",
+    ),
+    (
+        "    /// One coat.\n    GET /{coat_id: Coat.id} {\n",
+        "    /// Every coat in every colour.\n    GET /every/hue {\n        authentication: RouteAuthentication.none\n        output: List<HueView>\n        run: list_hues()\n    }\n\n    /// One coat.\n    GET /{coat_id: Coat.id} {\n",
+    ),
+    (
+        "translations {\n    choose_coat",
+        "translations {\n    see_hues: \"Colours\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    choose_coat",
+    ),
+    (
+        "        coats.list_dyes: [Access.public]\n",
+        "        coats.list_dyes: [Access.public]\n        coats.list_hues: [Access.public]\n",
+    ),
+];
+
+#[test]
+fn a_row_opens_a_page_with_an_answer_chosen() {
+    // By its `id`, and by a field of the question's own name.
+    assert_eq!(problems_with(&HUED, &HUES), Vec::<String>::new());
+    let named = (
+        "    id: Dye.id\n    coat_id",
+        "    dye_id: Dye.id\n    coat_id",
+    );
+    let mut changed = HUED.to_vec();
+    changed.push(named);
+    assert_eq!(problems_with(&changed, &HUES), Vec::<String>::new());
+
+    // A row that points at the coat names it as the coat's own `id` does.
+    let mut changed = HUED.to_vec();
+    changed.extend([
+        (
+            "/// A colour.\nentity Dye {\n    id: Uuid\n",
+            "use coats/entities { Coat }\n\n/// A colour.\nentity Dye {\n    id: Uuid\n    coat_id: Coat.id {\n        on_delete: OnDelete.cascade\n    }\n",
+        ),
+        (
+            "use coats/entities { Coat, Dye }\n\n/// A coat in one colour.",
+            "use coats/entities { Dye }\n\n/// A coat in one colour.",
+        ),
+        (
+            "    id: Dye.id\n    coat_id: Coat.id\n",
+            "    pick: [Dye.id, Dye.coat_id]\n",
+        ),
+    ]);
+    assert_eq!(problems_with(&changed, &HUES), Vec::<String>::new());
+
+    for (from, to, told) in [
+        (
+            "chosen: [dye_id]",
+            "chosen: [cut_id]",
+            "`id` isn't the `cut_id` that `/coats/{coat_id}` asks for",
+        ),
+        (
+            "chosen: [dye_id]",
+            "chosen: [hue_id]",
+            "`/coats/{coat_id}` doesn't ask for `hue_id`",
+        ),
+        (
+            "chosen: [dye_id]",
+            "chosen: dye_id",
+            "`chosen:` doesn't list what is chosen",
+        ),
+        (
+            "        goes_to: /coats/{coat_id}\n",
+            "",
+            "`chosen:` is for a row that opens a page",
+        ),
+        (
+            "    id: Dye.id\n    coat_id",
+            "    hue: Dye.id\n    coat_id",
+            "`HueView` doesn't say its `dye_id`",
+        ),
+    ] {
+        let mut changed = HUED.to_vec();
+        changed.push((from, to));
+        assert_eq!(
+            problems_with(&changed, &HUES),
+            [format!(
+                "domains/coats/pages/see_hues.jadpo page.link_invalid: {told}"
+            )]
+        );
+    }
+}
+
+/// The coat's page with one link, worded `words`.
+fn linked(link: &str, words: &str) -> Vec<String> {
+    let page = format!(
+        "    load: GET /api/shelf/{{coat_id}}\n    links: {{\n        same: {link}\n    }}\n"
+    );
+    let says = format!(
+        "choose_coat: \"{{name}}\" {{\n        links: {{\n            same: \"{words}\"\n        }}\n"
+    );
+    problems(&[
+        ("    load: GET /api/shelf/{coat_id}\n", &page),
+        ("choose_coat: \"{name}\" {\n", &says),
+    ])
+}
+
+#[test]
+fn a_records_page_links_to_what_the_record_names() {
+    // Its words may hold what the record does.
+    let none = Vec::<String>::new();
+    assert_eq!(linked("/coats/{coat_id}", "{name} again"), none);
+    let chosen =
+        "{\n            goes_to: /coats/{coat_id}\n            button: Button.secondary\n        }";
+    assert_eq!(linked(chosen, "Again"), none);
+    let page = "domains/coats/pages/choose_coat.jadpo page.link_invalid: ";
+    for (link, told) in [
+        (
+            "/hats/{hat_id}",
+            "No page of the app is at `/hats/{hat_id}`",
+        ),
+        (
+            "{\n            goes_to: /coats/{coat_id}\n            chosen: [dye_id]\n        }",
+            "`id` isn't the `dye_id` that `/coats/{coat_id}` asks for",
+        ),
+    ] {
+        assert_eq!(linked(link, "Again"), [format!("{page}{told}")]);
     }
 }

@@ -81,6 +81,27 @@ pub enum Feature {
     /// A page's button leaves for another site (area 22; chunk PG11): what
     /// is said when it can't.
     Leaving,
+    /// A page's button asks in a dialog (area 22, "Asking first").
+    Dialog,
+    /// A row has more buttons than fit beside each other (area 22, "Buttons
+    /// in a list").
+    Others,
+    /// A list is searched by enough to fold away on a phone (area 22,
+    /// "General pages").
+    Filters,
+    /// The links at the top of every page go behind a menu on a narrow
+    /// screen (area 22, "A header and footer").
+    Menu,
+    /// `application { site: }`: the link past what every page has.
+    Places,
+    /// Pages in several languages: the list a reader picks one from.
+    Languages,
+    /// A page that leads to a file its record holds.
+    PageFiles,
+    /// A page that leads to where a place is.
+    Map,
+    /// `site: { breadcrumbs: true }`.
+    Trail,
 }
 
 impl Feature {
@@ -108,6 +129,15 @@ impl Feature {
             Feature::PageSignIn => "Signing in from a page",
             Feature::PageScript => "Pages with a script",
             Feature::Leaving => "Leaving for another site",
+            Feature::Dialog => "Asking first",
+            Feature::Others => "More buttons",
+            Feature::Filters => "Filters",
+            Feature::Menu => "A menu on every page",
+            Feature::Places => "Getting around",
+            Feature::Languages => "Choosing a language",
+            Feature::PageFiles => "Files on a page",
+            Feature::Map => "Places on a map",
+            Feature::Trail => "Where a page is",
         }
     }
 
@@ -134,6 +164,15 @@ impl Feature {
             Feature::PageSignIn => "page_sign_in",
             Feature::PageScript => "page_script",
             Feature::Leaving => "leaving",
+            Feature::Dialog => "dialog",
+            Feature::Others => "others",
+            Feature::Filters => "filters",
+            Feature::Menu => "menu",
+            Feature::Places => "places",
+            Feature::Languages => "languages",
+            Feature::PageFiles => "page_files",
+            Feature::Map => "map",
+            Feature::Trail => "trail",
         }
     }
 
@@ -160,10 +199,19 @@ impl Feature {
             Feature::PageSignIn => "a page signs people in",
             Feature::PageScript => "a page has something for a script to do",
             Feature::Leaving => "a page's button leaves for another site",
+            Feature::Dialog => "a page's button asks in a dialog",
+            Feature::Others => "a row has more than two buttons",
+            Feature::Filters => "a page is searched by three things or more",
+            Feature::Menu => "the header of every page has links to fold away",
+            Feature::Places => "the application says what every page has",
+            Feature::Languages => "pages are read in more than one language",
+            Feature::PageFiles => "a page shows a file",
+            Feature::Map => "a page shows a place",
+            Feature::Trail => "every page shows what is above it",
         }
     }
 
-    pub const ALL: [Feature; 20] = [
+    pub const ALL: [Feature; 29] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -184,6 +232,15 @@ impl Feature {
         Feature::PageSignIn,
         Feature::PageScript,
         Feature::Leaving,
+        Feature::Dialog,
+        Feature::Others,
+        Feature::Filters,
+        Feature::Menu,
+        Feature::Places,
+        Feature::Languages,
+        Feature::PageFiles,
+        Feature::Map,
+        Feature::Trail,
     ];
 }
 
@@ -321,7 +378,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 106] = [
+pub static MESSAGES: [Message; 130] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -902,6 +959,111 @@ pub static MESSAGES: [Message; 106] = [
         "Enter {limit} or more.",
     ),
     message(
+        "page_characters_left",
+        Feature::Forms,
+        &[("count", ParamKind::Text)],
+        "Under a long answer as it is typed: how many more characters it may have, less than none once it has too many.",
+        "Characters left: {count}",
+    ),
+    message(
+        "page_file_takes",
+        Feature::Forms,
+        &[("types", ParamKind::Text), ("limit", ParamKind::Text)],
+        "What kinds of file an answer takes, and how large.",
+        "{types}. Up to {limit}.",
+    ),
+    message(
+        "page_file_size",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "How large a file an answer takes, of any kind.",
+        "Up to {limit}.",
+    ),
+    message(
+        "page_file_required",
+        Feature::Forms,
+        &[],
+        "An answer that has to be a file has none.",
+        "Choose a file.",
+    ),
+    message(
+        "page_file_too_large",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "A file is larger than the answer takes.",
+        "Choose a file of {limit} or less.",
+    ),
+    message(
+        "page_file_type",
+        Feature::Forms,
+        &[("types", ParamKind::Text)],
+        "A file isn't one of the kinds the answer takes.",
+        "Choose a file of one of these kinds: {types}.",
+    ),
+    message(
+        "page_file_later",
+        Feature::Forms,
+        &[],
+        "A file can't be taken just now.",
+        "We can't take that file just now. Try again in a minute.",
+    ),
+    message(
+        "page_file_remove",
+        Feature::Forms,
+        &[],
+        "The button that takes away a file someone has sent, before the rest is.",
+        "Remove",
+    ),
+    message(
+        "page_file_unnamed",
+        Feature::Forms,
+        &[],
+        "What a file is called that came with no name.",
+        "Your file",
+    ),
+    message(
+        "page_no_match",
+        Feature::Forms,
+        &[],
+        "Under a long list to choose from, when what was typed is in none of it.",
+        "Nothing matches that.",
+    ),
+    message(
+        "page_answer_too_early",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "The end of a range of dates or times is before its start.",
+        "Enter {limit} or later.",
+    ),
+    message(
+        "page_stars",
+        Feature::Forms,
+        &[("count", ParamKind::Text), ("limit", ParamKind::Text)],
+        "What each star someone can choose is called, and the answer when it is read over.",
+        "{count} out of {limit}",
+    ),
+    message(
+        "page_answer_time",
+        Feature::Forms,
+        &[],
+        "An answer that should be a time of day isn't one.",
+        "Enter a real time.",
+    ),
+    message(
+        "page_from",
+        Feature::Forms,
+        &[],
+        "Above the first day of a range of dates.",
+        "From",
+    ),
+    message(
+        "page_to",
+        Feature::Forms,
+        &[],
+        "Above the last day of a range of dates.",
+        "To",
+    ),
+    message(
         "page_answer_invalid",
         Feature::Forms,
         &[],
@@ -1026,6 +1188,69 @@ pub static MESSAGES: [Message; 106] = [
         &[],
         "A button should lead to another site, such as one where people pay, and the address isn't one the page may open.",
         "We can't open the other site just now. Try again later.",
+    ),
+    message(
+        "page_go_back",
+        Feature::Dialog,
+        &[],
+        "The button that closes a dialog and changes nothing.",
+        "Go back",
+    ),
+    message(
+        "page_others",
+        Feature::Others,
+        &[],
+        "The button that opens what else can be done with a row.",
+        "More",
+    ),
+    message(
+        "page_filters",
+        Feature::Filters,
+        &[],
+        "The button that opens what a list is searched by, where there is no room for it.",
+        "Filters",
+    ),
+    message(
+        "page_menu",
+        Feature::Menu,
+        &[],
+        "The button that shows a site's links on a narrow screen.",
+        "Menu",
+    ),
+    message(
+        "page_skip",
+        Feature::Places,
+        &[],
+        "The link, for whoever uses a keyboard or a screen reader, that goes past what every page has.",
+        "Skip to main content",
+    ),
+    message(
+        "page_language",
+        Feature::Languages,
+        &[],
+        "What a screen reader calls the list of languages at the foot of a page.",
+        "Language",
+    ),
+    message(
+        "page_file",
+        Feature::PageFiles,
+        &[],
+        "The link to a file that has no name of its own.",
+        "Open the file",
+    ),
+    message(
+        "page_map",
+        Feature::Map,
+        &[],
+        "The link that opens a map where a place is.",
+        "Open a map",
+    ),
+    message(
+        "page_breadcrumbs",
+        Feature::Trail,
+        &[],
+        "What a screen reader calls the links to the pages above this one.",
+        "Breadcrumbs",
     ),
 ];
 

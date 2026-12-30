@@ -387,16 +387,10 @@ fn added(one: &dyn Fn(&str) -> String) -> Draft {
 /// `http://<host>` when `host` names this machine, as the page's own
 /// origin; `None` for any other name.
 fn own_origin(host: Option<&str>) -> Option<String> {
-    let host = host?.trim();
-    let name = match host.strip_prefix('[') {
-        Some(rest) => rest.split(']').next()?,
-        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
-    };
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "::1"
-    )
-    .then(|| format!("http://{}", host.to_ascii_lowercase()))
+    let host = host
+        .filter(|host| super::magic_links::this_machine(host))?
+        .trim();
+    Some(format!("http://{}", host.to_ascii_lowercase()))
 }
 
 /// `303` to `to` with `query` after it, as the provider sends the browser

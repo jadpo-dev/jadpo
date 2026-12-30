@@ -89,7 +89,7 @@ fn reaches_of(fact: &Fact) -> Vec<Reach> {
         | Fact::Commands(..)
         | Fact::Fabric(..)
         | Fact::Later(_)
-        | Fact::Uploads(_) => {
+        | Fact::Uploads(..) => {
             return Vec::new();
         }
     }]

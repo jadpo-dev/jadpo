@@ -433,7 +433,11 @@ fn contents(top: &Path, base: &str, prefix: &str, paths: &[&String]) -> BTreeMap
             continue;
         };
         let body = bytes.get(at..at + size).unwrap_or_default();
-        out.insert(path.to_string(), String::from_utf8_lossy(body).into_owned());
+        let text = match jadpo_db::is_picture(path) {
+            true => jadpo_db::picture_text(body),
+            false => String::from_utf8_lossy(body).into_owned(),
+        };
+        out.insert(path.to_string(), text);
         at += size + 1;
     }
     out

@@ -650,7 +650,9 @@ fn put(loaded: &mut Loaded, path: &str, text: String) {
 /// Reads `path` from disk again, a source file or a record.
 fn reload(loaded: &mut Loaded, path: &str) {
     if jadpo_db::role(path, loaded.project.layout(&loaded.db)) == Some(jadpo_db::Role::Record) {
-        let text = std::fs::read_to_string(loaded.on_disk(path)).ok();
+        let text = std::fs::read(loaded.on_disk(path))
+            .ok()
+            .and_then(|bytes| jadpo_db::held_text(path, bytes).ok());
         loaded.set_record(path, text);
     } else {
         loaded.reload(path);

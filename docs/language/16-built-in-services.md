@@ -820,6 +820,9 @@ default, so you write nothing to get them:
 | 600 a minute | Each signed-in caller |
 | 120 a minute | Each address, on routes open to anyone |
 
+[A page](22-pages.md#drawing-pages) counts as one request each time someone opens it or presses
+something on it, however many routes it calls. A route's own `rate_limit:` still counts every call.
+
 A refused request gets the built-in `rate_limited` failure: a 429 with a `Retry-After` header
 ([Rate-limited requests](07-http.md#rate-limited-requests)).
 
@@ -1685,7 +1688,8 @@ Both come when an app needs them.
 ## Uploading
 <!-- topic: uploading -->
 
-To let a client send you a file, give it an address to send the file to. Files
+A page Jadpo draws does this for you ([Sending a
+file](22-pages.md#sending-a-file)). To let any other client send you a file, give it an address to send the file to. Files
 go straight from the client to the store, so the 1 MB limit on a request body
 ([What is refused](07-http.md#what-is-refused)) isn't in the way:
 

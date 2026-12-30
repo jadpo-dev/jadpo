@@ -53,7 +53,7 @@ pub(super) fn drawn(
                 &board.card,
                 board.opens.as_ref(),
                 card,
-                "h2",
+                ("h2", !board.buttons.is_empty()),
             )?);
             out.push_str(&listing::facts(reader, &board.facts, item)?);
             if let Some(rows) = &board.rows {

@@ -7,6 +7,16 @@ A page leads to an address no page of the app has, or to one whose placeholders 
 Someone who followed the link would be told there is no such page. When a
 page's address changes, this finds every link to it.
 
+A link on every page, in the app's `site:`, can hold only what is the same for
+every page:
+
+- `on_press:` names a route with no placeholders and no input that must be given,
+  and needs a `goes_to:` for where the person is taken.
+- `shown_to:` is `Viewer.signed_in` or `Viewer.signed_out`, in an app that has a
+  `browser_session:`.
+- `count:` comes from a route whose placeholders the browser
+  [keeps](../language/22-pages.md#kept-between-visits).
+
 ## What it looks like
 
 ```jadpo check project=e-page-link-invalid file=app.jadpo hidden
@@ -413,3 +423,4 @@ Each row now opens its recipe.
 ## Related
 
 - [General pages](../language/22-pages.md#general-pages)
+- [A header and footer](../language/22-pages.md#a-header-and-footer)

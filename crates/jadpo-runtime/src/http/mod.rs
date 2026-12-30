@@ -50,15 +50,19 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod board;
+mod chart;
 mod client_metadata;
 mod component;
 pub(crate) mod confirmation;
 pub mod cors;
 mod counts;
+mod done;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
+mod fields;
 mod forms;
+mod front;
 pub mod grants;
 #[cfg(test)]
 mod guarantees;
@@ -68,6 +72,7 @@ pub mod identity;
 #[cfg(test)]
 mod int_forms;
 mod kept;
+mod language;
 mod leaving;
 mod listing;
 #[cfg(feature = "testing")]
@@ -76,21 +81,26 @@ mod look;
 pub mod magic_links;
 mod mcp;
 pub mod oauth_provider;
+mod opens;
 mod pages;
 pub(crate) mod passkeys;
 mod photo;
+mod price;
 pub mod privacy;
 pub mod privacy_steps;
 pub(crate) mod provider_sign_in;
 pub(crate) mod reports;
 mod script;
+pub mod sent_files;
 pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;
 pub mod signed;
+mod table;
 pub mod test_passkeys;
 #[cfg(feature = "testing")]
 pub mod test_providers;
+mod timeline;
 mod trie;
 pub(crate) mod unsubscribe;
 pub mod uploads;
@@ -114,6 +124,7 @@ use crate::race::{First, race};
 use crate::ratelimit::Allowed;
 use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
+pub use fields::FIELDS;
 use idempotency::{Claim, Guard};
 pub use look::FONT;
 pub use script::SCRIPT;
@@ -582,6 +593,8 @@ async fn served(
         }
         return response;
     };
+    let local = magic_links::from_this_machine(host, request);
+    let request = local.as_ref().unwrap_or(request);
     let env = Env {
         seed: None,
         clock: Clock::fixed(now),
@@ -597,6 +610,9 @@ async fn served(
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
             .await;
+    if local.is_some() {
+        magic_links::named_locally(&mut response);
+    }
     crate::stream::abandon_left(&mut ctx).await;
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
@@ -635,6 +651,8 @@ async fn socket_checked(
     host: &dyn Host,
     request: &Request,
 ) -> Option<crate::socket::Close> {
+    let local = magic_links::from_this_machine(host, request);
+    let request = local.as_ref().unwrap_or(request);
     let Found::Route {
         route: Some(number),
         ..
@@ -938,8 +956,22 @@ async fn respond(
     if let Some(font) = look::font(request, executor.plan().font) {
         return font;
     }
+    if let Some(picture) = front::file(request, &app.table.pictures) {
+        return picture;
+    }
     if let Some(script) = script::file(request, app.table, executor.plan().script) {
         return script;
+    }
+    // A button that is on every page belongs to none of them.
+    if counts::is_press(request, app.table) {
+        return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
+    }
+    if language::is_pick(request, app.table) {
+        return language::pick(app, ctx, request, request_id);
+    }
+    if let Some(path) = pages::is_photo(request) {
+        return crate::boxed(|| pages::shared_photo(app, executor, ctx, request, request_id, path))
+            .await;
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything
@@ -993,6 +1025,12 @@ async fn respond(
     }
     // A page is what its route answers this request, drawn, and what is
     // sent to it goes to one of its buttons' routes (area 22).
+    if matches!(
+        found,
+        Found::Page(_) | Found::Form(_) | Found::SignIn { .. }
+    ) {
+        ctx.counts_once();
+    }
     if let Found::Page(number) = found {
         if ready.is_some() {
             reports::start(ctx, reports::Drawn::Page(number));
@@ -1047,7 +1085,7 @@ async fn limited_request(
         Some(RouteLimit::Own(own)) if !deferred || own.by == RateLimitKey::Ip => {
             own_by_address(ctx, own, request_id).await
         }
-        None if !deferred => by_address(ctx, request_id).await,
+        None if !deferred => once_by_address(ctx, request_id).await,
         _ => None,
     };
     if let Some(response) = limited {
@@ -1060,7 +1098,7 @@ async fn limited_request(
         crate::boxed(|| route_request(app, executor, ctx, request, request_id, found)).await;
     if deferred
         && !response.counted
-        && let Some(limited) = by_address(ctx, request_id).await
+        && let Some(limited) = once_by_address(ctx, request_id).await
     {
         response = limited;
     }
@@ -1077,6 +1115,30 @@ async fn limited_request(
 async fn by_address(ctx: &Ctx<'_>, request_id: &str) -> Option<Response> {
     let key = format!("address {}", client_address(ctx));
     counted(ctx, &key, ADDRESS_LIMIT, request_id).await
+}
+
+/// [`by_address`], for a route a page may be calling.
+async fn once_by_address(ctx: &mut Ctx<'_>, request_id: &str) -> Option<Response> {
+    let key = format!("address {}", client_address(ctx));
+    counted_once(ctx, key, ADDRESS_LIMIT, request_id).await
+}
+
+/// One more request for `key` against a default limit, unless a route called
+/// for the same page has counted it.
+async fn counted_once(
+    ctx: &mut Ctx<'_>,
+    key: String,
+    limit: RateLimit,
+    request_id: &str,
+) -> Option<Response> {
+    if ctx.has_counted(&key) {
+        return None;
+    }
+    let limited = counted(ctx, &key, limit, request_id).await;
+    if limited.is_none() {
+        ctx.set_counted(key);
+    }
+    limited
 }
 
 /// 429 when `request`'s address has loaded its allowance of pictures.
@@ -1623,7 +1685,7 @@ async fn run_route(
                     return response;
                 }
                 if refused.credential
-                    && let Some(limited) = by_address(ctx, request_id).await
+                    && let Some(limited) = once_by_address(ctx, request_id).await
                 {
                     return limited;
                 }
@@ -1641,7 +1703,7 @@ async fn run_route(
         // whom this one isn't, unless that has counted it already.
         if identity::carries_credential(app.table, request) && !request.socket.hook() {
             let limited = match &route.rate_limit {
-                None => by_address(ctx, request_id).await,
+                None => once_by_address(ctx, request_id).await,
                 Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                     own_by_address(ctx, own, request_id).await
                 }
@@ -1663,7 +1725,7 @@ async fn run_route(
     // counted.
     if let Some(caller) = caller.as_ref().filter(|_| !request.socket.hook()) {
         let limited = match &route.rate_limit {
-            None => counted(ctx, &caller.key, CALLER_LIMIT, request_id).await,
+            None => counted_once(ctx, caller.key.clone(), CALLER_LIMIT, request_id).await,
             Some(RouteLimit::Own(own)) if own.by == RateLimitKey::Caller => {
                 let key = format!("{} {}", own.counted, caller.key);
                 counted(ctx, &key, own.limit, request_id).await

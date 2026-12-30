@@ -4,26 +4,28 @@
 //! to the page and comes back with the next step, so a form left half done
 //! leaves nothing behind.
 
+use jadpo_std::files::shown_size;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm, PageSegment,
-    PageStep,
+    Asks, Control, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageFile, PageForm,
+    PageSegment, PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Money, Rounding, Value, money};
 
+use super::fields;
 use super::look::Sites;
 use super::pages::{
-    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
-    tag, translated, why,
+    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, message, tag, translated, why,
 };
 use super::photo;
+use super::sent_files::{self, Held, Posted, Unkept, file};
 use super::trie::Found;
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Request, Response,
-    by_address, identity, limited_request, runtime_failure,
+    identity, limited_request, once_by_address, runtime_failure,
 };
 use crate::{Ctx, Executor};
 
@@ -31,7 +33,7 @@ use crate::{Ctx, Executor};
 const STEP: &str = "_step";
 /// Which way to go: [`NEXT`], [`BACK`], [`SEND`], or [`CHANGE`] and the
 /// answer to go back to.
-const GO: &str = "_go";
+pub(super) const GO: &str = "_go";
 /// Whether the answers have all been checked once, so a changed one goes
 /// straight back to checking.
 const CHECKED: &str = "_checked";
@@ -53,8 +55,10 @@ pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
 
 /// More choices than this are a list that opens, rather than all shown.
 const SHOWN: usize = 7;
-/// Text that may be longer than this is written in a box of several lines.
-const ONE_LINE: u64 = 200;
+/// Names no longer than this are small buttons side by side, such as sizes,
+/// and there may be this many of those.
+const BRIEF: usize = 12;
+const BRIEF_SHOWN: usize = 16;
 
 /// Whose words a page is drawn in.
 #[derive(Clone, Copy)]
@@ -64,9 +68,17 @@ pub(super) struct Reader<'a> {
     pub plan: &'a LocalePlan,
 }
 
-/// What was answered, by field, as it was sent.
+/// What was answered, by field, as it was sent, and what is known of the
+/// files among it: an answer that is one is its slot's token.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Answers(Vec<(String, String)>);
+pub(super) struct Answers(Vec<(String, String)>, Files);
+
+/// The files that wait, and why any other wasn't taken.
+#[derive(Clone, Debug, Default)]
+struct Files {
+    held: Vec<Held>,
+    unkept: Vec<(String, Unkept)>,
+}
 
 impl Answers {
     /// The answers to `fields` in what a form sent; a browser sends a line's
@@ -78,14 +90,78 @@ impl Answers {
                     if several(asked) {
                         return picks(sent, &asked.name);
                     }
+                    if matches!(asked.asks, Asks::Dates) {
+                        let ends = fields::ENDS.map(|end| format!("{}.{end}", asked.name));
+                        let given = |end: String| {
+                            let (_, value) = sent.iter().find(|(name, _)| *name == end)?;
+                            Some((end, value.clone()))
+                        };
+                        return ends.into_iter().filter_map(given).collect();
+                    }
                     sent.iter()
                         .find(|(name, _)| *name == asked.name)
                         .map(|(name, value)| (name.clone(), value.replace("\r\n", "\n")))
+                        .map(|(name, value)| match asked.shown_as {
+                            // As it may be read out, or pasted from.
+                            Some(Control::Code) => (name, value.split_whitespace().collect()),
+                            _ => (name, value),
+                        })
+                        .filter(|(_, value)| !(asked.open && asked.default.as_ref() == Some(value)))
                         .into_iter()
                         .collect()
                 })
                 .collect(),
+            Files::default(),
         )
+    }
+
+    /// The answers to `fields` that the address of `request` gives, of those
+    /// it `may`: what the row someone came from had chosen.
+    pub fn chosen<'f>(
+        request: &Request,
+        may: &[String],
+        fields: impl Iterator<Item = &'f PageField>,
+    ) -> Self {
+        let mut sent = super::pages::pairs(request.query.as_deref().unwrap_or_default());
+        sent.retain(|(name, value)| !value.is_empty() && may.contains(name));
+        Answers::of(&sent, fields)
+    }
+
+    /// These, and what `starting` has for anything they don't answer.
+    pub fn over(mut self, starting: Answers) -> Self {
+        for (name, value) in starting.0 {
+            if !self.0.iter().any(|(held, _)| *held == name) {
+                self.0.push((name, value));
+            }
+        }
+        self
+    }
+
+    /// The answers to `fields` in what a form was `posted` with.
+    pub fn posted<'f>(posted: &Posted, fields: impl Iterator<Item = &'f PageField>) -> Self {
+        let files = Files {
+            held: posted.held.clone(),
+            unkept: posted.unkept.clone(),
+        };
+        Answers(Answers::of(&posted.fields, fields).0, files)
+    }
+
+    /// The file that waits for `name`.
+    fn held(&self, name: &str) -> Option<&Held> {
+        self.1
+            .held
+            .iter()
+            .find(|held| held.asked == name && held.token == self.get(name))
+    }
+
+    fn unkept(&self, name: &str) -> Option<Unkept> {
+        let mut found = self.1.unkept.iter();
+        found.find(|(held, _)| held == name).map(|(_, why)| *why)
+    }
+
+    /// `answer` to `name` as a page holds it: never a file's token.
+    fn drawn<'a>(&'a self, name: &str, answer: &'a str) -> &'a str {
+        self.held(name).map_or(answer, |held| &held.sealed)
     }
 
     /// What `fields` start as, for a button on the record or the row that was
@@ -102,6 +178,10 @@ impl Answers {
                     let ticked = all.iter().map(|one| format!("{name}.{}", text(one)));
                     out.extend(ticked.map(|name| (name, "1".to_string())));
                 }
+                Some(serde_json::Value::Object(ends)) => {
+                    let ends = ends.iter();
+                    out.extend(ends.map(|(end, held)| (format!("{name}.{end}"), text(held))));
+                }
                 Some(serde_json::Value::Bool(held)) => {
                     let held = if *held { "yes" } else { "no" };
                     out.push((name.clone(), held.to_string()));
@@ -109,7 +189,7 @@ impl Answers {
                 Some(held) => out.push((name.clone(), text(held))),
             }
         }
-        Answers(out)
+        Answers(out, Files::default())
     }
 
     /// The answer to `name`, without the space around it; empty when there
@@ -119,6 +199,17 @@ impl Answers {
             .iter()
             .find(|(held, _)| held == name)
             .map_or("", |(_, value)| value.trim())
+    }
+
+    /// How many of `fields` have an answer.
+    pub fn given(&self, fields: &[PageField]) -> usize {
+        fields
+            .iter()
+            .filter(|asked| {
+                let name = &asked.name;
+                !self.get(name).is_empty() || self.picked(name).next().is_some()
+            })
+            .count()
     }
 
     /// What was picked for `name`, which takes several, and how many of
@@ -131,9 +222,10 @@ impl Answers {
 
     /// Adds one more of what `go` names, or takes it away; whether `go` is
     /// one that does.
-    fn change(&mut self, go: &str) -> bool {
+    pub fn change(&mut self, go: &str) -> bool {
         if let Some(held) = go.strip_prefix(REMOVE) {
             self.0.retain(|(name, _)| name != held);
+            self.1.unkept.retain(|(name, _)| name != held);
             return true;
         }
         let Some(held) = go.strip_prefix(ADD) else {
@@ -154,7 +246,7 @@ impl Answers {
     fn all<'a>(&'a self, asked: &'a PageField) -> impl Iterator<Item = &'a (String, String)> {
         self.0.iter().filter(|(held, _)| {
             held.strip_prefix(asked.name.as_str())
-                .is_some_and(|rest| rest.is_empty() || (several(asked) && rest.starts_with('.')))
+                .is_some_and(|rest| rest.is_empty() || (parted(asked) && rest.starts_with('.')))
         })
     }
 }
@@ -162,7 +254,7 @@ impl Answers {
 /// What a press in a basket adds to or takes from, by the name its count is
 /// sent under.
 const ADD: &str = "add:";
-const REMOVE: &str = "remove:";
+pub(super) const REMOVE: &str = "remove:";
 
 /// The most different things one answer holds: far more than anybody picks,
 /// and few enough to draw.
@@ -276,6 +368,17 @@ pub(super) fn body<'f>(
             if several(asked) {
                 return chosen(app, asked, answers).map(|value| (asked.name.clone(), value));
             }
+            if matches!(asked.asks, Asks::Dates) {
+                let given = |(name, value): (&str, &str)| {
+                    let value = value.trim();
+                    (!value.is_empty()).then(|| (name.to_string(), value.into()))
+                };
+                let ends: serde_json::Map<_, _> =
+                    answers.picked(&asked.name).filter_map(given).collect();
+                if !ends.is_empty() {
+                    return Some((asked.name.clone(), ends.into()));
+                }
+            }
             let answer = answers.get(&asked.name);
             let value = if answer.is_empty() {
                 let nullable = matches!(
@@ -291,6 +394,11 @@ pub(super) fn body<'f>(
                         Ok(number) => number.into(),
                         Err(_) => text.into(),
                     },
+                    // A browser leaves out the seconds of a time when they
+                    // are none.
+                    (Asks::Time | Asks::Moment, text) if text.matches(':').count() == 1 => {
+                        format!("{text}:00").into()
+                    }
                     (_, text) => text.into(),
                 }
             };
@@ -385,6 +493,9 @@ impl Reader<'_> {
                 &jadpo_value::standard::MoneyOptions::default(),
             )
             .ok(),
+            Value::Record(held) if matches!(&*held.ty, "LocalTime" | "LocalDateTime") => {
+                jadpo_value::present::local_field(value, tag).ok()
+            }
             Value::Variant(at) => {
                 let words = self.app.table.enums.iter();
                 let (_, words) = words.into_iter().find(|(ty, _)| **ty == *at.ty)?;
@@ -439,15 +550,122 @@ impl Reader<'_> {
             (Asks::Flag | Asks::Value { .. } | Asks::Record(_) | Asks::Several(_), _) => {
                 "page_choice_required"
             }
+            (Asks::File(_), "required") => "page_file_required",
             (_, "required") => "page_answer_required",
             (Asks::Whole { .. } | Asks::Decimal, "type" | "format" | "malformed") => {
                 "page_answer_number"
             }
-            (Asks::Date, _) => "page_answer_date",
+            (Asks::Date | Asks::Dates | Asks::Moment, _) => "page_answer_date",
+            (Asks::Time, _) => "page_answer_time",
             (Asks::Email, "type" | "format") => "page_answer_email",
             _ => "page_answer_invalid",
         };
         self.own(key, &[])
+    }
+
+    /// What someone is told of a file that wasn't taken.
+    fn unkept(&self, file: &PageFile, why: Unkept) -> Option<String> {
+        match why {
+            Unkept::TooLarge => {
+                let limit = shown_size(file.max_size);
+                self.own("page_file_too_large", &[("limit", &limit)])
+            }
+            Unkept::WrongType => self.own("page_file_type", &[("types", &kinds(file))]),
+            Unkept::Later => self.own("page_file_later", &[]),
+        }
+    }
+
+    /// Where a file is chosen, what it may be, and the one that waits.
+    fn file(
+        &self,
+        file: &PageFile,
+        (name, id): (&str, &str),
+        around: (&str, &str),
+        answers: &Answers,
+        (mut described, wrong): (Vec<String>, bool),
+    ) -> Option<String> {
+        let (label, about) = around;
+        let limit = shown_size(file.max_size);
+        let takes = match file.types.is_empty() {
+            true => self.own("page_file_size", &[("limit", &limit)])?,
+            false => self.own(
+                "page_file_takes",
+                &[("types", &kinds(file)), ("limit", &limit)],
+            )?,
+        };
+        described.push(format!("{id}-takes"));
+        let mut waits = String::new();
+        if let Some(held) = answers.held(name) {
+            let remove = self.own("page_file_remove", &[])?;
+            let called = match held.name.is_empty() {
+                true => self.own("page_file_unnamed", &[])?,
+                false => held.name.clone(),
+            };
+            waits = format!(
+                "<p class=\"file\" id=\"{id}-held\">{}<span>{}</span> {}</p>",
+                hidden(name, &held.sealed),
+                escape_html(&called),
+                button(
+                    &format!("{REMOVE}{name}"),
+                    "link",
+                    &remove,
+                    Some(&format!("{remove}: {called}")),
+                ),
+            );
+            described.push(format!("{id}-held"));
+        }
+        let more = pointing(&described, wrong);
+        let accept: Vec<String> = file
+            .types
+            .iter()
+            .filter_map(|variant| {
+                let (_, media) = jadpo_std::FILE_TYPES
+                    .iter()
+                    .find(|(held, _)| held == variant)?;
+                Some(format!("{media},{}", endings(variant)))
+            })
+            .collect();
+        let accept = match accept.is_empty() {
+            true => String::new(),
+            false => format!(" accept=\"{}\"", accept.join(",")),
+        };
+        let most = file.max_size;
+        let over = escape_html(&self.unkept(file, Unkept::TooLarge)?);
+        Some(format!(
+            "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<p class=\"hint\" id=\"{id}-takes\">{}</p>{waits}<input type=\"file\" id=\"{id}\" name=\"{name}\"{accept} data-most=\"{most}\" data-over=\"{over}\"{more}></div>",
+            escape_html(&takes)
+        ))
+    }
+
+    /// What someone is told of the end of a range that is before its start.
+    fn too_early(&self, asked: &PageField, start: &str) -> Option<String> {
+        let key = match &asked.asks {
+            Asks::Whole { .. } | Asks::Decimal => "page_answer_too_small",
+            _ => "page_answer_too_early",
+        };
+        self.own(key, &[("limit", start)])
+    }
+
+    /// The date `sent`, as this reader is shown it.
+    fn day(&self, sent: &str) -> Option<String> {
+        self.shows(&jadpo_value::standard::builtin_text(
+            jadpo_std::Builtin::CalendarDate,
+            sent,
+        )?)
+    }
+
+    /// `answer` to `asked`, one value, as this reader is shown it.
+    fn reads(&self, asked: &PageField, answer: &str) -> Option<String> {
+        let only = Answers(
+            vec![(asked.name.clone(), answer.to_string())],
+            Files::default(),
+        );
+        let json = body(self.app, std::iter::once(asked), &only).remove(&asked.name)?;
+        let value = self
+            .app
+            .codecs
+            .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
+        self.shows(&value)
     }
 
     /// What is wrong with `answers` to `fields`, by the rules of the input
@@ -466,13 +684,36 @@ impl Reader<'_> {
             .read_fields(input, &json, &Path::default(), &mut found, &only);
         let mut out: Vec<Wrong> = Vec::new();
         for asked in fields {
+            if let Some(why) = answers.unkept(&asked.name)
+                && let Some(file) = file(asked)
+            {
+                out.push((asked.name.clone(), self.unkept(file, why)?));
+                continue;
+            }
             let Some(problem) = found
                 .iter()
                 .find(|problem| of(&problem.field) == asked.name)
             else {
+                // Nothing is before a start that is wrong itself.
+                if let Some(low) = fields::backwards(asked, answers)
+                    && let Some(start) = self.reads(asked, low)
+                {
+                    out.push((asked.name.clone(), self.too_early(asked, &start)?));
+                }
                 continue;
             };
-            out.push((asked.name.clone(), self.wrong(asked, &problem.rule)?));
+            let told = match problem.rule.as_str() {
+                "start_not_after_end" => {
+                    let start = answers.get(&format!("{}.{}", asked.name, fields::ENDS[0]));
+                    self.too_early(asked, &self.day(start)?)?
+                }
+                // One day of the two.
+                "required" if answers.picked(&asked.name).any(|(_, day)| !day.is_empty()) => {
+                    self.wrong(asked, "type")?
+                }
+                rule => self.wrong(asked, rule)?,
+            };
+            out.push((asked.name.clone(), told));
         }
         Some(out)
     }
@@ -490,8 +731,28 @@ impl Reader<'_> {
         self.picked(at, asked, answers, wrong, listed, In::Form)
     }
 
-    /// The same, drawn as what it is `within` asks for it.
+    /// The same, drawn as what it is `within` asks for it. The two ends of a
+    /// range are drawn one after the other, in one place.
     pub fn picked(
+        &self,
+        at: &str,
+        asked: &PageField,
+        answers: &Answers,
+        wrong: &[Wrong],
+        listed: &Listed,
+        within: In,
+    ) -> Option<String> {
+        let drawn = self.drawn(at, asked, answers, wrong, listed, within)?;
+        let open = if asked.low {
+            "<div class=\"range\">"
+        } else {
+            ""
+        };
+        let close = asked.from.as_ref().map_or("", |_| "</div>");
+        Some(format!("{open}{drawn}{close}"))
+    }
+
+    fn drawn(
         &self,
         at: &str,
         asked: &PageField,
@@ -522,12 +783,16 @@ impl Reader<'_> {
             ));
             described.push(format!("{id}-wrong"));
         }
-        let mut more = String::new();
-        if !described.is_empty() {
-            more = format!(" aria-describedby=\"{}\"", described.join(" "));
-        }
-        if told.is_some() {
-            more.push_str(" aria-invalid=\"true\"");
+        let more = pointing(&described, told.is_some());
+        let around = fields::Around {
+            id: &id,
+            label: &label,
+            about: &about,
+            more: &more,
+            search,
+        };
+        if let Some(control) = fields::control(*self, asked, answers, &around) {
+            return control;
         }
         let answer = answers.get(name);
         let value = escape_html(answer);
@@ -548,14 +813,25 @@ impl Reader<'_> {
                     "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}{inside}</fieldset>"
                 ));
             }
+            Asks::File(file) => {
+                let at = (name.as_str(), id.as_str());
+                let about = (label.as_str(), about.as_str());
+                return self.file(file, at, about, answers, (described, told.is_some()));
+            }
             Asks::Text => {
-                let long = self
-                    .rule(asked.codec, |rules| rules.max_length)
-                    .is_some_and(|most| most > ONE_LINE);
+                let long = fields::long(asked).is_some();
                 if long || answer.contains('\n') {
+                    let room = fields::room(*self, asked, &id)?;
+                    let (counted, more) = match room.is_empty() {
+                        true => ("", more),
+                        false => {
+                            described.push(format!("{id}-most"));
+                            (" data-counted", pointing(&described, told.is_some()))
+                        }
+                    };
                     // A browser drops one line's end after the tag.
                     return Some(format!(
-                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{more}>\n{value}</textarea></div>"
+                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{counted}{more}>\n{value}</textarea>{room}</div>"
                     ));
                 }
                 return Some(typed("type=\"text\""));
@@ -572,6 +848,9 @@ impl Reader<'_> {
                 ));
             }
             Asks::Date => return Some(typed("type=\"date\"")),
+            Asks::Time => return Some(typed("type=\"time\"")),
+            Asks::Moment => return Some(typed("type=\"datetime-local\"")),
+            Asks::Dates => return fields::dates(*self, asked, answers, &around),
             Asks::Whole { .. } => return Some(typed("type=\"text\" inputmode=\"numeric\"")),
             Asks::Decimal => return Some(typed("type=\"text\" inputmode=\"decimal\"")),
             Asks::Flag => vec![
@@ -616,14 +895,28 @@ impl Reader<'_> {
         // A picture has no place in a closed list, nor has a component.
         let pictured = options.iter().any(|(.., photo)| !photo.is_empty())
             || matches!(asks, Asks::Record(choices) if choices.component.is_some());
-        if !many && (any.is_some() || (options.len() > SHOWN && !pictured)) {
+        let brief = !many
+            && any.is_none()
+            && matches!(asks, Asks::Record(choices) if choices.component.is_none())
+            && choices_of(listed, name)
+                .iter()
+                .all(|one| one.price.is_none() && one.name.chars().count() <= BRIEF);
+        let shown = if brief { BRIEF_SHOWN } else { SHOWN };
+        if !many && (any.is_some() || (options.len() > shown && !pictured)) {
             let choose = match any {
                 Some(any) => any,
                 None => self.own("page_choose", &[])?,
             };
             let choose = escape_html(&choose);
+            let nothing = match options.len() > fields::SEARCHED {
+                true => format!(
+                    " data-search=\"{}\"",
+                    escape_html(&self.own("page_no_match", &[])?)
+                ),
+                false => String::new(),
+            };
             let mut out = format!(
-                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<select id=\"{id}\" name=\"{name}\"{more}><option value=\"\">{choose}</option>"
+                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<div class=\"combo\"><select id=\"{id}\" name=\"{name}\"{nothing}{more}><option value=\"\">{choose}</option>"
             );
             for (value, words, gone, _) in options {
                 let words = plain(&words);
@@ -634,11 +927,12 @@ impl Reader<'_> {
                     "<option value=\"{value}\"{picked}{held}>{words}</option>"
                 ));
             }
-            out.push_str("</select></div>");
+            out.push_str("</select></div></div>");
             return Some(out);
         }
+        let look = if brief { " brief" } else { "" };
         let mut out = format!(
-            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices\">"
+            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices{look}\">"
         );
         for (at, (value, words, gone, photo)) in options.into_iter().enumerate() {
             let held = if gone { " disabled" } else { "" };
@@ -807,6 +1101,15 @@ impl Reader<'_> {
                 }
                 return Some(lines.join("\n"));
             }
+            Asks::Dates => {
+                let ends = answers
+                    .picked(&asked.name)
+                    .filter(|(_, day)| !day.is_empty());
+                let days = ends
+                    .map(|(_, day)| self.day(day))
+                    .collect::<Option<Vec<_>>>()?;
+                return Some(days.join(" – "));
+            }
             _ => {}
         }
         let answer = answers.get(&asked.name);
@@ -814,6 +1117,10 @@ impl Reader<'_> {
             return Some(String::new());
         }
         match &asked.asks {
+            Asks::Whole { .. } if asked.shown_as == Some(Control::Stars) => {
+                let (_, most) = asked.limits?;
+                fields::stars(*self, answer.parse().ok()?, most)
+            }
             Asks::Flag if answer == "yes" => self.own("page_yes", &[]),
             Asks::Flag => self.own("page_no", &[]),
             Asks::Value { words, .. } => called(words, answer, self.locale, self.plan),
@@ -821,19 +1128,61 @@ impl Reader<'_> {
                 .iter()
                 .find(|choice| choice.id == answer)
                 .map(|choice| choice.name.clone()),
-            Asks::Date | Asks::Whole { .. } | Asks::Decimal => {
-                let json = body(self.app, std::iter::once(asked), answers).remove(&asked.name)?;
-                let value =
-                    self.app
-                        .codecs
-                        .read(asked.codec, &json, &Path::default(), &mut Vec::new())?;
-                self.shows(&value)
+            Asks::Date | Asks::Time | Asks::Moment | Asks::Whole { .. } | Asks::Decimal => {
+                self.reads(asked, answer)
             }
-            Asks::Text | Asks::Email | Asks::Url | Asks::Several(_) | Asks::Basket(_) => {
-                Some(answer.to_string())
-            }
+            Asks::Text
+            | Asks::Email
+            | Asks::Url
+            | Asks::Dates
+            | Asks::Several(_)
+            | Asks::Basket(_) => Some(answer.to_string()),
+            Asks::File(_) => match answers.held(&asked.name) {
+                Some(held) if !held.name.is_empty() => Some(held.name.clone()),
+                _ => self.own("page_file_unnamed", &[]),
+            },
         }
     }
+}
+
+/// How a form is sent that asks for a file among `fields`.
+pub(super) fn in_parts(fields: &[PageField]) -> &'static str {
+    match fields.iter().any(|asked| file(asked).is_some()) {
+        true => " enctype=\"multipart/form-data\"",
+        false => "",
+    }
+}
+
+/// What the kinds of file `file` takes are called, everywhere alike.
+fn kinds(file: &PageFile) -> String {
+    let called = |variant: &String| match variant.as_str() {
+        "webp" => "WebP".to_string(),
+        "json_lines" => "JSON Lines".to_string(),
+        other => other.to_uppercase(),
+    };
+    file.types.iter().map(called).collect::<Vec<_>>().join(", ")
+}
+
+/// What the names of `variant`'s files end with.
+fn endings(variant: &str) -> String {
+    match variant {
+        "jpeg" => ".jpg,.jpeg".to_string(),
+        "json_lines" => ".jsonl,.ndjson".to_string(),
+        other => format!(".{other}"),
+    }
+}
+
+/// The attributes that point what is answered with to what is said about
+/// it, and say that it is wrong.
+fn pointing(described: &[String], wrong: bool) -> String {
+    let mut out = String::new();
+    if !described.is_empty() {
+        out = format!(" aria-describedby=\"{}\"", described.join(" "));
+    }
+    if wrong {
+        out.push_str(" aria-invalid=\"true\"");
+    }
+    out
 }
 
 /// `words` without the tags this module put in it: an option holds only
@@ -850,6 +1199,12 @@ fn plain(words: &str) -> String {
         }
     }
     out
+}
+
+/// Whether `asked` is answered in parts, each sent as its name, a dot and
+/// the part's.
+fn parted(asked: &PageField) -> bool {
+    several(asked) || matches!(asked.asks, Asks::Dates)
 }
 
 /// The field of the input a problem is about: `address` for
@@ -1204,7 +1559,9 @@ async fn answered_now(
 /// `answered`.
 fn listed_above(reader: Reader<'_>, shows: &PageChecked, answered: &[u8]) -> Option<String> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
-    super::listing::laid(reader, &shows.list, &json, None, &|_| Some(String::new()))
+    super::listing::laid(reader, &shows.list, &json, (None, None), &|_| {
+        Some(String::new())
+    })
 }
 
 /// What `answered` says of `agreed`, or nothing when that is empty.
@@ -1392,7 +1749,7 @@ async fn stepped(
     let locales = executor.plan().locales;
     let locale = super::pages::locale(locales, request);
     let sites = Sites {
-        counts: super::counts::counted(app, executor, ctx, request, request_id, locale).await,
+        around: super::counts::around(app, executor, ctx, request, request_id, locale).await,
         ..Sites::new(ctx, app.table)
     };
     // A refusal that no step can put right is a page of its own.
@@ -1412,7 +1769,7 @@ async fn stepped(
     let Some(plan) = locales else {
         return refused(cant(request_id));
     };
-    if let Some(limited) = by_address(ctx, request_id).await {
+    if let Some(limited) = once_by_address(ctx, request_id).await {
         return refused(limited);
     }
     let sent = request.method == "POST";
@@ -1456,14 +1813,41 @@ async fn stepped(
         }
     }
     let reader = Reader { app, locale, plan };
-    let posted = if sent { sent_form(request) } else { Vec::new() };
+    let posted = if sent {
+        let now = |fields: &[(String, String)]| {
+            let step = fields.iter().find(|(name, _)| name == STEP);
+            step.and_then(|(_, at)| form.steps.iter().find(|step| step.name == *at))
+                .map_or_else(Vec::new, |step| step.fields.iter().collect())
+        };
+        let every = || form.steps.iter().flat_map(|step| &step.fields).collect();
+        let from = sent_files::From {
+            address: &[],
+            every: every(),
+            own: &|_| every(),
+            now: &now,
+        };
+        match crate::boxed(|| sent_files::posted(app, executor, ctx, request, request_id, from))
+            .await
+        {
+            Ok(posted) => posted,
+            Err(why) => return refused(*why),
+        }
+    } else {
+        Posted::default()
+    };
+    rekeyed.extend(posted.headers.iter().cloned());
     let field = |name: &str| {
         posted
+            .fields
             .iter()
             .find(|(held, _)| held == name)
             .map(|(_, value)| value.as_str())
     };
-    let mut answers = Answers::of(&posted, form.steps.iter().flat_map(|step| &step.fields));
+    let every = form.steps.iter().flat_map(|step| &step.fields);
+    let mut answers = match sent {
+        true => Answers::posted(&posted, every),
+        false => Answers::chosen(request, &form.chosen, every),
+    };
     // A press in a basket changes only what is in it.
     let changed = field(GO).is_some_and(|go| answers.change(go));
     let new_key = |ctx: &mut Ctx<'_>| ctx.new_id().map(|id| crate::uuid_text(&id));
@@ -1893,7 +2277,10 @@ impl Drawing<'_> {
                 if form.steps.len() > 1 {
                     let (at, of) = ((at + 1).to_string(), form.steps.len().to_string());
                     let step = reader.own("page_step", &[("step", &at), ("steps", &of)])?;
-                    above.push_str(&format!("<p class=\"step\">{}</p>", escape_html(&step)));
+                    above.push_str(&format!(
+                        "<p class=\"step\">{}</p><progress value=\"{at}\" max=\"{of}\" aria-hidden=\"true\"></progress>",
+                        escape_html(&step)
+                    ));
                 }
                 if let Some(say) = &step.words.say {
                     out.push_str(&format!("<p>{}</p>", escape_html(&reader.says(say)?)));
@@ -1902,7 +2289,11 @@ impl Drawing<'_> {
             }
             At::Check => (reader.says(&form.check)?, CHECK),
         };
-        out.push_str("<form method=\"post\">");
+        let fields = match self.at {
+            At::Step(at) => form.steps.get(at)?.fields.as_slice(),
+            At::Check => &[],
+        };
+        out.push_str(&format!("<form method=\"post\"{}>", in_parts(fields)));
         out.push_str(&hidden(STEP, name));
         out.push_str(&hidden(KEY, &self.key));
         if let Some(csrf) = self.csrf {
@@ -1919,7 +2310,8 @@ impl Drawing<'_> {
             for asked in &step.fields {
                 for (name, answer) in self.answers.all(asked) {
                     if !answer.trim().is_empty() {
-                        out.push_str(&hidden(&escape_html(name), answer.trim()));
+                        let answer = self.answers.drawn(name, answer.trim());
+                        out.push_str(&hidden(&escape_html(name), answer));
                     }
                 }
             }
@@ -1931,6 +2323,7 @@ impl Drawing<'_> {
         out.push_str("</form>");
         Some(Body {
             about: String::new(),
+            card: None,
             main: String::new(),
             above,
             title: escape_html(&title),
@@ -1948,11 +2341,9 @@ impl Drawing<'_> {
     ) -> Option<()> {
         // Pressing return in a basket goes on, as anywhere else, and never
         // adds what happens to come first.
-        if step
-            .fields
-            .iter()
-            .any(|asked| matches!(asked.asks, Asks::Basket(_)))
-        {
+        if step.fields.iter().any(|asked| {
+            matches!(asked.asks, Asks::Basket(_)) || self.answers.held(&asked.name).is_some()
+        }) {
             out.push_str(&format!(
                 "<button type=\"submit\" class=\"first\" name=\"{GO}\" value=\"{NEXT}\" tabindex=\"-1\" aria-hidden=\"true\"></button>"
             ));
@@ -2150,7 +2541,7 @@ mod tests {
         ]
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .to_vec();
-        let mut answers = Answers(picks(&sent, "lines"));
+        let mut answers = Answers(picks(&sent, "lines"), Files::default());
         let held = |answers: &Answers| -> Vec<(String, String)> {
             answers
                 .picked("lines")
@@ -2185,6 +2576,7 @@ mod tests {
                 PageSegment::Param("order_id".into()),
             ],
             from: vec![("order_id".into(), "id".into())],
+            chosen: Vec::new(),
             submit: 0,
             api: String::new(),
             steps: Vec::new(),

@@ -215,7 +215,8 @@ fn read_file(path: &Path, within: &Path) -> Result<String, String> {
     if !std::fs::metadata(path).is_ok_and(|meta| meta.is_file()) {
         return Err("it isn't a regular file".to_string());
     }
-    std::fs::read_to_string(path).map_err(|error| error.to_string())
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    crate::held_text(&display(within, path), bytes)
 }
 
 /// Loads a set of files read from anywhere, a git commit as well as the

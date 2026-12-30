@@ -886,3 +886,6 @@ photo
 picture
 # What a program does with a line of text
 print
+menu
+# A rating given in stars, `Control.stars`
+stars

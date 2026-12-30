@@ -90,6 +90,7 @@ pub fn kept_records(db: &dyn Db, project: Project) -> Kept {
             path,
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let entries = tree::members(member.block());
         if entries.is_empty() {

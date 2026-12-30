@@ -66,7 +66,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n                cook: \"Cook {name}\"\n                use_up: \"Use up {name}\" {\n                    dialog: \"Use it all up?\"\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        show: {\n            minutes: \"Minutes\" {\n                hint: \"Not counting <washing up>.\"\n            }\n            name: \"Called\"\n            source: \"From\"\n        }\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
     (
         "domains/cooking/entities/shelf.jadpo",
@@ -93,8 +93,12 @@ const FILES: &[(&str, &str)] = &[
         "use cooking/actions { time_recipe }\nuse cooking/entities { Recipe }\nuse cooking/queries { picked_recipes, shelves }\nuse cooking/types { PickRecipes, RecipeRow, ShelfView, RecipeTime }\n\n/// Recipes, by several things at once.\nroutes ApiPicks {\n    prefix: /api/picks\n\n    /// Those that fit.\n    GET / {\n        authentication: RouteAuthentication.none\n        input: PickRecipes\n        output: List<RecipeRow>\n        run: picked_recipes(input)\n    }\n\n    /// What they are kept on.\n    GET /shelves {\n        authentication: RouteAuthentication.none\n        output: List<ShelfView>\n        run: shelves()\n    }\n\n    /// Says how long one really takes, and when it is eaten.\n    POST /{recipe_id: Recipe.id}/time {\n        authentication: RouteAuthentication.none\n        input: RecipeTime\n        status: SuccessStatus.no_content\n        run: time_recipe(recipe_id, input)\n    }\n}\n",
     ),
     (
+        "domains/cooking/pages/ask_first.jadpo",
+        "/// One recipe, whose buttons ask before they do anything.\npage AskFirst {\n    path: /careful/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    show: [minutes, name, source]\n    layout: Layout.tabs\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n            button: Button.destructive\n            dialog: Dialog.center\n        }\n        time: {\n            on_press: POST /api/picks/{recipe_id}/time\n            button: Button.secondary\n            dialog: Dialog.side\n            fields: [minutes, course]\n        }\n    }\n}\n",
+    ),
+    (
         "domains/cooking/pages/see_picks.jadpo",
-        "use cooking/types { RecipeRow, ShelfView }\n\n/// Every recipe, by any of several courses and shelves.\npage SeePicks {\n    path: /picks\n    load: GET /api/picks\n    find_by: {\n        courses: {}\n        shelf_ids: {\n            from: GET /api/picks/shelves\n            name: ShelfView.label\n        }\n    }\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            time: {\n                on_press: POST /api/picks/{recipe_id}/time\n                fields: {\n                    minutes: {\n                        starts_as: RecipeRow.minutes\n                    }\n                    course: {\n                        starts_as: RecipeRow.course\n                    }\n                }\n            }\n        }\n    }\n}\n",
+        "use cooking/types { RecipeRow, ShelfView }\n\n/// Every recipe, by any of several courses and shelves.\npage SeePicks {\n    path: /picks\n    load: GET /api/picks\n    find_by: {\n        courses: {}\n        shelf_ids: {\n            from: GET /api/picks/shelves\n            name: ShelfView.label\n        }\n    }\n    sort: {\n        name: [RecipeRow.name asc]\n        slowest: [RecipeRow.minutes desc]\n    }\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            time: {\n                on_press: POST /api/picks/{recipe_id}/time\n                fields: {\n                    minutes: {\n                        starts_as: RecipeRow.minutes\n                    }\n                    course: {\n                        starts_as: RecipeRow.course\n                    }\n                }\n            }\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n            }\n            use_up: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.destructive\n                dialog: Dialog.center\n            }\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/see_cards.jadpo",
@@ -165,8 +169,8 @@ fn rows(html: &str) -> Vec<(&str, &str)> {
         .split("<li><a href=\"")
         .skip(1)
         .filter_map(|row| {
-            let (to, rest) = row.split_once("\">")?;
-            Some((to, rest.split_once("</a>")?.0))
+            let (to, rest) = row.split_once('>')?;
+            Some((to.split('"').next()?, rest.split_once("</a>")?.0))
         })
         .collect()
 }
@@ -234,6 +238,34 @@ fn several_are_ticked(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
     );
     assert_eq!(names(&opened("/picks?_sort=other").1), names(&all));
 
+    // The first button stays where it is, and so would any that asks
+    // something there. What a menu's button opens is outside the menu.
+    let (_, row) = all.split_once(">Curry</a>").expect("Curry's row");
+    let (_, menu) = row
+        .split_once("<button type=\"button\" class=\"secondary\" popovertarget=\"others-each-")
+        .expect("a menu");
+    let (menu, dialogs) = menu.split_once("</div>").expect("its end");
+    assert!(
+        menu.contains(">More</button><div popover class=\"others\" id=\"others-each-"),
+        "{menu}"
+    );
+    assert!(menu.contains(">Cook Curry</button>"), "{menu}");
+    assert!(menu.contains(">Use up Curry</button>"), "{menu}");
+    assert!(!menu.contains("Change Curry"), "{menu}");
+    assert!(dialogs.starts_with("<dialog class=\"dialog\""), "{dialogs}");
+    // Two questions stay as they are on a phone, and three fold away.
+    assert!(!all.contains("class=\"filters\""), "{all}");
+    let (_, three) = opened("/?course=dinner&most_minutes=60");
+    assert!(
+        three.contains("<details class=\"filters\"><summary>Filters <span>(2)</span></summary><form method=\"get\" class=\"find\">"),
+        "{three}"
+    );
+    let (_, wrong) = opened("/?most_minutes=soon");
+    assert!(
+        wrong.contains("<details class=\"filters\" open>"),
+        "{wrong}"
+    );
+
     // A question starts at what the row has already, and at what was sent
     // when that was refused.
     let (_, curry) = found.split_once(">Curry</a>").expect("Curry's row");
@@ -290,6 +322,60 @@ fn several_are_ticked(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
         "{html}"
     );
     assert!(!html.contains("class=\"cards\""), "{html}");
+}
+
+/// Buttons that ask first: closed until pressed, and open again beside why
+/// it was refused.
+fn buttons_ask_first(origin: &str, send: Send<'_>, sql: &dyn Fn(&str)) {
+    const RECIPE: &str = "0b9e6b1e-3f0a-4d8c-9a55-1f2f3c4d5e6f";
+    sql(&format!(
+        "UPDATE recipe SET id = '{RECIPE}', source = 'Gran & co' WHERE name = 'Curry';"
+    ));
+    let at = format!("/careful/{RECIPE}");
+    let (status, html) = send("GET", &at, &[], "");
+    assert_eq!(status, 200, "{html}");
+    for drawn in [
+        "<button type=\"button\" class=\"destructive\" command=\"show-modal\" commandfor=\"dialog-cook\" aria-haspopup=\"dialog\">Use it up</button><dialog class=\"dialog\" id=\"dialog-cook\" aria-labelledby=\"dialog-cook-title\" closedby=\"any\"><form method=\"post\"><h2 id=\"dialog-cook-title\">Use up Curry?</h2><p>It can&#39;t be undone.</p><p>Nobody else can cook it.</p>",
+        "command=\"close\" commandfor=\"dialog-cook\">Go back</button><button type=\"submit\" class=\"destructive\" name=\"_press\" value=\"",
+        "<dialog class=\"dialog side\" id=\"dialog-time\"",
+        // What is short is beside its name, and each text is a tab.
+        "<dl class=\"facts\"><div><dt><span id=\"show-minutes\">Minutes</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-minutes\" aria-labelledby=\"show-minutes\" aria-describedby=\"hint-minutes\"></button><span popover id=\"hint-minutes\">Not counting &lt;washing up&gt;.</span></dt><dd>45</dd></div></dl><div class=\"buttons\">",
+        "<div class=\"tabs\"><details name=\"tabs\" open><summary>Called</summary><div><p>Curry</p></div></details><details name=\"tabs\"><summary>From</summary><div><p>Gran &amp; co</p></div></details></div>",
+        // It isn't beside anything in there.
+        "commandfor=\"dialog-time\">Go back</button><button type=\"submit\" class=\"primary\"",
+        "/_jadpo/page-",
+    ] {
+        assert!(html.contains(drawn), "{drawn}\n{html}");
+    }
+    let (_, form) = html.split_once("id=\"dialog-time\"").expect("its dialog");
+    let held = |name: &str| {
+        let (_, rest) = form
+            .split_once(&format!("name=\"{name}\" value=\""))
+            .expect("the field");
+        rest.split_once('"').expect("its value").0
+    };
+    let press = |minutes: &str| {
+        let body = format!(
+            "minutes={minutes}&course=dinner&_key={}{minutes}&_press={}",
+            held("_key"),
+            held("_press"),
+        );
+        let headers = [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("origin", origin),
+        ];
+        send("POST", &at, &headers, &body)
+    };
+    let (status, html) = press("0");
+    assert_eq!(status, 422, "{html}");
+    assert!(
+        html.contains("closedby=\"any\" open><p class=\"refused\" role=\"alert\">"),
+        "{html}"
+    );
+    assert_eq!(html.matches("class=\"refused\"").count(), 1, "{html}");
+    assert_eq!(html.matches("closedby=\"any\">").count(), 1, "{html}");
+    assert!(!html.contains("<!--"), "{html}");
+    assert_eq!(press("45").0, 303);
 }
 
 /// The whole of what someone with no script does: looks, narrows it down,
@@ -420,7 +506,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
     assert_eq!(status, 200, "{html}");
     assert!(html.contains("<h1>Soup &amp; &lt;bread&gt;</h1>"), "{html}");
     for (name, value) in [
-        ("Course", "Starter"),
+        ("Course", "<span class=\"tag\">Starter</span>"),
         ("Minutes", "30"),
         ("Vegetarian", "Yes"),
         ("Times cooked", "0"),
@@ -462,6 +548,7 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
             || html.contains("We don&#39;t have that recipe."),
         "{html}"
     );
+    buttons_ask_first(origin, send, sql);
     several_are_ticked(origin, send, sql);
 }
 
@@ -488,4 +575,16 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
         },
         &|sql| crate::drawn_people::changed(&url, sql),
     );
+
+    // The list and how many it has come from two routes, and are one request
+    // to whoever opens the page. Another server has counted nothing yet.
+    drop(dev);
+    let dev = crate::http::Dev::start_on(&root, &url);
+    let opens = |_| {
+        let page = dev.send("GET", "/", &[], "");
+        (page.status, page.body().contains("class=\"found\""))
+    };
+    let most = jadpo_std::http::ADDRESS_LIMIT.requests;
+    assert!((0..most).map(opens).all(|page| page == (200, true)));
+    assert!((0..most).map(opens).any(|(status, _)| status == 429));
 }

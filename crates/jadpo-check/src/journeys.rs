@@ -13,10 +13,12 @@ mod button;
 pub mod components;
 mod every_page;
 mod form;
+mod front;
 mod general;
 mod kept;
 mod leave;
 mod people;
+mod records;
 
 use std::sync::Arc;
 
@@ -34,7 +36,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 12] = [
+pub const ITEMS: [&str; 14] = [
     "path",
     "load",
     "refresh_on",
@@ -44,20 +46,27 @@ pub const ITEMS: [&str; 12] = [
     "component",
     "photo",
     "show",
+    "timeline",
     "rows",
     "each",
+    "links",
     "stages",
 ];
 
 pub use self::kept::{KeptModel, kept_records};
 pub use board::{Board, SortModel};
-pub use button::{ButtonModel, Look, Moves, moves};
+pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
-pub use every_page::{PLACES, Site, has_site, site};
-pub use form::{Choices, FieldModel, FormModel, Rows, StepModel};
-pub use general::{Count, Link, Listing, Opens, PageModel, PageRead, Shows, models, pages_in};
+pub use every_page::{PLACES, Site, has_site, searched_by, site};
+pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
+pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
+pub use general::{
+    Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
+    Viewer, chosen_at, is_text, leads_out, models, pages_in,
+};
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
+pub use records::{Chart, Timeline};
 
 /// What a journey will hold, each a later chunk's.
 const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
@@ -115,6 +124,10 @@ pub struct JourneyModel {
     pub photo: Option<String>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
+    /// The stages its record has been through, shown at every stage.
+    pub timeline: Option<Timeline>,
+    /// Where else its page leads, in the order written.
+    pub links: Vec<Link>,
     /// The list it shows at every stage, a field of its record.
     pub rows: Option<Listing>,
     /// The entity it follows, and the field that holds the stage.
@@ -170,6 +183,7 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             path: file.path(db),
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let stages_span = tree::members(decl.member_list())
             .into_iter()
@@ -278,13 +292,19 @@ impl PageModel {
     }
 
     /// The fields it shows beside their names or counts by, and of what.
-    fn facts(&self) -> Vec<(&str, &str)> {
+    pub(crate) fn facts(&self) -> Vec<(&str, &str)> {
         let mut out: Vec<(&str, &str)> = Vec::new();
         let (own, facts, count) = match &self.shows {
             Shows::Record { output, facts, .. } => (output.as_str(), facts.as_slice(), None),
             Shows::List { rows, .. } => (rows.item.as_str(), [].as_slice(), None),
             Shows::Drawn { item, .. } => (item.as_str(), [].as_slice(), None),
-            Shows::Words { .. } => return out,
+            Shows::Words { sections, .. } => {
+                for (_, rows) in sections.iter().filter_map(|section| section.list.as_ref()) {
+                    let facts = rows.facts.iter();
+                    out.extend(facts.map(|name| (rows.item.as_str(), name.as_str())));
+                }
+                return out;
+            }
             Shows::Board(board) => (
                 board.item.as_str(),
                 board.facts.as_slice(),
@@ -311,6 +331,27 @@ pub fn form_address(segments: &[Segment]) -> &[Segment] {
         .take_while(|segment| matches!(segment, Segment::Fixed(_)))
         .count();
     segments.get(..fixed).unwrap_or_default()
+}
+
+/// Whether any page leads to `what` in place of showing a value.
+pub fn any_leads_out(db: &dyn Db, project: Project, what: LeadsOut) -> bool {
+    let lookup = Lookup::new(db, project);
+    let leads = |of: &str, name: &str| {
+        let fields = lookup.fields(of).unwrap_or_default();
+        let mut fields = fields.iter().filter(|field| field.name == name);
+        fields.any(|field| general::leads_out(&lookup, &field.declared) == Some(what))
+    };
+    models(db, project).any(|page| page.facts().iter().any(|(of, name)| leads(of, name)))
+        || project.files(db).iter().any(|file| {
+            journeys_in(db, project, *file).iter().any(|read| {
+                read.model.as_ref().is_some_and(|model| {
+                    model.facts.iter().any(|name| leads(&model.output, name))
+                        || model.rows.as_ref().is_some_and(|rows| {
+                            rows.facts.iter().any(|name| leads(&rows.item, name))
+                        })
+                })
+            })
+        })
 }
 
 /// Whether any page asks for something, or answers yes or no, which Jadpo
@@ -360,13 +401,38 @@ pub fn signs_in(db: &dyn Db, project: Project) -> bool {
 
 /// Whether any page has a button that leaves for another site.
 pub fn any_leaves(db: &dyn Db, project: Project) -> bool {
-    let leaves = |button: &ButtonModel| button.leaves_for.is_some();
-    models(db, project).any(|page| page.buttons().any(leaves))
+    any_button(db, project, |button| button.leaves_for.is_some())
+}
+
+/// Whether any page has a button that asks in a dialog.
+pub fn any_dialogs(db: &dyn Db, project: Project) -> bool {
+    any_button(db, project, |button| button.dialog.is_some())
+}
+
+/// Whether any row or card has more buttons than fit beside each other.
+pub fn any_others(db: &dyn Db, project: Project) -> bool {
+    models(db, project).any(|page| {
+        let cards: &[ButtonModel] = match &page.shows {
+            Shows::Board(board) => &board.buttons,
+            _ => &[],
+        };
+        let rows = page.rows().map_or(0, |rows| rows.buttons.len());
+        cards.len().max(rows) > jadpo_std::pages::BESIDE
+    })
+}
+
+/// Whether any page is searched by enough to fold away on a phone.
+pub fn any_filters(db: &dyn Db, project: Project) -> bool {
+    models(db, project).any(|page| page.find_by.len() >= jadpo_std::pages::FOLDED)
+}
+
+fn any_button(db: &dyn Db, project: Project, is: impl Fn(&ButtonModel) -> bool) -> bool {
+    models(db, project).any(|page| page.buttons().any(&is))
         || project.files(db).iter().any(|file| {
             journeys_in(db, project, *file).iter().any(|read| {
                 read.model.as_ref().is_some_and(|model| {
                     let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
-                    buttons.any(leaves)
+                    buttons.any(&is)
                 })
             })
         })
@@ -653,6 +719,8 @@ struct Reader<'a> {
     /// Every address read so far that a page leads to, the row that fills
     /// it when one does, and where that is written.
     leads: Vec<(Opens, Option<String>, Span)>,
+    /// The app's own pictures named so far, by path.
+    pictures: Vec<String>,
 }
 
 impl<'a> Reader<'a> {
@@ -924,7 +992,13 @@ impl<'a> Reader<'a> {
                 };
                 let photo = item("photo")
                     .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
+                let timeline = item("timeline")
+                    .and_then(|(_, member, key)| self.timeline(member, key.clone(), &output));
                 let rows = self.record_rows(item("rows"), item("each"), &output, segments);
+                let links = match item("links") {
+                    Some((_, member, _)) => self.links(member, false, Some(&output)),
+                    None => Vec::new(),
+                };
                 let Followed {
                     entity,
                     field,
@@ -941,6 +1015,8 @@ impl<'a> Reader<'a> {
                     component,
                     photo,
                     facts,
+                    timeline,
+                    links,
                     rows,
                     entity,
                     field,

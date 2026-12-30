@@ -8,6 +8,9 @@ A form asks for what one route takes. An answer the route has no field for
 would be thrown away, and one asked for twice leaves a question of which
 counts.
 
+An answer whose `shown_as:` or `up_to:` doesn't suit its type is refused too, as
+the page couldn't draw it.
+
 ## What it looks like
 
 The route takes `note`, and the form asks for `noet`.

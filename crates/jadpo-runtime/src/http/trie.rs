@@ -708,6 +708,7 @@ mod tests {
                 path: vec!["repairs".into()],
                 opens: Vec::new(),
                 from: Vec::new(),
+                chosen: Vec::new(),
                 submit: 0,
                 api: "main".into(),
                 steps: Vec::new(),

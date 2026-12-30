@@ -12,7 +12,9 @@ use crate::support::cli::Jadpo;
 const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
-        r#"application {
+        r#"use gallery/entities { Friend }
+
+application {
     connections: {
         pictures: {
             driver: Driver.disk
@@ -29,6 +31,46 @@ const FILES: &[(&str, &str)] = &[
 locales {
     default: Locale.en_gb
     supported: [Locale.en_gb]
+}
+
+principal {
+    user: {
+        subject: Friend.handle
+        active: Friend.welcome == true
+    }
+}
+"#,
+    ),
+    // Where it says it is, which a card of a page needs.
+    (
+        "authentication.jadpo",
+        r#"authentication {
+    browser_session: {
+        cookie: "gallery_session"
+        origin: config.site
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/handle.jadpo",
+        "/// What a friend of the gallery is called.\ntype Handle = Text {\n    min_length: 3\n    max_length: 40\n}\n",
+    ),
+    (
+        "domains/gallery/entities/friend.jadpo",
+        r#"use gallery/types { Handle }
+
+/// A friend of the gallery.
+entity Friend {
+    id: Uuid
+    handle: Handle {
+        unique: true
+    }
+    welcome: Bool
+
+    policy: {
+        read: [Access.public]
+    }
 }
 "#,
     ),
@@ -66,6 +108,73 @@ action hang_print_up(input: HangPrint) fails NoRoom -> Unit {
             artist: input.artist
             price: input.price
             picture: picture
+        }
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/actions/put_together.jadpo",
+        r#"use gallery/entities { Print, PrintNotFound }
+use gallery/queries { all_prints, print_by_id }
+use gallery/types { PrintView, SetView }
+
+/// A print beside all the others, which once cost twice as much.
+action put_together(print_id: Print.id) fails PrintNotFound -> SetView {
+    var print: PrintView = attempt print_by_id(print_id)
+    return SetView {
+        title: print.title
+        picture: print.picture
+        price: print.price
+        was_price: Print.price(print.price * 2)
+        others: all_prints()
+    }
+}
+"#,
+    ),
+    (
+        "domains/gallery/types/set_view.jadpo",
+        r#"use gallery/entities { Print }
+use gallery/types { PrintView }
+
+/// A print, and the others.
+type SetView = Output {
+    title: Print.title
+    picture: Print.picture
+    price: Print.price
+    was_price: Print.price
+    others: List<PrintView>
+}
+"#,
+    ),
+    (
+        "domains/gallery/pages/show_set.jadpo",
+        r#"use gallery/types { PrintView, SetView }
+
+/// A print and the others, to move through.
+page ShowSet {
+    path: /sets/{print_id}
+    load: GET /api/prints/{print_id}/set
+    photo: SetView.picture {
+        follows: print_id
+        more: SetView.others {
+            photo: PrintView.picture
+        }
+    }
+    price: SetView.price {
+        was: SetView.was_price
+    }
+    actions: {
+        visit: {
+            on_press: POST /api/prints/visits
+            fields: {
+                print_id: {
+                    from: GET /api/prints
+                    name: PrintView.stage
+                    photo: PrintView.picture
+                }
+                guest: {}
+            }
         }
     }
 }
@@ -277,7 +386,7 @@ page SeePrints {
     each: {
         goes_to: /prints/{print_id}
         photo: PrintView.picture
-        show: [price]
+        price: PrintView.price
     }
 }
 "#,
@@ -293,7 +402,7 @@ page ShowPrint {
     photo: PrintView.picture {
         follows: print_id
     }
-    show: [artist, price]
+    show: [artist, price, picture]
     actions: {
         visit: {
             on_press: POST /api/prints/visits
@@ -352,10 +461,10 @@ query print_by_id(print_id: Print.id) fails PrintNotFound -> PrintView {
     ),
     (
         "domains/gallery/routes/api_prints.jadpo",
-        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print }
+        r#"use gallery/actions { ask_to_visit, hang_print_up, hold_a_print, put_together }
 use gallery/entities { Print }
 use gallery/queries { all_prints, print_by_id }
-use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView }
+use gallery/types { AskVisit, HangPrint, HoldPrint, PrintView, SetView }
 
 /// Prints.
 routes ApiPrints {
@@ -392,6 +501,13 @@ routes ApiPrints {
         run: hold_a_print(input)
     }
 
+    /// One beside the others.
+    GET /{print_id: Print.id}/set {
+        authentication: RouteAuthentication.none
+        output: SetView
+        run: put_together(print_id)
+    }
+
     /// One of them.
     GET /{print_id: Print.id} {
         authentication: RouteAuthentication.none
@@ -408,6 +524,10 @@ routes ApiPrints {
         hanging: "on the wall"
         sold: "sold & gone"
     }
+    come_in: "Come <in>" {
+        say: "Free on Sundays."
+        picture: "The \"front\" door"
+    }
     see_covers: "Covers" {
         none: "The wall is bare"
     }
@@ -415,17 +535,35 @@ routes ApiPrints {
         each: "{title}" {
             say: "By {artist}, {stage}"
             photo: "The print {title}"
-            show: {
-                price: "Price"
-            }
         }
         none: "The wall is bare"
+    }
+    show_set: "{title}" {
+        say: "With all the others."
+        photo: "{title}, on its own" {
+            more: "{title}, by {artist}"
+        }
+        price: {
+            was: "Was {was_price, number, currency}"
+        }
+        actions: {
+            visit: "Come and see one" {
+                fields: {
+                    print_id: "Which print?" {
+                        none: "The wall is bare"
+                        photo: "The print {title}"
+                    }
+                    guest: "Your name"
+                }
+            }
+        }
     }
     show_print: "{title}" {
         photo: "{title}, a print by {artist}"
         show: {
             artist: "Artist"
             price: "Price"
+            picture: "The file"
         }
         actions: {
             visit: "Come and see one" {
@@ -541,7 +679,7 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         .map(|(path, text)| (*path, (*text).to_string()))
         .collect();
     let app = &mut files[0].1;
-    let mut config = String::new();
+    let mut config = String::from("    site: Url\n");
     if s3 {
         *app = app.replacen(
             "            driver: Driver.disk\n            path: \"/var/lib/gallery/pictures\"\n",
@@ -551,6 +689,16 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         config.push_str("    s3_host: Text\n    s3_key_id: Text\n    s3_secret: Text {\n        secret: true\n    }\n");
     }
     if let Some(target) = target {
+        // A built one signs nobody in, and says where it is itself.
+        *app = app
+            .replacen("use gallery/entities { Friend }\n\n", "", 1)
+            .replacen(
+                "application {\n",
+                "application {\n    site: {\n        origin: config.site\n    }\n",
+                1,
+            );
+        let end = app.find("\nprincipal {").expect("who signs in");
+        app.truncate(end);
         let (limits, counted) = match target {
             "wasm" => (
                 "        limits: {\n            driver: Driver.cloudflare_rate_limits\n            namespace: 1001\n        }\n",
@@ -570,32 +718,58 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
         );
         config.insert_str(0, "    database_url: PostgresUrl\n");
     }
-    if !config.is_empty() {
-        files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
+    files.push(("config.jadpo", format!("config {{\n{config}}}\n")));
+    if target.is_some() {
+        files.retain(|(path, _)| {
+            ![
+                "authentication.jadpo",
+                "domains/gallery/types/handle.jadpo",
+                "domains/gallery/entities/friend.jadpo",
+            ]
+            .contains(path)
+        });
+        files.push((
+            "shared/translations/en_gb.jadpo",
+            "translations {\n    site: \"The gallery\"\n}\n".into(),
+        ));
     }
+    files.push((
+        "domains/gallery/pages/come_in.jadpo",
+        "/// Where it is.\npage ComeIn {\n    path: /welcome\n    picture: \"door.png\"\n}\n"
+            .into(),
+    ));
+    files.push((
+        "domains/gallery/pictures/door.png",
+        crate::drawn_kept::png(200, 100),
+    ));
+    files.push((".env.local", format!("SITE={SITE}\n")));
     files
 }
 
 /// What a store on S3 is reached with, at `host`.
-pub(crate) fn settings(host: &str) -> [(&'static str, &str); 3] {
+pub(crate) fn settings(host: &str) -> [(&'static str, &str); 4] {
     [
+        ("SITE", SITE),
         ("S3_HOST", host),
         ("S3_KEY_ID", KEY_ID),
         ("S3_SECRET", SECRET),
     ]
 }
 
+/// Where the gallery says it is, which is never where a test asks for it.
+pub(crate) const SITE: &str = "https://gallery.example";
 pub(crate) const BUCKET: &str = "pictures";
 pub(crate) const KEY_ID: &str = "gallery-key";
 pub(crate) const SECRET: &str = "gallery-secret";
 
 /// Hangs a print and opens every page that shows its picture. `site` is
-/// that of the store its picture is kept in, when that has its own.
+/// that of the store its picture is kept in, when that has its own, and
+/// `origin` where its forms are sent from.
 pub(crate) fn each_page_shows_its_picture(
-    origin: &str,
     send: Send<'_>,
     sql: &dyn Fn(&str),
     site: Option<&str>,
+    origin: &str,
 ) {
     let (status, _, hung) = send(
         "POST",
@@ -644,6 +818,20 @@ pub(crate) fn each_page_shows_its_picture(
         assert_eq!((status, file.as_str()), (200, "hello"));
         assert!(head.contains("image/png"), "{head}");
     }
+    // A file that `show:` names is a link to it, with how big it is.
+    let html = get(&format!("/prints/{id}"));
+    let (_, file) = html
+        .split_once("<dt>The file</dt><dd><a class=\"attached\" href=\"")
+        .unwrap_or_else(|| panic!("no file: {html}"));
+    let (src, rest) = file.split_once("\">").expect("its name");
+    assert!(src.contains("/pictures/"), "{src}");
+    assert!(
+        rest.contains("</a> <small>1&nbsp;KB</small></dd>"),
+        "{rest}"
+    );
+    // Its record with none says nothing of one.
+    let bare = get(&format!("/prints/{BARE}"));
+    assert!(!bare.contains("The file"), "{bare}");
     // A component of the app's own draws one by the same link.
     let html = get("/covers");
     let found = pictures(&html);
@@ -722,9 +910,95 @@ pub(crate) fn each_page_shows_its_picture(
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].1.starts_with("The print Kelp"), "{found:?}");
     assert!(!found.iter().any(|(_, alt)| alt == own), "{found:?}");
+    a_print_among_others(&get(&format!("/sets/{id}")));
+    // One with no picture of its own has only the other's to show.
+    let html = get(&format!("/sets/{BARE}"));
+    assert!(html.contains("<div id=\"photo-1\"><div data-follows=\"print_id\"><template></template></div></div><div id=\"photo-2\"><img "), "{html}");
+    // What each costs is under its name in a list.
+    let html = get("/prints");
+    assert_eq!(html.matches("<p class=\"cost\">£40.00</p>").count(), 2);
     // Nothing is said of a picture there isn't, on its own page.
     let html = get(&format!("/sales/{BARE}"));
     assert!(!html.contains("class=\"photo\""), "{html}");
+    a_card_shows_the_picture(send, &id, site);
+}
+
+/// The picture on a card of a page, such as a message shows of a link to it,
+/// is at an address that lasts, and each time leads to a link made then.
+fn a_card_shows_the_picture(send: Send<'_>, id: &str, site: Option<&str>) {
+    let get = |path: &str| send("GET", path, &[], "");
+    let lasting = format!("/_jadpo/photo/prints/{id}");
+    let (_, _, html) = get(&format!("/prints/{id}"));
+    assert!(
+        html.contains(&format!(
+            "<meta property=\"og:image\" content=\"{SITE}{lasting}\"><meta property=\"og:image:alt\" content=\"Kelp &amp; &lt;b&gt;tide&lt;/b&gt;, a print by Una\">"
+        )),
+        "{html}"
+    );
+    let (status, head, body) = get(&lasting);
+    assert_eq!((status, body.as_str()), (302, ""), "{head}");
+    let head = head.to_string();
+    let line = |name: &str| {
+        let found = head.lines().find_map(|line| {
+            let (held, value) = line.split_once(':')?;
+            held.trim().eq_ignore_ascii_case(name).then(|| value.trim())
+        });
+        found.unwrap_or_default().to_string()
+    };
+    assert_eq!(line("cache-control"), "no-store", "{head}");
+    let link = line("location");
+    match site {
+        Some(site) => assert!(link.starts_with(&format!("{site}/{BUCKET}/")), "{link}"),
+        None => assert_eq!(get(&link).2, "hello"),
+    }
+    // Neither a print with no picture, nor one that isn't there, nor a page
+    // about one person's own, nor one that shows no record, has one.
+    let gone = "00000000-0000-4000-8000-0000000000f9";
+    for (page, shown) in [
+        (format!("/prints/{BARE}"), 200),
+        (format!("/sales/{id}"), 200),
+        ("/prints".to_string(), 200),
+        (format!("/prints/{gone}"), 404),
+    ] {
+        let (status, _, html) = get(&page);
+        assert_eq!(status, shown, "{page}: {html}");
+        assert!(!html.contains("og:image"), "{page}: {html}");
+        let (status, head, _) = get(&format!("/_jadpo/photo{page}"));
+        assert_eq!(status, 404, "{page}: {head}");
+        assert!(!head.to_lowercase().contains("location:"), "{head}");
+    }
+    // A page of words has its own picture, which is always at one address.
+    let (_, _, html) = get("/welcome");
+    let start = format!("<meta property=\"og:image\" content=\"{SITE}/_jadpo/door-");
+    let (_, rest) = html.split_once(&start).expect("its picture");
+    assert!(
+        rest.contains(".png\"><meta property=\"og:image:alt\" content=\"The &quot;front&quot; door\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta property=\"og:image:width\" content=\"200\"><meta property=\"og:image:height\" content=\"100\">"),
+        "{html}"
+    );
+    let nothing = send("POST", &lasting, &[("origin", SITE)], "");
+    assert_eq!(nothing.0, 404, "{}", nothing.2);
+}
+
+/// Several pictures to move through, what it costs and used to, and choices
+/// with short names as small buttons.
+fn a_print_among_others(html: &str) {
+    // Its own is first, then each other that has one, and again smaller.
+    let alts: Vec<String> = pictures(html).into_iter().map(|(_, alt)| alt).collect();
+    let (own, other) = (
+        "Kelp & &lt;b&gt;tide&lt;/b&gt;, on its own",
+        "Kelp & &lt;b&gt;tide&lt;/b&gt;, by Una",
+    );
+    // The first is there twice each time, once set aside for the script.
+    assert_eq!(alts[..6], [own, own, other, own, own, other], "{html}");
+    assert!(html.contains("<li><a href=\"#photo-2\"><img "), "{html}");
+    assert!(!html.contains("photo-3"), "{html}");
+    assert!(
+        html.contains(
+            "</h1><p class=\"cost\">£40.00 <s>Was £80.00</s></p><p>With all the others.</p>"
+        ),
+        "{html}"
+    );
+    assert!(html.contains("<div class=\"choices brief\">"), "{html}");
 }
 
 #[test]
@@ -748,10 +1022,10 @@ fn jadpo_dev_shows_a_picture() {
         (reply.status, reply.head(), reply.body().to_string())
     };
     each_page_shows_its_picture(
-        "http://localhost",
         send,
         &|sql| crate::drawn_people::changed(&url, sql),
         None,
+        SITE,
     );
     pictures_leave_a_visitor_their_requests(send);
 }

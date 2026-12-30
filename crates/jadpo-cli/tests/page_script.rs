@@ -7,7 +7,7 @@ use std::path::Path;
 
 use jadpo_interp::{Prepared, Program};
 use jadpo_plan::Plan;
-use jadpo_runtime::http::{Request, Response, SCRIPT};
+use jadpo_runtime::http::{FIELDS, Request, Response, SCRIPT};
 use jadpo_runtime::{Clock, Ctx, Env, NoStore};
 use jadpo_test::host::Harness;
 
@@ -69,13 +69,25 @@ pub(crate) fn has_it(html: &str, head: &str, get: &dyn Fn(&str) -> (u16, String,
     let hash = format!("sha256-{}", jadpo_value::encoding::to_base64(&hash));
     let path = path();
     let tag = format!("<script src=\"{path}\" integrity=\"{hash}\" data-page=\"");
-    assert_eq!(html.matches("<script").count(), 1, "{html}");
+    // A page that asks for something a script makes easier to give has that
+    // one too (`drawn_answers.rs`), allowed by its own hash.
+    let fields = html.contains("<script src=\"/_jadpo/fields-");
+    let theirs = match fields {
+        true => {
+            let hash = jadpo_value::hash::sha256(FIELDS.as_bytes());
+            format!(" 'sha256-{}'", jadpo_value::encoding::to_base64(&hash))
+        }
+        false => String::new(),
+    };
+    let scripts = 1 + usize::from(fields);
+    assert_eq!(html.matches("<script").count(), scripts, "{html}");
     assert!(html.contains(&tag), "{html}");
     let policy = line(head, "content-security-policy");
     assert!(
         policy.to_ascii_lowercase().ends_with(&format!(
-            "; script-src '{}'; connect-src 'self'",
-            hash.to_ascii_lowercase()
+            "; script-src '{}'{}; connect-src 'self'",
+            hash.to_ascii_lowercase(),
+            theirs.to_ascii_lowercase()
         )),
         "{policy}"
     );

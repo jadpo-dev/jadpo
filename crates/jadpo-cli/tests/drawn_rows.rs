@@ -161,7 +161,7 @@ const TRIP: &str = "/trips/00000000-0000-4000-8000-0000000000b1";
 fn row<'h>(html: &'h str, name: &str) -> &'h str {
     let (_, rows) = html.split_once("<ul class=\"rows\">").expect("rows");
     rows.split("<li>")
-        .find(|row| row.contains(&format!("<span>{name}</span>")))
+        .find(|row| row.contains(&format!(">{name}</span>")))
         .unwrap_or_else(|| panic!("no row {name}: {html}"))
 }
 
@@ -190,6 +190,9 @@ fn a_rows_button_acts_on_that_row() {
             ">Pack Tent &lt;big&gt;</button>",
             "name=\"_row.belonging_id\" value=\"00000000-0000-4000-8000-0000000000a1\"",
             "value=\"each.pack\"",
+            // Every row's button says "Pack", so each says which row is its.
+            "aria-describedby=\"row-0\">Pack",
+            " id=\"row-0\">Tent",
         ],
     );
     // What a row's button waits for is that row's own.

@@ -143,6 +143,7 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
             path: file.path(db),
             out: Vec::new(),
             leads: Vec::new(),
+            pictures: Vec::new(),
         };
         let mut read = reader.component(&decl, &item.name, domain);
         read.model = read.model.filter(|_| reader.out.is_empty());

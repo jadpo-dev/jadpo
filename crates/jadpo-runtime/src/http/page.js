@@ -22,7 +22,7 @@
   const load = notice.querySelector('button');
   const FIELDS = 'input:not([type=hidden]),select,textarea';
 
-  const COUNTS = ':is(.site,.foot) a[data-count]'; // Outside `main`.
+  const AROUND = ['.site', '.sidebar', '.foot']; // What every page has, outside `main`.
 
   const page = () => document.querySelector('main');
   const here = () => location.href.split('#')[0];
@@ -39,6 +39,9 @@
     clearTimeout(saying);
     if (shown && text === said.textContent && address === offered) return;
     offered = address;
+    // Nothing outside an open dialog can be seen or read out.
+    const over = asking();
+    if (notice.parentElement !== over) over.append(notice);
     notice.toggleAttribute('data-shown', !!shown);
     load.hidden = !address;
     // Emptied first, so the same words are announced again.
@@ -47,7 +50,58 @@
   }
   load.addEventListener('click', () => go(offered));
 
+  // ---- Dialogs
+
+  // The server draws a dialog that asks again already open. Opened from here,
+  // it also keeps the keyboard inside it, and the page behind it still.
+  const asking = () => [...document.querySelectorAll('dialog[open]')].pop() || document.body;
+  function askIn(dialog, again) {
+    dialog.toggleAttribute('data-again', !!again); // It is there already, so it doesn't move.
+    dialog.removeAttribute('open');
+    dialog.showModal();
+  }
+  // A browser that knows nothing of `command` is told what it means.
+  if (!('commandForElement' in HTMLButtonElement.prototype)) {
+    document.addEventListener('click', (event) => {
+      const button = event.target.closest?.('button[commandfor]');
+      const dialog = button && document.getElementById(button.getAttribute('commandfor'));
+      if (!dialog) return;
+      if (button.getAttribute('command') === 'close') dialog.close();
+      else if (!dialog.open) askIn(dialog);
+    });
+  }
+  // Nor does every browser close one when what is around it is pressed.
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const around = ({ target, clientX: x, clientY: y }) => {
+      if (target.localName !== 'dialog') return false;
+      const { left, right, top, bottom } = target.getBoundingClientRect();
+      return x < left || x > right || y < top || y > bottom;
+    };
+    let began = false; // Not one that was let go of there, having begun inside.
+    document.addEventListener('pointerdown', (event) => { began = around(event); });
+    document.addEventListener('click', (event) => { if (began && around(event)) event.target.close(); });
+  }
+  // The tab that is open stays so, however it is pressed. On a phone tabs fold.
+  document.addEventListener('click', (event) => {
+    const open = event.target.closest?.('.tabs > details[open] > summary');
+    if (open && getComputedStyle(open).pointerEvents === 'none') event.preventDefault();
+  });
+  const menuButton = (menu) => [...document.querySelectorAll('button[popovertarget]')].find((el) => el.getAttribute('popovertarget') === menu.id);
+  document.addEventListener('close', ({ target }) => {
+    if (target.localName !== 'dialog') return;
+    target.removeAttribute('data-again');
+    if (holds(target, notice)) document.body.append(notice);
+    // What opened it was drawn anew while it was open, or is in a menu that
+    // closed.
+    const at = document.activeElement;
+    if (at !== document.body && at.checkVisibility()) return;
+    const opener = [...document.querySelectorAll('button[commandfor]')].find((el) => el.getAttribute('commandfor') === target.id);
+    const menu = opener && up(opener, '[popover]');
+    (menu ? menuButton(menu) : opener)?.focus();
+  }, true);
+
   let left = false;
+  let going = 0; // Until when another page may be on its way.
   function go(address) {
     left = true;
     location.assign(address);
@@ -206,6 +260,20 @@
     return twin && fields(next).find((field) => field.form === twin.form && !had.has(field.name));
   }
 
+  // A time is drawn in UTC, since only the browser knows where its reader is.
+  // It is written as the server writes it, so only the hour and zone change.
+  function local(root) {
+    let format;
+    for (const el of root.querySelectorAll('time[data-local]')) {
+      try {
+        format ??= new Intl.DateTimeFormat(document.documentElement.lang, {
+          day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+        });
+        el.textContent = format.format(new Date(el.dateTime));
+      } catch { /* It says it is in UTC. */ }
+    }
+  }
+
   // The photo that follows a choice shows what someone has chosen, or the
   // page's own while that is nothing or has no picture.
   function follow(root) {
@@ -219,11 +287,39 @@
       }
       mine?.remove();
       if (theirs) el.prepend(theirs.cloneNode());
+      up(el, '#photos')?.scrollTo(0, 0); // It is the first of several.
     }
   }
 
+  // What every page has is replaced only when someone signs in or out. A link
+  // that only counts more says so where it is.
+  function surround(theirs, at) {
+    const mine = document.querySelector(AROUND[at]);
+    if (!mine || !theirs) return;
+    const [old, next] = [mine, theirs].map((root) => [...root.querySelectorAll('a,button,summary,[name=_csrf]')]);
+    if (old.length === next.length && old.every((el, n) => el.cloneNode().isEqualNode(next[n].cloneNode()))) {
+      old.forEach((el, n) => { if (el.textContent !== next[n].textContent) el.textContent = next[n].textContent; });
+      return;
+    }
+    const on = old.indexOf(document.activeElement);
+    if (mine.querySelector('.opens')?.open) theirs.querySelector('.opens')?.setAttribute('open', '');
+    mine.replaceWith(theirs);
+    if (on >= 0) next[Math.min(on, next.length - 1)]?.focus({ preventScroll: true });
+  }
+
+  // What is open behind a button closes on Escape, which leaves whoever was in
+  // it on the button, and on a press anywhere else.
+  const shut = (keep) => document.querySelectorAll('.opens[open]').forEach((el) => { if (!keep?.(el)) el.open = false; });
+  document.addEventListener('click', (event) => shut((el) => el.contains(event.target)));
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const on = document.activeElement?.closest('.opens[open]');
+    shut();
+    on?.querySelector('summary').focus();
+  });
+
   // `form` is the one just sent, when that is what brought `next`.
-  function swap({ main: next, title, counts }, form) {
+  function swap({ main: next, title, around }, form) {
     const old = page();
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
@@ -246,6 +342,8 @@
       const twin = pair(list);
       if (twin) twin.open = list.open;
     }
+    const asked = form ? [] : [...old.querySelectorAll('dialog[open]')].map(pair).filter(Boolean);
+    const opened = form ? [] : [...old.querySelectorAll('[popover]')].filter((el) => el.matches(':popover-open')).map(pair).filter(Boolean);
     const scrolled = [...old.querySelectorAll(`[id],${FIELDS}`)]
       .filter((el) => el.scrollTop || el.scrollLeft)
       .concat(kept.flatMap(([mine]) => [...mine.querySelectorAll('*')].filter((el) => el.scrollTop || el.scrollLeft)))
@@ -254,6 +352,9 @@
       const key = button.form && owed.has(pressed(button)) && keyOf(button.form);
       if (key) key.value = owed.get(pressed(button));
     }
+    // What the last press did is said for as long as it would have been.
+    const did = !form && old.querySelector(':scope>.done');
+    if (did && !next.querySelector(':scope>.done') && did.getAnimations().some((shown) => shown.playState !== 'finished')) next.prepend(did);
     // Why the last press was refused stays until the next one.
     const refused = !form && heading === newer && old.querySelector('.refused');
     if (refused && !next.querySelector('.refused')) {
@@ -264,7 +365,8 @@
         if (twin) up(twin, '.field')?.replaceWith(field);
       }
       refused.removeAttribute('role'); // It has been announced.
-      next.prepend(refused);
+      const dialog = up(refused, 'dialog');
+      ((dialog && pair(dialog)) || next).prepend(refused);
     }
 
     follow(next);
@@ -278,9 +380,12 @@
       img.replaceWith(mine);
     }
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
+    if (holds(old, notice)) document.body.append(notice);
     old.replaceWith(next);
+    for (const menu of opened) menu.showPopover({ source: menuButton(menu) });
+    for (const dialog of new Set([...asked, ...next.querySelectorAll('dialog[open]')])) askIn(dialog, true);
     document.title = title;
-    document.querySelectorAll(COUNTS).forEach((link, at) => { link.textContent = counts[at] ?? link.textContent; });
+    around.forEach(surround);
     if (form) keep(next);
     for (const [el, x, y] of scrolled) if (el) [el.scrollLeft, el.scrollTop] = [x, y];
     scrollTo({ left, top, behavior: 'instant' });
@@ -305,7 +410,11 @@
     if (selection) mark(next, selection);
 
     const news = next.textContent !== text && !why && !(mine && heading !== newer);
-    say(news && (heading === newer ? words.updated : newer));
+    const told = form && next.querySelector(':scope>.done');
+    if (told) told.removeAttribute('role'); // It is said here.
+    say(told ? told.textContent : news && (heading === newer ? words.updated : newer));
+    // On the machine it is developed on, its name starts without `__Host-`.
+    if (told) for (const start of ['__Host-', '']) document.cookie = `${start}jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax`;
     waiting();
     sweep();
   }
@@ -328,6 +437,7 @@
       const by = answer.headers.get('jadpo-page');
       // Nothing in it runs or loads until it is part of this page.
       const next = by && new DOMParser().parseFromString(html, 'text/html');
+      if (next) local(next);
       return {
         address,
         by,
@@ -337,7 +447,7 @@
         unsettled: answer.headers.has('jadpo-unsettled'),
         main: next && next.querySelector('main'),
         title: next && next.title,
-        counts: next && [...next.querySelectorAll(COUNTS)].map((link) => link.textContent),
+        around: next && AROUND.map((what) => next.querySelector(what)),
       };
     } catch {
       return null;
@@ -369,7 +479,8 @@
   // Whether taking the field away would break off what someone is doing.
   let composed = 0;
   const open = CSS.supports('selector(:open)') && ':is(select,input):open';
-  const busy = () => Date.now() < composed || (open && document.activeElement?.matches(open));
+  const listed = '[role=combobox][aria-expanded=true]'; // A long list being searched.
+  const busy = () => Date.now() < composed || !!document.activeElement?.matches(open ? `${open},${listed}` : listed);
 
   async function renew() {
     for (;;) {
@@ -382,7 +493,8 @@
       if (pressing || calling || busy()) continue;
       stale = !got || got.refused;
       if (stale) {
-        if (!waiting()) say(words.stale, true);
+        // Safari ends every request once another page has been asked for.
+        if (!waiting() && !(!got && Date.now() < going)) say(words.stale, true);
       }
       else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
       else {
@@ -693,13 +805,16 @@
     if (kept.length) flush();
     else if (stale) refresh();
   });
-  addEventListener('beforeunload', (event) => { if (kept.length && !left) event.preventDefault(); });
+  addEventListener('beforeunload', (event) => {
+    going = Date.now() + LIMIT;
+    if (kept.length && !left) event.preventDefault();
+  });
   addEventListener('pagehide', () => {
     left = true;
     loading?.abort();
   });
   addEventListener('pageshow', (event) => {
-    left = false;
+    [left, going] = [false, 0];
     follow(page()); // A browser may have ticked what was chosen before.
     if (event.persisted) refresh();
   });
@@ -774,7 +889,9 @@
 
   document.addEventListener('change', () => follow(page()));
   keep(page());
+  for (const dialog of page().querySelectorAll('dialog[open]')) askIn(dialog, true);
   follow(page());
+  local(page());
   waiting();
   flush();
   Object.defineProperty(window, 'jadpo', { value: Object.freeze({ start, refresh, component }) });

@@ -184,7 +184,15 @@ For the owner to confirm:
 | Whether what it shows must be worded | Yes, always. A picture nobody describes is lost on whoever can't see it, and is the most common fault on the web. |
 | When it is loaded | With the page. Loaded on scrolling, it could ask for a link that has already ended. |
 | How a page's photo changes with a choice (Richard, 2026-12-29) | `follows:` in the photo, naming the answer. Written rather than assumed, since a choice's picture isn't always of the same thing: the paper a present is wrapped in, say. |
-| Whether the address changes with the choice, so a link opens it chosen | Not yet. |
+| How a page has several photos (2026-12-29) | `more:` in the photo, naming a list its route returns and the file in each. A `photos:` of its own would leave two ways to write the first one, which `follows:` and a list's rows need alone. |
+| How people move through them | A strip that scrolls, and links to each part of it. It works with no script, by touch, mouse and keyboard. |
+| How a price is written | `price:`, with `was:` inside. As a named fact in `show:`, a price looks like any other detail, and an old one couldn't be crossed out. It is `price:` in a field's choices too. |
+| Whether an old price needs words | Yes. Many screen readers don't say that text is crossed out, so a page would read out two prices. |
+| When choices are small buttons | When every name is 12 characters or fewer and none has a price, up to 16 of them. Decided by Jadpo, so there is nothing to write, and one long name makes them a list again. |
+| Whether the address changes with the choice, so sharing it opens it chosen | Not yet. |
+| How a list opens a page with a choice made | `chosen: [dye_id]` beside `goes_to:`. The word waits for Richard to confirm. An address with `?dye_id={id}` in it was the other way: it would be the only address in Jadpo with a query, and would say nothing about what the page does with it. |
+| How a record's page links to another record | The placeholder in the link's address, as in a row's `goes_to:`. No new word. |
+| What an address may choose | Only a question some row's `chosen:` names, and only one answered from a list. A link can't put words in someone's form for them to send. |
 | Which other sites a page may load one from | Every store of files the app has with an address of its own, not only those of the pictures on it: a page that updates itself is held to the policy it was opened with. |
 
 ## What a page is about
@@ -194,13 +202,92 @@ For the owner to confirm:
 | Whether every page must have a `description:` | No. Its `say:` is used without one, so most pages need nothing written twice. |
 | Whether a journey has one | No. It is one person's, and a card that says what they ordered would tell whoever they send the link to. |
 
+## Asking first
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a dialog is written | `dialog: Dialog.center` or `Dialog.side` on the button that opens it. A dialog of its own would be a second thing to name, and what it holds is always what its button does. |
+| How a red button is written | `button: Button.destructive`, the name most sets of components use. |
+| Whether a red button always asks first | No. Whoever writes it knows whether the press can be undone, and a question asked every time stops being read. |
+| Whether a press outside closes one | Yes. What was typed is kept, so nothing is lost. |
+| What the button inside says | What the one outside says, never "Yes" or "OK", so it is clear without reading the question. |
+
+- **The browser opens it,** by `command` and `commandfor`, which Chrome, Firefox
+  and Safari all have since December 2025. Jadpo's script does the same in an
+  older one, so a page with a dialog is sent it.
+
+## Saying that it worked
+
+A press is answered with a redirect, so that loading the page again never sends
+it twice. What to say has to outlive that redirect, and a cookie does, with or
+without a script. It holds which button was pressed and none of its words, so
+nobody can plant a message of their own in it: the worst a made-up one can do is
+show something the app says anyway. It lasts 30 seconds, and the page that says
+it lets go of it.
+
+It is worded beside the button and has no declaration of its own, because a page
+has nothing to decide about it. Jadpo doesn't make up "Done" where there are no
+words, since most presses lead to a page that is plainly the answer.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a message after a press is written | `done:`, among the button's words. |
+| How a line for everyone is written | `notice:`, among the site's words, so changing an offer touches no page. |
+| Whether a loading shape or a turning ring is written | No. A page arrives whole, and a button knows when it is busy. |
+
+There is no word for asking about cookies: Jadpo sets none that need asking
+about, and a banner nobody needs is one more thing in the way.
+
+## Getting around
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What links down the side are called | `sidebar:`, beside `header:` and `footer:`, the name most sets of components use. |
+| How breadcrumbs are written | `breadcrumbs: true` once for the app. Addresses already say what is above what, but not every site wants them. |
+| How a search on every page is written | `search:` with the address of a page that is searched already, so there is one search and not two. |
+| Whether a choice of language is written | No. An app finished in two languages has it, since nobody could otherwise change what their browser asks for. |
+| Whether it changes the address | No. A link someone shares opens in the language of whoever follows it. Search engines are then shown one language, which an app that needs more will say. |
+
+A list of commands under a key press, as some apps have, is left out. It needs a
+script on every page and helps people who already know the app.
+
+## Menus, filters and hints
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Whether a menu is written | No. A row has one when it has more than two buttons, which Jadpo can count. |
+| Which button stays outside it | The first written, and any that asks something in the row. |
+| Whether folding a search away is written | No. Three answers or more fold on a phone and never on a wider screen. |
+| How an explanation is written | `hint:` under the field's name in the language file, the word a form's question has already. |
+| What Jadpo says for them | "More" and "Filters", which an app can word its own way. |
+
+- **The browser opens menus and hints,** by `popover` and `popovertarget`, so
+  they need no script. It puts them beside their button where it has anchor
+  positioning, and in the middle of the page where it hasn't.
+- **A dialog a menu opens is outside the menu,** which closes as the dialog
+  opens. Its focus goes back to the menu's button.
+
 ## A page of words
 
 | Question | Recommendation, to confirm |
 |---|---|
 | How it is written | A `page` with no `load:`. Another word for it would be one more to learn, for something that differs only in what it leaves out. |
 | How a long page is divided | `sections:`, names whose headings and text are in the language files, as every other word is. |
+| How folding and tabs are written | `layout: Layout.accordion` or `Layout.tabs`, one item for sections and for a record's texts. Jadpo can't tell which suits a page, so it is written. |
+| Whether opening one closes the others | No in an accordion, so two can be compared. In tabs, yes. |
 | Bold, lists and links within the text | Not yet. A language file is translated, and markup in it is easily broken. An app that wants a page laid out its own way has components. |
+
+## A front page
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where the app's own pictures are | `domains/<domain>/pictures/`, named in quotes with how they end. Nobody uploads them, so they are in the code, are reviewed with it, and need no store. |
+| What makes the top large | `picture:` on the page itself, beside its title. A picture is what a large top is for, so nothing else asks for one. |
+| The title over the picture | No, beside it. Words over a picture are hard to read on some part of it, on some screen. An app's CSS can put them there. |
+| Smaller copies for a phone | Not made. `phone:` names one, which can also be cropped to fit. Making them would need a picture library in every build. |
+| How a section gets a picture, links or records | `sections:` is a list of names, or a block that says what each has: `picture:`, `load:` with `each:`, and `links:`, the same names a page has. |
+| How many records a section shows | As many as its route returns. A number in the page would fetch more than is shown, or hide that the route has a limit of its own. |
+| When a section's route fails | The page without that section. A front page is the last that should show an error. |
 
 ## A header and footer
 
@@ -208,11 +295,47 @@ For the owner to confirm:
 |---|---|
 | Where they are declared | `application { site: }`, with `header:` and `footer:`. They belong to the whole app, as its brand colour does. |
 | Where their words are | `shared/translations/`, under `site`. A domain's file would make one domain the owner of every page. |
-| What a phone shows | The same links, on more lines. A button that opens a menu hides where someone can go, and needs a script. |
+| What a phone shows | A button, "Menu", when two or more links can go behind it. It is a `details`, which needs no script. A link with a number stays in view, since the number is why someone looks. A browser that can't show a closed `details` in a row keeps the button at every width. Waiting for Richard to confirm the word. |
+| Who sees a link | `shown_to: Viewer.signed_in` or `Viewer.signed_out`. It never decides who may open the page: that follows from its route. Waiting for Richard to confirm the names. |
+| How someone signs out from every page | A button there, `on_press:` with `goes_to:`, as a page's own button is written. Its route is the app's, so an app decides what else signing out does. Waiting for Richard to confirm. |
+| When who is signed in can't be told | The page is drawn as for someone signed out. |
 | Whether one of the links can look like a button | No. The same button on every page would draw people from what each page is for. |
 | Something in the header that changes, such as how many are in a basket (Richard, 2026-12-29) | `count:` on the link, with `from:` and `name:` as what someone agrees to has. When its route refuses or fails, the link says its plain words and the page is still drawn. |
 | What the link says with a number | Words of its own, `count:`, used when there are any. A number put after the plain words by Jadpo would read wrongly in some languages. Waiting for Richard to confirm. |
-| What it costs | One more read on every page, counted against the visitor's limit as any other. |
+| What it costs | One more read on every page. A page view is one request to whoever opens it, however many routes it calls (2026-12-29): a shop's list used three of a visitor's 120 a minute, so an office sharing an address ran out after 40 views. |
+
+## The site's icon
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where it goes | `icon.png` beside `app.jadpo`, as `app.css` is. Its name says what it is, so nothing in `site:` has to. Waiting for Richard to confirm the name. |
+| How many files | One. Browsers and phones make a large square smaller well enough. A drawing, `icon.svg`, can come later: phones don't take one for a home screen. |
+| An app with none | Has no icon. Jadpo's own would say the site is Jadpo's. |
+
+## Side by side
+
+| Question | Recommendation, to confirm |
+|---|---|
+| One word or several | `layout:` for all of them, since a page has one. `Layout.columns`, `Layout.grid` and `Layout.messages` join `Layout.accordion` and `Layout.tabs`. Waiting for Richard to confirm the names. |
+| Whose message is whose | The field that is the `id` of whoever signs in. An app would otherwise return a `Bool` that is different for each reader, which it could get wrong. |
+| How many columns | As many as fit. A number would be wrong at every other width. |
+| A map on the page | Not yet. It needs pictures from a map service, which the app's owner has to choose, may pay for, and which learns who opens the page. A link needs none of that. |
+| Which map the link opens | OpenStreetMap: no key, no account and the same everywhere. Waiting for Richard to confirm. |
+| Cookie names in development | Without `__Host-` in `jadpo dev`, when the address is this machine's own. A deployment keeps it whatever address it is asked for by. Safari takes no such cookie over plain HTTP, so a basket was always empty there. |
+
+## Showing records
+
+| Question | Recommendation, to confirm |
+|---|---|
+| When a list is a table | When `show:` has two fields or more. A page never says "table", since the same list is rows on a phone. |
+| What its headings do | They sort where `sort:` already has an order by that field. A page's words name the orders for a phone, which has no headings. |
+| What colours a tag | The journey that follows the stage. Any other enum is grey: a colour picked by its place in the list would mean nothing, and change when a value is added. |
+| How Jadpo knows a picture is of a person | The `id` beside it is the id of the entity people sign in as. Someone the app only keeps a record of, such as a customer with no account, has a square picture. |
+| `timeline:` | It names the field that lists the stages. Jadpo doesn't keep when each stage was reached, and a page can't show what its route doesn't return. Waiting for Richard to confirm the word. |
+| `chart:` with `across:` and `up:` | They say which field goes which way. Whether it is a line or bars follows from the first. Waiting for Richard to confirm the words. |
+| A chart of more than one set of numbers | Not yet. Two lines need a key and colours that everyone can tell apart, and no page needs one. |
+| Numbered pages | Not yet. A `Page` holds a cursor and no count, so nothing can say how many pages there are or open the ninth. Splitting a `List` into pages would read every row for each. It needs a `Page` that counts, which is area 6's. |
+| A tree of records | No. No page of ours has records inside records of the same kind. A list whose rows open the next page down does it with what there is, and is easier on a phone. |
 
 ## Related areas
 
@@ -223,3 +346,35 @@ For the owner to confirm:
   address clash.
 - **Area 10:** a page's words are a nested block in a language file, where
   nesting was only for enum values and plural forms.
+
+## A time in its reader's zone
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a page learns the reader's time zone | It doesn't. No browser sends it, so the page's script writes the time again in the browser, and with no script the time is in UTC and says so. |
+| Why not keep the zone in a cookie | The first page would still be wrong, and a cookie that isn't needed has to be asked for in some countries. |
+| Which times | An `Instant` in `show:`. A sentence with a time in it may be worded around UTC, and a choice's name has to match what the server answers with. |
+
+## Sending a file (chunk PG14)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Which way a file goes | Through the app, on every store, as the browser's own form sends it. A page that sent it straight to the store would need JavaScript, and a policy that lets it send to another site. A client app still sends its files straight to the store. |
+| `from:` on a file | The same word as a choice's, naming a route that gives a slot. The route is an ordinary one, so its sign-in, policy and limits are written once, for a page and a client app alike. |
+| When nothing is stored | When the sender is over a limit, the form came from another site, the page doesn't ask for the file, the route refuses it, or its size or type is wrong. When only another answer is wrong the file is kept, so nobody chooses it again. |
+| Who may use a file that waits | The browser that sent it, signed in or not, by a cookie with a random number in it. A signed-in person's file stays theirs, since only their browser has the cookie. |
+| Files waiting to be put on S3 | Held in memory, 200 MB at once on a server and 20 MB in an isolate, and refused past that with "try again". Several from one sender have half of it at most. |
+| How slowly a file may come | 300 kB in every 30 seconds, for an hour at most: a poor phone connection keeps up, and a sender who hardly sends isn't waited for. The rest of a form has 30 seconds in all. One held in memory has 20 minutes, and 5 once 10 MB has come, so a large one doesn't hold the room for long. |
+| How many files at once | Eight from one person, or one address when nobody is signed in, so an office that shares an address still can. |
+| Several files in one answer | Later. |
+| Pressing twice without JavaScript | The second press sends a second file, and is refused as a changed repeat, so the thing is done once. |
+
+## A picture for sharing (chunk PG13)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Which picture | The page's `photo:`, or its `picture:`. Nothing new is written, since a page with a picture has already said which one stands for it. |
+| Where the app's address comes from | `browser_session: { origin: }`, or `site: { origin: }` for an app that has none. Both at once are refused, so they can't differ. |
+| Who the lasting address answers | Nobody signed in, even when the request has a session. What draws a card has none, so this shows what a card will, and no session is spent on it. |
+| What it answers with | A redirect to a link made then, kept by no cache. The file still comes from its store. |
+| A journey | None. It is about one person's own. |

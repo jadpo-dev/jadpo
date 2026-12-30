@@ -430,6 +430,146 @@ test('a press sends what the browser sends, and shows the page it comes to', asy
   assert.deepEqual(bodies[1], bodies[0]);
 });
 
+test('what a press did is said once, and stays while the page is brought up to date', async () => {
+  const told = '<p class="done" role="status">In your basket</p><style>.done{animation:x 60s}@keyframes x{to{opacity:0}}</style>';
+  let pressed = 0;
+  await on(({ method }, response) => {
+    if (method === 'POST') {
+      pressed += 1;
+      response.writeHead(303, { location: '/orders/1' }).end();
+    } else drawn(response, form(''), { above: pressed === 1 ? told : '' });
+  }, async (tab) => {
+    await tab.click('#send');
+    await tab.sees(`${SAID} === "In your basket"`);
+    // Said by the page's own notice, so not twice.
+    assert.equal(await tab.see('document.querySelector(".done").hasAttribute("role")'), false);
+    pressed = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('document.querySelectorAll(".done").length'), 1);
+    // The next press has its own to say, or nothing.
+    await tab.click('#send');
+    await tab.sees('!document.querySelector(".done")');
+  });
+});
+
+// A button that asks in a dialog, as Jadpo draws one.
+const dialog = (inside, open = '', key = 'key-1') => `<div data-press><button type="button" id="ask" command="show-modal" commandfor="d">Ask</button><dialog id="d" aria-labelledby="d-title"${open ? ' open' : ''}>${open}<form method="post"><h2 id="d-title">Sure?</h2>${inside}<input type="hidden" name="_key" value="${key}"><button type="button" id="back" command="close" commandfor="d">Go back</button><button type="submit" name="_press" value="placed.x" id="send">Send</button></form></dialog></div>`;
+const MODAL = '!!document.querySelector("dialog:modal")';
+
+test('the tab that is open stays open by keyboard, and folds where tabs do', async () => {
+  for (const wide of [true, false]) {
+    const look = wide ? '<style>.tabs>details[open]>summary{pointer-events:none}</style>' : '';
+    await on((_, response) => drawn(response, `${look}<div class="tabs"><details name="t" open><summary id="one">One</summary>1</details><details name="t"><summary id="two">Two</summary>2</details></div>`), async (tab) => {
+      const open = '[...document.querySelectorAll("details[open]>summary")].map(({ id }) => id).join()';
+      await tab.see('two.focus(), two.click()');
+      assert.equal(await tab.see(open), 'two');
+      await tab.see('two.click()');
+      assert.equal(await tab.see(open), wide ? 'two' : '');
+    });
+  }
+});
+
+test('a press outside a dialog closes it where a browser leaves that to the page', async () => {
+  const draws = (_, response) => drawn(response, `<style>dialog{position:fixed;inset:0;margin:auto;width:9rem;height:9rem;padding:0}</style>${dialog(field('note', ''))}`);
+  await on(draws, async (tab) => {
+    const press = (down, up) => tab.see(`{ const at = (type, [x, y]) => document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('dialog').dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })); at('pointerdown', ${down}); at('click', ${up}); }`);
+    const [within, around] = ['[innerWidth / 2, innerHeight / 2]', '[2, 2]'];
+    await tab.click('#ask');
+    await tab.sees(MODAL);
+    await press(within, within);
+    assert.equal(await tab.see(MODAL), true);
+    // Someone selecting what they typed may let go outside.
+    await press(within, around);
+    assert.equal(await tab.see(MODAL), true);
+    await press(around, around);
+    await tab.sees(`!(${MODAL})`);
+  }, { before: 'delete HTMLDialogElement.prototype.closedBy' });
+});
+
+test('a dialog asks, stays open while the page is brought up to date and when refused, and closes once done', async () => {
+  // Then with a browser that has never heard of `command`.
+  for (const old of [false, true]) {
+    let turn = 1;
+    let refuse = true;
+    const draws = ({ method }, response) => {
+      const wrong = method === 'POST' && refuse;
+      drawn(response, `<p id="p">${turn}</p>${dialog(field('note', wrong ? 'typed' : ''), wrong ? refused('Too long') : '', `key-${asked.length}`)}`, wrong ? { status: 422 } : {});
+    };
+    await on(draws, async (tab) => {
+      if (old) {
+        await tab.see('delete HTMLButtonElement.prototype.commandForElement');
+        await tab.see('delete HTMLButtonElement.prototype.command');
+      }
+      await tab.click('#ask');
+      await tab.sees(MODAL);
+      assert.equal(await tab.see(ACTIVE), 'note');
+      await tab.click('#back');
+      await tab.sees(`!(${MODAL})`);
+      assert.equal(await tab.see(ACTIVE), 'ask');
+      await tab.click('#ask');
+      await tab.sees(MODAL);
+      await tab.type('typed');
+      turn = 2;
+      await tab.see('jadpo.refresh()');
+      assert.equal(await tab.see('p.textContent'), '2');
+      assert.equal(await tab.see(MODAL), true);
+      assert.equal(await tab.see(ACTIVE), 'note');
+      assert.equal(await tab.see(value('note')), 'typed');
+      // What is said can be heard: it is in the dialog.
+      await tab.click('#send');
+      await tab.sees('!!document.querySelector("dialog:modal > .refused")');
+      assert.equal(await tab.see('document.querySelectorAll(".refused").length'), 1);
+      assert.equal(await tab.see(value('note')), 'typed');
+      turn = 3;
+      await tab.see('jadpo.refresh()');
+      assert.equal(await tab.see('!!document.querySelector("dialog:modal > .refused")'), true);
+      refuse = false;
+      await tab.click('#send');
+      await tab.sees('!document.querySelector(".refused")');
+      assert.equal(await tab.see(MODAL), false);
+      assert.equal(await tab.see('document.querySelector("[data-notice]").parentElement.localName'), 'body');
+    });
+  }
+});
+
+test('a dialog that is still asking opens as one when the page is loaded, and a lost press says so in it', async () => {
+  let lose = false;
+  await on((request, response) => {
+    if (lose) response.destroy();
+    else drawn(response, dialog(field('note'), refused('Too long')));
+  }, async (tab) => {
+    assert.equal(await tab.see(MODAL), true);
+    lose = true;
+    await tab.click('#send');
+    await tab.sees(SHOWN);
+    assert.equal(await tab.see('document.querySelector("[data-notice]").parentElement.id'), 'd');
+    await tab.click('#back');
+    await tab.sees(`!(${MODAL})`);
+    await tab.sees('document.querySelector("[data-notice]").parentElement.localName === "body"');
+  });
+});
+
+test('a menu stays open while the page is brought up to date, and takes the focus back from its dialog', async () => {
+  let turn = 1;
+  const ask = '<button type="button" id="ask" command="show-modal" commandfor="d">Ask</button>';
+  await on((request, response) => {
+    const d = '<dialog id="d"><button type="button" id="back" command="close" commandfor="d">Go back</button></dialog>';
+    drawn(response, `<p id="p">${turn}</p><button type="button" id="more" popovertarget="m">More</button><div popover id="m">${ask}</div>${d}`);
+  }, async (tab) => {
+    await tab.click('#more');
+    await tab.sees('!!document.querySelector(":popover-open")');
+    turn = 2;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see('p.textContent'), '2');
+    assert.equal(await tab.see('!!document.querySelector(":popover-open")'), true);
+    await tab.click('#ask');
+    await tab.sees(MODAL);
+    assert.equal(await tab.see('!!document.querySelector(":popover-open")'), false);
+    await tab.click('#back');
+    await tab.sees(`(${ACTIVE}) === "more"`);
+  });
+});
+
 test('a press that ends at another address goes there', async () => {
   await on(({ method, url }, response) => {
     if (method === 'POST') response.writeHead(303, { location: '/orders/2' }).end();
@@ -753,6 +893,30 @@ test('it listens again after a drop, and catches up, but not once it may not hea
   });
 });
 
+test('a page on its way to another says nothing when it can’t be brought up to date', async () => {
+  let held;
+  let up = true;
+  await live(async (tab) => {
+    await tab.click('#send');
+    await until(() => held, 'the press');
+    up = false;
+    const before = asked.length;
+    sockets[0].tell('{}');
+    // Safari sends nothing by now, which it learns at once.
+    for (let n = 0; n < 75 && asked.length === before; n += 1) await wait(20);
+    await wait(150);
+    held.writeHead(204).end(); // It stays, so what it said can be read.
+    await wait(150);
+    assert.notEqual(await tab.see(SAID), WORDS.stale);
+  }, {
+    draws({ method }, response) {
+      if (method === 'POST') held = response;
+      else if (up) drawn(response, leaving(), { live: LIVE });
+      else response.destroy();
+    },
+  });
+});
+
 test('a page nobody is looking at waits, and one replaced by a page that does not listen stops', async () => {
   let listens = true;
   const draws = (_, response) => drawn(response, '<p>Here</p>', { live: listens ? LIVE : '' });
@@ -854,10 +1018,9 @@ test('a button that asks a bit at a time leads to what it asks for next', async 
 
 test('kept presses are tidied away when the session they were made in has gone', async () => {
   for (const next of ['bo', '']) {
-    let away = true;
     let who = 'ada';
     const draws = ({ method }, response) => {
-      if (away && method === 'POST') { response.destroy(); return; }
+      if (method === 'POST') { response.destroy(); return; }
       const token = who && `<input type="hidden" name="_csrf" value="${who}">`;
       drawn(response, keeps('a', 'a-1').replace('<button', `${token}<input id="note" name="note"><button`), { live: ` data-press${who && ` data-csrf="${who}"`}` });
     };
@@ -868,16 +1031,18 @@ test('kept presses are tidied away when the session they were made in has gone',
       await tab.sees(HELD('a'));
       // One made on another page, and something of the app's own.
       await tab.see("sessionStorage.setItem('jadpo-kept /other', sessionStorage.getItem('jadpo-kept /orders/1')), sessionStorage.setItem('theirs', '1')");
-      const posts = () => asked.filter(({ method }) => method === 'POST').length;
-      const before = posts();
-      [who, away] = [next, false];
+      who = next;
+      const before = asked.length;
       await tab.loaded(async () => {
         tab.see('location.reload()').catch(() => {});
         await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
       });
       await tab.sees(`${SAID} === '${WORDS.lost}'`);
       assert.deepEqual(await tab.see('Object.keys(sessionStorage)'), ['theirs']);
-      assert.equal(posts(), before);
+      // The page being left may try once more, which gets no answer.
+      const since = asked.slice(before);
+      const sent = since.slice(since.findIndex(({ method }) => method === 'GET')).filter(({ method }) => method === 'POST');
+      assert.equal(sent.length, 0);
       assert.equal(await tab.see(HELD('a')), false);
       assert.equal(await tab.see(value('note')), '');
       await tab.see('sessionStorage.clear()');
@@ -1165,7 +1330,7 @@ test('a page with no photo of its own shows the one picked', async () => {
 
 test('what the header counts is brought up to date with the page', async () => {
   let many = 1;
-  const top = () => `<header class="site"><nav><a href="/coats">Coats</a> <a id="basket" href="/basket" data-count>Basket (${many})</a></nav></header>`;
+  const top = () => `<header class="site"><nav><a href="/coats">Coats</a> <a id="basket" href="/basket">Basket (${many})</a></nav></header>`;
   await on((request, response) => drawn(response, `<p>${many}</p>`, { top: top() }), async (tab) => {
     await tab.see('document.getElementById("basket").focus(); window.link = document.activeElement');
     many = 2;
@@ -1174,5 +1339,58 @@ test('what the header counts is brought up to date with the page', async () => {
     // The link itself stays, with whatever was on it.
     assert.equal(await tab.see('document.activeElement === window.link'), true);
     assert.equal(await tab.see('document.querySelector("header a").textContent'), 'Coats');
+  });
+});
+
+test('who is signed in is brought up to date in the header, and a menu stays open', async () => {
+  let known = true;
+  const top = () => `<header class="site"><nav><details class="opens menu"><summary id="menu">Menu</summary><ul><li><a href="/coats">Coats</a></li>${known
+    ? '<li><a href="/account">Your account</a></li><li><form method="post" action="/_jadpo/press"><input type="hidden" name="_csrf" value="t"><button name="_press" value="header.sign_out">Sign out</button></form></li>'
+    : '<li><a href="/sign-in">Sign in</a></li>'}</ul></details></nav></header>`;
+  await on((request, response) => drawn(response, `<p>${known}</p>`, { top: top() }), async (tab) => {
+    const ends = '[...document.querySelectorAll("header a, header button")].map((el) => el.textContent).join()';
+    assert.equal(await tab.see(ends), 'Coats,Your account,Sign out');
+    await tab.see('document.querySelector("details").open = true; document.getElementById("menu").focus()');
+    known = false;
+    await tab.see('jadpo.refresh()');
+    assert.equal(await tab.see(ends), 'Coats,Sign in');
+    assert.equal(await tab.see('document.querySelector("details").open'), true);
+    assert.equal(await tab.see('document.activeElement.id'), 'menu');
+  });
+});
+
+test('a time is written where its reader is, and again when the page is brought up to date', async () => {
+  let at = ['2026-12-29T23:30:00Z', '29 December 2026 at 23:30 UTC'];
+  const inside = () => `<p><time data-local datetime="${at[0]}">${at[1]}</time></p><p id="day">29 December 2026</p><time id="own" datetime="${at[0]}">theirs</time>`;
+  const said = 'document.querySelector("time[data-local]").textContent';
+  await on((request, response) => drawn(response, inside()), async (tab) => {
+    await tab.call('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Tokyo' });
+    await tab.loaded(() => tab.see('location.reload()').catch(() => {}));
+    await tab.sees(`${said}.startsWith('30 December 2026')`);
+    assert.match(await tab.see(said), /^30 December 2026 at 0?8:30 GMT\+9$/);
+    // A day with no time is the same day everywhere, and an app's own
+    // component writes its own.
+    assert.equal(await tab.see('document.getElementById("day").textContent'), '29 December 2026');
+    assert.equal(await tab.see('document.getElementById("own").textContent'), 'theirs');
+    at = ['2026-07-01T10:00:00Z', '1 July 2026 at 10:00 UTC'];
+    await tab.see('jadpo.refresh()');
+    assert.match(await tab.see(said), /^1 July 2026 at 19:00 GMT\+9$/);
+  });
+});
+
+test('Escape and a press elsewhere close what is open behind a button', async () => {
+  const top = '<header class="site"><nav><details class="opens menu"><summary id="menu">Menu</summary><ul><li><a id="coats" href="/coats">Coats</a></li></ul></details></nav></header>';
+  await on((request, response) => drawn(response, '<p id="text">Hello</p>', { top }), async (tab) => {
+    const open = 'document.querySelector("details").open';
+    await tab.click('#menu');
+    assert.equal(await tab.see(open), true);
+    await tab.see('document.getElementById("coats").focus()');
+    await tab.see('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
+    assert.equal(await tab.see(open), false);
+    assert.equal(await tab.see('document.activeElement.id'), 'menu');
+    await tab.click('#menu');
+    assert.equal(await tab.see(open), true);
+    await tab.click('#text');
+    assert.equal(await tab.see(open), false);
   });
 });

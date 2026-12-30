@@ -289,6 +289,9 @@ impl RuntimePlan {
                 out.push(oauth.issuer.as_str());
             }
         }
+        // Where the app's pages are (area 22, "What a page is about").
+        let site = self.routes.site.as_ref();
+        out.extend(site.and_then(|site| site.origin.as_deref()));
         if let Some(crate::http::Hops::Setting(name)) = self
             .routes
             .client_address

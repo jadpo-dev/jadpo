@@ -1085,6 +1085,32 @@ impl DirectFiles for S3Store {
         )
     }
 
+    fn keep<'a>(
+        &'a self,
+        key: &'a str,
+        file: PartFile<'a>,
+        bytes: Vec<u8>,
+    ) -> LocalFuture<'a, Result<(), Refused>> {
+        Box::pin(async move {
+            let claimed = jadpo_std::FILE_TYPES
+                .iter()
+                .find(|(variant, _)| Some(*variant) == file.claimed)
+                .map_or("application/octet-stream", |(_, media)| media);
+            let mut headers = vec![("content-type".to_string(), claimed.to_string())];
+            headers.extend(file.name.map(|name| {
+                let name = encode_segment(name);
+                let said = format!("attachment; filename*=UTF-8''{name}");
+                ("content-disposition".to_string(), said)
+            }));
+            let url = self.url(&staged_key(key));
+            let request = self.signed(HttpMethod::Put, &url, headers, Some(bytes), false);
+            match self.exchange(request).await {
+                Ok(response) if ok(response.status) => Ok(()),
+                _ => Err(Refused::Unavailable),
+            }
+        })
+    }
+
     fn part<'a>(
         &'a self,
         key: &'a str,

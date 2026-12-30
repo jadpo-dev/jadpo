@@ -310,3 +310,66 @@ fn a_page_takes_the_apps_own_css() {
     let policy = header(&page, "content-security-policy");
     assert!(policy[0].contains(&named), "{policy:?}");
 }
+
+#[test]
+fn a_time_is_marked_to_be_written_where_its_reader_is() {
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    for (path, from, to) in [
+        (
+            "domains/orders/types/order_view.jadpo",
+            "    packed: Bool\n",
+            "    packed: Bool\n    ready_at: Instant\n    ready_on: CalendarDate\n",
+        ),
+        (
+            "domains/orders/actions/show_order.jadpo",
+            "        items: 1200\n",
+            "        items: 1200\n        ready_at: Instant(\"2026-12-04T23:05:00Z\")\n        ready_on: CalendarDate(\"2026-12-04\")\n",
+        ),
+        (
+            "domains/orders/journeys/place_order.jadpo",
+            "    stages: Order.stage {\n",
+            "    show: [ready_at, ready_on]\n\n    stages: Order.stage {\n",
+        ),
+        (
+            "domains/orders/translations/en_gb.jadpo",
+            "        stages: {\n",
+            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n        }\n        stages: {\n",
+        ),
+        (
+            "domains/orders/translations/en_us.jadpo",
+            "        stages: {\n",
+            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n        }\n        stages: {\n",
+        ),
+    ] {
+        let (_, text) = files
+            .iter_mut()
+            .find(|(held, _)| *held == path)
+            .expect("the file");
+        assert_eq!(text.matches(from).count(), 1, "{path}: {from}");
+        *text = text.replace(from, to);
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let html = text(&get_with(&root, ORDER, &[]));
+    // With no script it is the time in UTC, and says so.
+    assert!(
+        html.contains("<dt>Ready at</dt><dd><time data-local datetime=\"2026-12-04T23:05:00Z\">4 December 2026 at 23:05 UTC</time></dd>"),
+        "{html}"
+    );
+    // A day with no time is the same day wherever it is read.
+    assert!(
+        html.contains("<dt>Ready on</dt><dd>4 Dec 2026</dd>"),
+        "{html}"
+    );
+    // The page is sent the script that writes it, and only for that.
+    assert!(html.contains("<script src=\"/_jadpo/page-"), "{html}");
+    let (_dir, root) = project(FILES);
+    let html = text(&get_with(&root, ORDER, &[]));
+    assert!(!html.contains("<script"), "{html}");
+}

@@ -63,7 +63,7 @@ use jadpo_runtime::http::address::Target;
 use jadpo_runtime::http::{self, BODY_LIMIT, Request, Response, Worker};
 use jadpo_runtime::runner;
 use jadpo_runtime::serve::Serving;
-use jadpo_runtime::{Executor, Host};
+use jadpo_runtime::{Executor, Host, LocalFuture};
 use jadpo_std::http::RateLimitStore;
 use js_sys::Uint8Array;
 use serde_json::Value;
@@ -189,11 +189,12 @@ async fn respond(deployable: &Deployable, request: JsValue, env: JsValue, ctx: J
     if !ready(deployable, &host, &isolate).await {
         return Answer::Runtime(Box::new(http::unavailable(&host)));
     }
-    let Some(request) = read(request, &host).await else {
-        return Answer::Runtime(Box::new(http::unreadable(&host)));
-    };
     let host = Rc::new(host);
-    let response = serving(&isolate, Rc::clone(&host)).handle(&request).await;
+    let serving = serving(&isolate, Rc::clone(&host));
+    let Some(request) = read(request, &host, &serving).await else {
+        return Answer::Runtime(Box::new(http::unreadable(host.as_ref())));
+    };
+    let response = serving.handle(&request).await;
     match response.socket.as_deref() {
         Some(jadpo_runtime::socket::Socketed::Opened(opened)) => {
             match sockets::hand_over(&host, opened).await {
@@ -453,7 +454,7 @@ async fn stores_current(deployable: &Deployable, host: &WorkersHost, log: &Log) 
 /// large and never held, so the runtime answers 413. On Workers there is
 /// no connection's address: the client's comes from `CF-Connecting-IP`.
 /// `None` when it can't be read.
-async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
+async fn read(request: JsValue, host: &WorkersHost, serving: &Serving) -> Option<Request> {
     let request = request.dyn_into::<web_sys::Request>().ok()?;
     let (path, query) = target(&request.url());
     let headers = crate::fetch::listed(&request.headers());
@@ -478,6 +479,26 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
             address: None,
             too_large: false,
             stream: None,
+            socket,
+        });
+    }
+    // A form with a file in it is read a piece at a time, once whoever sent
+    // it is known to be let (area 22, "Sending a file").
+    let kind = headers.iter().find(|(name, _)| name == "content-type");
+    let kind = kind.map(|(_, kind)| kind.as_str());
+    if serving.takes_files(&request.method(), &path, kind)
+        && let Some(stream) = request.body()
+    {
+        let reader = ReadableStreamDefaultReader::new(&stream).ok()?;
+        return Some(Request {
+            method: request.method(),
+            path,
+            query,
+            headers,
+            body: Vec::new(),
+            address: None,
+            too_large: false,
+            stream: Some(http::BodyStream::new(Rc::new(Pieces(reader)))),
             socket,
         });
     }
@@ -512,6 +533,20 @@ async fn read(request: JsValue, host: &WorkersHost) -> Option<Request> {
         stream: None,
         socket,
     })
+}
+
+/// A request's body, unread.
+struct Pieces(ReadableStreamDefaultReader);
+
+impl http::BodySource for Pieces {
+    fn next(&self) -> LocalFuture<'_, Option<Result<Vec<u8>, ()>>> {
+        Box::pin(async move {
+            crate::fetch::piece(&self.0)
+                .await
+                .map_err(|_| ())
+                .transpose()
+        })
+    }
 }
 
 /// A request's URL as its path, percent-encoded as sent, and its query

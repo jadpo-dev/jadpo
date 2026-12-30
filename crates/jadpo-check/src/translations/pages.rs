@@ -28,8 +28,8 @@ use super::exchange::string_literal;
 use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
-    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Shows, asked_type,
-    components, components_in, has_site, journeys_in, pages_in, site,
+    Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Price, Shows,
+    Timeline, asked_type, components, components_in, has_site, journeys_in, pages_in, site,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -114,13 +114,37 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
         &nothing,
         "What the site is called, at the top of every page.".to_string(),
     );
-    for (place, links) in PLACES.iter().zip([&read.header, &read.footer]) {
+    say(
+        format!("{SITE}.notice"),
+        Kind::PageText,
+        &nothing,
+        "What is said to everyone above the site's name, such as an offer.".to_string(),
+    );
+    if read.search.is_some() {
+        say(
+            format!("{SITE}.search"),
+            Kind::PageWords,
+            &nothing,
+            "What the search at the top of every page is for.".to_string(),
+        );
+    }
+    for (place, links) in PLACES
+        .iter()
+        .zip([&read.header, &read.sidebar, &read.footer])
+    {
         for link in links {
             say(
                 format!("{SITE}.{place}.{}", link.name),
                 Kind::PageWords,
                 &nothing,
-                format!("The link `{}` in the {place} of every page.", link.name),
+                format!(
+                    "The {} `{}` in the {place} of every page.",
+                    match link.on_press {
+                        Some(_) => "button",
+                        None => "link",
+                    },
+                    link.name
+                ),
             );
             let Some(count) = &link.count else {
                 continue;
@@ -233,7 +257,10 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             form_words(&lookup, &key, &symbol.name, form, &mut say);
         }
         fact_words(&key, &symbol.name, &model.facts, &mut say);
+        fact_hints(&key, &symbol.name, &model.facts, &mut say);
+        timeline_words(&key, &symbol.name, model.timeline.as_ref(), &mut say);
         let shown = written(&lookup, &model.output);
+        link_words(&key, &symbol.name, &model.links, &shown, &mut say);
         photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         if let Some(rows) = &model.rows {
             row_words(&lookup, &key, &symbol.name, rows, &mut say);
@@ -317,6 +344,7 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                         format!("Why {of} can't be pressed yet."),
                     );
                 }
+                dialog_words(&label, &of, button, &shown, &mut say);
                 field_words(&lookup, &label, &symbol.name, &button.fields, &mut say);
             }
         }
@@ -367,6 +395,26 @@ fn photo_words(
     }
 }
 
+/// What is said of the price a record had before, beside the one it has.
+fn price_words(
+    key: &str,
+    page: &str,
+    price: Option<&Price>,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if price.is_some_and(|price| price.was.is_some()) {
+        say(
+            format!("{key}.price.was"),
+            Kind::PageWords,
+            about,
+            format!(
+                "What the old price on the page `{page}` is, for whoever can't see the line through it."
+            ),
+        );
+    }
+}
+
 /// What each of a page's facts is called.
 fn fact_words(
     key: &str,
@@ -385,6 +433,51 @@ fn fact_words(
             Kind::PageWords,
             &nothing,
             format!("What `{fact}` is called on the page `{page}`."),
+        );
+    }
+}
+
+/// What the stages a page's record has been through are called together.
+fn timeline_words(
+    key: &str,
+    page: &str,
+    timeline: Option<&Timeline>,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if timeline.is_none() {
+        return;
+    }
+    say(
+        format!("{key}.timeline"),
+        Kind::PageWords,
+        &Shown {
+            of: page.to_string(),
+            fields: Vec::new(),
+            ..Shown::default()
+        },
+        format!("The heading over the stages a record has been through, on the page `{page}`."),
+    );
+}
+
+/// What explains each of a page's facts, which one about a row has no room
+/// for.
+fn fact_hints(
+    key: &str,
+    page: &str,
+    facts: &[String],
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    for fact in facts {
+        say(
+            format!("{key}.show.{fact}.hint"),
+            Kind::PageText,
+            &nothing,
+            format!("What explains `{fact}` on the page `{page}`, a press away."),
         );
     }
 }
@@ -412,6 +505,7 @@ fn row_words(
         format!("The text under each row of the page `{page}`."),
     );
     photo_words(&key, page, rows.photo.as_ref(), &row, say);
+    price_words(&key, page, rows.price.as_ref(), &row, say);
     fact_words(&key, page, &rows.facts, say);
     for button in &rows.buttons {
         button_words(lookup, &key, page, button, &row, say);
@@ -510,6 +604,21 @@ fn general_words(
     if let Some(rows) = model.rows() {
         row_words(lookup, key, page, rows, say);
     }
+    timeline_words(key, page, model.timeline.as_ref(), say);
+    if model.chart.is_some() {
+        for (part, what) in [
+            ("chart", "What the chart is of"),
+            ("chart.across", "What the chart goes along"),
+            ("chart.up", "What the chart's numbers are"),
+        ] {
+            say(
+                format!("{key}.{part}"),
+                Kind::PageWords,
+                &nothing,
+                format!("{what}, on the page `{page}`."),
+            );
+        }
+    }
     for order in &model.sort {
         say(
             format!("{key}.sort.{}", order.name),
@@ -564,8 +673,19 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
-        Shows::Words { sections } => {
-            for section in sections {
+        Shows::Words { picture, sections } => {
+            if picture.is_some() {
+                say(
+                    format!("{key}.picture"),
+                    Kind::PageWords,
+                    &nothing,
+                    format!(
+                        "What the picture on the page `{page}` shows, for whoever can't see it."
+                    ),
+                );
+            }
+            for held in sections {
+                let section = &held.name;
                 let key = format!("{key}.sections.{section}");
                 say(
                     key.clone(),
@@ -579,24 +699,87 @@ fn general_words(
                     &nothing,
                     format!("The text of the section `{section}` of the page `{page}`."),
                 );
+                if held.picture.is_some() {
+                    say(
+                        format!("{key}.picture"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "What the picture in the section `{section}` of the page `{page}` shows, for whoever can't see it."
+                        ),
+                    );
+                }
+                if let Some((_, rows)) = &held.list {
+                    row_words(lookup, &key, page, rows, say);
+                    say(
+                        format!("{key}.none"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "What the section `{section}` of the page `{page}` says with nothing to list."
+                        ),
+                    );
+                }
+                for Link { name, .. } in &held.links {
+                    say(
+                        format!("{key}.links.{name}"),
+                        Kind::PageWords,
+                        &nothing,
+                        format!(
+                            "The link `{name}` in the section `{section}` of the page `{page}`."
+                        ),
+                    );
+                }
             }
         }
         Shows::Record {
             photo,
+            more,
+            price,
             facts,
             buttons,
             ..
         } => {
             photo_words(key, page, photo.as_ref(), &about, say);
+            if let Some(more) = more {
+                say(
+                    format!("{key}.photo.more"),
+                    Kind::PageWords,
+                    &written(lookup, &more.item),
+                    format!(
+                        "What each photo after the first on the page `{page}` shows, for whoever can't see it."
+                    ),
+                );
+            }
+            price_words(key, page, price.as_ref(), &about, say);
             fact_words(key, page, facts, say);
+            fact_hints(key, page, facts, say);
             presses(key, buttons, &about, say);
         }
     }
-    for Link { name, .. } in &model.links {
+    link_words(key, page, &model.links, &about, say);
+}
+
+/// What each of a page's own `links` says, `about` its record.
+fn link_words(
+    key: &str,
+    page: &str,
+    links: &[Link],
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    let nothing = Shown {
+        of: page.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    for Link { name, opens, .. } in links {
+        // Only one about the record is never there without it.
+        let gives = if opens.is_some() { about } else { &nothing };
         say(
             format!("{key}.links.{name}"),
             Kind::PageWords,
-            &nothing,
+            gives,
             format!("The link `{name}` on the page `{page}`."),
         );
     }
@@ -665,7 +848,47 @@ fn button_words(
             format!("Why {of} can't be pressed yet."),
         );
     }
+    // One that leaves for another site is answered there.
+    if button.on_press.is_some() && button.leaves_for.is_none() {
+        say(
+            format!("{label}.done"),
+            Kind::PageText,
+            &Shown {
+                of: page.to_string(),
+                ..Shown::default()
+            },
+            format!("What whoever pressed {of} is told once it has worked."),
+        );
+    }
+    dialog_words(&label, &of, button, about, say);
     field_words(lookup, &label, page, &button.fields, say);
+}
+
+/// What the dialog that a button opens says, worded under the button's own
+/// `label`.
+fn dialog_words(
+    label: &str,
+    of: &str,
+    button: &ButtonModel,
+    about: &Shown,
+    say: &mut impl FnMut(String, Kind, &Shown, String),
+) {
+    if button.dialog.is_none() {
+        return;
+    }
+    let title = format!("{label}.dialog");
+    say(
+        title.clone(),
+        Kind::PageWords,
+        about,
+        format!("The title of the dialog that {of} opens."),
+    );
+    say(
+        format!("{title}.{SAY}"),
+        Kind::PageText,
+        about,
+        format!("The text under the title of the dialog that {of} opens."),
+    );
 }
 
 /// What a wording can write: the fields of the type of this name.

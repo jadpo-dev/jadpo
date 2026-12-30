@@ -76,6 +76,8 @@ pub(crate) struct Trail {
     created: Vec<Value>,
     /// What the page's route answered, for the stage it is at.
     answer: Vec<u8>,
+    /// What a form with a file in it was sent with, but for its files.
+    posted: Vec<(String, String)>,
     language: &'static str,
     /// What was done, and the call to replay, once it is answered and there
     /// is something to say of it.
@@ -170,6 +172,14 @@ impl Call {
     }
 }
 
+/// Keeps what a form with a file in it was sent with, which its request's
+/// body doesn't hold.
+pub(super) fn posted(ctx: &mut Ctx<'_>, fields: &[(String, String)]) {
+    if let Some(trail) = ctx.trail_mut() {
+        trail.posted = fields.to_vec();
+    }
+}
+
 /// Starts following a request for a page. Out of line, as is all of this,
 /// so answering any other request keeps no room for it.
 #[cold]
@@ -188,6 +198,7 @@ pub(super) fn start(ctx: &mut Ctx<'_>, drawn: Drawn) {
         begun: (0, 0, 0),
         changed: Vec::new(),
         more_changed: None,
+        posted: Vec::new(),
         created: Vec::new(),
         answer: Vec::new(),
         language: "en",
@@ -617,21 +628,42 @@ fn page(
 /// a date by, or is searched by, with the limits each is asked with.
 type Asked<'a> = BTreeMap<&'a str, Vec<Held>>;
 
-fn asked<'a>(app: &App<'a>) -> Asked<'a> {
+/// Every answer the pages and the forms of the app ask for.
+fn every<'a>(app: &App<'a>) -> impl Iterator<Item = &'a PageField> {
     let pages = app.table.pages.iter().flat_map(|page| {
         let buttons = page.stages.iter().flat_map(|stage| &stage.buttons);
         let searched = page.find.iter().flat_map(|find| &find.fields);
         buttons.flat_map(|button| &button.fields).chain(searched)
     });
     let forms = app.table.forms.iter();
-    let forms = forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields));
+    pages.chain(forms.flat_map(|form| form.steps.iter().flat_map(|step| &step.fields)))
+}
+
+fn asked<'a>(app: &App<'a>) -> Asked<'a> {
     let mut asked = Asked::new();
-    for field in pages.chain(forms) {
+    for field in every(app) {
         if matches!(field.asks, Asks::Whole { .. } | Asks::Decimal | Asks::Date) {
             asked
                 .entry(field.name.as_str())
                 .or_default()
                 .push(Held::of(rules(app, field.codec)));
+        }
+    }
+    // Those of a time or a date range are its parts.
+    let parts = |asks: &Asks| -> &'static [&'static str] {
+        match asks {
+            Asks::Time => &["hour", "minute", "second"],
+            Asks::Moment => &["date", "hour", "minute", "second"],
+            Asks::Dates => &["start", "end"],
+            _ => &[],
+        }
+    };
+    for field in every(app) {
+        for part in parts(&field.asks) {
+            asked
+                .entry(part)
+                .or_default()
+                .push(Held::of(std::iter::empty()));
         }
     }
     // What a component's script sends was typed or chosen there too.
@@ -759,8 +791,9 @@ fn answers(
                 asks => asks,
             };
             let kind = match asks {
-                Asks::Text | Asks::Email | Asks::Url => Some(Kind::Text),
+                Asks::Text | Asks::Email | Asks::Url | Asks::File(_) => Some(Kind::Text),
                 Asks::Date => Some(Kind::Date),
+                Asks::Time | Asks::Moment | Asks::Dates => Some(Kind::Text),
                 Asks::Whole { .. } | Asks::Decimal => Some(Kind::Number),
                 Asks::Flag if matches!(text.as_str(), "yes" | "no") => None,
                 Asks::Value { values, .. } if values.contains(text) => None,
@@ -861,6 +894,7 @@ impl Doing {
     fn of(app: &App<'_>, trail: &Trail, request: &Request) -> Doing {
         let sent = request.method == "POST";
         let form = match sent && request.body.len() <= super::BODY_LIMIT {
+            _ if !trail.posted.is_empty() => trail.posted.clone(),
             true => super::pages::form(request),
             false => Vec::new(),
         };

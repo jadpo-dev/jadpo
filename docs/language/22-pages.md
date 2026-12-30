@@ -269,6 +269,10 @@ nothing more to say is `bicycle: {}`. An enum needs no `from:`, since its
 values are the choices, by the words the language files give them
 ([Enums with wording](10-configuration-and-time.md#enums-with-wording)).
 
+Choices whose names are all 12 characters or fewer, such as sizes, are small
+buttons side by side, with `left:` underneath and any photo above. With a longer
+name or a `price:`, they are a list, one under another.
+
 An answer can be several things:
 
 | The field's type | What the page shows |
@@ -463,6 +467,9 @@ someone must be told that it changed, use `agrees_to:` too.
   `from:` is a field of the same type that an earlier step asks for and that
   can't be left out, or something the browser
   [keeps](#kept-between-visits). When both have the name, the answer is used.
+- **An answer suits what `shown_as:` says,** and `up_to:` names the next answer,
+  of the same type
+  ([Sliders, stars and codes](#sliders-stars-and-codes)).
 - **What someone agrees to can be read and sent.** It is text, a number, money
   or a date that is never empty, and the route takes the same type.
 - **`back_to: check` shows something new,** so the form has `agrees_to:` or
@@ -569,6 +576,141 @@ block, it also goes back to that answer.
 The compiler can't tell which failure `needs:` prevents, so it takes your word
 for one.
 
+## Asking first
+<!-- topic: asking-first -->
+
+A button can ask before it does anything. `dialog:` opens a panel over the page
+with what the button is about to do, whatever it has to ask, and a way out:
+
+```jadpo fragment
+page ShowOrder {
+    path: /orders/{order_id}
+    load: GET /api/orders/{order_id}
+    actions: {
+        cancel: {
+            on_press: POST /api/orders/{order_id}/cancel
+            button: Button.destructive
+            dialog: Dialog.center
+        }
+        change: {
+            on_press: POST /api/orders/{order_id}/change
+            button: Button.secondary
+            dialog: Dialog.side
+            fields: [deliver_to, note]
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `button: Button.destructive` | Draws the button in red, for one that deletes or cancels. |
+| `dialog: Dialog.center` | Asks in the middle of the page, for a short question such as "Cancel this order?" |
+| `dialog: Dialog.side` | Asks in a panel at the side, for a longer form that leaves the page in sight. |
+
+On a phone both come up from the bottom. Their words are the button's:
+
+```jadpo fragment
+actions: {
+    cancel: "Cancel the order" {
+        dialog: "Cancel your order for {total}?" {
+            say: "We'll send your money back today."
+        }
+    }
+    change: "Change it" {
+        dialog: "Change your order"
+        fields: {
+            deliver_to: "Deliver to"
+            note: "Anything we should know"
+        }
+    }
+}
+```
+
+- **The button inside says what the first one did,** beside "Go back", which
+  changes nothing. So do Escape and a press outside the dialog. What someone had
+  typed is there if they open it again.
+- **It stays open until the server has answered.** When a press is refused, it
+  says why in the dialog, with what was typed.
+- **A row's button can have one,** and its title can name the row: "Remove
+  {name}?"
+- **It keeps the keyboard and a screen reader inside it** while it is open, and
+  puts them back on the button they left.
+- **It opens without JavaScript** in browsers from 2026 on. In an older one,
+  [Jadpo's script](#pages-with-a-script) opens it. The script is also what lets a
+  press outside close it in Safari.
+
+`dialog:` can't be with `keep_offline: true`, whose press may wait minutes for
+its answer. A link never has `Button.destructive`, since it only opens a page.
+
+Ask first when someone could lose something. When a press is easily undone, let
+it happen: people stop reading a question they are always asked.
+
+## Saying that it worked
+<!-- topic: saying-it-worked -->
+
+After a press, whoever pressed the button wants to know that it worked. A button
+says so with `done:`, among its words:
+
+```jadpo fragment
+translations {
+    show_mug: "{name}" {
+        actions: {
+            add: "Add to basket" {
+                done: "Added to your basket"
+            }
+        }
+    }
+}
+```
+
+- **It is said on the page that comes next,** whether that is the same page or
+  the one the button `goes_to:`. It is at the bottom of the screen for eight
+  seconds, stays while a pointer is over it, and is read out by a screen reader.
+- **It is said once,** with or without a script. A page loaded again doesn't
+  repeat it.
+- **It is optional.** With no `done:`, the page that comes next is the answer. A
+  button that is refused says [why](#buttons) instead.
+- **It writes no fields,** so it is the same for every press of the button.
+- **A button that `leaves_for:` another site has none,** nor do the buttons in a
+  [header](#a-header-and-footer).
+
+### While it is being done
+
+Nothing here needs a word of yours:
+
+- **A button being pressed** shows the browser's own sign that a page is on its
+  way. On a page that [updates by itself](#pages-that-update-by-themselves) or
+  [keeps presses](#pressing-with-no-connection), which stays where it is, the
+  button shows a small turning ring instead and can't be pressed again. After a
+  second the page also says "Sending".
+- **A form of several steps** has a bar under "Step 2 of 3" that fills up.
+- **A page is never shown half loaded.** Jadpo sends it with everything in it, so
+  there are no grey shapes to wait behind.
+
+### Telling everyone something
+
+A line above the site's name, on every page, is `notice:` among the
+[site's words](#a-header-and-footer):
+
+```jadpo fragment
+translations {
+    site: "Mug Shop" {
+        notice: "Free delivery on orders over £40"
+    }
+}
+```
+
+Take the word out and the line goes.
+
+### Asking about cookies
+
+A page of Jadpo's asks nobody about cookies, because the ones it sets are only
+those it can't work without: who is signed in, what a browser
+[keeps between visits](#kept-between-visits), and which button was just pressed.
+None follows anyone from one site to another. If a component of yours keeps
+something else on someone's device, you may have to ask them first.
+
 ## Leaving for another site
 <!-- topic: leaving-for-another-site -->
 
@@ -641,6 +783,19 @@ page's route says nothing of one row's address.
 
 Give the payment site the page's own address to send people back to. Whatever
 happened there, the page shows the stage the order is at.
+
+```jadpo fragment
+var page: UrlPath = attempt UrlPath("/orders/" + text.from(order.id)) {
+    invalid: AddressWrong
+}
+var way_back: Url = web.resolve(config.browser_origin, page)
+```
+
+`config.browser_origin` is the setting that `origin:` reads
+([`browser_session`](08-identity.md#browser_session)), so the address is right
+wherever the app runs. A path built from text could be refused, so `attempt`
+needs a failure of kind `invalid_value` for it, and the button's `if_refused:`
+names that failure. An order's `id` always fits, so nobody meets it.
 
 - **Coming back doesn't mean they paid.** Anyone can open that address. Only
   the payment site's own signed message moves the order on
@@ -1265,7 +1420,42 @@ translations {
             browse: "Find a recipe"
         }
     }
+    home: "Recipes that work the first time" {
+        say: "Sent in by cooks, and each tried twice before you see it."
+        picture: "A pot of soup on a stove, with bread beside it"
+        sections: {
+            newest: "Just added" {
+                each: "{name}"
+                none: "Nothing yet. Come back soon."
+                links: {
+                    all: "See them all"
+                }
+            }
+            cooks: "Who sends them" {
+                say: "People who cook every day, for families and for work."
+                picture: "Two people chopping onions"
+                links: {
+                    about: "How it began"
+                }
+            }
+        }
+        links: {
+            browse: "Find a recipe"
+        }
+    }
 }
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/stove.webp hidden
+RIFF----WEBPVP8L----/?A@@
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/stove_tall.webp hidden
+RIFF----WEBPVP8L----/?A@@.
+```
+
+```jadpo check project=recipe-box file=domains/cooking/pictures/onions.webp hidden
+RIFF----WEBPVP8L----/?A@@..
 ```
 
 ```jadpo check project=recipe-box file=domains/cooking/pages/see_recipes.jadpo
@@ -1304,7 +1494,7 @@ page ShowRecipe {
 | Line | What it does |
 |---|---|
 | `load: GET /api/recipes/{recipe_id}` | The route it shows, which returns one `Output`. Its `{recipe_id}` comes from the page's address. |
-| `show: [course, minutes]` | The fields it shows, each beside its name. One with no value is left out. |
+| `show: [course, minutes]` | The fields it shows, each beside its name. One with no value is left out. [A file or a place](#files-and-places) is a link. |
 | `all: /recipes` | A link to another page of the app. |
 
 Its words are nested as it is, under its name in lower_snake_case:
@@ -1346,12 +1536,16 @@ show_recipe: "{name}" {
 | `sort:`, and each order's name under it | What is said before the orders, and each of them. | yes, with `sort:` |
 | `none:` | What an empty list says. | yes, for a list |
 | `more:` | The link to the rows after these. | yes, when the route returns a `Page` |
-| `show:` | What each field shown is called. | yes, with `show:` |
+| `timeline:`, and `chart:` with `across:` and `up:` | What [each of them](#showing-records) is called. | yes, with either |
+| `show:`, and a field's `hint:` | What each field shown is called, and [what explains it](#explaining-what-is-shown). | yes, with `show:`; `hint:` is optional |
 | `links:` | What each link says. | yes, with `links:` |
 
 - **A search is in the page's address,** as in `/recipes?course=pudding`, so
   someone can share it, keep it and go back to it. A mistake is shown beside the
   answer it is about, and anything else in the address is ignored.
+- **Three answers or more fold away on a phone,** behind a button that says
+  "Filters" and how many are in use, so that what the page lists is in sight.
+  They are open when one needs putting right, and always on a wider screen.
 - **A field that is a list draws a box for each value,** when it is a list of
   an enum's values, or of ids with [choices](#forms) to pick from. Ticking none
   leaves it open, so it has no `any:`. The address holds each, as in
@@ -1376,6 +1570,8 @@ show_recipe: "{name}" {
   same at every stage, above what `show:` lists, and its words are under `each:`
   and `none:` beside `stages:`. Its rows have no buttons, since what can be done
   depends on the stage.
+- **A journey can have `links:`,** the same at every stage and worded under
+  `links:` beside `stages:`.
 - **A link can look like a button.** Write it as
   `check_out: { goes_to: /orders button: Button.primary }`, with
   `Button.secondary` for one that matters less. It comes before the page's other
@@ -1386,6 +1582,52 @@ show_recipe: "{name}" {
 - **Who may open it follows from its route,** so a page and a board take no
   `only:`. Someone the route refuses gets its status, and the words for that
   failure.
+
+### From one record to another
+
+A page about one record, or a journey, can link to others it names. A recipe says who wrote it,
+so its page can lead to theirs:
+
+```jadpo fragment
+page ShowRecipe {
+    path: /recipes/{recipe_id}
+    load: GET /api/recipes/{recipe_id}
+    links: {
+        cook: /cooks/{cook_id}
+        all: /recipes
+    }
+}
+```
+
+- **The record fills in the address,** by its field of that name or its `id`, as
+  a row does for `goes_to:`. It has to name the record the other page shows.
+- **Its words can use the record's fields,** as in `cook: "More from
+  {cook_name}"`.
+- **It is left out when there is nothing to lead to,** because the field is
+  `none`.
+- **It can open the page [with a choice made](#opening-a-page-with-a-choice-made),**
+  written `{ goes_to: /cooks/{cook_id} chosen: [course_id] }`.
+
+### Explaining what is shown
+
+A name such as "Total before delivery" may need explaining, and only to some
+people. Give the field a `hint:`, in the language file:
+
+```jadpo fragment
+show: {
+    goods: "Total before delivery" {
+        hint: "Delivery is worked out from your address when you check out."
+    }
+}
+```
+
+The page draws a small "?" beside the name, which opens the explanation when
+pressed. It works with no JavaScript, by touch and by keyboard, which one that
+opens under a mouse doesn't.
+
+It is for a page about one record, a journey's page and a board's own fields. In
+a row of a list it would be repeated in every one, so a row has none.
+**Say what everyone needs to know on the page itself.** Few people open a hint.
 
 ### How many there are
 
@@ -1434,149 +1676,51 @@ show_recipe: "{name}" {
 - **It can use the record's fields,** as the title does.
 - **A journey isn't described,** nor is a form, since they are about one person's
   order or request.
-- **There is no picture on the card yet.** A picture's link ends after a few
-  minutes, and a card is often drawn later.
+- **The card has the page's picture:** its [`photo:`](#photos), or the
+  [`picture:`](#a-front-page) of a page of words. There is nothing to write.
 
-### A page of words
-
-A page with no `load:` shows words alone, such as who you are or how to send
-something back. `sections:` names its parts:
-
-```jadpo check project=recipe-box file=domains/cooking/pages/about.jadpo
-/// Who collects the recipes.
-page About {
-    path: /about
-    sections: [story, sending]
-    links: {
-        browse: {
-            goes_to: /recipes
-            button: Button.primary
-        }
-    }
-}
-```
-
-Its words are with the others. Each section has a heading, and the text under it:
-
-```jadpo fragment
-about: "About us" {
-    say: "Recipes cooks sent us, each tried twice."
-    sections: {
-        story: "How it began" {
-            say: "With a tin of cards.\nNobody could read the writing."
-        }
-        sending: "Sending us yours" {
-            say: "Write it as you would tell a friend."
-        }
-    }
-    links: {
-        browse: "Find a recipe"
-    }
-}
-```
-
-- **Anyone may open it,** since it shows nothing of anyone's.
-- **A new line in a text** (`\n`) starts a new paragraph.
-- **Links that look like buttons** come before the sections, and the rest after
-  them.
-- **Its address names no record.** `/help/{topic}` with nothing loaded would show
-  the same page for every topic, so it is an error.
-
-### A header and footer
-
-A site has the same links at the top and the foot of every page. `site:` in
-`app.jadpo` lists them:
+A card needs the picture's whole address, so your app has to say where it is.
+An app that signs people in has said so already, in the `origin:` of its
+[`browser_session:`](08-identity.md#browser_session). Any other app says it in
+`site:`:
 
 ```jadpo fragment
 application {
     site: {
-        header: {
-            recipes: /recipes
-        }
-        footer: {
-            about: /about
-        }
+        origin: config.site_address
     }
 }
 ```
 
-What the site and its links are called is in `shared/translations/`, since no one
-domain has every page:
+`site_address` is a `Url` setting, declared in `config.jadpo`, and each place
+the app runs gives it its own value, such as
+`SITE_ADDRESS=https://recipes.example`. As with a
+[header](#a-header-and-footer), the site then needs a name in
+`shared/translations/`, which is at the top of every page.
 
-```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
-translations {
-    site: "The Recipe Box" {
-        header: {
-            recipes: "Recipes"
-        }
-        footer: {
-            about: "About us"
-        }
-    }
-}
-```
+- **Say it in one place.** With an `origin:` in `browser_session:`, another in
+  `site:` is [`page.origin_invalid`](../errors/page.origin_invalid.md), so the
+  two can't differ.
+- **With neither, a card has the title and the words alone.** Jadpo never takes
+  the address from the request, whose sender could name another site.
 
-- **They are on every page Jadpo draws,** a form's steps and signing in among
-  them. An app without `site:` has neither.
-- **The site's name** is at the top of each page, and after the page's title in
-  the browser's tab. It leads to the page at `/`, when the app has one.
-- **The link to the page someone is on** is marked, for whoever sees the page and
-  whoever hears it read out.
-- **On a narrow screen** the links go onto the next line. There is no menu to
-  open, so nothing is hidden and no script is needed.
-- **Both parts are optional.** `site: {}` gives every page the name alone.
+A link to a photo ends after a few minutes, and a card is often drawn later.
+So the card is given an address on your app that lasts,
+`/_jadpo/photo/recipes/<id>` for the page at `/recipes/<id>`. Each time it is
+opened, it leads to a link made then:
 
-A link can say how many there are of what it leads to, such as the things in
-someone's basket. The number comes from one of the app's own `GET` routes:
+- **The page's route is asked first,** as someone who isn't signed in. When it
+  gives no record, or one with no photo, the answer is 404.
+- **A page whose route needs someone signed in** puts no picture on its card,
+  and neither does a journey.
+- **It counts as a request** to the page's route, by its `rate_limit:` or the
+  default one.
 
-```jadpo fragment
-application {
-    site: {
-        header: {
-            basket: {
-                goes_to: /basket
-                count: {
-                    from: GET /api/baskets/{basket_id}
-                    name: BasketView.thing_count
-                }
-            }
-        }
-    }
-}
-```
+## Photos and prices
+<!-- topic: photos-and-prices -->
 
-| Line | What it does |
-|---|---|
-| `goes_to: /basket` | The page the link opens, as `basket: /basket` alone would say. |
-| `from: GET /api/baskets/{basket_id}` | The route that says how many. `{basket_id}` is what this browser [keeps](#kept-between-visits). |
-| `name: BasketView.thing_count` | The field of what it returns that holds the number, an `Int`. |
-
-The link then has words for both, with and without a number:
-
-```jadpo fragment
-translations {
-    site: "The Coat Shop" {
-        header: {
-            basket: "Basket" {
-                count: "Basket ({thing_count})"
-            }
-        }
-    }
-}
-```
-
-- **With none, it says its plain words,** "Basket". It does the same while the
-  browser keeps no basket, and when the route refuses or fails, so no page is
-  lost for want of a number.
-- **Looking makes nothing.** A visitor who has added nothing still has no basket.
-- **Every page asks the route once more,** a form's steps, signing in and a page
-  of words among them. Each counts among the requests a visitor may make in a
-  minute, so name a route that answers quickly.
-- **It is as new as the page.** A page that [brings itself up to
-  date](#pages-that-update-by-themselves) brings the number up to date with it.
-- **Its route needs nothing from the page.** Its placeholders can only be what
-  the browser keeps, as every page has the same link. Anything else is
-  [`page.link_invalid`](../errors/page.link_invalid.md).
+A page can show a record's picture and what it costs, on its own page and in
+every row of a list.
 
 ### Photos
 
@@ -1721,6 +1865,700 @@ translations {
   `max_size:` small.
 - **A `photo:` that isn't a `File`** its route returns is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Several photos
+
+A page about one record can have more photos after its first. `more:` names a
+list its route returns, and the field of each that holds the file:
+
+```jadpo fragment
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    photo: CoatView.photo {
+        more: CoatView.angles {
+            photo: AngleView.photo
+        }
+    }
+}
+```
+
+```jadpo fragment
+translations {
+    show_coat: "{name}" {
+        photo: "{name}, from the front" {
+            more: "{name}, {seen_from}"
+        }
+    }
+}
+```
+
+The words in `more:` say what each one shows, with the fields of what the list
+holds: here, `AngleView`.
+
+- **People swipe through them,** or press the small ones underneath. Neither
+  needs JavaScript.
+- **The first can still change** with what someone chooses:
+  [`follows:`](#choosing-before-a-press) goes beside `more:`.
+- **One with no picture is left out.**
+
+On a wide screen, a page with a photo and buttons has the photos on the left,
+and its title, price and buttons on the right.
+
+### Prices
+
+`price:` names the `Money` a record costs, and `was:` what it cost before:
+
+```jadpo fragment
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    price: CoatView.price {
+        was: CoatView.was_price
+    }
+}
+```
+
+```jadpo fragment
+translations {
+    show_coat: "{name}" {
+        price: {
+            was: "Was {was_price, number, currency}"
+        }
+    }
+}
+```
+
+The price is under the title, with no label, and the old one is crossed out
+beside it. In `each:`, it is under each row's name.
+
+- **The old price is shown only when it was more.** With no `was_price`, or one
+  that is less or in another currency, the price is on its own.
+- **`was:` needs words,** since someone who can't see the page isn't told that a
+  price is crossed out.
+- **A `price:` that isn't `Money`** its route returns is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
+
+## Pages of words
+<!-- topic: pages-of-words -->
+
+A page with no `load:` shows words alone, such as who you are or how to send
+something back. `sections:` names its parts:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/about.jadpo
+/// Who collects the recipes.
+page About {
+    path: /about
+    sections: [story, sending]
+    links: {
+        browse: {
+            goes_to: /recipes
+            button: Button.primary
+        }
+    }
+}
+```
+
+Its words are with the others. Each section has a heading, and the text under it:
+
+```jadpo fragment
+about: "About us" {
+    say: "Recipes cooks sent us, each tried twice."
+    sections: {
+        story: "How it began" {
+            say: "With a tin of cards.\nNobody could read the writing."
+        }
+        sending: "Sending us yours" {
+            say: "Write it as you would tell a friend."
+        }
+    }
+    links: {
+        browse: "Find a recipe"
+    }
+}
+```
+
+- **Anyone may open it,** since it shows nothing of anyone's.
+- **A new line in a text** (`\n`) starts a new paragraph.
+- **Links that look like buttons** come before the sections, and the rest after
+  them.
+- **Its address names no record.** `/help/{topic}` with nothing loaded would show
+  the same page for every topic, so it is an error.
+- **Its sections can be [folded or put in tabs](#folding-and-tabs).**
+
+### A front page
+
+The first page of a site has to say what it is for, show it, and lead somewhere.
+A page of words does that with a picture beside its title, and with sections that
+have pictures, links and a few records of their own:
+
+```jadpo check project=recipe-box file=domains/cooking/pages/home.jadpo
+/// The way in.
+page Home {
+    path: /
+    picture: {
+        file: "stove.webp"
+        phone: "stove_tall.webp"
+    }
+    links: {
+        browse: {
+            goes_to: /recipes
+            button: Button.primary
+        }
+    }
+    sections: {
+        newest: {
+            load: GET /api/recipes
+            each: {
+                goes_to: /recipes/{recipe_id}
+            }
+            links: {
+                all: /recipes
+            }
+        }
+        cooks: {
+            picture: "onions.webp"
+            links: {
+                about: /about
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `picture: {` | Makes the top of the page large, with the title, its text and its button on one side and a picture on the other. |
+| `file: "stove.webp"` | The picture, a file in the same domain's `pictures/` folder: `domains/cooking/pictures/stove.webp`. |
+| `phone: "stove_tall.webp"` | Another shown in its place on a narrow screen, such as a taller one. Without it, write `picture: "stove.webp"`. |
+| `sections: {` | Its parts, in order. A block says what else each has besides words. |
+| `load: GET /api/recipes` | Shows the records this route lists, as many as it returns. |
+| `each: {` | What each one opens, and its `photo:` and `show:`, as on [a page that lists records](#general-pages). |
+| `picture: "onions.webp"` | Puts a picture beside the section's words. |
+
+What a picture shows is said with the other words, for people who can't see it:
+
+```jadpo fragment
+home: "Recipes that work the first time" {
+    say: "Sent in by cooks, and each tried twice before you see it."
+    picture: "A pot of soup on a stove, with bread beside it"
+    sections: {
+        newest: "Just added" {
+            each: "{name}"
+            none: "Nothing yet. Come back soon."
+            links: {
+                all: "See them all"
+            }
+        }
+        cooks: "Who sends them" {
+            say: "People who cook every day, for families and for work."
+            picture: "Two people chopping onions"
+            links: {
+                about: "How it began"
+            }
+        }
+    }
+    links: {
+        browse: "Find a recipe"
+    }
+}
+```
+
+**Pictures**
+
+- **A picture is a PNG, JPEG or WebP file** of at most 1,000 KB. It is sent as it
+  is, to everyone who opens the page, so make it small first. 2,000 pixels wide is
+  enough.
+- **What is inside the file goes with it.** A photo from a phone can hold where it
+  was taken, so save a copy without that.
+- **Its address changes when the picture does,** so a browser keeps each one for
+  good and never shows an old one.
+- **They are part of what you deploy.** Cloudflare Workers limits how large that
+  is, so keep them few there.
+- **A picture no page shows** is
+  [`layout.asset_unreferenced`](../errors/layout.asset_unreferenced.md).
+- **These are the app's own.** A picture someone uploaded is a
+  [`photo:`](#photos).
+
+**Records in a section**
+
+- **The route decides how many.** For the newest six, give a route that returns
+  six. One that returns a `Page` shows its first.
+- **It needs nothing to be called,** so it has no placeholder and no input that
+  must be given.
+- **When the route refuses or fails, the section is left out** and the rest of the
+  page is shown. A fault is recorded as any other is.
+- **Each `load:` is a read of its own,** counted against the visitor's limit.
+- **Its rows have no buttons.** The page a row opens has them.
+- **A section has records or a picture,** not both.
+
+**How it looks.** On a phone everything is in one column, words before pictures.
+On a wider screen a section's picture is beside its words, on the other side each
+time, and records are three or four across. No size is written in the page:
+[your own CSS](#your-own-css) can change any of it.
+
+### Folding and tabs
+
+`layout:` says how a page lays out what it says at length:
+
+```jadpo fragment
+page Help {
+    path: /help
+    sections: [sending, returning, paying]
+    layout: Layout.accordion
+}
+```
+
+| Line | What it does |
+|---|---|
+| `layout: Layout.accordion` | Closes each section under its heading until someone opens it. Any number can be open. |
+| `layout: Layout.tabs` | Puts the headings side by side, with one section open, the first to begin with. On a phone they are one above the other. |
+
+On a page about one record, it is for the texts under `show:`, such as a
+garment's details and how to wash it. They come after the page's buttons, and
+anything else it shows, such as a number or a date, stays beside its name. Their
+words need nothing more.
+
+- **They open with no JavaScript,** by keyboard as well, and a screen reader says
+  which are open.
+- **Searching the page with the browser** finds words in a closed one, and opens
+  it.
+- **What a section has goes with it:** its picture, its links and its records.
+- **Tabs need two sections or texts,** and a page of a list or a board has
+  nothing for `layout:` to do.
+
+Use them when people come for one part of several. Leave short pages open: a
+heading that has to be pressed hides what is under it.
+
+## Side by side
+<!-- topic: side-by-side -->
+
+A page puts one thing under another unless `layout:` says otherwise. These three
+use the width there is, and are one under the other on a phone when they don't
+fit. For parts that open and close, see [folding and
+tabs](#folding-and-tabs).
+
+| Line | What it lays out | On which page |
+|---|---|---|
+| `layout: Layout.columns` | Its sections, or the texts it shows of a record, side by side | A page of words, or one about a record |
+| `layout: Layout.grid` | A list's rows, as cards under their pictures | One whose route returns a list, or about a record that has `rows:` |
+| `layout: Layout.messages` | A list's rows, as what people wrote to each other | The same |
+
+### Columns
+
+```jadpo fragment
+page Prices {
+    path: /prices
+    sections: [free, team, company]
+    layout: Layout.columns
+}
+```
+
+Each section keeps its words, its picture, which goes on top, and its links.
+Columns need two sections or texts, and three or four read best.
+
+### A grid
+
+```jadpo fragment
+page SeeLamps {
+    path: /lamps
+    load: GET /api/lamps
+    layout: Layout.grid
+    each: {
+        goes_to: /lamps/{lamp_id}
+        photo: LampRow.photo
+        price: LampRow.price
+    }
+}
+```
+
+A phone has two cards in a row, and a wide screen as many as fit. A grid is for
+rows people choose by their picture. When they compare facts, leave `layout:`
+out and the list is [a table](#a-list-as-a-table).
+
+### Messages
+
+```jadpo fragment
+page ReadTalk {
+    path: /talks/{talk_id}
+    load: GET /api/talks/{talk_id}
+    refresh_on: WEBSOCKET /api/talks/{talk_id}/live
+    rows: TalkView.messages
+    layout: Layout.messages
+    each: {
+        photo: MessageView.photo
+        show: [sent_at, attachments]
+    }
+    actions: {
+        reply: {
+            on_press: POST /api/talks/{talk_id}/messages
+            fields: [body]
+        }
+    }
+}
+```
+
+What each says is in the page's words, `each: "{author_name}" { say: "{body}" }`.
+
+- **Someone's own messages are on the other side.** Jadpo tells by the one field
+  of each row that is the `id` of whoever signs in, such as `written_by:
+  Person.id`. With none, or two, [`page.part_invalid`](../errors/page.part_invalid.md)
+  says so. To someone who isn't signed in, every message is somebody else's.
+- **They are in the order the route returns them.** Return the oldest first, so
+  the newest is beside the button that replies.
+- **With [`refresh_on:`](#pages-that-update-by-themselves)** a new one arrives by
+  itself.
+
+### Files and places
+
+`show:` can name a field people don't read as it is. The page has a link in its
+place:
+
+| Field | What the page has |
+|---|---|
+| A `File`, or a `List` of them | A link to each, with its name and how big it is: "Lease.pdf 1.2 MB" |
+| A `Point` | A link, "Open a map", that opens OpenStreetMap there |
+
+- **Whoever may read the page may open the file,** by the short-lived link its
+  route returned.
+- **The map isn't on the page.** Drawing one there would tell another site about
+  everyone who opened the page. A link tells it only when someone presses, and
+  not which page they came from.
+- **To show a picture and not a link to it,** use
+  [`photo:`](#photos-and-prices).
+
+## Showing records
+<!-- topic: showing-records -->
+
+A list, a stage and a set of numbers each have a look that suits them. Most of
+it follows from what a page already says, and a timeline and a chart are asked
+for. Here a ferry company has a page of its voyages:
+
+```jadpo check project=ferry file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=ferry file=policy.jadpo hidden
+use sailings
+
+policy {
+    actions: {
+        sailings.list_voyages: [Access.public]
+        sailings.show_voyage: [Access.public]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_stage.jadpo hidden
+/// Where a voyage is.
+type VoyageStage = Enum {
+    boarding
+    docked
+    cancelled
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/entities/voyage.jadpo hidden
+use sailings/types { VoyageStage }
+
+/// One voyage.
+entity Voyage {
+    id: Uuid
+    stage: VoyageStage
+
+    lifecycle: {
+        initial: {
+            stage: VoyageStage.boarding
+        }
+        transitions: {
+            arrive: {
+                when: stage == VoyageStage.boarding
+                set: {
+                    stage: VoyageStage.docked
+                }
+            }
+            cancel: {
+                when: stage == VoyageStage.boarding
+                set: {
+                    stage: VoyageStage.cancelled
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_row.jadpo hidden
+use sailings/entities { Voyage }
+use sailings/types { VoyageStage }
+
+/// A voyage in the list.
+type VoyageRow = Output {
+    id: Voyage.id
+    port_name: Text
+    stage: VoyageStage
+    leaves_on: CalendarDate
+    cars: Int
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/stage_came.jadpo hidden
+use sailings/types { VoyageStage }
+
+/// When a voyage reached a stage.
+type StageCame = Output {
+    stage: VoyageStage
+    came_at: Instant
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/types/voyage_view.jadpo hidden
+use sailings/types { StageCame, VoyageStage }
+
+/// One voyage.
+type VoyageView = Output {
+    port_name: Text
+    stage: VoyageStage
+    stages_so_far: List<StageCame>
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/actions/list_voyages.jadpo hidden
+use sailings/types { VoyageRow }
+
+/// Every voyage.
+action list_voyages() -> List<VoyageRow> {
+    return []
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/actions/show_voyage.jadpo hidden
+use sailings/entities { Voyage }
+use sailings/types { StageCame, VoyageStage, VoyageView }
+
+/// One voyage.
+action show_voyage(voyage_id: Voyage.id) -> VoyageView {
+    return VoyageView {
+        port_name: "Oban"
+        stage: VoyageStage.boarding
+        stages_so_far: [
+            StageCame {
+                stage: VoyageStage.boarding
+                came_at: Instant("2026-05-12T10:05:00Z")
+            }
+        ]
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden migrate=initial
+use sailings/entities { Voyage }
+use sailings/types { VoyageRow, VoyageView }
+use sailings/actions { list_voyages, show_voyage }
+
+/// Voyages.
+routes ApiVoyages {
+    prefix: /api/voyages
+
+    /// Every one.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: List<VoyageRow>
+        run: list_voyages()
+    }
+
+    /// One.
+    GET /{voyage_id: Voyage.id} {
+        authentication: RouteAuthentication.none
+        output: VoyageView
+        run: show_voyage(voyage_id)
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/translations/en_gb.jadpo hidden
+translations {
+    voyage_stage: {
+        boarding: "Boarding"
+        docked: "Docked"
+        cancelled: "Cancelled"
+    }
+    see_voyages: "Voyages" {
+        sort: "Sort by" {
+            soonest: "Soonest"
+            latest: "Latest"
+            fullest: "Fullest"
+        }
+        chart: "Cars carried each day" {
+            across: "Day"
+            up: "Cars"
+        }
+        each: "{port_name}" {
+            show: {
+                stage: "Stage"
+                leaves_on: "Leaves on"
+                cars: "Cars"
+            }
+        }
+        none: "No voyages yet."
+    }
+    sail_across: {
+        timeline: "What has happened"
+        stages: {
+            boarding: "Boarding for {port_name}"
+            docked: "Docked in {port_name}"
+            cancelled: "This voyage is cancelled"
+        }
+    }
+}
+```
+
+```jadpo check project=ferry file=domains/sailings/pages/see_voyages.jadpo
+use sailings/types { VoyageRow }
+
+/// Every voyage.
+page SeeVoyages {
+    path: /voyages
+    load: GET /api/voyages
+    sort: {
+        soonest: [VoyageRow.leaves_on asc]
+        latest: [VoyageRow.leaves_on desc]
+        fullest: [VoyageRow.cars desc]
+    }
+    chart: {
+        across: VoyageRow.leaves_on
+        up: VoyageRow.cars
+    }
+    each: {
+        goes_to: /voyages/{voyage_id}
+        show: [stage, leaves_on, cars]
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `show: [stage, leaves_on, cars]` | Shows three facts of each row, so the list is [a table](#a-list-as-a-table) where there is room. |
+| `stage` in it | Is an enum, so it is [a tag](#tags). |
+| `soonest:` and `latest:` | Let the heading "Leaves on" sort the table, one way and then the other. |
+| `chart:` | Draws [a chart](#charts) of the same rows, above them. |
+
+### A list as a table
+
+A list whose `show:` names two fields or more is a table on a wide screen, and
+rows on a phone. There is nothing to write for it.
+
+- **Its columns are what `show:` lists,** in that order, after what each row is
+  called. Numbers and money line up on the right.
+- **A heading sorts the table** when one of the page's `sort:` orders is by its
+  field. Pressing it again turns the order round, when the page has both ways.
+  An order by a field with no column stays above the table, and on a phone they
+  all do.
+- **It follows the room it has, not the screen,** so a list in a narrow part of
+  a page stays as rows.
+- **The lists on a [front page](#pages-of-words), on a [board's](#boards) cards
+  and in a form's check** stay as they are.
+
+### Tags
+
+An enum that `show:` names is drawn as a tag. The tag always says the value's
+name, so its colour is never the only sign.
+
+A stage of a [journey](#journeys) takes its colour from what the journey says of
+it: `ends: Ending.goal` is green, `ends: Ending.stopped` is red, and
+`waits_for:` is amber. An enum that is no journey's stage is grey, since Jadpo
+can't tell what its values mean. So is a stage that two journeys say different
+things of.
+
+### A person's picture
+
+When a row or a page is about someone who can sign in, its
+[`photo:`](#photos-and-prices) is a circle. Someone with no picture has their
+initials there instead. Jadpo tells by the `id` of what the route returns: it is
+the id of the entity that `principal { user: }` names.
+
+The initials come from the fields that the photo's own words write, so
+`photo: "Picture of {name}"` gives "AL" for Ann Lee.
+
+### A timeline
+
+`timeline:` shows the stages a record has been through, each with when it was.
+A journey can have one, and so can a page about one record:
+
+```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo
+use sailings/entities { Voyage }
+use sailings/types { VoyageView }
+
+/// Someone sails.
+journey SailAcross {
+    path: /voyages/{voyage_id}
+    load: GET /api/voyages/{voyage_id}
+    timeline: VoyageView.stages_so_far
+
+    stages: Voyage.stage {
+        boarding: {
+            waits_for: {
+                crew: 1h
+            }
+        }
+        docked: {
+            ends: Ending.goal
+        }
+        cancelled: {
+            ends: Ending.stopped
+        }
+    }
+}
+```
+
+It names a field that is a `List` of an `Output`. Each of those has one enum,
+the stage, and one `Instant` or `CalendarDate`, when it was. Anything else is
+[`page.part_invalid`](../errors/page.part_invalid.md).
+
+- **The oldest is first,** in whatever order the route lists them. The last is
+  marked as where the record is now.
+- **The app keeps the list.** Jadpo doesn't record when a stage changed, so
+  write it down in the action that changes it.
+- **Its words are the heading over it,** `timeline: "What has happened"`, beside
+  `stages:` or in the page's own. The stages have their enum's names.
+
+### Charts
+
+`chart:` draws a number from every row a page lists, `up:`, against what each is
+of, `across:`.
+
+- **A date or a time makes a line,** in the order of time and spaced by it.
+  Anything else makes a bar for each row, in the order of the list.
+- **`up:` is a whole number, a `Decimal`, `Money` or a `Duration`.** Nought is
+  always on the chart, so no difference looks larger than it is. A row with
+  nothing in either field is left out.
+- **It is of what the page shows,** so a [search](#general-pages) changes it.
+- **It needs all the rows.** A route that returns a `Page` gives some at a time,
+  so a page of one can't have a chart.
+- **Amounts in different currencies aren't drawn,** since no one scale fits them.
+  The list still has them.
+- **A screen reader is given a table,** with the same numbers. The chart needs no
+  JavaScript.
+
+| Words | What they are |
+|---|---|
+| `chart:` | What the chart is of. |
+| `across:` and `up:` under it | What each number is of, and what the numbers are. |
 
 ## Buttons in a list
 <!-- topic: buttons-in-a-list -->
@@ -1901,6 +2739,11 @@ pack_for_outing: "Packing for {whereabouts}" {
 - **`needs:` is asked of the row,** as in `needs: BelongingView.dry`.
 - **After a press** the list is shown again as it was: searched the same way,
   on the same page of rows.
+- **More than two buttons become one and a menu.** The first stays in the row, so
+  put what people do most first. The others are in a menu, which a button that
+  says "More" opens. One that has `fields:` to answer and no
+  [`dialog:`](#asking-first) stays in the row too, and a card on a
+  [board](#boards) does the same. The menu works with no JavaScript.
 - **Say which row it is for.** Someone who hears a page read out goes from
   button to button, and "Pack" ten times tells them nothing.
 
@@ -1989,11 +2832,293 @@ page ChooseCoat {
 - **A colour with no photo** shows the coat's own.
 - **The colour's words describe it,** for someone who can't see it: those of
   `photo:` under `dye_id`.
-- **The page's address stays the same,** so a link to the page opens it with
+- **The page's address stays the same,** so sharing it opens the page with
   nothing chosen.
 - **Only a page about one record** has a photo that follows a choice. Naming an
   answer the page doesn't ask for, or one whose choices have no `photo:`, is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Opening a page with a choice made
+
+A list may show each coat in each colour, so whoever presses the green one
+expects a green coat. `chosen:` names the questions of the page a row opens that
+the row has answered:
+
+```jadpo fragment
+page SeeColours {
+    path: /colours
+    load: GET /api/coats/colours
+    each: {
+        goes_to: /coats/{coat_id}
+        chosen: [dye_id]
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `goes_to: /coats/{coat_id}` | Opens the coat's own page. |
+| `chosen: [dye_id]` | With this row's colour chosen, its photo shown and its sizes listed. |
+
+- **The answer is the row's field of the same name,** or its `id`. A row where
+  that field is `none` opens the page with nothing chosen.
+- **It is only a start.** The page says what is chosen, and it can be changed.
+  Nothing is sent until someone presses the button.
+- **A colour that has gone since** is chosen again, as after a press.
+- **It works for a journey's form too,** with the form's address in `goes_to:`.
+- **It names a question answered with one thing from a list,** one that has
+  `from:`. Any other name, or a row's field of another kind, is
+  [`page.link_invalid`](../errors/page.link_invalid.md). No address can fill in
+  what a page asks someone to type.
+
+## A header and footer
+<!-- topic: header-and-footer -->
+
+A site has the same links at the top and the foot of every page. `site:` in
+`app.jadpo` lists them:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            recipes: /recipes
+        }
+        footer: {
+            about: /about
+        }
+    }
+}
+```
+
+What the site and its links are called is in `shared/translations/`, since no one
+domain has every page:
+
+```jadpo check project=recipe-box file=shared/translations/en_gb.jadpo migrate=initial
+translations {
+    site: "The Recipe Box" {
+        header: {
+            recipes: "Recipes"
+        }
+        footer: {
+            about: "About us"
+        }
+    }
+}
+```
+
+- **They are on every page Jadpo draws,** a form's steps and signing in among
+  them. An app without `site:` has neither.
+- **The site's name** is at the top of each page, and after the page's title in
+  the browser's tab. It leads to the page at `/`, when the app has one.
+- **The link to the page someone is on** is marked, for whoever sees the page and
+  whoever hears it read out.
+- **On a narrow screen** the header's links are behind a button, "Menu", when
+  there are two or more. It opens with no script and from a keyboard. A link that
+  [counts something](#how-many-a-link-leads-to) comes after it and stays in view.
+  The word is [one of Jadpo's own](10-configuration-and-time.md#jadpos-and-packages-text),
+  `page_menu`, which you can reword.
+- **Both parts are optional.** `site: {}` gives every page the name alone. What
+  else `site:` can hold is under [Getting around](#getting-around).
+
+### Links for whoever is signed in
+
+A link can be for people who are signed in, or only for those who aren't. A
+button can be there too, which is how someone signs out:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            coats: /coats
+            sign_in: {
+                goes_to: /account
+                shown_to: Viewer.signed_out
+            }
+            account: {
+                goes_to: /account
+                shown_to: Viewer.signed_in
+            }
+            sign_out: {
+                on_press: POST /api/session/end
+                goes_to: /
+                shown_to: Viewer.signed_in
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `shown_to: Viewer.signed_out` | Only people who aren't signed in see the link. Without `shown_to:`, everyone does. |
+| `goes_to: /account`, under `sign_in:` | A page only someone signed in may open. Opening it signed out [asks them to sign in](#signing-in-from-a-page), then brings them to it. |
+| `shown_to: Viewer.signed_in` | Only people who are signed in see it. |
+| `on_press: POST /api/session/end` | Makes it a button, which calls this route. The route is the app's own, and its action calls [`sessions.end()`](08-identity.md#starting-and-ending-a-session). |
+| `goes_to: /` | On a button, the page whoever pressed it is taken to. It is needed, since the button is on every page. |
+
+Its words are where the others are, such as `sign_out: "Sign out"`.
+
+- **Hiding a link protects nothing.** Anyone can type an address. What a page
+  shows is kept by its route's sign-in and policy, whoever sees a link to it.
+- **Signed in means a browser session that still works.** One that has ended or
+  run out is signed out, and so is an API token. An app with no
+  `browser_session:` can't use `shown_to:`.
+- **Nobody is shown someone else's.** No page is ever kept by a cache that people
+  share. With `shown_to:` or a button there, no browser keeps one either, but for
+  a form's steps, so that its Back button still works.
+- **Each page checks the session once more** when a link asks who is signed in,
+  which takes one read.
+- **A button here needs nothing said.** Its route has no placeholders and no input
+  that must be given, as the same button is on every page. Anything else is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
+- **Pressing it is safe from other sites,** as
+  [any button is](#pressing-a-button). If its route refuses, a page says why.
+
+### How many a link leads to
+
+A link can say how many there are of what it leads to, such as the things in
+someone's basket. The number comes from one of the app's own `GET` routes:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            basket: {
+                goes_to: /basket
+                count: {
+                    from: GET /api/baskets/{basket_id}
+                    name: BasketView.thing_count
+                }
+            }
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `goes_to: /basket` | The page the link opens, as `basket: /basket` alone would say. |
+| `from: GET /api/baskets/{basket_id}` | The route that says how many. `{basket_id}` is what this browser [keeps](#kept-between-visits). |
+| `name: BasketView.thing_count` | The field of what it returns that holds the number, an `Int`. |
+
+The link then has words for both, with and without a number:
+
+```jadpo fragment
+translations {
+    site: "The Coat Shop" {
+        header: {
+            basket: "Basket" {
+                count: "Basket ({thing_count})"
+            }
+        }
+    }
+}
+```
+
+- **With none, it says its plain words,** "Basket". It does the same while the
+  browser keeps no basket, and when the route refuses or fails, so no page is
+  lost for want of a number.
+- **Looking makes nothing.** A visitor who has added nothing still has no basket.
+- **Every page asks the route once more,** a form's steps, signing in and a page
+  of words among them. Each counts among the requests a visitor may make in a
+  minute, so name a route that answers quickly.
+- **It is as new as the page.** A page that [brings itself up to
+  date](#pages-that-update-by-themselves) brings the number up to date with it.
+- **Its route needs nothing from the page.** Its placeholders can only be what
+  the browser keeps, as every page has the same link. Anything else is
+  [`page.link_invalid`](../errors/page.link_invalid.md).
+
+### The site's icon
+
+Put a picture called `icon.png` beside `app.jadpo`, and every page has it. A
+browser shows it on the page's tab and beside a bookmark, and a phone shows it
+when someone adds the site to their home screen. There is nothing else to write.
+
+- **It is a square PNG,** 512 by 512 pixels for preference. From 180 to 1,024 is
+  taken, up to 200 KB. Anything else is
+  [`page.part_invalid`](../errors/page.part_invalid.md).
+- **Make it simple.** A tab shows it 16 pixels wide.
+- **A new one is seen at once.** Its address changes when the picture does.
+
+## Getting around
+<!-- topic: getting-around -->
+
+A site with many pages needs more than a header. `site:` in `app.jadpo` can also
+hold these:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            advice: /advice
+        }
+        sidebar: {
+            orders: /orders
+            coats: /coats
+        }
+        breadcrumbs: true
+        search: /coats
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `sidebar:` | Links down the side of every page, written as [the header's](#a-header-and-footer) are. |
+| `breadcrumbs: true` | Each page leads to those above it, over its title: "Home / Coats /". |
+| `search: /coats` | A search at the top of every page, which opens this page with what was typed. |
+
+### A sidebar
+
+The links are down the side on a wide screen, in a row under the header on a
+tablet, and in the header's menu on a phone. Their words are under `sidebar:`,
+beside `header:`. They can count things and be for whoever is signed in, as any
+link there can.
+
+### Breadcrumbs
+
+Jadpo tells which pages are above another by their addresses. Above
+`/coats/{coat_id}/sizes` are `/coats/{coat_id}`, `/coats` and `/`, each when the
+app has a page there. A page with none above it has no breadcrumbs.
+
+Each is called what a link on every page to the same address calls it. With no
+such link it is the page's own title. A title that writes a field, such as
+`"{name}"`, is left out, because the page above hasn't been loaded.
+
+### A search on every page
+
+`search:` is the address of a page with [`find_by:`](#general-pages). That page
+asks for one text, among whatever else it is searched by, and what someone types
+is that answer. A page that asks for no text, or for several, is
+[`page.link_invalid`](../errors/page.link_invalid.md).
+
+What it is for, such as `search: "Search coats"`, is among the site's words. It is
+in the box until someone types, and is read out by a screen reader.
+
+It opens a page of results and needs no script. A list that changes with each
+letter would be [a component](#an-apps-own-components) of your own.
+
+### Choosing a language
+
+When the app is finished in more than one language, the foot of every page lists
+them, each in its own words: "English", "Français". There is nothing to write.
+
+- **Until someone picks one,** a page is in the language the browser asks for.
+- **What they pick is kept for a year** in that browser, and used by every page
+  and by the email with a [sign-in link](#signing-in-from-a-page).
+- **They stay where they are.** The same page opens again, in the other language.
+- **One in `in_progress:`** isn't listed, as it isn't finished.
+- **Two of the same language** say which is which: "Português (Brasil)".
+
+### Going past what every page has
+
+The first thing on every page is a link past the header and the sidebar, "Skip to
+main content". It shows once someone reaches it from a keyboard, and a screen
+reader reads it out. Every app with `site:` has it.
+
+The words Jadpo says here are [its own](10-configuration-and-time.md#jadpos-and-packages-text),
+which you can reword: `page_skip`, and what a screen reader calls the breadcrumbs
+and the languages, `page_breadcrumbs` and `page_language`.
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -3617,6 +4742,16 @@ Jadpo fills in the failure's fields itself. A time with no zone of its own is
 shown in UTC, and says so. Someone `only:` leaves out gets 403
 `not_permitted`.
 
+**A time is shown where its reader is.** No browser tells a server its time zone,
+so an `Instant` a page or journey shows in `show:` is sent in UTC, as
+"4 December 2026 at 23:05 UTC", and [the page's script](#pages-with-a-script)
+writes it again in the reader's own, as "5 December 2026 at 08:05 GMT+9". Either
+way it names the zone. These stay as they were sent:
+
+- **A `CalendarDate`,** which is the same day everywhere.
+- **A time inside a sentence or a choice,** such as "Come back at {ready_at}",
+  which says UTC. Show the time in `show:` when its reader's own matters.
+
 **What every page is sent with:**
 
 | Header | What it does |
@@ -3723,20 +4858,8 @@ What someone agrees to is read from its route each time their answers are
 shown. What was on the page is what is sent, so after `back_to: check` they see
 what it is now, and sending again agrees to that.
 
-What each answer's type is asked with:
-
-| Type | What someone sees |
-|---|---|
-| `Text` | A line, or a box of several lines when its `max_length:` is over 200 |
-| `Int`, `Decimal` | A line, with a phone's number keys |
-| `Email`, `Url` | A line, with a phone's keys for one |
-| `CalendarDate` | The browser's date picker |
-| `Bool` | Yes or no |
-| an enum | Its values to choose from |
-| another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
-
-Seven choices or fewer are all shown, and more are a list that opens. When
-`from:` returns a page of results, only its first page can be chosen from.
+[What each answer is asked with](#what-each-answer-is-asked-with) comes from its
+type.
 
 - **Nothing is kept on the server until it is sent.** Answers go to the browser
   and back with each step, so closing the page forgets them, and none is in the
@@ -3750,8 +4873,618 @@ Seven choices or fewer are all shown, and more are a list that opens. When
   under `jadpo: { }`
   ([Jadpo's and packages' text](10-configuration-and-time.md#jadpos-and-packages-text)).
 
+## What each answer is asked with
+<!-- topic: what-answers-are-asked-with -->
+
+Jadpo picks what suits an answer from its type and its rules. There is nothing
+to write:
+
+| Type | What someone sees |
+|---|---|
+| `Text` | A line. When its `max_length:` is over 200, a box of several lines that counts the characters left. |
+| `Int` | A line, with a phone's number keys. When it has a `min:` and a `max:` no more than 100 apart, buttons to add one or take one away. |
+| `Decimal` | A line, with a phone's number keys |
+| `Email`, `Url` | A line, with a phone's keys for one |
+| `CalendarDate`, `LocalTime`, `LocalDateTime` | The browser's own way to pick a date, a time or both |
+| `DateRange` | Two dates, "From" and "To" |
+| `Bool` | Yes or no. With a `default:`, a switch that starts as that. |
+| an enum | Its values to choose from |
+| `FileUpload` | A file to choose, or a photo to take on a phone ([Sending a file](#sending-a-file)) |
+| another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
+
+Seven choices or fewer are all shown, and more are a list that opens. Over 15,
+someone can type to search it. When `from:` returns a page of results, only its
+first page can be chosen from.
+
+A switch, a slider and a number with buttons start as the field's `default:`,
+which is what the route would take if they were left out.
+
+### Sliders, stars and codes
+
+Where the type can't say, `shown_as:` does. `up_to:` makes two answers the ends
+of one range, and names the second:
+
+```jadpo check project=hall-hire file=app.jadpo hidden
+application {
+    display_name: "Halls"
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/booking_stage.jadpo hidden
+/// Where a booking is.
+type BookingStage = Enum {
+    asked
+    hall_booked
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/entities/booking.jadpo hidden migrate=initial
+use halls/types { BookingStage }
+
+/// A hall someone asked for.
+entity Booking {
+    id: Uuid
+    stage: BookingStage
+
+    lifecycle: {
+        initial: {
+            stage: BookingStage.asked
+        }
+        transitions: {
+            finish: {
+                when: stage == BookingStage.asked
+                set: {
+                    stage: BookingStage.hall_booked
+                }
+            }
+        }
+    }
+
+    policy: {
+        read: [Access.public]
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/booking_view.jadpo hidden
+use halls/entities { Booking }
+use halls/types { BookingStage }
+
+/// A booking as who asked for it sees it.
+type BookingView = Output {
+    id: Booking.id
+    hall_name: Text
+    stage: BookingStage
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/actions/show_booking.jadpo hidden
+use halls/entities { Booking }
+use halls/types { BookingStage, BookingView }
+
+/// One booking.
+action show_booking(booking_id: Booking.id) -> BookingView {
+    return BookingView {
+        id: booking_id
+        hall_name: "a hall"
+        stage: BookingStage.asked
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/actions/ask_for_hall.jadpo hidden
+use halls/entities { Booking }
+use halls/types { AskInput, BookingStage, BookingView }
+
+/// Asks for a hall.
+action ask_for_hall(input: AskInput) -> BookingView {
+    return BookingView {
+        id: Booking.id(Uuid("00000000-0000-4000-8000-0000000000b1"))
+        hall_name: "a hall"
+        stage: BookingStage.asked
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/routes/api_halls.jadpo hidden
+use halls/entities { Booking }
+use halls/types { AskInput, BookingView }
+use halls/actions { ask_for_hall, show_booking }
+
+/// Halls.
+routes ApiHalls {
+    prefix: /api/halls
+
+    /// Asks for one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: AskInput
+        output: BookingView
+        run: ask_for_hall(input)
+    }
+
+    /// One booking.
+    GET /{booking_id: Booking.id} {
+        authentication: RouteAuthentication.none
+        output: BookingView
+        run: show_booking(booking_id)
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/translations/en_gb.jadpo hidden
+translations {
+    hire_hall: {
+        form: {
+            steps: {
+                when: "Where and when" {
+                    fields: {
+                        hire_days: "Which days?" {
+                            hint: "One day is the same day twice."
+                        }
+                        doors_open: "Doors open"
+                        doors_shut: "Doors close"
+                    }
+                }
+                hall: "The hall" {
+                    fields: {
+                        lowest_price: "Lowest price"
+                        highest_price: "Highest price"
+                    }
+                }
+                last: "Nearly there" {
+                    fields: {
+                        ease_rating: "How easy was this? (optional)"
+                        letter_code: "The code in our letter" {
+                            hint: "Six digits."
+                        }
+                    }
+                }
+            }
+            check: "Check your request" {
+                send: "Ask for it"
+            }
+        }
+        stages: {
+            asked: "We've asked for {hall_name}"
+            hall_booked: "It's yours"
+        }
+    }
+}
+```
+
+```jadpo check project=hall-hire file=policy.jadpo hidden
+use halls
+
+policy {
+    actions: {
+        halls.ask_for_hall: [Access.public]
+        halls.show_booking: [Access.public]
+    }
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/types/ask_input.jadpo
+/// The code in the hall's letter.
+type LetterCode = Text {
+    min_length: 6
+    max_length: 6
+    pattern: "[0-9]{6}"
+}
+
+/// What someone sends to ask for a hall.
+type AskInput = Input {
+    hire_days: DateRange
+    doors_open: LocalTime
+    doors_shut: LocalTime
+    lowest_price: Int {
+        min: 0
+        max: 500
+        optional: true
+    }
+    highest_price: Int {
+        min: 0
+        max: 500
+        optional: true
+    }
+    ease_rating: Int {
+        min: 1
+        max: 5
+        optional: true
+    }
+    letter_code: LetterCode
+}
+```
+
+```jadpo check project=hall-hire file=domains/halls/journeys/hire_hall.jadpo
+use halls/entities { Booking }
+
+/// Someone asks for a hall.
+journey HireHall {
+    path: /halls/{booking_id}
+    load: GET /api/halls/{booking_id}
+
+    form: {
+        on_submit: POST /api/halls
+        steps: {
+            when: {
+                fields: {
+                    hire_days: {}
+                    doors_open: {
+                        up_to: doors_shut
+                    }
+                    doors_shut: {}
+                }
+            }
+            hall: {
+                fields: {
+                    lowest_price: {
+                        shown_as: Control.slider
+                        up_to: highest_price
+                    }
+                    highest_price: {
+                        shown_as: Control.slider
+                    }
+                }
+            }
+            last: {
+                fields: {
+                    ease_rating: {
+                        shown_as: Control.stars
+                    }
+                    letter_code: {
+                        shown_as: Control.code
+                    }
+                }
+            }
+        }
+    }
+
+    stages: Booking.stage {
+        asked: {
+            waits_for: {
+                hall: 3d
+            }
+        }
+        hall_booked: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+| Write | What someone sees | The field |
+|---|---|---|
+| `shown_as: Control.slider` | A slider from the least to the most, which says where it is | An `Int` with a `min:` and a `max:` |
+| `shown_as: Control.stars` | A star for each number | An `Int` with `min: 1` and a `max:` of 10 or less |
+| `shown_as: Control.code` | A box for each character. A phone offers the code from a text message, and spaces are taken out. | `Text` with the same `min_length:` and `max_length:`, from 3 to 12 |
+| `up_to: doors_shut` | Both side by side, or one slider with two ends. Nobody gets past it with the end before the start. | The next field in the list, of the same type: `Int`, `Decimal`, `CalendarDate`, `LocalTime` or `LocalDateTime` |
+
+- **A slider is always somewhere,** so one that can be left out needs a
+  `default:`. The two ends of a range don't: left at the least and the most,
+  they are no answer.
+- **`up_to:` lets both ends be the same.** `doors_shut` can't be 17:00 when
+  `doors_open` is 18:00. Closing after midnight needs a `LocalDateTime`.
+- **They work the same** in a form, in what a button asks for, and in what a
+  page is [searched by](#general-pages). A search doesn't check which end is
+  first.
+- **Every one works without JavaScript,** by keyboard and with a screen reader.
+  The buttons, the search, the count and the slider's number come with [a small
+  script](#pages-with-a-script).
+
 A form that asks for anything else isn't drawn yet, nor is a button that does:
-the page is drawn without it.
+the page is drawn without it. An `Instant` is one, as someone picks a time in a
+time zone, so ask for a `LocalDateTime`. A `FileUpload` is another.
+
+## Sending a file
+<!-- topic: sending-a-file -->
+
+A form or a button can ask for a file, such as a photo from a phone's camera. It
+works with no JavaScript.
+
+```jadpo check project=pothole-photos file=app.jadpo hidden
+application {
+    connections: {
+        photos: {
+            driver: Driver.disk
+            path: "/var/lib/council/photos"
+        }
+    }
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/types/report_stage.jadpo hidden
+/// Where a report is.
+type ReportStage = Enum {
+    sent
+    mended
+}
+```
+
+Someone reports a pothole with a photo. The photo's store, size and types are
+its field's, in `domains/streets/entities/pothole.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/entities/pothole.jadpo
+use streets/types { ReportStage }
+
+/// A hole in the road that someone pothole.
+entity Pothole {
+    id: Uuid
+    street: Text
+    photo: File {
+        store: photos
+        max_size: 10mb
+        types: [FileType.jpeg, FileType.png]
+    }
+    stage: ReportStage
+
+    lifecycle: {
+        initial: {
+            stage: ReportStage.sent
+        }
+        transitions: {
+            mend: {
+                when: stage == ReportStage.sent
+                set: {
+                    stage: ReportStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+The report holds a `FileUpload`, in `domains/streets/types/new_pothole.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/types/new_pothole.jadpo
+/// What someone sends to report a pothole.
+type NewPothole = Input {
+    street: Text
+    photo: FileUpload
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/types/pothole_view.jadpo hidden
+use streets/entities { Pothole }
+
+/// A reported pothole.
+type PotholeView = Output {
+    pick: [Pothole.id, Pothole.street, Pothole.photo, Pothole.stage]
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/queries/find_pothole.jadpo hidden
+use streets/entities { Pothole, PotholeNotFound }
+use streets/types { PotholeView }
+
+/// One pothole.
+query find_pothole(pothole_id: Pothole.id) fails PotholeNotFound -> PotholeView {
+    from: Pothole
+    where: Pothole.id == pothole_id
+    missing: PotholeNotFound
+}
+```
+
+An action gives the photo somewhere to go, and a route runs it, as for [any
+upload](16-built-in-services.md#uploading). They are
+`domains/streets/actions/photo_slot.jadpo` and
+`domains/streets/routes/api_potholes.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/actions/photo_slot.jadpo
+use streets/entities { Pothole }
+
+/// Where a photo of a pothole goes.
+action photo_slot() -> UploadSlot {
+    return Pothole.photo_upload()
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/actions/report_pothole.jadpo hidden migrate=initial
+use streets/entities { Pothole }
+use streets/types { NewPothole, PotholeView }
+
+/// Keeps what someone reports.
+action report_pothole(input: NewPothole) -> PotholeView {
+    var pothole: Pothole = Pothole.create {
+        set: {
+            street: input.street
+            photo: input.photo
+        }
+    }
+    return PotholeView {
+        id: pothole.id
+        street: pothole.street
+        photo: pothole.photo
+        stage: pothole.stage
+    }
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/routes/api_potholes.jadpo
+use streets/entities { Pothole }
+use streets/types { NewPothole, PotholeView }
+use streets/actions { photo_slot, report_pothole }
+use streets/queries { find_pothole }
+
+/// Potholes.
+routes ApiPotholes {
+    prefix: /api/potholes
+
+    /// Where a photo goes: ten a minute from one address.
+    POST /slots {
+        authentication: RouteAuthentication.none
+        rate_limit: {
+            requests: 10
+            within: 1m
+            by: RateLimitKey.ip
+        }
+        output: UploadSlot
+        run: photo_slot()
+    }
+
+    /// Reports one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewPothole
+        output: PotholeView
+        run: report_pothole(input)
+    }
+
+    /// One of them.
+    GET /{pothole_id: Pothole.id} {
+        authentication: RouteAuthentication.none
+        output: PotholeView
+        run: find_pothole(pothole_id)
+    }
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/translations/en_gb.jadpo hidden
+translations {
+    mend_road: {
+        form: {
+            steps: {
+                pothole: "Where is it?" {
+                    fields: {
+                        street: "Street"
+                        photo: "A photo of it"
+                    }
+                }
+            }
+            check: "Check your report" {
+                send: "Send it"
+            }
+        }
+        stages: {
+            sent: "We'll mend it"
+            mended: "It's mended"
+        }
+    }
+    pothole_not_found: "We can't find that report."
+}
+```
+
+The form names that route in `from:`, in `domains/streets/journeys/mend_road.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/journeys/mend_road.jadpo
+use streets/entities { Pothole }
+
+/// Someone reports a pothole and hears when it is mended.
+journey MendRoad {
+    path: /potholes/{pothole_id}
+    load: GET /api/potholes/{pothole_id}
+
+    form: {
+        on_submit: POST /api/potholes
+        steps: {
+            pothole: {
+                fields: {
+                    street: {}
+                    photo: {
+                        from: POST /api/potholes/slots
+                    }
+                }
+            }
+        }
+    }
+
+    stages: Pothole.stage {
+        sent: {
+            waits_for: {
+                council: 14d
+            }
+        }
+        mended: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `photo: FileUpload` | The answer is a file. |
+| `output: UploadSlot` | The route gives a file somewhere to go, and keeps nothing itself. |
+| `rate_limit: {` | How many files one address may send. |
+| `from: POST /api/potholes/slots` | Where the page gets a place for the photo. For a choice, `from:` lists what there is to choose. For a file, it is where the file goes. |
+
+The page says what it takes, from the field: "JPEG, PNG. Up to 10 MB."
+
+| When | What happens |
+|---|---|
+| a file is too large, or isn't one of the `types:` | The page says so beside the question, and keeps the other answers. Nothing is stored. The type is told from the file's first bytes, never its name. |
+| another answer is wrong | The file is kept and named, so nobody chooses it again. They can remove it, or choose another in its place. |
+| the form has more steps | The file waits until the last one is sent. |
+| the form is never finished | The file is deleted after a day. |
+
+**Files from strangers.** The file goes to your app, which passes it to the
+store. Before it reads any of the file, it checks:
+
+1. How many requests the sender has made.
+2. That the form was sent from your site.
+3. That the page asks for this file, at this step or button.
+4. That the route in `from:` lets this person have a slot, by its own sign-in,
+   policy and `rate_limit:`.
+
+If any of these fails, nothing is stored. A route with no `rate_limit:` allows 20
+files a minute from each person signed in, or each address when nobody is. On
+Workers each isolate counts those 20 for itself, so write a `rate_limit:` there.
+
+A file that waits can be used only from the browser that sent it. The page holds
+a sealed note of it, never the upload's `token`, and a cookie,
+`__Host-jadpo_files`, says which browser it is. The cookie holds a random
+number and goes when the browser closes.
+
+**What the compiler checks.** `from:` names a `POST` route that returns an
+`UploadSlot`, takes no `input:`, and needs nothing in its path but what the
+page's address has or the browser [keeps](#kept-between-visits). Its action gives
+a slot for one field, whose `max_size:` is 100 MB or less. Otherwise it is
+[`journey.form_file`](../errors/journey.form_file.md).
+
+**How long a file may take.** Jadpo sets these limits, and there is nothing to
+write:
+
+| Limit | What it is |
+|---|---|
+| The slowest a file may come | 300 kB in every 30 seconds. That suits a poor phone connection, where a 10 MB photo takes about 17 minutes. |
+| The longest a file may take | An hour. |
+| The rest of the form | 30 seconds in all, as for any form. |
+| Files arriving at once | Eight from each person signed in, or each address when nobody is. |
+
+A file that comes too slowly is given up, and nothing of it is kept. A ninth
+file is not taken, and the page asks the sender to try again in a minute.
+
+With the S3 driver, each file is held in memory on its way. A server has room for
+200 MB at once, and an isolate on Workers for 20 MB, so keep a page's
+`max_size:` to 10 MB or less there. Someone sending several files at once has at
+most half the room. A file held there may take 20 minutes, and has 5 minutes
+more once 10 MB of it has come. When there is no room, the page asks the sender to try again
+in a minute. With the disk driver a file goes to the disk as it arrives.
 
 ## Signing in from a page
 <!-- topic: signing-in-from-a-page -->
@@ -3824,11 +5557,20 @@ Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
-button that has [`keep_offline: true`](#pressing-with-no-connection), or with a
-[photo that follows a choice](#choosing-before-a-press).
+button that has [`keep_offline: true`](#pressing-with-no-connection), with a
+[photo that follows a choice](#choosing-before-a-press), with a button that [asks
+in a dialog](#asking-first), or with a [time to write in its reader's
+zone](#drawing-pages).
+
+A page with [an answer that a script makes easier to
+give](#what-each-answer-is-asked-with), such as a slider or a long list, is sent
+another, `/_jadpo/fields-<hash>.js`, of about 3 KB compressed. It asks your app
+for nothing.
 
 Every page works without it. If JavaScript is off or the file doesn't arrive,
-each button is still an ordinary form and each link an ordinary link.
+each button is still an ordinary form and each link an ordinary link. The one
+exception is a dialog in a browser from before 2026, which only the script can
+open.
 
 A page with the script is sent, besides [what every page
 is](#drawing-pages):
@@ -3867,7 +5609,7 @@ Every page comes styled, with nothing to set up: one column that fits a phone
 or a desktop, a green main button, and light or dark as the reader's device
 asks.
 
-- **It is sent inside the page,** about 2 KB compressed, so a first visit
+- **It is sent inside the page,** about 5 KB compressed, so a first visit
   waits for nothing else before it is drawn. The page's policy lets in that
   style and no other.
 - **Its typeface, Hanken Grotesk, is served by your app,** never a font
@@ -3975,23 +5717,46 @@ classes, which stay the same from release to release:
 |---|---|
 | `.page-<name>` | Every page of one journey, or a general page: `PlaceOrder` is `.page-place-order`. Jadpo's sign-in page is `.page-sign-in`. |
 | `.buttons` | The row of a page's buttons |
-| `.primary`, `.secondary`, `.quiet` | A main button, one beside it, and one that goes back |
+| `.primary`, `.secondary`, `.destructive`, `.quiet` | A main button, one beside it, one that deletes or cancels, and one that goes back |
+| `.accordion`, `.tabs`, `.columns` | Parts of a page closed under their headings, parts with one of them open, and parts side by side |
+| `.others` | What else can be done with a row |
+| `.explain` | The "?" that opens what explains a field |
+| `.dialog`, `.side` | A panel a button opens over the page, and one at its side |
 | `.link` | A button that looks like a link |
 | `.needs` | Why a button can't be pressed yet |
 | `.step` | "Step 1 of 3" |
 | `.field`, `.label`, `.hint` | One question, its label and its hint |
 | `.choices`, `.choice`, `.price`, `.left`, `.none` | What there is to choose from, one of them, its price, how many are left, and that there are none |
+| `.combo`, `.at` | A list that can be searched, and the choice the arrow keys are on |
+| `.switch`, `.stepper`, `.minus`, `.plus` | A yes or no that starts as one, a number with buttons, and the two buttons |
+| `.slide`, `.ends`, `.over` | A slider, the least and the most under it, and the low end of a range when it is on top |
+| `.range` | The two ends of a range |
+| `.stars`, `.code` | Stars to choose, and a code in boxes |
 | `.wrong`, `.refused` | A mistake beside its answer, and a refusal above the page |
 | `.basket`, `.line`, `.name`, `.count`, `.total` | What is in a basket or can be added to it, one of them, its name, how many, and what they come to |
 | `.first` | A button nobody sees, so that pressing return goes on |
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
+| `.done`, `.notice` | What a press did, and what every page says above the site's name |
+| `.filters` | What folds a list's search away on a phone |
+| `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
 | `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
+| `.photos` | Several pictures of a record, and the small ones under them |
+| `.cost` | What a record costs, with its old price in an `s` |
+| `.brief` | Choices with short names, side by side |
 | `.links` | A page's links to other pages |
+| `.front`, `.beside`, `.picked` | The large top of a front page, a section with a picture beside its words, and one that lists records |
+| `.picture` | One of the app's own pictures |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
+| `.records` | A list drawn as a table |
+| `.grid`, `.messages`, `.own` | A list's `.rows` as cards, or as messages, and one of the reader's own |
+| `.attached` | A link to a file |
+| `.tag` | An enum's value |
+| `.person` | A `.photo` of someone, or their initials |
+| `.timeline`, `.chart` | The stages a record has been through, and a chart |
 | `.board`, `.counts`, `.sorts` | A board's cards, how many there are at each stage, and the orders they can be put in |
 
 **What `jadpo check` refuses:**
@@ -4024,18 +5789,45 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | What is about to be sent, listed as the answers are checked, `check:` | Built, and drawn. |
 | A journey's buttons | Built, and drawn. |
 | A button that leaves for another site, `leaves_for:` | Built. |
+| `sidebar:`, `breadcrumbs:` and `search:` on every page, choosing a language, and the link past them | Built, and drawn. |
+| What a button says once it has worked, `done:`, and a line for everyone, `notice:` | Built, and drawn. |
+| A button that asks in a dialog, `dialog:`, and one that deletes, `Button.destructive` | Built, and drawn. |
 | Who may open a page, and who sees what | Built, and drawn. |
 | Drawing a page's words, buttons and form | Built, in `jadpo dev`, native deployables and Workers. |
 | Asking someone to sign in, then bringing them back | Built, by an email or a provider. With passkeys alone, a page answers 401. |
 | General pages: a list to search, or one record | Built, and drawn. |
+| A search that folds away on a phone | Built, and drawn. |
+| A menu for a row with more than two buttons | Built, and drawn. |
+| What explains a field a page shows, `hint:` | Built, and drawn. |
 | How many a list has, `found:` | Built, and drawn. |
+| A list with several facts as a table, sorted by its headings | Built, and drawn. |
+| Stages and other enums as tags | Built, and drawn. |
+| A person's picture in a circle, or their initials | Built, and drawn. |
+| The stages a record has been through, `timeline:` | Built, and drawn. |
+| A chart of a list's numbers, `chart:` | Built, and drawn. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
+| A page opened with a choice already made, `chosen:` | Built, and drawn. |
+| Links from the page of one record to another it names | Built, and drawn. |
+| Several photos of a record, `more:` | Built, and drawn. |
+| A record's price and its old one, `price:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |
-| A picture for sharing | Not built yet. |
+| A picture for sharing | Built. |
 | A page of words that loads nothing, `sections:` | Built, and drawn. |
+| Sections or texts folded, in tabs or in columns, `layout:` | Built, and drawn. |
+| A list as a grid or as messages | Built, and drawn. |
+| Links to a record's files, and to where a place is | Built, and drawn. |
+| A map drawn on a page | Not built yet. |
+| Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
+| Dates, times and date ranges in a form | Built, and drawn. |
+| Sending a file from a page, `from:` | Built, and drawn. |
+| A front page: `picture:`, and sections with pictures, links and records | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
+| The site's icon, `icon.png` | Built. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
+| Links there for whoever is signed in, `shown_to:`, and a button to sign out | Built, and drawn. |
+| A menu for them on a narrow screen | Built, and drawn. |
+| A time in its reader's own time zone | Built, for what `show:` shows. |
 | Something kept between visits, `keeps:` | Built, and drawn. |
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
@@ -4065,6 +5857,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.button_unusable`](../errors/journey.button_unusable.md)
 - [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
 - [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
+- [`journey.form_file`](../errors/journey.form_file.md)
 - [`journey.form_invalid`](../errors/journey.form_invalid.md)
 - [`journey.form_refusal`](../errors/journey.form_refusal.md)
 - [`journey.item_invalid`](../errors/journey.item_invalid.md)

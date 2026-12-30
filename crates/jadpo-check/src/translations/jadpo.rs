@@ -102,6 +102,17 @@ pub fn api_features(db: &dyn Db, project: Project, api: &str) -> BTreeSet<Featur
 
 /// The features the application has on: every API's, and the wording of
 /// its locales when it declares them.
+/// The languages the app is finished in, which a reader can pick from.
+pub fn languages(db: &dyn Db, project: Project) -> Vec<u32> {
+    let plan = locales(db, project).plan.as_ref();
+    plan.map_or_else(Vec::new, |plan| {
+        let done = |locale: &u32| {
+            !plan.in_progress.contains(locale) && !jadpo_std::LocalePlan::is_pseudo(*locale)
+        };
+        plan.supported.iter().copied().filter(done).collect()
+    })
+}
+
 #[salsa::tracked(returns(ref))]
 pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     let mut out = BTreeSet::new();
@@ -120,8 +131,37 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if !crate::page_script::journeys(db, project).is_empty() {
         out.insert(Feature::PageScript);
     }
+    if let Some(site) = crate::journeys::site(db, project) {
+        out.insert(Feature::Places);
+        if site.folds() {
+            out.insert(Feature::Menu);
+        }
+        if site.breadcrumbs {
+            out.insert(Feature::Trail);
+        }
+        if languages(db, project).len() > 1 {
+            out.insert(Feature::Languages);
+        }
+    }
+    for (what, feature) in [
+        (crate::journeys::LeadsOut::File, Feature::PageFiles),
+        (crate::journeys::LeadsOut::Map, Feature::Map),
+    ] {
+        if crate::journeys::any_leads_out(db, project, what) {
+            out.insert(feature);
+        }
+    }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);
+    }
+    if crate::journeys::any_dialogs(db, project) {
+        out.insert(Feature::Dialog);
+    }
+    if crate::journeys::any_others(db, project) {
+        out.insert(Feature::Others);
+    }
+    if crate::journeys::any_filters(db, project) {
+        out.insert(Feature::Filters);
     }
     if crate::identity::identity(db, project).passkeys().is_some() {
         out.insert(Feature::Passkey);

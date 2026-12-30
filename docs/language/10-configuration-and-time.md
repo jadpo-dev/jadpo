@@ -2784,10 +2784,19 @@ code:
 | External identity tokens | an API accepts external identity tokens ([Ways to sign in](08-identity.md#ways-to-sign-in)) | `authentication_misconfigured` |
 | Outgoing webhooks | an entity's records register addresses for [outgoing webhooks](16-built-in-services.md#outgoing-webhooks) | `webhook_address_invalid`, `webhook_addresses_full` |
 | Acting as an OAuth provider | the app declares [`oauth_provider:`](08-identity.md#acting-as-an-oauth-provider) | `oauth_request_expired`, `oauth_client_invalid` |
-| Forms | a page asks for something ([Filling in a form](22-pages.md#filling-in-a-form)) | `page_step`, `page_continue`, `page_back`, `page_change`, `page_yes`, `page_no`, `page_choose`, `page_check_answers`, `page_answer_required`, `page_choice_required`, `page_answer_number`, `page_answer_date`, `page_answer_email`, `page_answer_too_long`, `page_answer_too_short`, `page_answer_too_big`, `page_answer_too_small`, `page_answer_invalid` |
+| Forms | a page asks for something ([Filling in a form](22-pages.md#filling-in-a-form)) | `page_step`, `page_continue`, `page_back`, `page_change`, `page_yes`, `page_no`, `page_choose`, `page_check_answers`, `page_answer_required`, `page_choice_required`, `page_answer_number`, `page_answer_date`, `page_answer_time`, `page_answer_too_early`, `page_answer_email`, `page_answer_too_long`, `page_answer_too_short`, `page_answer_too_big`, `page_answer_too_small`, `page_answer_invalid`, `page_characters_left`, `page_no_match`, `page_file_takes`, `page_file_size`, `page_file_required`, `page_file_too_large`, `page_file_type`, `page_file_later`, `page_file_remove`, `page_file_unnamed`, `page_from`, `page_to`, `page_stars` |
 | Signing in from a page | a page signs people in ([Signing in from a page](22-pages.md#signing-in-from-a-page)) | `page_sign_in`, `page_sign_in_with`, `page_sign_in_address`, `page_sign_in_address_wrong`, `page_sign_in_send`, `page_sign_in_sent`, `page_sign_in_sent_to`, `page_sign_in_code`, `page_sign_in_again`, `page_continue` |
 | Pages with a script | a page has something for [Jadpo's script](22-pages.md#pages-with-a-script) to do | `page_sending`, `page_lost`, `page_waiting`, `page_stale`, `page_changed`, `page_load`, `page_updated` |
 | Leaving for another site | a page's button [leaves for another site](22-pages.md#leaving-for-another-site) | `page_cant_leave` |
+| Asking first | a page's button [asks in a dialog](22-pages.md#asking-first) | `page_go_back` |
+| More buttons | a row or a card has [more than two buttons](22-pages.md#buttons-in-a-list) | `page_others` |
+| Filters | a page is [searched by three things or more](22-pages.md#general-pages) | `page_filters` |
+| A menu on every page | the header has [links to fold away](22-pages.md#a-header-and-footer) on a narrow screen | `page_menu` |
+| Getting around | the application says [what every page has](22-pages.md#a-header-and-footer) | `page_skip` |
+| Choosing a language | there is [a language to pick](22-pages.md#getting-around) | `page_language` |
+| Files on a page | a page [shows a file](22-pages.md#files-and-places) | `page_file` |
+| Places on a map | a page [shows a place](22-pages.md#files-and-places) | `page_map` |
+| Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.

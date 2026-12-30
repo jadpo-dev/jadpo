@@ -838,6 +838,8 @@ rules! {
         "A form asks someone to pick another record and doesn't say which route lists them, or what each is called";
     JOURNEY_FORM_FIELD_MISSING: "journey.form_field_missing", area 22, Error, Agent,
         "A form or a button never asks for something its route needs";
+    JOURNEY_FORM_FILE: "journey.form_file", area 22, Error, Agent,
+        "A form or a button asks for a file and doesn't name a route that gives it somewhere to go";
     JOURNEY_FORM_INVALID: "journey.form_invalid", area 22, Error, Agent,
         "A form leaves out its route or its steps, asks for something twice, or asks for something its route doesn't take";
     JOURNEY_FORM_REFUSAL: "journey.form_refusal", area 22, Error, Agent,
@@ -986,6 +988,8 @@ rules! {
         "What `keeps:` has each browser hold between visits can't be made, kept or used as written";
     PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
         "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
+    PAGE_ORIGIN_INVALID: "page.origin_invalid", area 22, Error, Agent,
+        "A site's `origin:` doesn't read a `Url` setting, or `browser_session:` says the app's address too";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
         "A page shows, searches by or does something the route it loads doesn't give or take";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,

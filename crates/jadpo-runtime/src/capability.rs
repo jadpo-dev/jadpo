@@ -471,6 +471,16 @@ pub trait DirectFiles {
     /// when it can't be signed.
     fn upload(&self, key: &str, expires_ms: i64, now_ms: i64) -> Option<String>;
 
+    /// Keeps `bytes`, checked already, as the whole of file `key`, where
+    /// [`DirectFiles::upload`]'s address would have put it, with what was
+    /// said of it: a file sent from a page (area 22, "Sending a file").
+    fn keep<'a>(
+        &'a self,
+        key: &'a str,
+        file: PartFile<'a>,
+        bytes: Vec<u8>,
+    ) -> LocalFuture<'a, Result<(), Refused>>;
+
     /// A signed address a client sends part `part` of file `key` to, what
     /// the part's request said of the file noted for the first part. Asks
     /// the store, so it is awaited: a file already whole under `key`

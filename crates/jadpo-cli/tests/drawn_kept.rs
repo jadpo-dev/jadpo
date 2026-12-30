@@ -412,6 +412,183 @@ fn a_page_of_words_is_drawn() {
             "<section><h2>How it began</h2><p>With clay.</p><p>And a wheel.</p></section>",
         ],
     );
+    // The same, folded under its heading.
+    let path = root.join(&page);
+    let written = std::fs::read_to_string(&path).expect("the page");
+    let folded = written.replace("[story]\n", "[story]\n    layout: Layout.accordion\n");
+    std::fs::write(&path, folded).expect("the page is written");
+    let html = at(&opened(&root, "/about", ""), 200, "About &lt;us&gt;");
+    has(
+        &html,
+        &[
+            "<div class=\"accordion\"><details><summary><h2>How it began</h2></summary><div><p>With clay.</p><p>And a wheel.</p></div></details></div>",
+        ],
+    );
+}
+
+#[test]
+fn a_press_that_worked_is_told_once() {
+    let mut files = FILES.to_vec();
+    let words = files
+        .iter()
+        .position(|(path, _)| path.ends_with("translations/en_gb.jadpo"))
+        .expect("the words");
+    let told = files[words].1.replacen(
+        "add: \"Add {name}\"",
+        "add: \"Add {name}\" {\n                    done: \"In your <hamper>\"\n                }",
+        1,
+    );
+    files[words].1 = &told;
+    let (_dir, root) = project(&files);
+    let pressed = add(&root, "Chutney", "");
+    let which = "__Host-jadpo_done=SeePots.each.add";
+    assert_eq!(
+        header(&pressed, "set-cookie")[0],
+        format!("{which}; Path=/; Max-Age=30; Secure; SameSite=Lax")
+    );
+    // The page it leads to says so, whichever that is, and then forgets it.
+    let cookie = format!("__Host-jadpo_kept_hamper_id={MADE}; {which}");
+    let opening = opened(&root, "/hamper", &cookie);
+    let html = at(&opening, 200, "Your hamper has 1 in it");
+    has(
+        &html,
+        &["<main><p class=\"done\" role=\"status\">In your &lt;hamper&gt;</p>"],
+    );
+    let over = "__Host-jadpo_done=; Path=/; Max-Age=0; Secure; SameSite=Lax";
+    assert_eq!(header(&opening, "set-cookie"), [over]);
+    assert_eq!(header(&opening, "cache-control"), ["no-store"]);
+    // A cookie that names no button that says anything says nothing.
+    for other in [
+        "SeePots.each.gone",
+        "Nothing.each.add",
+        "SeePots",
+        "",
+        "a.b.c",
+    ] {
+        let opening = opened(&root, "/", &format!("__Host-jadpo_done={other}"));
+        assert!(!at(&opening, 200, "Pots").contains("class=\"done\""));
+        assert!(header(&opening, "set-cookie").is_empty());
+    }
+    // One that was refused didn't work.
+    let refused = add(&root, "Honey", "");
+    assert!(!at(&refused, 409, "Pots").contains("class=\"done\""));
+    assert!(
+        !header(&refused, "set-cookie")
+            .join(";")
+            .contains("jadpo_done")
+    );
+}
+
+/// A PNG `width` by `height` pixels, which is all of it that is read, as a
+/// test's files hold it.
+pub(crate) fn png(width: u8, height: u8) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0".to_vec();
+    bytes.extend([width, 0, 0, 0, height, 8, 2, 0, 0, 0]);
+    jadpo_db::picture_text(&bytes)
+}
+
+#[test]
+fn a_front_page_is_drawn_with_its_pictures_and_records() {
+    let mut files = FILES.to_vec();
+    let find = |end: &str| {
+        let at = FILES.iter().position(|(path, _)| path.ends_with(end));
+        at.expect("the file")
+    };
+    let words = files[find("translations/en_gb.jadpo")].1.trim_end();
+    let words = words.strip_suffix('}').expect("the end").to_string()
+        + "    front: \"Good pots\" {\n        say: \"Made by hand.\"\n        picture: \"A shelf of \\\"good\\\" pots\"\n        sections: {\n            picked: \"New in\" {\n                each: \"{name}\"\n                none: \"None today\"\n                links: {\n                    all: \"See them all\"\n                }\n            }\n            rare: \"Rare ones\" {\n                each: \"{name}\"\n                none: \"None today\"\n            }\n            story: \"How it began\" {\n                say: \"With clay.\"\n                picture: \"A wheel\"\n            }\n        }\n        links: {\n            browse: \"See the pots\"\n        }\n    }\n}\n";
+    files[find("translations/en_gb.jadpo")].1 = &words;
+    let routes_at = find("routes/api_picnic.jadpo");
+    let routes = files[routes_at].1.replacen("{ ", "{ rare_pots, ", 1);
+    let routes = routes
+        .trim_end()
+        .strip_suffix('}')
+        .expect("the end")
+        .to_string()
+        + "\n    /// The rare ones.\n    GET /rare {\n        authentication: RouteAuthentication.none\n        output: List<PotView>\n        run: rare_pots()\n    }\n}\n";
+    files[routes_at].1 = &routes;
+    let policy_at = find("policy.jadpo");
+    let policy = files[policy_at].1.replacen(
+        "    actions: {\n",
+        "    actions: {\n        picnic.rare_pots: [Access.public]\n",
+        1,
+    );
+    files[policy_at].1 = &policy;
+    files.push((
+        "domains/picnic/actions/rare_pots.jadpo",
+        "use picnic/failures { PotGone }\nuse picnic/types { PotView }\n\n/// The rare ones.\naction rare_pots() fails PotGone -> List<PotView> {\n    reject PotGone\n}\n",
+    ));
+    let (wide, tall, icon) = (png(200, 100), png(90, 120), png(192, 192));
+    files.push(("icon.png", &icon));
+    files.push(("domains/picnic/pictures/shelf.png", &wide));
+    files.push(("domains/picnic/pictures/shelf_tall.png", &tall));
+    files.push((
+        "domains/picnic/pages/front.jadpo",
+        "/// The way in.\npage Front {\n    path: /front\n    picture: {\n        file: \"shelf.png\"\n        phone: \"shelf_tall.png\"\n    }\n    sections: {\n        picked: {\n            load: GET /api/picnic/pots\n            links: {\n                all: /\n            }\n        }\n        rare: {\n            load: GET /api/picnic/rare\n        }\n        story: {\n            picture: \"shelf.png\"\n        }\n    }\n    links: {\n        browse: {\n            goes_to: /\n            button: Button.primary\n        }\n    }\n}\n",
+    ));
+    let (_dir, root) = project(&files);
+    let drawn = opened(&root, "/front", "");
+    assert_eq!(header(&drawn, "cache-control"), ["no-store"]);
+    let html = at(&drawn, 200, "Good pots");
+    has(
+        &html,
+        &[
+            "<div class=\"front\"><div><h1>Good pots</h1><p>Made by hand.</p><div class=\"buttons\"><a class=\"primary\" href=\"/\">See the pots</a></div></div><picture><source media=\"(max-width:40rem)\" srcset=\"/_jadpo/shelf_tall-",
+            "width=\"90\" height=\"120\"><img class=\"picture\" src=\"/_jadpo/shelf-",
+            "width=\"200\" height=\"100\" alt=\"A shelf of &quot;good&quot; pots\"",
+            "<section class=\"picked\"><h2>New in</h2><ul class=\"rows\"><li><span>Chutney</span></li><li><span>Honey</span></li></ul><ul class=\"links\"><li><a href=\"/\">See them all</a></li></ul></section>",
+            "<section class=\"beside\"><div><h2>How it began</h2><p>With clay.</p></div><picture><img class=\"picture\"",
+        ],
+    );
+    // An app that says nowhere what its address is has no picture to share.
+    assert!(!html.contains("og:image"), "{html}");
+    // What a route refuses is left out, and the page is there without it.
+    assert!(!html.contains("Rare ones"), "{html}");
+
+    // Folded, each section keeps its picture, its records and its links.
+    let page = root.join("domains/picnic/pages/front.jadpo");
+    let written = std::fs::read_to_string(&page).expect("the page");
+    let folded = written.replacen(
+        "    sections: {",
+        "    layout: Layout.accordion\n    sections: {",
+        1,
+    );
+    std::fs::write(&page, folded).expect("the page is written");
+    let folded = at(&opened(&root, "/front", ""), 200, "Good pots");
+    has(
+        &folded,
+        &[
+            "<details><summary><h2>New in</h2></summary><div><ul class=\"rows\"><li><span>Chutney</span></li><li><span>Honey</span></li></ul><ul class=\"links\">",
+            "<details><summary><h2>How it began</h2></summary><div><p>With clay.</p><picture><img class=\"picture\"",
+        ],
+    );
+    assert!(!folded.contains("Rare ones"), "{folded}");
+
+    let address = html.split("src=\"").nth(1).expect("a picture");
+    let address = address.split('"').next().expect("its address");
+    let picture = opened(&root, address, "");
+    assert_eq!(picture.status, 200);
+    assert_eq!(picture.body, jadpo_db::picture_bytes(&wide));
+    assert_eq!(header(&picture, "content-type"), ["image/png"]);
+    assert_eq!(
+        header(&picture, "cache-control"),
+        ["public, max-age=31536000, immutable"]
+    );
+    assert_eq!(opened(&root, "/_jadpo/shelf-00000000.png", "").status, 404);
+
+    // The site's own icon, on every page.
+    let listed = at(&opened(&root, "/", ""), 200, "Pots");
+    let (_, address) = listed
+        .split_once("<link rel=\"icon\" href=\"")
+        .expect("an icon");
+    let address = address.split('"').next().expect("its address");
+    assert!(address.starts_with("/_jadpo/icon/"), "{address}");
+    let phone = format!("<link rel=\"apple-touch-icon\" href=\"{address}\">");
+    has(&listed, &[&phone]);
+    has(&html, &[&phone]);
+    let picture = opened(&root, address, "");
+    assert_eq!(picture.status, 200);
+    assert_eq!(picture.body, jadpo_db::picture_bytes(&icon));
 }
 
 #[test]
@@ -425,7 +602,7 @@ fn every_page_has_the_same_top_and_foot() {
     files[0].1 = &app;
     files.push((
         "shared/translations/en_gb.jadpo",
-        "translations {\n    site: \"Pots & co\" {\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\"\n        }\n        footer: {\n            send: \"Send one\"\n        }\n    }\n}\n",
+        "translations {\n    site: \"Pots & co\" {\n        notice: \"Free delivery & a card\"\n        header: {\n            pots: \"Pots\"\n            hamper: \"Hamper\"\n        }\n        footer: {\n            send: \"Send one\"\n        }\n    }\n}\n",
     ));
     let (_dir, root) = project(&files);
     let html = at(&opened(&root, "/", ""), 200, "Pots");
@@ -433,7 +610,7 @@ fn every_page_has_the_same_top_and_foot() {
         &html,
         &[
             "<title>Pots \u{b7} Pots &amp; co</title>",
-            "<header class=\"site\"><div><a class=\"home\" href=\"/\">Pots &amp; co</a>",
+            "<header class=\"site\"><p class=\"notice\">Free delivery &amp; a card</p><div><a class=\"home\" href=\"/\">Pots &amp; co</a>",
             "<li><a href=\"/\" aria-current=\"page\">Pots</a></li><li><a href=\"/hamper\">Hamper</a></li>",
             "</main><footer class=\"foot\"><ul><li><a href=\"/deliveries\">Send one</a></li></ul></footer>",
         ],
@@ -564,8 +741,8 @@ fn a_link_on_every_page_says_how_many_there_are() {
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
     let (_dir, root) = project(&files);
-    let plain = ["data-count>Hamper</a>"];
-    let counted = ["data-count>Hamper &lt;3&gt;</a>"];
+    let plain = [">Hamper</a>"];
+    let counted = [">Hamper &lt;3&gt;</a>"];
     let pages = [
         ("/", "Pots"),
         ("/deliveries", "Where to?"),
@@ -617,6 +794,167 @@ fn a_link_that_counts_none_says_no_number() {
     let mine = format!("__Host-jadpo_kept_hamper_id={MADE}");
     has(
         &at(&opened(&root, "/", &mine), 200, "Pots"),
-        &["data-count>Hamper</a>"],
+        &[">Hamper</a>"],
     );
+}
+
+/// The picnic in two languages, with a way round it on every page.
+fn with_a_way_round() -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = FILES
+        .iter()
+        .map(|(path, text)| ((*path).to_string(), (*text).to_string()))
+        .collect();
+    let mut change = |path: &str, old: &str, new: &str| {
+        let held = files.iter_mut().find(|(at, _)| at.ends_with(path));
+        let (_, text) = held.unwrap_or_else(|| panic!("no {path}"));
+        assert!(text.contains(old), "{path}: {text}");
+        *text = text.replacen(old, new, 1);
+    };
+    change(
+        "app.jadpo",
+        "application {\n",
+        "application {\n    site: {\n        header: {\n            pots: /\n        }\n        sidebar: {\n            hamper: /hamper\n            about: /about\n        }\n        breadcrumbs: true\n        search: /\n    }\n",
+    );
+    change(
+        "app.jadpo",
+        "supported: [Locale.en_gb]",
+        "supported: [Locale.en_gb, Locale.en_us]",
+    );
+    change(
+        "pages/see_pots.jadpo",
+        "    each: {",
+        "    find_by: [words]\n    each: {",
+    );
+    change(
+        "translations/en_gb.jadpo",
+        "    see_pots: \"Pots\" {\n",
+        "    about: \"About us\"\n    see_pots: \"Pots\" {\n        fields: {\n            words: \"Name\"\n        }\n        find: \"Find\"\n",
+    );
+    change(
+        "actions/list_pots.jadpo",
+        "use picnic/types { PotView }",
+        "use picnic/types { FindPots, PotView }",
+    );
+    change(
+        "actions/list_pots.jadpo",
+        "list_pots()",
+        "list_pots(input: FindPots)",
+    );
+    change(
+        "routes/api_picnic.jadpo",
+        "use picnic/types { ",
+        "use picnic/types { FindPots, ",
+    );
+    change(
+        "routes/api_picnic.jadpo",
+        "run: list_pots()",
+        "input: FindPots\n        run: list_pots(input)",
+    );
+    let words = files
+        .iter()
+        .find(|(path, _)| path.ends_with("translations/en_gb.jadpo"))
+        .map(|(path, text)| {
+            (
+                path.replace("en_gb", "en_us"),
+                text.replace("\"Pots\"", "\"Jars\""),
+            )
+        })
+        .expect("the words");
+    files.push(words);
+    for (locale, search) in [("en_gb", "Search"), ("en_us", "Look for")] {
+        files.push((
+            format!("shared/translations/{locale}.jadpo"),
+            format!("translations {{\n    site: \"Pots & co\" {{\n        search: \"{search}\"\n        header: {{\n            pots: \"All pots\"\n        }}\n        sidebar: {{\n            hamper: \"Hamper\"\n            about: \"About\"\n        }}\n    }}\n}}\n"),
+        ));
+    }
+    files.push((
+        "domains/picnic/types/find_pots.jadpo".to_string(),
+        "/// What a pot is found by.\ntype FindPots = Input {\n    words: Text {\n        optional: true\n        max_length: 40\n    }\n}\n".to_string(),
+    ));
+    files.push((
+        "domains/picnic/pages/about.jadpo".to_string(),
+        "/// About us.\npage About {\n    path: /about\n}\n".to_string(),
+    ));
+    files
+}
+
+#[test]
+fn every_page_has_a_way_round() {
+    let files = with_a_way_round();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/about", ""), 200, "About us");
+    has(
+        &html,
+        &[
+            "<a class=\"skip\" href=\"#main\">Skip to main content</a><header",
+            "<form method=\"get\" action=\"/\" role=\"search\" class=\"search\"><input type=\"search\" name=\"words\" aria-label=\"Search\" placeholder=\"Search\">",
+            // The side's links are in a narrow screen's menu too.
+            "<li><a href=\"/\">All pots</a></li><li class=\"aside\"><a href=\"/hamper\">Hamper</a></li>",
+            "<nav class=\"sidebar\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
+            "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">All pots</a></li></ol></nav><h1>",
+            "<input type=\"hidden\" name=\"back\" value=\"/about\"><button type=\"submit\" name=\"to\" value=\"en-GB\" lang=\"en-GB\" aria-current=\"true\">British English</button><button type=\"submit\" name=\"to\" value=\"en-US\" lang=\"en-US\">American English</button></form></footer>",
+        ],
+    );
+    // Nothing is above the first page.
+    let first = at(&opened(&root, "/", ""), 200, "Pots");
+    assert!(!first.contains("breadcrumbs\" aria"));
+}
+
+#[test]
+fn a_picked_language_is_kept() {
+    let files = with_a_way_round();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let pick = |to: &str, back: &str| {
+        let fields =
+            [("back", back), ("to", to)].map(|(name, value)| (name.to_string(), value.to_string()));
+        posted(&root, "/_jadpo/language", "", &fields)
+    };
+    let picked = pick("en-US", "/?words=a");
+    assert_eq!(picked.status, 303);
+    assert_eq!(header(&picked, "location"), ["/?words=a"]);
+    assert_eq!(
+        header(&picked, "set-cookie"),
+        ["__Host-jadpo_language=en-US; Path=/; Max-Age=31536000; HttpOnly; Secure; SameSite=Lax"]
+    );
+    let html = at(
+        &opened(&root, "/", "__Host-jadpo_language=en-US"),
+        200,
+        "Jars",
+    );
+    has(&html, &["<html lang=\"en-US\"", "placeholder=\"Look for\""]);
+    // It never leads off the site, and only to a language there is.
+    for back in [
+        "//elsewhere.test",
+        "https://elsewhere.test",
+        "/\\elsewhere.test",
+        "",
+    ] {
+        assert_eq!(header(&pick("en-US", back), "location"), ["/"], "{back}");
+    }
+    for to in ["de", "", "en-US; Domain=picnic.test"] {
+        let refused = pick(to, "/");
+        assert_eq!(refused.status, 400, "{to}");
+        assert!(header(&refused, "set-cookie").is_empty());
+    }
+    // What the cookie was made to say otherwise is let be.
+    for cookie in ["de", "nonsense", "en-US,en-GB;q=1"] {
+        let cookie = format!("__Host-jadpo_language={cookie}");
+        at(&opened(&root, "/", &cookie), 200, "Pots");
+    }
+    // Another site's page can't pick one.
+    let headers = [
+        ("host", "picnic.test"),
+        ("origin", "http://elsewhere.test"),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+    let elsewhere = posted_with(&root, "/_jadpo/language", &headers, "to=en-US&back=%2F");
+    assert_eq!(elsewhere.status, 403);
 }

@@ -19,13 +19,23 @@ pub struct PagePlan {
     /// The route it reads, by its number in the table; `None` for a page of
     /// words alone.
     pub load: Option<u32>,
+    /// The questions its address may answer, which someone sees chosen.
+    #[serde(default)]
+    pub chosen: Vec<String>,
     /// What search engines and shares say of it, in place of the text
     /// under its title.
     #[serde(default)]
     pub description: Option<TranslationEntry>,
     /// What such a page says after its own words, in order.
     #[serde(default)]
-    pub sections: Vec<PageWords>,
+    pub sections: Vec<PageSection>,
+    /// How those are laid out, or the texts it shows of a record; `None`
+    /// for one after the other.
+    #[serde(default)]
+    pub layout: Option<PageLayout>,
+    /// The app's own picture beside its first words.
+    #[serde(default)]
+    pub picture: Option<PagePicture>,
     /// The address of the `WEBSOCKET` route whose messages bring it up to
     /// date while it is open.
     pub refresh_on: Option<Vec<PageSegment>>,
@@ -47,8 +57,17 @@ pub struct PagePlan {
     pub only: Vec<u32>,
     /// The fields shown at every stage, each beside its name.
     pub facts: Vec<PageFact>,
+    /// The stages its record has been through, shown at every stage.
+    #[serde(default)]
+    pub timeline: Option<PageTimeline>,
+    /// A chart of the rows it lists.
+    #[serde(default)]
+    pub chart: Option<PageChart>,
     /// The picture shown at every stage.
     pub photo: Option<PagePhoto>,
+    /// What its record costs.
+    #[serde(default)]
+    pub price: Option<PagePrice>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
     /// The cards of a board.
@@ -69,6 +88,50 @@ pub struct PagePlan {
     pub links: Vec<PageLink>,
 }
 
+/// One part of a page of words (area 22, "A front page").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSection {
+    pub words: PageWords,
+    pub picture: Option<PagePicture>,
+    /// The route whose records it shows, by its number, and what it shows
+    /// of them.
+    pub list: Option<(u32, PageList)>,
+    pub links: Vec<PageLink>,
+}
+
+/// A picture of the app's own on a page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePicture {
+    /// By its place in the table's pictures.
+    pub file: u32,
+    /// The one a narrow screen is shown in its place.
+    pub phone: Option<u32>,
+    /// What it shows, for whoever can't see it.
+    pub words: TranslationEntry,
+}
+
+/// Where the app's own icon is served from. No other picture is in a folder.
+pub const SITE_ICONS: &str = "/_jadpo/icon/";
+
+/// A picture the app serves for its own pages.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AppPicture {
+    /// Where it is served: the start of its hash is in its name, so a
+    /// browser can keep it for good.
+    pub path: String,
+    /// `image/webp`.
+    pub media: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+impl std::fmt::Debug for AppPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} ({} bytes)", self.path, self.bytes.len())
+    }
+}
+
 /// How many there are of what a page lists (area 22, "How many there are").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageFound {
@@ -82,12 +145,56 @@ pub struct PageFound {
 /// What every page of the app has (area 22, "On every page").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PageSite {
+    /// The setting that holds the app's own address, when no browser
+    /// session says it.
+    #[serde(default)]
+    pub origin: Option<String>,
     /// What the site is called.
     pub name: TranslationEntry,
+    /// What is said above it to everyone, such as an offer.
+    #[serde(default)]
+    pub notice: Option<TranslationEntry>,
     pub header: Vec<PageLink>,
+    /// Those down the side of a wide screen.
+    #[serde(default)]
+    pub sidebar: Vec<PageLink>,
     pub footer: Vec<PageLink>,
+    /// Jadpo's own words for getting around: `page_menu` when a narrow
+    /// screen folds links away, `page_skip`, `page_language` when there is a
+    /// language to pick, and `page_breadcrumbs`.
+    pub own: FormWords,
+    /// Whether a page leads to those above it.
+    #[serde(default)]
+    pub breadcrumbs: bool,
+    #[serde(default)]
+    pub search: Option<PageSearch>,
+    /// The languages a reader can pick, each with what it calls itself; none
+    /// when there is only one.
+    #[serde(default)]
+    pub languages: Vec<(u32, String)>,
+    /// A route that a browser session can call, by which each page tells
+    /// whether whoever opened it is signed in; `None` when no link asks.
+    pub session: Option<u32>,
     /// The languages its words are in, as the app's are.
     pub locales: crate::locale::LocalePlan,
+}
+
+impl PageSite {
+    /// Its links, those of the header first, then the sidebar's and the
+    /// footer's.
+    pub fn links(&self) -> impl Iterator<Item = &PageLink> {
+        self.header.iter().chain(&self.sidebar).chain(&self.footer)
+    }
+}
+
+/// The search at the top of every page.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageSearch {
+    /// The address of the page that shows what is found, and which of its
+    /// answers is typed.
+    pub to: String,
+    pub answer: String,
+    pub words: TranslationEntry,
 }
 
 /// One of the other pages a page leads to.
@@ -96,10 +203,19 @@ pub struct PageLink {
     pub words: TranslationEntry,
     /// The other page's address.
     pub to: String,
+    /// What fills that in from the record its page is about.
+    #[serde(default)]
+    pub opens: Option<PageOpens>,
     /// Whether it looks like a button, and like the one most people want.
     pub primary: Option<bool>,
     /// How many there are of what it leads to.
     pub count: Option<PageLinkCount>,
+    /// The route it calls, for a button on every page, which then leads to
+    /// `to`.
+    pub press: Option<u32>,
+    /// Whether it is for people signed in, or only for those who aren't;
+    /// `None` for everyone.
+    pub signed_in: Option<bool>,
 }
 
 /// How many there are of what a link on every page leads to.
@@ -124,6 +240,29 @@ pub struct PagePhoto {
     /// The answer of one of the page's buttons whose choice's picture takes
     /// its place.
     pub follows: Option<String>,
+    /// The pictures after it.
+    #[serde(default)]
+    pub more: Option<Box<PagePhotos>>,
+    /// Whether it is of someone who uses the app, whose initials stand in
+    /// for one they don't have.
+    #[serde(default)]
+    pub person: bool,
+}
+
+/// The rest of a record's pictures (area 22, "Several photos").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePhotos {
+    /// The record's field that lists them.
+    pub field: String,
+    pub photo: PagePhoto,
+}
+
+/// What a record costs (area 22, "Prices").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PagePrice {
+    pub field: String,
+    /// The field that holds what it cost before, and what is said of that.
+    pub was: Option<(String, TranslationEntry)>,
 }
 
 /// One field of a page's record, shown beside its name.
@@ -133,6 +272,69 @@ pub struct PageFact {
     pub label: TranslationEntry,
     /// For an enum, what each of its values is called.
     pub values: Option<TranslationEntry>,
+    /// What explains it, a press away.
+    #[serde(default)]
+    pub hint: Option<TranslationEntry>,
+    /// Whether it is text, which a page may have a layout for.
+    #[serde(default)]
+    pub text: bool,
+    /// For a stage, what each value it can have means for its record.
+    #[serde(default)]
+    pub tones: Vec<(String, PageTone)>,
+}
+
+/// What a stage means for its record, as its journey says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageTone {
+    /// Somebody has something to do.
+    Waits,
+    /// It ended as the person hoped.
+    Goal,
+    /// It ended another way.
+    Stopped,
+}
+
+/// The stages a page's record has been through (area 22, "Showing
+/// records").
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageTimeline {
+    /// The record's field that lists them.
+    pub field: String,
+    /// The fields of each that hold the stage and when it was.
+    pub stage: String,
+    pub at: String,
+    /// The heading over them.
+    pub words: TranslationEntry,
+    pub tones: Vec<(String, PageTone)>,
+}
+
+/// A chart of the rows a page lists.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageChart {
+    /// The fields of each row it goes along, and that hold its numbers.
+    pub across: String,
+    pub up: String,
+    /// What it is of, and what each of those is called.
+    pub words: TranslationEntry,
+    pub across_words: TranslationEntry,
+    pub up_words: TranslationEntry,
+}
+
+/// How a page lays out what it says at length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageLayout {
+    Accordion,
+    Tabs,
+    Columns,
+}
+
+/// How a list's rows are laid out, when it isn't one under the other.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum PageRows {
+    /// Cards side by side.
+    Grid,
+    /// What people wrote to each other: the field that says who wrote each.
+    Messages(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -141,6 +343,9 @@ pub struct PageList {
     /// are all its route returns.
     pub field: Option<String>,
     pub item: CodecId,
+    /// How the rows are laid out.
+    #[serde(default)]
+    pub laid_out: Option<PageRows>,
     /// What each row is called, and the text under that.
     pub each: PageWords,
     /// What is said when there are none; a board's card with no rows says
@@ -149,6 +354,9 @@ pub struct PageList {
     /// The page a row opens.
     pub opens: Option<PageOpens>,
     pub photo: Option<PagePhoto>,
+    /// What each costs.
+    #[serde(default)]
+    pub price: Option<PagePrice>,
     /// The fields each shows beside their names.
     pub facts: Vec<PageFact>,
     /// What can be done with each.
@@ -202,6 +410,9 @@ pub struct PageOpens {
     pub segments: Vec<PageSegment>,
     /// The field of the row that gives each placeholder.
     pub from: Vec<(String, String)>,
+    /// The page's questions the row answers, and the field that does.
+    #[serde(default)]
+    pub chosen: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -226,6 +437,9 @@ pub struct PageForm {
     /// that gives each placeholder.
     pub opens: Vec<PageSegment>,
     pub from: Vec<(String, String)>,
+    /// The questions its address may answer, which someone sees chosen.
+    #[serde(default)]
+    pub chosen: Vec<String>,
     /// The route the answers are sent to, by its number, and its API.
     pub submit: u32,
     pub api: String,
@@ -290,6 +504,51 @@ pub struct PageField {
     /// The field of what a button is on that this starts as.
     pub starts_as: Option<String>,
     pub asks: Asks,
+    /// What it is when nobody answers, its `default:`, as a page sends it.
+    #[serde(default)]
+    pub default: Option<String>,
+    /// The least and the most a whole number may be, when it has both.
+    #[serde(default)]
+    pub limits: Option<(i64, i64)>,
+    /// The most characters text may have.
+    #[serde(default)]
+    pub most: Option<u64>,
+    #[serde(default)]
+    pub shown_as: Option<Control>,
+    /// Whether leaving it at `default` is leaving it unanswered, as a
+    /// slider that is always somewhere has no other way to be.
+    #[serde(default)]
+    pub open: bool,
+    /// Whether all it takes is digits.
+    #[serde(default)]
+    pub digits: bool,
+    /// The low end of a range, whose high end is the next answer; and, of
+    /// that one, the name of the low end.
+    #[serde(default)]
+    pub low: bool,
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
+/// What an answer is given with, where its type alone can't say:
+/// `Control.slider`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Control {
+    /// A whole number, by where it is between two others.
+    Slider,
+    /// A whole number from 1, by how many stars.
+    Stars,
+    /// Text of one length, a box for each character.
+    Code,
+}
+
+impl Control {
+    pub const NAME: &'static str = "Control";
+    pub const NAMES: [(&'static str, Control); 3] = [
+        ("slider", Control::Slider),
+        ("stars", Control::Stars),
+        ("code", Control::Code),
+    ];
 }
 
 /// How an answer is given.
@@ -299,6 +558,11 @@ pub enum Asks {
     Email,
     Url,
     Date,
+    /// A time of day; a date and a time of day; and a date range's first and
+    /// last day, each sent under a name of its own.
+    Time,
+    Moment,
+    Dates,
     /// A whole number, sent as JSON's own when `number`, as text otherwise.
     Whole {
         number: bool,
@@ -316,6 +580,23 @@ pub enum Asks {
     /// a record.
     Several(Box<Asks>),
     Basket(Box<PageBasket>),
+    File(PageFile),
+}
+
+/// Where a file someone sends from a page goes (area 22, "Sending a file";
+/// chunk PG14).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageFile {
+    /// The route that gives it a slot, by its number.
+    pub route: u32,
+    /// The connection it is kept in, and the field it is for:
+    /// `Claim.receipt`.
+    pub store: String,
+    pub field: String,
+    /// The most bytes it may hold, and the `FileType` variants it may be;
+    /// empty for any.
+    pub max_size: u64,
+    pub types: Vec<String>,
 }
 
 /// What someone picks from a route's list, and how many of each (area 22,
@@ -424,7 +705,43 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 39] = [
+pub const LOOK_CLASSES: [&str; 83] = [
+    "file",
+    "attached",
+    "columns",
+    "grid",
+    "messages",
+    "own",
+    "breadcrumbs",
+    "languages",
+    "search",
+    "sidebar",
+    "skip",
+    "done",
+    "notice",
+    "range",
+    "slide",
+    "over",
+    "ends",
+    "stars",
+    "code",
+    "combo",
+    "at",
+    "switch",
+    "stepper",
+    "minus",
+    "plus",
+    "records",
+    "tag",
+    "person",
+    "timeline",
+    "chart",
+    "front",
+    "picked",
+    "beside",
+    "picture",
+    "menu",
+    "opens",
     "found",
     "site",
     "home",
@@ -442,6 +759,14 @@ pub const LOOK_CLASSES: [&str; 39] = [
     "facts",
     "find",
     "links",
+    "destructive",
+    "dialog",
+    "side",
+    "accordion",
+    "filters",
+    "others",
+    "explain",
+    "tabs",
     "more",
     "rows",
     "answers",
@@ -523,8 +848,11 @@ pub struct PageButton {
     /// PG11).
     #[serde(default)]
     pub leaves_for: Option<PageLeave>,
-    /// Whether it is the one most people want.
-    pub primary: bool,
+    pub look: ButtonLook,
+    /// What it asks in a dialog before its route is called (area 22,
+    /// "Asking first").
+    #[serde(default)]
+    pub dialog: Option<PageDialog>,
     /// The people it is shown to, by place in the page's `people`; `None`
     /// for everyone who opens the page.
     pub people: Option<Vec<u32>>,
@@ -533,6 +861,9 @@ pub struct PageButton {
     /// page says until it is.
     pub needs: Option<PageNeed>,
     pub words: TranslationEntry,
+    /// What the page someone sees next says once it has worked.
+    #[serde(default)]
+    pub done: Option<TranslationEntry>,
     /// What it asks before it is pressed.
     pub fields: Vec<PageField>,
     /// The code of each refusal that goes back to an answer, and which.
@@ -623,6 +954,41 @@ pub struct PageStage {
 pub struct PageWords {
     pub title: TranslationEntry,
     pub say: Option<TranslationEntry>,
+}
+
+/// How many questions a search has before they fold away on a phone.
+pub const FOLDED: usize = 3;
+
+/// How many buttons a row or a card has beside each other. With more, those
+/// after its first are in a menu.
+pub const BESIDE: usize = 2;
+
+/// How a button looks: its class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum ButtonLook {
+    /// The one most people want.
+    Primary,
+    Secondary,
+    /// One that deletes or cancels.
+    Destructive,
+}
+
+impl ButtonLook {
+    pub fn class(self) -> &'static str {
+        match self {
+            ButtonLook::Primary => "primary",
+            ButtonLook::Secondary => "secondary",
+            ButtonLook::Destructive => "destructive",
+        }
+    }
+}
+
+/// The dialog a button opens.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PageDialog {
+    pub words: PageWords,
+    /// Whether it opens at the side of a wide screen, not in its middle.
+    pub side: bool,
 }
 
 impl PageButton {

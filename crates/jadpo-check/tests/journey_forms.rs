@@ -1047,3 +1047,246 @@ fn a_form_lists_what_goes_with_the_answers() {
         );
     }
 }
+
+const ANSWERS: &str = "domains/repairs/types/book_repair_input.jadpo";
+
+/// The problems with a form that also asks for each of `asked`, a field
+/// with its type and what the form says of it.
+fn asking(asked: &[(&str, &str, &str)]) -> Vec<String> {
+    let of = |write: &dyn Fn(&(&str, &str, &str)) -> String| {
+        asked.iter().map(write).collect::<Vec<_>>().join("\n")
+    };
+    let page = PAGE.replace(
+        "fields: [bicycle, note]",
+        &format!(
+            "fields: {{\nbicycle: {{}}\nnote: {{}}\n{}\n}}",
+            of(&|(name, _, says)| format!("{name}: {{{says}}}"))
+        ),
+    );
+    let mut files = FILES.to_vec();
+    files.retain(|(path, _)| *path != JOURNEY);
+    files.push((JOURNEY, &page));
+    let held = |path: &str| {
+        let mut found = FILES.iter().filter(|(held, _)| *held == path);
+        found.next().expect("a file").1
+    };
+    let input = held(ANSWERS).replace(
+        "    bicycle: Text\n",
+        &format!(
+            "    bicycle: Text\n{}\n",
+            of(&|(name, ty, _)| format!("{name}: {ty}"))
+        ),
+    );
+    let english = held(ENGLISH).replace(
+        "bicycle: \"Which bicycle is it?\"\n",
+        &format!(
+            "bicycle: \"Which bicycle is it?\"\n{}\n",
+            of(&|(name, _, _)| format!("{name}: \"{name}\""))
+        ),
+    );
+    for (path, text) in &mut files {
+        match *path {
+            ANSWERS => *text = &input,
+            ENGLISH => *text = &english,
+            _ => {}
+        }
+    }
+    support::problems(Layout::Project, &files)
+        .into_iter()
+        .filter(|problem| !problem.contains("`api/main.jadpo_record` is missing"))
+        .collect()
+}
+
+fn refused(asked: &[(&str, &str, &str)], message: &str) {
+    assert_eq!(
+        asking(asked),
+        [format!("{JOURNEY} journey.form_invalid: {message}")]
+    );
+}
+
+const FEW: &str = "Int { min: 1 max: 5 }";
+const SLIDER: &str = "shown_as: Control.slider";
+
+#[test]
+fn an_answer_may_say_what_it_is_given_with() {
+    let code = "Text { min_length: 6 max_length: 6 }";
+    let fine: [&[_]; 6] = [
+        &[("hours", FEW, SLIDER)],
+        &[("hours", FEW, "shown_as: Control.stars")],
+        &[("hours", code, "shown_as: Control.code")],
+        &[
+            ("low", FEW, "shown_as: Control.slider\nup_to: high"),
+            ("high", FEW, SLIDER),
+        ],
+        &[
+            ("low", "LocalTime", "up_to: high"),
+            ("high", "LocalTime", ""),
+        ],
+        &[
+            ("low", "Decimal", "up_to: high"),
+            ("high", "Decimal { optional: true }", ""),
+        ],
+    ];
+    for asked in fine {
+        assert_eq!(asking(asked), Vec::<String>::new(), "{asked:?}");
+    }
+    refused(
+        &[("hours", FEW, "shown_as: Control.slidr")],
+        "`shown_as:` doesn't say what the answer is given with",
+    );
+    for (ty, control) in [
+        ("Int", "slider"),
+        ("Text", "slider"),
+        ("Int { min: 0 max: 5 }", "stars"),
+        ("Int { min: 1 max: 11 }", "stars"),
+        ("Text { max_length: 6 }", "code"),
+        (FEW, "code"),
+    ] {
+        refused(
+            &[("hours", ty, &format!("shown_as: Control.{control}"))],
+            &format!("`hours` can't be shown as `Control.{control}`"),
+        );
+    }
+}
+
+#[test]
+fn a_slider_that_may_be_left_out_says_what_it_is_then() {
+    let optional = "Int { min: 1 max: 5 optional: true }";
+    refused(
+        &[("hours", optional, SLIDER)],
+        "Nobody could leave `hours` out",
+    );
+    let known = "Int { min: 1 max: 5 default: 2 }";
+    assert_eq!(asking(&[("hours", known, SLIDER)]), Vec::<String>::new());
+}
+
+#[test]
+fn a_range_goes_up_to_the_answer_after_it() {
+    let after = "`low` doesn't go up to the answer after it";
+    refused(&[("low", FEW, "up_to: high")], after);
+    refused(
+        &[
+            ("low", FEW, "up_to: high"),
+            ("other", FEW, ""),
+            ("high", FEW, ""),
+        ],
+        after,
+    );
+    let unlike = "`low` and `high` aren't the two ends of a range";
+    for (first, second, shown) in [
+        (FEW, "Decimal", ""),
+        ("Text", "Text", ""),
+        ("CalendarDate", "LocalDateTime", ""),
+        (FEW, FEW, SLIDER),
+    ] {
+        refused(
+            &[("low", first, "up_to: high"), ("high", second, shown)],
+            unlike,
+        );
+    }
+}
+
+/// The repairs of the other tests, where a photo of the bicycle is sent too
+/// (area 22, "Sending a file"; chunk PG14).
+fn with_a_photo(edits: &[(&str, &str)]) -> Vec<String> {
+    let changes = [
+        (
+            "application {\n",
+            "application {\n    connections: {\n        photos: {\n            driver: Driver.disk\n            path: \"/var/lib/repairs\"\n        }\n    }\n",
+        ),
+        (
+            "    note: Text?\n    mechanic_id",
+            "    note: Text?\n    photo: File {\n        store: photos\n        max_size: 5mb\n        types: [FileType.jpeg]\n    }\n    mechanic_id",
+        ),
+        (
+            "type BookRepairInput = Input {\n",
+            "type BookRepairInput = Input {\n    photo: FileUpload\n",
+        ),
+        (
+            "            note: input.note\n",
+            "            note: input.note\n            photo: input.photo\n",
+        ),
+        ("{ book_repair }", "{ any_slot, book_repair, photo_slot }"),
+        (
+            "    /// Books one.\n",
+            "    /// Where its photo goes.\n    POST /slots {\n        authentication: RouteAuthentication.none\n        output: UploadSlot\n        run: photo_slot()\n    }\n\n    /// Where one's new photo goes.\n    POST /{repair_id: Repair.id}/slots {\n        authentication: RouteAuthentication.none\n        output: UploadSlot\n        run: any_slot(repair_id)\n    }\n\n    /// Books one.\n",
+        ),
+        (
+            "fields: [bicycle, note]",
+            "fields: {\n                    bicycle: {}\n                    note: {}\n                    photo: {\n                        from: POST /api/repairs/slots\n                    }\n                }",
+        ),
+        (
+            "bicycle: \"Which bicycle is it?\"\n",
+            "bicycle: \"Which bicycle is it?\"\n                        photo: \"A photo of it\"\n",
+        ),
+    ];
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    files.push((
+        "domains/repairs/actions/photo_slot.jadpo",
+        "use repairs/entities { Repair }\n\n/// Where a photo goes.\naction photo_slot() -> UploadSlot {\n    return Repair.photo_upload()\n}\n".to_string(),
+    ));
+    files.push((
+        "domains/repairs/actions/any_slot.jadpo",
+        "use repairs/actions { photo_slot }\nuse repairs/entities { Repair }\n\n/// Where a repair's new photo goes.\naction any_slot(repair_id: Repair.id) -> UploadSlot {\n    return photo_slot()\n}\n".to_string(),
+    ));
+    for (from, to) in changes.iter().chain(edits) {
+        let mut met = false;
+        for (_, text) in &mut files {
+            met |= text.contains(from);
+            *text = text.replace(from, to);
+        }
+        assert!(met, "nothing has {from}");
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|one| !one.contains("record.out_of_date"));
+    found
+}
+
+#[test]
+fn a_file_goes_where_a_route_says() {
+    assert_eq!(with_a_photo(&[]), Vec::<String>::new());
+    let from = "from: POST /api/repairs/slots";
+    let told = |edits: &[(&str, &str)], says: &str| {
+        let found = with_a_photo(edits);
+        assert!(
+            found
+                .iter()
+                .any(|one| one.contains(&format!("journey.form_file: {says}"))),
+            "{found:?}"
+        );
+    };
+    told(
+        &[(
+            "photo: {\n                        from: POST /api/repairs/slots\n                    }",
+            "photo: {}",
+        )],
+        "Nothing says where `photo` goes",
+    );
+    // A route that gives no slot, or that wants something first.
+    told(
+        &[(from, "from: POST /api/repairs")],
+        "`POST /api/repairs` doesn't just give a slot",
+    );
+    told(
+        &[(from, "from: POST /api/repairs/{repair_id}/slots")],
+        "Nothing gives `POST /api/repairs/{repair_id}/slots` its `{repair_id}`",
+    );
+    told(
+        &[(
+            from,
+            "from: POST /api/repairs/slots\n                        name: MechanicView.name",
+        )],
+        "`photo` is a file, which takes only `from:`",
+    );
+    told(
+        &[("max_size: 5mb", "max_size: 101mb")],
+        "`Repair.photo` is too large to send from a page",
+    );
+}

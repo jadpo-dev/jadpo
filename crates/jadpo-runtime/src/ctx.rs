@@ -158,6 +158,8 @@ pub(crate) struct PageReader {
     pub(crate) page: u32,
     /// Each of the page's people the reader is, by place.
     pub(crate) people: Vec<u32>,
+    /// The reader's own `id`, when they are signed in.
+    pub(crate) user: Option<Value>,
 }
 
 /// What a generated test gives the request it sends (area 13, "Generated
@@ -290,6 +292,9 @@ pub struct Ctx<'p> {
     /// What a request for a page has done so far, for its report (area 17,
     /// "A page's report"; chunk PG12); `None` for every other request.
     trail: Option<Box<crate::http::reports::Trail>>,
+    /// What a request for a page has counted against by default; `None` for
+    /// every other request ([`Ctx::counts_once`]).
+    counts: Option<Vec<String>>,
     /// What a held boundary left open.
     held: Option<Held>,
     /// The signed-in caller of the request being answered (area 8).
@@ -496,6 +501,7 @@ impl<'p> Ctx<'p> {
             serves_nothing: false,
             page: None,
             trail: None,
+            counts: None,
             held: None,
             caller: None,
             client: None,
@@ -1030,6 +1036,24 @@ impl<'p> Ctx<'p> {
         if self.capabilities.timeline().is_none() {
             let watch = crate::timeline::Watch::new(self.host());
             self.capabilities.set_timeline(Some(watch));
+        }
+    }
+
+    /// A page calls several of the app's routes to be drawn, and is one
+    /// request to whoever opens it, so from now on each default limit
+    /// counts it once.
+    pub(crate) fn counts_once(&mut self) {
+        self.counts = Some(Vec::new());
+    }
+
+    pub(crate) fn has_counted(&self, key: &str) -> bool {
+        let counts = self.counts.iter().flatten();
+        counts.into_iter().any(|counted| counted == key)
+    }
+
+    pub(crate) fn set_counted(&mut self, key: String) {
+        if let Some(counts) = &mut self.counts {
+            counts.push(key);
         }
     }
 

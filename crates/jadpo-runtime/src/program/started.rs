@@ -41,6 +41,8 @@ pub struct Started {
     /// (chunk 8.1d): what a host's driver factory reads.
     drivers: DriverSettings,
     auth: AuthSettings,
+    /// Where the app's pages are, when `application { site: }` says it.
+    site: Option<String>,
     /// Each API's `allowed_origins:`, read from its settings (area 7,
     /// "Calls from another origin"; chunk F1).
     origins: crate::http::cors::Origins,
@@ -161,6 +163,10 @@ impl Started {
             credentials: Credentials::read(plan.connections, plan.providers, values),
             drivers: DriverSettings::read(plan.connections, values),
             auth: AuthSettings::read(routes.and_then(|routes| routes.identity.as_ref()), values),
+            site: routes
+                .and_then(|routes| routes.site.as_ref()?.origin.as_deref())
+                .and_then(|setting| values.text(setting))
+                .and_then(crate::http::signed::origin_of),
             origins: crate::http::cors::Origins::read(
                 routes.map_or(&[], |routes| routes.apis.as_slice()),
                 values,
@@ -236,6 +242,12 @@ impl Started {
     /// origin.
     pub fn auth(&self) -> &AuthSettings {
         &self.auth
+    }
+
+    /// Where the app's pages are: what its browser sessions say, or else
+    /// its `site:`.
+    pub fn address(&self) -> Option<&str> {
+        self.auth.origin().or(self.site.as_deref())
     }
 
     /// Each API's origins a browser may call it from.

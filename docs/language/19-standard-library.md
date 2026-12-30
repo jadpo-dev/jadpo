@@ -10509,13 +10509,13 @@ test "a thumbnail fits its tile and is never enlarged" {
         width: 1000
         height: 333
     }
-    var icon: ImageDimensions = ImageDimensions {
+    var small_still: ImageDimensions = ImageDimensions {
         width: 200
         height: 100
     }
     assert text.from(thumbnail(landscape)) == "320x240"
     assert text.from(thumbnail(wide_still)) == "320x106"
-    assert thumbnail(icon) == icon
+    assert thumbnail(small_still) == small_still
 }
 
 test "a rating is one of its body's categories" {
