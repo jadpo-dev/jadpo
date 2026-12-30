@@ -61,6 +61,19 @@ pub fn counters(db: &dyn Db, project: Project) -> BTreeMap<String, Vec<String>> 
     out
 }
 
+/// The stores of files the app's records may keep files in, in name order:
+/// each a `File` field names, or every one when a structured field holds a
+/// `File` inside it, since that names none.
+#[salsa::tracked(returns(ref))]
+pub fn stores(db: &dyn Db, project: Project) -> Vec<String> {
+    let model = data_model(db, project);
+    let mut fields = model.entities.iter().flat_map(|entity| &entity.fields);
+    if fields.any(holds_files_within) {
+        return super::connections(db, project).files();
+    }
+    counters(db, project).keys().cloned().collect()
+}
+
 /// Whether `field` keeps a structured value with a `File` inside it.
 fn holds_files_within(field: &super::FieldModel) -> bool {
     field.file.is_none()

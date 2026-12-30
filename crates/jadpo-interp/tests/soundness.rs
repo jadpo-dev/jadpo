@@ -175,3 +175,11 @@ fn the_smallest_int_divided_by_minus_one_leaves_no_remainder() {
         int(-1)
     );
 }
+
+// --- a page in no domain, which the nightly fuzz run found -----------------
+
+#[test]
+fn a_page_outside_a_domain_stops_nothing_from_loading() {
+    // `layout.wrong_folder` says where it goes, and blocks no run.
+    main("/// Who we are.\npage About {\n    path: /about\n}\n");
+}

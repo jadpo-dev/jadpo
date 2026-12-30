@@ -1024,3 +1024,61 @@ fn reached_connections(
         .map(|reached| reached.connections.keys().cloned().collect())
         .collect()
 }
+
+/// A record of a sheet, kept on the disk, which `read` alone reads.
+const KEPT: &[(&str, &str)] = &[
+    (
+        "domains/cafe/entities/sheet.jadpo",
+        "use app { sheets }\n\nentity Sheet {\n    id: Uuid\n    paper: File {\n        store: sheets\n        max_size: 1mb\n        types: [FileType.csv]\n    }\n\n    policy: {\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/cafe/queries/kept_sheet.jadpo",
+        "use cafe/entities { Sheet, SheetNotFound }\nuse cafe/types { KeptSheet }\n\nquery kept_sheet(sheet_id: Sheet.id) fails SheetNotFound -> KeptSheet {\n    from: Sheet\n    where: Sheet.id == sheet_id\n    missing: SheetNotFound\n}\n",
+    ),
+];
+
+const KEPT_ROUTE: (&str, &str) = (
+    "domains/cafe/routes/kept.jadpo",
+    "use cafe/entities { Sheet }\nuse cafe/queries { kept_sheet }\n\n/// The sheets kept.\nroutes Kept {\n    prefix: /kept\n\n    /// One of them.\n    GET /{sheet_id: Sheet.id} {\n        authentication: RouteAuthentication.none\n        output: KeptSheet\n        run: kept_sheet(sheet_id)\n    }\n}\n",
+);
+
+/// A deployable that only reads records holding files still signs their
+/// links, so it reaches the stores they are kept in, though nothing it
+/// runs names one; one whose answers hold no file doesn't.
+#[test]
+fn a_deployable_that_only_sends_links_reaches_the_files() {
+    let kiosk = |output: &'static str| {
+        let mut more = KEPT.to_vec();
+        more.push(("domains/cafe/types/kept_sheet.jadpo", output));
+        more.push(KEPT_ROUTE);
+        let quiet = declared("", "").replace("            runs: [Trigger.subscribers]\n", "");
+        let more: Vec<(&str, &str)> = more;
+        reached_connections(&quiet, "", &more)[0].clone()
+    };
+    assert_eq!(
+        kiosk(
+            "use cafe/entities { Sheet }\n\ntype KeptSheet = Output {\n    id: Sheet.id\n    paper: File\n}\n"
+        ),
+        ["cache", "sheets"]
+    );
+    assert_eq!(
+        kiosk("use cafe/entities { Sheet }\n\ntype KeptSheet = Output {\n    id: Sheet.id\n}\n"),
+        ["cache"]
+    );
+}
+
+/// The files no record holds any more are deleted where subscribers run,
+/// so that deployable reaches the stores records keep them in.
+#[test]
+fn a_deployable_that_runs_subscribers_reaches_the_files_records_hold() {
+    let output = (
+        "domains/cafe/types/kept_sheet.jadpo",
+        "use cafe/entities { Sheet }\n\ntype KeptSheet = Output {\n    id: Sheet.id\n}\n",
+    );
+    let mut more = KEPT.to_vec();
+    more.push(output);
+    assert_eq!(
+        reached_connections(&declared("", ""), "", &more)[0],
+        ["cache", "sheets"]
+    );
+}
