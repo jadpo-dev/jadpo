@@ -456,6 +456,19 @@ test('what a press did is said once, and stays while the page is brought up to d
 const dialog = (inside, open = '', key = 'key-1') => `<div data-press><button type="button" id="ask" command="show-modal" commandfor="d">Ask</button><dialog id="d" aria-labelledby="d-title"${open ? ' open' : ''}>${open}<form method="post"><h2 id="d-title">Sure?</h2>${inside}<input type="hidden" name="_key" value="${key}"><button type="button" id="back" command="close" commandfor="d">Go back</button><button type="submit" name="_press" value="placed.x" id="send">Send</button></form></dialog></div>`;
 const MODAL = '!!document.querySelector("dialog:modal")';
 
+test('the tab that is open stays open by keyboard, and folds where tabs do', async () => {
+  for (const wide of [true, false]) {
+    const look = wide ? '<style>.tabs>details[open]>summary{pointer-events:none}</style>' : '';
+    await on((_, response) => drawn(response, `${look}<div class="tabs"><details name="t" open><summary id="one">One</summary>1</details><details name="t"><summary id="two">Two</summary>2</details></div>`), async (tab) => {
+      const open = '[...document.querySelectorAll("details[open]>summary")].map(({ id }) => id).join()';
+      await tab.see('two.focus(), two.click()');
+      assert.equal(await tab.see(open), 'two');
+      await tab.see('two.click()');
+      assert.equal(await tab.see(open), wide ? 'two' : '');
+    });
+  }
+});
+
 test('a press outside a dialog closes it where a browser leaves that to the page', async () => {
   const draws = (_, response) => drawn(response, `<style>dialog{position:fixed;inset:0;margin:auto;width:9rem;height:9rem;padding:0}</style>${dialog(field('note', ''))}`);
   await on(draws, async (tab) => {

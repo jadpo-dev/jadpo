@@ -81,6 +81,11 @@
     document.addEventListener('pointerdown', (event) => { began = around(event); });
     document.addEventListener('click', (event) => { if (began && around(event)) event.target.close(); });
   }
+  // The tab that is open stays so, however it is pressed. On a phone tabs fold.
+  document.addEventListener('click', (event) => {
+    const open = event.target.closest?.('.tabs > details[open] > summary');
+    if (open && getComputedStyle(open).pointerEvents === 'none') event.preventDefault();
+  });
   const menuButton = (menu) => [...document.querySelectorAll('button[popovertarget]')].find((el) => el.getAttribute('popovertarget') === menu.id);
   document.addEventListener('close', ({ target }) => {
     if (target.localName !== 'dialog') return;
