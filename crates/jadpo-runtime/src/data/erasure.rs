@@ -33,6 +33,7 @@ use jadpo_std::subscriber::Repeat;
 use jadpo_std::write::{WriteParam, WriteSource};
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::capability::{Answer, Call};
 use crate::outbox::{self, Delivery, Sealed, Trace, micros};
 use crate::read::uuid_text;
@@ -216,12 +217,11 @@ pub(crate) struct Applied {
 /// store's outbox. What it leaves for the runner.
 async fn apply(
     host: &dyn Host,
+    database: Option<&dyn crate::Database>,
     applying: Applying<'_>,
     new_id: &mut dyn FnMut() -> Option<[u8; 16]>,
 ) -> Result<Vec<Delivery>, StoreError> {
-    let database = host
-        .database(&applying.part.store)
-        .ok_or(StoreError::Unavailable)?;
+    let database = database.ok_or(StoreError::Unavailable)?;
     let mut transaction = database.begin_at(Isolation::RepeatableRead).await?;
     let (clears, now) = (&applying.plan.clears, applying.now);
     match apply_in(transaction.as_mut(), applying, new_id).await {
@@ -361,6 +361,8 @@ pub(crate) async fn apply_delivery(ctx: &mut Ctx<'_>, store: &str, delivery: &De
     let now = host.now_ms().unwrap_or_else(|| ctx.now());
     let files = started.files().keeps(store).then(|| started.files());
     let (trace, depth) = (delivery.trace, delivery.depth.saturating_add(1));
+    let database = ctx.beside(&part.store);
+    let database = database.as_ref().map(|database| database as _);
     let mut new_id = || ctx.new_id();
     let applying = Applying {
         plan,
@@ -372,7 +374,7 @@ pub(crate) async fn apply_delivery(ctx: &mut Ctx<'_>, store: &str, delivery: &De
         trace,
         depth,
     };
-    match apply(host, applying, &mut new_id).await {
+    match apply(host, database, applying, &mut new_id).await {
         Ok(deliveries) => {
             crate::boundary_committed(ctx, deliveries);
             Outcome::Value(Value::Unit)
@@ -411,7 +413,7 @@ pub(crate) async fn at_provider(
     let Some(provider) = started.erasure().provider(connection).cloned() else {
         return Outcome::Value(Value::Unit);
     };
-    let Some(database) = ctx.host().database(&delivery.store) else {
+    let Some(database) = ctx.beside(&delivery.store) else {
         return Outcome::Failed(Box::new(crate::unavailable()));
     };
     let outbox_id = SqlValue::Uuid(delivery.outbox);
@@ -862,7 +864,7 @@ async fn replay_page(
                     trace: None,
                     depth: 0,
                 };
-                apply(host, applying, &mut new_id)
+                apply(host, host.database(&part.store), applying, &mut new_id)
                     .await
                     .map_err(|error| stopped(&part.store, &error))?;
                 out.erased += 1;

@@ -338,7 +338,7 @@ fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies(),
+            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
         ),
         None => Drivers::default(),
     };
@@ -499,6 +499,7 @@ fn handlers(
                 &program.runtime().connections,
                 &started,
                 &deployable_supplies()
+                    .for_work(jadpo_runtime::serve::at_once(program.plan()))
                     .with_sockets(Arc::clone(&sockets))
                     .with_brokers(Arc::clone(&brokers)),
             ),
@@ -561,7 +562,7 @@ fn check_stores(
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies(),
+            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
         ),
         None => Drivers::default(),
     };
@@ -633,7 +634,7 @@ fn replay_erasures(program: &Program, stop: &AtomicBool, log: &Log) -> Result<()
         Some(started) => Drivers::build(
             &program.runtime().connections,
             &started,
-            &deployable_supplies(),
+            &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
         ),
         None => Drivers::default(),
     };
@@ -678,7 +679,7 @@ fn check_field_keys(program: &Program, stop: &AtomicBool) -> Result<(), Vec<Valu
     let drivers = Drivers::build(
         &program.runtime().connections,
         &started,
-        &deployable_supplies(),
+        &deployable_supplies().for_work(jadpo_runtime::serve::at_once(program.plan())),
     );
     let host = NativeHost::new().with_drivers(drivers);
     let checked = jadpo_runtime::deployable::check_field_keys(&host, program.plan(), &started);

@@ -44,7 +44,7 @@ use super::sign_in_events::{self, SignInEvent};
 use crate::capability::{Answer, Call};
 use crate::outbox::{self, Delivery, Sealed, Trace, micros};
 use crate::read::Interrupt;
-use crate::{Ctx, Executor, Host, Outcome, SqlValue, StoreError, Transaction};
+use crate::{Ctx, Database as _, Executor, Host, Outcome, SqlValue, StoreError, Transaction};
 
 /// A request's state and what its steps read of it.
 pub(crate) const READ_REQUEST: &str = "SELECT \"kind\", \"state\", \"person\", \"locale\", \"deadline\", \"erases_at\", \"export_file\", \"export_expires_at\", \"created_by\" FROM \"jadpo_privacy_requests\" WHERE \"id\" = $1";
@@ -431,8 +431,7 @@ async fn export(
     let Some(exports) = steps.exports.clone() else {
         return defect(ctx, "an export with no `exports:`");
     };
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let id = SqlValue::Uuid(request);
@@ -593,7 +592,7 @@ pub(crate) async fn download(
         return Err(NotDownloaded::Unavailable);
     };
     let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return Err(NotDownloaded::Unavailable);
     };
     let now = ctx.now();
@@ -675,7 +674,7 @@ async fn expire(ctx: &mut Ctx<'_>, steps: &PrivacySteps, request: [u8; 16]) -> O
         return nothing();
     };
     let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let id = SqlValue::Uuid(request);
@@ -702,8 +701,7 @@ async fn expire(ctx: &mut Ctx<'_>, steps: &PrivacySteps, request: [u8; 16]) -> O
 
 /// The alert for a request nearing its deadline, raised once.
 async fn nearing(ctx: &mut Ctx<'_>, steps: &PrivacySteps, request: [u8; 16]) -> Outcome {
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let rows = match database
@@ -741,8 +739,7 @@ async fn overdue(
     steps: &PrivacySteps,
     request: [u8; 16],
 ) -> Outcome {
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let rows = match database
@@ -855,8 +852,7 @@ async fn erase(
     steps: &PrivacySteps,
     request: [u8; 16],
 ) -> Outcome {
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let id = SqlValue::Uuid(request);
@@ -1018,8 +1014,7 @@ async fn complete(
     request: [u8; 16],
     payload: &Json,
 ) -> Outcome {
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return unavailable();
     };
     let id = SqlValue::Uuid(request);
@@ -1299,8 +1294,7 @@ pub(crate) async fn mail_for(
     let Value::Record(record) = value else {
         return Ok(None);
     };
-    let host = ctx.host();
-    let Some(database) = host.database(&steps.store) else {
+    let Some(database) = ctx.beside(&steps.store) else {
         return Err(unavailable());
     };
     if let Some(row) = outbox_row {
@@ -1385,8 +1379,8 @@ pub(crate) async fn mail_for(
 }
 
 /// The address gone from the completion email's row, once it has gone out.
-pub(crate) async fn forget_address(host: &dyn Host, store: &str, outbox_row: [u8; 16]) {
-    if let Some(database) = host.database(store) {
+pub(crate) async fn forget_address(ctx: &Ctx<'_>, store: &str, outbox_row: [u8; 16]) {
+    if let Some(database) = ctx.beside(store) {
         let _ = database
             .query_once(STEP_DONE, &[SqlValue::Uuid(outbox_row)])
             .await;

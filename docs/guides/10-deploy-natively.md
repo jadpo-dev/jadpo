@@ -326,6 +326,13 @@ worker for each processor core: up to 40 on a server with four cores.
 PostgreSQL allows 100 in all unless its `max_connections` says otherwise,
 so count every copy of the program you run against that.
 
+Most requests use one connection at a time. In some programs one can need
+a second beside it: a program with two PostgreSQL stores, or one that has a
+first sign-in action, signs people in with magic links or a provider, limits
+`ai` use or stores files. Each worker then keeps one of a store's 10
+connections for work that already has one, so 9 requests start there at
+once, not 10. A program with more PostgreSQL stores keeps more.
+
 ## Run more than one copy
 
 Each copy of the program counts rate limits in its own memory, so two copies

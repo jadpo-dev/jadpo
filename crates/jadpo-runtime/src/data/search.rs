@@ -24,6 +24,7 @@ use jadpo_std::search::{
 };
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::capability::{Answer, Call, Capability, Source};
 use crate::outbox::{Delivery, Sealed};
 use crate::provider::{Calling, Done, Functions, Site};
@@ -487,8 +488,7 @@ async fn sweeping(
     now: i64,
 ) -> Result<Vec<Delivery>, StoreError> {
     let database = ctx
-        .capabilities()
-        .database(store)
+        .beside(store)
         .ok_or_else(|| StoreError::Fault(format!("no store called `{store}`")))?;
     let mut transaction = database.begin_at(Isolation::ReadCommitted).await?;
     let found = match take(transaction.as_mut(), engines).await {
@@ -638,11 +638,11 @@ pub async fn keep(
     engine: &EnginePlan,
     id: [u8; 16],
 ) -> Result<Sent, Kept> {
-    let Some(database) = ctx.capabilities().database(&engine.store) else {
+    let Some(database) = ctx.beside(&engine.store) else {
         return Err(Kept::Failed(Box::new(crate::unavailable())));
     };
     let text = crate::read::uuid_text(&id);
-    let mut now = document(database, engine, id).await?;
+    let mut now = document(&database, engine, id).await?;
     let mut sent = Sent::Kept;
     for _ in 0..KEEP_ROUNDS {
         let (operation, given) = match &now {
@@ -671,10 +671,10 @@ pub async fn keep(
             Done::Fault(kind) => return Err(Kept::Fault(kind)),
         }
         sent = if removing { Sent::TakenOut } else { Sent::Kept };
-        let Some(database) = ctx.capabilities().database(&engine.store) else {
+        let Some(database) = ctx.beside(&engine.store) else {
             return Err(Kept::Failed(Box::new(crate::unavailable())));
         };
-        let after = document(database, engine, id).await?;
+        let after = document(&database, engine, id).await?;
         if after == now {
             return Ok(sent);
         }

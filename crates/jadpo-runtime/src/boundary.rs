@@ -31,6 +31,7 @@ use jadpo_std::policy::Gate;
 use jadpo_std::read::RowVersions;
 use jadpo_std::write::RowCheck;
 
+use crate::Database as _;
 use crate::ctx::{Binding, Capabilities, EmitRefused, Held, SessionEffect};
 use crate::{
     Ctx, Event, Failure, Isolation, LocalFuture, Outcome, SqlType, SqlValue, StoreError, Stored,
@@ -238,12 +239,16 @@ impl Boundary {
             let Some(database) = capabilities.database(store) else {
                 return Err(StoreError::Fault(format!("no store called `{store}`")));
             };
-            self.transaction = Some(capabilities.watched(if self.read_only {
-                database.begin_read_only(self.isolation).await?
-            } else if self.each_alone {
+            // Beside the snapshots of other stores it has open, and what an
+            // action that waits for this one has.
+            let held = capabilities.held().here();
+            let alone = self.each_alone && !self.read_only && database.speaks_sqlite();
+            self.transaction = Some(capabilities.watched(if alone {
                 database.begin_each_alone(self.isolation).await?
             } else {
-                database.begin_at(self.isolation).await?
+                database
+                    .begin_holding(self.isolation, self.read_only, &held)
+                    .await?
             }));
             self.store = Some(store.to_string());
             self.generation = self.generation.wrapping_add(1);
@@ -272,8 +277,13 @@ impl Boundary {
             let Some(database) = capabilities.database(store) else {
                 return Err(StoreError::Fault(format!("no store called `{store}`")));
             };
-            let snapshot =
-                capabilities.watched(database.begin_read_only(Isolation::RepeatableRead).await?);
+            // Beside its own transaction and each other store's snapshot.
+            let held = capabilities.held().here();
+            let snapshot = capabilities.watched(
+                database
+                    .begin_holding(Isolation::RepeatableRead, true, &held)
+                    .await?,
+            );
             self.outside.insert(store.to_string(), snapshot);
         }
         match self.outside.get_mut(store) {
@@ -326,9 +336,14 @@ impl Boundary {
     /// 9.2b): the snapshot reads the versions of the
     /// rows it loaded, which a write after the call is held to, and rolls
     /// back, having written nothing. A transaction that has written is
-    /// left open, and the call refused, though a password isn't. Each other store's snapshot is
-    /// rolled back too (chunk Q5).
+    /// left open, and the call refused, though a password isn't. Each other
+    /// store's snapshot is rolled back too (chunk Q5), unless that one stays
+    /// open: a store gives connections on the understanding that work gives
+    /// back the last it was given first (chunk 9.8a).
     pub(crate) async fn close_snapshot(&mut self) -> Result<(), StoreError> {
+        if self.wrote && self.transaction.is_some() {
+            return Ok(());
+        }
         let closed = self.close_own_snapshot().await;
         self.end_outside().await;
         closed
@@ -1169,7 +1184,7 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
         let written = u32::try_from(sealed.outbox.len()).unwrap_or(u32::MAX);
         match apart {
             Some(isolation) => {
-                let Some(database) = ctx.capabilities().database(&store) else {
+                let Some(database) = ctx.beside(&store) else {
                     return Err(StoreError::Fault(format!("no store called `{store}`")));
                 };
                 // What it read is over; that transaction ends before the
@@ -1225,8 +1240,7 @@ pub(crate) async fn seal(ctx: &mut Ctx<'_>, outbox: Option<&str>) -> Result<(), 
             ));
         };
         let speaks_sqlite = ctx
-            .capabilities()
-            .database(&store)
+            .beside(&store)
             .is_some_and(|database| database.speaks_sqlite());
         if !speaks_sqlite {
             let now = crate::steps::wall(ctx);
@@ -1351,8 +1365,7 @@ pub async fn commit_held(
             // Nothing else to keep with it: the one statement, on its own.
             None => {
                 let database = ctx
-                    .capabilities()
-                    .database(store)
+                    .beside(store)
                     .ok_or_else(|| StoreError::Fault(format!("no store called `{store}`")))?;
                 let changed = database.query_once(sql, params).await;
                 lapsed(changed.map(|rows| rows.len() as u64))?;
@@ -2993,6 +3006,37 @@ mod tests {
                 "catalogue product",
                 "main begin repeatable_read",
                 "main WRITE",
+                "catalogue rollback",
+                "main commit",
+            ]
+        );
+    }
+
+    /// What a password does after a write: the action's transaction stays
+    /// open, and so does the other store's snapshot it read before, which a
+    /// later read there sees again (area 6, "Passwords hold no snapshot").
+    #[test]
+    fn closing_what_was_read_after_a_write_keeps_the_other_stores_snapshot() {
+        let host = TwoStores::new();
+        let mut body = Steps {
+            store: Some("main"),
+            steps: vec![
+                Step::Read("catalogue", "product"),
+                Step::Write("main"),
+                Step::Call,
+                Step::Read("catalogue", "product"),
+            ],
+            isolation: Isolation::RepeatableRead,
+        };
+        assert_eq!(run_steps(&host, &mut body), ok());
+        assert_eq!(
+            host.lines(),
+            [
+                "catalogue begin repeatable_read read only",
+                "catalogue product",
+                "main begin repeatable_read",
+                "main WRITE",
+                "catalogue product",
                 "catalogue rollback",
                 "main commit",
             ]

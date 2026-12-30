@@ -21,6 +21,7 @@ use jadpo_std::read::{
 };
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::{
     Ctx, Failure, Fault, FaultKind, JSON_KEPT_DEPTH, JSON_KEPT_LIMIT, Reading, Row, SqlType,
     SqlValue, StoreError, Transaction,
@@ -499,8 +500,7 @@ pub(crate) async fn read_detached(
         loaded: Some(&loaded),
         accessed: Rc::default(),
     };
-    let host = ctx.host();
-    let Some(database) = host.database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Err(refused(ctx, StoreError::Unavailable, site));
     };
     let mut transaction = match database

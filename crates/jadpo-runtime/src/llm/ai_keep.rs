@@ -20,7 +20,7 @@ use jadpo_std::ai::{AiKeep, KEPT_ANSWER_BOUND, KEPT_MESSAGES_BOUND};
 use jadpo_std::read::sealed_context;
 
 use crate::read::uuid_text;
-use crate::{Ctx, Host, SqlType, SqlValue};
+use crate::{Ctx, SqlType, SqlValue};
 
 /// Keeps one call: `$1` to `$8` its identity, when it was made, its
 /// prompt, its model, its caller, its sealed messages, its sealed answer
@@ -87,7 +87,11 @@ pub(crate) async fn keep(
     answer: Option<&str>,
 ) -> Result<(), Unkept> {
     match pending(ctx, keep, call)? {
-        Some(pending) => pending.write(ctx.host(), answer, false).await,
+        Some(pending) => {
+            let database = ctx.beside(pending.store());
+            let database = database.as_ref().map(|database| database as _);
+            pending.write(database, answer, false).await
+        }
         None => Ok(()),
     }
 }
@@ -154,12 +158,17 @@ impl Pending {
         &self.prompt
     }
 
-    /// Keeps the call on `host`, its answer's text `answer`, if it had any;
+    /// The store it is kept in.
+    pub(crate) fn store(&self) -> &str {
+        &self.store
+    }
+
+    /// Keeps the call in `database`, its store, its answer's text `answer`, if it had any;
     /// `partial` when the answer's end never came, a stream given up on
     /// part-way (chunk K14).
     pub(crate) async fn write(
         self,
-        host: &dyn Host,
+        database: Option<&dyn crate::Database>,
         answer: Option<&str>,
         partial: bool,
     ) -> Result<(), Unkept> {
@@ -183,7 +192,7 @@ impl Pending {
             })?,
             None => SqlValue::Null(SqlType::Bytes),
         };
-        let Some(database) = host.database(&self.store) else {
+        let Some(database) = database else {
             return Err(Unkept::Unavailable);
         };
         let params = [

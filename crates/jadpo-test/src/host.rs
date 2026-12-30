@@ -86,6 +86,24 @@ impl Harness<jadpo_host_native::Postgres> {
     }
 }
 
+/// Each PostgreSQL store of `plan`'s at its URL in `urls`, with the fewest
+/// connections its work can run with (chunk 9.8a). Work that has more of
+/// them open at once than [`jadpo_runtime::serve::at_once`] says is refused
+/// where it asks.
+pub fn on_the_fewest_connections<'u>(
+    plan: jadpo_runtime::Plan<'_>,
+    urls: impl IntoIterator<Item = (&'u str, &'u str)>,
+) -> std::collections::BTreeMap<String, jadpo_host_native::Postgres> {
+    let fewest = jadpo_runtime::serve::at_once(plan);
+    urls.into_iter()
+        .map(|(name, url)| {
+            let store = jadpo_host_native::postgres(url)
+                .unwrap_or_else(|error| panic!("the store `{name}`: {error:?}"));
+            (name.to_string(), store.sized(fewest, fewest))
+        })
+        .collect()
+}
+
 impl<D: Database> Harness<D> {
     /// A harness over `database` with no clock and no randomness, as a
     /// test's host has, so each context runs under its seed and the test

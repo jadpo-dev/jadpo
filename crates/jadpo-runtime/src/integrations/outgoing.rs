@@ -32,6 +32,7 @@ use jadpo_std::outgoing::{
 use jadpo_std::read::sealed_context;
 use jadpo_value::Value;
 
+use crate::Database as _;
 use crate::capability::{Call, Repeat};
 use crate::ctx::Ctx;
 use crate::http::identity::{execute, policed, stopped, unpoliced};
@@ -520,9 +521,8 @@ pub async fn due(
 ) -> Result<Vec<Address>, String> {
     let holder = crate::to_sql(holder, SqlType::Uuid)
         .map_err(|_| "an event whose record isn't an id".to_string())?;
-    let host = ctx.host();
-    let addresses = host
-        .database(&plan.store)
+    let addresses = ctx
+        .beside(&plan.store)
         .ok_or("the store keeping the addresses isn't reached")?
         .query_once(&plan.addresses, &[holder])
         .await
@@ -530,8 +530,8 @@ pub async fn due(
     if addresses.is_empty() {
         return Ok(Vec::new());
     }
-    let sent: Vec<[u8; 16]> = host
-        .database(&delivery.store)
+    let sent: Vec<[u8; 16]> = ctx
+        .beside(&delivery.store)
         .ok_or("the store keeping the delivery isn't reached")?
         .query_once(SENT, &[SqlValue::Uuid(delivery.id)])
         .await
@@ -591,7 +591,7 @@ pub async fn reached(
     address: &[u8; 16],
     now: i64,
 ) {
-    if let Some(database) = ctx.host().database(&delivery.store) {
+    if let Some(database) = ctx.beside(&delivery.store) {
         let _ = database
             .query_once(
                 RECORD_SENT,

@@ -1350,7 +1350,8 @@ pub fn serve_unwatched_to(
         for (store, url) in &make_shared.urls {
             let security = make_shared.secured.get(store).cloned().unwrap_or_default();
             if let Ok(database) = postgres_secured(url, security) {
-                native = native.with_store(store.clone(), database);
+                let most = jadpo_runtime::serve::most_at_once(make_shared.urls.len());
+                native = native.with_store(store.clone(), database.for_work(most));
             }
         }
         // Every provider connection the program running now has: faked,

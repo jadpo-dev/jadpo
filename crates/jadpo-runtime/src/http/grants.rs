@@ -80,6 +80,7 @@ use super::identity::{
 };
 use super::signed::GrantSettings;
 use super::{App, Request, Response, runtime_failure};
+use crate::Database as _;
 use crate::ctx::Caller;
 use crate::{Ctx, Host, SqlValue};
 
@@ -334,8 +335,7 @@ impl<'a> Site<'a> {
         )
         .map_err(|_| AUTHENTICATION_MISCONFIGURED)?;
         let database = ctx
-            .host()
-            .database(&self.connection.store)
+            .beside(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let at = SqlValue::Timestamp(now.saturating_mul(1000));
         let session = match caller.session {
@@ -448,8 +448,7 @@ impl<'a> Site<'a> {
             return Err(NOT_PERMITTED);
         };
         let database = ctx
-            .host()
-            .database(&self.connection.store)
+            .beside(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let rows = database
             .query_once(&sql, &params)
@@ -476,7 +475,7 @@ impl<'a> Site<'a> {
             return failed(GRANT_FAILED);
         };
         let now = ctx.now();
-        let Some(database) = ctx.host().database(&self.connection.store) else {
+        let Some(database) = ctx.beside(&self.connection.store) else {
             return failed(GRANT_FAILED);
         };
         let digest = verifier(&state);
@@ -560,7 +559,7 @@ impl<'a> Site<'a> {
             return failed(GRANT_FAILED);
         };
         if in_browser {
-            return match self.keep(ctx, database, &ring, owner, &code, &pkce).await {
+            return match self.keep(ctx, &database, &ring, owner, &code, &pkce).await {
                 Some(()) => self.going(None),
                 None => failed(GRANT_FAILED),
             };
@@ -581,7 +580,7 @@ impl<'a> Site<'a> {
             started_by: started_by.clone(),
         };
         match self
-            .awaiting(ctx, database, &ring, waiting, &code, &pkce)
+            .awaiting(ctx, &database, &ring, waiting, &code, &pkce)
             .await
         {
             Some(completion) => self.completing(&completion),
@@ -591,7 +590,7 @@ impl<'a> Site<'a> {
 
     /// Whether the session or API token `session` is still going at `now`.
     async fn live(&self, ctx: &Ctx<'_>, session: &[u8; 16], now: i64) -> bool {
-        match ctx.host().database(self.sessions) {
+        match ctx.beside(self.sessions) {
             Some(sessions) => sessions
                 .query_once(
                     SESSION_LIVE,
@@ -679,8 +678,7 @@ impl<'a> Site<'a> {
         };
         let now = ctx.now();
         let database = ctx
-            .host()
-            .database(&self.connection.store)
+            .beside(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let digest = verifier(&completion);
         // Taken once, whatever comes of it, so a code another caller
@@ -733,7 +731,7 @@ impl<'a> Site<'a> {
         let pkce = opened(sealed_pkce, "verifier").ok_or(COMPLETION_FAILED)?;
         let code = opened(sealed_code, "code").ok_or(COMPLETION_FAILED)?;
         let owner = *owner;
-        self.keep(ctx, database, &ring, owner, &code, &pkce)
+        self.keep(ctx, &database, &ring, owner, &code, &pkce)
             .await
             .ok_or(COMPLETION_FAILED)?;
         Ok(Response {
@@ -847,8 +845,7 @@ impl<'a> Site<'a> {
             .await?;
         let now = ctx.now();
         let database = ctx
-            .host()
-            .database(&self.connection.store)
+            .beside(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let name = SqlValue::Text(self.connection.name.clone());
         let ended = if self.connection.revoke.is_some() {
@@ -858,7 +855,7 @@ impl<'a> Site<'a> {
                 SqlValue::Timestamp(now.saturating_mul(1000)),
             ];
             if database.speaks_sqlite() {
-                end_revoking_apart(database, params).await
+                end_revoking_apart(&database, params).await
             } else {
                 database.query_once(END_REVOKING, &params).await
             }
@@ -887,7 +884,7 @@ impl<'a> Site<'a> {
                     for row in &claimed {
                         settle(
                             ctx.host(),
-                            database,
+                            &database,
                             self.grants,
                             row,
                             &ring,
@@ -921,8 +918,7 @@ impl<'a> Site<'a> {
         self.permitted(ctx, caller, owner, self.connection.may_read.as_ref())
             .await?;
         let database = ctx
-            .host()
-            .database(&self.connection.store)
+            .beside(&self.connection.store)
             .ok_or(AUTHENTICATION_UNAVAILABLE)?;
         let rows = database
             .query_once(

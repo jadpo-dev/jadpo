@@ -18,7 +18,8 @@
 //! statement (`driver::names_of`), and reads those columns by name.
 //!
 //! It also notes the process the server says it is, in `BackendKeyData`,
-//! which tokio-postgres keeps to itself ([`super::statements`]).
+//! which tokio-postgres keeps to itself ([`super::statements`]), and whether
+//! the session is in a transaction, which each `ReadyForQuery` says.
 
 use std::cell::Cell;
 use std::mem;
@@ -50,12 +51,20 @@ pub(super) struct Described {
     given: usize,
     /// The process the server gave in `BackendKeyData`, once it has.
     process: Rc<Cell<Option<i32>>>,
+    /// Whether the server's latest `ReadyForQuery` said the session is in a
+    /// transaction, one that failed included.
+    in_transaction: Rc<Cell<bool>>,
 }
 
 impl Described {
     /// Where the server's process is noted, for whoever opens the stream.
     pub(super) fn process(&self) -> Rc<Cell<Option<i32>>> {
         Rc::clone(&self.process)
+    }
+
+    /// Where it is noted whether the session is in a transaction.
+    pub(super) fn in_transaction(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.in_transaction)
     }
 
     /// Marks what `read` completes. Gives how many of its leading bytes are
@@ -100,9 +109,9 @@ impl Described {
     }
 
     /// Walks `bytes` message by message, marking each complete
-    /// `RowDescription` and noting a `BackendKeyData`. Gives how many
-    /// leading bytes are done with, and holds the rest when a head or one of
-    /// those is cut off.
+    /// `RowDescription` and noting a `BackendKeyData` and a `ReadyForQuery`.
+    /// Gives how many leading bytes are done with, and holds the rest when a
+    /// head or one of those is cut off.
     fn walk(&mut self, bytes: &mut [u8]) -> usize {
         let mut at = 0;
         loop {
@@ -121,15 +130,17 @@ impl Described {
                 self.held.extend_from_slice(rest);
                 return at;
             };
-            if let Some(kind @ (b'T' | b'K')) = rest.first().copied() {
+            if let Some(kind @ (b'T' | b'K' | b'Z')) = rest.first().copied() {
                 let Some(message) = rest.get_mut(..total) else {
                     self.held.extend_from_slice(rest);
                     return at;
                 };
-                if kind == b'T' {
-                    mark(message);
-                } else {
-                    self.process.set(process_in(message));
+                match kind {
+                    b'T' => mark(message),
+                    b'K' => self.process.set(process_in(message)),
+                    _ => self
+                        .in_transaction
+                        .set(matches!(message.get(HEAD), Some(b'T' | b'E'))),
                 }
                 at += total;
             } else {
@@ -319,6 +330,24 @@ mod tests {
             }
             assert_eq!(process.get(), Some(4_321), "read {size} bytes at a time");
             assert_eq!(through(&stream, size), stream);
+        }
+    }
+
+    #[test]
+    fn whether_the_session_is_in_a_transaction_is_noted_however_the_reads_fall() {
+        let mut stream = Vec::new();
+        for (state, wanted) in [(b"I", false), (b"T", true), (b"E", true), (b"I", false)] {
+            stream.extend_from_slice(&message(b'C', b"BEGIN\0"));
+            stream.extend_from_slice(&message(b'Z', state));
+            for size in 1..=stream.len() {
+                let mut described = Described::default();
+                let in_transaction = described.in_transaction();
+                for piece in stream.chunks(size) {
+                    described.scan(&mut piece.to_vec());
+                }
+                assert_eq!(in_transaction.get(), wanted, "read {size} bytes at a time");
+                assert_eq!(through(&stream, size), stream);
+            }
         }
     }
 
