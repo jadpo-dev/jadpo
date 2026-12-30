@@ -7721,7 +7721,9 @@ On Workers, schedules run from Cloudflare cron.
 
 Jadpo works out which connections a deployable reaches from the routes and
 background work it runs, and everything they call. Every deployable reaches a
-cache, because its writes clear it. A deployable with no `target:`, or an app
+cache, because its writes clear it. One whose answers hold a `File` reaches the
+stores your records keep files in, because it signs their links, and so does
+one that runs subscribers, because it deletes the files no record holds. A deployable with no `target:`, or an app
 that declares no deployables ([Declared
 deployables](14-tooling.md#declared-deployables)), is refused nothing.
 
