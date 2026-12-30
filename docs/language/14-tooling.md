@@ -4656,11 +4656,11 @@ minutes. Each worker keeps the last one it has to each database, so the first re
 quiet spell needn't open one. A quiet server then keeps at most one connection for each worker and
 database, beside those that always stay open.
 
-Up to Jadpo 0.9 each worker opened 10 connections to each database, whatever that came to. With one
+Up to Jadpo 0.10 each worker opened 10 connections to each database, whatever that came to. With one
 database and 8 cores or fewer, nothing changes. An app with several databases, channels or devices
 has fewer at a time in each worker, most of all on 8 cores:
 
-| App, on 8 cores | Up to 0.9, in each worker | Now, in each worker |
+| App, on 8 cores | Up to 0.10, in each worker | Now, in each worker |
 |---|---|---|
 | One database | 10 (80 in all) | 10 (80 in all) |
 | Two databases | 10 for each (160 in all) | 10 between them (80 in all) |
