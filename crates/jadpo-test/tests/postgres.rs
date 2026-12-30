@@ -1302,30 +1302,20 @@ fn most_sessions(names: &[String], done: &std::sync::atomic::AtomicBool) -> i64 
     })
 }
 
-/// A database's name in a connection string the test server gives.
-fn name_in(url: &str) -> String {
-    url.split_whitespace()
-        .find_map(|part| part.strip_prefix("dbname="))
-        .or_else(|| url.split(['/', '?']).nth(3))
-        .expect("a name")
-        .trim_matches('\'')
-        .to_string()
-}
-
 /// Runs `actions` actions at once on each of a server's workers, half
 /// reading `one` first and half `two`, each with a transaction in both at
 /// once, and each worker keeping one connection that listens: how many
 /// finished, and the most sessions PostgreSQL had of them.
 fn served(
     shares: &jadpo_host_native::connections::Shares,
-    databases: &[String; 2],
+    names: &[String; 2],
     actions: usize,
 ) -> (usize, i64) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let done = AtomicBool::new(false);
-    let names = databases.clone().map(|url| name_in(&url));
+    let databases = &names.clone().map(|name| server().url(&name));
     std::thread::scope(|scope| {
-        let watching = scope.spawn(|| most_sessions(&names, &done));
+        let watching = scope.spawn(|| most_sessions(names, &done));
         let workers: Vec<_> = (0..shares.workers)
             .map(|at| {
                 scope.spawn(move || {
@@ -1406,12 +1396,12 @@ fn a_servers_workers_stay_within_its_total_of_connections() {
             first_worker: 0,
         },
     };
-    let databases = ["total_one", "total_two"].map(|name| server().create_database(name).unwrap());
+    let names = ["total_one", "total_two"].map(|name| server().new_database(name).unwrap());
     let mut reached = false;
     for (total, cores, workers) in [(3, 6, 1), (7, 6, 2), (20, 6, 6), (31, 4, 4)] {
         let shares = Shares::new(Some(total), cores, needs).unwrap();
         assert_eq!(shares.workers, workers);
-        let (finished, most) = served(&shares, &databases, 40);
+        let (finished, most) = served(&shares, &names, 40);
         assert_eq!(finished, 40 * workers, "of a total of {total}");
         assert!(
             most <= i64::try_from(total).unwrap(),
