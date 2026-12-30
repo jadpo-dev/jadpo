@@ -420,7 +420,9 @@ impl Pool {
                     let mut connection = std::pin::pin!(connection);
                     match told.or_ended(connection.as_mut(), slot.is_some()).await {
                         Until::Ended => {}
-                        Until::Stop(stop) => stop.stop(&endpoint, connection, &in_transaction).await,
+                        Until::Stop(stop) => {
+                            stop.stop(&endpoint, connection, &in_transaction).await
+                        }
                         // The server counts it until it has closed, so its
                         // place waits for that, but not for a server that
                         // no longer answers.
