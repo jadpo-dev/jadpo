@@ -1376,6 +1376,35 @@ can differ: that is
 in what it is given are
 [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
 
+### Query cost of a change
+
+The compiler counts the most queries each route, schedule and subscriber
+can send, as the query report gives them, so the approval report says
+what a change adds. Here a library's borrowing reads the book twice:
+
+```text
+$ jadpo approval --before main --production paths.json
+…
+  before    main at 1a2b3c4
+  traffic   touches no path production took in the 7 days to 2026-11-29
+  queries   adds 1 to POST /books/{book_id}/borrow (4210 requests)
+…
+```
+
+Each route, schedule and subscriber whose most queries rose comes first,
+then those that fell, three of each on the terminal and all in the
+report. Given production counts, each route says how many requests
+production sent it, and the busiest comes first. In the JSON,
+`queries` lists each with what it `runs` (`route`, `schedule` or
+`subscriber`), its `name`, the queries `before` and `after`, and, given
+counts, a route's `requests`.
+
+## Reports from pages
+<!-- topic: reports-from-pages -->
+
+What Jadpo writes down when one of your app's pages goes wrong, on the server or
+in the browser, and how to replay it and keep it as a test.
+
 ### A page's report
 
 A page or a form that ends in a fault, or any 5xx, is recorded without being
@@ -1626,29 +1655,6 @@ On a machine without Chrome these tests aren't run, and the run says how many.
 what it was sent. No change to the page would put them right, so `jadpo test new` says
 so and writes nothing. Look for a cache kept too long, or a replica read just after a
 change, and [test the route](13-testing.md).
-
-### Query cost of a change
-
-The compiler counts the most queries each route, schedule and subscriber
-can send, as the query report gives them, so the approval report says
-what a change adds. Here a library's borrowing reads the book twice:
-
-```text
-$ jadpo approval --before main --production paths.json
-…
-  before    main at 1a2b3c4
-  traffic   touches no path production took in the 7 days to 2026-11-29
-  queries   adds 1 to POST /books/{book_id}/borrow (4210 requests)
-…
-```
-
-Each route, schedule and subscriber whose most queries rose comes first,
-then those that fell, three of each on the terminal and all in the
-report. Given production counts, each route says how many requests
-production sent it, and the busiest comes first. In the JSON,
-`queries` lists each with what it `runs` (`route`, `schedule` or
-`subscriber`), its `name`, the queries `before` and `after`, and, given
-counts, a route's `requests`.
 
 ## Everything as JSON
 <!-- topic: everything-as-json -->

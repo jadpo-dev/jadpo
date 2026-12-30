@@ -1162,6 +1162,7 @@ topics = [
   "breakpoints-and-stepping",
   "the-developer-console",
   "what-the-graph-and-production-evidence-add",
+  "reports-from-pages",
 ]
 built = [
   "debugging-and-review-built",
@@ -1266,6 +1267,7 @@ traces-metrics-and-logs-in-development = ["17-debugging-and-review: `jadpo trace
 production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks", "17-debugging-and-review: `jadpo incidents`"]
 the-developer-console = ["17-debugging-and-review: The developer console"]
 what-the-graph-and-production-evidence-add = ["17-debugging-and-review: Path coverage in `jadpo test`", "17-debugging-and-review: Recording failing requests and `jadpo replay`", "17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
+reports-from-pages = ["17-debugging-and-review: A page's report", "17-debugging-and-review: Replaying what a browser reported"]
 
 # A topic whose first sentence doesn't say what it is, or runs too long for a row.
 [topic_summary]
