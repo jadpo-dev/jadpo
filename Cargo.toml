@@ -371,7 +371,7 @@ rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "r
 # Rust, where `bluer` links the C libdbus, which a static build and a
 # machine without BlueZ would then need. Its version is the one rs-matter
 # takes, named here for the adapter Jadpo picks itself.
-zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+zbus = { version = "=5.19.2", default-features = false, features = ["async-io"] }
 # On a Mac it is CoreBluetooth through btleplug (MIT, Apache-2.0 or
 # BSD-3-Clause), as rs-matter has no central there and Jadpo's own crates
 # hold no `unsafe`, which every call to CoreBluetooth needs. It runs on
