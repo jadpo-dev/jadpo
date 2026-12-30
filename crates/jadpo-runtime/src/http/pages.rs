@@ -7,15 +7,15 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink,
-    PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
+    AppPicture, BESIDE, ButtonLook, PageButton, PageCard, PageField, PageLayout, PageLeave,
+    PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
-use super::cards::Cards;
+use super::cards::{Cards, Pieces};
 use super::component;
 use super::counts::{self, around};
 use super::done;
@@ -1413,6 +1413,8 @@ pub(super) fn finish(
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
     let around = Around::of(table, name, locale, &sites.around).unwrap_or_default();
+    let failed = || sites.around.drawn.fault.clone();
+    response.fault = response.fault.take().or_else(failed);
     let done = sites
         .around
         .done
@@ -1529,7 +1531,11 @@ pub(super) fn message(text: &str) -> Body {
 }
 
 /// The record a page's route answered, and the stage it is at.
-fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
+pub(super) fn stage<'p>(
+    app: &App<'_>,
+    page: &'p PagePlan,
+    answered: &[u8],
+) -> Option<(Value, &'p PageStage)> {
     let json = serde_json::from_slice(answered).ok()?;
     // A list has nothing of its own to say.
     let listed = page.list.as_ref().is_some_and(|list| list.field.is_none());
@@ -1584,7 +1590,7 @@ fn body(
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let mut inside = String::new();
     if let Some(price) = &page.price {
-        inside = price::drawn(reader, price, &record)?;
+        inside = price::drawn(reader, price, &record, Some(shown.cards))?;
     }
     if !say.is_empty() {
         inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
@@ -1651,7 +1657,7 @@ fn body(
         Some(layout) => {
             let (texts, facts): (Vec<_>, Vec<_>) =
                 page.facts.iter().cloned().partition(|fact| fact.text);
-            inside.push_str(&listing::facts(reader, &facts, &record)?);
+            inside.push_str(&listing::facts(reader, &facts, &record, Some(shown.cards))?);
             let mut parts = Vec::new();
             for fact in &texts {
                 let value = field(&record, &fact.field)?;
@@ -1672,7 +1678,12 @@ fn body(
             }
             texts_said = laid_out(layout, &parts);
         }
-        None => inside.push_str(&listing::facts(reader, &page.facts, &record)?),
+        None => inside.push_str(&listing::facts(
+            reader,
+            &page.facts,
+            &record,
+            Some(shown.cards),
+        )?),
     }
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
@@ -2291,9 +2302,9 @@ impl Around {
                 }
             }
         };
-        let mut top = format!("<header class=\"site\">{notice}<div>{home}");
+        let mut search_box = String::new();
         if let Some(search) = &site.search {
-            top.push_str(&format!(
+            search_box.push_str(&format!(
                 "<form method=\"get\" action=\"{}\" role=\"search\" class=\"search\"><input type=\"search\" name=\"{}\" aria-label=\"{words}\" placeholder=\"{words}\"><button type=\"submit\" aria-label=\"{words}\"></button></form>",
                 escape_html(&search.to),
                 escape_html(&search.answer),
@@ -2307,10 +2318,20 @@ impl Around {
             side.iter()
                 .map(|(link, _)| (link.replacen("<li>", "<li class=\"aside\">", 1), false)),
         );
-        if !upper.is_empty() {
-            top.push_str(&navigation(upper, || own(site, "page_menu", locale)));
-        }
-        top.push_str("</div></header>");
+        let menu = match upper.is_empty() {
+            true => String::new(),
+            false => navigation(upper, || own(site, "page_menu", locale)),
+        };
+        let part = |part: &Option<PageCard>, pieces: &Pieces<'_>| {
+            let html = now.drawn.part(part.as_ref(), "", pieces)?;
+            Some((format!(" {}", part.as_ref()?.class), html))
+        };
+        let pieces = [("name", home), ("search", search_box), ("links", menu)];
+        let (class, inside) = part(&site.header_drawn, &pieces).unwrap_or_else(|| {
+            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
+            (String::new(), format!("<div>{all}</div>"))
+        });
+        let mut top = format!("<header class=\"site{class}\">{notice}{inside}</header>");
         if let Some(skip) = own(site, "page_skip", locale) {
             top.insert_str(0, &format!("<a class=\"skip\" href=\"#{MAIN}\">{skip}</a>"));
         }
@@ -2344,15 +2365,15 @@ impl Around {
         let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
             language::list(site, &called, locale, &now.here)
         });
-        if [&columns, &last, &languages]
-            .iter()
-            .any(|held| !held.is_empty())
-        {
-            let last = match last.is_empty() {
-                true => last,
-                false => format!("<ul>{last}</ul>"),
-            };
-            foot = format!("<footer class=\"foot\">{columns}{last}{languages}</footer>");
+        if !last.is_empty() {
+            last = format!("<ul>{last}</ul>");
+        }
+        let pieces = [("links", columns + &last), ("languages", languages)];
+        if let Some((class, html)) = part(&site.footer_drawn, &pieces) {
+            foot = format!("<footer class=\"foot{class}\">{html}</footer>");
+        } else if pieces.iter().any(|(_, piece)| !piece.is_empty()) {
+            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
+            foot = format!("<footer class=\"foot\">{all}</footer>");
         }
         let above = match (site.breadcrumbs, page) {
             (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),

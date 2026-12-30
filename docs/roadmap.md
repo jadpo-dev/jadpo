@@ -422,17 +422,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. Richard asked for
 them to be built without waiting for a look at each (2026-12-28).
 
-- [ ] **PG6c An app's own look** `opus · xhigh`, **needs a maintainer** at the
-  end, to look at one real journey. Its brand colour, its own
-  colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
-  and `app.css`). An app draws the cards of a list itself with `replaces:
-  Part.card`, and keeps the look it names with `theme: { look: 1 }`. Left:
-  replacing other parts. The look so far
-  covers what pages draw; the rest of the agreed component set, such as a
-  record's stages and what it has cost, comes with the pages that need it.
-  Names to confirm. Done when the store's journey passes the prototype's
-  checks.
-  Rows: area 22, "Replacing other parts of a page".
 - [ ] **PG15 A map on a page** `opus · high`: built: `map:` draws where a record is,
   or a pin for each row of a list. The pictures come from OpenFreeMap, which
   only such a page's policy lets in, and MapLibre, which the app serves, draws

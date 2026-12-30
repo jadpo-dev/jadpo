@@ -52,7 +52,9 @@ pub(super) async fn listed(
                 if let (Some((_, list)), Some(held), Some(reader)) =
                     (&section.list, &answer, reader)
                 {
-                    out.cards.list(executor, ctx, reader, list, held).await;
+                    out.cards
+                        .list(executor, ctx, reader, (list, false), held)
+                        .await;
                 }
             }
             out.fault = out.fault.take().or_else(|| answered.fault.take());

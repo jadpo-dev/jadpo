@@ -477,9 +477,9 @@ main:has(>.records)>:is(p,.find,.facts,.price){max-width:40rem}
 .records tr{display:block;position:relative;padding:.875rem 0;border-bottom:1px solid var(--line)}
 .records tr:has(.photo){min-height:5.75rem;padding-inline-start:5rem}
 .records .photo{position:absolute;inset-inline-start:0;top:.875rem;width:4rem;height:4rem;margin:0;object-fit:cover}
-.records tbody th>:is(a,span:not(.photo)){font-weight:600;color:var(--text);text-decoration:none}
-.records tbody th>a::after{content:"";position:absolute;inset:0}
-.records tr:hover th>a{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
+.records tbody :is(th>a,th>span:not(.photo),[data-opens]){font-weight:600;color:var(--text);text-decoration:none}
+.records tbody :is(th>a,[data-opens])::after{content:"";position:absolute;inset:0}
+.records tr:hover :is(th>a,[data-opens]){text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:3px}
 .records tbody th>p{color:var(--muted)}
 .records td[data-name]{display:grid;grid-template-columns:1fr 2fr;column-gap:1rem;padding:.125rem 0}
 .records td[data-name]>*{justify-self:start}
@@ -495,7 +495,7 @@ main:has(>.records)>:is(p,.find,.facts,.price){max-width:40rem}
 .records tr,.records tr:has(.photo){display:table-row;position:static}
 .records :is(th,td),.records td[data-name],.records td[data-name]:empty{display:table-cell;padding:.75rem 1.5rem .75rem 0;border-bottom:1px solid var(--line);vertical-align:middle}
 .records :is(th,td):last-child{padding-inline-end:0}
-.records td[data-name]::before,.records tbody th>a::after{content:none}
+.records td[data-name]::before,.records tbody :is(th>a,[data-opens])::after{content:none}
 .records thead th{color:var(--muted);font-size:.875rem;line-height:1.4286;font-weight:600;white-space:nowrap}
 .records thead a{color:inherit;text-underline-offset:3px;text-decoration-thickness:1px}
 .records [aria-sort]{color:var(--text)}

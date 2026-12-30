@@ -120,6 +120,7 @@ mod drawn_leaving;
 mod drawn_lists;
 mod drawn_maps;
 mod drawn_pages;
+mod drawn_parts;
 mod drawn_payments;
 mod drawn_people;
 mod drawn_photos;

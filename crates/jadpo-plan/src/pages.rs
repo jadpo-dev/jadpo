@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
+use jadpo_check::journeys::components::parts::Part;
 use jadpo_check::journeys::{
     Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link, Listing, Look, Next,
     Opens, PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
@@ -24,11 +25,12 @@ use jadpo_std::http::{
 };
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton,
-    PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind,
-    PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount,
-    PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan,
-    PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite, PageSort,
-    PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail, SignInPage,
+    PageCard, PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField,
+    PageFind, PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink,
+    PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture,
+    PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite,
+    PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail,
+    SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -287,7 +289,12 @@ pub(crate) fn enums(
 }
 
 /// What every page has at its top and its foot, when the app says.
-pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<PageSite> {
+pub(crate) fn site(
+    db: &dyn Db,
+    project: Project,
+    table: &RouteTable,
+    [header_drawn, footer_drawn]: [Option<PageCard>; 2],
+) -> Option<PageSite> {
     let site = jadpo_check::journeys::site(db, project).as_ref()?;
     let scope = jadpo_check::translations::SHARED.to_string();
     let words = &analyse(db, project, Name::new(db, scope)).pages;
@@ -354,6 +361,8 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
         origin: site.origin.clone(),
         name: word("site".to_string())?,
         notice: word("site.notice".to_string()),
+        header_drawn,
+        footer_drawn,
         header: links("header", &site.header)?,
         sidebar: links("sidebar", &site.sidebar)?,
         footer: links("footer", &site.footer)?,
@@ -1248,6 +1257,7 @@ impl Page<'_> {
                 Some(was) => Some((was.clone(), self.entry(&format!("{key}.price.was"))?)),
                 None => None,
             },
+            drawn: self.components.part(Part::Price, ""),
         }))
     }
 
@@ -1273,6 +1283,10 @@ impl Page<'_> {
                     tones: match &ty {
                         Ty::Named(ty) => self.tones(ty),
                         _ => Vec::new(),
+                    },
+                    drawn: match &ty {
+                        Ty::Named(ty) => self.components.part(Part::Tag, ty),
+                        _ => None,
                     },
                 })
             })
@@ -1301,7 +1315,7 @@ impl Page<'_> {
         let lookup = Lookup::new(self.db, self.project);
         Some(PageBoard {
             item,
-            card_drawn: self.components.card(&board.item),
+            card_drawn: self.components.part(Part::Card, &board.item),
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
@@ -1362,7 +1376,8 @@ impl Page<'_> {
         Some(PageList {
             field: rows.field.clone(),
             item,
-            card: self.components.card(&rows.item),
+            card: self.components.part(Part::Card, &rows.item),
+            row: self.components.part(Part::Row, &rows.item),
             laid_out: None,
             each: self.words(&each)?,
             none,

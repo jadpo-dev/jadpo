@@ -24,6 +24,7 @@ use crate::emails::{Host, TemplateHost};
 use crate::lookups::{Lookup, Name};
 use crate::tree;
 use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
+use parts::Part;
 
 /// What a `component` holds.
 pub const ITEMS: [&str; 4] = ["replaces", "takes", "calls", "settings"];
@@ -73,12 +74,13 @@ pub struct ComponentModel {
     pub name: String,
     /// The domain it belongs to.
     pub domain: String,
-    /// What it is given: an `Output`, or a list of them.
+    /// What it is given: an `Output`, or a list of them; an enum for a tag,
+    /// and nothing, which is empty, for a part no record is drawn in.
     pub item: String,
     pub many: bool,
-    /// Whether it draws each card of that type in place of Jadpo's own
-    /// (`replaces: Part.card`), rather than a part of one page.
-    pub replaces_card: bool,
+    /// The part of Jadpo's own it draws in place of (`replaces: Part.card`);
+    /// `None` for a part of one page.
+    pub replaces: Option<Part>,
     /// Each call it makes, and the names it sends with it.
     pub calls: Vec<(String, Vec<String>)>,
     /// What can be set about it, each with what it is when a page doesn't
@@ -169,7 +171,7 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
             reader.out.append(&mut drawn.problems);
             read.drawn = drawn;
             if let Some(model) = read.model.clone().filter(|_| read_whole) {
-                reader.pieces(&read, model.replaces_card);
+                reader.pieces(&read, &model);
             }
         }
         read.problems = reader.out;
@@ -235,23 +237,22 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         vec![jadpo_std::LOCALE.to_string()],
         Vec::new(),
     ));
-    let names = [
-        ("data".to_string(), model.takes()),
-        ("locale".to_string(), locale),
-    ]
-    .into_iter()
-    .chain(
-        template_words(read)
-            .into_iter()
-            .map(|word| (word_param(word), Ty::Prim(Prim::Text))),
-    )
-    .chain(
-        parts::pieces(read)
-            .into_iter()
-            .map(|piece| (parts::piece_param(piece), Ty::Prim(Prim::Text))),
-    )
-    .map(|(name, ty)| (name, ty, read.at.clone()))
-    .collect();
+    let data = (!model.item.is_empty()).then(|| ("data".to_string(), model.takes()));
+    let names = data
+        .into_iter()
+        .chain([("locale".to_string(), locale)])
+        .chain(
+            template_words(read)
+                .into_iter()
+                .map(|word| (word_param(word), Ty::Prim(Prim::Text))),
+        )
+        .chain(
+            parts::pieces(read)
+                .into_iter()
+                .map(|piece| (parts::piece_param(piece), Ty::Prim(Prim::Text))),
+        )
+        .map(|(name, ty)| (name, ty, read.at.clone()))
+        .collect();
     Some(TemplateHost {
         host: Host::Component(model.name.clone()),
         html: true,
@@ -460,7 +461,7 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     parts::problems(db, project, &mut out);
     for read in reads(db, project) {
-        let Some(model) = read.model.as_ref().filter(|model| !model.replaces_card) else {
+        let Some(model) = read.model.as_ref().filter(|model| model.replaces.is_none()) else {
             continue;
         };
         if unread.contains(&model.domain.as_str()) {
@@ -588,14 +589,20 @@ impl Reader<'_> {
                 .find(|(held, _, _)| *held == item)
                 .map(|(_, member, span)| (member, span.clone()))
         };
-        let replaces = get("replaces").map(|(member, key)| self.replaces(member, key));
+        let replaces = match get("replaces") {
+            Some((member, key)) => match self.replaces(member, key) {
+                None => return read,
+                part => part,
+            },
+            None => None,
+        };
         for item in ["calls", "settings"] {
             if let Some((_, key)) = get(item).filter(|_| replaces.is_some()) {
                 self.report(
                     &rule::COMPONENT_DECLARATION_INVALID,
                     format!("A component with `replaces:` has no `{item}:`"),
                     (key, "for a component with a script"),
-                    "It is a template alone, drawn for each card. What can be done with a record is its page's `actions:`, and `{{ jadpo.buttons }}` puts them in the card.",
+                    "It is a template alone. What can be done with a record is its page's `actions:`, and `{{ jadpo.buttons }}` puts them in its card or its row.",
                     format!("Remove `{item}:`"),
                 );
                 return read;
@@ -603,21 +610,53 @@ impl Reader<'_> {
         }
         let calls = get("calls").map(|(member, key)| self.calls(member, key));
         let settings = get("settings").map(|(member, key)| self.settings(member, key));
+        if let Some(part) = replaces.filter(|part| !part.takes()) {
+            if let Some((_, key)) = get("takes") {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    format!("{} is given nothing", part.called()),
+                    (key, "nothing to take"),
+                    "It is the same for every record, so its template has Jadpo's own pieces and its own words, and no `data`.",
+                    "Remove `takes:`",
+                );
+                return read;
+            }
+            read.model = Some(Arc::new(ComponentModel {
+                name: name.to_string(),
+                domain: domain.to_string(),
+                item: String::new(),
+                many: false,
+                replaces,
+                calls: Vec::new(),
+                settings: Vec::new(),
+            }));
+            return read;
+        }
         let Some((member, key)) = get("takes") else {
             self.report(
                 &rule::COMPONENT_DECLARATION_INVALID,
                 format!("`{name}` has no `takes:`"),
                 (at, "given nothing"),
                 "A component shows what the page's route returns, and `takes:` says what that is, so its template and its page are checked against it.",
-                "Add `takes: <Output>`, or `takes: [<Output>]` for a list",
+                match replaces {
+                    Some(Part::Tag) => "Add `takes: <Enum>`, the enum whose values it draws",
+                    Some(_) => "Add `takes: <Output>`",
+                    None => "Add `takes: <Output>`, or `takes: [<Output>]` for a list",
+                },
             );
             return read;
         };
-        if let Some((item, many)) = self.takes(member, key.clone()) {
-            if many && replaces.is_some() {
+        let held = match replaces {
+            Some(Part::Tag) => self
+                .takes_enum(member, key.clone())
+                .map(|item| (item, false)),
+            _ => self.takes(member, key.clone()),
+        };
+        if let Some((item, many)) = held {
+            if let Some(part) = replaces.filter(|_| many) {
                 self.report(
                     &rule::COMPONENT_DECLARATION_INVALID,
-                    "A card is given one record, not a list",
+                    format!("{} is given one record, not a list", part.called()),
                     (key, "a list"),
                     "The template is drawn once for each record of a list.",
                     "Write `takes: <Output>`, without the brackets",
@@ -629,7 +668,7 @@ impl Reader<'_> {
                 domain: domain.to_string(),
                 item,
                 many,
-                replaces_card: replaces == Some(true),
+                replaces,
                 calls: calls.unwrap_or_default(),
                 settings: settings.unwrap_or_default(),
             }));
@@ -665,6 +704,34 @@ impl Reader<'_> {
                     (at, "not what a route returns"),
                     "A component is given what its page's route returns: one `Output`, or a list of one.",
                     "Write `takes: <Output>`, or `takes: [<Output>]` for a list",
+                );
+                None
+            }
+        }
+    }
+
+    /// `takes: OrderStage`: the enum whose values a tag draws.
+    fn takes_enum(&mut self, member: &ast::Member, key: Span) -> Option<String> {
+        let value = member.value();
+        let at = value.as_ref().map_or(key, |value| self.span(value));
+        let ty = value
+            .filter(|named| matches!(named, Expr::NameRef(_) | Expr::FieldExpr(_)))
+            .map(|named| self.lookup.resolve(&TypeRef::from_expr(&named)));
+        match ty {
+            // An unknown name is reported by resolution.
+            Some(Ty::Error) => None,
+            Some(Ty::Named(name))
+                if matches!(self.lookup.def(&name), Some(crate::types::Def::Enum { .. })) =>
+            {
+                Some(name)
+            }
+            _ => {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    "`takes:` doesn't name an enum",
+                    (at, "not an enum"),
+                    "A tag says which of an enum's values a record is at, so its component is given that value.",
+                    "Write `takes: <Enum>`, the enum whose values it draws",
                 );
                 None
             }
@@ -826,15 +893,13 @@ impl Reader<'_> {
         read.script = find(".js");
         read.template = find(".html");
         // One in a declaration that doesn't read may be meant for a card.
-        let card = read.model.as_ref().map(|model| model.replaces_card);
-        if card == Some(true)
-            && let Some(path) = &read.script
-        {
+        let part = read.model.as_ref().map(|model| model.replaces);
+        if let (Some(Some(part)), Some(path)) = (part, &read.script) {
             self.report(
                 &rule::COMPONENT_DECLARATION_INVALID,
-                format!("`{}` has a script, and a card has none", read.name),
+                format!("`{}` has a script, and {} has none", read.name, part.noun()),
                 (read.at.clone(), "a template alone"),
-                "A component with `replaces:` changes how Jadpo's own card looks. One with a script is a part of a page, named in its `component:`.",
+                "A component with `replaces:` changes how a part of Jadpo's own looks. One with a script is a part of a page, named in its `component:`.",
                 format!("Remove `{path}`, or remove `replaces:`"),
             );
         }
@@ -852,7 +917,7 @@ impl Reader<'_> {
                 "The template is drawn on the server, so the page can be read before the script runs and without it.",
             ),
         ] {
-            if found.is_none() && (extension == ".html" || card == Some(false)) {
+            if found.is_none() && (extension == ".html" || part == Some(None)) {
                 self.report(
                     &rule::COMPONENT_FILE_MISSING,
                     format!("`{}` has no {what}", read.name),

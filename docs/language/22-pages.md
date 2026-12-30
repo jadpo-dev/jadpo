@@ -4935,11 +4935,24 @@ function start(el, { answer }) {
   basket, several answers, something typed and a button's own questions stay
   Jadpo's.
 
-### Changing how a card is drawn
+### Changing how a part is drawn
 
-When Jadpo draws a list and only its cards should look different, a component
-can draw each card and leave the rest alone. `replaces: Part.card` says so, and
-`takes:` says which records it is for:
+A component can draw one part of what Jadpo draws and leave the rest alone.
+`replaces:` says which part, everywhere it would be drawn:
+
+| `replaces:` | What it draws | `takes:` |
+|---|---|---|
+| `Part.card` | A record in a list, a grid, a row that slides or a board. | The records' `Output`. |
+| `Part.row` | A record in [a table](#a-list-as-a-table). | The records' `Output`. |
+| `Part.tag` | A value of an enum, where a page's `show:` names a field that holds one. | The enum. |
+| `Part.price` | What something [costs](#prices), and what it did. | Nothing. |
+| `Part.header` | The top of every page. | Nothing. |
+| `Part.footer` | The foot of every page. | Nothing. |
+
+It has a template and no script. The template says where Jadpo's own pieces go,
+each as `{{ jadpo.<piece> }}`, and the page never names the component.
+
+A card is drawn like this:
 
 ```jadpo fragment
 component MugCard {
@@ -4948,8 +4961,8 @@ component MugCard {
 }
 ```
 
-It has a template, `mug_card.html`, and no script. The template says where
-Jadpo's own pieces go, and writes anything else from `data`:
+Its template is `mug_card.html`, which writes anything that isn't one of Jadpo's
+pieces from `data`:
 
 ```text
 <div class="top">{{ jadpo.photo }}</div>
@@ -4981,14 +4994,91 @@ Jadpo's own pieces go, and writes anything else from `data`:
   reader is told. A piece the page doesn't have is empty.
 - **Each piece is written once, between tags.** It can't go in an attribute, or in
   an element such as a `<p>` or an `<a>` that can't hold it.
-- **[A list as a table](#a-list-as-a-table) has no cards,** so nothing in it is
-  replaced.
+- **[A list as a table](#a-list-as-a-table) has rows and no cards,** and they
+  are replaced with `Part.row`.
 - **`app.css` styles `.component-mug-card`,** which is each card.
 - **If the template fails, Jadpo draws the cards itself,** so people can still use
   the page, and the fault is reported.
 
 When the pieces aren't enough, draw the whole list with a component of your own,
 named in the page's [`component:`](#its-page).
+
+#### A row of a table
+
+Jadpo draws the table and its headings, and the template is one row of it: a
+`<td>` for each column and nothing outside them. The first is what the record is
+called, then come the fields in the page's `show:`, in order, and last the
+buttons when the page has some:
+
+```text
+<td>{{ jadpo.name }}{{ jadpo.price }}</td>
+<td class="left">{{ jadpo.left }} {{ words.left }}</td>
+<td>{{ jadpo.stage }}</td>
+<td>{{ jadpo.buttons }}</td>
+```
+
+- **Its pieces are `name`, `say`, `photo`, `price` and `buttons`,** as a card's
+  are, and each field in the page's `show:` by its own name, such as
+  `{{ jadpo.left }}`. A field that has one of those five names is written
+  `{{ data.price }}`.
+- **Its cells are counted against every table that lists the type.** Two tables
+  with different columns need an `Output` each.
+- **Jadpo writes each cell's column on it,** so a narrow screen still shows the
+  column's name beside the value, and a screen reader still says it.
+
+#### A tag
+
+The component is given the value, and its one piece is `name`, what the
+language files call it:
+
+```jadpo fragment
+component StageTag {
+    replaces: Part.tag
+    takes: OrderStage
+}
+```
+
+```text
+<i class="dot" data-stage="{{ data }}"></i>{{ jadpo.name }}
+```
+
+`app.css` then styles `.dot[data-stage="late"]`. An enum has one such component
+at most, and every page that shows it uses that.
+
+#### A price
+
+There is one for the whole app. Its pieces are `now`, what something costs, and
+`was`, the crossed-out old price, which is empty when there is none:
+
+```text
+{{ jadpo.was }} <b>{{ jadpo.now }}</b>
+```
+
+It is used on a record's page, in lists and tables, and in what a form lists
+before it is sent.
+
+#### The header and the footer
+
+There is one of each for the whole app, which needs [`site:`](#a-header-and-footer).
+A header's pieces are `name`, the site's name, `links`, and `search`. A footer's
+are `links` and `languages`:
+
+```text
+<div class="top">
+  {{ jadpo.links }}
+  <strong>{{ jadpo.name }}</strong>
+  {{ jadpo.search }}
+</div>
+```
+
+- **Everything the site has is put somewhere,** so nobody loses the search box or
+  a link because of how a header looks. The compiler says what is missing.
+- **The links still fold behind a menu on a narrow screen,** mark the page that is
+  open, and count what they count.
+- **Jadpo still draws what is around them:** the link past them for keyboards, a
+  notice, a sidebar and the links back up.
+- **They are the same on every page,** so they have words of their own and no
+  `data`.
 
 ### Its looks
 
@@ -6162,9 +6252,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Jadpo's script, on a page that needs it | Built. |
 | A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
-| Drawing the cards of a list yourself (`replaces: Part.card`) | Built. |
+| Drawing cards, a table's rows, tags, prices, the header and the footer yourself (`replaces:`) | Built, in `jadpo dev`, native deployables and Workers. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
-| Replacing other parts of a page | Not built yet. |
 
 ### Errors
 

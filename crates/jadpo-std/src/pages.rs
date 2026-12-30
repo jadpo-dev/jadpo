@@ -163,6 +163,11 @@ pub struct PageSite {
     /// What is said above it to everyone, such as an offer.
     #[serde(default)]
     pub notice: Option<TranslationEntry>,
+    /// What draws the header and the footer in place of Jadpo.
+    #[serde(default)]
+    pub header_drawn: Option<PageCard>,
+    #[serde(default)]
+    pub footer_drawn: Option<PageCard>,
     pub header: Vec<PageLink>,
     /// Those down the side of a wide screen.
     #[serde(default)]
@@ -289,6 +294,9 @@ pub struct PagePrice {
     pub field: String,
     /// The field that holds what it cost before, and what is said of that.
     pub was: Option<(String, TranslationEntry)>,
+    /// What draws it in place of Jadpo.
+    #[serde(default)]
+    pub drawn: Option<PageCard>,
 }
 
 /// One field of a page's record, shown beside its name.
@@ -308,6 +316,9 @@ pub struct PageFact {
     /// For a stage, what each value it can have means for its record.
     #[serde(default)]
     pub tones: Vec<(String, PageTone)>,
+    /// For an enum, what draws each of its values in place of Jadpo.
+    #[serde(default)]
+    pub drawn: Option<PageCard>,
 }
 
 /// What a stage means for its record, as its journey says it.
@@ -381,6 +392,9 @@ pub struct PageList {
     /// The app's own card for each row, when it is drawn as one.
     #[serde(default)]
     pub card: Option<PageCard>,
+    /// The same, for each row when it is a table.
+    #[serde(default)]
+    pub row: Option<PageCard>,
     /// How the rows are laid out.
     #[serde(default)]
     pub laid_out: Option<PageRows>,
@@ -407,16 +421,19 @@ pub struct PageList {
     pub more: Option<(String, TranslationEntry)>,
 }
 
-/// The app's own component that draws each card in place of Jadpo's (area
-/// 22, "Changing how a card is drawn").
+/// The app's own component that draws a part of a page in place of Jadpo's,
+/// such as each card (area 22, "Changing how a part is drawn").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
 #[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageCard {
-    /// The class of each card: `component-mug-card`.
+    /// The class of each one: `component-mug-card`.
     pub class: String,
-    /// Its template's callable, given the record, the language, each of
-    /// `written` in it, and a mark for each of `pieces`.
+    /// Its template's callable, given the record when `given` says so, the
+    /// language, each of `written` in it, and a mark for each of `pieces`.
     pub template: u32,
+    /// Whether it is given anything: a header, a footer and a price are the
+    /// same for every record.
+    pub given: bool,
     pub written: Vec<TranslationEntry>,
     /// The pieces of Jadpo's own it puts somewhere, by name.
     pub pieces: Vec<String>,

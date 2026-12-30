@@ -206,6 +206,11 @@ pub struct TemplateRead {
     pub words: Vec<(String, Span)>,
     /// Where it puts the pieces Jadpo draws.
     pub pieces: Vec<Piece>,
+    /// The elements that are in no other, in order: each one's name, where
+    /// it starts, and whether it is in an `if` or a `for`.
+    pub outermost: Vec<(String, Span, bool)>,
+    /// The first text or value that is in no element.
+    pub loose: Option<Span>,
     /// The classes it gives its elements.
     pub classes: BTreeSet<String>,
     pub problems: Vec<Diagnostic>,
@@ -443,6 +448,9 @@ impl Walk<'_> {
             return;
         };
         let at = node_span(self.path, value.syntax());
+        if self.here.place == Place::Text && self.here.open.is_empty() {
+            self.out.loose.get_or_insert_with(|| at.clone());
+        }
         if let Some(name) = named(&expr) {
             let open = self.here.open.iter();
             self.out.pieces.push(Piece {
@@ -508,6 +516,8 @@ impl Walk<'_> {
                 if c == '<' {
                     self.here.place = Place::Opened;
                     self.here.tag = (String::new(), at, false);
+                } else if !space && self.here.open.is_empty() && self.out.loose.is_none() {
+                    self.out.loose = Some(self.span(at, at + c.len_utf8()));
                 }
             }
             Place::Opened => match c {
@@ -796,6 +806,12 @@ impl Walk<'_> {
         let (name, start, alone) = std::mem::take(&mut self.here.tag);
         let at = self.span(start, end);
         if !closing {
+            if self.here.open.is_empty() {
+                let sometimes = self.around != (0, 0);
+                self.out
+                    .outermost
+                    .push((name.clone(), at.clone(), sometimes));
+            }
             let drawn = self
                 .here
                 .open
