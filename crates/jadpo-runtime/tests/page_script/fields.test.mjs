@@ -220,9 +220,14 @@ test('a file is held to its size, and sent once', () => on(async (tab) => {
   await choose(10);
   assert.deepEqual(await tab.see(now), [1, '']);
   posts = 0;
-  await tab.click('#go');
-  await tab.click('#go');
-  assert.equal(await tab.see('document.getElementById("go").getAttribute("aria-busy")'), 'true');
+  // Both presses and the look are one question: Chrome answers no other
+  // once the page is on its way to an answer that never comes.
+  assert.equal(await tab.see(`(() => {
+    const go = document.getElementById('go');
+    go.click();
+    go.click();
+    return go.getAttribute('aria-busy');
+  })()`), 'true');
   await new Promise((done) => { setTimeout(done, 300); });
   assert.equal(posts, 1);
 }, '/file'));
