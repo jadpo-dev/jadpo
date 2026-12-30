@@ -910,9 +910,9 @@ fn entries<K: Decode + Ord, V: Decode>(r: &mut Reader<'_>, mut left: usize) -> B
     entries
 }
 
-impl Decode for [u8; 16] {
+impl<const N: usize> Decode for [u8; N] {
     #[inline(never)]
-    fn decode(r: &mut Reader<'_>) -> [u8; 16] {
+    fn decode(r: &mut Reader<'_>) -> [u8; N] {
         r.enter();
         let bytes = std::array::from_fn(|_| u8::decode(r));
         r.leave();
