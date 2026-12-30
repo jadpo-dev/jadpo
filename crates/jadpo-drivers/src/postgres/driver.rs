@@ -349,6 +349,7 @@ impl Pool {
         let written = Written::default();
         let described = Described::default();
         let process = described.process();
+        let in_transaction = described.in_transaction();
         let stream = Counted {
             inner: stream,
             written: Rc::clone(&written),
@@ -370,7 +371,7 @@ impl Pool {
                     let Some(notified) = notified else {
                         let mut connection = std::pin::pin!(connection);
                         if let Some(stop) = told.or_ended(connection.as_mut()).await {
-                            stop.stop(&endpoint, connection).await;
+                            stop.stop(&endpoint, connection, &in_transaction).await;
                         }
                         return;
                     };
@@ -716,12 +717,23 @@ enum Done {
 /// which is left to finish.
 struct Running<'c> {
     left: Option<(&'c Rc<Pool>, &'c Conn)>,
+    transaction: bool,
 }
 
 impl<'c> Running<'c> {
-    fn on(pool: &'c Rc<Pool>, conn: &'c Conn) -> Running<'c> {
+    /// A statement outside any transaction.
+    fn alone(pool: &'c Rc<Pool>, conn: &'c Conn) -> Running<'c> {
         Running {
             left: Some((pool, conn)),
+            transaction: false,
+        }
+    }
+
+    /// A statement in a transaction, whose `BEGIN` may be going with it.
+    fn within(pool: &'c Rc<Pool>, conn: &'c Conn) -> Running<'c> {
+        Running {
+            left: Some((pool, conn)),
+            transaction: true,
         }
     }
 
@@ -741,6 +753,7 @@ impl Drop for Running<'_> {
             conn.left.tell(Stop {
                 token: conn.client.cancel_token(),
                 pool: Rc::clone(pool),
+                transaction: self.transaction,
                 _slot: conn.slot.clone(),
             });
         }
@@ -788,6 +801,8 @@ impl Left {
 struct Stop {
     token: tokio_postgres::CancelToken,
     pool: Rc<Pool>,
+    /// Whether it is in a transaction.
+    transaction: bool,
     _slot: Slot,
 }
 
@@ -798,9 +813,32 @@ impl Stop {
     /// holding its locks, for nobody. It ignores a request that comes
     /// before the statement has begun, so it is asked again until the
     /// connection has ended, for [`STOP_MS`] at most.
-    async fn stop(self, endpoint: &Endpoint, mut connection: std::pin::Pin<&mut impl Future>) {
+    ///
+    /// The request names a session, not a statement, so it stops whichever
+    /// one the server is at. One in a transaction is asked for only once the
+    /// server says the transaction has begun: a `BEGIN` stopped instead
+    /// would leave the statement sent behind it to run outside any
+    /// transaction, and what it wrote would stay.
+    async fn stop(
+        self,
+        endpoint: &Endpoint,
+        mut connection: std::pin::Pin<&mut impl Future>,
+        in_transaction: &std::cell::Cell<bool>,
+    ) {
         let transport = Rc::clone(&self.pool.transport);
         let _ = within(&*transport, STOP_MS, async {
+            let ended = std::future::poll_fn(|cx| {
+                if connection.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(true);
+                }
+                if !self.transaction || in_transaction.get() {
+                    return Poll::Ready(false);
+                }
+                Poll::Pending
+            });
+            if ended.await {
+                return;
+            }
             let mut wait = 50;
             loop {
                 // What the statement still has to send goes meanwhile.
@@ -1218,7 +1256,7 @@ impl Postgres {
         loop {
             let conn = self.pool.take(&held).await?;
             let before = conn.written.get();
-            let running = Running::on(&self.pool, &conn);
+            let running = Running::alone(&self.pool, &conn);
             let op = Op::Query(sql, &typed);
             let ((), answered) = both(conn.settle(), send(&conn, &op, true)).await;
             running.done();
@@ -1439,7 +1477,7 @@ impl PgTransaction {
         let Some(begin) = self.begin.take() else {
             let done = match &self.conn {
                 Some(conn) => {
-                    let running = Running::on(&self.pool, conn);
+                    let running = Running::within(&self.pool, conn);
                     let (sent, ended) = both(send(conn, &op, named), ends(conn, last)).await;
                     if let Some(ended) = ended {
                         self.ending = Ending::Ended(ended);
@@ -1455,7 +1493,7 @@ impl PgTransaction {
             let Some(conn) = &self.conn else {
                 return self.note(Err(StoreError::Unavailable));
             };
-            let running = Running::on(&self.pool, conn);
+            let running = Running::within(&self.pool, conn);
             let ((), (begun, (done, ended))) = both(
                 conn.settle(),
                 both(
@@ -1534,7 +1572,7 @@ impl PgTransaction {
             .map(|(reading, params)| Op::Query(reading.sql, params))
             .collect();
         let named = !self.batched;
-        let running = Running::on(&self.pool, conn);
+        let running = Running::within(&self.pool, conn);
         let sent = all_of(
             ops.iter()
                 .map(|op| Box::pin(send(conn, op, named)) as std::pin::Pin<Box<_>>)
@@ -2643,5 +2681,83 @@ mod tests {
         assert_eq!(second, Ok(Vec::new()));
         assert_eq!(statements, 2);
         assert_eq!(host.connects.get(), 2);
+    }
+
+    /// What a server read of a cancel request, on a connection of its own:
+    /// its length and code.
+    const CANCEL: [u8; 8] = [0, 0, 0, 16, 4, 210, 22, 46];
+
+    /// Lets every other task run until it waits.
+    async fn settled() {
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// A cancel request stops whichever statement the server is at, so a
+    /// transaction given up on while its `BEGIN` is unanswered is left until
+    /// the server has begun it: a `BEGIN` stopped instead would leave the
+    /// `INSERT` behind it to commit alone.
+    #[test]
+    fn a_transaction_given_up_on_is_stopped_only_once_it_has_begun() {
+        let host = Rc::new(Played::default());
+        let store = Postgres::new(
+            "postgres://app@localhost/app",
+            Rc::clone(&host) as Rc<dyn Transport>,
+        )
+        .expect("a store");
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("a runtime");
+        tokio::task::LocalSet::new().block_on(&runtime, async {
+            let work = async {
+                let mut transaction = store.begin().await.expect("a transaction");
+                transaction.execute("INSERT INTO t VALUES (1)", &[]).await
+            };
+            let read = async {
+                while host.servers.borrow().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+                let mut server = host.servers.borrow_mut().pop().expect("a connection");
+                started(&mut server).await.expect("it starts");
+                let (kind, sql) = message(&mut server).await.expect("a statement");
+                assert!(kind == b'Q' && sql.starts_with(b"BEGIN"), "{sql:?}");
+                statement(&mut server).await.expect("the INSERT with it");
+                server
+            };
+            let mut server = match first(work, read).await {
+                Ok(done) => panic!("it ended unanswered: {done:?}"),
+                Err(server) => server,
+            };
+            settled().await;
+            assert_eq!(host.connects.get(), 1, "stopped before it had begun");
+
+            server
+                .write_all(b"C\0\0\0\x0aBEGIN\0Z\0\0\0\x05T")
+                .await
+                .expect("it is told");
+            settled().await;
+            assert_eq!(host.connects.get(), 2, "stopped once it had");
+            let mut asked = host.servers.borrow_mut().pop().expect("the request");
+            let mut request = [0u8; 8];
+            asked.read_exact(&mut request).await.expect("the request");
+            assert_eq!(request, CANCEL);
+        });
+    }
+
+    /// `work`'s output if it ends first, or `other`'s, `work` dropped.
+    async fn first<A, B>(
+        work: impl Future<Output = A>,
+        other: impl Future<Output = B>,
+    ) -> Result<A, B> {
+        let mut work = std::pin::pin!(work);
+        let mut other = std::pin::pin!(other);
+        std::future::poll_fn(|cx| {
+            if let Poll::Ready(done) = work.as_mut().poll(cx) {
+                return Poll::Ready(Ok(done));
+            }
+            other.as_mut().poll(cx).map(Err)
+        })
+        .await
     }
 }

@@ -4856,21 +4856,26 @@ for the client to read (`http::WRITE_TIMEOUT`, so a client that never
 reads its answers doesn't keep its connection), the listener holds at
 most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
 `Postgres` opens at most 10 connections (`MAX_OPEN`), a transaction past
-that waiting for one to go idle or close; a server's workers, one a core,
-can so open more than PostgreSQL's default 100 from ten cores up. Work that may need several at once, in one store or over
-several, is given its next only while its store would have as many left as
-it may still ask for (`postgres::places`), so work that needs two
-connections never waits for itself. `serve::at_once` says the most any of a
+that waiting for one to go idle or close; a server's workers, one a
+core, can so open more than PostgreSQL's default 100 from ten cores up.
+Work that may need several at once, in one store or over several, is
+given its next only while its store would have as many left as it may
+still ask for (`postgres::places`), so work that needs two connections
+never waits for itself. `serve::at_once` says the most any of a
 program's work needs, which is one in most: then nothing is kept back or
-counted, and all 10 are given. At two, 9 pieces of work start in a store at
-once on each worker. `Holding` counts what each has open; a debug build
-refuses work that asks for more than was said, or gives back a connection
-before a later one, and names where it asked. A release build ends such a
-wait after 30 seconds, or at the request's deadline. A statement whose
-caller gave up on it (a request past its deadline, a run stopped) has the
-server asked to stop it (`postgres::driver::Running`), over a connection of
-its own, and its place among the ten goes back once the server was asked; a
-`COMMIT` is left to finish. On Workers nothing is asked, since a socket there ends with its
+counted, and all 10 are given. At two, 9 pieces of work start in a store
+at once on each worker. `Holding` counts what each has open; a debug
+build refuses work that asks for more than was said, or gives back a
+connection before a later one, and names where it asked. A release build
+ends such a wait after 30 seconds, or at the request's deadline. A
+statement whose caller gave up on it (a request past its deadline, a run
+stopped) has the server asked to stop it (`postgres::driver::Running`),
+over a connection of its own, and its place among the ten goes back once
+the server was asked. The request stops whatever the session is at, so
+one in a transaction is sent only once the server says the transaction
+has begun: stopping the `BEGIN` would leave the statement sent with it
+to commit alone. A `COMMIT` is left to finish. On Workers nothing is
+asked, since a socket there ends with its
 request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
