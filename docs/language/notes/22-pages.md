@@ -332,3 +332,15 @@ script on every page and helps people who already know the app.
 | How a page learns the reader's time zone | It doesn't. No browser sends it, so the page's script writes the time again in the browser, and with no script the time is in UTC and says so. |
 | Why not keep the zone in a cookie | The first page would still be wrong, and a cookie that isn't needed has to be asked for in some countries. |
 | Which times | An `Instant` in `show:`. A sentence with a time in it may be worded around UTC, and a choice's name has to match what the server answers with. |
+
+## Sending a file (chunk PG14)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Which way a file goes | Through the app, on every store, as the browser's own form sends it. A page that sent it straight to the store would need JavaScript, and a policy that lets it send to another site. A client app still sends its files straight to the store. |
+| `from:` on a file | The same word as a choice's, naming a route that gives a slot. The route is an ordinary one, so its sign-in, policy and limits are written once, for a page and a client app alike. |
+| When nothing is stored | When the sender is over a limit, the form came from another site, the page doesn't ask for the file, the route refuses it, or its size or type is wrong. When only another answer is wrong the file is kept, so nobody chooses it again. |
+| Who may use a file that waits | The browser that sent it, signed in or not, by a cookie with a random number in it. A signed-in person's file stays theirs, since only their browser has the cookie. |
+| Files waiting to be put on S3 | Held in memory, 200 MB at once on a server and 40 MB in an isolate, and refused past that with "try again". |
+| Several files in one answer | Later. |
+| Pressing twice without JavaScript | The second press sends a second file, and is refused as a changed repeat, so the thing is done once. |

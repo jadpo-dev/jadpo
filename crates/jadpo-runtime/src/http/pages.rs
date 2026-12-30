@@ -18,7 +18,7 @@ use jadpo_value::{Fault, Value};
 use super::component;
 use super::counts::{self, around};
 use super::done;
-use super::forms::{self, Answers, Listed, Reader, Wrong};
+use super::forms::{self, Answers, GO, Listed, REMOVE, Reader, Wrong};
 use super::front;
 use super::kept::{self, Reads};
 use super::language;
@@ -26,11 +26,12 @@ use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, LOOK, Sites, policy};
 use super::script::{Added, added};
+use super::sent_files;
 use super::trie::{Found, Methods, segments};
 use super::{
     App, BODY_LIMIT, INTERNAL_FAULT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Reading,
-    Request, Response, UNAVAILABLE, identity, limited_request, percent_decode, percent_encode,
-    placeholders, runtime_failure,
+    Request, Response, UNAVAILABLE, identity, limited_request, once_by_address, percent_decode,
+    percent_encode, placeholders, runtime_failure,
 };
 use super::{chart, photo, price, timeline};
 use crate::ctx::PageReader;
@@ -315,7 +316,29 @@ async fn pressed(
     if !identity::sent_from_here(request, ctx.started().auth()) {
         return Err(Refusal::of(runtime_failure(ELSEWHERE, request_id, None)));
     }
-    let form = form(request);
+    // A file in it is kept as it comes, so whoever sends one is counted
+    // before it does.
+    if sent_files::in_parts(request)
+        && let Some(limited) = once_by_address(ctx, request_id).await
+    {
+        return Err(Refusal::of(limited));
+    }
+    let now = |fields: &[(String, String)]| {
+        let press = fields.iter().find(|(name, _)| name == PRESS);
+        press
+            .and_then(|(_, press)| press.split_once('.'))
+            .and_then(|(stage, name)| button_at(page, stage, name))
+            .map_or_else(Vec::new, |button| button.fields.iter().collect())
+    };
+    let from = sent_files::From {
+        address: &page.segments,
+        every: page.buttons().flat_map(|button| &button.fields).collect(),
+        now: &now,
+    };
+    let posted = crate::boxed(|| sent_files::posted(app, executor, ctx, request, request_id, from))
+        .await
+        .map_err(|refused| Refusal::of(*refused))?;
+    let form = &posted.fields;
     let field = |name: &str| {
         form.iter()
             .find(|(sent, _)| sent == name)
@@ -349,7 +372,22 @@ async fn pressed(
             None,
         )));
     };
-    let answers = Answers::of(&form, button.fields.iter());
+    let mut answers = Answers::posted(&posted, button.fields.iter());
+    // Taking away a file that waits presses nothing.
+    if field(GO).is_some_and(|go| go.starts_with(REMOVE) && answers.change(go)) {
+        return Err(Box::new(Refusal {
+            response: Response {
+                status: 200,
+                headers: posted.headers,
+                ..Response::default()
+            },
+            button: Some(press),
+            answers,
+            wrong: Vec::new(),
+            offered: None,
+            says: None,
+        }));
+    }
     let input = app
         .table
         .routes
@@ -364,7 +402,7 @@ async fn pressed(
             .unwrap_or_default();
         // One that depends on another answer is asked for once that is
         // given, and until then nothing is sent.
-        let later = forms::not_asked(&button.fields, &form, &answers);
+        let later = forms::not_asked(&button.fields, form, &answers);
         wrong.retain(|(name, _)| !later.contains(&name.as_str()));
         if wrong.is_empty()
             && let Some(reader) = reader.filter(|_| forms::depends(&button.fields))
@@ -387,6 +425,7 @@ async fn pressed(
             return Err(Box::new(Refusal {
                 response: Response {
                     status: if wrong.is_empty() { 200 } else { 422 },
+                    headers: posted.headers,
                     ..Response::default()
                 },
                 button: Some(press),
@@ -414,6 +453,7 @@ async fn pressed(
             Err(refused) => return Err(Refusal::of(*refused)),
         };
     answered.headers.extend(cookies);
+    answered.headers.extend(posted.headers);
     if answered.status >= 400 {
         let json = serde_json::from_slice(&answered.body).ok();
         let fields: Vec<&PageField> = button.fields.iter().collect();
@@ -1585,6 +1625,7 @@ fn press(
     }
     // Each its own key, so trying one button never uses up another's.
     let key = shown.key.as_ref().map(|key| format!("{key}-{own}"));
+    let controls = std::mem::take(&mut out);
     for (field, value) in [(KEY, key.as_deref()), (CSRF, shown.csrf)] {
         if let Some(value) = value {
             out.push_str(&forms::hidden(field, value));
@@ -1592,6 +1633,17 @@ fn press(
     }
     for (param, value) in &row {
         out.push_str(&forms::hidden(&format!("{ROW}{param}"), value));
+    }
+    // What says which button it is, and that it is this page's, comes before
+    // any file, which is kept only once that is known. Pressing return
+    // presses this button, not one that takes a file away.
+    let parts = forms::in_parts(&button.fields);
+    if !parts.is_empty() && held.is_empty() {
+        let mut first = forms::hidden(PRESS, &format!("{stage}.{name}"));
+        first.push_str("<button type=\"submit\" class=\"first\" tabindex=\"-1\" aria-hidden=\"true\"></button>");
+        out = first + &out + &controls;
+    } else {
+        out = controls + &out;
     }
     if let Some(dialog) = dialog {
         let id = format!("dialog-{own}");
@@ -1617,7 +1669,7 @@ fn press(
             "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\">{label}</button>"
         );
         let dialog = format!(
-            "<dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
+            "<dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{parts}{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
         );
         return Some(Drawn {
             press,
@@ -1626,7 +1678,7 @@ fn press(
         });
     }
     let press = format!(
-        "<form method=\"post\"{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
+        "<form method=\"post\"{parts}{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button>{waits}</form>"
     );
     Some(Drawn {
         press,

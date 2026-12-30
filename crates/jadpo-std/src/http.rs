@@ -2586,6 +2586,13 @@ pub const PICTURE_LIMIT: RateLimit = RateLimit {
     window_ms: 60_000,
 };
 
+/// The limit on the files someone sends from a page's form, when the route
+/// that gives them somewhere to go has no `rate_limit:` of its own.
+pub const PAGE_FILE_RATE: RateLimit = RateLimit {
+    requests: 20,
+    window_ms: 60_000,
+};
+
 /// The shortest window a `rate_limit:` may count over: `Retry-After` and
 /// `RateLimit-Policy` say seconds.
 pub const SHORTEST_LIMIT_WINDOW_MS: u32 = 1_000;

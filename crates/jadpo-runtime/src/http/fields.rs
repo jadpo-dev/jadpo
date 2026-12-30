@@ -14,8 +14,8 @@ use super::forms::{Answers, Reader};
 /// The script. A page with nothing in it to help is sent none.
 pub const FIELDS: &str = include_str!("fields.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
-pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-b8b1ba11.js";
-pub(super) const FIELDS_HASH: &str = "sha256-uLG6EdG3BgJqpa0/91qy0hr/WT/OU9KyxLedZJ6HWTQ=";
+pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-0a03cc7c.js";
+pub(super) const FIELDS_HASH: &str = "sha256-CgPMfITiIcXTg6vxAU5phgCZ7yGoYSkR6KwRJDlQB80=";
 
 /// Text that may be longer than this is written in a box of several lines,
 /// and says how much more there is room for.
@@ -50,6 +50,7 @@ fn helped(asked: &PageField) -> bool {
         Asks::Value { values, .. } => values.len() > SEARCHED,
         // How many there are is known once they are listed.
         Asks::Record(choices) => choices.component.is_none() && choices.photo.is_none(),
+        Asks::File(_) => true,
         _ => false,
     };
     let shown = matches!(asked.shown_as, Some(Control::Slider | Control::Code));

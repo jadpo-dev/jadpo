@@ -116,6 +116,44 @@
     return draw;
   }
 
+  // ---- A file
+
+  // One that is too large is said to be before it is sent, not after.
+  function chosen(field) {
+    const says = make('p', { role: 'status', class: 'wrong', hidden: '' });
+    field.before(says);
+    const draw = () => {
+      const over = [...field.files].some((file) => file.size > Number(field.dataset.most));
+      if (over) field.value = '';
+      says.textContent = over ? field.dataset.over : '';
+      says.hidden = !over;
+    };
+    field.addEventListener('change', draw);
+    draw();
+    return draw;
+  }
+
+  // A file takes a while to send: the button says it is going, and a second
+  // press of it sends nothing.
+  const sending = new Set();
+  addEventListener('submit', (event) => {
+    const { target: form, submitter: button } = event;
+    if (event.defaultPrevented || ![...form.querySelectorAll('input[type=file]')].some((field) => field.files.length)) return;
+    if (form.hasAttribute('aria-busy')) {
+      event.preventDefault();
+      return;
+    }
+    for (const el of [form, button]) {
+      if (!el) continue;
+      el.setAttribute('aria-busy', 'true');
+      sending.add(el);
+    }
+  });
+  addEventListener('pageshow', () => {
+    for (const el of sending) el.removeAttribute('aria-busy');
+    sending.clear();
+  });
+
   // ---- A long list to search
 
   // Without its accents and capitals, so either finds the other.
@@ -232,6 +270,7 @@
     ['input[data-min]', stepped],
     ['input[type=range]', slid],
     ['input.code', boxed],
+    ['input[type=file]', chosen],
     ['select[data-search]', searched],
   ];
   const begun = new WeakMap();

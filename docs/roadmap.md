@@ -435,18 +435,6 @@ them to be built without waiting for a look at each (2026-12-28).
   leads to a fresh one, checked by the page's route as the page is. Done when a
   card drawn a day later still has its picture.
   Rows: area 22, "A picture for sharing".
-- [ ] **PG14 Sending a file from a page** `opus · high`: a form or a button
-  asks for a `FileUpload` with the browser's own file picker, a photo from a
-  phone's camera included. An upload today is three steps a client app takes:
-  a route returns an `UploadSlot`, the browser sends the file to its address,
-  and the token goes in the field. A page needs four things for that: a way to
-  say which route gives the slot; its policy letting it send to the store's
-  address, which is another site's; a form body of several parts, larger than
-  the 1 MB a page reads now, so that it works without JavaScript, with the app
-  passing the file on; and somewhere for a file chosen on one step to wait
-  until the last one is sent, or be cleared away. Names to confirm. Done when
-  a photo sent from a phone, with and without JavaScript, is on the record.
-  Rows: area 22, "Sending a file from a page".
 
 ## Without a chunk yet
 

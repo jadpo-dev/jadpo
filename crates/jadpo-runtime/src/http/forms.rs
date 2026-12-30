@@ -4,9 +4,10 @@
 //! to the page and comes back with the next step, so a form left half done
 //! leaves nothing behind.
 
+use jadpo_std::files::shown_size;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, Control, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageForm,
+    Asks, Control, PageAgreed, PageBasket, PageChecked, PageChoices, PageField, PageFile, PageForm,
     PageSegment, PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
@@ -17,10 +18,10 @@ use jadpo_value::{Money, Rounding, Value, money};
 use super::fields;
 use super::look::Sites;
 use super::pages::{
-    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, form as sent_form, message,
-    tag, translated, why,
+    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, message, tag, translated, why,
 };
 use super::photo;
+use super::sent_files::{self, Held, Posted, Unkept, file};
 use super::trie::Found;
 use super::{
     App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, ROUTE_NOT_FOUND, Request, Response,
@@ -32,7 +33,7 @@ use crate::{Ctx, Executor};
 const STEP: &str = "_step";
 /// Which way to go: [`NEXT`], [`BACK`], [`SEND`], or [`CHANGE`] and the
 /// answer to go back to.
-const GO: &str = "_go";
+pub(super) const GO: &str = "_go";
 /// Whether the answers have all been checked once, so a changed one goes
 /// straight back to checking.
 const CHECKED: &str = "_checked";
@@ -67,9 +68,17 @@ pub(super) struct Reader<'a> {
     pub plan: &'a LocalePlan,
 }
 
-/// What was answered, by field, as it was sent.
+/// What was answered, by field, as it was sent, and what is known of the
+/// files among it: an answer that is one is its slot's token.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Answers(Vec<(String, String)>);
+pub(super) struct Answers(Vec<(String, String)>, Files);
+
+/// The files that wait, and why any other wasn't taken.
+#[derive(Clone, Debug, Default)]
+struct Files {
+    held: Vec<Held>,
+    unkept: Vec<(String, Unkept)>,
+}
 
 impl Answers {
     /// The answers to `fields` in what a form sent; a browser sends a line's
@@ -102,7 +111,35 @@ impl Answers {
                         .collect()
                 })
                 .collect(),
+            Files::default(),
         )
+    }
+
+    /// The answers to `fields` in what a form was `posted` with.
+    pub fn posted<'f>(posted: &Posted, fields: impl Iterator<Item = &'f PageField>) -> Self {
+        let files = Files {
+            held: posted.held.clone(),
+            unkept: posted.unkept.clone(),
+        };
+        Answers(Answers::of(&posted.fields, fields).0, files)
+    }
+
+    /// The file that waits for `name`.
+    fn held(&self, name: &str) -> Option<&Held> {
+        self.1
+            .held
+            .iter()
+            .find(|held| held.asked == name && held.token == self.get(name))
+    }
+
+    fn unkept(&self, name: &str) -> Option<Unkept> {
+        let mut found = self.1.unkept.iter();
+        found.find(|(held, _)| held == name).map(|(_, why)| *why)
+    }
+
+    /// `answer` to `name` as a page holds it: never a file's token.
+    fn drawn<'a>(&'a self, name: &str, answer: &'a str) -> &'a str {
+        self.held(name).map_or(answer, |held| &held.sealed)
     }
 
     /// What `fields` start as, for a button on the record or the row that was
@@ -130,7 +167,7 @@ impl Answers {
                 Some(held) => out.push((name.clone(), text(held))),
             }
         }
-        Answers(out)
+        Answers(out, Files::default())
     }
 
     /// The answer to `name`, without the space around it; empty when there
@@ -163,9 +200,10 @@ impl Answers {
 
     /// Adds one more of what `go` names, or takes it away; whether `go` is
     /// one that does.
-    fn change(&mut self, go: &str) -> bool {
+    pub fn change(&mut self, go: &str) -> bool {
         if let Some(held) = go.strip_prefix(REMOVE) {
             self.0.retain(|(name, _)| name != held);
+            self.1.unkept.retain(|(name, _)| name != held);
             return true;
         }
         let Some(held) = go.strip_prefix(ADD) else {
@@ -194,7 +232,7 @@ impl Answers {
 /// What a press in a basket adds to or takes from, by the name its count is
 /// sent under.
 const ADD: &str = "add:";
-const REMOVE: &str = "remove:";
+pub(super) const REMOVE: &str = "remove:";
 
 /// The most different things one answer holds: far more than anybody picks,
 /// and few enough to draw.
@@ -490,6 +528,7 @@ impl Reader<'_> {
             (Asks::Flag | Asks::Value { .. } | Asks::Record(_) | Asks::Several(_), _) => {
                 "page_choice_required"
             }
+            (Asks::File(_), "required") => "page_file_required",
             (_, "required") => "page_answer_required",
             (Asks::Whole { .. } | Asks::Decimal, "type" | "format" | "malformed") => {
                 "page_answer_number"
@@ -500,6 +539,80 @@ impl Reader<'_> {
             _ => "page_answer_invalid",
         };
         self.own(key, &[])
+    }
+
+    /// What someone is told of a file that wasn't taken.
+    fn unkept(&self, file: &PageFile, why: Unkept) -> Option<String> {
+        match why {
+            Unkept::TooLarge => {
+                let limit = shown_size(file.max_size);
+                self.own("page_file_too_large", &[("limit", &limit)])
+            }
+            Unkept::WrongType => self.own("page_file_type", &[("types", &kinds(file))]),
+            Unkept::Later => self.own("page_file_later", &[]),
+        }
+    }
+
+    /// Where a file is chosen, what it may be, and the one that waits.
+    fn file(
+        &self,
+        file: &PageFile,
+        (name, id): (&str, &str),
+        around: (&str, &str),
+        answers: &Answers,
+        (mut described, wrong): (Vec<String>, bool),
+    ) -> Option<String> {
+        let (label, about) = around;
+        let limit = shown_size(file.max_size);
+        let takes = match file.types.is_empty() {
+            true => self.own("page_file_size", &[("limit", &limit)])?,
+            false => self.own(
+                "page_file_takes",
+                &[("types", &kinds(file)), ("limit", &limit)],
+            )?,
+        };
+        described.push(format!("{id}-takes"));
+        let mut waits = String::new();
+        if let Some(held) = answers.held(name) {
+            let remove = self.own("page_file_remove", &[])?;
+            let called = match held.name.is_empty() {
+                true => self.own("page_file_unnamed", &[])?,
+                false => held.name.clone(),
+            };
+            waits = format!(
+                "<p class=\"file\" id=\"{id}-held\">{}<span>{}</span> {}</p>",
+                hidden(name, &held.sealed),
+                escape_html(&called),
+                button(
+                    &format!("{REMOVE}{name}"),
+                    "link",
+                    &remove,
+                    Some(&format!("{remove}: {called}")),
+                ),
+            );
+            described.push(format!("{id}-held"));
+        }
+        let more = pointing(&described, wrong);
+        let accept: Vec<String> = file
+            .types
+            .iter()
+            .filter_map(|variant| {
+                let (_, media) = jadpo_std::FILE_TYPES
+                    .iter()
+                    .find(|(held, _)| held == variant)?;
+                Some(format!("{media},{}", endings(variant)))
+            })
+            .collect();
+        let accept = match accept.is_empty() {
+            true => String::new(),
+            false => format!(" accept=\"{}\"", accept.join(",")),
+        };
+        let most = file.max_size;
+        let over = escape_html(&self.unkept(file, Unkept::TooLarge)?);
+        Some(format!(
+            "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<p class=\"hint\" id=\"{id}-takes\">{}</p>{waits}<input type=\"file\" id=\"{id}\" name=\"{name}\"{accept} data-most=\"{most}\" data-over=\"{over}\"{more}></div>",
+            escape_html(&takes)
+        ))
     }
 
     /// What someone is told of the end of a range that is before its start.
@@ -521,7 +634,10 @@ impl Reader<'_> {
 
     /// `answer` to `asked`, one value, as this reader is shown it.
     fn reads(&self, asked: &PageField, answer: &str) -> Option<String> {
-        let only = Answers(vec![(asked.name.clone(), answer.to_string())]);
+        let only = Answers(
+            vec![(asked.name.clone(), answer.to_string())],
+            Files::default(),
+        );
         let json = body(self.app, std::iter::once(asked), &only).remove(&asked.name)?;
         let value = self
             .app
@@ -546,6 +662,12 @@ impl Reader<'_> {
             .read_fields(input, &json, &Path::default(), &mut found, &only);
         let mut out: Vec<Wrong> = Vec::new();
         for asked in fields {
+            if let Some(why) = answers.unkept(&asked.name)
+                && let Some(file) = file(asked)
+            {
+                out.push((asked.name.clone(), self.unkept(file, why)?));
+                continue;
+            }
             let Some(problem) = found
                 .iter()
                 .find(|problem| of(&problem.field) == asked.name)
@@ -668,6 +790,11 @@ impl Reader<'_> {
                 return Some(format!(
                     "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}{inside}</fieldset>"
                 ));
+            }
+            Asks::File(file) => {
+                let at = (name.as_str(), id.as_str());
+                let about = (label.as_str(), about.as_str());
+                return self.file(file, at, about, answers, (described, told.is_some()));
             }
             Asks::Text => {
                 let long = fields::long(asked).is_some();
@@ -988,7 +1115,38 @@ impl Reader<'_> {
             | Asks::Dates
             | Asks::Several(_)
             | Asks::Basket(_) => Some(answer.to_string()),
+            Asks::File(_) => match answers.held(&asked.name) {
+                Some(held) if !held.name.is_empty() => Some(held.name.clone()),
+                _ => self.own("page_file_unnamed", &[]),
+            },
         }
+    }
+}
+
+/// How a form is sent that asks for a file among `fields`.
+pub(super) fn in_parts(fields: &[PageField]) -> &'static str {
+    match fields.iter().any(|asked| file(asked).is_some()) {
+        true => " enctype=\"multipart/form-data\"",
+        false => "",
+    }
+}
+
+/// What the kinds of file `file` takes are called, everywhere alike.
+fn kinds(file: &PageFile) -> String {
+    let called = |variant: &String| match variant.as_str() {
+        "webp" => "WebP".to_string(),
+        "json_lines" => "JSON Lines".to_string(),
+        other => other.to_uppercase(),
+    };
+    file.types.iter().map(called).collect::<Vec<_>>().join(", ")
+}
+
+/// What the names of `variant`'s files end with.
+fn endings(variant: &str) -> String {
+    match variant {
+        "jpeg" => ".jpg,.jpeg".to_string(),
+        "json_lines" => ".jsonl,.ndjson".to_string(),
+        other => format!(".{other}"),
     }
 }
 
@@ -1631,14 +1789,35 @@ async fn stepped(
         }
     }
     let reader = Reader { app, locale, plan };
-    let posted = if sent { sent_form(request) } else { Vec::new() };
+    let posted = if sent {
+        let now = |fields: &[(String, String)]| {
+            let step = fields.iter().find(|(name, _)| name == STEP);
+            step.and_then(|(_, at)| form.steps.iter().find(|step| step.name == *at))
+                .map_or_else(Vec::new, |step| step.fields.iter().collect())
+        };
+        let from = sent_files::From {
+            address: &[],
+            every: form.steps.iter().flat_map(|step| &step.fields).collect(),
+            now: &now,
+        };
+        match crate::boxed(|| sent_files::posted(app, executor, ctx, request, request_id, from))
+            .await
+        {
+            Ok(posted) => posted,
+            Err(why) => return refused(*why),
+        }
+    } else {
+        Posted::default()
+    };
+    rekeyed.extend(posted.headers.iter().cloned());
     let field = |name: &str| {
         posted
+            .fields
             .iter()
             .find(|(held, _)| held == name)
             .map(|(_, value)| value.as_str())
     };
-    let mut answers = Answers::of(&posted, form.steps.iter().flat_map(|step| &step.fields));
+    let mut answers = Answers::posted(&posted, form.steps.iter().flat_map(|step| &step.fields));
     // A press in a basket changes only what is in it.
     let changed = field(GO).is_some_and(|go| answers.change(go));
     let new_key = |ctx: &mut Ctx<'_>| ctx.new_id().map(|id| crate::uuid_text(&id));
@@ -2080,7 +2259,11 @@ impl Drawing<'_> {
             }
             At::Check => (reader.says(&form.check)?, CHECK),
         };
-        out.push_str("<form method=\"post\">");
+        let fields = match self.at {
+            At::Step(at) => form.steps.get(at)?.fields.as_slice(),
+            At::Check => &[],
+        };
+        out.push_str(&format!("<form method=\"post\"{}>", in_parts(fields)));
         out.push_str(&hidden(STEP, name));
         out.push_str(&hidden(KEY, &self.key));
         if let Some(csrf) = self.csrf {
@@ -2097,7 +2280,8 @@ impl Drawing<'_> {
             for asked in &step.fields {
                 for (name, answer) in self.answers.all(asked) {
                     if !answer.trim().is_empty() {
-                        out.push_str(&hidden(&escape_html(name), answer.trim()));
+                        let answer = self.answers.drawn(name, answer.trim());
+                        out.push_str(&hidden(&escape_html(name), answer));
                     }
                 }
             }
@@ -2126,11 +2310,9 @@ impl Drawing<'_> {
     ) -> Option<()> {
         // Pressing return in a basket goes on, as anywhere else, and never
         // adds what happens to come first.
-        if step
-            .fields
-            .iter()
-            .any(|asked| matches!(asked.asks, Asks::Basket(_)))
-        {
+        if step.fields.iter().any(|asked| {
+            matches!(asked.asks, Asks::Basket(_)) || self.answers.held(&asked.name).is_some()
+        }) {
             out.push_str(&format!(
                 "<button type=\"submit\" class=\"first\" name=\"{GO}\" value=\"{NEXT}\" tabindex=\"-1\" aria-hidden=\"true\"></button>"
             ));
@@ -2328,7 +2510,7 @@ mod tests {
         ]
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .to_vec();
-        let mut answers = Answers(picks(&sent, "lines"));
+        let mut answers = Answers(picks(&sent, "lines"), Files::default());
         let held = |answers: &Answers| -> Vec<(String, String)> {
             answers
                 .picked("lines")

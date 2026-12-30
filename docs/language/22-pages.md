@@ -4669,6 +4669,7 @@ to write:
 | `DateRange` | Two dates, "From" and "To" |
 | `Bool` | Yes or no. With a `default:`, a switch that starts as that. |
 | an enum | Its values to choose from |
+| `FileUpload` | A file to choose, or a photo to take on a phone ([Sending a file](#sending-a-file)) |
 | another record's id | What `from:` lists, with its price and how many are left. One with none left can't be chosen. |
 
 Seven choices or fewer are all shown, and more are a list that opens. Over 15,
@@ -4964,6 +4965,291 @@ journey HireHall {
 A form that asks for anything else isn't drawn yet, nor is a button that does:
 the page is drawn without it. An `Instant` is one, as someone picks a time in a
 time zone, so ask for a `LocalDateTime`. A `FileUpload` is another.
+
+## Sending a file
+<!-- topic: sending-a-file -->
+
+A form or a button can ask for a file, such as a photo from a phone's camera. It
+works with no JavaScript.
+
+```jadpo check project=pothole-photos file=app.jadpo hidden
+application {
+    connections: {
+        photos: {
+            driver: Driver.disk
+            path: "/var/lib/council/photos"
+        }
+    }
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/types/report_stage.jadpo hidden
+/// Where a report is.
+type ReportStage = Enum {
+    sent
+    mended
+}
+```
+
+Someone reports a pothole with a photo. The photo's store, size and types are
+its field's, in `domains/streets/entities/pothole.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/entities/pothole.jadpo
+use streets/types { ReportStage }
+
+/// A hole in the road that someone pothole.
+entity Pothole {
+    id: Uuid
+    street: Text
+    photo: File {
+        store: photos
+        max_size: 10mb
+        types: [FileType.jpeg, FileType.png]
+    }
+    stage: ReportStage
+
+    lifecycle: {
+        initial: {
+            stage: ReportStage.sent
+        }
+        transitions: {
+            mend: {
+                when: stage == ReportStage.sent
+                set: {
+                    stage: ReportStage.mended
+                }
+            }
+        }
+    }
+
+    policy: {
+        create: [Access.public]
+        read: [Access.public]
+    }
+}
+```
+
+The report holds a `FileUpload`, in `domains/streets/types/new_pothole.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/types/new_pothole.jadpo
+/// What someone sends to report a pothole.
+type NewPothole = Input {
+    street: Text
+    photo: FileUpload
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/types/pothole_view.jadpo hidden
+use streets/entities { Pothole }
+
+/// A reported pothole.
+type PotholeView = Output {
+    pick: [Pothole.id, Pothole.street, Pothole.photo, Pothole.stage]
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/queries/find_pothole.jadpo hidden
+use streets/entities { Pothole, PotholeNotFound }
+use streets/types { PotholeView }
+
+/// One pothole.
+query find_pothole(pothole_id: Pothole.id) fails PotholeNotFound -> PotholeView {
+    from: Pothole
+    where: Pothole.id == pothole_id
+    missing: PotholeNotFound
+}
+```
+
+An action gives the photo somewhere to go, and a route runs it, as for [any
+upload](16-built-in-services.md#uploading). They are
+`domains/streets/actions/photo_slot.jadpo` and
+`domains/streets/routes/api_potholes.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/actions/photo_slot.jadpo
+use streets/entities { Pothole }
+
+/// Where a photo of a pothole goes.
+action photo_slot() -> UploadSlot {
+    return Pothole.photo_upload()
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/actions/report_pothole.jadpo hidden migrate=initial
+use streets/entities { Pothole }
+use streets/types { NewPothole, PotholeView }
+
+/// Keeps what someone reports.
+action report_pothole(input: NewPothole) -> PotholeView {
+    var pothole: Pothole = Pothole.create {
+        set: {
+            street: input.street
+            photo: input.photo
+        }
+    }
+    return PotholeView {
+        id: pothole.id
+        street: pothole.street
+        photo: pothole.photo
+        stage: pothole.stage
+    }
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/routes/api_potholes.jadpo
+use streets/entities { Pothole }
+use streets/types { NewPothole, PotholeView }
+use streets/actions { photo_slot, report_pothole }
+use streets/queries { find_pothole }
+
+/// Potholes.
+routes ApiPotholes {
+    prefix: /api/potholes
+
+    /// Where a photo goes: ten a minute from one address.
+    POST /slots {
+        authentication: RouteAuthentication.none
+        rate_limit: {
+            requests: 10
+            within: 1m
+            by: RateLimitKey.ip
+        }
+        output: UploadSlot
+        run: photo_slot()
+    }
+
+    /// Reports one.
+    POST / {
+        authentication: RouteAuthentication.none
+        input: NewPothole
+        output: PotholeView
+        run: report_pothole(input)
+    }
+
+    /// One of them.
+    GET /{pothole_id: Pothole.id} {
+        authentication: RouteAuthentication.none
+        output: PotholeView
+        run: find_pothole(pothole_id)
+    }
+}
+```
+
+```jadpo check project=pothole-photos file=domains/streets/translations/en_gb.jadpo hidden
+translations {
+    mend_road: {
+        form: {
+            steps: {
+                pothole: "Where is it?" {
+                    fields: {
+                        street: "Street"
+                        photo: "A photo of it"
+                    }
+                }
+            }
+            check: "Check your report" {
+                send: "Send it"
+            }
+        }
+        stages: {
+            sent: "We'll mend it"
+            mended: "It's mended"
+        }
+    }
+    pothole_not_found: "We can't find that report."
+}
+```
+
+The form names that route in `from:`, in `domains/streets/journeys/mend_road.jadpo`:
+
+```jadpo check project=pothole-photos file=domains/streets/journeys/mend_road.jadpo
+use streets/entities { Pothole }
+
+/// Someone reports a pothole and hears when it is mended.
+journey MendRoad {
+    path: /potholes/{pothole_id}
+    load: GET /api/potholes/{pothole_id}
+
+    form: {
+        on_submit: POST /api/potholes
+        steps: {
+            pothole: {
+                fields: {
+                    street: {}
+                    photo: {
+                        from: POST /api/potholes/slots
+                    }
+                }
+            }
+        }
+    }
+
+    stages: Pothole.stage {
+        sent: {
+            waits_for: {
+                council: 14d
+            }
+        }
+        mended: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `photo: FileUpload` | The answer is a file. |
+| `output: UploadSlot` | The route gives a file somewhere to go, and keeps nothing itself. |
+| `rate_limit: {` | How many files one address may send. |
+| `from: POST /api/potholes/slots` | Where the page gets a place for the photo. For a choice, `from:` lists what there is to choose. For a file, it is where the file goes. |
+
+The page says what it takes, from the field: "JPEG, PNG. Up to 10 MB."
+
+| When | What happens |
+|---|---|
+| a file is too large, or isn't one of the `types:` | The page says so beside the question, and keeps the other answers. Nothing is stored. The type is told from the file's first bytes, never its name. |
+| another answer is wrong | The file is kept and named, so nobody chooses it again. They can remove it, or choose another in its place. |
+| the form has more steps | The file waits until the last one is sent. |
+| the form is never finished | The file is deleted after a day. |
+
+**Files from strangers.** The file goes to your app, which passes it to the
+store. Before it reads any of the file, it checks:
+
+1. How many requests the sender has made.
+2. That the form was sent from your site.
+3. That the page asks for this file, at this step or button.
+4. That the route in `from:` lets this person have a slot, by its own sign-in,
+   policy and `rate_limit:`.
+
+If any of these fails, nothing is stored. A route with no `rate_limit:` allows 20
+files a minute from each person signed in, or each address when nobody is. On
+Workers each isolate counts those 20 for itself, so write a `rate_limit:` there.
+
+A file that waits can be used only from the browser that sent it. The page holds
+a sealed note of it, never the upload's `token`, and a cookie,
+`__Host-jadpo_files`, says which browser it is. The cookie holds a random
+number and goes when the browser closes.
+
+**What the compiler checks.** `from:` names a `POST` route that returns an
+`UploadSlot`, takes no `input:`, and needs nothing in its path but what the
+page's address has or the browser [keeps](#kept-between-visits). Its action gives
+a slot for one field, whose `max_size:` is 100 MB or less. Otherwise it is
+[`journey.form_file`](../errors/journey.form_file.md).
+
+With the S3 driver, each file is held in memory on its way. When there is no room
+for another, the page asks the sender to try again in a minute. On Workers there
+is room for 40 MB at once, so keep a page's `max_size:` well under that. With
+the disk driver a file goes to the disk as it arrives.
 
 ## Signing in from a page
 <!-- topic: signing-in-from-a-page -->
@@ -5292,7 +5578,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Sections or texts folded or in tabs, `layout:` | Built, and drawn. |
 | Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
 | Dates, times and date ranges in a form | Built, and drawn. |
-| Sending a file from a page | Not built yet. |
+| Sending a file from a page, `from:` | Built, and drawn. |
 | A front page: `picture:`, and sections with pictures, links and records | Built, and drawn. |
 | The same header and footer on every page, `site:` | Built, and drawn. |
 | How many a link in them leads to, `count:` | Built, and drawn. |
@@ -5328,6 +5614,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.button_unusable`](../errors/journey.button_unusable.md)
 - [`journey.form_choices_required`](../errors/journey.form_choices_required.md)
 - [`journey.form_field_missing`](../errors/journey.form_field_missing.md)
+- [`journey.form_file`](../errors/journey.form_file.md)
 - [`journey.form_invalid`](../errors/journey.form_invalid.md)
 - [`journey.form_refusal`](../errors/journey.form_refusal.md)
 - [`journey.item_invalid`](../errors/journey.item_invalid.md)

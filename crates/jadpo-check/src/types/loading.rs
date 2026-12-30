@@ -199,7 +199,7 @@ pub fn file_loading(db: &dyn Db, project: Project, file: File) -> BTreeMap<Key, 
                 | Fact::Sends(_)
                 | Fact::Batch(_)
                 | Fact::Runs(_)
-                | Fact::Uploads(_)
+                | Fact::Uploads(..)
                 | Fact::Later(_)
                 // A redeemed invitation is gone, so no later write rests
                 // on the copy it gave back (chunk F3).

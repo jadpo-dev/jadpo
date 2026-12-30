@@ -59,9 +59,9 @@ pub enum Fact {
     /// `batches.status` or `batches.cancel` (area 12), which read or write
     /// the runs a store keeps.
     Runs(BatchOp),
-    /// `Entity.field_upload()` (area 16, "Uploading"): the entity's name.
-    /// Whoever asks needs its `create` or `update` grant.
-    Uploads(String),
+    /// `Entity.field_upload()` (area 16, "Uploading"): the entity's name and
+    /// the field's. Whoever asks needs its `create` or `update` grant.
+    Uploads(String, String),
     /// `Entity.lookup(email: x)` (area 15, "Looking up one person by
     /// email"; chunk 10.13b): the entity's name. It reads one record
     /// behind the action's own line, never the entity's `read:`.
@@ -170,9 +170,9 @@ pub fn fact_of(node: &Node) -> Option<Fact> {
                 Fact::Gets(entity.name().to_string())
             }
             Callee::Entity { entity, operation }
-                if jadpo_std::files::upload_field(operation).is_some() =>
+                if let Some(field) = jadpo_std::files::upload_field(operation) =>
             {
-                Fact::Uploads(entity.name().to_string())
+                Fact::Uploads(entity.name().to_string(), field.to_string())
             }
             Callee::Entity { entity, operation }
                 if jadpo_std::read::lookup_field(operation).is_some() =>
@@ -392,7 +392,7 @@ fn named_now(registry: &jadpo_graph::Registry, fact: Fact) -> Fact {
     let entity = |born: &str| registry.now_name(&Key::new(jadpo_graph::Kind::Entity, born));
     match fact {
         Fact::Gets(born) => Fact::Gets(entity(&born)),
-        Fact::Uploads(born) => Fact::Uploads(entity(&born)),
+        Fact::Uploads(born, field) => Fact::Uploads(entity(&born), field),
         Fact::LooksUp(born) => Fact::LooksUp(entity(&born)),
         Fact::Writes(mut write) => {
             let born = std::mem::take(&mut write.entity);

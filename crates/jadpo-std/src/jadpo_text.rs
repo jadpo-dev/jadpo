@@ -366,7 +366,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 120] = [
+pub static MESSAGES: [Message; 128] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -952,6 +952,62 @@ pub static MESSAGES: [Message; 120] = [
         &[("count", ParamKind::Text)],
         "Under a long answer as it is typed: how many more characters it may have, less than none once it has too many.",
         "Characters left: {count}",
+    ),
+    message(
+        "page_file_takes",
+        Feature::Forms,
+        &[("types", ParamKind::Text), ("limit", ParamKind::Text)],
+        "What kinds of file an answer takes, and how large.",
+        "{types}. Up to {limit}.",
+    ),
+    message(
+        "page_file_size",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "How large a file an answer takes, of any kind.",
+        "Up to {limit}.",
+    ),
+    message(
+        "page_file_required",
+        Feature::Forms,
+        &[],
+        "An answer that has to be a file has none.",
+        "Choose a file.",
+    ),
+    message(
+        "page_file_too_large",
+        Feature::Forms,
+        &[("limit", ParamKind::Text)],
+        "A file is larger than the answer takes.",
+        "Choose a file of {limit} or less.",
+    ),
+    message(
+        "page_file_type",
+        Feature::Forms,
+        &[("types", ParamKind::Text)],
+        "A file isn't one of the kinds the answer takes.",
+        "Choose a file of one of these kinds: {types}.",
+    ),
+    message(
+        "page_file_later",
+        Feature::Forms,
+        &[],
+        "A file can't be taken just now.",
+        "We can't take that file just now. Try again in a minute.",
+    ),
+    message(
+        "page_file_remove",
+        Feature::Forms,
+        &[],
+        "The button that takes away a file someone has sent, before the rest is.",
+        "Remove",
+    ),
+    message(
+        "page_file_unnamed",
+        Feature::Forms,
+        &[],
+        "What a file is called that came with no name.",
+        "Your file",
     ),
     message(
         "page_no_match",

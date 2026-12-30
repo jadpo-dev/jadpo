@@ -174,7 +174,7 @@ pub fn acts_of<'db>(db: &'db dyn Db, project: Project, name: Name<'db>) -> BTree
                 }
                 Fact::Action(callee) => Act::Calls(callee.name().to_string()),
                 Fact::Gets(entity) => Act::Entity(entity.clone(), Effect::Read),
-                Fact::Uploads(entity) => Act::Uploads(entity.clone()),
+                Fact::Uploads(entity, _) => Act::Uploads(entity.clone()),
                 Fact::Queries(query) => Act::Queries(query.clone()),
                 // A command to a record's endpoint updates the record
                 // (area 9, "Commands to a Matter device"; chunk MT5).
