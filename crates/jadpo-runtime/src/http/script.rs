@@ -7,7 +7,7 @@ use jadpo_std::http::RouteTable;
 use jadpo_std::pages::Asks;
 
 use super::fields::{self, FIELDS, FIELDS_HASH, FIELDS_PATH};
-use super::{KEY_IN_FLIGHT, Request, Response, look};
+use super::{KEY_IN_FLIGHT, Request, Response, look, map};
 
 /// The script. Only a program with a page that needs it names it, so no
 /// other's binary holds it.
@@ -142,6 +142,10 @@ pub(super) fn added(
             1
         )
     );
+    let (policy, map_tag) = match map::on(table, name) {
+        true => map::let_in(&policy),
+        false => (policy, String::new()),
+    };
     // The policy names every style and script of the page by its hash, so
     // it changes whenever a release changes one of them.
     let by: String = jadpo_value::hash::sha256(policy.as_bytes())
@@ -167,7 +171,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{answers_tag}{theirs_tag}",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{answers_tag}{theirs_tag}{map_tag}",
             escape_html(load)
         ),
     }

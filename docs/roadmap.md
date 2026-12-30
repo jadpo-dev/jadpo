@@ -433,14 +433,14 @@ them to be built without waiting for a look at each (2026-12-28).
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
   Rows: area 22, "Replacing other parts of a page".
-- [ ] **PG15 A map on a page** `opus · high`: `map:` draws where a record is, or
-  a pin for each row of a list. The pictures of a map come from a service, so
-  the app names one it has chosen, with its key when it needs one, and a page's
-  policy lets in that one address. A page has a link to a map until then
-  (area 22, "Files and places"). Done when a page shows its place and a list its
-  pins, each can be reached by keyboard, and with no script or no answer from
-  the service the link is still there.
-  Rows: area 22, "A map drawn on a page".
+- [x] **PG15 A map on a page** `opus · high`: `map:` draws where a record is, or
+  a pin for each row of a list. The pictures come from OpenFreeMap, which
+  only such a page's policy lets in, and MapLibre, which the app serves, draws
+  them. Each pin is a link, and the links stay with no script or no answer from
+  the service. Left: a map on a journey or a board, a pin that moves without the
+  map being drawn again, and naming another service.
+  Rows: area 22, "A map on a journey or a board, and choosing the map
+  service".
 
 ## Without a chunk yet
 

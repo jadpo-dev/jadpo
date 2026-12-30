@@ -433,7 +433,7 @@ impl<'a> Reader<'a> {
         if self.out.len() > before {
             return None;
         }
-        Some((label, self.each(each, None, item, &[], None)))
+        Some((label, self.each(each, None, item, (&[], None, false))))
     }
 }
 

@@ -34,7 +34,7 @@ use super::{
     Request, Response, UNAVAILABLE, identity, limited_request, once_by_address, percent_decode,
     percent_encode, placeholders, runtime_failure,
 };
-use super::{chart, photo, price, timeline};
+use super::{chart, map, photo, price, timeline};
 use crate::ctx::PageReader;
 use crate::{Ctx, Executor};
 
@@ -1606,6 +1606,9 @@ fn body(
             None => lead,
         });
     }
+    if let Some(held) = &page.map {
+        inside.push_str(&map::of_record(reader, held, &record)?);
+    }
     if let Some(find) = &page.find {
         inside.push_str(&listing::find(
             reader,
@@ -1626,6 +1629,9 @@ fn body(
         inside.push_str(&listing::sorts(reader, shown)?);
     }
     if let Some(list) = &page.list {
+        if let Some(held) = &list.map {
+            inside.push_str(&map::of_rows(reader, held, list, &sent)?);
+        }
         inside.push_str(&listing::rows(reader, shown, list, &sent, None)?);
     }
     if let Some(board) = &page.board {

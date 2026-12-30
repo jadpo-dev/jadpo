@@ -1513,7 +1513,7 @@ impl<'a> Reader<'a> {
             }
         };
         let each = get("each").map(|(_, member, span)| (member, span.clone()));
-        let rows = self.each(each.clone(), field, &item, &[], None);
+        let rows = self.each(each.clone(), field, &item, (&[], None, false));
         if let Some((_, span)) = each
             && (rows.opens.is_some() || !rows.buttons.is_empty())
         {

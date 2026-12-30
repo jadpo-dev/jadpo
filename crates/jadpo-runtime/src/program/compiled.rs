@@ -120,6 +120,8 @@ pub struct Code {
     pub font: Option<&'static [u8]>,
     /// The script of a program some of whose pages need it.
     pub script: Option<&'static str>,
+    /// What draws the maps of a program with a page that has one.
+    pub map: Option<&'static crate::http::MapLibrary>,
     pub shared: &'static Shared,
 }
 
@@ -208,7 +210,8 @@ impl Program {
         };
         let loaded = Loaded::sharing(Arc::clone(&process.plan), Arc::clone(&process.validators))
             .with_font(code.font)
-            .with_script(code.script);
+            .with_script(code.script)
+            .with_map(code.map);
         let constants = process
             .plan
             .sites

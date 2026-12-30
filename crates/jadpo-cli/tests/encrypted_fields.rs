@@ -850,6 +850,7 @@ fn compiled(program: &Program) -> jadpo_runtime::compiled::Program {
         routes: |_| None,
         font: None,
         script: None,
+        map: None,
         shared: Box::leak(Box::new(Shared::new())),
     }));
     let mut variables = BTreeMap::new();

@@ -100,6 +100,8 @@ pub enum Feature {
     PageFiles,
     /// A page that leads to where a place is.
     Map,
+    /// A page with a map on it.
+    DrawnMap,
     /// `site: { breadcrumbs: true }`.
     Trail,
     /// Several of `site: { notices: }`, which take turns.
@@ -141,6 +143,7 @@ impl Feature {
             Feature::Languages => "Choosing a language",
             Feature::PageFiles => "Files on a page",
             Feature::Map => "Places on a map",
+            Feature::DrawnMap => "A map on a page",
             Feature::Trail => "Where a page is",
             Feature::Notices => "Notices that take turns",
             Feature::Sliding => "Rows that slide",
@@ -178,6 +181,7 @@ impl Feature {
             Feature::Languages => "languages",
             Feature::PageFiles => "page_files",
             Feature::Map => "map",
+            Feature::DrawnMap => "drawn_map",
             Feature::Trail => "trail",
             Feature::Notices => "notices",
             Feature::Sliding => "sliding",
@@ -215,13 +219,14 @@ impl Feature {
             Feature::Languages => "pages are read in more than one language",
             Feature::PageFiles => "a page shows a file",
             Feature::Map => "a page shows a place",
+            Feature::DrawnMap => "a page has a map on it",
             Feature::Trail => "every page shows what is above it",
             Feature::Notices => "every page has several notices",
             Feature::Sliding => "a page has a row that slides",
         }
     }
 
-    pub const ALL: [Feature; 31] = [
+    pub const ALL: [Feature; 32] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -250,6 +255,7 @@ impl Feature {
         Feature::Languages,
         Feature::PageFiles,
         Feature::Map,
+        Feature::DrawnMap,
         Feature::Trail,
         Feature::Notices,
         Feature::Sliding,
@@ -390,7 +396,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 134] = [
+pub static MESSAGES: [Message; 137] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1256,6 +1262,27 @@ pub static MESSAGES: [Message; 134] = [
         &[],
         "The link that opens a map where a place is.",
         "Open a map",
+    ),
+    message(
+        "page_map_shown",
+        Feature::DrawnMap,
+        &[],
+        "What a screen reader calls a map on a page.",
+        "Map",
+    ),
+    message(
+        "page_map_in",
+        Feature::DrawnMap,
+        &[],
+        "The button that shows less of a map, larger, for whoever can't see its sign.",
+        "Zoom in",
+    ),
+    message(
+        "page_map_out",
+        Feature::DrawnMap,
+        &[],
+        "The button that shows more of a map, smaller, for whoever can't see its sign.",
+        "Zoom out",
     ),
     message(
         "page_breadcrumbs",

@@ -211,6 +211,8 @@ input:not([type=radio],[type=checkbox]):focus,select:focus,textarea:focus{outlin
 .choice:has(>.photo){align-items:center}
 .choice>.photo{position:absolute;inset-inline-start:3rem;top:.9375rem;width:4rem;height:4rem;margin:0;object-fit:cover}
 .choice>.photo+label{min-height:4rem;align-content:center;padding-inline-start:5rem}
+.map{position:relative;height:20rem;margin-top:1.5rem;padding:1rem;overflow:auto;border-radius:var(--corner);background:var(--panel)}
+.map ul{padding-inline-start:1.25rem}
 .photos{margin-top:1.5rem}
 .photos>div{display:grid;grid-auto-flow:column;grid-auto-columns:100%;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:var(--corner)}
 .photos>div>div{scroll-snap-align:start;scroll-margin-top:1.5rem}
