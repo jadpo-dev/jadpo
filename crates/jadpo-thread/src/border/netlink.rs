@@ -2,7 +2,8 @@
 //! settings that keep it closed, then that it is up; an address given to
 //! it, or to the one on the home's network, and taken back; and a route to
 //! the Thread network by it. And what the machine's own addresses are asked:
-//! whether they changed, and whether one it sends to is among them.
+//! whether they changed, and whether one it sends to is among them, or is
+//! one another machine answers at.
 
 use std::net::{IpAddr, Ipv6Addr};
 
@@ -25,6 +26,8 @@ const RTM_DELADDR: u16 = 21;
 const RTM_NEWROUTE: u16 = 24;
 const RTM_DELROUTE: u16 = 25;
 const RTM_GETROUTE: u16 = 26;
+const RTM_NEWNEIGH: u16 = 28;
+const RTM_GETNEIGH: u16 = 30;
 /// The groups told of each address the machine gains, loses or has changed.
 const RTMGRP_IPV4_IFADDR: u32 = 0x10;
 const RTMGRP_IPV6_IFADDR: u32 = 0x100;
@@ -51,6 +54,11 @@ const RTN_UNICAST: u8 = 1;
 const RTA_DST: u16 = 1;
 const RTA_OIF: u16 = 4;
 const RTA_PRIORITY: u16 = 6;
+const NDA_DST: u16 = 1;
+const NTF_USE: u8 = 1;
+/// The states of a neighbour whose hardware address is known: reachable,
+/// stale, being asked again, or one that isn't asked (`neighbour.h`).
+const NUD_VALID: u16 = 0x02 | 0x04 | 0x08 | 0x10 | 0x40 | 0x80;
 
 /// How a route of Jadpo's is preferred, after any other to the same place:
 /// Linux gives those it is told of 1024, and takes the lowest.
@@ -104,6 +112,26 @@ pub(super) fn is_here(socket: &OwnedFd, address: IpAddr) -> rustix::io::Result<b
     let mut room = [0; 1024];
     let (length, _) = recv(socket, &mut room, RecvFlags::DONTWAIT)?;
     comes_here(room.get(..length).unwrap_or_default())
+}
+
+/// Whether another machine on the interface `index` answers at `address`,
+/// as far as the kernel knows. One before Linux 5.0 can't be asked.
+pub(super) fn is_there(socket: &OwnedFd, index: u32, address: IpAddr) -> rustix::io::Result<bool> {
+    send(
+        socket,
+        &request(RTM_GETNEIGH, 0, NUMBER, &neighbour(index, 0, address)),
+        SendFlags::empty(),
+    )?;
+    let mut room = [0; 1024];
+    let (length, _) = recv(socket, &mut room, RecvFlags::DONTWAIT)?;
+    answers(room.get(..length).unwrap_or_default())
+}
+
+/// Has the kernel find out who answers at `address` on the interface
+/// `index`, as it does before it sends anything there.
+pub(super) fn look_for(socket: &OwnedFd, index: u32, address: IpAddr) -> rustix::io::Result<()> {
+    let message = neighbour(index, NTF_USE, address);
+    ask(socket, RTM_NEWNEIGH, NLM_F_CREATE, &message)
 }
 
 /// Brings the interface `name` up, with no address: its number.
@@ -212,6 +240,21 @@ fn way(octets: &[u8]) -> Vec<u8> {
     out
 }
 
+/// An `ndmsg` about whoever is at `address` on the interface `index`.
+fn neighbour(index: u32, flags: u8, address: IpAddr) -> Vec<u8> {
+    let (family, octets) = match address {
+        IpAddr::V4(address) => (AF_INET, address.octets().to_vec()),
+        IpAddr::V6(address) => (AF_INET6, address.octets().to_vec()),
+    };
+    let [family, _] = family.to_le_bytes();
+    let mut out = vec![family, 0, 0, 0];
+    out.extend(index.to_ne_bytes());
+    // Its state, which is the kernel's to say; the flags, and a kind.
+    out.extend([0, 0, flags, 0]);
+    out.extend(attribute(NDA_DST, &octets));
+    out
+}
+
 /// An `ifinfomsg` that turns `flags` on for the interface `index`, and what
 /// else is set of it.
 fn link(index: u32, flags: u32, settings: &[u8]) -> Vec<u8> {
@@ -259,6 +302,25 @@ fn comes_here(message: &[u8]) -> rustix::io::Result<bool> {
     match answer(message, NUMBER) {
         // There is no way there, so none here.
         Err(Errno::NETUNREACH | Errno::HOSTUNREACH) => Ok(false),
+        Err(error) => Err(error),
+        Ok(()) => Err(Errno::BADMSG),
+    }
+}
+
+/// Whether the neighbour the kernel answered with has been heard from.
+fn answers(message: &[u8]) -> rustix::io::Result<bool> {
+    /// Where an `ndmsg` says its state, after the header.
+    const STATE: usize = 16 + 8;
+    let is_one = message.get(4..6) == Some(&RTM_NEWNEIGH.to_ne_bytes()[..])
+        && message.get(8..12) == Some(&NUMBER.to_ne_bytes()[..]);
+    if is_one {
+        let state = message.get(STATE..).and_then(<[u8]>::first_chunk::<2>);
+        let state = u16::from_ne_bytes(*state.ok_or(Errno::BADMSG)?);
+        return Ok(state & NUD_VALID != 0);
+    }
+    match answer(message, NUMBER) {
+        // It knows of none there.
+        Err(Errno::NOENT) => Ok(false),
         Err(error) => Err(error),
         Ok(()) => Err(Errno::BADMSG),
     }
@@ -335,6 +397,36 @@ mod tests {
         assert_eq!(comes_here(&said(Errno::PERM)), Err(Errno::PERM));
         assert_eq!(comes_here(&way(RTN_UNICAST)[..20]), Err(Errno::BADMSG));
         assert_eq!(comes_here(&[]), Err(Errno::BADMSG));
+    }
+
+    /// One being looked for, or that wasn't found, isn't there.
+    #[test]
+    fn a_neighbour_is_there_once_it_was_heard_from() {
+        let asked = neighbour(3, NTF_USE, "192.0.2.1".parse().unwrap());
+        assert_eq!(asked.len(), 12 + 4 + 4);
+        assert_eq!((asked[0], &asked[4..8]), (2, &3_u32.to_ne_bytes()[..]));
+        assert_eq!((asked[10], &asked[16..]), (1, &[192, 0, 2, 1][..]));
+        let asked = neighbour(3, 0, "fd00::1".parse().unwrap());
+        assert_eq!((asked.len(), asked[0], asked[10]), (12 + 4 + 16, 10, 0));
+        let is = |state: u16| {
+            let mut body = vec![0; 12];
+            body[8..10].copy_from_slice(&state.to_ne_bytes());
+            request(RTM_NEWNEIGH, 0, NUMBER, &body)
+        };
+        for state in [0x02, 0x04, 0x08, 0x10, 0x40, 0x80] {
+            assert_eq!(answers(&is(state)), Ok(true), "{state}");
+        }
+        for state in [0, 0x01, 0x20] {
+            assert_eq!(answers(&is(state)), Ok(false), "{state}");
+        }
+        let said = |error: Errno| {
+            let error = -error.raw_os_error();
+            request(NLMSG_ERROR, 0, NUMBER, &error.to_ne_bytes())
+        };
+        assert_eq!(answers(&said(Errno::NOENT)), Ok(false));
+        assert_eq!(answers(&said(Errno::OPNOTSUPP)), Err(Errno::OPNOTSUPP));
+        assert_eq!(answers(&is(2)[..24]), Err(Errno::BADMSG));
+        assert_eq!(answers(&[]), Err(Errno::BADMSG));
     }
 
     #[test]

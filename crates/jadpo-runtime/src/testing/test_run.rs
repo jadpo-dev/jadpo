@@ -1402,6 +1402,10 @@ impl<H: Host> Host for AtClock<H> {
         self.host.database(store)
     }
 
+    fn at_once(&self) -> usize {
+        self.host.at_once()
+    }
+
     fn outbound(&self) -> Option<&dyn crate::Outbound> {
         self.host.outbound()
     }

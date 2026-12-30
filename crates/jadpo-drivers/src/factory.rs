@@ -87,6 +87,11 @@ pub trait Disk {
 pub struct Supplies {
     pub target: Target,
     pub transport: Option<Rc<dyn Transport>>,
+    /// The most connections one piece of the program's work has open at
+    /// once, in all its PostgreSQL stores (`jadpo_runtime::serve::at_once`;
+    /// chunk 9.8a); `None` where nobody said, for work that has one.
+    #[cfg(feature = "postgres")]
+    pub at_once: Option<usize>,
     #[cfg(feature = "package")]
     pub fetch: Option<Rc<dyn crate::package::Fetch>>,
     pub disk: Option<Rc<dyn Disk>>,
@@ -149,6 +154,8 @@ impl Supplies {
         Supplies {
             target,
             transport: None,
+            #[cfg(feature = "postgres")]
+            at_once: None,
             #[cfg(feature = "package")]
             fetch: None,
             #[cfg(feature = "package")]
@@ -220,6 +227,14 @@ impl Supplies {
     #[cfg(feature = "package")]
     pub fn with_queues(mut self, queues: Rc<dyn crate::cloudflare_queues::QueueSend>) -> Supplies {
         self.queues = Some(queues);
+        self
+    }
+
+    /// The most connections one piece of the program's work has open at
+    /// once.
+    #[cfg(feature = "postgres")]
+    pub fn for_work(mut self, at_once: usize) -> Supplies {
+        self.at_once = Some(at_once);
         self
     }
 
@@ -324,6 +339,9 @@ pub struct Drivers {
     brokers: BTreeMap<String, Rc<crate::mqtt::Mqtt>>,
     capabilities: BTreeMap<String, Rc<dyn Capability>>,
     unbuilt: Vec<Unbuilt>,
+    /// What its stores were told the most connections one piece of work
+    /// has open is ([`Supplies::for_work`]).
+    at_once: Option<usize>,
 }
 
 impl fmt::Debug for Drivers {
@@ -379,7 +397,11 @@ impl Drivers {
     /// Each driver of `connections`, the plan's connections table, from
     /// the settings `started` holds, over what `supplies` gives.
     pub fn build(connections: &[Connection], started: &Started, supplies: &Supplies) -> Drivers {
-        let mut out = Drivers::default();
+        let mut out = Drivers {
+            #[cfg(feature = "postgres")]
+            at_once: supplies.at_once,
+            ..Drivers::default()
+        };
         // One package driver for every connection the runtime makes HTTP
         // requests through.
         #[cfg(feature = "package")]
@@ -594,6 +616,12 @@ impl Drivers {
     /// The connections whose drivers weren't built, and why.
     pub fn unbuilt(&self) -> &[Unbuilt] {
         &self.unbuilt
+    }
+
+    /// The most connections one piece of the program's work has open at
+    /// once, as its stores were told: one where nobody said.
+    pub fn at_once(&self) -> usize {
+        self.at_once.unwrap_or(1)
     }
 
     /// Only the drivers of the connections `keep` names: what a tool that
@@ -996,6 +1024,10 @@ fn postgres(
         ),
     };
     crate::postgres::Postgres::secured(url, Rc::clone(transport), security)
+        .map(|store| match supplies.at_once {
+            Some(at_once) => store.for_work(at_once),
+            None => store,
+        })
         .map(Built::Database)
         // The driver's message names what is wrong, never the address.
         .map_err(|error| {

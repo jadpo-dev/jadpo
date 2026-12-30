@@ -42,6 +42,7 @@ use super::{
     ADVANCE, Batches, Held, Item, LOCK, PROBLEM, PROBLEMS, Ran, Saved, Step, Unread, abandoned,
     arguments, at, batch, end_in, finish, problem, summary, total,
 };
+use crate::Database as _;
 use crate::read::{Found, Interrupt, PageCursor};
 use crate::runner::Batch;
 use crate::{Ctx, Executor, Frame, Outcome, SqlType, SqlValue, StoreError};
@@ -74,7 +75,7 @@ pub(super) async fn peek(
     plan: &BatchPlan,
     id: &SqlValue,
 ) -> Result<(Held, bool), Step> {
-    let Some(database) = ctx.host().database(&plan.store) else {
+    let Some(database) = ctx.beside(&plan.store) else {
         return Err(Step::Ended(Ran::Paused(format!(
             "no store called `{}`",
             plan.store

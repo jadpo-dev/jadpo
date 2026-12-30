@@ -2790,6 +2790,7 @@ version = "0.10.0"
 dependencies = [
  "jadpo-check",
  "jadpo-db",
+ "jadpo-diag",
  "jadpo-graph",
  "jadpo-plan",
  "jadpo-std",

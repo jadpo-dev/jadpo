@@ -16,7 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_syntax::SyntaxKind;
 
-use crate::{Db, File, ItemKind, Project, item_tree, location, package_at, package_folder, parse};
+use crate::{
+    Db, File, ItemKind, Layout, Project, is_builtin, item_tree, locate, package_at, package_folder,
+    parse,
+};
 
 /// Whether `path` is an installed package's resource file, which is
 /// compiled only once the app calls into it.
@@ -34,9 +37,14 @@ pub fn is_lazy(path: &str) -> bool {
 /// each cluster's types, whose `Feature` a `Matter.Device` lists, once it
 /// writes `Matter.` at all, and a cluster's events once it writes
 /// `Matter.<Cluster>`, so an app that names no Matter type compiles none.
-fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
-    let waiting: BTreeSet<&str> = project
-        .lazy(db)
+fn matter_reached(
+    db: &dyn Db,
+    project: Project,
+    files: &[File],
+    waiting: &[File],
+    out: &mut BTreeSet<String>,
+) {
+    let waiting: BTreeSet<&str> = waiting
         .iter()
         .map(|file| file.path(db).as_str())
         .filter(|path| crate::matter_at(path).is_some())
@@ -44,10 +52,8 @@ fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
     if waiting.is_empty() {
         return;
     }
-    for &file in project.files(db) {
-        if !file.text(db).contains("Matter")
-            || location(db, project, file).ownership.package().is_some()
-        {
+    for &file in files {
+        if !file.text(db).contains("Matter") || packaged(db, project, file) {
             continue;
         }
         let tokens: Vec<_> = parse(db, file)
@@ -90,10 +96,28 @@ fn matter_reached(db: &dyn Db, project: Project, out: &mut BTreeSet<String>) {
 /// is installed, names `resources/<resource>.jadpo` in that package's
 /// folder. A file of that name that doesn't exist names nothing.
 pub fn reached(db: &dyn Db, project: Project) -> BTreeSet<String> {
-    let files = project.files(db);
+    reached_among(db, project, project.files(db), project.lazy(db))
+}
+
+/// Whether `file` is a package's rather than the app's, from its path
+/// alone, so a file not yet among the project's can be asked about.
+fn packaged(db: &dyn Db, project: Project, file: File) -> bool {
+    locate(file.path(db), project.layout(db))
+        .ownership
+        .package()
+        .is_some()
+}
+
+/// [`reached`], among `files` the compiler reads and `waiting` ones.
+fn reached_among(
+    db: &dyn Db,
+    project: Project,
+    files: &[File],
+    waiting: &[File],
+) -> BTreeSet<String> {
     let mut connected: BTreeMap<String, String> = BTreeMap::new();
     for &file in files {
-        if location(db, project, file).ownership.package().is_some() {
+        if packaged(db, project, file) {
             continue;
         }
         for item in &item_tree(db, file).items {
@@ -106,9 +130,9 @@ pub fn reached(db: &dyn Db, project: Project) -> BTreeSet<String> {
         }
     }
     let mut out = BTreeSet::new();
-    matter_reached(db, project, &mut out);
+    matter_reached(db, project, files, waiting, &mut out);
     for &file in files {
-        if connected.is_empty() || location(db, project, file).ownership.package().is_some() {
+        if connected.is_empty() || packaged(db, project, file) {
             continue;
         }
         let tokens: Vec<_> = parse(db, file)
@@ -165,25 +189,41 @@ pub fn reached(db: &dyn Db, project: Project) -> BTreeSet<String> {
     out
 }
 
-/// The project's lazy files the app reaches now, moved to the files the
-/// compiler reads, or `None` when there are none. A resource once reached
-/// stays compiled for the life of the database: one the app stops calling
-/// costs only its own check.
-pub(crate) fn settle(db: &dyn Db, project: Project) -> Option<(Vec<File>, Vec<File>)> {
-    let lazy = project.lazy(db);
-    if lazy.is_empty() {
-        return None;
+/// `files` and `waiting` as loading them now would divide them: the lazy
+/// files the app calls into among the ones the compiler reads, in path
+/// order, and the rest still waiting. `files` holds none that may wait.
+pub(crate) fn split(
+    db: &dyn Db,
+    project: Project,
+    mut files: Vec<File>,
+    waiting: Vec<File>,
+) -> (Vec<File>, Vec<File>) {
+    if waiting.is_empty() {
+        return (files, waiting);
     }
-    let reached = reached(db, project);
-    let (now, waiting): (Vec<File>, Vec<File>) = lazy
-        .iter()
-        .copied()
+    let reached = reached_among(db, project, &files, &waiting);
+    let (now, waiting): (Vec<File>, Vec<File>) = waiting
+        .into_iter()
         .partition(|file| reached.contains(file.path(db)));
-    if now.is_empty() {
-        return None;
+    if !now.is_empty() {
+        files.extend(now);
+        files.sort_by(|a, b| a.path(db).cmp(b.path(db)));
     }
-    let mut compiled = project.files(db).clone();
-    compiled.extend(now);
-    compiled.sort_by(|a, b| a.path(db).cmp(b.path(db)));
-    Some((compiled, waiting))
+    (files, waiting)
+}
+
+/// The files the compiler reads and the ones waiting, as they stand after
+/// an edit ([`split`]): a resource the app has stopped calling waits
+/// again. `lazily` as the project was loaded.
+pub(crate) fn settle(db: &dyn Db, project: Project, lazily: bool) -> (Vec<File>, Vec<File>) {
+    let in_project = project.layout(db) == Layout::Project;
+    let waits = |file: &File| {
+        let path = file.path(db);
+        is_builtin(path) || (lazily && in_project && is_lazy(path))
+    };
+    let (mut lazy, files): (Vec<File>, Vec<File>) =
+        project.files(db).iter().copied().partition(waits);
+    lazy.extend(project.lazy(db));
+    lazy.sort_by(|a, b| a.path(db).cmp(b.path(db)));
+    split(db, project, files, lazy)
 }

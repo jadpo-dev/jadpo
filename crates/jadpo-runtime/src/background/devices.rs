@@ -32,7 +32,9 @@ use crate::fabric::{
 use crate::holding::{About, Duty};
 use crate::outbox::{Delivery, Sealed};
 use crate::runner::Deferred;
-use crate::{Ctx, Executor, Host, SqlType, SqlValue, StoreError, Transaction};
+use crate::{
+    Beside, Ctx, Database as _, Executor, Host, SqlType, SqlValue, StoreError, Transaction,
+};
 
 /// Takes the fabric's next node id: the one after the last given, or `$2`,
 /// the time in milliseconds since 1970, when that is more. A device keeps
@@ -250,7 +252,7 @@ pub(crate) async fn call(
             let Some(held) = known else {
                 return Ended::Broke(RuleKey::DeviceGone);
             };
-            match one(executor, host, &held, &device).await {
+            match one(executor, ctx.beside(&held.store), &held, &device).await {
                 Ok(Some((_, record))) => Ended::Value(record),
                 Ok(None) => Ended::Broke(RuleKey::DeviceGone),
                 Err(Stop::Store(error)) => Ended::Store(error),
@@ -273,7 +275,7 @@ pub(crate) async fn call(
             let Some(held) = known else {
                 return Ended::Value(page(Vec::new(), None));
             };
-            match listed(executor, host, &held, after).await {
+            match listed(executor, ctx.beside(&held.store), &held, after).await {
                 Ok(value) => Ended::Value(value),
                 Err(Stop::Store(error)) => Ended::Store(error),
                 Err(Stop::Defect(what)) => Ended::Defect(what),
@@ -359,11 +361,10 @@ async fn kept_simulated(
     report: &Report,
     announce: bool,
 ) -> Result<Json, Stop> {
-    let host = ctx.host();
     let Some(device) = device_id(ctx) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
-    let Some(database) = host.database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let now = ctx.now();
@@ -658,7 +659,7 @@ async fn start(
     let Some(device) = device_id(ctx) else {
         return Err(StoreError::Unavailable);
     };
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(StoreError::Unavailable);
     };
     let wall = crate::steps::wall(ctx);
@@ -748,11 +749,11 @@ async fn start(
 /// One paired device's node id and record.
 async fn one(
     executor: &dyn Executor,
-    host: &dyn Host,
+    database: Option<Beside<'_>>,
     held: &Held<'_>,
     device: &[u8; 16],
 ) -> Result<Option<(i64, Value)>, Stop> {
-    let Some(database) = host.database(&held.store) else {
+    let Some(database) = database else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let rows = database
@@ -776,11 +777,11 @@ async fn one(
 /// A page of paired devices after node `after`, newest first.
 async fn listed(
     executor: &dyn Executor,
-    host: &dyn Host,
+    database: Option<Beside<'_>>,
     held: &Held<'_>,
     after: Option<i64>,
 ) -> Result<Value, Stop> {
-    let Some(database) = host.database(&held.store) else {
+    let Some(database) = database else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let size = i64::try_from(matter::PAGE_SIZE).unwrap_or(100);
@@ -861,7 +862,7 @@ async fn remove(
     device: &[u8; 16],
     forget: bool,
 ) -> Result<Gone, Stop> {
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let now = crate::outbox::micros(crate::steps::wall(ctx));
@@ -925,7 +926,7 @@ async fn forgotten(
     node: i64,
     event: Option<Emitted>,
 ) -> Result<bool, Stop> {
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let fabric = SqlValue::Text(held.fabric_id.clone());
@@ -1108,7 +1109,7 @@ pub(crate) async fn publish(ctx: &mut Ctx<'_>, store: &str, event: Option<Emitte
     let Some(event) = event else {
         return;
     };
-    let Some(database) = ctx.host().database(store) else {
+    let Some(database) = ctx.beside(store) else {
         return;
     };
     let Ok(mut transaction) = database.begin().await else {
@@ -2222,7 +2223,7 @@ async fn paired(
     report: &Report,
     certificate: Vec<u8>,
 ) -> Result<Json, Stop> {
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let rows = database
@@ -2314,7 +2315,7 @@ async fn ended(
     refusal: &str,
     holds: bool,
 ) -> Result<(), Stop> {
-    let Some(database) = ctx.host().database(&held.store) else {
+    let Some(database) = ctx.beside(&held.store) else {
         return Err(Stop::Store(StoreError::Unavailable));
     };
     let rows = database

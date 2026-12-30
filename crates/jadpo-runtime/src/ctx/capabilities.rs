@@ -8,7 +8,7 @@
 //! calls' answers a recording keeps and a replay gives back.
 
 use crate::capability::{Answer, Call, Ended, Logged, Recorded, Recording, Source};
-use crate::{Database, Host, Passkeys};
+use crate::{Database, Holding, Host, Passkeys};
 
 /// What happens to the effects an invocation is given (area 17).
 enum Tape {
@@ -56,6 +56,8 @@ pub struct Capabilities<'p> {
     /// The timeline its transactions' statements are kept in, when one is
     /// kept (area 17; chunk E0).
     timeline: Option<crate::timeline::Watch>,
+    /// The connections its work has open, which its stores count.
+    held: Holding,
 }
 
 impl std::fmt::Debug for Capabilities<'_> {
@@ -87,6 +89,7 @@ impl<'p> Capabilities<'p> {
             tape: Tape::Off,
             calls: Vec::new(),
             timeline: None,
+            held: Holding::of(host),
         }
     }
 
@@ -119,6 +122,11 @@ impl<'p> Capabilities<'p> {
 
     pub fn host(&self) -> &'p dyn Host {
         self.host
+    }
+
+    /// The connections its work has open.
+    pub(crate) fn held(&self) -> &Holding {
+        &self.held
     }
 
     /// The store called `store`, when the host has it.

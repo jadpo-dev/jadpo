@@ -1423,6 +1423,52 @@ Affected tests are those that reach a node whose digest changed, by
 reverse reachability over `calls`, `runs`, `reads`, `uses` and `covers`:
 changing a type's rule re-runs the tests that reach code using the type.
 
+**A kept database gives what a fresh one gives.** On each save `jadpo dev`
+reads the project from disk as a cold start does and sets only the inputs
+that came out different (`Loaded::catch_up`, `jadpo_db`), so a save its
+watcher half saw, a file read while it was being written or a folder that
+couldn't be read is put right by the next one. A package's resource the
+app stops calling waits again, as it would after a cold start. A file that
+leaves keeps its input for when its path returns, since salsa frees none;
+once more than 64 have left, the project is loaded afresh. What a query
+reads past its inputs (where a disk store's link leads) it reports to
+salsa, which reads it again on each save.
+Functions that call each other are solved from whichever an edit reaches
+first, so each has its flow summary put in one form that doesn't depend on
+which that was (`policy/flow/rounds.rs`).
+`crates/jadpo-codegen/tests/kept_project.rs` makes long runs of seeded random
+edits to real projects (syntax broken and repaired, code moved, names
+changed across files, files added, moved and deleted) and after each one
+compares the inputs, errors, graph, manifest, plan and generated code with
+a fresh load's.
+
+The check after a one-file edit, in millions of instructions (chunk 9.5):
+
+| Edit | Golden todo, 46 files | Helpdesk, 117 files |
+|---|---|---|
+| None: the whole project from nothing | 219 | 731 |
+| A comment above everything, or a body | 34 | 89 |
+| A type's field | 42 | 144 |
+| A declaration added or removed | 84 | 177 |
+
+The rest of a save (reading the project, the build ids, the reports and
+the plan) is worked out afresh each time. Git is asked for the manifest's
+commit while the project is read and checked (`stamp::Asked`), since
+starting its processes takes longer than the check.
+
+**Checking behind the editor.** `jadpo lsp` checks on a thread of its own,
+on a second handle of the database, and goes on answering
+(`jadpo_lsp::serve`). A request that reads what the check is working out
+at that moment waits for that query alone: a hover or a definition for the
+graph, some 3 to 6 ms after an edit to helpdesk and 32 when it is first
+opened, on a busy machine. An edit stops the check that is running, by salsa's
+cancellation, before it is made: what the check had finished stays
+memoised and what it was part of the way through leaves nothing. Each
+check carries the version it read, and only the current version's errors
+are published. A request that needs every error (a code action, the hover
+of a query or a typed hole) waits for the check, and is answered
+`ContentModified` when an edit comes first.
+
 **Watch mode.** `jadpo test --watch` (`jadpo_test::watch`)
 keeps one database and compares each good check's node digests with the
 last run's; reachability also climbs from a field, variant or site to what
@@ -4809,13 +4855,27 @@ header timeout, a body has 30 seconds, a write waits at most 30 seconds
 for the client to read (`http::WRITE_TIMEOUT`, so a client that never
 reads its answers doesn't keep its connection), the listener holds at
 most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
-`Postgres` opens
-at most 10 connections (`MAX_OPEN`), a transaction past that waiting for
-one to go idle or close. A statement whose caller gave up on it (a
-request past its deadline, a run stopped) has the server asked to stop it
-(`postgres::driver::Running`), over a connection of its own, and its place
-among the ten goes back once the server was asked; a `COMMIT` is left to
-finish. On Workers nothing is asked, since a socket there ends with its
+`Postgres` opens at most 10 connections (`MAX_OPEN`), a transaction past
+that waiting for one to go idle or close; a server's workers, one a
+core, can so open more than PostgreSQL's default 100 from ten cores up.
+Work that may need several at once, in one store or over several, is
+given its next only while its store would have as many left as it may
+still ask for (`postgres::places`), so work that needs two connections
+never waits for itself. `serve::at_once` says the most any of a
+program's work needs, which is one in most: then nothing is kept back or
+counted, and all 10 are given. At two, 9 pieces of work start in a store
+at once on each worker. `Holding` counts what each has open; a debug
+build refuses work that asks for more than was said, or gives back a
+connection before a later one, and names where it asked. A release build
+ends such a wait after 30 seconds, or at the request's deadline. A
+statement whose caller gave up on it (a request past its deadline, a run
+stopped) has the server asked to stop it (`postgres::driver::Running`),
+over a connection of its own, and its place among the ten goes back once
+the server was asked. The request stops whatever the session is at, so
+one in a transaction is sent only once the server says the transaction
+has begun: stopping the `BEGIN` would leave the statement sent with it
+to commit alone. A `COMMIT` is left to finish. On Workers nothing is
+asked, since a socket there ends with its
 request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
@@ -7724,9 +7784,13 @@ every two seconds looks at the machine's interfaces.
   them all again then, before `relay` takes another packet, and passes nothing
   while they can't be read. `relay` also asks the kernel for its route to each
   new host, 256 of them remembered until an address changes, and sends
-  nothing to one that is local. A packet taken just before the machine gains
-  the address it is to can still be sent there: one at most, since `relay`
-  looks for a change before it takes the next.
+  nothing to one that is local. The machine can gain an address between that
+  and the packet's leaving, so `relay` also sends only to a host the kernel has
+  heard from (`RTM_GETNEIGH`), which it asks about again each second. For any
+  other it has the kernel look (`NTF_USE`), and holds what is to it for up to
+  three seconds, three packets a host and 32 in all. An address nobody had is
+  then never sent to as the machine gains it. One another machine had until
+  seconds before can still be, by one packet.
 - `publish` says which Matter devices are registered, over mDNS: a
   `Publisher` is one link's, again with no socket and no clock, which the
   fuzz target `publisher` runs. It asks for each name three times, 250 ms

@@ -4895,6 +4895,8 @@ before either one runs, as it does before an outside call:
 Unlike an outside call, a password may come after a write. It then runs
 inside the transaction, which stays open and keeps its connection, so
 hash or check the password before the action's first write when you can.
+The snapshot of any other store the action read stays open too, and a
+later read of that store sees what the first one did.
 A password inside an inline function, such as a `list.filter`'s, or in a
 batch whose items make no outside calls keeps the connection too.
 
@@ -5496,8 +5498,10 @@ where its events are kept, or else in the first store it reads.
 So `order_product`'s transaction is in `main`, and its read of `Product`
 runs in `catalogue`, in a read-only snapshot of its own. Each read of
 another store in the action sees that store's one snapshot, which closes
-when the action ends, or before an outside call goes out
-([Outside calls hold no transaction](#outside-calls-hold-no-transaction)).
+when the action ends, before an outside call goes out
+([Outside calls hold no transaction](#outside-calls-hold-no-transaction)),
+or before a password when the action has written nothing yet
+([Passwords hold no snapshot](#passwords-hold-no-snapshot)).
 
 Nothing holds what was read there. A product renamed between the read
 and the commit is not a concurrent change, and the order keeps the name

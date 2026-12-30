@@ -130,8 +130,9 @@ impl Server {
             disabled: disabled.map(|reason| CodeActionDisabled { reason }),
             ..CodeAction::default()
         };
-        let errors = jadpo_check::check(&loaded.db, loaded.project)
-            .into_iter()
+        let errors = self
+            .problems()
+            .iter()
             .filter(|problem| !setting_move::answered(&loaded.db, loaded.project, &id, problem))
             .count();
         if errors > 0 {

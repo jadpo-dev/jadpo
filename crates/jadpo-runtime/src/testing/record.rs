@@ -34,8 +34,8 @@ use jadpo_std::Isolation;
 use crate::capability::{Answer, Call};
 use crate::outcome::{AssertionDetail, Got, Outcome};
 use crate::{
-    Database, Failure, FaultKind, Frame, LocalFuture, Places, Row, SqlType, SqlValue, StoreError,
-    Transaction,
+    Database, Failure, FaultKind, Frame, Holding, LocalFuture, Places, Row, SqlType, SqlValue,
+    StoreError, Transaction,
 };
 
 /// What one invocation did, in order.
@@ -686,6 +686,25 @@ impl<D: Database> Database for Recorded<D> {
         })
     }
 
+    fn begin_holding(
+        &self,
+        isolation: Isolation,
+        read_only: bool,
+        held: &Holding,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        let held = held.clone();
+        Box::pin(async move {
+            let inner = self
+                .inner
+                .begin_holding(isolation, read_only, &held)
+                .await?;
+            Ok(Box::new(RecordedTransaction {
+                inner,
+                record: Rc::clone(&self.record),
+            }) as Box<dyn Transaction>)
+        })
+    }
+
     fn begin(&self) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         Box::pin(async move {
             let inner = self.inner.begin().await?;
@@ -703,6 +722,19 @@ impl<D: Database> Database for Recorded<D> {
     ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
         Box::pin(async move {
             let rows = self.inner.query_once(sql, params).await;
+            self.record.statement(sql, params, read(&rows));
+            rows
+        })
+    }
+
+    fn query_once_holding<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        held: &'a Holding,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        Box::pin(async move {
+            let rows = self.inner.query_once_holding(sql, params, held).await;
             self.record.statement(sql, params, read(&rows));
             rows
         })

@@ -18,8 +18,10 @@
 //! chunk 7.0c it gives the driver of each outside capability a connection
 //! fills ([`Host::capability`]), which only the capability seam calls.
 
+use std::cell::Cell;
 use std::future::Future;
 use std::pin::Pin;
+use std::rc::Rc;
 
 use jadpo_std::Isolation;
 use jadpo_value::Value;
@@ -259,6 +261,26 @@ pub trait Database {
         self.begin_at(isolation)
     }
 
+    /// Begins a transaction at `isolation`, one that only reads when
+    /// `read_only`, for work that has `held` open already, here or in
+    /// other stores. A store with a set number of connections weighs that,
+    /// so that pieces of work which each hold what another needs never wait
+    /// on one another, and counts the one it gives in `held` while it is
+    /// open (chunk 9.8a); any other ignores it.
+    fn begin_holding(
+        &self,
+        isolation: Isolation,
+        read_only: bool,
+        held: &Holding,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        let _ = held;
+        if read_only {
+            self.begin_read_only(isolation)
+        } else {
+            self.begin_at(isolation)
+        }
+    }
+
     /// Begins a transaction for a fixture, which sets up a test's database
     /// and so needn't commit whole: on a store with no interactive
     /// transaction, D1, each write is sent as it comes and commits on its
@@ -310,6 +332,18 @@ pub trait Database {
         })
     }
 
+    /// [`Database::query_once`] for work that has `held` transactions open
+    /// already, as [`Database::begin_holding`] begins one more.
+    fn query_once_holding<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+        held: &'a Holding,
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        let _ = held;
+        self.query_once(sql, params)
+    }
+
     /// Takes the lock `key` for as long as what it gives is kept: on
     /// PostgreSQL an advisory lock on a session of its own, released when
     /// that session ends, so a server that is lost lets go of it (area 11,
@@ -319,6 +353,212 @@ pub trait Database {
     fn hold(&self, key: i64) -> LocalFuture<'_, Result<Option<Box<dyn HeldLock>>, StoreError>> {
         let _ = key;
         Box::pin(async { Ok(Some(Box::new(HeldHere) as Box<dyn HeldLock>)) })
+    }
+}
+
+/// The connections one piece of work has open, in all its stores: a request,
+/// a delivery, one run of a schedule. A store that weighs them counts each
+/// it gives ([`Holding::one`]) until it has it back.
+///
+/// Work that never has two open is not counted, and costs nothing: only a
+/// host that says some work may ([`Host::at_once`]) has one that counts. A
+/// debug or test build always counts, and knows which was given when, so
+/// that work which breaks a rule the stores rest on is found where it asks
+/// ([`Holding::broken`]).
+#[derive(Clone, Default)]
+pub struct Holding {
+    open: Option<Rc<Cell<usize>>>,
+    #[cfg(debug_assertions)]
+    seen: Seen,
+}
+
+/// What a debug build knows of a [`Holding`] besides its count.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+struct Seen {
+    /// The place of each open one: one more than were open when it was
+    /// given.
+    places: Rc<std::cell::RefCell<Vec<usize>>>,
+    /// Where the work asked.
+    asked: Option<&'static std::panic::Location<'static>>,
+}
+
+impl Holding {
+    /// What work on `host` has open, which is nothing yet.
+    pub fn of(host: &dyn Host) -> Holding {
+        if cfg!(debug_assertions) || host.at_once() > 1 {
+            Holding {
+                open: Some(Rc::default()),
+                ..Holding::default()
+            }
+        } else {
+            Holding::default()
+        }
+    }
+
+    /// The same, for the place that calls this, which a debug build names
+    /// when the work has broken a rule.
+    #[track_caller]
+    pub fn here(&self) -> Holding {
+        Holding {
+            open: self.open.clone(),
+            #[cfg(debug_assertions)]
+            seen: Seen {
+                places: Rc::clone(&self.seen.places),
+                asked: Some(std::panic::Location::caller()),
+            },
+        }
+    }
+
+    /// How many are open.
+    pub fn open(&self) -> usize {
+        self.open.as_ref().map_or(0, |open| open.get())
+    }
+
+    /// Counts one more, until what this gives is dropped.
+    pub fn one(&self) -> HeldConnection {
+        if let Some(open) = &self.open {
+            open.set(open.get() + 1);
+            #[cfg(debug_assertions)]
+            self.seen.places.borrow_mut().push(open.get());
+        }
+        HeldConnection {
+            #[cfg(debug_assertions)]
+            place: self.open(),
+            held: self.clone(),
+        }
+    }
+
+    /// What a debug build finds wrong with asking for one more, where work
+    /// was said to have at most `at_once` open: that it has that many, or
+    /// that it kept a later one when it gave an earlier one back. Either
+    /// could leave it waiting for itself. Nothing in a release build.
+    pub fn broken(&self, at_once: usize) -> Option<String> {
+        #[cfg(debug_assertions)]
+        {
+            let at = self
+                .seen
+                .asked
+                .map_or_else(|| "a place not known".to_string(), ToString::to_string);
+            let open = self.open();
+            if open >= at_once {
+                return Some(format!(
+                    "work with {open} database connections open asked for another at {at}, and `serve::at_once` says it has at most {at_once}"
+                ));
+            }
+            if self.seen.places.borrow().iter().any(|place| *place > open) {
+                return Some(format!(
+                    "work that asked for a database connection at {at} had given one back before a later one, and gives back the last it was given first"
+                ));
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = at_once;
+        None
+    }
+}
+
+/// One connection counted among those its work has open.
+#[derive(Debug)]
+pub struct HeldConnection {
+    held: Holding,
+    #[cfg(debug_assertions)]
+    place: usize,
+}
+
+impl std::fmt::Debug for Holding {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Holding")
+            .field("open", &self.open())
+            .finish_non_exhaustive()
+    }
+}
+
+impl HeldConnection {
+    /// Counts it no longer, and gives what its work has open besides: for a
+    /// store that is about to put another in its place.
+    pub fn back(&mut self) -> Holding {
+        let held = std::mem::take(&mut self.held);
+        if let Some(open) = &held.open {
+            open.set(open.get().saturating_sub(1));
+            #[cfg(debug_assertions)]
+            {
+                let mut places = held.seen.places.borrow_mut();
+                if let Some(at) = places.iter().rposition(|place| *place == self.place) {
+                    places.remove(at);
+                }
+            }
+        }
+        held
+    }
+}
+
+impl Drop for HeldConnection {
+    fn drop(&mut self) {
+        self.back();
+    }
+}
+
+/// A store as work that has other transactions open uses it: each one it
+/// begins, and each statement of its own, says what those are, so the store
+/// can weigh it (chunk 9.8a). [`crate::Ctx::beside`] gives one.
+#[derive(Clone)]
+pub struct Beside<'h> {
+    database: &'h dyn Database,
+    held: Holding,
+}
+
+impl std::fmt::Debug for Beside<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Beside")
+            .field("held", &self.held)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'h> Beside<'h> {
+    /// `database`, for work that has `held` open.
+    pub fn new(database: &'h dyn Database, held: Holding) -> Beside<'h> {
+        Beside { database, held }
+    }
+}
+
+impl Database for Beside<'_> {
+    fn begin_at(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.database.begin_holding(isolation, false, &self.held)
+    }
+
+    fn begin_read_only(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.database.begin_holding(isolation, true, &self.held)
+    }
+
+    fn begin_each_alone(
+        &self,
+        isolation: Isolation,
+    ) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
+        self.database.begin_each_alone(isolation)
+    }
+
+    fn speaks_sqlite(&self) -> bool {
+        self.database.speaks_sqlite()
+    }
+
+    fn query_once<'a>(
+        &'a self,
+        sql: &'a str,
+        params: &'a [SqlValue],
+    ) -> LocalFuture<'a, Result<Vec<Row>, StoreError>> {
+        self.database.query_once_holding(sql, params, &self.held)
+    }
+
+    fn hold(&self, key: i64) -> LocalFuture<'_, Result<Option<Box<dyn HeldLock>>, StoreError>> {
+        self.database.hold(key)
     }
 }
 
@@ -732,6 +972,13 @@ pub trait Host {
     /// `None` when the host has none by that name.
     fn database(&self, store: &str) -> Option<&dyn Database>;
 
+    /// The most connections one piece of the program's work has open at
+    /// once, in all its stores ([`crate::serve::at_once`]), as the stores
+    /// were told: one unless the host says otherwise.
+    fn at_once(&self) -> usize {
+        1
+    }
+
     /// What the runtime fetches from outside on its own account (chunk
     /// 7.7b): `None` on a host that reaches nothing, where an SNS webhook
     /// is answered `503` until its certificate can be fetched.
@@ -1038,6 +1285,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn database(&self, store: &str) -> Option<&dyn Database> {
         (**self).database(store)
+    }
+
+    fn at_once(&self) -> usize {
+        (**self).at_once()
     }
 
     fn outbound(&self) -> Option<&dyn Outbound> {

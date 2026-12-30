@@ -249,12 +249,24 @@ pub fn stamp(
     root: &Path,
     errors: usize,
 ) -> Stamp {
+    stamp_at(db, project, root, errors, crate::stamp::Asked::of(root))
+}
+
+/// [`stamp`], with git already asked for the commit.
+pub fn stamp_at(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    root: &Path,
+    errors: usize,
+    commit: crate::stamp::Asked,
+) -> Stamp {
     let lock = std::fs::read(root.join(jadpo_db::LOCK)).unwrap_or_default();
+    let deployables = crate::stamp::deployables(db, project, errors, VERSION, &lock);
     Stamp {
         compiler: VERSION.to_string(),
         errors,
-        source: Some(crate::stamp::commit(root)),
-        deployables: crate::stamp::deployables(db, project, errors, VERSION, &lock),
+        source: Some(commit.answer()),
+        deployables,
     }
 }
 

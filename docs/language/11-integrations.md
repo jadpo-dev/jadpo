@@ -12482,9 +12482,10 @@ Only this passes:
   address ranges. Nothing passes to or from the internet, a VPN or a container
   network.
 - **The machine Jadpo runs on.** A Thread device can't reach it through Jadpo
-  at any address it has. There is one short exception: just as the machine gets
-  a new address, a single packet to that address, UDP or a ping, may get
-  through. TCP never does, so a device can't reach your database.
+  at any address it has. There is one short exception: just as the machine takes
+  over an address that another machine had seconds before, a single packet to
+  that address, UDP or a ping, may get through. TCP never does, so a device
+  can't reach your database.
 - **No TCP, and nothing sent to a group.** Another app must send a command to
   each device in turn.
 - **No more than the radio can carry:** half of it for any one address, and an
