@@ -1156,6 +1156,136 @@ fn what_the_browser_saw_is_reported_with_what_it_was_sent() {
     assert!(kept.contains(REPAIR) && kept.ends_with('2'), "{kept}");
 }
 
+/// A component whose button, on its second line, does `does`.
+fn does(root: &Path, does: &str) {
+    let script = format!("function start(el, {{ call }}) {{\n  el.onclick = () => {{ {does} }};\n  el.ondblclick = () => call.stop({{ minutes: 1, done_on: '2026-01-01', said: '' }});\n}}\n");
+    write(root, "domains/repairs/components/stopwatch.js", &script);
+}
+
+/// What the page at `path` logs of `said`, once each answer in `later` was
+/// sent, so many milliseconds after the page was.
+fn reported(root: &Path, later: &[i64], said: impl Fn(&str, &str, &[String]) -> Value) -> Value {
+    let served = Served::new(root, None);
+    let one = format!("/times/{REPAIR}");
+    let opened = served.send("GET", &one, "");
+    let html = String::from_utf8_lossy(&opened.body).into_owned();
+    let page = header(&opened, "jadpo-sent").split(' ').next().expect("an id").to_string();
+    let ids: Vec<String> = later
+        .iter()
+        .map(|after| {
+            served.host.set_now(NOW + after);
+            let mut again = request("GET", &one, "");
+            again.headers.push(("jadpo-seen".into(), page.clone()));
+            let again = served.ask(&again);
+            header(&again, "jadpo-sent").split(' ').next().expect("an id").to_string()
+        })
+        .collect();
+    let at = html.find("/_jadpo/repairs-stopwatch-").expect("its script");
+    let script = html[at..].split('"').next().expect("a path").to_string();
+    let said = said(&page, &script, &ids);
+    assert_eq!(served.send("POST", "/_jadpo/report", &said.to_string()).status, 202);
+    let mut reports = served.reports();
+    assert_eq!(reports.len(), 1, "{reports:#?}");
+    reports.remove(0)
+}
+
+/// What a browser reported happens again from its report alone, in a
+/// browser here, and so does the test it is kept as, until the page is put
+/// right (chunk PG17).
+#[test]
+fn what_a_browser_reported_happens_again_from_its_report() {
+    if !jadpo_test::live() || jadpo_test::pages::installed().is_none() {
+        return;
+    }
+    let (_dir, root) = timed();
+    let one = format!("/times/{REPAIR}");
+    let button = "0/1/0 button";
+    let failed = |page: &str, script: &str, name: &str, zone: &str, steps: Value| {
+        let mut said = failed_component(&one, page, script);
+        said["name"] = name.into();
+        said["zone"] = zone.into();
+        said["at"] = json!([[script, 3, 1]]);
+        said["steps"] = steps;
+        said
+    };
+    let pressed = json!([[10, "click", button]]);
+    // A component that fails, one that is wrong only where the day is
+    // another, and an answer that comes after a newer one.
+    let nothing = "el.querySelector('.minutes').textContent = '1';";
+    let day = "if (new Date('2026-07-01T20:00:00Z').getDate() !== 1) throw new RangeError('day');";
+    type Case<'a> = (&'a str, &'a str, &'a [i64], Box<dyn Fn(&str, &str, &[String]) -> Value + 'a>);
+    let cases: [Case<'_>; 3] = [
+        (
+            nothing,
+            "TypeError in repairs.stopwatch, line 2",
+            &[],
+            Box::new(|page, script, _| {
+                failed(page, script, "TypeError", "Europe/London", pressed.clone())
+            }),
+        ),
+        (
+            day,
+            "RangeError in repairs.stopwatch, line 2",
+            &[],
+            Box::new(|page, script, _| {
+                failed(page, script, "RangeError", "Pacific/Auckland", pressed.clone())
+            }),
+        ),
+        (
+            "",
+            "it was given an older answer",
+            &[5000, -9000],
+            Box::new(|page, _, ids| {
+                let mut said = failed_component(&one, page, "");
+                said["what"] = "order".into();
+                said["name"] = "".into();
+                said["message"] = "".into();
+                said["at"] = json!([]);
+                said["steps"] = json!([
+                    [10, "ask", 1, "refresh"],
+                    [20, "got", 1, ids[0]],
+                    [30, "ask", 2, "refresh"],
+                    [40, "got", 2, ids[1]],
+                ]);
+                said
+            }),
+        ),
+    ];
+    for (script, what, later, said) in &cases {
+        does(&root, script);
+        let event = reported(&root, later, said);
+        std::fs::write(root.join("production.log"), event.to_string()).expect("the log");
+        let done = jadpo(&root, &["replay", "production.log"]);
+        println!("{}", output(&done));
+        assert_eq!(done.code, 0, "{event:#}");
+        assert!(done.stdout.contains(what), "{}", output(&done));
+        assert!(done.stdout.contains("the page went wrong the same way"));
+        if later.is_empty() {
+            let kept = jadpo(&root, &["test", "new", "--from-event", "production.log"]);
+            assert_eq!(kept.code, 0, "{}", output(&kept));
+        }
+    }
+    // The script is right now, so neither of the faults it had is there.
+    let run = || jadpo(&root, &["test", "tests/pages"]);
+    let done = run();
+    println!("{}", output(&done));
+    assert_eq!(done.code, 0, "{}", output(&done));
+    assert!(done.stdout.contains("2 passed"), "{}", output(&done));
+    does(&root, day);
+    let done = run();
+    println!("{}", output(&done));
+    assert_eq!(done.code, 1, "{}", output(&done));
+    assert!(done.stdout.contains("test.page_replay_failed"));
+    assert!(done.stdout.contains("goes wrong again: RangeError in repairs.stopwatch, line 2"));
+    assert!(done.stdout.contains("1 passed"), "{}", output(&done));
+    // A page that no longer has what was pressed can't show it is right.
+    write(&root, "domains/repairs/components/stopwatch.html", "<p>{{ data.bicycle }}</p>\n");
+    let done = run();
+    println!("{}", output(&done));
+    assert_eq!(done.code, 1, "{}", output(&done));
+    assert!(done.stdout.contains("can't be followed to the end"), "{}", output(&done));
+}
+
 /// Only the app's own page can send one, of a bounded size and number, and
 /// one that names nothing the app has says nothing (chunk PG16).
 #[test]

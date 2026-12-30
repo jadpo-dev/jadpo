@@ -2960,6 +2960,10 @@ pub(crate) fn what_failed(failure: &jadpo_test::TestFailure) -> (String, String)
             "its recording doesn't decode".to_string(),
             format!("{}.", info.subject),
         ),
+        jadpo_test::Detail::Page(info) => (
+            "its page's report fails".to_string(),
+            format!("{}.", info.subject),
+        ),
         jadpo_test::Detail::Generated(info) => (
             "its route breaks its API's document".to_string(),
             format!(

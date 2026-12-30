@@ -64,7 +64,13 @@ pub struct Harness<D = jadpo_host_native::Postgres> {
     variables: Vec<(String, String)>,
     /// Each event the runtime logged on it, in order.
     logged: RefCell<Vec<(String, serde_json::Map<String, serde_json::Value>)>>,
+    /// What a page's calls are answered with in place of being run, where
+    /// a browser's report is replayed (chunk PG17).
+    stands_in: Option<StandsIn>,
 }
+
+/// What a route, by its number, answers a page.
+type StandsIn = Box<dyn Fn(u32) -> Option<jadpo_runtime::http::StoodIn>>;
 
 impl<D> std::fmt::Debug for Harness<D> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -129,7 +135,14 @@ impl<D: Database> Harness<D> {
             reported: jadpo_runtime::recording::Reported::default(),
             variables: Vec::new(),
             logged: RefCell::new(Vec::new()),
+            stands_in: None,
         }
+    }
+
+    /// Answers each route a page calls with what `stands_in` gives.
+    pub(crate) fn standing_in(mut self, stands_in: StandsIn) -> Harness<D> {
+        self.stands_in = Some(stands_in);
+        self
     }
 
     /// Gives its environment the variable `name` with `value`, as a
@@ -316,6 +329,10 @@ impl<D: Database> Host for Harness<D> {
             .iter()
             .find(|(variable, _)| variable == name)
             .map(|(_, value)| value.clone())
+    }
+
+    fn stands_in(&self, route: u32) -> Option<jadpo_runtime::http::StoodIn> {
+        self.stands_in.as_ref()?(route)
     }
 
     fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {

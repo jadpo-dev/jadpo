@@ -1166,6 +1166,15 @@ pub trait Host {
         crate::slots::Slots::process()
     }
 
+    /// What the app's route `route` answers a page with in place of being
+    /// run, where a browser's report is replayed (area 17, "Replaying what
+    /// the browser saw"; chunk PG17). Only that replay's host gives any.
+    #[cfg(feature = "testing")]
+    fn stands_in(&self, route: u32) -> Option<crate::http::StoodIn> {
+        let _ = route;
+        None
+    }
+
     /// The page faults reported so far, each saved once (area 17, "A
     /// page's report"; chunk PG12): the app instance's own, as its slots
     /// are; a test's host keeps its own.

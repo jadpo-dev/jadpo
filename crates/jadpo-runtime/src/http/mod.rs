@@ -1060,6 +1060,18 @@ async fn respond(
     limited_request(app, executor, ctx, request, request_id, found).await
 }
 
+/// What one of the app's routes answered a page, given again where a
+/// browser's report is replayed (chunk PG17).
+#[cfg(feature = "testing")]
+#[derive(Clone, Debug, Default)]
+pub struct StoodIn {
+    pub status: u16,
+    pub code: Option<String>,
+    pub body: Vec<u8>,
+    /// Which of the page's people its reader is.
+    pub people: Vec<u32>,
+}
+
 /// Answers `request` with the route `found`, counting it against its
 /// limits.
 async fn limited_request(
@@ -1077,6 +1089,20 @@ async fn limited_request(
     };
     if called.is_some() {
         reports::calling(ctx);
+    }
+    #[cfg(feature = "testing")]
+    if let Some(number) = called
+        && let Some(stood) = ctx.host().stands_in(number)
+    {
+        ctx.set_page_people(stood.people);
+        let response = Response {
+            status: stood.status,
+            code: stood.code,
+            body: stood.body,
+            ..Response::default()
+        };
+        reports::called(ctx, app, number, &response);
+        return response;
     }
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against

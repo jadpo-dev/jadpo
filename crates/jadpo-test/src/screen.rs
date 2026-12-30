@@ -79,6 +79,16 @@ pub fn screen(run: &Run) -> Screen {
                 .collect(),
         ));
     }
+    if run.unopened > 0 {
+        let (tests, were) = match run.unopened {
+            1 => ("1 page test".to_string(), "wasn't"),
+            n => (format!("{n} page tests"), "weren't"),
+        };
+        screen.push(Block::Alerts(vec![format!(
+            "{tests} {were} run: a page is opened in Chrome, and none is here. Install it, or name one with the variable `{}`",
+            crate::pages::VARIABLE
+        )]));
+    }
     screen.push(footer(run));
     if run.failed() == 0
         && let Some(alert) = run.alerts.first()
@@ -297,6 +307,11 @@ fn report(
             )));
             groups.push(items);
         }
+        Detail::Page(info) => groups.push(vec![
+            Item::Field(Field::new("page", vec![Text::Prose(info.subject.clone())])),
+            Item::Field(Field::new("reason", vec![Text::Prose(info.reason.clone())])),
+            Item::Field(Field::new("next", vec![Text::Prose(info.next.clone())])),
+        ]),
         Detail::Generated(info) => groups.push(vec![
             Item::Field(Field::new(
                 "request",

@@ -682,7 +682,8 @@ impl<'r> Report<'r> {
             what,
             error: text("name")
                 .filter(|name| {
-                    name.len() <= 40 && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                    (1..=40).contains(&name.len())
+                        && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
                 })
                 .unwrap_or("Error"),
             message: text("message").unwrap_or(""),

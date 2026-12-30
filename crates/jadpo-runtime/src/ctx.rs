@@ -2597,6 +2597,14 @@ impl<'p> Ctx<'p> {
         self.page.as_ref().map_or(&[], |page| &page.people)
     }
 
+    /// Says which of them its reader was, where a report is replayed.
+    #[cfg(feature = "testing")]
+    pub(crate) fn set_page_people(&mut self, people: Vec<u32>) {
+        if let Some(page) = &mut self.page {
+            page.people = people;
+        }
+    }
+
     pub(crate) fn take_page(&mut self) -> Option<Box<PageReader>> {
         self.page.take()
     }

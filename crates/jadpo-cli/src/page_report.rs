@@ -83,6 +83,65 @@ pub(crate) fn is_fingerprint(text: &str) -> bool {
     })
 }
 
+/// `value`'s text when it is short and could be an id, a time or a zone:
+/// nothing in it can move a terminal or be read as words of Jadpo's.
+pub(crate) fn plain(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|text| {
+            (1..=64).contains(&text.len())
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-:.+/".contains(&b))
+        })
+        .map(str::to_string)
+}
+
+/// What `report`, as `event` logged it, says of the browser and what was
+/// done there (chunk PG17).
+pub(crate) fn in_the_browser(
+    event: &Value,
+    report: &jadpo_test::pages::Report,
+) -> Vec<(String, String)> {
+    let mut rows = vec![("reported".to_string(), report.what())];
+    let browser = &event["browser"];
+    let size = browser["window"].as_array().and_then(|size| {
+        let [width, height] = size.as_slice() else {
+            return None;
+        };
+        Some(format!("{} by {}", width.as_u64()?, height.as_u64()?))
+    });
+    let facts: Vec<String> = [plain(&browser["time_zone"]), plain(&browser["language"]), size]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !facts.is_empty() {
+        rows.push(("browser".to_string(), facts.join(" · ")));
+    }
+    let shown = report.did();
+    let from = shown.len().saturating_sub(MOST_STEPS);
+    let mut dropped = report.steps_dropped + u64::try_from(from).unwrap_or(0);
+    for (at, step) in shown.iter().skip(from).enumerate() {
+        let mut step = step.clone();
+        if at == 0 && dropped > 0 {
+            step = format!("{step}  ({dropped} before it aren't shown)");
+            dropped = 0;
+        }
+        let label = if at == 0 { "done" } else { "" };
+        rows.push((label.to_string(), step));
+    }
+    if report.sent_missing {
+        rows.push((
+            "sent".to_string(),
+            "some of what the page was sent wasn't kept".to_string(),
+        ));
+    }
+    rows
+}
+
+/// The most steps a screen lists.
+const MOST_STEPS: usize = 12;
+
 impl OnPage {
     /// What `document`, a `request.recorded` event or a kept request, says
     /// was done on a page; `None` when it was no page's.

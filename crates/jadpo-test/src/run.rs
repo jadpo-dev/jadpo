@@ -123,6 +123,16 @@ pub(crate) fn run_all(
     (maker, contract): (Option<Maker<'_>>, Option<&Contracted>),
 ) -> Vec<(Done, Sandboxed, Requests)> {
     let sources = prepared.plan().files();
+    // Each kept report of a page is done again first, in a browser of its
+    // own, and the rest take no notice.
+    let pages: Pages<'_> = tests
+        .iter()
+        .filter(|test| test.kind == TestKind::Page)
+        .map(|test| {
+            let checked = crate::pages::check(prepared, &rerun.project, &test.file);
+            (test.key.as_str(), checked)
+        })
+        .collect();
     // Every test reads the same settings: each field's `test:` value, its
     // default, and throwaway secrets made for this run (area 10); a
     // contract run's connections, theirs from the environment.
@@ -136,7 +146,7 @@ pub(crate) fn run_all(
             || Boxed(make(settings.as_ref())),
             tests,
             (rerun, generated),
-            sources,
+            (sources, &pages),
             (databases, sandbox),
             keep,
         );
@@ -151,11 +161,14 @@ pub(crate) fn run_all(
         },
         tests,
         (rerun, generated),
-        sources,
+        (sources, &pages),
         (databases, sandbox),
         keep,
     )
 }
+
+/// What is wrong with each kept report's page, by its test's key.
+type Pages<'a> = std::collections::BTreeMap<&'a str, Option<crate::pages::PageInfo>>;
 
 /// An executor another crate made, run as any other.
 struct Boxed(Box<dyn Executor>);
@@ -221,7 +234,7 @@ fn spread<E: Executor>(
     make: impl Fn() -> E + Sync,
     tests: &[Test],
     (rerun, generated): (&Rerun, &generated::Table),
-    sources: &(dyn Sources + Sync),
+    (sources, pages): (&(dyn Sources + Sync), &Pages<'_>),
     (databases, contract): (Option<&TestDatabases>, Option<(&[u32], bool)>),
     keep: Keep,
 ) -> Vec<(Done, Sandboxed, Requests)> {
@@ -258,7 +271,17 @@ fn spread<E: Executor>(
             let Some(test) = tests.get(index) else {
                 break;
             };
-            let ran = one(&executor, test, (rerun, generated), sources, &stores, keep);
+            let ran = match pages.get(test.key.as_str()) {
+                Some(checked) => {
+                    let failed = checked
+                        .as_ref()
+                        .map(|info| Box::new(outcome::page(sources, test, info, rerun)));
+                    let ended = verdict(failed.as_deref());
+                    let record = keep.record.then(|| TestRecord::new(&[], &ended, &[]));
+                    (failed, record)
+                }
+                None => one(&executor, test, (rerun, generated), sources, &stores, keep),
+            };
             let answered = std::mem::take(&mut *requests.borrow_mut());
             // Each undecodable answer is cut to its shape here, before it
             // leaves the thread, so no value outlives its case.

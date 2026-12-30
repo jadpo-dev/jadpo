@@ -2429,9 +2429,13 @@ records it read are made in a throwaway database, its provider calls are answere
 fakes, its clock and random bytes are as recorded, and its personal data is given
 generated values.
 
+What a browser reported of a page is done again in Chrome instead
+([Replaying what the browser saw](17-debugging-and-review.md#replaying-what-the-browser-saw)).
+
 | Error | When |
 |---|---|
 | [`replay.differed`](../errors/replay.differed.md) | The results differ |
+| [`replay.no_browser`](../errors/replay.no_browser.md) | A browser's report needs Chrome, and this machine has none |
 | [`cli.replay_arguments`](../errors/cli.replay_arguments.md) | The log can't be read, holds no recording or doesn't hold the one named |
 | [`test.database_unavailable`](../errors/test.database_unavailable.md) | The request needs a database and none can be had |
 

@@ -73,7 +73,10 @@ impl TestFailure {
                     located(&mut frame.location);
                 }
             }
-            Detail::Fake(_) | Detail::Recording(_) | Detail::Generated(_) => {}
+            Detail::Fake(_)
+            | Detail::Recording(_)
+            | Detail::Generated(_)
+            | Detail::Page(_) => {}
         }
     }
 }
@@ -117,6 +120,29 @@ pub enum Detail {
     /// A generated test's request answered otherwise than its API's
     /// document says (area 13, "Tests generated for each route"; chunk W2).
     Generated(Box<GeneratedInfo>),
+    /// A page that goes wrong again as its report says, or that the report
+    /// can't be followed on (chunk PG17).
+    Page(Box<crate::pages::PageInfo>),
+}
+
+/// The failure the test of a page's kept report gives: `test.page_replay_failed`.
+pub(crate) fn page(
+    sources: &dyn Sources,
+    test: &Test,
+    info: &crate::pages::PageInfo,
+    rerun: &Rerun,
+) -> TestFailure {
+    TestFailure {
+        rule: &rule::TEST_PAGE_REPLAY_FAILED,
+        delivery: None,
+        crash: None,
+        location: Located::new(sources, &test.file, None, test.line, ""),
+        rerun: rerun.command(&test.file, test.line),
+        kept: Vec::new(),
+        trace: None,
+        what_ran: crate::what_ran::WhatRan::default(),
+        detail: Detail::Page(Box::new(info.clone())),
+    }
 }
 
 /// Why a generated test failed (area 13, "Tests generated for each route"): the request

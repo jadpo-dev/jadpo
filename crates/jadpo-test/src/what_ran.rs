@@ -103,7 +103,7 @@ fn told(
     places: &Places,
     sources: &dyn Sources,
 ) -> WhatRan {
-    let clock = (!matches!(test.kind, TestKind::Pure | TestKind::Recording)).then(|| Clock {
+    let clock = (!matches!(test.kind, TestKind::Pure | TestKind::Recording | TestKind::Page)).then(|| Clock {
         at: jadpo_std::format_instant(ran.clock_ms),
         from: (ran.started_ms != ran.clock_ms).then(|| jadpo_std::format_instant(ran.started_ms)),
     });

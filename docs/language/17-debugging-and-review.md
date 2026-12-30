@@ -1539,6 +1539,62 @@ the page is still open.
 `JADPO_RECORD_FAILING_REQUESTS=false` turns this off too: pages are given no
 ids, and nothing is kept.
 
+### Replaying what the browser saw
+
+`jadpo replay` reads such a report from a log as it reads any other. It opens the
+page in Chrome on your machine and does the same things to it:
+
+```text
+$ jadpo replay production.log
+jadpo replay  page TimeWork · req_80f7bb8a0855bcc7
+
+  reported  RangeError in repairs.stopwatch, line 2
+  browser   Pacific/Auckland · en-GB · 390 by 700
+  done      pressed a button
+  build     b_9a1f03c6d2e4 at 8d113e6 reported it; replayed on the source now
+  replayed  RangeError in repairs.stopwatch, line 2
+
+✓ replayed  the page went wrong the same way in 1.8 s
+→ jadpo test new --from-event production.log  keeps it as a test
+```
+
+- The page is drawn from your source, and each route it calls answers what the
+  report says it answered. No action runs, and no database is opened.
+- Chrome has the report's time zone, language and size. It is given each answer
+  when the report says it arrived, so answers that crossed cross again.
+- What was typed and what is personal are the report's stand-ins, so a fault that
+  depends on the very text someone typed may not happen again.
+- Chrome has no window, a profile of its own that is deleted afterwards, and no
+  way to reach another site.
+
+The replay is the same when the page reports a fault with the same fingerprint.
+Anything else is [`replay.differed`](../errors/replay.differed.md). Without Chrome
+the report is still shown, with
+[`replay.no_browser`](../errors/replay.no_browser.md). The variable `CHROME` names
+a browser to use, for one that isn't in a usual place.
+
+### Keeping a browser's report as a test
+
+`jadpo test new --from-event <file>` keeps the report in `tests/pages/`, in a file
+named after the page and the fingerprint. `jadpo test` then does the same replay
+each time it runs. The test fails with
+[`test.page_replay_failed`](../errors/test.page_replay_failed.md) while the page
+goes wrong, and passes once it is put right.
+
+```text
+$ jadpo test tests/pages
+FAIL  TimeWork no longer goes wrong: RangeError in repairs.stopwatch, line 2
+ --> tests/pages/time_work_4be1c02d.json:1
+
+  page: `TimeWork` goes wrong again: RangeError in repairs.stopwatch, line 2
+```
+
+There is nothing in the file to write or change. It also fails when the page has
+changed so much that the report can't be followed on it, as when a button that was
+pressed is gone. Check the page by hand then, and remove the file.
+
+On a machine without Chrome these tests aren't run, and the run says how many.
+
 ### Query cost of a change
 
 The compiler counts the most queries each route, schedule and subscriber
@@ -1603,6 +1659,7 @@ A personal value in a report follows the rules for
 | Path coverage in `jadpo test` | Built. |
 | Recording failing requests and `jadpo replay` | Built. |
 | A page's report, saved without being asked for ([A page's report](#a-pages-report)) | Built. |
+| Replaying what a browser reported, and keeping it as a test ([Replaying what the browser saw](#replaying-what-the-browser-saw)) | Built. |
 | `jadpo watch`; production counts in review and query cost | Built. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |

@@ -57,6 +57,7 @@ mod run;
 mod screen;
 mod select;
 pub mod watch;
+pub mod pages;
 pub mod what_ran;
 pub mod wire;
 pub mod workerd;
@@ -101,15 +102,20 @@ pub enum TestKind {
     /// 21, "Tests"; chunk 5.5v4): not a `test` declaration, but checked on
     /// every run as one.
     Recording,
+    /// Does again, in a browser on this machine, what a browser reported of
+    /// a page that went wrong (area 17, "Replaying what the browser saw";
+    /// chunk PG17): not a `test` declaration, but a file in `tests/pages/`.
+    Page,
 }
 
 impl TestKind {
-    pub const ALL: [TestKind; 5] = [
+    pub const ALL: [TestKind; 6] = [
         TestKind::Pure,
         TestKind::Action,
         TestKind::Route,
         TestKind::Schedule,
         TestKind::Recording,
+        TestKind::Page,
     ];
 
     pub fn word(self) -> &'static str {
@@ -119,6 +125,7 @@ impl TestKind {
             TestKind::Route => "route",
             TestKind::Schedule => "schedule",
             TestKind::Recording => "recording",
+            TestKind::Page => "page",
         }
     }
 
@@ -270,6 +277,9 @@ pub struct Run {
     /// Each recording of a prompt's answer the run read that was made from
     /// another version of its prompt (chunk 5.5v4), in path order.
     pub alerts: Vec<StaleRecording>,
+    /// How many tests of a page's report weren't run, as this machine has
+    /// no browser to open a page in (chunk PG17).
+    pub unopened: usize,
     pub elapsed: Duration,
     /// `--full`: what the run reports isn't shortened (chunk A14).
     pub full: bool,
@@ -671,6 +681,9 @@ pub(crate) fn prepare(loaded: &jadpo_db::Loaded, cwd: &std::path::Path) -> Resul
     let prepared = Prepared::checked(db, loaded.project);
     let mut tests = discover(graph);
     tests.extend(recordings(&prepared));
+    if project {
+        tests.extend(pages::tests(&loaded.root));
+    }
     // The tests generated for each route a project's APIs document (area
     // 13, "Tests generated for each route").
     let generated = if project {
@@ -771,6 +784,7 @@ pub(crate) fn choose_and_run(
     if let Some(only) = only {
         chosen.retain(|test| {
             only.contains(&test.key)
+                || (test.kind == TestKind::Page && !only.is_empty())
                 || generated::route_key(&test.key).is_some_and(|route| only.contains(route))
                 || matches!(
                     generated.get(&test.key),
@@ -778,6 +792,17 @@ pub(crate) fn choose_and_run(
                         if erasure.entities.iter().any(|entity| only.contains(entity))
                 )
         });
+    }
+    // A page's report is done again in a browser, when there is one. The
+    // page is interpreted, so a run of compiled code has nothing to say
+    // of it.
+    let pages = |test: &Test| test.kind == TestKind::Page;
+    let mut unopened = 0;
+    if maker.is_some() {
+        chosen.retain(|test| !pages(test));
+    } else if chosen.iter().any(pages) && pages::installed().is_none() {
+        unopened = chosen.iter().filter(|test| pages(test)).count();
+        chosen.retain(|test| !pages(test));
     }
     let mut contracted = None;
     if let (Some(scope), Some(contract)) = (&scope, &options.contract) {
@@ -833,7 +858,12 @@ pub(crate) fn choose_and_run(
     // Only tests that call actions, queries or fixtures use a store.
     let users = ordered
         .iter()
-        .filter(|test| !matches!(test.kind, TestKind::Pure | TestKind::Recording))
+        .filter(|test| {
+            !matches!(
+                test.kind,
+                TestKind::Pure | TestKind::Recording | TestKind::Page
+            )
+        })
         .count();
     let databases = (!steps.is_empty() && users > 0).then(|| {
         database::TestDatabases::new(steps.clone(), options.keep_failed)
@@ -937,6 +967,7 @@ pub(crate) fn choose_and_run(
         total,
         results,
         alerts,
+        unopened,
         elapsed: started.elapsed(),
         full: options.full,
         generated: Arc::clone(generated),
@@ -1143,6 +1174,7 @@ mod a_person_tests {
             total: BTreeMap::new(),
             results: vec![failed_with(next)],
             alerts: Vec::new(),
+            unopened: 0,
             elapsed: Duration::ZERO,
             full: false,
             generated: Arc::default(),

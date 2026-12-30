@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use jadpo_check::data::{EntityModel, FieldModel};
 use jadpo_check::types::{Def, Ty, TypeTable, TypeView};
 use jadpo_diag::{Diagnostic, rule};
-use jadpo_term::{Block, Json, Outcome, Screen};
+use jadpo_term::{Block, Fact, Json, Outcome, Screen};
 use serde_json::{Value, json};
 
 use jadpo_runtime::recording::placeholders;
@@ -331,6 +331,11 @@ pub fn test_new(call: &Call) -> Reply {
     let Some(root) = jadpo_db::find_root(&cwd) else {
         return crate::fmt::project_not_found("test");
     };
+    if let Source::Event(file) = &source
+        && let Some(report) = browser_report(&cwd.join(file))
+    {
+        return page_test(&root, &report);
+    }
     let captured = match &source {
         Source::Request(id) => kept_request(&root, id),
         Source::Event(file) => event_request(&cwd, file),
@@ -378,6 +383,76 @@ pub fn test_new(call: &Call) -> Reply {
         }
     }
     reply(call, &root, &captured, &written, &source)
+}
+
+/// The browser's report of a page in the log at `path`, when the first
+/// thing in it a test can be made from is one (chunk PG17).
+fn browser_report(path: &Path) -> Option<jadpo_test::pages::Report> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let whole = serde_json::from_str::<Value>(&text).ok();
+    let lines = text.lines().filter_map(|line| {
+        let start = line.find('{')?;
+        serde_json::from_str::<Value>(line.get(start..)?.trim()).ok()
+    });
+    for event in whole.into_iter().chain(lines) {
+        match event["event"].as_str() {
+            Some("failure.rejected" | "operation.failed") => return None,
+            Some(jadpo_runtime::recording::EVENT) => {
+                if let Some(report) = jadpo_test::pages::Report::read(&event) {
+                    return Some(report);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Keeps `report` in the project as a test.
+fn page_test(root: &Path, report: &jadpo_test::pages::Report) -> Reply {
+    let (path, text) = report.file();
+    let full = root.join(&path);
+    let saved = full
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&full, text));
+    if let Err(error) = saved {
+        return Reply::failed(
+            Diagnostic::new(
+                &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+                format!("`{path}` couldn't be written"),
+            )
+            .reason(format!("Writing it failed: {error}."))
+            .next("Check the folder can be written to, then run the command again"),
+        );
+    }
+    let mut screen = Screen::new();
+    screen.push(Block::header("jadpo test new", [path.clone()]));
+    screen.push(Block::Fields(vec![
+        ("test".to_string(), format!("\"{}\"", report.sentence())),
+        ("replays".to_string(), format!("page {}: {}", report.page, report.what())),
+        (
+            "holds".to_string(),
+            "what was done on the page and what it was sent, with stand-ins for what was typed and personal"
+                .to_string(),
+        ),
+    ]));
+    screen.push(Block::summary(
+        Outcome::Success,
+        "written",
+        [Fact::plain("it fails until the page is put right")],
+    ));
+    screen.push(Block::Hint {
+        command: format!("jadpo test {path}"),
+        reason: "opens the page in Chrome and does it again".to_string(),
+    });
+    let data = Json::object([
+        ("file", Json::from(path.as_str())),
+        ("test", Json::from(report.sentence().as_str())),
+        ("page", Json::from(report.page.as_str())),
+        ("fingerprint", Json::from(report.fingerprint.as_str())),
+    ]);
+    Reply::screen(screen, data)
 }
 
 /// What the test is captured from.

@@ -3152,6 +3152,7 @@ mod tests {
                 .map(|piece| match piece {
                     Piece::Delivery(_) => "delivery",
                     Piece::Batch(_) => "batch",
+                    Piece::Page(_) => "page",
                 })
                 .collect::<Vec<_>>()
         };
@@ -3387,7 +3388,7 @@ mod tests {
                 Deferred::Deliveries(deliveries) => {
                     deliveries.into_iter().map(|d| d.event).collect()
                 }
-                Deferred::Batch(_) => Vec::new(),
+                Deferred::Batch(_) | Deferred::Page(_) => Vec::new(),
             })
             .collect()
     }
