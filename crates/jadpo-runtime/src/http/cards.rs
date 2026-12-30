@@ -201,7 +201,8 @@ impl Cards {
         };
         match executor.run(ctx, part.template, args).await {
             Outcome::Value(Value::Text(html)) => {
-                self.drawn.insert(key, html.to_string());
+                let html = super::moves::finished(html.to_string());
+                self.drawn.insert(key, html);
             }
             // One card in Jadpo's look among the app's own would read as a
             // difference between the records.

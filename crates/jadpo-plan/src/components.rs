@@ -109,7 +109,10 @@ impl<'a> Components<'a> {
             more: None,
             none: None,
             calls,
-            script: self.script(used, read)?,
+            script: match read.script {
+                Some(_) => Some(self.script(used, read)?),
+                None => None,
+            },
         })
     }
 

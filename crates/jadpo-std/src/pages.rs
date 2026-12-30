@@ -240,6 +240,9 @@ pub struct PageLink {
     /// Whether it is for people signed in, or only for those who aren't;
     /// `None` for everyone.
     pub signed_in: Option<bool>,
+    /// The icon in front of its words, by its name in the page's styles.
+    #[serde(default)]
+    pub icon: Option<String>,
     /// Which of the footer's headings it is under.
     #[serde(default)]
     pub group: Option<u32>,

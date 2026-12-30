@@ -1436,6 +1436,8 @@ impl Plan {
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),
+                &pages::icons(db, project),
+                &jadpo_check::journeys::components::moves(db, project),
             );
         }
         // What each committed change clears, from every cache the

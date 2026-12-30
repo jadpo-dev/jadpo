@@ -6,7 +6,9 @@
 //! size in any colour. A brand is used as it is wherever it can be read, and
 //! made darker or lighter, keeping its hue, only until it can.
 
-use jadpo_check::theme::Theme;
+use std::collections::BTreeSet;
+
+use jadpo_check::theme::{Motion, Theme};
 use jadpo_std::pages::LOOK_SIZES;
 
 /// White and black text, as `look.css` has them.
@@ -25,10 +27,20 @@ type Shade = [u8; 3];
 /// What is sent after Jadpo's look: the brand's shades, then, for an app
 /// with CSS of its own, every colour and size it may name and that CSS. It is
 /// in no CSS layer, so it wins over the look's own.
-pub(crate) fn look(theme: &Theme, css: Option<&str>) -> Option<String> {
+///
+/// `icons` are those of the links on every page, and `moves` what the app's
+/// components ask for: `--share`, and movements.
+pub(crate) fn look(
+    theme: &Theme,
+    css: Option<&str>,
+    icons: &[(String, String)],
+    moves: &(bool, BTreeSet<String>),
+) -> Option<String> {
+    let asked = asked(theme, icons, moves);
     let brand = theme.brand.map(styles);
     let Some(css) = css else {
-        return brand;
+        let all = brand.unwrap_or_default() + &asked;
+        return (!all.is_empty()).then_some(all);
     };
     let (mut light, mut dark) = (String::new(), String::new());
     for (name, on_light, on_dark) in &theme.colours {
@@ -54,8 +66,134 @@ pub(crate) fn look(theme: &Theme, css: Option<&str>) -> Option<String> {
             "@media(prefers-color-scheme:dark){{:root{{{dark}}}}}"
         ));
     }
+    out.push_str(&asked);
     out.push_str(css);
+    // Whoever asks for less motion has none of an app's own fades either.
+    if css.contains("@view-transition") {
+        out.push_str("@media(prefers-reduced-motion:reduce){@view-transition{navigation:none}}");
+    }
     Some(out)
+}
+
+/// `--share` for an element that says how much of something it is: Jadpo
+/// writes `data-share="037.5"`, and a rule for each digit adds them up, as
+/// a page's policy lets no element have styles of its own.
+fn shares() -> String {
+    let mut out =
+        "@property --share{syntax:\"<number>\";inherits:true;initial-value:0}[data-share]{--a:10}"
+            .to_string();
+    for digit in 0..10 {
+        out.push_str(&format!(
+            "[data-share^=\"0{digit}\"]{{--a:{digit}}}[data-share*=\"{digit}.\"]{{--b:{digit}}}[data-share$=\".{digit}\"]{{--c:{digit}}}"
+        ));
+    }
+    out.push_str("[data-share]{--share:calc(var(--a)/10 + var(--b)/100 + var(--c)/1000)}");
+    out
+}
+
+/// One after another, for the first few; the rest come with the last, so
+/// nobody waits for a long list.
+fn in_turn(of: &str) -> String {
+    let mut out = String::new();
+    for at in 2..8 {
+        out.push_str(&format!(
+            "{of}:nth-child({at}){{animation-delay:{}ms}}",
+            (at - 1) * 50
+        ));
+    }
+    out.push_str(&format!("{of}:nth-child(n + 8){{animation-delay:350ms}}"));
+    out
+}
+
+/// The styles for what the app asks for by name. Nothing moves for someone
+/// who asks for less motion, on paper, or again when a page brings itself
+/// up to date (`data-still`).
+fn asked(
+    theme: &Theme,
+    icons: &[(String, String)],
+    (shared, motions): &(bool, BTreeSet<String>),
+) -> String {
+    let mut out = String::new();
+    if !icons.is_empty() {
+        out.push_str(".icon{display:inline-block;width:1.25em;height:1.25em;margin-inline-end:.5em;vertical-align:-.25em;background:currentColor;mask:center/contain no-repeat}");
+        for (name, served) in icons {
+            out.push_str(&format!(
+                "[data-icon=\"{name}\"]{{mask-image:url(\"{served}\")}}"
+            ));
+        }
+        out.push_str("@media(forced-colors:active){.icon{background:LinkText}button .icon{background:ButtonText}}");
+    }
+    if *shared {
+        out.push_str(&shares());
+    }
+    let has = |name: &str| motions.contains(name);
+    if has("count") {
+        out.push_str("[data-motion=count]>:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}[data-motion=count] i{display:inline-grid;font-style:normal;font-variant-numeric:tabular-nums}[data-sign]::before{content:attr(data-sign);white-space:pre}[data-digit]{height:1lh;overflow:clip}[data-digit]::before{content:\"0\\a 1\\a 2\\a 3\\a 4\\a 5\\a 6\\a 7\\a 8\\a 9\";white-space:pre;translate:0 calc(var(--digit)*-1lh)}");
+        for digit in 0..10 {
+            out.push_str(&format!("[data-digit=\"{digit}\"]{{--digit:{digit}}}"));
+        }
+    }
+    let (mut moves, mut frames) = (String::new(), BTreeSet::new());
+    if theme.pages.is_some() {
+        moves.push_str("@view-transition{navigation:auto}::view-transition-group(root){animation-duration:.2s}::view-transition-old(root),::view-transition-new(root){animation-duration:.2s}");
+    }
+    let named = |motion: Motion| match motion {
+        Motion::Fade => "fade",
+        Motion::Rise => "rise",
+    };
+    const FIRST: &str = ":root:not([data-still]) ";
+    if let Some(motion) = theme.lists.map(named) {
+        let each = format!("{FIRST}main :is(.rows>li,.board>li,.records tbody>tr)");
+        moves.push_str(&format!(
+            "{each}{{animation:jadpo-{motion} .4s ease-out both}}{}",
+            in_turn(&each)
+        ));
+        frames.insert(motion);
+    }
+    if let Some(motion) = theme.sections.map(named) {
+        // A browser without it shows them as they are.
+        moves.push_str(&format!(
+            "@supports(animation-timeline:view()){{main>section{{animation:jadpo-{motion} linear both;animation-timeline:view();animation-range:entry 0% entry 60%}}}}"
+        ));
+        frames.insert(motion);
+    }
+    for motion in ["fade", "rise", "slip"] {
+        if has(motion) {
+            let each = format!("{FIRST}[data-motion={motion}]");
+            moves.push_str(&format!(
+                "{each}{{animation:jadpo-{motion} .4s ease-out both}}{}",
+                in_turn(&each)
+            ));
+            frames.insert(motion);
+        }
+    }
+    if has("grow") {
+        moves.push_str(&format!(
+            "{FIRST}[data-motion=grow]{{animation:jadpo-grow .6s ease-out both}}"
+        ));
+        frames.insert("grow");
+    }
+    if has("count") {
+        moves.push_str(&format!(
+            "{FIRST}[data-digit]::before{{animation:jadpo-count .8s ease-in-out both}}"
+        ));
+        frames.insert("count");
+    }
+    for frame in frames {
+        moves.push_str(match frame {
+            "fade" => "@keyframes jadpo-fade{from{opacity:0}}",
+            "rise" => "@keyframes jadpo-rise{from{opacity:0;translate:0 1rem}}",
+            "slip" => "@keyframes jadpo-slip{from{opacity:0;translate:1rem}}",
+            "grow" => "@keyframes jadpo-grow{from{--share:0}}",
+            _ => "@keyframes jadpo-count{from{translate:0}}",
+        });
+    }
+    if !moves.is_empty() {
+        out.push_str(&format!(
+            "@media screen and (prefers-reduced-motion:no-preference){{{moves}}}"
+        ));
+    }
+    out
 }
 
 /// The styles that give Jadpo's look `brand`'s shades.

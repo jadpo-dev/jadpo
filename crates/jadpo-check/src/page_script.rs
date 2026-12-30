@@ -3,6 +3,7 @@
 
 use jadpo_db::{Db, Project};
 
+use crate::journeys::components::{self, uses::UseModel};
 use crate::journeys::{ButtonModel, FieldModel, Listing, Shows};
 use crate::lookups::Lookup;
 use crate::types::{Prim, TypeView};
@@ -22,7 +23,8 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
 /// themselves"; chunk PG9), and those with a button whose press is kept while
 /// there is no connection ("Pressing with no connection") or that asks in a
 /// dialog, which an older browser can't open by itself, and those drawn with
-/// a component of the app's own, to begin its script and make its calls, and
+/// a component of the app's own that has a script, to begin it and make its
+/// calls, and
 /// those whose photo follows a choice, to change it at once, or that start
 /// with one made, to put another in the address, and
 /// those with a map, to draw it, and
@@ -38,9 +40,13 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     };
     let of = |item: &str, facts: &[String]| facts.iter().any(|name| timed((item, name)));
     let listed = |rows: &Listing| of(&rows.item, &rows.facts);
+    let begun = |used: &Option<UseModel>| {
+        used.as_ref()
+            .is_some_and(|used| components::has_script(db, project, used))
+    };
     let pages = crate::journeys::models(db, project)
         .filter(|page| {
-            page.component.is_some()
+            begun(&page.component)
                 || matches!(
                     &page.shows,
                     Shows::Record {
@@ -75,7 +81,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
         .filter(|journey| {
             let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);
             let mut forms = journey.form.iter();
-            journey.component.is_some()
+            begun(&journey.component)
                 || forms.any(|form| {
                     form.components().next().is_some()
                         || form.check.as_ref().is_some_and(|check| listed(&check.rows))

@@ -891,3 +891,5 @@ menu
 stars
 # `notices:` in `site:`, what every page says above the site's name (area 22)
 notices
+# A movement of what a page shows, `Motion.rise` (area 22)
+rise

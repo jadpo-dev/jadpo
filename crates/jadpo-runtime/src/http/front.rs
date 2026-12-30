@@ -186,6 +186,10 @@ fn part(
 /// The app's own picture, for a card of the page.
 pub(super) fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
     let own = reader.app.table.pictures.get(held.file as usize)?;
+    // Nothing that shows a card draws an SVG.
+    if own.media == "image/svg+xml" {
+        return None;
+    }
     Some(Card {
         address: own.path.clone(),
         shows: escape_html(&reader.says(&held.words)?),
@@ -233,15 +237,24 @@ pub(super) fn file(request: &Request, pictures: &[AppPicture]) -> Option<Respons
         return None;
     }
     let held = pictures.iter().find(|held| held.path == request.path)?;
+    let mut headers = vec![
+        ("content-type", held.media.as_str()),
+        ("cache-control", "public, max-age=31536000, immutable"),
+        ("x-content-type-options", "nosniff"),
+    ];
+    // Opened by itself an SVG is a page, which could run what is in it.
+    if held.media == "image/svg+xml" {
+        headers.push((
+            "content-security-policy",
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        ));
+    }
     Some(Response {
         status: 200,
-        headers: [
-            ("content-type", held.media.as_str()),
-            ("cache-control", "public, max-age=31536000, immutable"),
-            ("x-content-type-options", "nosniff"),
-        ]
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .to_vec(),
+        headers: headers
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect(),
         body: held.bytes.clone(),
         ..Response::default()
     })

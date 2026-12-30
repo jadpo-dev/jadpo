@@ -428,6 +428,8 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         Step('roadmap covers what isn\'t built', 'docs', [python, 'tools/checks/roadmap_coverage.py', '--check']),
         Step('roadmap coverage check', 'docs', [python, 'tools/checks/roadmap_coverage_test.py']),
         Step('example names', 'lint', [python, 'tools/checks/example_names.py', '--check']),
+        # What a page is sent of Jadpo's own scripts is a copy of them.
+        Step('page scripts are up to date', 'lint', [python, 'tools/checks/page_script.py', '--check']),
         # The workflow `jadpo ci init github` writes passes actionlint, the
         # one fetched by its pinned SHA-256 when none is installed (area 14,
         # "Generated CI").

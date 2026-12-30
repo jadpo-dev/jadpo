@@ -502,7 +502,29 @@ impl Body<'_> {
         let own = |(object, path): &(String, Vec<String>)| {
             object == jadpo_std::files::FILE_LINK && path.as_slice() == ["url"]
         };
-        if let Some(attribute) = host.links.get(&self.span(expr).start)
+        let held_to = host.links.get(&self.span(expr).start);
+        let share = held_to.filter(|name| name.starts_with("data-"));
+        if let Some(attribute) = share {
+            let number = !self.table.is_nullable(&ty)
+                && matches!(
+                    self.table.representation(&ty),
+                    Some(Prim::Int | Prim::Decimal)
+                );
+            if !number {
+                let at = self.span(expr);
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::TEMPLATE_VALUE_INVALID,
+                        format!("`{attribute}` is a number, and this isn't"),
+                    )
+                    .at(at, format!("this is `{ty}`"))
+                    .reason("`data-share` is how much there is, and `data-of` how much there could be. `app.css` is given the share as `--share`, from 0 to 1.")
+                    .next("Write a field that is an `Int` or a `Decimal`, and never `none`"),
+                );
+                return;
+            }
+        }
+        if let Some(attribute) = held_to.filter(|_| share.is_none())
             && !self
                 .facts
                 .fields

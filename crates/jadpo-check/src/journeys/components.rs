@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::Reader;
 use crate::case::{is_lower_snake, to_camel, to_snake};
-use crate::emails::{Host, TemplateHost};
+use crate::emails::{Host, Swap, TemplateHost};
 use crate::lookups::{Lookup, Name};
 use crate::tree;
 use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
@@ -115,6 +115,8 @@ pub struct ComponentRead {
     pub uses: script::ScriptRead,
     /// What its template is, besides its expressions.
     pub drawn: template::TemplateRead,
+    /// The app's own pictures that shows, by path.
+    pub pictures: Vec<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -169,12 +171,32 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
             let mut drawn = template::read(path, record(db, project, path));
             let read_whole = drawn.problems.is_empty();
             reader.out.append(&mut drawn.problems);
+            for shown in &drawn.pictures {
+                let folder = format!("domains/{domain}/pictures/");
+                let at = shown.at.clone();
+                match super::front::find_picture(
+                    db,
+                    project,
+                    &folder,
+                    &shown.name,
+                    at,
+                    str::to_string,
+                ) {
+                    Ok(path) => reader.pictures.push(path),
+                    Err(wrong) => {
+                        let (problem, named) = *wrong;
+                        reader.pictures.extend(named);
+                        reader.out.push(problem);
+                    }
+                }
+            }
             read.drawn = drawn;
             if let Some(model) = read.model.clone().filter(|_| read_whole) {
                 reader.pieces(&read, &model);
             }
         }
         read.problems = reader.out;
+        read.pictures = reader.pictures;
         out.push(read);
     }
     out
@@ -262,7 +284,46 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         document: None,
         plain: Some(read.drawn.plain.clone()),
         links: read.drawn.links.clone(),
+        swaps: swaps(db, project, model, read),
     })
+}
+
+/// Where each of the app's pictures in the template of `read` is served,
+/// with its size, so that nothing moves as it arrives.
+fn swaps(db: &dyn Db, project: Project, model: &ComponentModel, read: &ComponentRead) -> Vec<Swap> {
+    let shown = read.drawn.pictures.iter().filter_map(|shown| {
+        let path = format!("domains/{}/pictures/{}", model.domain, shown.name);
+        let bytes = super::front::picture(db, project, &path)?;
+        let mut text = super::front::served_picture(&path, &bytes)?;
+        if let Some(quote) = shown.sized {
+            let super::front::Drawing { width, height, .. } = super::front::drawing(&bytes)?;
+            text.push_str(&format!(
+                "{quote} width={quote}{width}{quote} height={quote}{height}"
+            ));
+        }
+        Some(Swap {
+            start: shown.at.start,
+            end: shown.at.end,
+            text,
+        })
+    });
+    shown.collect()
+}
+
+/// Whether the component `used` names has something to do in the browser.
+pub fn has_script(db: &dyn Db, project: Project, used: &uses::UseModel) -> bool {
+    find(db, project, &used.domain, &used.name).is_some_and(|read| read.script.is_some())
+}
+
+/// What the app's components ask of its styles: whether one says how much of
+/// something a value is, and the movements they use.
+pub fn moves(db: &dyn Db, project: Project) -> (bool, BTreeSet<String>) {
+    let mut out = (false, BTreeSet::new());
+    for read in reads(db, project) {
+        out.0 |= read.drawn.shares;
+        out.1.extend(read.drawn.motions.iter().cloned());
+    }
+    out
 }
 
 /// Each word a component reads, and what is filled into it: what its
@@ -580,6 +641,7 @@ impl Reader<'_> {
             template: None,
             uses: Default::default(),
             drawn: Default::default(),
+            pictures: Vec::new(),
             problems: Vec::new(),
         };
         let items = self.items(decl.member_list(), "a component", &ITEMS, &LATER);
@@ -903,12 +965,16 @@ impl Reader<'_> {
                 format!("Remove `{path}`, or remove `replaces:`"),
             );
         }
+        // One that only draws needs none.
+        let scripted = read.model.as_ref().is_some_and(|model| {
+            model.replaces.is_none() && !(model.calls.is_empty() && model.settings.is_empty())
+        });
         for (found, extension, what, why) in [
             (
                 &read.script,
                 ".js",
                 "script",
-                "A component's script is what makes it more than a page Jadpo draws; one with nothing to do in the browser is a page with `show:` or `each:`.",
+                "`calls:` and `settings:` are for a component's script, which makes the calls and reads what is set. A component that only draws has neither, and needs no script.",
             ),
             (
                 &read.template,
@@ -917,7 +983,7 @@ impl Reader<'_> {
                 "The template is drawn on the server, so the page can be read before the script runs and without it.",
             ),
         ] {
-            if found.is_none() && (extension == ".html" || part == Some(None)) {
+            if found.is_none() && (extension == ".html" || scripted) {
                 self.report(
                     &rule::COMPONENT_FILE_MISSING,
                     format!("`{}` has no {what}", read.name),

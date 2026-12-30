@@ -184,6 +184,19 @@ fn a_component_has_a_script_and_a_template() {
             "{DECLARED} component.file_missing: `Piles` has no template"
         )]
     );
+    // One that only draws has no script.
+    let calls = "    calls: {\n        move: [errand_id, pile_id]\n    }\n";
+    let settings = "    settings: {\n        piles_on_screen: 3\n    }\n";
+    let used = " {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n        settings: {\n            piles_on_screen: 4\n        }\n    }";
+    let found = with(&[
+        (SCRIPT, "", ""),
+        (DECLARED, calls, ""),
+        (DECLARED, settings, ""),
+        (PAGE, used, ""),
+    ]);
+    // Its script's words are nobody's now.
+    let words = |problem: &String| problem.contains("translation.member_unknown");
+    assert!(found.iter().all(words), "{found:?}");
     // The page that names it and the words it would have are told too.
     let found = with(&[(DECLARED, "", "")]);
     for problem in [
@@ -292,6 +305,45 @@ fn of(path: &str, from: &str, to: &str) -> Vec<String> {
                 .map_or(problem.clone(), str::to_string)
         })
         .collect()
+}
+
+#[test]
+fn a_template_s_shares_movements_and_pictures_are_ones_there_are() {
+    let place = format!("{TEMPLATE} component.template_invalid");
+    for (to, message) in [
+        (
+            "<i data-share=\"{{ pile.title }}\"></i>",
+            format!("{TEMPLATE} template.value_invalid: `data-share` is a number, and this isn't"),
+        ),
+        (
+            "<i data-share=\"{{ pile.title }}%\"></i>",
+            format!("{place}: `data-share=` isn't one number"),
+        ),
+        (
+            "<i data-share=\"3\" data-of=\"many\"></i>",
+            format!("{place}: `data-of=` isn't one number"),
+        ),
+        (
+            "<i data-motion=\"raise\"></i>",
+            format!("{place}: Jadpo has no movement called `raise`"),
+        ),
+        (
+            "<p data-motion=\"count\">1 <b>2</b></p>",
+            format!("{place}: A `<b>` is inside a number that rolls"),
+        ),
+        (
+            "<img src=\"shed.png\" alt=\"\">",
+            "domains/errands/components/piles.html page.part_invalid: `domains/errands/pictures/` holds no `shed.png`".to_string(),
+        ),
+    ] {
+        let found = with(&[(TEMPLATE, TITLE, to)]);
+        assert_eq!(found.first(), Some(&message), "{to}");
+    }
+    let fine = "<b data-motion=\"count\">3</b><i data-motion=\"grow\" data-share=\"3\"></i>";
+    assert_eq!(
+        with(&[(TEMPLATE, TITLE, &format!("{TITLE}{fine}"))]),
+        Vec::<String>::new()
+    );
 }
 
 const PAGE: &str = "domains/errands/pages/see_board.jadpo";

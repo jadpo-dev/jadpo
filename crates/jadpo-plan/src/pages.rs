@@ -209,10 +209,8 @@ pub(crate) fn pages(
 fn served(db: &dyn Db, project: Project, path: &str) -> Option<AppPicture> {
     let bytes = jadpo_check::journeys::picture(db, project, path)?;
     let drawing = jadpo_check::journeys::drawing(&bytes)?;
-    let (name, extension) = path.rsplit('/').next()?.rsplit_once('.')?;
-    let hash = blake3::hash(&bytes).to_hex();
     Some(AppPicture {
-        path: format!("/_jadpo/{}-{}.{extension}", plainly(name), hash.get(..8)?),
+        path: jadpo_check::journeys::served_picture(path, &bytes)?,
         media: drawing.media.to_string(),
         width: drawing.width,
         height: drawing.height,
@@ -225,14 +223,6 @@ fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
     let icon = served(db, project, jadpo_db::SITE_ICON)?;
     let path = icon.path.replace("/_jadpo/icon-", SITE_ICONS);
     Some(AppPicture { path, ..icon })
-}
-
-/// `name` with everything but letters, digits, `-` and `_` left out, so an
-/// address needs nothing of it escaped.
-fn plainly(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .collect()
 }
 
 /// Every picture of its own the app's pages show, each once.
@@ -253,8 +243,38 @@ pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
             }
         }
     }
+    let components = jadpo_check::journeys::components::reads(db, project);
+    let site = jadpo_check::journeys::site(db, project).iter();
+    for path in components
+        .flat_map(|read| &read.pictures)
+        .chain(site.flat_map(|site| &site.pictures))
+    {
+        let held = served(db, project, path);
+        out.extend(held.filter(|held| !out.iter().any(|own| own.path == held.path)));
+    }
     out.extend(site_icon(db, project));
     out
+}
+
+/// The icons of the links on every page: what each is known by in the
+/// page's HTML, and where it is served.
+pub(crate) fn icons(db: &dyn Db, project: Project) -> Vec<(String, String)> {
+    let site = jadpo_check::journeys::site(db, project).as_ref();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for link in site.iter().flat_map(|site| site.links()) {
+        let served = link.icon.as_ref().and_then(|path| {
+            let served = served(db, project, path)?.path;
+            Some((icon_name(&served)?, served))
+        });
+        out.extend(served.filter(|held| !out.contains(held)));
+    }
+    out
+}
+
+/// `basket-1f0c9a2e`, of the icon served at `path`.
+fn icon_name(path: &str) -> Option<String> {
+    let (name, _) = path.strip_prefix("/_jadpo/")?.rsplit_once('.')?;
+    Some(name.to_string())
 }
 
 /// The number of the route `label` names.
@@ -333,6 +353,10 @@ pub(crate) fn site(
                         .as_ref()
                         .and_then(|route| number(table, route)),
                     signed_in: link.shown_to.map(|who| who == Viewer::SignedIn),
+                    icon: match &link.icon {
+                        Some(path) => Some(icon_name(&served(db, project, path)?.path)?),
+                        None => None,
+                    },
                     group: link.name.split_once(".links.").and_then(|(group, _)| {
                         let at = site.groups.iter().position(|held| held == group)?;
                         u32::try_from(at).ok()
@@ -1614,6 +1638,7 @@ impl Page<'_> {
                     count: None,
                     press: None,
                     signed_in: None,
+                    icon: None,
                     group: None,
                 })
             })

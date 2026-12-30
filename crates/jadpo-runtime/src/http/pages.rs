@@ -2152,6 +2152,15 @@ fn own(site: &PageSite, key: &str, locale: u32) -> Option<String> {
 }
 
 /// A button on every page, whose words are `words`, escaped.
+/// The icon in front of the words of `link`, which the page's styles draw in
+/// the colour those have.
+fn icon(link: &PageLink) -> String {
+    let named = link.icon.as_ref();
+    named.map_or_else(String::new, |name| {
+        format!("<i class=\"icon\" data-icon=\"{name}\"></i>")
+    })
+}
+
 fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> String {
     let mut out = format!("<li><form method=\"post\" action=\"{}\">", counts::PRESSED);
     for (name, value) in [(KEY, &now.key), (CSRF, &now.csrf)] {
@@ -2163,8 +2172,9 @@ fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> Stri
         }
     }
     out.push_str(&format!(
-        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{words}</button></form></li>",
-        escape_html(counts::pressed_as(link))
+        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{}{words}</button></form></li>",
+        escape_html(counts::pressed_as(link)),
+        icon(link)
     ));
     out
 }
@@ -2275,7 +2285,9 @@ impl Around {
                     };
                     let drawn = match link.press {
                         Some(_) => every_page_button(link, &words, now),
-                        None => format!("<li><a href=\"{to}\"{mark}>{words}</a></li>"),
+                        None => {
+                            format!("<li><a href=\"{to}\"{mark}>{}{words}</a></li>", icon(link))
+                        }
                     };
                     Some((drawn, link.count.is_some()))
                 })

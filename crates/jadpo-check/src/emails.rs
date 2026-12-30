@@ -294,6 +294,17 @@ pub struct TemplateHost {
     /// For a component's template, where each value starts that is all an
     /// attribute leads to, with the attribute: only a file's own link.
     pub links: BTreeMap<u32, String>,
+    /// For a component's template, what is written in place of some of its
+    /// own text, in order: where one of the app's pictures is served.
+    pub swaps: Vec<Swap>,
+}
+
+/// Text written in place of a template's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swap {
+    pub start: u32,
+    pub end: u32,
+    pub text: String,
 }
 
 impl TemplateHost {
@@ -1305,6 +1316,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             document: None,
             plain: None,
             links: BTreeMap::new(),
+            swaps: Vec::new(),
         });
     }
     if let Some(partial) = analysis.partial_of(path) {
@@ -1317,6 +1329,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             document: None,
             plain: None,
             links: BTreeMap::new(),
+            swaps: Vec::new(),
         });
     }
     let email = analysis.email_of(path)?;
@@ -1340,6 +1353,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         document: None,
         plain: None,
         links: BTreeMap::new(),
+        swaps: Vec::new(),
     })
 }
 
