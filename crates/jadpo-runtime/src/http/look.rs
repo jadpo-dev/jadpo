@@ -140,6 +140,22 @@ mod tests {
                 "{class}"
             );
         }
+        // And the other way about, so that a new part of a page can be
+        // styled from the day it is drawn. `.aside` only moves a link into
+        // the menu on a phone.
+        let rules = LOOK.split('}').filter_map(|rule| rule.rsplit_once('{'));
+        for (selectors, _) in rules {
+            let after_a_dot = selectors.split('.').skip(1);
+            for class in
+                after_a_dot.filter(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()))
+            {
+                let end = class
+                    .find(|c: char| !c.is_ascii_lowercase() && c != '-')
+                    .unwrap_or(class.len());
+                let class = &class[..end];
+                assert!(LOOK_CLASSES.contains(&class) || class == "aside", "{class}");
+            }
+        }
     }
 
     #[test]

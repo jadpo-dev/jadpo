@@ -705,7 +705,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 83] = [
+pub const LOOK_CLASSES: [&str; 86] = [
     "file",
     "attached",
     "columns",
@@ -781,6 +781,9 @@ pub const LOOK_CLASSES: [&str; 83] = [
     "needs",
     "none",
     "photo",
+    "photos",
+    "cost",
+    "brief",
     "price",
     "primary",
     "quiet",
