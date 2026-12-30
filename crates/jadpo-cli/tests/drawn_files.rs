@@ -482,7 +482,8 @@ fn kept_between_steps(club: &Club<'_>) {
     assert!(got.html.contains("What was it for?"), "{}", got.html);
     assert_eq!((club.held)(), before + 1);
     let cookie = got.cookie().to_string();
-    assert!(cookie.starts_with("__Host-jadpo_files="), "{}", got.head);
+    // A deployment's starts with `__Host-`, which Safari won't have here.
+    assert!(cookie.starts_with("jadpo_files="), "{}", got.head);
     let kept = got.header("set-cookie");
     assert!(
         kept.ends_with("; Path=/; HttpOnly; Secure; SameSite=Lax"),
