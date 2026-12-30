@@ -66,7 +66,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
-        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n                cook: \"Cook {name}\"\n                use_up: \"Use up {name}\" {\n                    dialog: \"Use it all up?\"\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_tiles: \"On tiles\" {\n        each: \"{name}\" {\n            show: {\n                minutes: \"Minutes\"\n            }\n            actions: {\n                cook: \"Cook {name}\"\n            }\n        }\n        none: \"No tiles.\"\n    }\n    recipe_tile_card: {\n        quick: \"Quick\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        show: {\n            minutes: \"Minutes\" {\n                hint: \"Not counting <washing up>.\"\n            }\n            name: \"Called\"\n            source: \"From\"\n        }\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
+        "translations {\n    course: {\n        starter: \"Starter\"\n        dinner: \"Dinner\"\n        pudding: \"Pudding\"\n    }\n    see_recipes: \"What to cook\" {\n        say: \"Everything we've made and liked.\"\n        fields: {\n            course: \"Course\" {\n                any: \"Any course\"\n            }\n            vegetarian: \"Vegetarian\" {\n                any: \"Any\"\n            }\n            most_minutes: \"Minutes at most\"\n        }\n        find: \"Find\"\n        found: \"Recipes: {how_many}\"\n        each: \"{name}\" {\n            say: \"{minutes} minutes\"\n            actions: {\n                cook: \"I cooked {name}\"\n            }\n        }\n        none: \"Nothing fits. Try allowing more time.\"\n        more: \"More recipes\"\n    }\n    see_picks: \"Pick a few\" {\n        fields: {\n            courses: \"Courses\"\n            shelf_ids: \"Kept on\" {\n                none: \"There are no shelves.\"\n            }\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        each: \"{name}\" {\n            actions: {\n                time: \"Change {name}\" {\n                    fields: {\n                        minutes: \"Minutes it takes\"\n                        course: \"Course\"\n                    }\n                }\n                cook: \"Cook {name}\"\n                use_up: \"Use up {name}\" {\n                    dialog: \"Use it all up?\"\n                }\n            }\n        }\n        none: \"Nothing fits.\"\n    }\n    see_tiles: \"On tiles\" {\n        each: \"{name}\" {\n            show: {\n                minutes: \"Minutes\"\n            }\n            actions: {\n                cook: \"Cook {name}\"\n            }\n        }\n        none: \"No tiles.\"\n    }\n    work_tiles: \"The worktop\" {\n        card: \"{name}\" {\n            say: \"To cook\"\n        }\n        show: {\n            minutes: \"Minutes\"\n        }\n        actions: {\n            cook: \"Cook {name}\"\n        }\n        none: \"No tiles.\"\n    }\n    recipe_tile_card: {\n        quick: \"Quick\"\n    }\n    see_cards: \"On cards\" {\n        fields: {\n            courses: \"Courses\"\n        }\n        find: \"Find\"\n        sort: \"Sort by\" {\n            name: \"Name\"\n            slowest: \"Slowest first\"\n        }\n        none: \"No card fits.\"\n    }\n    ask_first: \"{name}\" {\n        show: {\n            minutes: \"Minutes\" {\n                hint: \"Not counting <washing up>.\"\n            }\n            name: \"Called\"\n            source: \"From\"\n        }\n        actions: {\n            cook: \"Use it up\" {\n                dialog: \"Use up {name}?\" {\n                    say: \"It can't be undone.\\nNobody else can cook it.\"\n                }\n            }\n            time: \"Change it\" {\n                dialog: \"Change {name}\"\n                fields: {\n                    minutes: \"Minutes it takes\"\n                    course: \"Course\"\n                }\n            }\n        }\n    }\n    show_recipe: \"{name}\" {\n        show: {\n            course: \"Course\"\n            minutes: \"Minutes\"\n            vegetarian: \"Vegetarian\"\n            source: \"From\"\n            times_cooked: \"Times cooked\"\n        }\n        actions: {\n            cook: \"I cooked this\"\n        }\n        links: {\n            all: \"All recipes\"\n        }\n    }\n    recipe_not_found: \"We don't have that recipe.\"\n}\n",
     ),
     (
         "domains/cooking/entities/shelf.jadpo",
@@ -117,12 +117,16 @@ const FILES: &[(&str, &str)] = &[
         "/// Every recipe, on tiles the app draws itself.\npage SeeTiles {\n    path: /tiles\n    load: GET /api/tiles\n    layout: Layout.grid\n    each: {\n        goes_to: /recipes/{recipe_id}\n        show: [minutes]\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n            }\n        }\n    }\n}\n",
     ),
     (
+        "domains/cooking/pages/work_tiles.jadpo",
+        "/// The same tiles, to work from.\nboard WorkTiles {\n    path: /worktop\n    load: GET /api/tiles\n    show: [minutes]\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n        }\n    }\n}\n",
+    ),
+    (
         "domains/cooking/components/recipe_tile_card.jadpo",
         "use cooking/types { RecipeTile }\n\n/// A recipe's tile.\ncomponent RecipeTileCard {\n    replaces: Part.card\n    takes: RecipeTile\n}\n",
     ),
     (
         "domains/cooking/components/recipe_tile_card.html",
-        "{{ if (data.minutes < 40) }}\n<b class=\"quick\">{{ words.quick }}</b>\n{{ /if }}\n<div class=\"actions\">{{ jadpo.buttons }}</div>\n<h2 title=\"{{ data.name }}\">{{ jadpo.name }}</h2>\n",
+        "{{ if (data.minutes < 40) }}\n<b class=\"quick\">{{ words.quick }}</b>\n{{ /if }}\n<div class=\"actions\">{{ jadpo.buttons }}</div>\n<h2 title=\"{{ data.name }}\">{{ jadpo.name }}</h2>\n{{ jadpo.say }}\n",
     ),
     (
         "domains/cooking/pages/see_cards.jadpo",
@@ -214,10 +218,14 @@ fn tiles_are_the_app_s(send: Send<'_>, sql: &dyn Fn(&str)) {
     assert_eq!(tiles.len(), 5, "{html}");
     for tile in &tiles {
         assert_eq!(tile.matches("<form").count(), 1, "{tile}");
-        assert_eq!(tile.matches("<a href=\"/recipes/").count(), 1, "{tile}");
+        assert_eq!(
+            tile.matches("<a data-opens href=\"/recipes/").count(),
+            1,
+            "{tile}"
+        );
         let (buttons, name) = tile.split_once("<h2").expect("its heading");
         assert!(buttons.contains("<div class=\"actions\"><"), "{tile}");
-        assert!(name.contains("<a href=\"/recipes/"), "{tile}");
+        assert!(name.contains("<a data-opens href=\"/recipes/"), "{tile}");
         assert!(!tile.contains("<dt>Minutes</dt>"), "{tile}");
     }
     let quick = tiles.iter().filter(|tile| tile.contains(">Quick</b>"));
@@ -227,6 +235,18 @@ fn tiles_are_the_app_s(send: Send<'_>, sql: &dyn Fn(&str)) {
         quick[0].contains("title=\"Soup &amp; &lt;bread&gt;\""),
         "{html}"
     );
+    // A board's cards are the same ones, each with the one heading its
+    // template writes.
+    let (status, html) = opened("/worktop");
+    assert_eq!(status, 200, "{html}");
+    let cards = html.split("<li class=\"component-recipe-tile-card\">");
+    let cards: Vec<&str> = cards.skip(1).collect();
+    assert_eq!(cards.len(), 5, "{html}");
+    for card in cards {
+        assert_eq!(card.matches("<h2").count(), 1, "{card}");
+        assert!(card.contains("</h2>\n<p>To cook</p>"), "{card}");
+        assert_eq!(card.matches("<form").count(), 1, "{card}");
+    }
     sql("UPDATE recipe SET name = 'Curry' WHERE name LIKE 'Curry%';");
 }
 

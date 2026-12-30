@@ -453,6 +453,7 @@ pub(super) fn laid(
                         ("span", !list.buttons.is_empty()),
                     )?,
                 ),
+                ("say", say(reader, &list.each, &item)?),
                 (
                     "price",
                     match &list.price {
@@ -521,8 +522,8 @@ fn read(app: &App<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value
 }
 
 /// What `row` is called, a link when it opens a page and in `element` when
-/// it doesn't, and the text under that. It has an `id` when its buttons need
-/// one, so a screen reader can say which row each is for.
+/// it doesn't. It has an `id` when its buttons need one, so a screen reader
+/// can say which row each is for.
 pub(super) fn name(
     reader: Reader<'_>,
     each: &PageWords,
@@ -530,13 +531,12 @@ pub(super) fn name(
     row: Row<'_>,
     (element, id): (&str, bool),
 ) -> Option<String> {
-    let words = |entry| reader.said(entry, row.item);
-    let title = escape_html(&words(&each.title)?);
+    let title = escape_html(&reader.said(&each.title, row.item)?);
     let id = match id {
         true => format!(" id=\"row-{}\"", row.at),
         false => String::new(),
     };
-    let mut out = match opens {
+    Some(match opens {
         Some(opens) if names_all(opens, row.sent) => {
             let to = escape_html(&leads_to(opens, row.sent)?);
             let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
@@ -546,11 +546,15 @@ pub(super) fn name(
             }
         }
         _ => format!("<{element}{id}>{title}</{element}>"),
-    };
-    if let Some(say) = &each.say {
-        out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
-    }
-    Some(out)
+    })
+}
+
+/// The text under what `item` is called; empty when there is none.
+pub(super) fn say(reader: Reader<'_>, each: &PageWords, item: &Value) -> Option<String> {
+    Some(match &each.say {
+        Some(say) => format!("<p>{}</p>", escape_html(&reader.said(say, item)?)),
+        None => String::new(),
+    })
 }
 
 /// The link to the rows after those `answered` holds.
