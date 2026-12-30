@@ -403,7 +403,8 @@ pub struct PageList {
 
 /// The app's own component that draws each card in place of Jadpo's (area
 /// 22, "Changing how a card is drawn").
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageCard {
     /// The class of each card: `component-mug-card`.
     pub class: String,
