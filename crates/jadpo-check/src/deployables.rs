@@ -825,6 +825,12 @@ pub enum Via {
     Email,
     /// The batch runs it carries on write or read files there.
     Batches,
+    /// It sends links to files kept there, which its records hold (area 16,
+    /// "Downloading").
+    Links,
+    /// It deletes the files kept there that no record holds any more (area
+    /// 16, "Deleting and erasing").
+    Released,
     /// It counts its routes' rate limits there, the store `rate_limits:`
     /// names (area 16; chunk 8.2m2).
     RateLimits,
@@ -862,6 +868,10 @@ impl Via {
             Via::Reports => "by receiving its devices' reports".to_string(),
             Via::Email => "by sending the app's email".to_string(),
             Via::Batches => "in the batch runs it carries on".to_string(),
+            Via::Links => "by sending links to files kept there".to_string(),
+            Via::Released => {
+                "by deleting the files kept there that no record holds".to_string()
+            }
             Via::RateLimits => "by counting its routes' rate limits there".to_string(),
             Via::ErasureLog => "by keeping the erasure log there".to_string(),
             Via::Exports => "by keeping a data request's exports there".to_string(),
@@ -984,6 +994,39 @@ fn named_by_the_runtime(db: &dyn Db, project: Project, deployable: &Deployable) 
             .filter_map(|operation| operation.decode.as_ref().map(|(_, key)| key.clone())),
     );
     out
+}
+
+/// Whether an answer `deployable` gives holds a `File`, which goes out as a
+/// signed link: a route's or a tool's result, or a failure's `client:`.
+fn sends_links(db: &dyn Db, project: Project, deployable: &Deployable) -> bool {
+    use crate::types::table::TypeView;
+    let lookup = crate::lookups::Lookup::new(db, project);
+    let holds = |ty: &crate::types::Ty| crate::types::holds_file(&lookup, ty);
+    let groups = crate::routes::groups(db, project);
+    groups
+        .routes()
+        .filter(|(group, _)| deployable.serves(&group.api))
+        .any(|(_, route)| {
+            route.output.as_ref().is_some_and(&holds)
+                || route.fails.iter().any(|name| {
+                    let name = lookup.canonical_name(name);
+                    let client = crate::failures::client_fields(
+                        db,
+                        project,
+                        crate::lookups::Name::new(db, name.clone()),
+                    );
+                    lookup.fields(&name).is_some_and(|fields| {
+                        fields
+                            .iter()
+                            .any(|field| client.contains(&field.name) && holds(&field.declared))
+                    })
+                })
+        })
+        || crate::tools::tool_sets(db, project)
+            .iter()
+            .filter(|set| deployable.serves(&set.api))
+            .flat_map(|set| &set.tools)
+            .any(|tool| tool.result.as_ref().is_some_and(&holds))
 }
 
 fn reach(
@@ -1153,6 +1196,22 @@ fn reach(
     let ai = crate::ai::settings(db, project).connection.clone();
     let files = crate::data::connections(db, project).files();
     let model = crate::data::data_model(db, project);
+    // A file a record holds names its store only once it is read, so what
+    // signs its link, or deletes it once nothing holds it, needs each store
+    // the app's records may keep files in, whichever deployable put them
+    // there (area 16, "Downloading").
+    let held = if sends_links(db, project, deployable) {
+        Some(Via::Links)
+    } else if deployable.runs.subscribers {
+        Some(Via::Released)
+    } else {
+        None
+    };
+    if let Some(via) = held {
+        for store in crate::data::held::stores(db, project) {
+            connection(&mut out, store, via.clone());
+        }
+    }
     let mut pending = roots;
     while let Some(key) = pending.pop() {
         if !out.callables.insert(key.clone()) {
