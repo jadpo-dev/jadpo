@@ -54,6 +54,15 @@ pub(super) async fn listed(
     out
 }
 
+/// What comes before the title of a page with a picture: the title is in the
+/// same part as the picture beside it.
+pub(super) const BESIDE: &str = "<div class=\"front\"><div>";
+
+/// What ends that part, after what is said under the title.
+pub(super) fn beside(reader: Reader<'_>, held: &PagePicture) -> Option<String> {
+    Some(format!("</div>{}</div>", picture(reader, held, true)?))
+}
+
 /// What the page of words `page` says and shows; `about` is what it is
 /// about, given the text under its title.
 pub(super) fn body(
@@ -71,9 +80,8 @@ pub(super) fn body(
     let mut inside = format!("{}{buttons}", paragraphs(&say));
     let mut above = String::new();
     if let Some(held) = &page.picture {
-        // The title is in the same part as the picture beside it.
-        above.push_str("<div class=\"front\"><div>");
-        inside.push_str(&format!("</div>{}</div>", picture(reader, held, true)?));
+        above.push_str(BESIDE);
+        inside.push_str(&beside(reader, held)?);
     }
     let mut folded = Vec::new();
     for (at, section) in page.sections.iter().enumerate() {
@@ -163,7 +171,7 @@ fn part(
 }
 
 /// The app's own picture, for a card of the page.
-fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
+pub(super) fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
     let own = reader.app.table.pictures.get(held.file as usize)?;
     Some(Card {
         address: own.path.clone(),

@@ -1141,3 +1141,51 @@ fn a_page_opens_with_what_a_row_had_chosen() {
     let html = at(&open("/purchases?dye_id=mauve"), 200, "Which colour?");
     assert!(!html.contains(" checked"), "{html}");
 }
+
+#[test]
+fn a_page_opens_with_its_first_choice_made() {
+    let changed: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let mut text = text.to_string();
+            if path.ends_with("/choose_coat.jadpo") {
+                let name = "name: DyeView.name\n";
+                assert!(text.contains(name));
+                text = text.replace(
+                    name,
+                    "name: DyeView.name\n                    starts_as: Choice.first\n",
+                );
+            }
+            (*path, text)
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = changed
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let open = |path: &str| {
+        at(
+            &get_with(&root, path, &[("cookie", TOTE)]),
+            200,
+            "Harbour coat",
+        )
+    };
+    // Its sizes are asked for at once, and nothing is wrong yet.
+    let html = open(COAT);
+    has(
+        &html,
+        &[
+            &format!("value=\"{MOSS}\" checked"),
+            " data-opens=\"dye_id\"",
+            "Small",
+            ">Add it</button>",
+        ],
+    );
+    assert_eq!(html.matches(" checked").count(), 1, "{html}");
+    assert!(!html.contains("-wrong"), "{html}");
+    // The address may hold another, with no link that says so.
+    let html = open(&format!("{COAT}?dye_id={SLATE}"));
+    has(&html, &[&format!("value=\"{SLATE}\" checked")]);
+    assert_eq!(html.matches(" checked").count(), 1, "{html}");
+}

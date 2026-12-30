@@ -1358,6 +1358,51 @@ test('the photo someone picked stays while the page is brought up to date', asyn
   });
 });
 
+// A coat whose page starts with a colour chosen, and the sizes of that colour.
+const offered = (dyes, dye, cuts, picked = '') => {
+  const choice = (name, [value, words, left], at, on) => `<div class="choice"><input type="radio" id="add-${name}-${at}" name="${name}" value="${value}"${on === value ? ' checked' : ''}${left === 0 ? ' disabled' : ''}><label for="add-${name}-${at}">${words}${left == null ? '' : ` <span class="left">${left} left</span>`}</label></div>`;
+  const list = (name, all, on) => `<fieldset class="field">${all.map((one, at) => choice(name, one, at, on)).join('')}</fieldset>`;
+  return `<form method="post" data-opens="dye">${list('dye', dyes, dye)}${list('cut', cuts, picked)}<button name="_press" value=".add">Add</button></form>`;
+};
+const DYES = [['moss', 'Moss'], ['slate', 'Slate'], ['rust', 'Rust']];
+const CUTS = {
+  moss: [['m-s', 'Small', 4], ['m-m', 'Medium', 2]],
+  slate: [['s-xs', 'Tiny', 1], ['s-s', 'Small', 3], ['s-m', 'Medium', 9]],
+  rust: [['r-s', 'Small', 5], ['r-m', 'Medium', 0]],
+};
+const TICKED = '[...document.querySelectorAll("input:checked")].map((field) => field.value).join(" ")';
+
+test('another colour brings its own sizes, and is in the address', async () => {
+  const coat = ({ url }, response) => {
+    const dye = new URL(url, site).searchParams.get('dye') ?? 'moss';
+    drawn(response, offered(DYES, dye, CUTS[dye]));
+  };
+  await on(coat, async (tab) => {
+    await tab.click('#add-cut-1');
+    assert.equal(await tab.see(TICKED), 'moss m-m');
+    await tab.click('#add-dye-1');
+    // The size stays by its name, though it is another record.
+    await tab.sees(`${TICKED} === 'slate s-m'`);
+    assert.equal(await tab.see('new URL(location).searchParams.get("dye")'), 'slate');
+    assert.equal(await tab.see('document.activeElement.value'), 'slate');
+    // One that has sold out in this colour is chosen again.
+    await tab.click('#add-dye-2');
+    await tab.sees('document.querySelector("[value=r-s]")');
+    assert.equal(await tab.see(TICKED), 'rust');
+  });
+});
+
+test('what someone picked stays picked when its place in the list moves', async () => {
+  let dyes = DYES;
+  await on((_, response) => drawn(response, offered(dyes, '', [])), async (tab) => {
+    await tab.click('#add-dye-1');
+    dyes = [['fern', 'Fern'], ...DYES];
+    await tab.see('jadpo.refresh()');
+    await tab.sees('document.querySelector("[value=fern]")');
+    assert.equal(await tab.see(TICKED), 'slate');
+  });
+});
+
 test('a page with no photo of its own shows the one picked', async () => {
   const inside = () => colours('', '').replace(/<template>.*?<\/template>/, '<template></template>');
   await on(pictured(inside), async (tab) => {
@@ -1397,6 +1442,24 @@ test('who is signed in is brought up to date in the header, and a menu stays ope
     assert.equal(await tab.see(ends), 'Coats,Sign in');
     assert.equal(await tab.see('document.querySelector("details").open'), true);
     assert.equal(await tab.see('document.activeElement.id'), 'menu');
+  });
+});
+
+test('a row that slides has arrows while there is more of it', async () => {
+  const row = (many) => `<div class="across"><ul style="display:grid;grid:auto/auto-flow 300px;overflow-x:auto;width:600px;margin:0;padding:0">${'<li>One</li>'.repeat(many)}</ul><div class="arrows" hidden><button type="button" value="-1">Back</button><button type="button" value="1">On</button></div></div>`;
+  let many = 4;
+  await on((_, response) => drawn(response, row(many)), async (tab) => {
+    const off = '[...document.querySelectorAll(".arrows > button")].map((held) => held.disabled).join(" ")';
+    assert.equal(await tab.see('document.querySelector(".arrows").hidden'), false);
+    assert.equal(await tab.see(off), 'true false');
+    await tab.click('.arrows > button:last-child');
+    await tab.sees('document.querySelector(".across > ul").scrollLeft > 500');
+    await tab.click('.arrows > button:last-child');
+    await tab.sees(`${off} === 'false true'`);
+    // Fewer rows fit, and there is nowhere to go.
+    many = 2;
+    await tab.see('jadpo.refresh()');
+    await tab.sees('document.querySelector(".arrows").hidden');
   });
 });
 

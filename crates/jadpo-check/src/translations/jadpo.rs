@@ -139,6 +139,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
         if site.breadcrumbs {
             out.insert(Feature::Trail);
         }
+        if site.notices.len() > 1 {
+            out.insert(Feature::Notices);
+        }
         if languages(db, project).len() > 1 {
             out.insert(Feature::Languages);
         }
@@ -150,6 +153,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
         if crate::journeys::any_leads_out(db, project, what) {
             out.insert(feature);
         }
+    }
+    if crate::journeys::models(db, project).any(|page| page.slides()) {
+        out.insert(Feature::Sliding);
     }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);

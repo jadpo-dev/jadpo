@@ -48,6 +48,16 @@ pub const ITEMS: [&str; 19] = [
     "links",
 ];
 
+/// The address on another site that `member` is, such as a shop's page on a
+/// social network.
+fn away(member: &ast::Member) -> Option<String> {
+    let written = tree::written(ast::AstNode::syntax(&member.value()?));
+    let address = written.strip_prefix('"')?.strip_suffix('"')?;
+    let host = address.strip_prefix("https://")?.split('/').next()?;
+    let plain = !address.contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\\' | '{'));
+    (plain && host.contains('.') && !host.contains('@')).then(|| address.to_string())
+}
+
 /// How a page lays out what it says at length, `Layout.tabs`. Only
 /// `layout:` reads it, so an app may still have a `Layout` of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,6 +70,8 @@ pub enum Layout {
     Columns,
     /// A list's rows as cards side by side, each under its picture.
     Grid,
+    /// Those cards in one row, which slides sideways.
+    Row,
     /// A list's rows as what people wrote to each other.
     Messages,
 }
@@ -68,7 +80,7 @@ impl Layout {
     /// Whether it lays out the rows of a list, and not what a page says at
     /// length.
     pub fn of_rows(self) -> bool {
-        matches!(self, Layout::Grid | Layout::Messages)
+        matches!(self, Layout::Grid | Layout::Row | Layout::Messages)
     }
 
     fn written(self) -> &'static str {
@@ -77,6 +89,7 @@ impl Layout {
             Layout::Tabs => "Layout.tabs",
             Layout::Columns => "Layout.columns",
             Layout::Grid => "Layout.grid",
+            Layout::Row => "Layout.row",
             Layout::Messages => "Layout.messages",
         }
     }
@@ -90,12 +103,13 @@ const LAYOUT: OneOf<'static, Layout> = OneOf {
         ("tabs", Layout::Tabs),
         ("columns", Layout::Columns),
         ("grid", Layout::Grid),
+        ("row", Layout::Row),
         ("messages", Layout::Messages),
     ],
     usual: "accordion",
     says: "how the page is laid out",
     not: "not a layout",
-    reason: "`Layout.accordion` closes each part under its heading until someone opens it, `Layout.tabs` puts their headings side by side with one part open, and `Layout.columns` puts the parts themselves side by side. `Layout.grid` and `Layout.messages` are for a list's rows.",
+    reason: "`Layout.accordion` closes each part under its heading until someone opens it, `Layout.tabs` puts their headings side by side with one part open, and `Layout.columns` puts the parts themselves side by side. `Layout.grid`, `Layout.row` and `Layout.messages` are for a list's rows.",
 };
 
 /// What a page has only when it loads something.
@@ -146,6 +160,8 @@ impl Viewer {
 pub struct Link {
     pub name: String,
     pub segments: Vec<Segment>,
+    /// The address on another site it leads to instead.
+    pub away: Option<String>,
     /// What the page's own record gives it, when it is about that record.
     pub opens: Option<Opens>,
     /// The button it looks like, when it looks like one.
@@ -261,11 +277,8 @@ pub enum Shows {
     /// A list its component draws: what each item is, and what asks for the
     /// items after those shown.
     Drawn { item: String, after: Option<String> },
-    /// Words alone, with a picture beside them and sections under them.
-    Words {
-        picture: Option<Picture>,
-        sections: Vec<Section>,
-    },
+    /// Words alone, and sections under them.
+    Words { sections: Vec<Section> },
 }
 
 /// One page, without positions.
@@ -288,6 +301,8 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The app's own picture beside its title, on a page of words or a list.
+    pub picture: Option<Picture>,
     /// The stages its record has been through.
     pub timeline: Option<Timeline>,
     /// A chart of the rows it lists.
@@ -750,7 +765,8 @@ impl<'a> Reader<'a> {
                     found: None,
                     keeps: false,
                     sort: Vec::new(),
-                    shows: Shows::Words { picture, sections },
+                    shows: Shows::Words { sections },
+                    picture,
                     timeline: None,
                     chart: None,
                     component: None,
@@ -761,27 +777,14 @@ impl<'a> Reader<'a> {
             }
             return read;
         };
-        for (item, what, next) in [
-            (
-                "sections",
+        if let Some((_, span)) = get("sections") {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` is for a page that loads nothing",
+                (span, "this page has a `load:`"),
                 "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
                 "Remove `sections:`, or put them on a page of their own and link to it",
-            ),
-            (
-                "picture",
-                "`picture:` is the app's own, the same for everyone, and a page with a `load:` shows what its route returns.",
-                "Write `photo:` to show a `File` its route returns, or remove `picture:`",
-            ),
-        ] {
-            if let Some((_, span)) = get(item) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("`{item}:` is for a page that loads nothing"),
-                    (span, "this page has a `load:`"),
-                    what,
-                    next,
-                );
-            }
+            );
         }
         read.at = member
             .value()
@@ -1052,6 +1055,20 @@ impl<'a> Reader<'a> {
             }
         };
         let listed = matches!(shows, Shows::List { .. } | Shows::Drawn { .. });
+        let picture = match get("picture") {
+            Some((_, span)) if !listed => {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    "`picture:` is for a list, or a page that loads nothing",
+                    (span, if boards { "a board" } else { "this page shows one record" }),
+                    "`picture:` is the app's own, the same for everyone, beside the title of a page of words or of a list.",
+                    "Write `photo:` to show a `File` its route returns, or remove `picture:`",
+                );
+                None
+            }
+            Some((member, key)) => self.picture(member, key),
+            None => None,
+        };
         let found = match get("found") {
             Some((_, span)) if !listed => {
                 self.report(
@@ -1077,6 +1094,7 @@ impl<'a> Reader<'a> {
                 found,
                 keeps,
                 shows,
+                picture,
                 timeline,
                 chart,
                 sort,
@@ -1102,11 +1120,11 @@ impl<'a> Reader<'a> {
         let (member, key) = written?;
         let layout = self.one_of(member, key.clone(), &LAYOUT)?;
         let needs = match (layout, row) {
-            (Layout::Grid, Some(_)) => return Some((layout, None)),
+            (Layout::Grid | Layout::Row, Some(_)) => return Some((layout, None)),
             (Layout::Messages, Some(row)) => {
                 return Some((layout, Some(self.written_by(key, row)?)));
             }
-            (Layout::Grid | Layout::Messages, None) => {
+            (Layout::Grid | Layout::Row | Layout::Messages, None) => {
                 let written = layout.written();
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -1123,7 +1141,7 @@ impl<'a> Reader<'a> {
                     &rule::PAGE_PART_INVALID,
                     format!("`{written}` is for words, and this page is a list"),
                     (key, "not how rows are laid out"),
-                    "A list's rows can be `Layout.grid`, cards side by side, or `Layout.messages`, what people wrote to each other.",
+                    "A list's rows can be `Layout.grid`, cards side by side, `Layout.row`, one row of them that slides, or `Layout.messages`, what people wrote to each other.",
                     "Write `layout: Layout.grid`, or remove it",
                 );
                 return None;
@@ -1858,6 +1876,10 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let key = self.span(&name);
+            // A heading in the footer, whose links are read on their own.
+            if every_page && super::every_page::held(&entry).is_some() {
+                continue;
+            }
             if out.iter().any(|held| held.name == text) {
                 self.report(
                     &rule::PAGE_LINK_INVALID,
@@ -1939,6 +1961,7 @@ impl<'a> Reader<'a> {
                     out.push(Link {
                         name: text,
                         segments: opens.segments.clone(),
+                        away: None,
                         opens: Some(opens),
                         look,
                         count: None,
@@ -1952,6 +1975,32 @@ impl<'a> Reader<'a> {
                 Some((member, key)) => ("goes_to", member, key),
                 None => (text.as_str(), entry, key),
             };
+            if every_page
+                && on_press.is_none()
+                && let Some(away) = away(&entry)
+            {
+                if count.is_some() {
+                    self.report(
+                        &rule::PAGE_LINK_INVALID,
+                        format!("`{text}` leads to another site, and counts something"),
+                        (key, "another site"),
+                        "`count:` says how many there are of what one of the app's own pages shows.",
+                        "Remove `count:`",
+                    );
+                    continue;
+                }
+                out.push(Link {
+                    name: text,
+                    segments: Vec::new(),
+                    away: Some(away),
+                    opens: None,
+                    look,
+                    count: None,
+                    on_press: None,
+                    shown_to,
+                });
+                continue;
+            }
             let Some((segments, span)) = self.leads_to(named, &entry, key) else {
                 continue;
             };
@@ -1977,6 +2026,7 @@ impl<'a> Reader<'a> {
             out.push(Link {
                 name: text,
                 segments,
+                away: None,
                 opens: None,
                 look,
                 count,

@@ -166,12 +166,21 @@ impl Answers {
 
     /// What `fields` start as, for a button on the record or the row that was
     /// `sent`.
-    pub fn starting(fields: &[PageField], sent: &serde_json::Value) -> Self {
+    pub fn starting(fields: &[PageField], sent: &serde_json::Value, listed: &Listed) -> Self {
         let text = super::listing::text;
         let mut out = Vec::new();
         for asked in fields {
             let held = asked.starts_as.as_ref().and_then(|held| sent.get(held));
             let name = &asked.name;
+            if starts_first(asked) {
+                let mut found = choices_of(listed, name).iter();
+                out.extend(
+                    found
+                        .find(|one| !one.gone)
+                        .map(|one| (name.clone(), one.id.clone())),
+                );
+                continue;
+            }
             match held {
                 None | Some(serde_json::Value::Null) => {}
                 Some(serde_json::Value::Array(all)) => {
@@ -271,6 +280,11 @@ fn chosen_from(asked: &PageField) -> Option<&PageChoices> {
         Asks::Basket(basket) => Some(&basket.choices),
         _ => None,
     }
+}
+
+/// Whether `asked` starts as the first of what it is chosen from.
+pub(super) fn starts_first(asked: &PageField) -> bool {
+    matches!(&asked.asks, Asks::Record(choices) if choices.first)
 }
 
 /// The answers that what `asked` is chosen from depends on.

@@ -114,12 +114,22 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
         &nothing,
         "What the site is called, at the top of every page.".to_string(),
     );
-    say(
-        format!("{SITE}.notice"),
-        Kind::PageText,
-        &nothing,
-        "What is said to everyone above the site's name, such as an offer.".to_string(),
-    );
+    if read.notices.is_empty() {
+        say(
+            format!("{SITE}.notice"),
+            Kind::PageText,
+            &nothing,
+            "What is said to everyone above the site's name, such as an offer.".to_string(),
+        );
+    }
+    for group in &read.groups {
+        say(
+            format!("{SITE}.footer.{group}"),
+            Kind::PageWords,
+            &nothing,
+            format!("The heading of the links `{group}` in the footer of every page."),
+        );
+    }
     if read.search.is_some() {
         say(
             format!("{SITE}.search"),
@@ -128,9 +138,10 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
             "What the search at the top of every page is for.".to_string(),
         );
     }
-    for (place, links) in PLACES
-        .iter()
-        .zip([&read.header, &read.sidebar, &read.footer])
+    for (place, links) in
+        PLACES
+            .iter()
+            .zip([&read.header, &read.sidebar, &read.footer, &read.notices])
     {
         for link in links {
             say(
@@ -664,6 +675,14 @@ fn general_words(
             format!("The link to the rows after those the page `{page}` shows."),
         );
     }
+    if model.picture.is_some() {
+        say(
+            format!("{key}.picture"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the picture on the page `{page}` shows, for whoever can't see it."),
+        );
+    }
     match &model.shows {
         Shows::List { .. } => {}
         Shows::Board(board) => {
@@ -673,17 +692,7 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
-        Shows::Words { picture, sections } => {
-            if picture.is_some() {
-                say(
-                    format!("{key}.picture"),
-                    Kind::PageWords,
-                    &nothing,
-                    format!(
-                        "What the picture on the page `{page}` shows, for whoever can't see it."
-                    ),
-                );
-            }
+        Shows::Words { sections } => {
             for held in sections {
                 let section = &held.name;
                 let key = format!("{key}.sections.{section}");

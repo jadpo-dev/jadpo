@@ -230,6 +230,43 @@ fn an_answer_that_may_be_missing_gives_nothing() {
 }
 
 #[test]
+fn a_choice_starts_as_the_first_there_is() {
+    let dye = "                    name: DyeView.name\n";
+    let first = format!("{dye}                    starts_as: Choice.first\n");
+    assert_eq!(problems(&[(dye, &first)]), Vec::<String>::new());
+
+    let invalid = "domains/coats/pages/choose_coat.jadpo journey.form_invalid: ";
+    // Its list waits for another answer.
+    let cut = "                    name: CutView.name\n";
+    let changed = format!("{cut}                    starts_as: Choice.first\n");
+    assert_eq!(
+        problems(&[(cut, &changed)]),
+        [format!(
+            "{invalid}`cut_id` is asked only once `dye_id` is answered"
+        )]
+    );
+    // It is typed, not chosen.
+    let asked = format!(
+        "{CUT}                count: {{\n                    starts_as: Choice.first\n                }}\n"
+    );
+    let found = problems(&[
+        (
+            "    cut_id: Cut.id\n",
+            "    cut_id: Cut.id\n    count: Int\n",
+        ),
+        (CUT, &asked),
+        (
+            "                    cut_id: \"Size\" {",
+            "                    count: \"How many\"\n                    cut_id: \"Size\" {",
+        ),
+    ]);
+    assert_eq!(
+        found,
+        [format!("{invalid}`count` has no first choice to start as")]
+    );
+}
+
+#[test]
 fn an_answer_with_no_choices_is_asked_for_beside_one_that_has_them() {
     let count = "    cut_id: Cut.id\n";
     let asked = format!("{CUT}                count: {{}}\n");

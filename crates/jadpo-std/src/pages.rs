@@ -159,9 +159,16 @@ pub struct PageSite {
     #[serde(default)]
     pub sidebar: Vec<PageLink>,
     pub footer: Vec<PageLink>,
+    /// Those above the site's name, which take turns.
+    #[serde(default)]
+    pub notices: Vec<PageLink>,
+    /// The headings that some of the footer's links are under.
+    #[serde(default)]
+    pub groups: Vec<TranslationEntry>,
     /// Jadpo's own words for getting around: `page_menu` when a narrow
     /// screen folds links away, `page_skip`, `page_language` when there is a
-    /// language to pick, and `page_breadcrumbs`.
+    /// language to pick, `page_breadcrumbs`, `page_home` and
+    /// `page_notices_stop`.
     pub own: FormWords,
     /// Whether a page leads to those above it.
     #[serde(default)]
@@ -180,10 +187,11 @@ pub struct PageSite {
 }
 
 impl PageSite {
-    /// Its links, those of the header first, then the sidebar's and the
-    /// footer's.
+    /// Its links, those of the header first, then the sidebar's, the
+    /// footer's and the notices.
     pub fn links(&self) -> impl Iterator<Item = &PageLink> {
-        self.header.iter().chain(&self.sidebar).chain(&self.footer)
+        let sides = self.header.iter().chain(&self.sidebar);
+        sides.chain(&self.footer).chain(&self.notices)
     }
 }
 
@@ -216,6 +224,9 @@ pub struct PageLink {
     /// Whether it is for people signed in, or only for those who aren't;
     /// `None` for everyone.
     pub signed_in: Option<bool>,
+    /// Which of the footer's headings it is under.
+    #[serde(default)]
+    pub group: Option<u32>,
 }
 
 /// How many there are of what a link on every page leads to.
@@ -333,6 +344,8 @@ pub enum PageLayout {
 pub enum PageRows {
     /// Cards side by side.
     Grid,
+    /// Those cards in one row, which slides sideways.
+    Row,
     /// What people wrote to each other: the field that says who wrote each.
     Messages(String),
 }
@@ -635,6 +648,9 @@ pub struct PageChoices {
     /// The app's own component they are drawn with, beside Jadpo's.
     #[serde(default)]
     pub component: Option<Box<PageComponent>>,
+    /// Whether the first that can be chosen is, to begin with.
+    #[serde(default)]
+    pub first: bool,
     /// What is said when there is nothing to choose.
     pub none: TranslationEntry,
 }
@@ -705,7 +721,11 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 83] = [
+pub const LOOK_CLASSES: [&str; 90] = [
+    "across",
+    "arrows",
+    "turns",
+    "groups",
     "file",
     "attached",
     "columns",
@@ -781,6 +801,9 @@ pub const LOOK_CLASSES: [&str; 83] = [
     "needs",
     "none",
     "photo",
+    "photos",
+    "cost",
+    "brief",
     "price",
     "primary",
     "quiet",

@@ -102,6 +102,10 @@ pub enum Feature {
     Map,
     /// `site: { breadcrumbs: true }`.
     Trail,
+    /// Several of `site: { notices: }`, which take turns.
+    Notices,
+    /// Rows laid out as `Layout.row`.
+    Sliding,
 }
 
 impl Feature {
@@ -138,6 +142,8 @@ impl Feature {
             Feature::PageFiles => "Files on a page",
             Feature::Map => "Places on a map",
             Feature::Trail => "Where a page is",
+            Feature::Notices => "Notices that take turns",
+            Feature::Sliding => "Rows that slide",
         }
     }
 
@@ -173,6 +179,8 @@ impl Feature {
             Feature::PageFiles => "page_files",
             Feature::Map => "map",
             Feature::Trail => "trail",
+            Feature::Notices => "notices",
+            Feature::Sliding => "sliding",
         }
     }
 
@@ -208,10 +216,12 @@ impl Feature {
             Feature::PageFiles => "a page shows a file",
             Feature::Map => "a page shows a place",
             Feature::Trail => "every page shows what is above it",
+            Feature::Notices => "every page has several notices",
+            Feature::Sliding => "a page has a row that slides",
         }
     }
 
-    pub const ALL: [Feature; 29] = [
+    pub const ALL: [Feature; 31] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -241,6 +251,8 @@ impl Feature {
         Feature::PageFiles,
         Feature::Map,
         Feature::Trail,
+        Feature::Notices,
+        Feature::Sliding,
     ];
 }
 
@@ -378,7 +390,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 130] = [
+pub static MESSAGES: [Message; 134] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1251,6 +1263,34 @@ pub static MESSAGES: [Message; 130] = [
         &[],
         "What a screen reader calls the links to the pages above this one.",
         "Breadcrumbs",
+    ),
+    message(
+        "page_home",
+        Feature::Trail,
+        &[],
+        "The link to the app's front page, before those to the pages above this one.",
+        "Home",
+    ),
+    message(
+        "page_notices_stop",
+        Feature::Notices,
+        &[],
+        "What stops the notices above the site's name taking turns.",
+        "Stop the messages changing",
+    ),
+    message(
+        "page_row_back",
+        Feature::Sliding,
+        &[],
+        "The button that slides a row back, for whoever can't see its arrow.",
+        "Previous",
+    ),
+    message(
+        "page_row_on",
+        Feature::Sliding,
+        &[],
+        "The button that slides a row on, for whoever can't see its arrow.",
+        "Next",
     ),
 ];
 

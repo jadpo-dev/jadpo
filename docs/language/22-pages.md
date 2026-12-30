@@ -540,7 +540,8 @@ fields: {
 ```
 
 `starts_as:` names a field of what the page's route returns or, for a button on
-a row, of the row. A field with choices has it beside its `from:`.
+a row, of the row. A field with choices has it beside its `from:`, and can
+[start with the first of them](#starting-with-the-first) instead.
 
 `needs:` may also name a `Bool` of a list's rows, as in
 `needs: OrderLineView.packed`. Then it has to be true for every row.
@@ -702,6 +703,30 @@ translations {
 ```
 
 Take the word out and the line goes.
+
+To say several things, or to lead somewhere, list them in `site:` instead, each
+with the page that says more:
+
+```jadpo fragment
+application {
+    site: {
+        notices: {
+            delivery: /delivery
+            sale: /mugs
+        }
+    }
+}
+```
+
+Their words are under `notices:`, where `notice:` was. Two or more take turns, six
+seconds each, and there are at most four.
+
+- **They wait** while someone points at one or reaches it from a keyboard, and
+  the button beside them stops them for good. `page_notices_stop` is what a
+  screen reader calls it.
+- **For someone whose device asks for less movement,** they are all there at
+  once.
+- **Say anything that matters elsewhere too.** Someone may leave before its turn.
 
 ### Asking about cookies
 
@@ -1629,6 +1654,25 @@ It is for a page about one record, a journey's page and a board's own fields. In
 a row of a list it would be repeated in every one, so a row has none.
 **Say what everyone needs to know on the page itself.** Few people open a hint.
 
+### A picture over a list
+
+`picture:` gives a list a large top, with the page's title and `say:` beside a
+picture of the app's own:
+
+```jadpo fragment
+page SeeRecipes {
+    path: /recipes
+    load: GET /api/recipes
+    picture: "onions.webp"
+}
+```
+
+It is written, and said for people who can't see it, as [a front
+page's](#a-front-page) is. What people filter and sort by, and the rows, come under
+it. It is the same whatever the list holds. A page about one record shows [a photo
+of it](#photos) instead, and `picture:` there, or on a board, is
+[`page.part_invalid`](../errors/page.part_invalid.md).
+
 ### How many there are
 
 `found:` names a route that counts what the list has, and the page says it above
@@ -1677,7 +1721,8 @@ show_recipe: "{name}" {
 - **A journey isn't described,** nor is a form, since they are about one person's
   order or request.
 - **The card has the page's picture:** its [`photo:`](#photos), or the
-  [`picture:`](#a-front-page) of a page of words. There is nothing to write.
+  [`picture:`](#a-front-page) of a page of words or a list. There is nothing to
+  write.
 
 A card needs the picture's whole address, so your app has to say where it is.
 An app that signs people in has said so already, in the `origin:` of its
@@ -2033,7 +2078,7 @@ page Home {
 | `phone: "stove_tall.webp"` | Another shown in its place on a narrow screen, such as a taller one. Without it, write `picture: "stove.webp"`. |
 | `sections: {` | Its parts, in order. A block says what else each has besides words. |
 | `load: GET /api/recipes` | Shows the records this route lists, as many as it returns. |
-| `each: {` | What each one opens, and its `photo:` and `show:`, as on [a page that lists records](#general-pages). |
+| `each: {` | What each one opens, and its `photo:`, `price:` and `show:`, as on [a page that lists records](#general-pages). |
 | `picture: "onions.webp"` | Puts a picture beside the section's words. |
 
 What a picture shows is said with the other words, for people who can't see it:
@@ -2142,6 +2187,7 @@ tabs](#folding-and-tabs).
 |---|---|---|
 | `layout: Layout.columns` | Its sections, or the texts it shows of a record, side by side | A page of words, or one about a record |
 | `layout: Layout.grid` | A list's rows, as cards under their pictures | One whose route returns a list, or about a record that has `rows:` |
+| `layout: Layout.row` | Those cards in one row, which slides sideways | The same, or a section that lists records |
 | `layout: Layout.messages` | A list's rows, as what people wrote to each other | The same |
 
 ### Columns
@@ -2175,6 +2221,28 @@ page SeeLamps {
 A phone has two cards in a row, and a wide screen as many as fit. A grid is for
 rows people choose by their picture. When they compare facts, leave `layout:`
 out and the list is [a table](#a-list-as-a-table).
+
+### A row that slides
+
+A front page often has a row of things to look along, more than fit. `layout:
+Layout.row` in the section makes one:
+
+```jadpo fragment
+page Home {
+    path: /
+    sections: {
+        newest: {
+            load: GET /api/recipes
+            layout: Layout.row
+        }
+    }
+}
+```
+
+People swipe along it, or press the arrows under it. The arrows are there only
+while there is more to see, and need [Jadpo's script](#pages-with-a-script); with
+no JavaScript the row still slides. `page_row_back` and `page_row_on` are what a
+screen reader calls them.
 
 ### Messages
 
@@ -2833,10 +2901,49 @@ page ChooseCoat {
 - **The colour's words describe it,** for someone who can't see it: those of
   `photo:` under `dye_id`.
 - **The page's address stays the same,** so sharing it opens the page with
-  nothing chosen.
+  nothing chosen, unless [the page starts with one](#starting-with-the-first).
 - **Only a page about one record** has a photo that follows a choice. Naming an
   answer the page doesn't ask for, or one whose choices have no `photo:`, is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Starting with the first
+
+A shop's page often opens with a colour chosen and its sizes in sight.
+`starts_as: Choice.first` chooses the first the route lists:
+
+```jadpo fragment
+page ShowCoat {
+    path: /coats/{coat_id}
+    load: GET /api/coats/{coat_id}
+    actions: {
+        add: {
+            on_press: POST /api/totes/{tote_id}/lines
+            fields: {
+                dye_id: {
+                    from: GET /api/coats/{coat_id}/dyes
+                    name: DyeView.name
+                    photo: DyeView.photo
+                    starts_as: Choice.first
+                }
+            }
+        }
+    }
+}
+```
+
+- **What depends on it is asked for at once,** so the page shows that colour's
+  sizes without a press of Continue.
+- **Choosing another brings its own sizes,** by [Jadpo's
+  script](#pages-with-a-script). A size already chosen stays if the new colour
+  has one of the same name that hasn't sold out. With no JavaScript, pressing
+  the button asks for a size in the new colour.
+- **What they choose is in the page's address,** so a link they share, or the
+  page loaded again, opens with it.
+- **It is for one choice from a list** that waits for no other answer. On any
+  other it is
+  [`journey.form_invalid`](../errors/journey.form_invalid.md).
+
+Leave it out where people should stop and choose, such as who a payment goes to.
 
 ### Opening a page with a choice made
 
@@ -2919,6 +3026,40 @@ translations {
   `page_menu`, which you can reword.
 - **Both parts are optional.** `site: {}` gives every page the name alone. What
   else `site:` can hold is under [Getting around](#getting-around).
+
+### Links under headings
+
+A footer with more than a few links reads better in lists, each under a heading.
+`links:` under a name makes one:
+
+```jadpo fragment
+application {
+    site: {
+        footer: {
+            orders: {
+                links: {
+                    delivery: /delivery
+                    returns: /returns
+                }
+            }
+            follow: {
+                links: {
+                    pictures: "https://pictures.example/mug-shop"
+                }
+            }
+            terms: /terms
+        }
+    }
+}
+```
+
+The words nest the same way: `orders: "Orders" { links: { delivery: "Delivery" } }`.
+The lists are side by side, two across on a phone, and a link with no heading
+comes under them all.
+
+A link on every page can lead to another site, such as the app's page on a social
+network. Its address is written in full, and starts with `https://`. Only the
+footer has headings.
 
 ### Links for whoever is signed in
 
@@ -3082,8 +3223,9 @@ Jadpo tells which pages are above another by their addresses. Above
 app has a page there. A page with none above it has no breadcrumbs.
 
 Each is called what a link on every page to the same address calls it. With no
-such link it is the page's own title. A title that writes a field, such as
-`"{name}"`, is left out, because the page above hasn't been loaded.
+such link it is the page's own title, and the front page, `/`, is "Home". A title
+that writes a field, such as `"{name}"`, is left out, because the page above
+hasn't been loaded.
 
 ### A search on every page
 
@@ -3118,7 +3260,8 @@ reader reads it out. Every app with `site:` has it.
 
 The words Jadpo says here are [its own](10-configuration-and-time.md#jadpos-and-packages-text),
 which you can reword: `page_skip`, and what a screen reader calls the breadcrumbs
-and the languages, `page_breadcrumbs` and `page_language`.
+and the languages, `page_breadcrumbs` and `page_language`. The front page's name
+in the breadcrumbs is `page_home`.
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->
@@ -5738,10 +5881,10 @@ classes, which stay the same from release to release:
 | `.answers` | Every answer, before it is sent |
 | `.facts` | The fields a page shows, each beside its name |
 | `.find`, `.rows`, `.more` | What a list is searched by, its rows, and the link to the next ones |
-| `.done`, `.notice` | What a press did, and what every page says above the site's name |
+| `.done`, `.notice`, `.turns` | What a press did, what every page says above the site's name, and several of those that take turns |
 | `.filters` | What folds a list's search away on a phone |
 | `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
-| `.site`, `.home`, `.nav`, `.foot` | The top of every page, the site's name in it, its links, and the foot of every page |
+| `.site`, `.home`, `.nav`, `.foot`, `.groups` | The top of every page, the site's name in it, its links, the foot of every page, and the lists under headings there |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.photos` | Several pictures of a record, and the small ones under them |
 | `.cost` | What a record costs, with its old price in an `s` |
@@ -5751,6 +5894,7 @@ classes, which stay the same from release to release:
 | `.picture` | One of the app's own pictures |
 | `.component-<name>`, and the classes it writes | [A component](#an-apps-own-components) of the app's own: `ErrandPiles` is `.component-errand-piles`. |
 | `.found` | How many a list has |
+| `.across`, `.arrows` | A row that slides, and the arrows under it |
 | `.records` | A list drawn as a table |
 | `.grid`, `.messages`, `.own` | A list's `.rows` as cards, or as messages, and one of the reader's own |
 | `.attached` | A link to a file |

@@ -196,7 +196,7 @@ pub(super) async fn answer(
         // What a link has chosen is as if it had been, and pressed on from.
         let chosen = refused.is_none() && response.status == 200;
         if chosen && let Some(now) = now {
-            refused = opened_with(request, page, now, &people, &response.body);
+            refused = opened_with(request, page, now, &people, &response.body, &listed);
         }
         let mut undone = false;
         let pressed = refused.as_mut().and_then(|refused| {
@@ -389,21 +389,37 @@ pub(super) const KEY: &str = "_key";
 pub(super) const CSRF: &str = "_csrf";
 
 /// What the address of `request` has chosen for one of the buttons of `stage`,
-/// as if its reader had chosen it and there were more to ask.
+/// or what one starts with that decides what else it asks, as if its reader
+/// had chosen it and there were more to ask.
 fn opened_with(
     request: &Request,
     page: &PagePlan,
     stage: &PageStage,
     people: &[u32],
     answered: &[u8],
+    listed: &forms::Listed,
 ) -> Option<Box<Refusal>> {
-    if page.chosen.is_empty() {
+    let first = |button: &PageButton| button.fields.iter().any(forms::starts_first);
+    let buttons = || stage.buttons.iter().filter(|held| held.shown_to(people));
+    if page.chosen.is_empty() && !buttons().any(first) {
         return None;
     }
-    let mut buttons = stage.buttons.iter().filter(|held| held.shown_to(people));
-    let (button, answers) = buttons.find_map(|button| {
-        let answers = Answers::chosen(request, &page.chosen, button.fields.iter());
+    let by_address = buttons().find_map(|button| {
+        let own = button
+            .fields
+            .iter()
+            .filter(|asked| forms::starts_first(asked));
+        let may: Vec<String> = own
+            .map(|asked| asked.name.clone())
+            .chain(page.chosen.iter().cloned())
+            .collect();
+        let answers = Answers::chosen(request, &may, button.fields.iter());
         (answers.given(&button.fields) > 0).then_some((button, answers))
+    });
+    let (button, answers) = by_address.or_else(|| {
+        let mut buttons = buttons();
+        let button = buttons.find(|held| first(held) && forms::depends(&held.fields))?;
+        Some((button, Answers::default()))
     })?;
     let sent = serde_json::from_slice(answered).ok()?;
     let mut out = Refusal::of(Response {
@@ -415,8 +431,8 @@ fn opened_with(
         name: button.name.clone(),
         row: Vec::new(),
     });
-    out.answers = answers.over(Answers::starting(&button.fields, &sent));
-    Some(out)
+    out.answers = answers.over(Answers::starting(&button.fields, &sent, listed));
+    (out.answers.given(&button.fields) > 0).then_some(out)
 }
 
 /// The route of the button a `POST` pressed, called as any caller calls
@@ -1269,7 +1285,7 @@ fn drawn(
                     if drawn.inside.contains(REFUSED_HERE) {
                         drawn.inside = drawn.inside.replacen(REFUSED_HERE, &alert, 1);
                     } else {
-                        drawn.above = alert;
+                        drawn.above.insert_str(0, &alert);
                     }
                 }
                 drawn
@@ -1563,6 +1579,11 @@ fn body(
     if !say.is_empty() {
         inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
     }
+    let mut above = String::new();
+    if let Some(held) = &page.picture {
+        above.push_str(front::BESIDE);
+        inside.push_str(&front::beside(reader, held)?);
+    }
     if let Some(held) = &page.photo {
         let own = photo::drawn(reader, held, &record, false)?;
         let follows = held.follows.as_ref();
@@ -1654,10 +1675,13 @@ fn body(
         about: about(reader, page, &record, &say)?,
         card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
             Some((held, address)) => photo::card(reader, held, &record, address)?,
-            None => None,
+            None => match &page.picture {
+                Some(held) => Some(front::card(reader, held)?),
+                None => None,
+            },
         },
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
-        above: String::new(),
+        above,
         title: escape_html(&title),
         inside,
     })
@@ -1689,7 +1713,7 @@ fn followed(
             forms::pictured(listed, answer, refused.answers.get(answer))
         }
         None => {
-            let starting = Answers::starting(&first.fields, sent);
+            let starting = Answers::starting(&first.fields, sent, shown.listed);
             forms::pictured(shown.listed, answer, starting.get(answer))
         }
     };
@@ -1763,6 +1787,13 @@ fn press(
         (false, Some(_)) => " data-leaves",
         (false, None) => "",
     };
+    // The answer the page's address holds, once someone chooses another.
+    let mut opens = button.fields.iter().filter(|_| about.is_empty());
+    let opens = opens.find(|asked| forms::starts_first(asked));
+    let opens = opens.map_or(String::new(), |asked| {
+        format!(" data-opens=\"{}\"", escape_html(&asked.name))
+    });
+    let how = format!("{how}{opens}");
     let mut out = String::new();
     let mut again = false;
     let mut held = String::new();
@@ -1781,7 +1812,10 @@ fn press(
         dialog = None;
     } else {
         // What was filled in to press this button is drawn again.
-        let nothing = (Answers::starting(&button.fields, sent), Vec::new());
+        let nothing = (
+            Answers::starting(&button.fields, sent, shown.listed),
+            Vec::new(),
+        );
         let pressed = shown
             .refused
             .filter(|refused| {
@@ -2144,12 +2178,18 @@ fn above(
             continue;
         };
         let to = format!("/{}", given.get(..upto)?.join("/"));
-        // What the links on every page call it, or its own title.
+        // What the links on every page call it, or its own title, which on a
+        // front page is a line about the app.
         let link = site
             .links()
             .find(|link| link.press.is_none() && link.to == to);
         let words = match (link, held.stages.as_slice()) {
             (Some(link), _) => &link.words,
+            (None, _) if start.is_empty() => {
+                let home = own(site, "page_home", locale)?;
+                out.push_str(&format!("<li><a href=\"/\">{home}</a></li>"));
+                continue;
+            }
             (None, [only]) => &only.words.title,
             _ => continue,
         };
@@ -2220,9 +2260,20 @@ impl Around {
             true => format!("<a class=\"home\" href=\"/\">{called}</a>"),
             false => format!("<span class=\"home\">{called}</span>"),
         };
-        let notice = match &site.notice {
-            Some(notice) => format!("<p class=\"notice\">{}</p>", says(notice)?),
-            None => String::new(),
+        let before = site.header.len() + site.sidebar.len();
+        let notices = links(&site.notices, before + site.footer.len())?;
+        let notice = match (&site.notice, notices.len()) {
+            (Some(notice), 0) => format!("<p class=\"notice\">{}</p>", says(notice)?),
+            (None, 0) => String::new(),
+            (_, several) => {
+                let all: String = notices.into_iter().map(|(link, _)| link).collect();
+                match own(site, "page_notices_stop", locale).filter(|_| several > 1) {
+                    Some(stop) => format!(
+                        "<section class=\"notice turns\"><input type=\"checkbox\" aria-label=\"{stop}\"><ul>{all}</ul></section>"
+                    ),
+                    None => format!("<section class=\"notice\"><ul>{all}</ul></section>"),
+                }
+            }
         };
         let mut top = format!("<header class=\"site\">{notice}<div>{home}");
         if let Some(search) = &site.search {
@@ -2254,17 +2305,38 @@ impl Around {
             ));
         }
         let mut foot = String::new();
-        let last = links(&site.footer, site.header.len() + site.sidebar.len())?;
+        let mut groups = vec![String::new(); site.groups.len()];
+        let mut last = String::new();
+        for (at, link) in site.footer.iter().enumerate() {
+            let drawn = links(std::slice::from_ref(link), before + at)?;
+            let group = link.group.and_then(|group| groups.get_mut(group as usize));
+            let into = group.unwrap_or(&mut last);
+            into.extend(drawn.into_iter().map(|(link, _)| link));
+        }
+        let mut columns = String::new();
+        for (words, held) in site.groups.iter().zip(&groups) {
+            if !held.is_empty() {
+                let words = says(words)?;
+                columns.push_str(&format!(
+                    "<section><h2>{words}</h2><ul>{held}</ul></section>"
+                ));
+            }
+        }
+        if !columns.is_empty() {
+            columns = format!("<div class=\"groups\">{columns}</div>");
+        }
         let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
             language::list(site, &called, locale, &now.here)
         });
-        if !last.is_empty() || !languages.is_empty() {
-            let last: String = last.into_iter().map(|(link, _)| link).collect();
+        if [&columns, &last, &languages]
+            .iter()
+            .any(|held| !held.is_empty())
+        {
             let last = match last.is_empty() {
                 true => last,
                 false => format!("<ul>{last}</ul>"),
             };
-            foot = format!("<footer class=\"foot\">{last}{languages}</footer>");
+            foot = format!("<footer class=\"foot\">{columns}{last}{languages}</footer>");
         }
         let above = match (site.breadcrumbs, page) {
             (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),

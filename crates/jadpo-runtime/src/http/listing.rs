@@ -410,6 +410,7 @@ pub(super) fn laid(
         out.push_str(match &list.laid_out {
             None => "<ul class=\"rows\">",
             Some(PageRows::Grid) => "<ul class=\"rows grid\">",
+            Some(PageRows::Row) => "<div class=\"across\"><ul class=\"rows\">",
             Some(PageRows::Messages(_)) => "<ul class=\"rows messages\">",
         });
         for (at, sent) in rows.iter().enumerate() {
@@ -446,6 +447,19 @@ pub(super) fn laid(
             out.push_str("</li>");
         }
         out.push_str("</ul>");
+        if matches!(list.laid_out, Some(PageRows::Row)) {
+            // The page's script shows them, and only when there is more to see.
+            let arrow = |to: &str, key: &str| {
+                let called = escape_html(&reader.own(key, &[])?);
+                Some(format!(
+                    "<button type=\"button\" value=\"{to}\" aria-label=\"{called}\"></button>"
+                ))
+            };
+            let (back, on) = (arrow("-1", "page_row_back")?, arrow("1", "page_row_on")?);
+            out.push_str(&format!(
+                "<div class=\"arrows\" hidden>{back}{on}</div></div>"
+            ));
+        }
     }
     Some(out)
 }

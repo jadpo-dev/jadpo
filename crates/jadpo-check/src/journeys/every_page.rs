@@ -16,16 +16,17 @@ use crate::tree::{dotted, name_ref_text, name_text, node_span, written};
 use crate::types::{Prim, TypeView};
 
 /// What `site:` holds, and what nests its words in the language files.
-pub const PLACES: [&str; 3] = ["header", "sidebar", "footer"];
+pub const PLACES: [&str; 4] = ["header", "sidebar", "footer", "notices"];
 
 /// The rest of what `site:` holds.
-const ITEMS: [&str; 6] = [
+const ITEMS: [&str; 7] = [
     "origin",
     "header",
     "sidebar",
     "footer",
     "breadcrumbs",
     "search",
+    "notices",
 ];
 
 /// `site:` as read.
@@ -39,6 +40,11 @@ pub struct Site {
     pub sidebar: Vec<Link>,
     /// Its links at the foot of a page.
     pub footer: Vec<Link>,
+    /// The headings some of those are under; the name of each such link is
+    /// `<heading>.links.<name>`, as its words nest.
+    pub groups: Vec<String>,
+    /// What is above the site's name, each a link.
+    pub notices: Vec<Link>,
     /// Whether a page leads to those above it.
     pub breadcrumbs: bool,
     /// The page that shows what is searched for, and where that is written.
@@ -64,7 +70,8 @@ impl Site {
 
     /// Every link, in the order a page has them.
     pub fn links(&self) -> impl Iterator<Item = &Link> {
-        self.header.iter().chain(&self.sidebar).chain(&self.footer)
+        let sides = self.header.iter().chain(&self.sidebar);
+        sides.chain(&self.footer).chain(&self.notices)
     }
 }
 
@@ -96,6 +103,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
     };
     let at = node_span(path, key.syntax());
     let (mut header, mut sidebar, mut footer) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut groups, mut notices) = (Vec::new(), Vec::new());
     let (mut breadcrumbs, mut search, mut origin) = (false, None, None);
     for (place, entry, span) in reader.items(member.block(), "a site", &ITEMS, &[]) {
         match place {
@@ -113,7 +121,29 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
             }
             _ => {}
         }
-        let links = reader.links(&entry, true, None);
+        let links = match place {
+            "footer" => reader.footer(&entry, &mut groups),
+            _ => {
+                for (name, link) in crate::tree::members(entry.block()) {
+                    if held(&link).is_some() {
+                        reader.report(
+                            &rule::PAGE_LINK_INVALID,
+                            format!(
+                                "Only `footer:` has headings, and `{}` is one",
+                                written(name.syntax())
+                            ),
+                            (node_span(path, name.syntax()), "holds links of its own"),
+                            "The foot of a page has room for lists of links under headings.",
+                            "Put its links where it is, each with a name of its own",
+                        );
+                    }
+                }
+                reader.links(&entry, true, None)
+            }
+        };
+        if place == "notices" {
+            reader.notices(&links, span.clone());
+        }
         if let Some(link) = links.iter().find(|link| link.look.is_some()) {
             reader.report(
                 &rule::PAGE_LINK_INVALID,
@@ -126,6 +156,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
         match place {
             "header" => header = links,
             "sidebar" => sidebar = links,
+            "notices" => notices = links,
             _ => footer = links,
         }
     }
@@ -134,6 +165,8 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
         header,
         sidebar,
         footer,
+        groups,
+        notices,
         breadcrumbs,
         search,
         at,
@@ -142,7 +175,67 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
     })
 }
 
+/// The most notices there can be: each is there for a few seconds.
+const NOTICES: usize = 4;
+
 impl Reader<'_> {
+    /// `footer: { shop: { links: { } } terms: /terms }`: its links, those
+    /// under a heading first, and the `groups` they are in.
+    fn footer(&mut self, member: &ast::Member, groups: &mut Vec<String>) -> Vec<Link> {
+        let (mut under, mut loose) = (Vec::new(), Vec::new());
+        loose.append(&mut self.links(member, true, None));
+        for (name, entry) in crate::tree::members(member.block()) {
+            let key = node_span(self.path, name.syntax());
+            let (Some(name), Some(held)) = (name_text(&name), held(&entry)) else {
+                continue;
+            };
+            if groups.contains(&name) || loose.iter().any(|link| link.name == name) {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("`{name}` is given twice"),
+                    (key, "given again"),
+                    "Each link and each heading has its own name, which its words are kept under.",
+                    format!("Rename one `{name}`"),
+                );
+                continue;
+            }
+            for mut link in self.links(&held, true, None) {
+                link.name = format!("{name}.links.{}", link.name);
+                under.push(link);
+            }
+            groups.push(name);
+        }
+        under.append(&mut loose);
+        under
+    }
+
+    /// What is wrong with the `links` above the site's name.
+    fn notices(&mut self, links: &[Link], at: Span) {
+        let busy = links
+            .iter()
+            .find(|link| link.on_press.is_some() || link.count.is_some());
+        if let Some(link) = busy {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!("The notice `{}` is more than a link", link.name),
+                (at, "a few words, and a page they open"),
+                "A notice is there for a few seconds at a time, so it only leads to the page that says more.",
+                "Put the button or the count in `header:`",
+            );
+        } else if links.len() > NOTICES {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                format!(
+                    "There are {} notices, and at most {NOTICES} take turns",
+                    links.len()
+                ),
+                (at, "too many to wait for"),
+                "Each is there for a few seconds, so nobody would see the last of a long list.",
+                "Keep the ones that matter most",
+            );
+        }
+    }
+
     /// `origin: config.<name>`: where the app's pages are, which a browser
     /// session says when there is one.
     fn origin(&mut self, member: &ast::Member, key: Span) -> Option<String> {
@@ -228,6 +321,13 @@ impl Reader<'_> {
             }
         }
     }
+}
+
+/// The `links:` of a heading in the footer.
+pub(super) fn held(entry: &ast::Member) -> Option<ast::Member> {
+    let mut held = crate::tree::members(entry.block()).into_iter();
+    let (name, links) = held.next()?;
+    (name_text(&name)? == "links" && held.next().is_none()).then_some(links)
 }
 
 /// The answer that is typed on the page at `address`: the one text its
