@@ -543,10 +543,51 @@ test('a dialog that is still asking opens as one when the page is loaded, and a 
     await tab.click('#send');
     await tab.sees(SHOWN);
     assert.equal(await tab.see('document.querySelector("[data-notice]").parentElement.id'), 'd');
+    // Its words come a moment after its box, and either moves what is below.
+    await tab.sees('!!document.querySelector("[data-notice] p").textContent');
     await tab.click('#back');
     await tab.sees(`!(${MODAL})`);
     await tab.sees('document.querySelector("[data-notice]").parentElement.localName === "body"');
   });
+});
+
+test('what is said over a dialog moves none of its buttons', async () => {
+  const read = (name) => readFileSync(new URL(`../../src/http/${name}`, import.meta.url), 'utf8');
+  const look = `<style>${read('look.css').replace(/@font-face\{[^}]*\}/g, '')}${read('script.css')}</style>`;
+  const asks = dialog(field('note')).replace('<dialog', '<dialog class="dialog"');
+  for (const [width, height] of [[1000, 700], [390, 844]]) {
+    let lose = false;
+    await on(({ method }, response) => {
+      // The second press is a while on its way, so what was said goes.
+      if (lose) response.destroy();
+      else if (method === 'GET') drawn(response, look + asks);
+    }, async (tab) => {
+      const at = (what) => tab.see(`(() => { const { x, y, width, height } = ${what}.getBoundingClientRect(); return { x, y, width, height }; })()`);
+      await tab.click('#ask');
+      await tab.sees(`${MODAL} && !document.getAnimations().length`);
+      const before = [await at('back'), await at('send')];
+      lose = true;
+      await tab.click('#send');
+      await tab.sees(`${SHOWN} && !!document.querySelector("[data-notice] p").textContent`);
+      assert.deepEqual([await at('back'), await at('send')], before);
+      // It is above them, whole and on the screen.
+      const said = await at('document.querySelector("[data-notice]")');
+      assert.ok(said.x >= 0 && said.y >= 0 && said.x + said.width <= width && said.y + said.height < before[1].y, JSON.stringify(said));
+      // Nothing covers it, and a screen reader is told of it.
+      assert.equal(await tab.see(`!!document.elementFromPoint(${said.x + said.width / 2}, ${said.y + said.height / 2}).closest('[data-notice]')`), true);
+      const { nodes } = await tab.call('Accessibility.getFullAXTree');
+      const heard = nodes.filter(({ ignored, role }) => !ignored && ['status', 'StaticText'].includes(role?.value));
+      const words = await tab.see('document.querySelector("[data-notice] p").textContent');
+      assert.ok(heard.some(({ role }) => role.value === 'status') && heard.some(({ name }) => name?.value === words), words);
+      // Nor do they move when it goes.
+      lose = false;
+      await tab.click('#send');
+      await tab.sees(`!(${SHOWN})`);
+      assert.deepEqual([await at('back'), await at('send')], before);
+      await tab.click('#back');
+      await tab.sees(`!(${MODAL})`);
+    }, { width, height });
+  }
 });
 
 test('a menu stays open while the page is brought up to date, and takes the focus back from its dialog', async () => {
