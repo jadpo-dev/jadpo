@@ -367,7 +367,7 @@ main:has(>:is(.front,.beside,.picked))>section{margin-top:5rem}
 .opens>:last-child{position:absolute;inset-inline:0;top:100%;z-index:1;padding:.5rem 1.25rem;background:var(--page);border-block:1px solid var(--line)}
 .menu>.nav{flex-direction:column}
 .menu .nav [aria-current]{box-shadow:none;text-decoration:underline;text-decoration-color:var(--mark);text-decoration-thickness:2px}
-:is(.nav,.foot) form{margin:0}
+:is(.nav,.foot) form:where(:not(.languages)){margin:0}
 :is(.nav,.foot) button{width:auto;min-height:0;padding:.625rem 0;border:0;background:none;color:var(--text);font:inherit;text-align:start;cursor:pointer;text-underline-offset:3px;text-decoration-thickness:1px}
 .foot button{color:var(--muted)}
 :is(.nav,.foot) button:hover{background:none;text-decoration:underline}
@@ -412,6 +412,7 @@ main:has(>.grid)>:is(p,.find,.facts,.price){max-width:40rem}
 .rows.messages>.own>.photo{display:none}
 .rows.messages>li>span:first-of-type,.rows.messages>li>a{font-size:.875rem;line-height:1.4286}
 .rows.messages p{color:var(--text)}
+.rows.messages .facts>div{grid-template-columns:auto 1fr}
 .rows.messages .facts{color:var(--muted);font-size:.8125rem;line-height:1.5385}
 @media(forced-colors:active){.rows.messages>li{border:1px solid}}
 .facts a,.records td a,.rows .facts a{position:relative;color:var(--mark);font-weight:inherit;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;overflow-wrap:anywhere}
