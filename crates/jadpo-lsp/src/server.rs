@@ -2,17 +2,19 @@
 //! database for its whole life (docs/compiler-runtime.md §2.4): an edit
 //! sets one file's text and the next check recomputes only what that
 //! changes. Diagnostics are the same as `jadpo check`'s, from the same
-//! queries, published once a burst of edits has been read.
+//! queries ([`crate::checking`]), published once a burst of edits has been
+//! read ([`crate::serve`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use jadpo_check::graph::{Found, graph, lookup};
 use jadpo_db::Loaded;
 use lsp_server::{ErrorCode, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    Initialized, Notification as _, PublishDiagnostics,
+    Initialized, Notification as _,
 };
 use lsp_types::request::{
     CodeActionRequest, CodeActionResolveRequest, Completion, DocumentLinkRequest,
@@ -25,11 +27,11 @@ use lsp_types::{
     DidOpenTextDocumentParams, FileChangeType, FileSystemWatcher, GlobPattern,
     GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
     HoverProviderCapability, InitializeParams, InitializeResult, Location, MarkupContent,
-    MarkupKind, OneOf, PositionEncodingKind, PublishDiagnosticsParams, Registration,
-    RegistrationParams, ServerCapabilities, ServerInfo, TextDocumentSyncCapability,
-    TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
+    MarkupKind, OneOf, PositionEncodingKind, Registration, RegistrationParams, ServerCapabilities,
+    ServerInfo, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions, Uri,
 };
 
+use crate::checking::Check;
 use crate::convert::{self, Encoding};
 use crate::hover;
 
@@ -39,11 +41,17 @@ pub struct Server {
     loaded: Option<Loaded>,
     encoding: Encoding,
     /// What each file was last published with.
-    published: BTreeMap<String, Vec<lsp_types::Diagnostic>>,
+    pub(crate) published: BTreeMap<String, Vec<lsp_types::Diagnostic>>,
     /// Files the editor has open, whose text the editor owns.
     open: BTreeSet<String>,
-    /// Whether anything changed since diagnostics were last published.
-    dirty: bool,
+    /// Whether the project needs a check: something changed since the last
+    /// one was started, or that one was stopped.
+    pub(crate) dirty: bool,
+    /// How many edits the project has had, which a check started now
+    /// carries.
+    pub(crate) version: u64,
+    /// What the last check found, until the next edit.
+    pub(crate) problems: Option<Arc<Vec<jadpo_diag::Diagnostic>>>,
     /// Whether the editor watches files for the server when asked.
     can_watch: bool,
     /// The project root as the editor names it, which may reach it
@@ -58,7 +66,7 @@ pub struct Server {
     pub(crate) snippets: bool,
     /// The plan a query's hover reads its SQL from, built once the project
     /// has no errors and kept until the next edit.
-    pub(crate) plan: Option<std::sync::Arc<jadpo_plan::Plan>>,
+    pub(crate) plan: Option<Arc<jadpo_plan::Plan>>,
     /// Whether the editor asks whether a name can be renamed before it
     /// asks for the new name (`textDocument/prepareRename`).
     prepares_renames: bool,
@@ -147,6 +155,8 @@ impl Server {
             published: BTreeMap::new(),
             open: BTreeSet::new(),
             dirty: false,
+            version: 0,
+            problems: None,
             can_watch: false,
             shown_root: None,
             resolves_edits: false,
@@ -367,6 +377,8 @@ impl Server {
         if let Some(loaded) = self.loaded.as_mut() {
             change(loaded);
             self.dirty = true;
+            self.version += 1;
+            self.problems = None;
             self.plan = None;
         }
     }
@@ -377,78 +389,58 @@ impl Server {
         loaded.relative(&convert::path_of(uri)?)
     }
 
-    /// Publishes every file's diagnostics that changed since the last time,
-    /// when anything was edited.
+    /// Checks the project here, when anything was edited, and publishes
+    /// every file's diagnostics that changed since the last time. The
+    /// server's loop checks on another thread instead.
     pub fn flush(&mut self) -> Vec<Message> {
-        if !self.dirty {
-            return Vec::new();
+        match self.next_check().and_then(Check::run) {
+            Some(checked) => self.publish(checked),
+            None => Vec::new(),
         }
-        self.dirty = false;
-        let Some(loaded) = self.loaded.as_ref() else {
-            return Vec::new();
+    }
+
+    /// Whether `request` needs every error in the project, and the check
+    /// that finds them hasn't ended: a code action, a query's hover, which
+    /// shows its SQL once there are none, or a typed hole's.
+    pub(crate) fn waits(&self, request: &Request) -> bool {
+        if self.problems.is_some() || self.loaded.is_none() {
+            return false;
+        }
+        match request.method.as_str() {
+            CodeActionRequest::METHOD | CodeActionResolveRequest::METHOD => true,
+            HoverRequest::METHOD => serde_json::from_value::<HoverParams>(request.params.clone())
+                .is_ok_and(|params| {
+                    let at = &params.text_document_position_params;
+                    self.may_be_hole(&at.text_document.uri, at.position)
+                        || self
+                            .found(&at.text_document.uri, at.position)
+                            .is_some_and(|(found, _, _)| is_query(&found))
+                }),
+            _ => false,
+        }
+    }
+
+    /// Whether a `_` that isn't part of a name touches `position`, as a
+    /// typed hole's does.
+    fn may_be_hole(&self, uri: &Uri, position: lsp_types::Position) -> bool {
+        let Some((path, offset)) = self.place(uri, position) else {
+            return false;
         };
-        let db = &loaded.db;
-        let mut texts: BTreeMap<String, String> = jadpo_db::source_texts(db, loaded.project);
-        // A record's errors are shown on the record (area 18).
-        for record in loaded.project.records(db) {
-            if let Ok(text) = &record.text
-                && is_record(&record.path)
-            {
-                texts
-                    .entry(record.path.clone())
-                    .or_insert_with(|| text.clone());
-            }
-        }
-        let mut by_file: BTreeMap<String, Vec<lsp_types::Diagnostic>> = BTreeMap::new();
-        for problem in jadpo_check::check(db, loaded.project) {
-            let Some(label) = &problem.primary else {
-                continue;
-            };
-            let Some(text) = texts.get(&label.span.path) else {
-                continue;
-            };
-            let source_of = |path: &str| texts.get(path).cloned();
-            by_file
-                .entry(label.span.path.clone())
-                .or_default()
-                .push(convert::diagnostic(
-                    &problem,
-                    text,
-                    self.uri_root(loaded),
-                    &source_of,
-                    self.encoding,
-                ));
-        }
-        let paths: BTreeSet<String> = by_file
-            .keys()
-            .chain(self.published.keys())
-            .cloned()
-            .collect();
-        let mut out = Vec::new();
-        for path in paths {
-            let now = by_file.remove(&path).unwrap_or_default();
-            let before = self.published.get(&path);
-            if before == Some(&now) || (before.is_none() && now.is_empty()) {
-                continue;
-            }
-            let Some(uri) = convert::uri_of(&self.uri_root(loaded).join(&path)) else {
-                continue;
-            };
-            out.push(Message::Notification(Notification::new(
-                PublishDiagnostics::METHOD.to_string(),
-                PublishDiagnosticsParams {
-                    uri,
-                    diagnostics: now.clone(),
-                    version: None,
-                },
-            )));
-            if now.is_empty() && !texts.contains_key(&path) {
-                self.published.remove(&path);
-            } else {
-                self.published.insert(path, now);
-            }
-        }
-        out
+        let Some(file) = self.loaded.as_ref().and_then(|loaded| {
+            let file = loaded.file(&path)?;
+            Some(file.text(&loaded.db).as_bytes())
+        }) else {
+            return false;
+        };
+        let named = |at: Option<usize>| {
+            at.and_then(|at| file.get(at))
+                .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+        };
+        let hole = |at: usize| {
+            file.get(at) == Some(&b'_') && !named(at.checked_sub(1)) && !named(Some(at + 1))
+        };
+        let offset = offset as usize;
+        hole(offset) || offset.checked_sub(1).is_some_and(hole)
     }
 
     /// The node or local under the cursor, with the file's text and the
@@ -475,9 +467,7 @@ impl Server {
         let (found, text, (start, end)) =
             self.found(&position.text_document.uri, position.position)?;
         let sql = match &found {
-            Found::Node(key) if key.kind() == Some(jadpo_graph::Kind::Query) => {
-                Some(self.query_sql(key))
-            }
+            Found::Node(key) if is_query(&found) => Some(self.query_sql(key)),
             _ => None,
         };
         let loaded = self.loaded.as_ref()?;
@@ -499,12 +489,15 @@ impl Server {
     /// Hovering over a typed hole shows what its error says (area 2,
     /// "Typed holes"): the type that goes there and what in scope fits.
     fn hole_hover(&self, uri: &Uri, position: lsp_types::Position) -> Option<Hover> {
+        if !self.may_be_hole(uri, position) {
+            return None;
+        }
         let loaded = self.loaded.as_ref()?;
         let path = self.relative(uri)?;
         let file = loaded.file(&path)?;
         let text = file.text(&loaded.db).clone();
         let offset = convert::offset(&text, position, self.encoding)?;
-        let problems = jadpo_check::check(&loaded.db, loaded.project);
+        let problems = self.problems();
         let (problem, span) = problems.iter().find_map(|problem| {
             let label = problem.primary.as_ref()?;
             (problem.hole.is_some()
@@ -633,9 +626,14 @@ impl Server {
     }
 }
 
+/// Whether `found` is a query, whose hover shows its SQL.
+fn is_query(found: &Found) -> bool {
+    matches!(found, Found::Node(key) if key.kind() == Some(jadpo_graph::Kind::Query))
+}
+
 /// Whether `path` is a generated record: a `.jadpo_record` file or
 /// `jadpo.lock`.
-fn is_record(path: &str) -> bool {
+pub(crate) fn is_record(path: &str) -> bool {
     jadpo_db::record::kind_of(path).is_some() || jadpo_db::record::renamed(path).is_some()
 }
 

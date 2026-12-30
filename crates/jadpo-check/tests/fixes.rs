@@ -10,20 +10,15 @@ use std::path::PathBuf;
 
 use jadpo_check::fixes::{self, Fix, FixKind, Fixed};
 use jadpo_check::setting_move::Mark;
-use jadpo_db::{Database, Layout, Loaded};
+use jadpo_db::{FileSet, Layout, Loaded};
 
-use crate::support::{self, APP};
+use crate::support::APP;
 
 fn loaded(layout: Layout, files: &[(&str, &str)]) -> Loaded {
-    let db = Database::default();
-    let project = support::project(&db, layout, files);
-    Loaded {
-        db,
-        project,
-        root: PathBuf::from("/nowhere"),
-        unreadable: Vec::new(),
-        links: Vec::new(),
-    }
+    let files = FileSet::of(files.iter().copied());
+    let loaded = jadpo_db::load_files(PathBuf::from("/nowhere"), &files);
+    assert_eq!(loaded.project.layout(&loaded.db), layout);
+    loaded
 }
 
 fn texts(loaded: &Loaded) -> BTreeMap<String, String> {

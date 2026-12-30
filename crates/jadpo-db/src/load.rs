@@ -74,6 +74,13 @@ pub struct Loaded {
     /// `packages/acme_pricing/v2`, whose files are read from the checkout,
     /// and the checkout as the lock writes it, `../acme-pricing`.
     pub links: Vec<(String, String)>,
+    /// Whether an installed package's resources wait until the app calls
+    /// into them ([`crate::lazy`]).
+    pub(crate) lazily: bool,
+    /// Each file that has left the project, by path: put back in place of
+    /// a new one when its path returns, since the database never frees an
+    /// input.
+    pub(crate) gone: BTreeMap<String, File>,
 }
 
 /// Reads what `target` names. Inside a project (a folder at or above it
@@ -104,18 +111,19 @@ pub fn load_with(target: &Path, extra: &[(String, String)]) -> Loaded {
     for (path, text) in extra {
         files.insert(path.clone(), Ok(text.clone()));
     }
-    let mut loaded = load_files_into(root, &files, Database::default(), true);
-    if loaded.project.layout(&loaded.db) == Layout::Project && has_a_commit(&loaded.root) {
-        loaded.project.set_committed(&mut loaded.db).to(true);
-    }
-    loaded
+    load_read(root, &files, Database::default(), true)
 }
 
 /// Reads `target` into `db`; `lazily`, an installed package's resources
 /// wait until the app calls into them ([`crate::lazy`]).
 fn read_into(target: &Path, db: Database, lazily: bool) -> Loaded {
     let (root, files) = read(target);
-    let mut loaded = load_files_into(root, &files, db, lazily);
+    load_read(root, &files, db, lazily)
+}
+
+/// Loads `files`, read from the disk at `root` ([`read`]).
+pub(crate) fn load_read(root: PathBuf, files: &FileSet, db: Database, lazily: bool) -> Loaded {
+    let mut loaded = load_files_into(root, files, db, lazily);
     if loaded.project.layout(&loaded.db) == Layout::Project && has_a_commit(&loaded.root) {
         loaded.project.set_committed(&mut loaded.db).to(true);
     }
@@ -124,7 +132,7 @@ fn read_into(target: &Path, db: Database, lazily: bool) -> Loaded {
 
 /// Whether git has a commit holding anything under `root`: not outside a
 /// repository, before the first commit, or for a project git ignores.
-fn has_a_commit(root: &Path) -> bool {
+pub(crate) fn has_a_commit(root: &Path) -> bool {
     std::process::Command::new("git")
         .arg("-C")
         .arg(root)
@@ -244,12 +252,7 @@ fn load_files_into(root: PathBuf, files: &FileSet, db: Database, lazily: bool) -
     )
     .name(name)
     .lazy(lazy)
-    .folder(
-        std::fs::canonicalize(&root)
-            .unwrap_or_else(|_| root.clone())
-            .to_string_lossy()
-            .into_owned(),
-    )
+    .folder(folder_of(&root))
     .new(&db);
     let mut loaded = Loaded {
         db,
@@ -257,9 +260,20 @@ fn load_files_into(root: PathBuf, files: &FileSet, db: Database, lazily: bool) -
         root,
         unreadable: assembled.unreadable,
         links: assembled.links,
+        lazily,
+        gone: BTreeMap::new(),
     };
     loaded.settle();
     loaded
+}
+
+/// The project's folder on this machine, with links resolved
+/// ([`Project::folder`](crate::Project)).
+pub(crate) fn folder_of(root: &Path) -> String {
+    std::fs::canonicalize(root)
+        .unwrap_or_else(|_| root.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Each package `root`'s `jadpo.lock` links to a live checkout: its folder
@@ -416,13 +430,21 @@ impl Loaded {
         }
     }
 
-    /// Compiles each lazily loaded resource the app now calls into
-    /// ([`crate::lazy`]).
+    /// Compiles each lazily loaded resource the app now calls into, and
+    /// none it no longer does ([`crate::lazy`]), so the project is the one
+    /// loading its files now would give.
     fn settle(&mut self) {
-        if let Some((files, waiting)) = crate::lazy::settle(&self.db, self.project) {
-            self.project.set_files(&mut self.db).to(files);
-            self.project.set_lazy(&mut self.db).to(waiting);
-        }
+        let (files, waiting) = crate::lazy::settle(&self.db, self.project, self.lazily);
+        self.set_files(files, waiting);
+    }
+
+    /// A new input for the source file at `path`.
+    pub(crate) fn input(&self, path: String, text: String) -> File {
+        let durability = durability(&path, self.project.layout(&self.db));
+        File::builder(path, text)
+            .path_durability(durability)
+            .text_durability(durability)
+            .new(&self.db)
     }
 
     /// Sets the text of the source file at `path`, adding it when it is
@@ -449,13 +471,19 @@ impl Loaded {
             }
             return;
         }
-        let layout = self.project.layout(&self.db);
-        let durability = durability(path, layout);
-        let file = File::builder(path.to_string(), text)
-            .path_durability(durability)
-            .text_durability(durability)
-            .new(&self.db);
-        if layout == Layout::Project && crate::lazy::is_lazy(path) {
+        let file = match self.gone.remove(path) {
+            Some(file) => {
+                if file.text(&self.db) != &text {
+                    file.set_text(&mut self.db).to(text);
+                }
+                file
+            }
+            None => self.input(path.to_string(), text),
+        };
+        if self.lazily
+            && self.project.layout(&self.db) == Layout::Project
+            && crate::lazy::is_lazy(path)
+        {
             let mut lazy = self.project.lazy(&self.db).clone();
             lazy.push(file);
             lazy.sort_by(|a, b| a.path(&self.db).cmp(b.path(&self.db)));
@@ -470,6 +498,12 @@ impl Loaded {
 
     /// Removes the source file at `path`, if the project has it.
     pub fn remove(&mut self, path: &str) {
+        let left = (self.project.files(&self.db).iter())
+            .chain(self.project.lazy(&self.db))
+            .find(|file| file.path(&self.db) == path);
+        if let Some(file) = left.copied() {
+            self.gone.insert(path.to_string(), file);
+        }
         let files = self.project.files(&self.db).clone();
         let kept: Vec<File> = files
             .iter()

@@ -14,6 +14,7 @@
 mod files;
 mod identities;
 mod items;
+mod kept;
 pub mod lazy;
 mod load;
 mod lock;
@@ -28,6 +29,7 @@ pub use identities::{
 };
 pub use items::{Base, Item, ItemKind, ItemTree, Param, Signature, item_tree};
 pub use items::{items_of, primary, seed_name};
+pub use kept::{Snapshot, until_edited};
 pub use load::{
     Loaded, PROJECT_FILE, Unreadable, files_under, find_root, links, load, load_files, load_into,
     load_whole, load_with, package_files, read, show_in_checkouts, shown_root, watched_files,

@@ -54,7 +54,8 @@
 //! everything that may flow through it, however many times round, never
 //! less. A part followed deeper than [`DEPTH`] fields, which only a
 //! recursive type can give, is widened to everything inside it
-//! ([`Src::Deep`]), so the rounds end.
+//! ([`Src::Deep`]), so the rounds end. Each function in a cycle has one
+//! summary, whichever of them is asked for first ([`rounds`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -70,6 +71,7 @@ use jadpo_std::write::WriteOp;
 
 pub mod exits;
 mod models;
+mod rounds;
 mod stores;
 mod tenants;
 
@@ -875,18 +877,16 @@ impl Summary {
 /// last ([`summary_round`]) until it stops changing.
 #[salsa::tracked(returns(ref), cycle_fn = summary_round, cycle_initial = summary_start)]
 fn flow_summary<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db>) -> Summary {
-    walked(db, project, callable, false)
-        .map(|(summary, _)| summary)
-        .unwrap_or_default()
+    let summary = walked(db, project, callable, false).map(|(summary, _)| summary);
+    rounds::settle(db, project, callable, summary.unwrap_or_default())
 }
 
 /// [`flow_summary`] in the walk for what reaches a model ([`models`]):
 /// its own query, with its own cycles, since what it follows differs.
 #[salsa::tracked(returns(ref), cycle_fn = model_summary_round, cycle_initial = model_summary_start)]
 fn model_summary<'db>(db: &'db dyn Db, project: Project, callable: Callable<'db>) -> Summary {
-    walked(db, project, callable, true)
-        .map(|(summary, _)| summary)
-        .unwrap_or_default()
+    let summary = walked(db, project, callable, true).map(|(summary, _)| summary);
+    rounds::settle(db, project, callable, summary.unwrap_or_default())
 }
 
 /// A model summary in a cycle starts empty, as [`summary_start`].
@@ -908,7 +908,7 @@ fn model_summary_round<'db>(
     _project: Project,
     _callable: Callable<'db>,
 ) -> Summary {
-    last.clone().join(&value).widened()
+    last.clone().join(&value).settled()
 }
 
 /// A summary in a cycle starts empty.
@@ -933,7 +933,7 @@ fn summary_round<'db>(
     _project: Project,
     _callable: Callable<'db>,
 ) -> Summary {
-    last.clone().join(&value).widened()
+    last.clone().join(&value).settled()
 }
 
 /// What decides the failures of every batch the application starts
@@ -965,6 +965,9 @@ fn batch_failures(db: &dyn Db, project: Project) -> Vec<Src> {
             }
         }
     }
+    if rounds::round(db, project).batches {
+        rounds::in_order(&mut out);
+    }
     out
 }
 
@@ -986,6 +989,7 @@ fn failures_round(
             value.push(src.clone());
         }
     }
+    rounds::in_order(&mut value);
     value
 }
 

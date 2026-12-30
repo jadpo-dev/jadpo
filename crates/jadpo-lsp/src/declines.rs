@@ -33,14 +33,14 @@ impl Server {
         let (db, project) = (&loaded.db, loaded.project);
         let overlaps = |from: u32, to: u32| from <= end && start <= to;
         let mut out = Vec::new();
-        for problem in jadpo_check::check(db, project) {
+        for problem in self.problems().iter() {
             let Some(label) = &problem.primary else {
                 continue;
             };
             if label.span.path != path || !overlaps(label.span.start, label.span.end) {
                 continue;
             }
-            if let Some(edit) = declines::insertion(db, project, &problem)
+            if let Some(edit) = declines::insertion(db, project, problem)
                 && let Some(action) = self.action(format!("{DECLINE} ({})", problem.rule.id), &edit)
             {
                 out.push(action);

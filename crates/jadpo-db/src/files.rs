@@ -174,6 +174,8 @@ pub fn assemble(files: &FileSet, lazily: bool) -> Assembled {
             ));
         }
     }
+    // In path order, as an edit leaves them.
+    assembled.lazy.sort_by(|a, b| a.0.cmp(&b.0));
     // The identity registry (area 18): its lines are an input of their own,
     // and its text a record, for the edits that add a line to it.
     match identities(&assembled.records) {
