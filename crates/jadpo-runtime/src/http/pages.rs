@@ -162,6 +162,7 @@ pub(super) async fn answer(
     let mut offered = None;
     if let Some(reader) = reader.filter(|_| response.status == 200 || searches(page, &response)) {
         let stage = stage(app, page, &response.body);
+        let now = stage.as_ref().map(|(_, stage)| *stage);
         let found = page.find.iter().flat_map(|find| &find.fields);
         let board = page.board.iter();
         let lists = board
@@ -192,6 +193,12 @@ pub(super) async fn answer(
             Err(why) => response = *why,
         }
         offered = refused.as_mut().and_then(|refused| refused.offered.take());
+        // What a link has chosen is as if it had been, and pressed on from.
+        let chosen = refused.is_none() && response.status == 200;
+        if chosen && let Some(now) = now {
+            refused = opened_with(request, page, now, &people, &response.body);
+        }
+        let mut undone = false;
         let pressed = refused.as_mut().and_then(|refused| {
             let button = refused.button.as_ref()?.of(page)?;
             forms::depends(&button.fields).then_some((button, refused))
@@ -210,8 +217,13 @@ pub(super) async fn answer(
                     }
                     offered = Some(offer.listed);
                 }
+                // An address may say anything, and the page is there without.
+                Err(_) if chosen => undone = true,
                 Err(why) => response = *why,
             }
+        }
+        if undone {
+            refused = None;
         }
     }
     if let Some(mut asking) = super::sign_in_page::instead(app, locales, request, &response) {
@@ -291,6 +303,37 @@ const CARD: &str = "card";
 const ROW: &str = "_row.";
 pub(super) const KEY: &str = "_key";
 pub(super) const CSRF: &str = "_csrf";
+
+/// What the address of `request` has chosen for one of the buttons of `stage`,
+/// as if its reader had chosen it and there were more to ask.
+fn opened_with(
+    request: &Request,
+    page: &PagePlan,
+    stage: &PageStage,
+    people: &[u32],
+    answered: &[u8],
+) -> Option<Box<Refusal>> {
+    if page.chosen.is_empty() {
+        return None;
+    }
+    let mut buttons = stage.buttons.iter().filter(|held| held.shown_to(people));
+    let (button, answers) = buttons.find_map(|button| {
+        let answers = Answers::chosen(request, &page.chosen, button.fields.iter());
+        (answers.given(&button.fields) > 0).then_some((button, answers))
+    })?;
+    let sent = serde_json::from_slice(answered).ok()?;
+    let mut out = Refusal::of(Response {
+        status: 200,
+        ..Response::default()
+    });
+    out.button = Some(Pressed {
+        stage: stage.name.clone(),
+        name: button.name.clone(),
+        row: Vec::new(),
+    });
+    out.answers = answers.over(Answers::starting(&button.fields, &sent));
+    Some(out)
+}
 
 /// The route of the button a `POST` pressed, called as any caller calls
 /// it; a redirect back to the page once it is done, so reloading the page

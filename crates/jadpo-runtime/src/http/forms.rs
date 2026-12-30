@@ -115,6 +115,28 @@ impl Answers {
         )
     }
 
+    /// The answers to `fields` that the address of `request` gives, of those
+    /// it `may`: what the row someone came from had chosen.
+    pub fn chosen<'f>(
+        request: &Request,
+        may: &[String],
+        fields: impl Iterator<Item = &'f PageField>,
+    ) -> Self {
+        let mut sent = super::pages::pairs(request.query.as_deref().unwrap_or_default());
+        sent.retain(|(name, value)| !value.is_empty() && may.contains(name));
+        Answers::of(&sent, fields)
+    }
+
+    /// These, and what `starting` has for anything they don't answer.
+    pub fn over(mut self, starting: Answers) -> Self {
+        for (name, value) in starting.0 {
+            if !self.0.iter().any(|(held, _)| *held == name) {
+                self.0.push((name, value));
+            }
+        }
+        self
+    }
+
     /// The answers to `fields` in what a form was `posted` with.
     pub fn posted<'f>(posted: &Posted, fields: impl Iterator<Item = &'f PageField>) -> Self {
         let files = Files {
@@ -1821,7 +1843,11 @@ async fn stepped(
             .find(|(held, _)| held == name)
             .map(|(_, value)| value.as_str())
     };
-    let mut answers = Answers::posted(&posted, form.steps.iter().flat_map(|step| &step.fields));
+    let every = form.steps.iter().flat_map(|step| &step.fields);
+    let mut answers = match sent {
+        true => Answers::posted(&posted, every),
+        false => Answers::chosen(request, &form.chosen, every),
+    };
     // A press in a basket changes only what is in it.
     let changed = field(GO).is_some_and(|go| answers.change(go));
     let new_key = |ctx: &mut Ctx<'_>| ctx.new_id().map(|id| crate::uuid_text(&id));
@@ -2549,6 +2575,7 @@ mod tests {
                 PageSegment::Param("order_id".into()),
             ],
             from: vec![("order_id".into(), "id".into())],
+            chosen: Vec::new(),
             submit: 0,
             api: String::new(),
             steps: Vec::new(),

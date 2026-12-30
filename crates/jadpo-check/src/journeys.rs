@@ -61,7 +61,7 @@ pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
 pub use general::{
     Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
-    Viewer, is_text, leads_out, models, pages_in,
+    Viewer, chosen_at, is_text, leads_out, models, pages_in,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};

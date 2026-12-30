@@ -2768,11 +2768,44 @@ page ChooseCoat {
 - **A colour with no photo** shows the coat's own.
 - **The colour's words describe it,** for someone who can't see it: those of
   `photo:` under `dye_id`.
-- **The page's address stays the same,** so a link to the page opens it with
+- **The page's address stays the same,** so sharing it opens the page with
   nothing chosen.
 - **Only a page about one record** has a photo that follows a choice. Naming an
   answer the page doesn't ask for, or one whose choices have no `photo:`, is
   [`page.part_invalid`](../errors/page.part_invalid.md).
+
+### Opening a page with a choice made
+
+A list may show each coat in each colour, so whoever presses the green one
+expects a green coat. `chosen:` names the questions of the page a row opens that
+the row has answered:
+
+```jadpo fragment
+page SeeColours {
+    path: /colours
+    load: GET /api/coats/colours
+    each: {
+        goes_to: /coats/{coat_id}
+        chosen: [dye_id]
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `goes_to: /coats/{coat_id}` | Opens the coat's own page. |
+| `chosen: [dye_id]` | With this row's colour chosen, its photo shown and its sizes listed. |
+
+- **The answer is the row's field of the same name,** or its `id`. A row where
+  that field is `none` opens the page with nothing chosen.
+- **It is only a start.** The page says what is chosen, and it can be changed.
+  Nothing is sent until someone presses the button.
+- **A colour that has gone since** is chosen again, as after a press.
+- **It works for a journey's form too,** with the form's address in `goes_to:`.
+- **It names a question answered with one thing from a list,** one that has
+  `from:`. Any other name, or a row's field of another kind, is
+  [`page.link_invalid`](../errors/page.link_invalid.md). No address can fill in
+  what a page asks someone to type.
 
 ## A header and footer
 <!-- topic: header-and-footer -->
@@ -5709,6 +5742,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A chart of a list's numbers, `chart:` | Built, and drawn. |
 | A picture of a record, `photo:` | Built, and drawn. |
 | A photo that changes with what someone chooses, `follows:` | Built, and drawn. |
+| A page opened with a choice already made, `chosen:` | Built, and drawn. |
 | Several photos of a record, `more:` | Built, and drawn. |
 | A record's price and its old one, `price:` | Built, and drawn. |
 | What a page is about, for search engines and sharing, `description:` | Built. |

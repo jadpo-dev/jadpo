@@ -19,6 +19,9 @@ pub struct PagePlan {
     /// The route it reads, by its number in the table; `None` for a page of
     /// words alone.
     pub load: Option<u32>,
+    /// The questions its address may answer, which someone sees chosen.
+    #[serde(default)]
+    pub chosen: Vec<String>,
     /// What search engines and shares say of it, in place of the text
     /// under its title.
     #[serde(default)]
@@ -400,6 +403,9 @@ pub struct PageOpens {
     pub segments: Vec<PageSegment>,
     /// The field of the row that gives each placeholder.
     pub from: Vec<(String, String)>,
+    /// The page's questions the row answers, and the field that does.
+    #[serde(default)]
+    pub chosen: Vec<(String, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -424,6 +430,9 @@ pub struct PageForm {
     /// that gives each placeholder.
     pub opens: Vec<PageSegment>,
     pub from: Vec<(String, String)>,
+    /// The questions its address may answer, which someone sees chosen.
+    #[serde(default)]
+    pub chosen: Vec<String>,
     /// The route the answers are sent to, by its number, and its API.
     pub submit: u32,
     pub api: String,

@@ -583,6 +583,7 @@ fn opened(opens: &Opens) -> PageOpens {
     PageOpens {
         segments: address(&opens.segments),
         from: opens.from.clone(),
+        chosen: opens.chosen.clone(),
     }
 }
 
@@ -892,6 +893,7 @@ impl Page<'_> {
                 .collect(),
             opens: address(&model.segments),
             from: form.opens.clone(),
+            chosen: self.chosen(jadpo_check::journeys::form_address(&model.segments)),
             submit: self.route(&form.on_submit)?,
             api: group.api.clone(),
             steps: form
@@ -1081,6 +1083,7 @@ impl Page<'_> {
             segments: address(&model.segments),
             load: self.load,
             refresh_on: model.refresh_on.as_deref().map(address),
+            chosen: self.chosen(&model.segments),
             stage: Some(model.field.clone()),
             stages,
             description: None,
@@ -1342,6 +1345,11 @@ impl Page<'_> {
         })
     }
 
+    /// The questions a link to the page at `segments` may answer.
+    fn chosen(&self, segments: &[Segment]) -> Vec<String> {
+        jadpo_check::journeys::chosen_at(self.db, self.project, segments)
+    }
+
     /// A page that follows no record (area 22, "General pages"): it is
     /// always at its one stage, so its words and buttons are drawn as a
     /// journey's are.
@@ -1463,6 +1471,7 @@ impl Page<'_> {
             segments: address(&model.segments),
             load: self.load,
             refresh_on: model.refresh_on.as_deref().map(address),
+            chosen: self.chosen(&model.segments),
             stage: None,
             stages: vec![PageStage {
                 name: String::new(),

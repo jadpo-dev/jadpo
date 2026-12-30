@@ -984,3 +984,115 @@ fn jadpo_dev_sells_a_coat() {
         (reply.status, reply.body().to_string())
     });
 }
+
+/// Every colour there is, with the coat it is a colour of; Rust was dropped,
+/// and one is of no coat's.
+const HUES: [(&str, &str); 4] = [
+    (
+        "domains/coats/types/hue_view.jadpo",
+        "use coats/entities { Coat, Dye }\n\n/// A coat in one colour.\ntype HueView = Output {\n    id: Dye.id\n    coat_id: Coat.id\n    dye_id: Dye.id?\n    name: Text\n}\n",
+    ),
+    (
+        "domains/coats/actions/list_hues.jadpo",
+        r#"use coats/entities { Coat, Dye }
+use coats/types { HueView }
+
+/// Every coat in every colour.
+action list_hues() -> List<HueView> {
+    var coat_id: Coat.id = Coat.id(Uuid("00000000-0000-4000-8000-0000000000e1"))
+    var moss: Dye.id = Dye.id(Uuid("00000000-0000-4000-8000-0000000000a1"))
+    return [
+        HueView {
+            id: moss
+            coat_id: coat_id
+            dye_id: moss
+            name: "In moss"
+        },
+        HueView {
+            id: moss
+            coat_id: coat_id
+            dye_id: none
+            name: "In any"
+        }
+    ]
+}
+"#,
+    ),
+    (
+        "domains/coats/pages/see_hues.jadpo",
+        "/// Every coat in every colour.\npage SeeHues {\n    path: /hues\n    load: GET /api/shelf/every/hue\n    each: {\n        goes_to: /coats/{coat_id}\n        chosen: [dye_id]\n    }\n}\n",
+    ),
+    (
+        "domains/coats/pages/buy_hues.jadpo",
+        "/// The same, to buy at once.\npage BuyHues {\n    path: /hues/buy\n    load: GET /api/shelf/every/hue\n    each: {\n        goes_to: /purchases\n        chosen: [dye_id]\n    }\n}\n",
+    ),
+];
+
+#[test]
+fn a_page_opens_with_what_a_row_had_chosen() {
+    let changed: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let mut text = text.replace(
+                "translations {\n    choose_coat",
+                "translations {\n    see_hues: \"Colours\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    buy_hues: \"Colours to buy\" {\n        each: \"{name}\"\n        none: \"None yet\"\n    }\n    choose_coat",
+            );
+            text = text.replace(
+                "        coats.list_dyes: [Access.public]\n",
+                "        coats.list_dyes: [Access.public]\n        coats.list_hues: [Access.public]\n",
+            );
+            if path.ends_with("/api_shelf.jadpo") {
+                let first = text.find("\n    /// ").expect("a route");
+                text.insert_str(first, "\n    /// Every coat in every colour.\n    GET /every/hue {\n        authentication: RouteAuthentication.none\n        output: List<HueView>\n        run: list_hues()\n    }\n");
+                text = text.replace("DyeView, LineInput", "DyeView, HueView, LineInput");
+                text = text.replace("list_coat_dyes, show", "list_coat_dyes, list_hues, show");
+            }
+            (*path, text)
+        })
+        .collect();
+    let mut files: Vec<(&str, &str)> = changed
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    files.extend(HUES);
+    let (_dir, root) = project(&files);
+    let open = |path: &str| get_with(&root, path, &[("cookie", TOTE)]);
+    let rows = at(&open("/hues"), 200, "Colours");
+    has(
+        &rows,
+        &[
+            &format!("<a href=\"{COAT}?dye_id={MOSS}\">In moss</a>"),
+            &format!("<a href=\"{COAT}\">In any</a>"),
+        ],
+    );
+    let ticked = format!("value=\"{MOSS}\" checked");
+    // The colour is chosen, its sizes are asked for, and nothing is wrong.
+    let html = at(&open(&format!("{COAT}?dye_id={MOSS}")), 200, "Harbour coat");
+    has(&html, &[&ticked, "Small", "2 left", ">Add it</button>"]);
+    assert!(!html.contains("-wrong"), "{html}");
+    // What was dropped, or never was, is chosen again.
+    let html = at(&open(&format!("{COAT}?dye_id={RUST}")), 200, "Harbour coat");
+    has(
+        &html,
+        &["We stopped making that colour.", ">Continue</button>"],
+    );
+    let html = at(&open(&format!("{COAT}?dye_id=mauve")), 200, "Harbour coat");
+    has(&html, &[">Continue</button>"]);
+    assert!(!html.contains(" checked"), "{html}");
+    // Only what some row chooses is: no address fills in the rest.
+    let html = at(&open(&format!("{COAT}?count=7")), 200, "Harbour coat");
+    assert!(!html.contains("value=\"7\""), "{html}");
+
+    // A journey's form, the same way.
+    let rows = at(&open("/hues/buy"), 200, "Colours to buy");
+    has(&rows, &[&format!("href=\"/purchases?dye_id={MOSS}\"")]);
+    let html = at(
+        &open(&format!("/purchases?dye_id={MOSS}&street=Mill+Lane")),
+        200,
+        "Which colour?",
+    );
+    has(&html, &[&ticked]);
+    assert!(!html.contains("Mill Lane"), "{html}");
+    let html = at(&open("/purchases?dye_id=mauve"), 200, "Which colour?");
+    assert!(!html.contains(" checked"), "{html}");
+}

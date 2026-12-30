@@ -524,6 +524,7 @@ impl Reader<'_> {
         let opens = super::Opens {
             segments: segments.clone(),
             from: Vec::new(),
+            chosen: Vec::new(),
         };
         self.leads.push((opens, None, span));
         Some(segments)
@@ -540,7 +541,10 @@ impl Reader<'_> {
             .fields(item)
             .and_then(|fields| fields.iter().find(|held| held.name == field));
         match (wanted, given) {
-            (Some(wanted), Some(given)) => *wanted == given.declared || *wanted == Ty::Error,
+            (Some(wanted), Some(given)) => {
+                *wanted == Ty::Error
+                    || super::general::same_record(self.lookup, wanted, &given.declared)
+            }
             _ => true,
         }
     }

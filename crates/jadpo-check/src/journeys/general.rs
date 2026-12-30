@@ -6,6 +6,7 @@
 //! Where a page leads is written as an address, so it is held to the
 //! project's pages once each has been read ([`link_problems`]).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jadpo_db::{Db, File, ItemKind, Project, item_tree, location};
@@ -189,6 +190,9 @@ const FOUND: Named = Named {
 pub struct Opens {
     pub segments: Vec<Segment>,
     pub from: Vec<(String, String)>,
+    /// The page's questions that open answered, and the field that answers
+    /// each.
+    pub chosen: Vec<(String, String)>,
 }
 
 /// What a record costs: the field that says, and the one that holds what it
@@ -391,6 +395,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     let same = |a: &[Segment], b: &[Segment]| path_text(a) == path_text(b);
     let groups = crate::routes::groups(db, project);
+    let asked = questions(db, project);
     let leads = project.files(db).iter().flat_map(|file| {
         let journeys = journeys_in(db, project, *file).iter();
         let pages = pages_in(db, project, *file).iter();
@@ -423,6 +428,67 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 });
                 continue;
             };
+            for (name, by) in &opens.chosen {
+                let asks = asked
+                    .iter()
+                    .filter(|(segments, _, _)| same(segments, &opens.segments));
+                let question = asks.clone().find(|(_, _, field)| field.name == *name);
+                let lookup = Lookup::new(db, project);
+                let typed = |of: &str, name: &str| {
+                    let fields = lookup.fields(of)?;
+                    let field = fields.iter().find(|field| field.name == name)?;
+                    Some(field.declared.clone())
+                };
+                let page = path_text(&opens.segments);
+                let (title, label, next) = match question {
+                    None => {
+                        let names: Vec<String> = asks
+                            .filter(|(_, _, field)| chosen_one(field))
+                            .map(|(_, _, field)| format!("`{}`", field.name))
+                            .collect();
+                        (
+                            format!("`{page}` doesn't ask for `{name}`"),
+                            "not one of its questions",
+                            match names.is_empty() {
+                                true => format!("Remove `{name}` from `chosen:`"),
+                                false => format!("Use {}", crate::or_list(&names)),
+                            },
+                        )
+                    }
+                    Some((_, _, field)) if !chosen_one(field) => (
+                        format!("`{name}` isn't chosen from a list"),
+                        "typed, or several at once",
+                        format!("Remove `{name}` from `chosen:`"),
+                    ),
+                    Some((_, on, _)) => {
+                        let route = groups.routes().find(|(_, route)| route.label() == **on);
+                        let wanted = route
+                            .and_then(|(_, route)| route.input.clone())
+                            .and_then(|input| typed(&input, name));
+                        let given = item.as_deref().and_then(|item| typed(item, by));
+                        match (wanted, given) {
+                            (Some(wanted), Some(given))
+                                if !same_record(&lookup, &wanted, &given) =>
+                            {
+                                (
+                                    format!(
+                                        "A row's `{by}` isn't the `{name}` that `{page}` asks for"
+                                    ),
+                                    "another kind of value",
+                                    format!("Add `{name}` to the row, with the type `{on}` takes"),
+                                )
+                            }
+                            _ => continue,
+                        }
+                    }
+                };
+                out.push(
+                    Diagnostic::new(&rule::PAGE_LINK_INVALID, title)
+                        .at(span.clone(), label)
+                        .reason("`chosen:` names a question the page asks with one answer from a list, `from:`, so whoever opens it sees what was chosen.")
+                        .next(next),
+                );
+            }
             let (Some(item), Some(load)) = (item, load) else {
                 continue;
             };
@@ -439,7 +505,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                     .fields(item)
                     .and_then(|fields| fields.iter().find(|held| held.name == *field));
                 if let (Some(wanted), Some(given)) = (wanted, given)
-                    && *wanted != given.declared
+                    && !same_record(&lookup, wanted, &given.declared)
                     && *wanted != Ty::Error
                 {
                     out.push(
@@ -457,6 +523,93 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     out.extend(super::every_page::search_problem(db, project));
     out
+}
+
+/// Whether two values name a record of the same entity: a field that points
+/// at a record is what it points at.
+pub(super) fn same_record(lookup: &Lookup<'_>, a: &Ty, b: &Ty) -> bool {
+    let named = |ty: &Ty| {
+        let mut held = ty.strip_nullable().clone();
+        // An entity can point at itself, though not without end.
+        for _ in 0..8 {
+            let Ty::Field(entity, path) = &held else {
+                break;
+            };
+            let [name] = path.as_slice() else { break };
+            let fields = lookup.fields(entity).unwrap_or_default();
+            let field = fields.iter().find(|field| field.name == *name);
+            let to = field.map(|field| field.declared.strip_nullable());
+            match to {
+                Some(to @ Ty::Field(..)) if *to != held => held = to.clone(),
+                _ => break,
+            }
+        }
+        held
+    };
+    named(a) == named(b)
+}
+
+/// Whether `field` is answered with one of the records a route lists.
+fn chosen_one(field: &FieldModel) -> bool {
+    field.choices.is_some() && !field.many && field.rows.is_none()
+}
+
+/// Every question the pages of the app ask of someone on their own, by the
+/// page's address, with the route it is an answer to.
+fn questions(db: &dyn Db, project: Project) -> Vec<(Vec<Segment>, &String, &FieldModel)> {
+    let mut out = Vec::new();
+    let files = project.files(db).iter();
+    let journeys = files.flat_map(|file| journeys_in(db, project, *file));
+    for model in journeys.filter_map(|read| read.model.as_ref()) {
+        if let Some(form) = &model.form {
+            let at = form_address(&model.segments).to_vec();
+            for field in form.steps.iter().flat_map(|step| &step.fields) {
+                out.push((at.clone(), &form.on_submit, field));
+            }
+        }
+        for button in model.stages.iter().flat_map(|stage| &stage.buttons) {
+            let Some(on) = &button.on_press else { continue };
+            out.extend(
+                button
+                    .fields
+                    .iter()
+                    .map(|field| (model.segments.clone(), on, field)),
+            );
+        }
+    }
+    for model in models(db, project) {
+        let Shows::Record { buttons, .. } = &model.shows else {
+            continue;
+        };
+        for button in buttons {
+            let Some(on) = &button.on_press else { continue };
+            out.extend(
+                button
+                    .fields
+                    .iter()
+                    .map(|field| (model.segments.clone(), on, field)),
+            );
+        }
+    }
+    out
+}
+
+/// The questions of the page at `segments` that some row that opens it
+/// answers.
+pub fn chosen_at(db: &dyn Db, project: Project, segments: &[Segment]) -> Vec<String> {
+    let files = project.files(db).iter();
+    let leads = files.flat_map(|file| {
+        let journeys = journeys_in(db, project, *file).iter();
+        let pages = pages_in(db, project, *file).iter();
+        let journeys = journeys.flat_map(|read| &read.leads);
+        journeys.chain(pages.flat_map(|read| &read.leads))
+    });
+    let wanted = path_text(segments);
+    let found: BTreeSet<&String> = leads
+        .filter(|(opens, _, _)| !opens.chosen.is_empty() && path_text(&opens.segments) == wanted)
+        .flat_map(|(opens, _, _)| opens.chosen.iter().map(|(name, _)| name))
+        .collect();
+    found.into_iter().cloned().collect()
 }
 
 /// Whether a page can show a field's value beside its name.
@@ -1530,14 +1683,19 @@ impl<'a> Reader<'a> {
         let Some((member, _)) = given else {
             return out;
         };
+        let mut chosen = None;
         for (what, entry, key) in self.items(
             member.block(),
             "a list's `each:`",
-            &["goes_to", "photo", "price", "show", "actions"],
+            &["goes_to", "chosen", "photo", "price", "show", "actions"],
             &[],
         ) {
             if what == "goes_to" {
                 out.opens = self.opened(&entry, key, item);
+                continue;
+            }
+            if what == "chosen" {
+                chosen = Some((entry, key));
                 continue;
             }
             if what == "photo" {
@@ -1562,7 +1720,66 @@ impl<'a> Reader<'a> {
             };
             out.buttons = self.buttons("", &entry, &page);
         }
+        if let Some((entry, key)) = chosen {
+            self.already(&entry, key, item, &mut out.opens);
+        }
         out
+    }
+
+    /// `chosen: [dye_id]`: the questions of the page a row `opens` that the
+    /// row answers.
+    fn already(&mut self, member: &ast::Member, key: Span, item: &str, opens: &mut Option<Opens>) {
+        const REASON: &str = "The page a row opens can start with something chosen already, which the row's field of the same name says, or its `id`.";
+        let Some(opens) = opens else {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`chosen:` is for a row that opens a page",
+                (key, "no `goes_to:`"),
+                REASON,
+                "Add `goes_to: /<path>`, or remove `chosen:`",
+            );
+            return;
+        };
+        let names: Vec<(String, Span)> = match member.value() {
+            Some(Expr::ListExpr(list)) => list
+                .exprs()
+                .map(|name| (tree::written(ast::AstNode::syntax(&name)), self.span(&name)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if names.is_empty() {
+            self.report(
+                &rule::PAGE_LINK_INVALID,
+                "`chosen:` doesn't list what is chosen",
+                (key, "not a list of questions"),
+                REASON,
+                "Write `chosen: [<question>]`",
+            );
+            return;
+        }
+        for (name, span) in names {
+            let Some(by) = self.filled(item, &name) else {
+                self.report(
+                    &rule::PAGE_LINK_INVALID,
+                    format!("A row doesn't say its `{name}`"),
+                    (span, "nothing to choose it by"),
+                    REASON,
+                    format!("Add `{name}` or `id` to `{item}`, or remove it from `chosen:`"),
+                );
+                continue;
+            };
+            if !opens.chosen.iter().any(|(held, _)| *held == name) {
+                opens.chosen.push((name, by));
+            }
+        }
+        if let Some((held, _, _)) = self
+            .leads
+            .iter_mut()
+            .rev()
+            .find(|(held, _, _)| held.segments == opens.segments && held.from == opens.from)
+        {
+            held.chosen.clone_from(&opens.chosen);
+        }
     }
 
     pub(super) fn opened(&mut self, member: &ast::Member, key: Span, item: &str) -> Option<Opens> {
@@ -1581,7 +1798,11 @@ impl<'a> Reader<'a> {
             };
             from.push((name.to_string(), found));
         }
-        let opens = Opens { segments, from };
+        let opens = Opens {
+            segments,
+            from,
+            chosen: Vec::new(),
+        };
         self.leads
             .push((opens.clone(), Some(item.to_string()), span));
         Some(opens)
@@ -1694,6 +1915,7 @@ impl<'a> Reader<'a> {
                 Opens {
                     segments: segments.clone(),
                     from: Vec::new(),
+                    chosen: Vec::new(),
                 },
                 None,
                 span,

@@ -478,7 +478,15 @@ pub(super) fn name(
     };
     let mut out = match opens {
         Some(opens) => {
-            let to = escape_html(&address(&opens.segments, &opens.from, row.sent)?);
+            let mut to = address(&opens.segments, &opens.from, row.sent)?;
+            for (name, by) in &opens.chosen {
+                // A row that has none opens the page with nothing chosen.
+                if let Some(held) = row.sent.get(by).filter(|held| !held.is_null()) {
+                    to.push(if to.contains('?') { '&' } else { '?' });
+                    to.push_str(&pair(name, &text(held)));
+                }
+            }
+            let to = escape_html(&to);
             let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
             match element {
                 "span" => link(&id),
