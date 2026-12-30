@@ -1285,7 +1285,7 @@ fn drawn(
                     if drawn.inside.contains(REFUSED_HERE) {
                         drawn.inside = drawn.inside.replacen(REFUSED_HERE, &alert, 1);
                     } else {
-                        drawn.above = alert;
+                        drawn.above.insert_str(0, &alert);
                     }
                 }
                 drawn
@@ -1579,6 +1579,11 @@ fn body(
     if !say.is_empty() {
         inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
     }
+    let mut above = String::new();
+    if let Some(held) = &page.picture {
+        above.push_str(front::BESIDE);
+        inside.push_str(&front::beside(reader, held)?);
+    }
     if let Some(held) = &page.photo {
         let own = photo::drawn(reader, held, &record, false)?;
         let follows = held.follows.as_ref();
@@ -1670,10 +1675,13 @@ fn body(
         about: about(reader, page, &record, &say)?,
         card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
             Some((held, address)) => photo::card(reader, held, &record, address)?,
-            None => None,
+            None => match &page.picture {
+                Some(held) => Some(front::card(reader, held)?),
+                None => None,
+            },
         },
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
-        above: String::new(),
+        above,
         title: escape_html(&title),
         inside,
     })
@@ -2170,12 +2178,18 @@ fn above(
             continue;
         };
         let to = format!("/{}", given.get(..upto)?.join("/"));
-        // What the links on every page call it, or its own title.
+        // What the links on every page call it, or its own title, which on a
+        // front page is a line about the app.
         let link = site
             .links()
             .find(|link| link.press.is_none() && link.to == to);
         let words = match (link, held.stages.as_slice()) {
             (Some(link), _) => &link.words,
+            (None, _) if start.is_empty() => {
+                let home = own(site, "page_home", locale)?;
+                out.push_str(&format!("<li><a href=\"/\">{home}</a></li>"));
+                continue;
+            }
             (None, [only]) => &only.words.title,
             _ => continue,
         };

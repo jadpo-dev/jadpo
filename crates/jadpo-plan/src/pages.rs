@@ -228,13 +228,14 @@ fn plainly(name: &str) -> String {
 pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
     let mut out: Vec<AppPicture> = Vec::new();
     for (_, model) in general(db, project) {
-        let Shows::Words { picture, sections } = &model.shows else {
-            continue;
+        let sections = match &model.shows {
+            Shows::Words { sections } => sections.as_slice(),
+            _ => &[],
         };
         let shown = sections
             .iter()
             .filter_map(|section| section.picture.as_ref());
-        for picture in picture.iter().chain(shown) {
+        for picture in model.picture.iter().chain(shown) {
             for path in std::iter::once(&picture.file).chain(&picture.phone) {
                 let held = served(db, project, path);
                 out.extend(held.filter(|held| !out.iter().any(|own| own.path == held.path)));
@@ -350,6 +351,7 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                     | "jadpo.page_skip"
                     | "jadpo.page_language"
                     | "jadpo.page_breadcrumbs"
+                    | "jadpo.page_home"
             )
         }),
         session: session.flatten().and_then(|at| u32::try_from(at).ok()),
@@ -1437,15 +1439,13 @@ impl Page<'_> {
             }
             None => None,
         };
-        let (picture, sections) = match &model.shows {
-            Shows::Words { picture, sections } => (
-                self.picture(&key, picture.as_ref())?,
-                sections
-                    .iter()
-                    .map(|section| self.section(&key, section))
-                    .collect::<Option<Vec<_>>>()?,
-            ),
-            _ => (None, Vec::new()),
+        let picture = self.picture(&key, model.picture.as_ref())?;
+        let sections = match &model.shows {
+            Shows::Words { sections } => sections
+                .iter()
+                .map(|section| self.section(&key, section))
+                .collect::<Option<Vec<_>>>()?,
+            _ => Vec::new(),
         };
         let find = match model.find_by.is_empty() {
             true => None,

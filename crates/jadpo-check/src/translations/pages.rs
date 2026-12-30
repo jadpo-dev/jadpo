@@ -664,6 +664,14 @@ fn general_words(
             format!("The link to the rows after those the page `{page}` shows."),
         );
     }
+    if model.picture.is_some() {
+        say(
+            format!("{key}.picture"),
+            Kind::PageWords,
+            &nothing,
+            format!("What the picture on the page `{page}` shows, for whoever can't see it."),
+        );
+    }
     match &model.shows {
         Shows::List { .. } => {}
         Shows::Board(board) => {
@@ -673,17 +681,7 @@ fn general_words(
         }
         // The component says it in words of its own.
         Shows::Drawn { .. } => {}
-        Shows::Words { picture, sections } => {
-            if picture.is_some() {
-                say(
-                    format!("{key}.picture"),
-                    Kind::PageWords,
-                    &nothing,
-                    format!(
-                        "What the picture on the page `{page}` shows, for whoever can't see it."
-                    ),
-                );
-            }
+        Shows::Words { sections } => {
             for held in sections {
                 let section = &held.name;
                 let key = format!("{key}.sections.{section}");

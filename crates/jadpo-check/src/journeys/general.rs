@@ -261,11 +261,8 @@ pub enum Shows {
     /// A list its component draws: what each item is, and what asks for the
     /// items after those shown.
     Drawn { item: String, after: Option<String> },
-    /// Words alone, with a picture beside them and sections under them.
-    Words {
-        picture: Option<Picture>,
-        sections: Vec<Section>,
-    },
+    /// Words alone, and sections under them.
+    Words { sections: Vec<Section> },
 }
 
 /// One page, without positions.
@@ -288,6 +285,8 @@ pub struct PageModel {
     /// have none of yet.
     pub keeps: bool,
     pub shows: Shows,
+    /// The app's own picture beside its title, on a page of words or a list.
+    pub picture: Option<Picture>,
     /// The stages its record has been through.
     pub timeline: Option<Timeline>,
     /// A chart of the rows it lists.
@@ -750,7 +749,8 @@ impl<'a> Reader<'a> {
                     found: None,
                     keeps: false,
                     sort: Vec::new(),
-                    shows: Shows::Words { picture, sections },
+                    shows: Shows::Words { sections },
+                    picture,
                     timeline: None,
                     chart: None,
                     component: None,
@@ -761,27 +761,14 @@ impl<'a> Reader<'a> {
             }
             return read;
         };
-        for (item, what, next) in [
-            (
-                "sections",
+        if let Some((_, span)) = get("sections") {
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`sections:` is for a page that loads nothing",
+                (span, "this page has a `load:`"),
                 "Sections are the app's own words, and a page with a `load:` shows what its route returns.",
                 "Remove `sections:`, or put them on a page of their own and link to it",
-            ),
-            (
-                "picture",
-                "`picture:` is the app's own, the same for everyone, and a page with a `load:` shows what its route returns.",
-                "Write `photo:` to show a `File` its route returns, or remove `picture:`",
-            ),
-        ] {
-            if let Some((_, span)) = get(item) {
-                self.report(
-                    &rule::PAGE_PART_INVALID,
-                    format!("`{item}:` is for a page that loads nothing"),
-                    (span, "this page has a `load:`"),
-                    what,
-                    next,
-                );
-            }
+            );
         }
         read.at = member
             .value()
@@ -1052,6 +1039,20 @@ impl<'a> Reader<'a> {
             }
         };
         let listed = matches!(shows, Shows::List { .. } | Shows::Drawn { .. });
+        let picture = match get("picture") {
+            Some((_, span)) if !listed => {
+                self.report(
+                    &rule::PAGE_PART_INVALID,
+                    "`picture:` is for a list, or a page that loads nothing",
+                    (span, if boards { "a board" } else { "this page shows one record" }),
+                    "`picture:` is the app's own, the same for everyone, beside the title of a page of words or of a list.",
+                    "Write `photo:` to show a `File` its route returns, or remove `picture:`",
+                );
+                None
+            }
+            Some((member, key)) => self.picture(member, key),
+            None => None,
+        };
         let found = match get("found") {
             Some((_, span)) if !listed => {
                 self.report(
@@ -1077,6 +1078,7 @@ impl<'a> Reader<'a> {
                 found,
                 keeps,
                 shows,
+                picture,
                 timeline,
                 chart,
                 sort,

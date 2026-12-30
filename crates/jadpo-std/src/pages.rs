@@ -161,7 +161,7 @@ pub struct PageSite {
     pub footer: Vec<PageLink>,
     /// Jadpo's own words for getting around: `page_menu` when a narrow
     /// screen folds links away, `page_skip`, `page_language` when there is a
-    /// language to pick, and `page_breadcrumbs`.
+    /// language to pick, `page_breadcrumbs` and `page_home`.
     pub own: FormWords,
     /// Whether a page leads to those above it.
     #[serde(default)]

@@ -378,7 +378,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 130] = [
+pub static MESSAGES: [Message; 131] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1251,6 +1251,13 @@ pub static MESSAGES: [Message; 130] = [
         &[],
         "What a screen reader calls the links to the pages above this one.",
         "Breadcrumbs",
+    ),
+    message(
+        "page_home",
+        Feature::Trail,
+        &[],
+        "The link to the app's front page, before those to the pages above this one.",
+        "Home",
     ),
 ];
 

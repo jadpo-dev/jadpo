@@ -1630,6 +1630,25 @@ It is for a page about one record, a journey's page and a board's own fields. In
 a row of a list it would be repeated in every one, so a row has none.
 **Say what everyone needs to know on the page itself.** Few people open a hint.
 
+### A picture over a list
+
+`picture:` gives a list a large top, with the page's title and `say:` beside a
+picture of the app's own:
+
+```jadpo fragment
+page SeeRecipes {
+    path: /recipes
+    load: GET /api/recipes
+    picture: "onions.webp"
+}
+```
+
+It is written, and said for people who can't see it, as [a front
+page's](#a-front-page) is. What people filter and sort by, and the rows, come under
+it. It is the same whatever the list holds. A page about one record shows [a photo
+of it](#photos) instead, and `picture:` there, or on a board, is
+[`page.part_invalid`](../errors/page.part_invalid.md).
+
 ### How many there are
 
 `found:` names a route that counts what the list has, and the page says it above
@@ -1678,7 +1697,8 @@ show_recipe: "{name}" {
 - **A journey isn't described,** nor is a form, since they are about one person's
   order or request.
 - **The card has the page's picture:** its [`photo:`](#photos), or the
-  [`picture:`](#a-front-page) of a page of words. There is nothing to write.
+  [`picture:`](#a-front-page) of a page of words or a list. There is nothing to
+  write.
 
 A card needs the picture's whole address, so your app has to say where it is.
 An app that signs people in has said so already, in the `origin:` of its
@@ -3111,8 +3131,9 @@ Jadpo tells which pages are above another by their addresses. Above
 app has a page there. A page with none above it has no breadcrumbs.
 
 Each is called what a link on every page to the same address calls it. With no
-such link it is the page's own title. A title that writes a field, such as
-`"{name}"`, is left out, because the page above hasn't been loaded.
+such link it is the page's own title, and the front page, `/`, is "Home". A title
+that writes a field, such as `"{name}"`, is left out, because the page above
+hasn't been loaded.
 
 ### A search on every page
 
@@ -3147,7 +3168,8 @@ reader reads it out. Every app with `site:` has it.
 
 The words Jadpo says here are [its own](10-configuration-and-time.md#jadpos-and-packages-text),
 which you can reword: `page_skip`, and what a screen reader calls the breadcrumbs
-and the languages, `page_breadcrumbs` and `page_language`.
+and the languages, `page_breadcrumbs` and `page_language`. The front page's name
+in the breadcrumbs is `page_home`.
 
 ## Kept between visits
 <!-- topic: kept-between-visits -->

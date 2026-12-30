@@ -581,7 +581,8 @@ fn what_a_front_page_cant_have_is_told() {
     )])
     .join("\n");
     assert!(
-        loaded.contains("page.part_invalid: `picture:` is for a page that loads nothing"),
+        loaded
+            .contains("page.part_invalid: `picture:` is for a list, or a page that loads nothing"),
         "{loaded}"
     );
 }

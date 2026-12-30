@@ -496,7 +496,7 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
     };
     let words = files[find("translations/en_gb.jadpo")].1.trim_end();
     let words = words.strip_suffix('}').expect("the end").to_string()
-        + "    front: \"Good pots\" {\n        say: \"Made by hand.\"\n        picture: \"A shelf of \\\"good\\\" pots\"\n        sections: {\n            picked: \"New in\" {\n                each: \"{name}\"\n                none: \"None today\"\n                links: {\n                    all: \"See them all\"\n                }\n            }\n            rare: \"Rare ones\" {\n                each: \"{name}\"\n                none: \"None today\"\n            }\n            story: \"How it began\" {\n                say: \"With clay.\"\n                picture: \"A wheel\"\n            }\n        }\n        links: {\n            browse: \"See the pots\"\n        }\n    }\n}\n";
+        + "    front: \"Good pots\" {\n        say: \"Made by hand.\"\n        picture: \"A shelf of \\\"good\\\" pots\"\n        sections: {\n            picked: \"New in\" {\n                each: \"{name}\"\n                none: \"None today\"\n                links: {\n                    all: \"See them all\"\n                }\n            }\n            rare: \"Rare ones\" {\n                each: \"{name}\"\n                none: \"None today\"\n            }\n            story: \"How it began\" {\n                say: \"With clay.\"\n                picture: \"A wheel\"\n            }\n        }\n        links: {\n            browse: \"See the pots\"\n        }\n    }\n    shelf: \"On the shelf\" {\n        say: \"Ready today.\"\n        picture: \"The shelf\"\n        each: \"{name}\"\n        none: \"None today\"\n    }\n}\n";
     files[find("translations/en_gb.jadpo")].1 = &words;
     let routes_at = find("routes/api_picnic.jadpo");
     let routes = files[routes_at].1.replacen("{ ", "{ rare_pots, ", 1);
@@ -526,6 +526,10 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
         "domains/picnic/pages/front.jadpo",
         "/// The way in.\npage Front {\n    path: /front\n    picture: {\n        file: \"shelf.png\"\n        phone: \"shelf_tall.png\"\n    }\n    sections: {\n        picked: {\n            load: GET /api/picnic/pots\n            links: {\n                all: /\n            }\n        }\n        rare: {\n            load: GET /api/picnic/rare\n        }\n        story: {\n            picture: \"shelf.png\"\n        }\n    }\n    links: {\n        browse: {\n            goes_to: /\n            button: Button.primary\n        }\n    }\n}\n",
     ));
+    files.push((
+        "domains/picnic/pages/shelf.jadpo",
+        "/// What is on the shelf.\npage Shelf {\n    path: /shelf\n    load: GET /api/picnic/pots\n    picture: \"shelf.png\"\n}\n",
+    ));
     let (_dir, root) = project(&files);
     let drawn = opened(&root, "/front", "");
     assert_eq!(header(&drawn, "cache-control"), ["no-store"]);
@@ -544,6 +548,17 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
     assert!(!html.contains("og:image"), "{html}");
     // What a route refuses is left out, and the page is there without it.
     assert!(!html.contains("Rare ones"), "{html}");
+
+    // A list has one beside its title, with its rows under both.
+    let html = at(&opened(&root, "/shelf", ""), 200, "On the shelf");
+    has(
+        &html,
+        &[
+            "<div class=\"front\"><div><h1>On the shelf</h1><p>Ready today.</p></div><picture><img class=\"picture\" src=\"/_jadpo/shelf-",
+            "alt=\"The shelf\"",
+            "</picture></div><ul class=\"rows\"><li><span>Chutney</span></li>",
+        ],
+    );
 
     // Folded, each section keeps its picture, its records and its links.
     let page = root.join("domains/picnic/pages/front.jadpo");
@@ -902,6 +917,29 @@ fn every_page_has_a_way_round() {
     // Nothing is above the first page.
     let first = at(&opened(&root, "/", ""), 200, "Pots");
     assert!(!first.contains("breadcrumbs\" aria"));
+}
+
+#[test]
+fn a_front_page_that_no_link_names_is_called_home() {
+    let mut files = with_a_way_round();
+    let link = |(path, _): &&mut (String, String)| path.ends_with("app.jadpo");
+    let (_, app) = files.iter_mut().find(link).expect("the application");
+    *app = app.replacen("            pots: /\n", "            hamper: /hamper\n", 1);
+    for (path, text) in &mut files {
+        if path.starts_with("shared/translations/") {
+            *text = text.replacen("pots: \"All pots\"", "hamper: \"Hamper\"", 1);
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let html = at(&opened(&root, "/about", ""), 200, "About us");
+    has(
+        &html,
+        &["aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">Home</a></li></ol></nav><h1>"],
+    );
 }
 
 #[test]

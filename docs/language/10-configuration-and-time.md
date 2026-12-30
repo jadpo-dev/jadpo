@@ -2796,7 +2796,7 @@ code:
 | Choosing a language | there is [a language to pick](22-pages.md#getting-around) | `page_language` |
 | Files on a page | a page [shows a file](22-pages.md#files-and-places) | `page_file` |
 | Places on a map | a page [shows a place](22-pages.md#files-and-places) | `page_map` |
-| Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs` |
+| Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs`, `page_home` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.
