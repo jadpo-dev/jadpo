@@ -114,8 +114,9 @@ pub const KEPT_EXPORT: &str = "AiContent";
 /// How far a provider's structured-output mode goes (area 21, "How a
 /// provider fills it", `schema: { mode: }`).
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum SchemaMode {
     /// It enforces a subset of JSON Schema: the schema is sent cut to the
     /// keywords it enforces, and the rest is checked by decoding.
@@ -128,7 +129,8 @@ pub enum SchemaMode {
 }
 
 /// Where a connection's address comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum AiUrl {
     /// The setting numbered here, a `Url`.
     Setting(u32),
@@ -137,7 +139,8 @@ pub enum AiUrl {
 }
 
 /// The application's `ai:` (area 21, "Connecting a provider").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiPlan {
     /// The connection every `ai` call goes through, `local_model`.
     pub connection: String,
@@ -159,7 +162,8 @@ pub struct AiPlan {
 
 /// `ai: { keep_content: { prompts: store: keep: } }` (area 21, "Prompts
 /// and answers in logs"; chunk K6).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiKeep {
     /// Each prompt kept, by its name, `answer_question`.
     pub prompts: Vec<String>,
@@ -181,7 +185,8 @@ impl AiKeep {
 /// application sets it, overriding its package's table: the numbers of
 /// the `Money` settings its input, cached and output prices are read
 /// from, the cached price the input's when it gives none.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiPriceSetting {
     /// The model's name in `ai: { models: }`, `default`.
     pub model: String,
@@ -195,7 +200,8 @@ pub const PRICES: &str = "prices";
 
 /// `ai: { limits: }` (area 21, "Budgets"; chunk 5.5v5), in tokens, with
 /// the store its counts are kept in.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiLimits {
     /// The database the day's counts are kept in: `limits: { store: }`,
     /// or the application's only one.
@@ -217,7 +223,8 @@ pub struct AiLimits {
 /// it", `models: { prices: }`): what a model costs per million tokens
 /// from a day on, in millionths of its currency's major unit, so `0.40`
 /// USD a million is `400_000`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiPrice {
     /// The model's name after its provider, `gpt-4.1-mini`.
     pub model: String,
@@ -231,7 +238,8 @@ pub struct AiPrice {
 }
 
 /// What fills `ai` (area 21, "How a provider fills it").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum AiDriver {
     /// The built-in `Driver.openai_compatible { url: }`, the base its
     /// `/chat/completions` is under (chunk 5.5v3).
@@ -244,7 +252,8 @@ pub enum AiDriver {
 /// `generate:`, the operation it calls, what its input is made of, and
 /// where the answer and what it says about it are in the operation's
 /// output; its `stream:` and `embed:`, where it maps them.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PackageAi {
     /// `chat.completions.create`, one of the connection's operations: the
     /// name it is logged, recorded and faked by.
@@ -296,7 +305,8 @@ pub const EACH: &str = "*";
 /// What says something of an answer (`refused_when:`): a place holding
 /// anything but `none`, blank text or `false`, or a member of the answer
 /// as sent equal to a JSON value.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum AiMarker {
     /// By field names in a decoded answer (`generate:`), or by spellings
     /// on the wire in a streamed event (`stream:`); `0` a list's first.
@@ -309,8 +319,9 @@ pub enum AiMarker {
 /// The shape of the envelope a structured mode is sent in (`schema: {
 /// envelope: }`; chunk 5.5v7).
 #[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum AiEnvelope {
     /// OpenAI's `{"type": "json_schema", "json_schema": {"name": <prompt>,
     /// "strict": true, "schema": ...}}`, or `{"type": "json_object"}`.
@@ -331,7 +342,8 @@ pub enum AiEnvelope {
 /// by spellings on the wire. A stream is whole at `data: [DONE]` or at an
 /// event `done_when:` marks; an `error` event, or one with an `error`
 /// member, breaks it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PackageStream {
     pub operation: String,
     /// Its number in the plan's provider operations (chunk 8.1e).
@@ -348,7 +360,8 @@ pub struct PackageStream {
 /// A package's `provide ai { embed: }`, as data (chunk 5.5v7): the
 /// operation, its input, and where the answer as sent holds each vector,
 /// by spellings on the wire.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PackageEmbed {
     pub operation: String,
     /// Its number in the plan's provider operations (chunk 8.1e).
@@ -389,7 +402,8 @@ impl PackageAi {
 
 /// A value a package's mapping gives a member of its operation's
 /// input: data, never code.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum AiInput {
     /// `request.model`: the model's name after its provider.
     Model,
@@ -435,7 +449,8 @@ pub enum AiInput {
 
 /// Where a package's answer says how many tokens it used, by field
 /// names; `None` for one written as `0`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct AiUsage {
     pub input: Option<Vec<String>>,
     pub output: Option<Vec<String>>,
@@ -466,7 +481,8 @@ impl AiPlan {
 
 /// One `ai.generate(prompt, as: T)` call's site, decoded (area 21, "Typed
 /// output").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct GenerateSite {
     /// The prompt's name, `answer_question`, as a test's fakes and the
     /// call log name it.
@@ -510,7 +526,8 @@ pub const AI_STREAM: &str = "AiStream";
 /// One `ai.stream(prompt)` call's site, decoded (area 21; chunk 5.5v6):
 /// the prompt it renders and its options. It asks once (`attempts:` is
 /// always 1), for text, so it has no type and no schema.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct StreamSite {
     /// The prompt's name, `answer_question`.
     pub prompt: String,

@@ -7,12 +7,13 @@
 
 use std::net::IpAddr;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::connections::{DatabaseTls, Said};
 
 /// One connection with `driver: Driver.websocket`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebSocketPlan {
     /// `address:`, the socket's `wss://` address, or `ws://` to this
     /// machine or with `tls: false`.
@@ -33,7 +34,8 @@ pub struct WebSocketPlan {
 }
 
 /// What a WebSocket connection's `credential:` sends with the upgrade.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum WebSocketCredential {
     /// `bearer:`, the secret setting numbered here, sent as
     /// `Authorization: Bearer`.

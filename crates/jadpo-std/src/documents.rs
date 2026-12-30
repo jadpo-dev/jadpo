@@ -23,7 +23,8 @@ pub const RENDERED: &str = "DocumentRendered";
 
 /// The application's `documents: { connection: }` and how its package's
 /// mapping calls the provider.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct DocumentsPlan {
     /// The connection the PDFs are made through, `pdfs`.
     pub connection: String,
@@ -41,7 +42,8 @@ pub struct DocumentsPlan {
 }
 
 /// A value a mapping gives the operation's input: data, never code.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PdfInput {
     /// The value of the setting numbered here, from the connection's
     /// setting of the package.

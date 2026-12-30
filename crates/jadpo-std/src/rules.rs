@@ -10,7 +10,10 @@ use std::cmp::Ordering;
 use crate::{Builtin, Dur, Num, Rounding, TextFormat, UuidVersion, VectorDistance};
 
 /// The rules one declaration adds: a type's block, or a field's settings.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Rules {
     pub min: Option<Num>,
     pub max: Option<Num>,

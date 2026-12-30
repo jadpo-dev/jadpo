@@ -148,6 +148,7 @@ Rust 1.88 or later).
 |---|---|---|
 | `jadpo-std` | Shared leaf: built-in types, exact numbers, value rules and their validators, the standard types' data entries and storage codec, the standard library's enums Rust interprets, the typed operation table; the plans both executors run, as plain data (type and failure plans, constants, read, write and purge plans, the route, settings, JSON, translation and prompt tables), and the runtime's plan as one value with its canonical byte encoding | yes |
 | `jadpo-std-data` | The committed data tables `jadpo-std` reads and re-exports, each generated once from its source: time zones and locales, countries, subdivisions, languages and scripts, phone numbering plans, address formats, postal codes, emoji and person-name formats, and Matter 1.6's clusters and device types; a crate of its own so editing `jadpo-std` doesn't compile them again | yes |
+| `jadpo-std-derive` | The derives that write how each of the runtime plan's types is read from its canonical bytes; a crate of its own because derives need one, and it depends on nothing, since every deployable compiles it | runs in the compiler |
 | `jadpo-diag` | Rule catalogue, diagnostic model, edits | |
 | `jadpo-syntax` | Lexer, parser, lossless syntax tree, typed AST, `jadpo.ungram` | |
 | `jadpo-fmt` | Formatter | |
@@ -184,8 +185,9 @@ runtime runs are its plain data, so compiled code needs nothing from a
 compiler crate. What the runtime reads of a program is
 one owned value, `RuntimePlan` (§2.5, "The plan compiled code holds"),
 written in `canonical`, the canonical byte encoding: a format of its own
-on serde's data model, so a plan type takes part by deriving `Serialize`
-and `Deserialize`; numbers in LEB128, as short as they can be (signed
+on serde's data model, so a plan type takes part by deriving serde's
+`Serialize` and `jadpo-std-derive`'s `Decode`, which reads it back (§2.5,
+"The plan compiled code holds"); numbers in LEB128, as short as they can be (signed
 ones zigzagged), text and lists after their lengths, a struct's fields in
 order with no names, an enum's variant by its place, a map's entries in
 the order of their keys' bytes whatever order the map holds them in, no
@@ -303,7 +305,8 @@ stays on this machine.
 except `jadpo-interp`, which links the runtime it shares with compiled
 code. Runtime crates never depend on compiler crates, and a generated
 application depends only on runtime crates and the shared crates. The
-shared crates, `jadpo-std` and the tables it reads, `jadpo-std-data`, reach
+shared crates, `jadpo-std`, the tables it reads (`jadpo-std-data`) and its
+derives (`jadpo-std-derive`), reach
 no other workspace crate, so both sides may depend on them: what a valid
 value is, and what each standard-library operation takes and gives, is
 decided once. The layers are a table in the root `Cargo.toml`
@@ -1856,11 +1859,33 @@ The same project always gives the same bytes, and the bytes always read
 back to an equal plan that writes them again: a test plans every page's
 project and every teaching example, and plans each example twice from a
 fresh database, so a plan holding anything in hash order would show
-(`crates/jadpo-plan/tests/runtime_plan.rs`). *Rejected:* generating the
+(`crates/jadpo-plan/tests/runtime_plan.rs`).
+
+Reading those bytes takes little time but, on Workers, much code: V8
+compiles each function of a module the first time a start calls it, so a
+first decode costs what the decoder weighs and hardly what the plan does.
+So the plan's types are written with serde and read by
+`jadpo_std_derive::Decode`, whose reader (`jadpo_std::canonical`) keeps the
+first refusal itself and gives blank values after it. A field is then one
+call with nothing to check or to drop after it, and what a plan doesn't
+hold isn't compiled. The whole plan is still read before a program starts,
+and the reader's one way out is a `Result`, so a plan it refuses is
+`plan_unreadable` at start and no part of it is ever used. Lists and maps
+stop at the first refusal, reserve no more than 64 KB before their items
+are read, and nesting stops at 256 levels. The derive refuses to compile a
+type, or a `serde` attribute, it doesn't know how to read. The tests keep
+serde's reader (`crates/jadpo-plan/tests/serde_reader.rs`) and hold the two
+to one answer, an equal plan or the same refusal, for every example's and
+benchmark's plan, those plans cut short, and thousands of seeded changes
+to them. *Rejected:* generating the
 plan as Rust literals, which multiplies the code rustc compiles for every
-application against "Keeping rustc time down", and rebuilding it at start
+application against "Keeping rustc time down"; rebuilding it at start
 from the project, which needs the compiler a deployable doesn't carry;
-decoding a few kilobytes once per process costs less than either.
+reading a section when it is first needed, which would find a spoiled one
+in the middle of a request and make the first request pay for the rest;
+a decoder driven by tables, which needs `unsafe` to fill a struct's fields
+or a second tree of the plan to read them from; and serde's derive with a
+smaller error, which still compiles over three times as much.
 
 **Compiled code.**
 `jadpo-codegen` writes a checked project as one Rust crate from its plan
@@ -9132,7 +9157,7 @@ other work:
 | Native against Bun and Node | Golden todo read / write / signed 50-row list, 64 connections, 2,048 owners (`golden.py`) | CPU a request: native 0.11 / 0.12 / 0.35 ms, Bun 0.19 / 0.47 / 1.06, Node 0.20 / 0.39 / 2.18; p95: native 4.5 / 6.4 / 11.3 ms, Bun 13.2 / 26.5 / 65.1, Node 14.1 / 24.4 / 97.4; native 34,141 / 25,295 / 13,656 req/s, Bun 5,751 / 2,756 / 1,063, Node 5,606 / 3,051 / 707 | Local |
 | Wasm on workerd against TypeScript on workerd | The same, 16 connections, both through the stand-in pool; on an Apple M6, six rounds of Jadpo and three of TypeScript | CPU a request, pool included: Jadpo 0.25 / 0.31 / 0.46 ms, TypeScript 0.49 / 0.74 / 1.25; p95: Jadpo 3.4 / 4.3 / 5.6 ms, TypeScript 10.3 / 14.0 / 20.2; Jadpo 5,363 / 4,182 / 3,296 req/s, TypeScript 2,724 / 1,926 / 1,071 | Local workerd |
 | Native against Bun and Node, large rows | Focused todo `large`, one row holding a 64 KB text, 1 / 64 connections; on an Apple M6, medians of four 6-second samples of Jadpo and two of Bun and Node (`todo.py`) | CPU a request: native 0.048 / 0.115 ms, Bun 0.086 / 0.081, Node 0.073 at 64; p95: native 0.11 / 2.6 ms, Bun 0.18 / 6.2, Node 5.2 at 64; native 10,130 / 39,210 req/s, Bun 7,382 / 14,230, Node 13,880 at 64 | Local |
-| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; on an Apple M6, Jadpo on workerd about 40 ms, TypeScript on workerd 35 ms | Local |
+| Cold start | Spawn to first valid readiness answer | Native 21 ms, Bun 109 ms, Node 419 ms; on an Apple M6, medians of 100 starts each taken in turn, Jadpo on workerd 33 ms, TypeScript on workerd 35 ms | Local |
 | Wasm on workerd against Bun, background | 10,000 durable deliveries in 100 ticks, four lanes, warm services (`deliveries.py --mode warm`) | workerd 2,239 deliveries/s, tick p95 55 ms; Bun 4,017/s, 29 ms | Local workerd |
 | Wasm on workerd against Bun, connected subscriber | 10,000 deliveries, each one HTTP call (`connected_deliveries.py`) | workerd 1,435 deliveries/s, 63% of Bun's | Local workerd |
 | Idle tick | Completed-hour tick, empty store (`idle_ticks.py`) | 5 runtime statements; workerd p95 2.9 ms | Local workerd |
@@ -9149,12 +9174,13 @@ cold start in every golden cell. On large rows at 64 connections it uses
 more CPU a request than either, 42% more than Bun and 57% more than Node,
 while serving about 2.8 times as many requests a second; why is open work
 on [the roadmap](roadmap.md). Node's two samples at 1 connection were too
-far apart to give. Jadpo's Wasm build is ahead of
-TypeScript on workerd on CPU a request and p95 in every cell; its cold
-start is about 5 ms behind, and closing that is open work on [the
-roadmap](roadmap.md). The TypeScript side of the workerd rows is partial:
-5 of its 14 runs failed, three for reasons not found, and were run again.
-A start's wait on the database grows with the distance to it: with a 20 ms
-round trip added, Jadpo's start on workerd takes 100 ms. The benchmark has
-one store, so comparing several together isn't measured. Reproduce a row with its harness's commands in
+far apart to give. Jadpo's Wasm build is ahead of TypeScript on workerd on
+CPU a request and p95 in every cell, and starts 1 to 2 ms sooner, though a
+start takes more CPU: 54 ms against 35. The TypeScript side of the workerd
+rows is partial: 5 of its 14 runs failed, three for reasons not found, and
+were run again. A start's wait on the database grows with the distance to
+it: with a 20 ms round trip added, Jadpo's start on workerd takes about 90
+ms and TypeScript's 63, and closing that is open work on [the
+roadmap](roadmap.md). The benchmark has one store, so comparing several
+together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else building.

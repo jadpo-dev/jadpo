@@ -11,7 +11,8 @@ pub const DISPATCH_SHAPE_PREFIX: &str = "dispatch-v1:";
 /// What the runtime keeps for several changing calls or a single keyed
 /// change, when it is run where its key survives a retry: by a
 /// subscriber, or by a route whose API requires `Idempotency-Key`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RecordPlan {
     /// The store its record is kept in: the one it writes, or the one
     /// `events: { store: }` names, beside its outbox.

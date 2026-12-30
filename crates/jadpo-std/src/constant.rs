@@ -7,7 +7,8 @@
 
 use crate::{Builtin, Dur, Literal, Num};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Constant {
     Unit,
     None,
@@ -69,7 +70,8 @@ pub enum Constant {
 
 /// A secret value's text in a plan, printed by `{:?}` as `Hidden(..)` so
 /// a plan's dump never shows it (chunk 5.5r2).
-#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Hidden(pub String);
 
 impl std::fmt::Debug for Hidden {

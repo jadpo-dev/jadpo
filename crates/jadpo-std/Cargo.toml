@@ -8,18 +8,20 @@ publish.workspace = true
 license.workspace = true
 
 # A shared crate (docs/compiler-runtime.md §2.1): it depends on no workspace
-# crate but jadpo-std-data, its committed data tables, so compiler and runtime
-# crates may both depend on it, and it builds for wasm32-unknown-unknown.
+# crate but jadpo-std-data, its committed data tables, and jadpo-std-derive,
+# its derives, so compiler and runtime crates may both depend on it, and it
+# builds for wasm32-unknown-unknown.
 # idna checks a domain name by UTS 46, and spdx holds the SPDX licence list
 # (area 19, "Web and software"); ammonia is the HTML sanitiser `Html` is
 # built with, over html5ever (area 19, "Text formats"); serde_json writes a
 # queue's consumer for the Wrangler file (chunk 7.7c2); blake3 hashes a
-# request path's key (chunk E1). serde's traits and
-# derives write the runtime's plan in the canonical byte encoding, which
-# is jadpo-std's own format on serde's data model (chunk 8.1a); serde and
-# serde_derive are already in the lock under serde_json and webauthn-rs.
+# request path's key (chunk E1). serde's `Serialize` writes the runtime's
+# plan in the canonical byte encoding, which is jadpo-std's own format on
+# serde's data model (chunk 8.1a); jadpo-std-derive's `Decode` reads it
+# (chunk 9.4c).
 [dependencies]
 jadpo-std-data.workspace = true
+jadpo-std-derive.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 serde = { workspace = true, features = ["derive"] }

@@ -15,8 +15,19 @@ pub const SRID: u32 = 4326;
 /// above the ellipsoid in metres where it has one, each a double by its
 /// bits, so a shape is compared and ordered exactly.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    jadpo_std_derive::Blank,
+    jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Coordinates {
     pub longitude: u64,
     pub latitude: u64,
@@ -49,8 +60,9 @@ impl Coordinates {
 /// One of the six geometries, as `geography` holds it: a polygon's rings
 /// the outer first, each closed and in the order its points were given.
 #[derive(
-    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Shape {
     Point(Coordinates),
     LineString(Vec<Coordinates>),

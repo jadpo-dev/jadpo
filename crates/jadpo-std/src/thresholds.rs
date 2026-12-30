@@ -5,10 +5,11 @@
 //! across requests are the monitoring tool's, written to
 //! `build/monitoring/`, and never reach the runtime.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// One threshold with a limit judged per request.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ThresholdPlan {
     /// As an acceptance names it: `hello.greeting`.
     pub name: String,

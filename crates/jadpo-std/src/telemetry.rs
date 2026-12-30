@@ -11,7 +11,7 @@
 //!   carries at its site, so both executors hand the runtime the same
 //!   thing.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// The variable the endpoint is read from when `endpoint:` is left out.
 pub const ENDPOINT_VARIABLE: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
@@ -28,7 +28,8 @@ pub const NAMESPACE: &str = "telemetry";
 pub const NOTE: &str = "note";
 
 /// What the `telemetry:` section says, checked.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TelemetryPlan {
     /// The setting `endpoint:` reads, by number; `None` when it is left
     /// out, and [`ENDPOINT_VARIABLE`] is read.
@@ -63,7 +64,8 @@ impl Default for TelemetryPlan {
 }
 
 /// `credential: { header: value: }`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Credential {
     /// The header's name, as written.
     pub header: String,
@@ -72,7 +74,8 @@ pub struct Credential {
 }
 
 /// `send:`, which signals go out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Send {
     pub traces: bool,
     pub metrics: bool,
@@ -92,7 +95,10 @@ impl Default for Send {
 
 /// A `LogLevel`, OpenTelemetry's six severities, in their order (area
 /// 19): the runtime orders them, as no enum is ordered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Level {
     Trace,
     Debug,
@@ -155,7 +161,8 @@ impl Level {
 }
 
 /// `detail:`, how much of each request is sent.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Detail {
     /// `full_traces:`, when a request's whole trace is sent.
     pub full_traces: Vec<Full>,
@@ -183,7 +190,10 @@ impl Detail {
 }
 
 /// A `Trace` variant: when a whole trace is sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Full {
     /// The request failed.
     Failures,
@@ -217,7 +227,10 @@ impl Full {
 pub const TRACE_ENUM: &str = "Trace";
 
 /// A metric's kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum MetricKind {
     /// A count that only rises, recorded with `add`.
     Counter,
@@ -255,7 +268,8 @@ impl MetricKind {
 }
 
 /// One `metric` declaration.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MetricPlan {
     /// The name it is sent under: its domain's and its own,
     /// `billing.checkouts_completed`.
@@ -271,7 +285,10 @@ pub struct MetricPlan {
 }
 
 /// What one `telemetry.` call records.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Recording {
     /// `telemetry.<metric>.add(value, label: ...)`, or `record` or `set`:
     /// the metric by the name it is sent under, its kind, and its labels

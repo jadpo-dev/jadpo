@@ -21,8 +21,18 @@ use crate::read::{Param, SqlType};
 
 /// Which part of the caller a statement's parameter is.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum CallerPart {
     /// The signed-in user's `id`; `NULL` for a service or no one.
     User,
@@ -67,7 +77,8 @@ impl CallerPart {
 
 /// Who may call an action that reaches no entity (area 9, "Actions"):
 /// checked as it starts, wherever it is called from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Gate {
     /// Which signed-in callers its line lets in.
     pub callers: Callers,
@@ -98,7 +109,8 @@ impl Gate {
 }
 
 /// The callers a [`Gate`] lets in besides the system.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Callers {
     /// Anyone at all: a gate only for what it asks of a narrowed token
     /// (chunk N2).
@@ -123,7 +135,8 @@ pub enum Callers {
 /// service's keys needs `read` on its record, and revoking one or issuing
 /// a key `update`. Its first parameters are the runtime's own, as the
 /// statement without policy takes them; the caller's follow, in order.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Gated {
     pub sql: String,
     /// The parameters after the runtime's own: the caller's parts, and
@@ -137,7 +150,10 @@ pub struct Gated {
 /// lets the caller in, and a narrowed token needs what `narrowed` says
 /// besides. An entity in Redis is held to these, and a record cache
 /// applies a read's the same way (area 9, "Caches and personal data").
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RecordGrants {
     /// Empty: nobody, since policy is always on.
     pub grants: Vec<RecordGrant>,
@@ -145,7 +161,8 @@ pub struct RecordGrants {
 }
 
 /// A grant a record is tested against once read.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum RecordGrant {
     /// `Access.public`: anyone at all.
     Anyone,
@@ -159,7 +176,10 @@ pub enum RecordGrant {
 }
 
 /// What a narrowed token needs besides a grant (area 9, "Scopes").
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Narrowed {
     /// No way in narrows: scopes don't touch it.
     #[default]

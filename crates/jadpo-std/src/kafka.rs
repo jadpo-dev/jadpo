@@ -4,13 +4,14 @@
 //! how it signs in and how it is secured. The checker reads these from
 //! `app.jadpo`; the driver (`jadpo_drivers::kafka`) is built from them.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::SaslMechanism;
 use crate::connections::{DatabaseTls, Said};
 
 /// One connection with `driver: Driver.kafka`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct KafkaPlan {
     /// `brokers:`, the brokers it bootstraps from: `host:port`, comma
     /// separated, the port 9092 when one gives none.
@@ -29,7 +30,8 @@ pub struct KafkaPlan {
 }
 
 /// How a Kafka connection signs in with SASL.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct KafkaCredential {
     pub mechanism: SaslMechanism,
     pub username: Said,

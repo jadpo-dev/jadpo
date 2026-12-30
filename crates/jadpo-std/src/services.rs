@@ -9,7 +9,8 @@
 
 /// The service a provider package's `runs:` declares, as a connection to
 /// it runs it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ServicePlan {
     /// `image:`, pinned by digest, as written.
     pub image: String,
