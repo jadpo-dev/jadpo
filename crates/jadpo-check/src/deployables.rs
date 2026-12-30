@@ -869,9 +869,7 @@ impl Via {
             Via::Email => "by sending the app's email".to_string(),
             Via::Batches => "in the batch runs it carries on".to_string(),
             Via::Links => "by sending links to files kept there".to_string(),
-            Via::Released => {
-                "by deleting the files kept there that no record holds".to_string()
-            }
+            Via::Released => "by deleting the files kept there that no record holds".to_string(),
             Via::RateLimits => "by counting its routes' rate limits there".to_string(),
             Via::ErasureLog => "by keeping the erasure log there".to_string(),
             Via::Exports => "by keeping a data request's exports there".to_string(),

@@ -1056,7 +1056,9 @@ fn a_deployable_that_only_sends_links_reaches_the_files() {
         reached_connections(&quiet, "", &more)[0].clone()
     };
     assert_eq!(
-        kiosk("use cafe/entities { Sheet }\n\ntype KeptSheet = Output {\n    id: Sheet.id\n    paper: File\n}\n"),
+        kiosk(
+            "use cafe/entities { Sheet }\n\ntype KeptSheet = Output {\n    id: Sheet.id\n    paper: File\n}\n"
+        ),
         ["cache", "sheets"]
     );
     assert_eq!(
