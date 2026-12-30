@@ -4,9 +4,11 @@
 //! been refused for.
 //!
 //! A [`Validator`] holds one type's rules along its chain with their
-//! patterns compiled once, and stores a decimal at the type's fixed scale:
+//! patterns, each compiled once, and stores a decimal at the type's fixed scale:
 //! a computed `Decimal` is rounded half to even into it (area 3, question
 //! 7), so `scale:` decides how a value is kept rather than refusing it.
+
+use std::sync::OnceLock;
 
 use jadpo_std::{
     Broken, Builtin, Num, Pattern, Rounding, RuleKey, Rules, check_builtin_text, compile_pattern,
@@ -72,11 +74,29 @@ impl Invalid {
     }
 }
 
+/// When a validator's patterns are compiled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Compile {
+    Now,
+    WhenFirstUsed,
+}
+
+/// `rules`' pattern as `kept` holds it, compiled by whoever asks first.
+fn compiled<'v>(rules: &Rules, kept: &'v OnceLock<Option<Pattern>>) -> Option<&'v Pattern> {
+    kept.get_or_init(|| {
+        rules
+            .pattern
+            .as_deref()
+            .and_then(|pattern| compile_pattern(pattern).ok())
+    })
+    .as_ref()
+}
+
 /// One type's rules, most specific first, ready to run.
 #[derive(Clone, Debug)]
 pub struct Validator {
     builtin: Option<Builtin>,
-    rules: Vec<(Rules, Option<Pattern>)>,
+    rules: Vec<(Rules, OnceLock<Option<Pattern>>)>,
     scale: Option<u32>,
     /// An object type's rules across its fields, in the order written
     /// (area 2, "Rules across fields").
@@ -87,18 +107,32 @@ impl Validator {
     /// The rules of a type built on `builtin`, each declaration's along its
     /// chain, most specific first. A pattern the checker accepted always
     /// compiles.
+    ///
+    /// Its patterns are compiled now natively, so that no request pays for
+    /// one, and on Workers when a value is first checked against them,
+    /// since there every isolate compiles its own and may never check most
+    /// of them (chunk 9.6).
     pub fn new(builtin: Option<Builtin>, chain: Vec<Rules>) -> Validator {
+        let when = if cfg!(target_arch = "wasm32") {
+            Compile::WhenFirstUsed
+        } else {
+            Compile::Now
+        };
+        Validator::compiling(builtin, chain, when)
+    }
+
+    /// [`Validator::new`], its patterns compiled `when` said.
+    fn compiling(builtin: Option<Builtin>, chain: Vec<Rules>, when: Compile) -> Validator {
         let scale = chain.iter().find_map(|rules| rules.scale);
-        let rules = chain
+        let rules: Vec<(Rules, OnceLock<Option<Pattern>>)> = chain
             .into_iter()
-            .map(|rules| {
-                let pattern = rules
-                    .pattern
-                    .as_deref()
-                    .and_then(|pattern| compile_pattern(pattern).ok());
-                (rules, pattern)
-            })
+            .map(|rules| (rules, OnceLock::new()))
             .collect();
+        if when == Compile::Now {
+            for (rules, pattern) in &rules {
+                compiled(rules, pattern);
+            }
+        }
         Validator {
             builtin,
             rules,
@@ -266,11 +300,13 @@ impl Validator {
                     scale: d.scale,
                 }),
                 Value::Text(text) | Value::Uuid(text) => {
-                    rules.check_text_with(text, pattern.as_ref())
+                    rules.check_text_with(text, compiled(rules, pattern))
                 }
                 // A broken rule names the rule, never the text (chunk
                 // 5.5r2).
-                Value::Secret(secret) => rules.check_text_with(secret.expose(), pattern.as_ref()),
+                Value::Secret(secret) => {
+                    rules.check_text_with(secret.expose(), compiled(rules, pattern))
+                }
                 // Its length, and the check of a standard type built on
                 // `Bytes` (chunk 5.5r3).
                 Value::Bytes(bytes) => rules.check_bytes(bytes),
@@ -406,6 +442,52 @@ mod tests {
                 .map_err(|invalid| invalid.rule()),
             Err("pattern: \"[A-Z]{3}-[0-9]{4}\"".to_string())
         );
+    }
+
+    /// A validator that compiles its patterns when a value is first
+    /// checked, as one does on Workers, refuses and takes what one that
+    /// compiled them at once does, and compiles only the patterns a value
+    /// reaches (chunk 9.6).
+    #[test]
+    fn a_pattern_compiled_when_first_used_checks_the_same() {
+        let chain = || {
+            vec![
+                Rules {
+                    pattern: Some("[A-Z]{3}-[0-9]{4}".into()),
+                    ..Rules::default()
+                },
+                Rules {
+                    pattern: Some("ABC-.*".into()),
+                    ..Rules::default()
+                },
+            ]
+        };
+        let now = Validator::compiling(Some(Builtin::Text), chain(), Compile::Now);
+        let later = Validator::compiling(Some(Builtin::Text), chain(), Compile::WhenFirstUsed);
+        let ready = |validator: &Validator| {
+            validator
+                .rules
+                .iter()
+                .map(|(_, pattern)| pattern.get().is_some())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ready(&now), [true, true]);
+        assert_eq!(ready(&later), [false, false]);
+        // The first rule refuses this one, so the second is never reached.
+        assert_eq!(
+            later.check(&Value::text("no")),
+            now.check(&Value::text("no"))
+        );
+        assert_eq!(ready(&later), [true, false]);
+        for text in ["ABC-1234", "XYZ-1234", "ABC-12345", ""] {
+            assert_eq!(
+                later.check(&Value::text(text)),
+                now.check(&Value::text(text))
+            );
+        }
+        assert_eq!(ready(&later), [true, true]);
+        assert!(later.check(&Value::text("ABC-1234")).is_ok());
+        assert!(later.check(&Value::text("XYZ-1234")).is_err());
     }
 
     #[test]

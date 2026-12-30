@@ -339,11 +339,7 @@ impl Site<'_> {
                 }),
                 Some(serde_json::Value::Object(_)) if *key == "credential" => {}
                 Some(serde_json::Value::String(text)) if *key == "name" => {
-                    if jadpo_std::standard::Part::Line
-                        .rules()
-                        .check_text(text)
-                        .is_err()
-                    {
+                    if jadpo_std::standard::Part::Line.check_text(text).is_err() {
                         problems.push(Problem {
                             field: key.to_string(),
                             rule: "pattern".to_string(),

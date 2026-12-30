@@ -421,7 +421,7 @@ fn read_text(raw: &str, part: Part) -> Option<String> {
             other => out.push(other),
         }
     }
-    part.rules().check_text(&out).is_ok().then_some(out)
+    part.check_text(&out).is_ok().then_some(out)
 }
 
 /// The text of the examples below, one per line.

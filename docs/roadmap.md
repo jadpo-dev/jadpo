@@ -151,14 +151,29 @@ Developers won't touch Jadpo if it's slower.
   plan (14 and 42). Starting `git log` (`has_a_commit` in `jadpo-db`) takes
   about 10 ms of a save's 25. Done when a save that changes none of a part's
   inputs doesn't work it out again, measured, with the same ids and files.
-- [ ] **9.6 Smaller costs per request:** `sonnet · high` regexes compiled at
-  startup or on request paths (`jadpo-check/src/rules.rs` and the runtime's
-  callers), the per-request extension-type lookup on Workers, the native
-  pool's `MAX_OPEN` per thread, and the Wasm module's size. Also find out
-  what native spends on large rows at 64 connections: Bun and Node use less
-  CPU a request there (0.081 and 0.073 ms against 0.115), though native uses
-  less than Bun at 1 connection. Done when each is measured and the ones that
-  pay are kept.
+- [ ] **9.7 Leave out what a program doesn't use:** `opus · xhigh` the todo
+  apps' Worker modules are 8.9 MB, 3.4 MB gzipped, over the 3 MB Cloudflare's
+  free plan takes (the paid one takes 10 MB). About 5.9 MB is code, three
+  fifths of it the runtime, value and standard-type crates, and 3.0 MB data,
+  among it 900 KB of Jadpo's own tables, 300 KB of the regular expressions'
+  Unicode tables, 270 KB of HTML entities and 225 KB of time zone data.
+  `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
+  more instructions, so it isn't used. Done when a program that uses none of
+  a feature doesn't carry it, and the todo's module is under 3 MB gzipped
+  with no more CPU a request, measured.
+- [ ] **9.8 A native server's total of database connections:** `opus · high`
+  **needs a maintainer**: each worker keeps up to 10 connections (`MAX_OPEN`)
+  to each PostgreSQL store, and there is a worker a core, so on 12 cores a
+  server opens up to 120 and keeps 96 idle, against PostgreSQL's default
+  `max_connections` of 100. Against that default, at 256 HTTP connections
+  0.86% of requests answered 503 (1,516 of 177,000, "too many clients"); at
+  64 there were 64 backends and no errors. To be decided: the server's total,
+  and whether `app.jadpo` can set it. Recommended: 80, shared out among the
+  workers, which changes nothing on 8 cores or fewer; its cost is that a
+  server far from its database serves fewer requests at once (6 a worker on
+  12 cores, not 10). A total per server doesn't protect the database from
+  several servers, which together can still pass its limit. Done when a
+  server under load stays within its total, measured.
 
 ## Jadpo and TypeScript as an app grows
 
@@ -447,7 +462,14 @@ them to be built without waiting for a look at each (2026-12-28).
 
 - **Phone apps from the same pages**, with `supported_platforms:` and
   `platform_overrides:`, and a website built apart from its backend.
-
+- **A database swapped behind a running native server.** A store keeps the
+  name of each extension's type (`vector`, `geography`) by its number for as
+  long as it lives, natively the life of the process. If its address comes to
+  reach another database, where a number means another type (a restore, a
+  failover to a copy loaded from a dump), reading such a column fails until
+  the server restarts. An extension dropped and created again is unaffected,
+  since it gets a new number, and so are Workers, whose stores last one
+  request.
 - **Client consumption declarations.** A frontend says which routes and fields
   it uses, so a change to the API knows which clients it breaks. The contract
   and the generated TypeScript client are built ([A TypeScript
