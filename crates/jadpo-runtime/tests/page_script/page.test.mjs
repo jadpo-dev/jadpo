@@ -1005,10 +1005,9 @@ test('a button that asks a bit at a time leads to what it asks for next', async 
 
 test('kept presses are tidied away when the session they were made in has gone', async () => {
   for (const next of ['bo', '']) {
-    let away = true;
     let who = 'ada';
     const draws = ({ method }, response) => {
-      if (away && method === 'POST') { response.destroy(); return; }
+      if (method === 'POST') { response.destroy(); return; }
       const token = who && `<input type="hidden" name="_csrf" value="${who}">`;
       drawn(response, keeps('a', 'a-1').replace('<button', `${token}<input id="note" name="note"><button`), { live: ` data-press${who && ` data-csrf="${who}"`}` });
     };
@@ -1019,16 +1018,18 @@ test('kept presses are tidied away when the session they were made in has gone',
       await tab.sees(HELD('a'));
       // One made on another page, and something of the app's own.
       await tab.see("sessionStorage.setItem('jadpo-kept /other', sessionStorage.getItem('jadpo-kept /orders/1')), sessionStorage.setItem('theirs', '1')");
-      const posts = () => asked.filter(({ method }) => method === 'POST').length;
-      const before = posts();
-      [who, away] = [next, false];
+      who = next;
+      const before = asked.length;
       await tab.loaded(async () => {
         tab.see('location.reload()').catch(() => {});
         await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
       });
       await tab.sees(`${SAID} === '${WORDS.lost}'`);
       assert.deepEqual(await tab.see('Object.keys(sessionStorage)'), ['theirs']);
-      assert.equal(posts(), before);
+      // The page being left may try once more, which gets no answer.
+      const since = asked.slice(before);
+      const sent = since.slice(since.findIndex(({ method }) => method === 'GET')).filter(({ method }) => method === 'POST');
+      assert.equal(sent.length, 0);
       assert.equal(await tab.see(HELD('a')), false);
       assert.equal(await tab.see(value('note')), '');
       await tab.see('sessionStorage.clear()');

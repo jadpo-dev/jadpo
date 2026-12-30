@@ -313,6 +313,8 @@ fn parts(parts: &[Part<'_>]) -> String {
 }
 
 pub(crate) struct Club<'a> {
+    /// Whether `jadpo dev` serves it.
+    pub dev: bool,
     pub send: Send<'a>,
     pub origin: &'a str,
     /// How many files the store holds.
@@ -482,8 +484,13 @@ fn kept_between_steps(club: &Club<'_>) {
     assert!(got.html.contains("What was it for?"), "{}", got.html);
     assert_eq!((club.held)(), before + 1);
     let cookie = got.cookie().to_string();
-    // A deployment's starts with `__Host-`, which Safari won't have here.
-    assert!(cookie.starts_with("jadpo_files="), "{}", got.head);
+    // Without its start in `jadpo dev` alone, where Safari won't have it.
+    let whole = if club.dev {
+        "jadpo_files="
+    } else {
+        "__Host-jadpo_files="
+    };
+    assert!(cookie.starts_with(whole), "{}", got.head);
     let kept = got.header("set-cookie");
     assert!(
         kept.ends_with("; Path=/; HttpOnly; Secure; SameSite=Lax"),
@@ -661,6 +668,7 @@ pub(crate) fn files(target: Option<&str>) -> Vec<(&'static str, String)> {
 /// nothing is sent there of one that isn't let through.
 pub(crate) fn a_file_is_sent_to_s3(send: Send<'_>, origin: &str, s3: &FakeS3) {
     a_file_is_sent_from_a_page(&Club {
+        dev: false,
         send,
         origin,
         held: &|| s3.keys().len(),
@@ -694,6 +702,7 @@ fn jadpo_dev_takes_a_file_from_a_page() {
         (reply.status, reply.head(), reply.body().to_string())
     };
     a_file_is_sent_from_a_page(&Club {
+        dev: true,
         send,
         origin: "http://localhost",
         held: &|| files_under(&root.join(".jadpo")),
