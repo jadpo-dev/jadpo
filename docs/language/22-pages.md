@@ -5028,7 +5028,20 @@ function start(el, { answer }) {
   basket, several answers, something typed and a button's own questions stay
   Jadpo's.
 
-### Changing how a part is drawn
+### Its looks
+
+`app.css` can style `.component-piles`, which the component is drawn in, and any
+class its HTML or its script writes:
+
+```jadpo check project=errand-board file=app.css
+.piles {
+    display: grid;
+    gap: var(--size-16);
+}
+```
+
+## Changing how a part is drawn
+<!-- topic: changing-parts -->
 
 A component can draw one part of what Jadpo draws and leave the rest alone.
 `replaces:` says which part, everywhere it would be drawn:
@@ -5096,7 +5109,7 @@ pieces from `data`:
 When the pieces aren't enough, draw the whole list with a component of your own,
 named in the page's [`component:`](#its-page).
 
-#### A row of a table
+### A row of a table
 
 Jadpo draws the table and its headings, and the template is one row of it: a
 `<td>` for each column and nothing outside them. The first is what the record is
@@ -5119,7 +5132,7 @@ buttons when the page has some:
 - **Jadpo writes each cell's column on it,** so a narrow screen still shows the
   column's name beside the value, and a screen reader still says it.
 
-#### A tag
+### A tag
 
 The component is given the value, and its one piece is `name`, what the
 language files call it:
@@ -5138,7 +5151,7 @@ component StageTag {
 `app.css` then styles `.dot[data-stage="late"]`. An enum has one such component
 at most, and every page that shows it uses that.
 
-#### A price
+### A price
 
 There is one for the whole app. Its pieces are `now`, what something costs, and
 `was`, the crossed-out old price, which is empty when there is none:
@@ -5150,7 +5163,7 @@ There is one for the whole app. Its pieces are `now`, what something costs, and
 It is used on a record's page, in lists and tables, and in what a form lists
 before it is sent.
 
-#### The header and the footer
+### The header and the footer
 
 There is one of each for the whole app, which needs [`site:`](#a-header-and-footer).
 A header's pieces are `name`, the site's name, `links`, and `search`. A footer's
@@ -5172,19 +5185,6 @@ are `links` and `languages`:
   notice, a sidebar and the links back up.
 - **They are the same on every page,** so they have words of their own and no
   `data`.
-
-### Its looks
-
-`app.css` can style `.component-piles`, which the component is drawn in, and any
-class its HTML or its script writes:
-
-```jadpo check project=errand-board file=app.css
-.piles {
-    display: grid;
-    gap: var(--size-16);
-}
-```
-
 
 ## Drawing pages
 <!-- topic: drawing-pages -->

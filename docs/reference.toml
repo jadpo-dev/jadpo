@@ -553,6 +553,7 @@ topics = [
   "boards",
   "live-pages",
   "page-components",
+  "changing-parts",
   "drawing-pages",
   "pressing-buttons",
   "pressing-offline",

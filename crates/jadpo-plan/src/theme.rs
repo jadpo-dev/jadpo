@@ -128,14 +128,14 @@ fn asked(
     }
     let has = |name: &str| motions.contains(name);
     if has("count") {
-        out.push_str("[data-motion=count]>:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}[data-motion=count] i{display:inline-grid;font-style:normal;font-variant-numeric:tabular-nums}[data-sign]::before{content:attr(data-sign);white-space:pre}[data-digit]{height:1lh;overflow:clip}[data-digit]::before{content:\"0\\a 1\\a 2\\a 3\\a 4\\a 5\\a 6\\a 7\\a 8\\a 9\";white-space:pre;translate:0 calc(var(--digit)*-1lh)}");
+        out.push_str("[data-motion=count]>:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}[data-motion=count] i{display:inline-grid;font-style:normal;font-variant-numeric:tabular-nums}[data-sign]:before{content:attr(data-sign);white-space:pre}[data-digit]{height:1lh;overflow:clip}[data-digit]:before{content:\"0\\a 1\\a 2\\a 3\\a 4\\a 5\\a 6\\a 7\\a 8\\a 9\";white-space:pre;translate:0 calc(var(--digit)*-1lh)}");
         for digit in 0..10 {
             out.push_str(&format!("[data-digit=\"{digit}\"]{{--digit:{digit}}}"));
         }
     }
     let (mut moves, mut frames) = (String::new(), BTreeSet::new());
     if theme.pages.is_some() {
-        moves.push_str("@view-transition{navigation:auto}::view-transition-group(root){animation-duration:.2s}::view-transition-old(root),::view-transition-new(root){animation-duration:.2s}");
+        moves.push_str(include_str!("page_fade.css").trim_end());
     }
     let named = |motion: Motion| match motion {
         Motion::Fade => "fade",
@@ -175,7 +175,7 @@ fn asked(
     }
     if has("count") {
         moves.push_str(&format!(
-            "{FIRST}[data-digit]::before{{animation:jadpo-count .8s ease-in-out both}}"
+            "{FIRST}[data-digit]:before{{animation:jadpo-count .8s ease-in-out both}}"
         ));
         frames.insert("count");
     }
