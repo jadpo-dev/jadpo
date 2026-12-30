@@ -7,8 +7,8 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink, PageNeed, PagePlan,
-    PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
+    AppPicture, BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink,
+    PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -1270,7 +1270,9 @@ pub(super) fn finish(
         .iter()
         .find(|held| held.path.starts_with(SITE_ICONS));
     let icon = icon.map_or_else(String::new, |AppPicture { path, .. }| {
-        format!("<link rel=\"icon\" href=\"{path}\"><link rel=\"apple-touch-icon\" href=\"{path}\">")
+        format!(
+            "<link rel=\"icon\" href=\"{path}\"><link rel=\"apple-touch-icon\" href=\"{path}\">"
+        )
     });
     let theme = (theme, icon.as_str());
     response.body = document(name, (body, &done), locale, theme, &script, &around).into_bytes();

@@ -597,14 +597,29 @@ fn a_sites_icon_is_a_square_png() {
     };
     assert_eq!(told(&support::png(512, 512)), "");
     for (icon, problem) in [
-        (support::png(512, 300), "`icon.png` is 512 by 300 pixels, not square"),
-        (support::png(32, 32), "`icon.png` is 32 pixels wide, and it must be"),
-        (support::png(2048, 2048), "`icon.png` is 2048 pixels wide, and it must be"),
-        (support::png(512, 512) + &"x".repeat(200_000), "`icon.png` is 200 KB, and an icon is at most"),
+        (
+            support::png(512, 300),
+            "`icon.png` is 512 by 300 pixels, not square",
+        ),
+        (
+            support::png(32, 32),
+            "`icon.png` is 32 pixels wide, and it must be",
+        ),
+        (
+            support::png(2048, 2048),
+            "`icon.png` is 2048 pixels wide, and it must be",
+        ),
+        (
+            support::png(512, 512) + &"x".repeat(200_000),
+            "`icon.png` is 200 KB, and an icon is at most",
+        ),
         ("not a picture".to_string(), "`icon.png` isn't a PNG"),
     ] {
         let found = told(&icon);
-        assert!(found.contains(&format!("page.part_invalid: {problem}")), "{found}");
+        assert!(
+            found.contains(&format!("page.part_invalid: {problem}")),
+            "{found}"
+        );
     }
 }
 

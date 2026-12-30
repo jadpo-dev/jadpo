@@ -20,19 +20,28 @@ pub fn problem(db: &dyn Db, project: Project) -> Option<Diagnostic> {
         Some(icon) if icon.media == "image/png" => {
             if icon.width != icon.height {
                 (
-                    format!("`icon.png` is {} by {} pixels, not square", icon.width, icon.height),
+                    format!(
+                        "`icon.png` is {} by {} pixels, not square",
+                        icon.width, icon.height
+                    ),
                     "A browser's tab and a phone's home screen both have a square for it, and would squash it.",
                     "Make it as wide as it is tall: 512 by 512 pixels suits everything",
                 )
             } else if !SIZES.contains(&icon.width) {
                 (
-                    format!("`icon.png` is {} pixels wide, and it must be from 180 to 1,024", icon.width),
+                    format!(
+                        "`icon.png` is {} pixels wide, and it must be from 180 to 1,024",
+                        icon.width
+                    ),
                     "A phone's home screen shows it 180 pixels wide. A smaller one looks blurred there, and a larger one only takes longer to load.",
                     "Save it at 512 by 512 pixels",
                 )
             } else if bytes.len() > LIMIT {
                 (
-                    format!("`icon.png` is {} KB, and an icon is at most 200 KB", bytes.len() / 1000),
+                    format!(
+                        "`icon.png` is {} KB, and an icon is at most 200 KB",
+                        bytes.len() / 1000
+                    ),
                     "It loads with the first page someone opens.",
                     "Save it at 512 by 512 pixels with fewer colours",
                 )

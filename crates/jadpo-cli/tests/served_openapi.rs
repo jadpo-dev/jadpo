@@ -68,10 +68,11 @@ routes V1Memos {
 ];
 
 fn write(root: &Path, path: &str, text: &str) {
+    // A picture is held as text there, each letter one of its bytes.
+    let picture = jadpo_db::is_picture(path);
     let path = root.join(path);
     fs::create_dir_all(path.parent().expect("parent")).expect("folders");
-    // A picture is held as text there, each letter one of its bytes.
-    let bytes = match path.parent().is_some_and(|dir| dir.ends_with("pictures")) {
+    let bytes = match picture {
         true => jadpo_db::picture_bytes(text),
         false => text.as_bytes().to_vec(),
     };
