@@ -14,7 +14,7 @@
 //! deployable whose target a connection's driver doesn't run on (area 11,
 //! question 24; roadmap 8.1o2).
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::ai::AiUrl;
 use crate::email::SmtpHost;
@@ -25,7 +25,10 @@ use crate::receiving::CloudflareQueue;
 /// build, the source of a request's client address an application that
 /// declares none takes, and which sources are accepted at all (area 10,
 /// "Client addresses").
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Target {
     /// A native process, or `jadpo dev`: the connection's own address
     /// unless the application says otherwise.
@@ -49,7 +52,8 @@ impl Target {
 pub const EVERY_TARGET: [Target; 2] = [Target::Native, Target::Workers];
 
 /// One connection in `connections:`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Connection {
     /// Its name in `connections:`, `couriers`.
     pub name: String,
@@ -87,7 +91,8 @@ pub fn d1_binding(connection: &str) -> String {
 /// `driver: Driver.x`, or the package driver, `package: X.vN`, each with
 /// the settings it is built from, settings by their numbers in the plan's
 /// settings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum ConnectionDriver {
     /// `Driver.postgres`, a store (area 5): its address, the `url:`
     /// setting numbered here; `None` for one that names none, as the
@@ -111,11 +116,7 @@ pub enum ConnectionDriver {
     /// "The disk driver"): the folder `path:` names, and the free space,
     /// in millionths of the disk, below which a put answers
     /// `storage_full` (`free_space_floor:`, 5% when it gives none).
-    Disk {
-        path: Option<String>,
-        #[serde(default = "default_floor")]
-        floor: u32,
-    },
+    Disk { path: Option<String>, floor: u32 },
     /// `Driver.s3`, a store of files on any S3-compatible service (area
     /// 16, "The S3 driver").
     S3(Box<S3Bucket>),
@@ -292,7 +293,8 @@ impl ConnectionDriver {
 
 /// How a connection with `driver: Driver.postgres` is secured (area 5,
 /// "PostgreSQL over TLS"; chunk 8.1n).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum DatabaseTls {
     /// TLS, the server's certificate checked against the host's roots
     /// (Mozilla's, compiled in), but to this machine, which is reached
@@ -309,7 +311,8 @@ pub enum DatabaseTls {
 
 /// One of a connection's settings that is either written out or read
 /// from a setting, by its number.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Said {
     Written(String),
     Setting(u32),
@@ -330,7 +333,8 @@ impl Said {
 /// bucket's name, each written or read from a setting, and the key id and
 /// secret access key of `credential: { key_id: secret: }` by their
 /// settings' numbers, the secret one never read by code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct S3Bucket {
     pub host: Said,
     pub region: Said,
@@ -341,7 +345,8 @@ pub struct S3Bucket {
 
 /// The server a connection with `driver: Driver.smtp` reaches (area 11's
 /// settings, chosen in chunk 7.3).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SmtpServer {
     /// The server's name: `host:`.
     pub host: SmtpHost,
@@ -493,11 +498,6 @@ pub fn files(table: &[Connection]) -> impl Iterator<Item = (&str, Option<&str>, 
             ConnectionDriver::S3(_) => Some((connection.name.as_str(), None, 0)),
             _ => None,
         })
-}
-
-/// A disk store's floor when the plan gives none: 5%.
-fn default_floor() -> u32 {
-    crate::files::DEFAULT_FREE_SPACE_FLOOR
 }
 
 /// The `Driver.smtp` connections in `table`, with their servers.

@@ -23,6 +23,11 @@ jadpo-sql.workspace = true
 # holds: a deployable's bytes leave it out.
 jadpo-std = { workspace = true, features = ["testing"] }
 
+# The tests read each plan a second way, over serde's data model
+# (tests/serde_reader.rs).
+[dev-dependencies]
+serde.workspace = true
+
 [lints]
 workspace = true
 

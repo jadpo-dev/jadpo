@@ -8,8 +8,18 @@ use std::fmt::{self, Write as _};
 
 /// A length of time, to the millisecond.
 #[derive(
-    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    jadpo_std_derive::Decode,
 )]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct Dur {
     pub millis: i128,
 }

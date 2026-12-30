@@ -33,7 +33,8 @@ pub const PREFIX: &str = "jadpo:entity:";
 pub const LEAST_EXPIRY_MS: i64 = 1_000;
 
 /// What one entity in Redis is, as each of its reads and writes needs it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RedisEntity {
     /// Its name, as a record's type: `SignUpDraft`.
     pub entity: String,
@@ -60,7 +61,8 @@ pub struct RedisEntity {
 }
 
 /// A field Jadpo keeps a key or a set for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct KeyedField {
     /// Its name, as the record holds it.
     pub field: String,
@@ -73,7 +75,10 @@ pub struct KeyedField {
 
 /// An entity's grants, applied to each record once it is read (area 6:
 /// "checked after reading").
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RecordPolicy {
     pub read: RecordGrants,
     pub create: RecordGrants,
@@ -82,7 +87,8 @@ pub struct RecordPolicy {
 }
 
 /// Where a value a read looks a record up by comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Given {
     /// The read's argument at `index`, or a field inside it.
     Arg { index: u32, path: Vec<String> },
@@ -93,7 +99,8 @@ pub enum Given {
 }
 
 /// How a read finds its records.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Lookup {
     /// By `id`: `get`, or a query whose `where:` is `Entity.id == value`.
     Id(Given),
@@ -115,7 +122,8 @@ pub enum Lookup {
 }
 
 /// What each record read becomes.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Element {
     /// The entity's whole record.
     Record,
@@ -130,7 +138,8 @@ pub enum Element {
 /// A read of an entity in Redis: how it finds its records and what each
 /// becomes. The [`crate::read::ReadPlan`] holding it says how many come
 /// back, a page's size and cursor, and what a missing record raises.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RedisRead {
     pub entity: RedisEntity,
     pub lookup: Lookup,
@@ -141,7 +150,8 @@ pub struct RedisRead {
 
 /// Where a value a write keeps comes from (area 6, "Counters and other
 /// one-step updates").
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Kept {
     /// The executor's input at this position.
     Input(u32),
@@ -195,7 +205,8 @@ impl Kept {
 /// A write of an entity in Redis. The [`crate::write::WritePlan`] holding
 /// it says which operation, whether its record is named by `id`, what a
 /// missing record raises and the refusals its site maps.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct RedisWrite {
     pub entity: RedisEntity,
     /// For an update or a delete, the input holding the record loaded

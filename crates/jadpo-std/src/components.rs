@@ -6,7 +6,8 @@
 use crate::translation::TranslationEntry;
 
 /// The component of one page.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageComponent {
     /// Its script, by place among the table's `components`.
     pub script: u32,
@@ -32,7 +33,8 @@ pub struct PageComponent {
 }
 
 /// What something that can be set about a component is.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Setting {
     Int(i64),
     Text(String),
@@ -40,7 +42,8 @@ pub enum Setting {
 }
 
 /// A route a component's script may call.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageCall {
     /// What the script calls it: `move`.
     pub name: String,
@@ -52,7 +55,8 @@ pub struct PageCall {
 }
 
 /// A component's script, as it is served.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ComponentScript {
     /// What Jadpo's own script knows it by: `errands.piles`.
     pub name: String,

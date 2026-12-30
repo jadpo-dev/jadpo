@@ -4,10 +4,10 @@
 //! the standard library's own (chunk 8.1a), so a decoded plan points at the
 //! same tables the built one did. Each module is a serde `with` module.
 
-use serde::de::Error as _;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Serialize, Serializer};
 
 use crate::StandardType;
+use crate::canonical::{Decode, Error, Reader};
 
 /// A standard type's name, as the standard library's table holds it. A
 /// field of this type, rather than `&'static str` written out, keeps
@@ -15,10 +15,25 @@ use crate::StandardType;
 /// decoded once and kept can't be.
 pub type Name = &'static str;
 
-/// The standard type called `name`, as the table holds it.
-fn entry<E: serde::de::Error>(name: &str) -> Result<&'static StandardType, E> {
-    crate::standard_type(name)
-        .ok_or_else(|| E::custom(format!("no standard type is called `{name}`")))
+/// The standard type called `name`, as the table holds it, or why there is
+/// none.
+fn entry(name: &str) -> Result<&'static StandardType, String> {
+    crate::standard_type(name).ok_or_else(|| format!("no standard type is called `{name}`"))
+}
+
+/// The codes of the standard enum called `name`, or why there are none.
+fn codes_of(name: &str) -> Result<codes::Codes, String> {
+    entry(name)?
+        .codes()
+        .ok_or_else(|| format!("`{name}` is no standard enum"))
+}
+
+/// What `found` gives, or `blank` and the bytes refused.
+fn known<T>(r: &mut Reader<'_>, found: Result<T, String>, blank: T) -> T {
+    found.unwrap_or_else(|why| {
+        r.refuse(Error::Custom(why));
+        blank
+    })
 }
 
 /// A standard type's name.
@@ -29,9 +44,18 @@ pub mod name {
         name.serialize(s)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<&'static str, D::Error> {
-        let name = String::deserialize(d)?;
-        Ok(entry::<D::Error>(&name)?.name)
+    #[inline(never)]
+    pub(crate) fn decode(r: &mut Reader<'_>) -> Name {
+        let found = entry(r.text()).map(|entry| entry.name);
+        known(r, found, "")
+    }
+
+    /// As [`decode`], for the tests' reader over serde's data model.
+    #[cfg(feature = "testing")]
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Name, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(d)?;
+        let entry = entry(&name).map_err(serde::de::Error::custom)?;
+        Ok(entry.name)
     }
 }
 
@@ -43,9 +67,20 @@ pub mod optional {
         name.serialize(s)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<&'static str>, D::Error> {
-        match Option::<String>::deserialize(d)? {
-            Some(name) => Ok(Some(entry::<D::Error>(&name)?.name)),
+    pub(crate) fn decode(r: &mut Reader<'_>) -> Option<Name> {
+        let name = Option::<String>::decode(r)?;
+        let found = entry(&name).map(|entry| Some(entry.name));
+        known(r, found, None)
+    }
+
+    /// As [`decode`], for the tests' reader over serde's data model.
+    #[cfg(feature = "testing")]
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Name>, D::Error> {
+        match <Option<String> as serde::Deserialize>::deserialize(d)? {
+            Some(name) => {
+                let entry = entry(&name).map_err(serde::de::Error::custom)?;
+                Ok(Some(entry.name))
+            }
             None => Ok(None),
         }
     }
@@ -55,7 +90,7 @@ pub mod optional {
 pub mod codes {
     use super::*;
 
-    type Codes = &'static [(&'static str, &'static str)];
+    pub(super) type Codes = &'static [(&'static str, &'static str)];
 
     pub fn serialize<S: Serializer>(codes: &Codes, s: S) -> Result<S::Ok, S::Error> {
         let holding = crate::STANDARD_TYPES.iter().find(|entry| {
@@ -69,10 +104,15 @@ pub mod codes {
         }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Codes, D::Error> {
-        let name = String::deserialize(d)?;
-        entry::<D::Error>(&name)?
-            .codes()
-            .ok_or_else(|| D::Error::custom(format!("`{name}` is no standard enum")))
+    pub(crate) fn decode(r: &mut Reader<'_>) -> Codes {
+        let found = codes_of(r.text());
+        known(r, found, &[])
+    }
+
+    /// As [`decode`], for the tests' reader over serde's data model.
+    #[cfg(feature = "testing")]
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Codes, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(d)?;
+        codes_of(&name).map_err(serde::de::Error::custom)
     }
 }

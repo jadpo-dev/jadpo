@@ -132,14 +132,14 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.4c Workers cold start: decoding the program:** `opus · high` a
-  Worker starts about 5 ms behind TypeScript on workerd, and decoding the
-  program is some 37% of a start's CPU for a plan of 26 KB. First find out
-  how much of that is V8 compiling the decoder at its first use, then take
-  what pays: a decoder driven by tables, sections decoded when they are
-  first needed, or the plan as static data, weighed against the module's
-  size. Done when cold start with no added delay falls, measured against the
-  reference.
+- [ ] **9.4d Workers cold start: round trips and CPU:** `opus · high` beside
+  its database a Worker starts 1 to 2 ms sooner than TypeScript on workerd,
+  but with a 20 ms round trip added it takes about 90 ms against 63: the
+  round trip adds 57 ms to Jadpo's start and 29 to TypeScript's. A start
+  also takes 54 ms of CPU against 35. V8's compiling of the module's
+  functions is about 6.6 ms of it, 1.4 of that the plan's decoder; find out
+  what the rest is. Done when the start with 20 ms added falls, measured
+  against the reference.
 - [ ] **9.5b What a save does besides the check:** `opus · high` a comment
   added in the golden todo costs `jadpo dev` 34 million instructions to
   check and 150 million on work it does afresh each time, and in helpdesk 89

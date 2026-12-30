@@ -17,7 +17,7 @@
 //! public addresses checked as each attempt is made, no redirects
 //! followed.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// The section on the customer's entity that lists the events its
 /// records' addresses receive.
@@ -89,7 +89,8 @@ pub fn subscriber(entity: &str, event: &str) -> String {
 /// plan of its own; those kept in one store share its
 /// `jadpo_webhook_addresses`, and every statement here reaches only the
 /// addresses of this entity's records.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebhooksPlan {
     /// `Shop`.
     pub entity: String,

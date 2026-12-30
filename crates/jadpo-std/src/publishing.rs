@@ -12,7 +12,7 @@
 //! trace context of the work that delivers it in `traceparent`. Its id is
 //! the event's own, the same on every attempt, so a receiver keeps it once.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// The capability's one operation: hand one event outward.
 pub const PUBLISH: &str = "publish";
@@ -53,7 +53,8 @@ pub fn body(id: &str, type_name: &str, data: &str) -> String {
 /// the secret its deliveries are signed with (area 16, "Outgoing
 /// webhooks"): `url:`, written or a setting's number, and `secret:`, a
 /// secret setting's number, never read by code.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct WebhookTarget {
     pub url: crate::connections::Said,
     pub secret: u32,
@@ -64,7 +65,8 @@ pub struct WebhookTarget {
 /// alone, and the Worker sends to it through a producer binding of its
 /// own, which `jadpo build` writes into the Wrangler file under `queues: {
 /// producers }`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct QueueProducer {
     /// Its name in Cloudflare, `parcel-events`.
     pub queue: String,
@@ -116,7 +118,8 @@ pub fn wrangler_producers<'a>(
 /// `provide publishing` maps `publish:` onto, by name and by its number in
 /// the plan's provider operations, and that operation's input, made from
 /// the event as data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PackagePublish {
     /// `messages.send_message`.
     pub operation: String,
@@ -127,7 +130,8 @@ pub struct PackagePublish {
 
 /// What a package's mapping gives one field of its publishing operation's
 /// input.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PublishInput {
     /// A part of the event, as text or as its UTF-8 bytes.
     Event(EventPart, PartForm),
@@ -144,7 +148,8 @@ pub enum PublishInput {
 }
 
 /// A part of a published event a package's mapping sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum EventPart {
     /// `event.id`: its id, the same on every attempt.
     Id,
@@ -156,14 +161,16 @@ pub enum EventPart {
 
 /// How a part is sent: as text, or as its UTF-8 bytes, which the wire
 /// carries in Base64.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum PartForm {
     Text,
     Bytes,
 }
 
 /// One event `publishing:` chooses for one connection.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PublishedPlan {
     /// The connection it leaves through.
     pub connection: String,

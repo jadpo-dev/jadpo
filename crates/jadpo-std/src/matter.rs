@@ -19,12 +19,13 @@ pub use jadpo_std_data::matter as data;
 /// The clusters, features and device types Jadpo knows, from Matter 1.6.
 pub use jadpo_std_data::matter::model;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::connections::Said;
 
 /// One connection with `driver: Driver.matter`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MatterPlan {
     /// `fabric:`, the `Matter.Fabric` setting's number: secret, read only
     /// by the controller.
@@ -59,11 +60,9 @@ pub struct MatterPlan {
     pub events: MatterEvents,
     /// `timeout:`, how long a call waits for its device, in milliseconds
     /// (chunk MT5).
-    #[serde(default = "default_timeout")]
     pub timeout_ms: u64,
     /// `rate_limit: { commands: within: }`: how many commands and writes
     /// each device takes in how many milliseconds.
-    #[serde(default = "default_rate")]
     pub rate_limit: (u32, u64),
     /// `audit: { retention: { after: } }`: the `Duration` setting the
     /// command log's entries are kept for, by number; `None` for a year.
@@ -73,15 +72,14 @@ pub struct MatterPlan {
     /// least time between two of a device's reports and the longest it may
     /// go without one, in milliseconds (area 11, "What devices report";
     /// chunk MT6).
-    #[serde(default = "default_min_interval")]
     pub min_interval_ms: u64,
-    #[serde(default = "default_max_interval")]
     pub max_interval_ms: u64,
 }
 
 /// `wifi: { ssid: password: }`: the numbers of the settings holding the
 /// network's name and its password, which is secret.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MatterWifi {
     pub ssid: u32,
     pub password: u32,
@@ -93,7 +91,8 @@ pub struct MatterWifi {
 /// Jadpo's own radio on it (chunk MT12); and whether Jadpo is that
 /// network's border router (chunk MT16). A plan written before either has
 /// neither.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MatterThread {
     pub dataset: u32,
     #[serde(default)]
@@ -125,29 +124,14 @@ pub const BORDER_ROUTER_DEVICE: &str = "/dev/net/tun";
 ///   otherwise: cargo doesn't compile it again when they alone change.
 pub const OPENTHREAD_FLAGS: &str = "-DOPENTHREAD_CONFIG_LOG_LEVEL_DYNAMIC_ENABLE=1 -DOPENTHREAD_CONFIG_LOG_LEVEL_INIT=OT_LOG_LEVEL_NONE -DOPENTHREAD_CONFIG_MLE_MAX_CHILDREN=64 -DOPENTHREAD_CONFIG_PLATFORM_INFO=PACKAGE_NAME";
 
-fn default_timeout() -> u64 {
-    TIMEOUT_MS
-}
-
-fn default_min_interval() -> u64 {
-    MIN_INTERVAL_MS
-}
-
-fn default_max_interval() -> u64 {
-    MAX_INTERVAL_MS
-}
-
-fn default_rate() -> (u32, u64) {
-    (RATE_COMMANDS, RATE_WITHIN_MS)
-}
-
 /// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
 /// `Matter.DeviceChanged`, `Matter.DeviceRemoved` and
 /// `Matter.ReachabilityChanged`, each `None` where the connection's entry
 /// in `receiving:` doesn't list it (chunks MT3 and MT6), of
 /// `Matter.CommandRecorded` (chunk MT5), `None` where the app's code names
 /// it nowhere, and of the cluster reports the entry lists.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MatterEvents {
     pub added: Option<String>,
     pub failed: Option<String>,
@@ -271,7 +255,8 @@ pub fn lock_key(connection: &str) -> i64 {
 
 /// Where a server stands with its app's fabric, as `/health/ready` lists
 /// the connection under `integrations`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum Standing {
     /// This server holds the fabric: it is the controller.
     Held,
@@ -300,7 +285,10 @@ pub const FIRST_DEVICE_NODE_ID: i64 = 2;
 
 /// A call on a Matter connection's devices, `home.devices.<op>` (area 11,
 /// "Pairing Matter devices" and "Devices and endpoints"; chunk MT3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum DevicesOp {
     /// `pair(code, label:)`: starts pairing a device, giving its
     /// `Matter.PairingId` straight away.
@@ -375,7 +363,10 @@ pub const PAGE_SIZE: usize = 100;
 /// What one of a cluster's calls does (area 11, "Commands, reads and
 /// writes"): `home.on_off.toggle(...)`, `home.thermostat.write_<attribute>(...)`
 /// or `home.thermostat.read(...)`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum CallKind {
     /// One of the cluster's commands, by its name in Pascal case, as its
     /// request type is named: `MoveToLevel`.
@@ -387,7 +378,10 @@ pub enum CallKind {
 }
 
 /// A call to one of an endpoint's clusters, as the checker types it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ClusterCall {
     /// The cluster, in Pascal case: `OnOff`.
     pub cluster: String,
@@ -483,7 +477,8 @@ impl ClusterCall {
 }
 
 /// A cluster call's site, as the runtime runs it (chunk MT5).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct MatterCall {
     /// The connection's name: `home`.
     pub connection: String,

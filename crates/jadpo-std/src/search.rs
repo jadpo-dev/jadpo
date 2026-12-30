@@ -194,7 +194,10 @@ pub const ASK_AT_LEAST: i64 = 20;
 pub const MOST_HITS: i64 = 1000;
 
 /// Each entity searched in an engine, in name order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode,
+)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EnginesPlan {
     pub engines: Vec<EnginePlan>,
 }
@@ -227,7 +230,8 @@ impl EnginesPlan {
 
 /// One entity searched in an engine, and how its package's mapping calls
 /// the engine.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EnginePlan {
     /// The entity's name, `Product`.
     pub entity: String,
@@ -261,7 +265,8 @@ pub struct EnginePlan {
 }
 
 /// One of the capability's operations as the package's mapping calls it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EngineCall {
     /// `documents.search`.
     pub operation: String,
@@ -274,7 +279,8 @@ pub struct EngineCall {
 }
 
 /// A value a mapping gives an operation's input: data, never code.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum EngineInput {
     /// The value of the setting numbered here, from the connection's
     /// setting of the package.
@@ -304,7 +310,8 @@ pub enum EngineInput {
 /// What a query of a record searched in an engine asks the engine, beside
 /// the read of the records it finds by their ids (area 16, "Ids from the
 /// engine, records through policy"; chunk C4).
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct EngineRead {
     /// The entity whose engine is asked.
     pub entity: String,
@@ -328,7 +335,8 @@ pub struct EngineRead {
 }
 
 /// Where an equality filter's text comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum FilterValue {
     /// A parameter, or a field inside one.
     Param(u32, Vec<String>),

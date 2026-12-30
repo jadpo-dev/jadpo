@@ -25,7 +25,8 @@ use crate::write::WritePlan;
 pub const WASM_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 /// The plans a body's sites name by number.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct SitesPlan {
     /// Every literal and field default, decoded for the type it goes
     /// into, by the number its site names (area 2, question 15).
@@ -51,7 +52,8 @@ pub struct SitesPlan {
 }
 
 /// One outside call's site, decoded (areas 11 and 21).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub enum CallPlan {
     /// A provider package's operation.
     Provider(CallSite),
@@ -67,7 +69,8 @@ pub enum CallPlan {
 
 /// What the runtime's action boundary needs of an action or a fixture
 /// (area 6), which the interpreter reads from its callable's plan.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct ActionPlan {
     /// Its identity key, which a record of its steps names it by.
     pub key: String,

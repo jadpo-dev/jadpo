@@ -3,10 +3,11 @@
 //! path, which works its value out for the caller from the state kept in
 //! `jadpo_flags` ([`crate::system::FLAGS`]).
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Every flag `flags { }` declares, and where their state is kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FlagsPlan {
     /// In name order; a flag's number is its place here.
     pub flags: Vec<FlagPlan>,
@@ -16,7 +17,8 @@ pub struct FlagsPlan {
 }
 
 /// One flag.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct FlagPlan {
     /// Its name in `flags { }` and in code, `flags.<name>`.
     pub name: String,
@@ -44,7 +46,8 @@ pub struct FlagPlan {
 /// B17): a `SELECT 1` of their membership in the store memberships live
 /// in, its tenant the statement's argument 0. Only a member is answered a
 /// tenant's flags.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct TenantMember {
     pub store: String,
     pub sql: String,
