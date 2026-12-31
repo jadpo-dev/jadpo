@@ -55,7 +55,10 @@
 //! `--busy <n>` answers the first `n` tries to pair with it that it is busy,
 //! as a device pairing with someone else does, and `--cuts-short <n>` ends
 //! the first `n` before the passcode is tried, as one that has lost its place
-//! does. It prints `{"asked":n}` at the `n`th try to pair with it.
+//! does. It prints `{"asked":n}` at the `n`th try to pair with it. Each
+//! asker's tries are counted apart, by the port it asks from: another test's
+//! controller, looking for a device by the four bits of a manual code, may
+//! find this one and ask it too.
 //!
 //! Four flags make it hostile, as anything on the network may be:
 //!
@@ -982,8 +985,7 @@ impl<C: Crypto> Device<'_, C> {
             disowns: self.args.disowns,
             busy: self.args.busy,
             cuts_short: self.args.cuts_short,
-            asked: 0,
-            asking: None,
+            askers: Vec::new(),
         };
         let mut transport = pin!(matter.run(
             self.crypto,
@@ -1117,14 +1119,22 @@ struct Saying<T> {
     disowns: bool,
     busy: u32,
     cuts_short: u32,
-    /// How many tries to pair with it there were.
+    /// Who tried to pair with it.
+    askers: Vec<Asker>,
+}
+
+/// One that tried to pair with the device.
+struct Asker {
+    /// The port it asks from, or `None` over Bluetooth.
+    port: Option<u16>,
+    /// How many tries it made.
     asked: u32,
     /// The exchange of the last of them.
-    asking: Option<Asker>,
+    asking: Asking,
 }
 
 /// An exchange in the clear: its id, and the node id the asker drew for it.
-type Asker = (u16, Vec<u8>);
+type Asking = (u16, Vec<u8>);
 
 /// The secure channel's opcodes a hostile device changes.
 const PBKDF_PARAM_RESPONSE: u8 = 0x21;
@@ -1133,10 +1143,33 @@ const CASE_SIGMA2: u8 = 0x31;
 const STATUS_REPORT: u8 = 0x40;
 
 impl<T> Saying<T> {
-    /// `data`, as the device says it: `None` to say it unchanged. A
+    /// How many tries the asker at `port` has made, now that it is `asking`:
+    /// the same exchange said again is the same try.
+    fn asked(&mut self, port: Option<u16>, asking: Asking) -> u32 {
+        let asked = match self.askers.iter_mut().find(|asker| asker.port == port) {
+            Some(asker) if asker.asking == asking => return asker.asked,
+            Some(asker) => {
+                asker.asked += 1;
+                asker.asking = asking;
+                asker.asked
+            }
+            None => {
+                self.askers.push(Asker {
+                    port,
+                    asked: 1,
+                    asking,
+                });
+                1
+            }
+        };
+        println!("{}", serde_json::json!({ "asked": asked }));
+        asked
+    }
+
+    /// `data`, as the device says it to `to`: `None` to say it unchanged. A
     /// message of an unsecured session has its session id, 0, at its second
     /// byte and its security flags, 0, at its fourth.
-    fn changed(&mut self, data: &[u8]) -> Option<Vec<u8>> {
+    fn changed(&mut self, data: &[u8], to: &Address) -> Option<Vec<u8>> {
         let &[flags, low, high, 0, ..] = data else {
             return None;
         };
@@ -1153,7 +1186,7 @@ impl<T> Saying<T> {
         let at = 8 + source + destination;
         let (exchange, opcode) = (*data.get(at)?, *data.get(at + 1)?);
         let id = u16::from_le_bytes([*data.get(at + 2)?, *data.get(at + 3)?]);
-        let asker = (id, data.get(8 + source..at)?.to_vec());
+        let asking = (id, data.get(8 + source..at)?.to_vec());
         if data.get(at + 4..at + 6)? != [0, 0] {
             return None;
         }
@@ -1164,19 +1197,20 @@ impl<T> Saying<T> {
             report.extend(said);
             Some(report)
         };
-        if opcode == PBKDF_PARAM_RESPONSE && self.asking.as_ref() != Some(&asker) {
-            self.asked += 1;
-            println!("{}", serde_json::json!({ "asked": self.asked }));
-            self.asking = Some(asker);
-        }
+        let port = match to {
+            Address::Udp(at) | Address::Tcp(at) => Some(at.port()),
+            _ => None,
+        };
         if opcode == PBKDF_PARAM_RESPONSE {
-            if self.asked <= self.busy {
+            let asked = self.asked(port, asking);
+            if asked <= self.busy {
                 // Busy, of the secure channel: ask again in half a second.
                 return status(&[8, 0, 0, 0, 0, 0, 4, 0, 0xF4, 0x01]);
             }
             return with_iterations(data, payload, self.iterations?);
         }
-        if opcode == PASE_PAKE2 && self.asked <= self.cuts_short {
+        let cut_short = |asker: &Asker| asker.port == port && asker.asked <= self.cuts_short;
+        if opcode == PASE_PAKE2 && self.askers.iter().any(cut_short) {
             // A failure of the secure channel: a parameter that isn't valid.
             return status(&[1, 0, 0, 0, 0, 0, 2, 0]);
         }
@@ -1208,7 +1242,7 @@ fn with_iterations(data: &[u8], payload: usize, iterations: u32) -> Option<Vec<u
 
 impl<T: NetworkSend> NetworkSend for Saying<T> {
     async fn send_to(&mut self, data: &[u8], to: Address) -> Result<(), Error> {
-        match self.changed(data) {
+        match self.changed(data, &to) {
             Some(said) => self.to.send_to(&said, to).await,
             None => self.to.send_to(data, to).await,
         }

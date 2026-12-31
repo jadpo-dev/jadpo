@@ -121,11 +121,14 @@ impl Device {
         }
     }
 
-    /// How many tries to pair with it there were, since it last said.
+    /// The most tries one controller made to pair with it, of those it said
+    /// since it was last asked for them. Another test's controller may find
+    /// it by a code whose discriminator Jadpo drew ([`hold`] can't keep that
+    /// one apart), and is counted on its own.
     pub(crate) fn asked(&self) -> u64 {
         let mut asked = 0;
         while let Some(count) = self.said("asked", Duration::from_secs(1)) {
-            asked = count.as_u64().expect("a count");
+            asked = asked.max(count.as_u64().expect("a count"));
         }
         asked
     }
@@ -348,6 +351,7 @@ pub(crate) fn request(node_id: u64, code: Code) -> PairRequest {
 
 /// Every happening up to the pairing's end, or panics after `within`. As
 /// the runtime does, it says that the pairing is kept before it completes.
+#[track_caller]
 pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Happening) {
     let happenings = controller.happenings();
     let mut steps = Vec::new();
@@ -372,14 +376,18 @@ pub(crate) fn ended(controller: &Controller, within: Duration) -> (Vec<Step>, Ha
     }
 }
 
+#[track_caller]
 pub(crate) fn paired(controller: &Controller, device: &Device, node_id: u64) -> DeviceReport {
     paired_by(controller, device.code(), node_id)
 }
 
 /// The device `code` opens, paired as node `node_id`.
+#[track_caller]
 pub(crate) fn paired_by(controller: &Controller, code: Code, node_id: u64) -> DeviceReport {
     assert!(controller.pair(request(node_id, code)));
-    match ended(controller, Duration::from_secs(120)) {
+    // Longer than the two minutes a pairing looks for its device, so that one
+    // that doesn't find it says why.
+    match ended(controller, Duration::from_secs(180)) {
         (
             steps,
             Happening::Paired {
@@ -631,17 +639,21 @@ fn a_device_sharing_its_discriminator_with_another_still_pairs() {
     other.fabrics_until(has_node(12), Duration::from_secs(10));
 }
 
-/// So is one that doesn't answer, though it was the only one there when
-/// the pairing began.
+/// So are those that don't answer, though they were the only ones there when
+/// the pairing began. Each has several addresses, and costs a try at one of
+/// them before the next search: all of them at every address would take a
+/// pairing's two minutes.
 #[test]
-fn a_device_that_doesnt_answer_is_passed_over() {
+fn devices_that_dont_answer_are_passed_over() {
     let controller = controller(true);
     let silent = Device::start("plug", &["--silent"]);
+    let _another = Device::start_at("plug", silent.discriminator(), &["--silent"]);
     let passcode = passcode();
     let short = Discriminator::Short((silent.discriminator() >> 8) as u8);
+    let began = Instant::now();
     assert!(controller.pair(request(13, Code::new(passcode, short))));
-    // The device meant starts only once the other is being tried, so that
-    // the two aren't found together.
+    // The device meant starts only once another is being tried, so that they
+    // aren't found together.
     let happenings = controller.happenings();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
@@ -651,10 +663,10 @@ fn a_device_that_doesnt_answer_is_passed_over() {
                 ..
             }) => break,
             Some(Happening::Step { .. } | Happening::Trouble { .. }) => {}
-            Some(other) => panic!("expected the silent device to be tried, got {other:?}"),
+            Some(other) => panic!("expected a silent device to be tried, got {other:?}"),
             None => std::thread::sleep(Duration::from_millis(50)),
         }
-        assert!(Instant::now() < deadline, "the silent device wasn't found");
+        assert!(Instant::now() < deadline, "no silent device was found");
     }
     let passcode = passcode.to_string();
     let meant = Device::start_at(
@@ -666,6 +678,11 @@ fn a_device_that_doesnt_answer_is_passed_over() {
         (_, Happening::Paired { node_id, .. }) => assert_eq!(node_id, 13),
         (_, other) => panic!("expected the device to pair, got {other:?}"),
     }
+    assert!(
+        began.elapsed() < Duration::from_secs(60),
+        "{:?}",
+        began.elapsed()
+    );
     meant.fabrics_until(has_node(13), Duration::from_secs(10));
 }
 
