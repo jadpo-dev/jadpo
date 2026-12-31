@@ -92,6 +92,11 @@ pub struct Supplies {
     /// chunk 9.8a); `None` where nobody said, for work that has one.
     #[cfg(feature = "postgres")]
     pub at_once: Option<usize>,
+    /// What every PostgreSQL store draws its connections from: a native
+    /// worker's part of its server's total (chunk 9.8). Without it each has
+    /// its own.
+    #[cfg(feature = "postgres")]
+    pub share: Option<crate::postgres::Share>,
     #[cfg(feature = "package")]
     pub fetch: Option<Rc<dyn crate::package::Fetch>>,
     pub disk: Option<Rc<dyn Disk>>,
@@ -156,6 +161,8 @@ impl Supplies {
             transport: None,
             #[cfg(feature = "postgres")]
             at_once: None,
+            #[cfg(feature = "postgres")]
+            share: None,
             #[cfg(feature = "package")]
             fetch: None,
             #[cfg(feature = "package")]
@@ -197,6 +204,13 @@ impl Supplies {
     #[cfg(feature = "d1")]
     pub fn with_d1(mut self, d1: Rc<dyn D1Databases>) -> Supplies {
         self.d1 = Some(d1);
+        self
+    }
+
+    /// `share`, what its PostgreSQL stores draw their connections from.
+    #[cfg(feature = "postgres")]
+    pub fn with_share(mut self, share: crate::postgres::Share) -> Supplies {
+        self.share = Some(share);
         self
     }
 
@@ -399,7 +413,11 @@ impl Drivers {
     pub fn build(connections: &[Connection], started: &Started, supplies: &Supplies) -> Drivers {
         let mut out = Drivers {
             #[cfg(feature = "postgres")]
-            at_once: supplies.at_once,
+            at_once: supplies
+                .share
+                .as_ref()
+                .map(crate::postgres::Share::at_once)
+                .or(supplies.at_once),
             ..Drivers::default()
         };
         // One package driver for every connection the runtime makes HTTP
@@ -1023,19 +1041,23 @@ fn postgres(
                 .map_err(|why| Why::Invalid(format!("its `authority:` {why}")))?,
         ),
     };
-    crate::postgres::Postgres::secured(url, Rc::clone(transport), security)
-        .map(|store| match supplies.at_once {
-            Some(at_once) => store.for_work(at_once),
-            None => store,
+    let transport = Rc::clone(transport);
+    match (&supplies.share, supplies.at_once) {
+        (Some(share), _) => {
+            crate::postgres::Postgres::sharing(url, transport, security, share.clone())
+        }
+        (None, Some(at_once)) => crate::postgres::Postgres::secured(url, transport, security)
+            .map(|store| store.for_work(at_once)),
+        (None, None) => crate::postgres::Postgres::secured(url, transport, security),
+    }
+    .map(Built::Database)
+    // The driver's message names what is wrong, never the address.
+    .map_err(|error| {
+        Why::Invalid(match error {
+            jadpo_runtime::StoreError::Fault(why) => why,
+            _ => "its `url:` isn't a PostgreSQL address".into(),
         })
-        .map(Built::Database)
-        // The driver's message names what is wrong, never the address.
-        .map_err(|error| {
-            Why::Invalid(match error {
-                jadpo_runtime::StoreError::Fault(why) => why,
-                _ => "its `url:` isn't a PostgreSQL address".into(),
-            })
-        })
+    })
 }
 
 #[cfg(not(feature = "postgres"))]
