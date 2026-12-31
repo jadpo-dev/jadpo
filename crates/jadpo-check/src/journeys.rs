@@ -19,6 +19,7 @@ mod general;
 mod kept;
 mod leave;
 mod people;
+pub mod platforms;
 mod records;
 
 use std::sync::Arc;
@@ -37,7 +38,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 14] = [
+pub const ITEMS: [&str; 16] = [
     "path",
     "load",
     "refresh_on",
@@ -52,6 +53,8 @@ pub const ITEMS: [&str; 14] = [
     "each",
     "links",
     "stages",
+    platforms::SUPPORTED,
+    platforms::OVERRIDES,
 ];
 
 pub use self::kept::{KeptModel, kept_records};
@@ -59,19 +62,18 @@ pub use at_once::{AtOnce, Becomes};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
-pub use every_page::{PLACES, Site, has_site, searched_by, site};
+pub use every_page::{PLACES, Site, has_site, searched_by, site, site_on, site_problems};
 pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, served_picture, unused_pictures};
 pub use general::{
     Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
-    Viewer, chosen_at, is_text, leads_out, models, pages_in,
+    Viewer, chosen_at, is_text, leads_out, models, pages_in, pages_on,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
+pub use platforms::Platform;
+use platforms::{Change, merged};
 pub use records::{Chart, Timeline};
-
-/// What a journey will hold, each a later chunk's.
-const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
 /// What a stage holds.
 const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
@@ -158,9 +160,19 @@ pub struct JourneyRead {
     pub problems: Vec<Diagnostic>,
 }
 
-/// The journeys one file declares.
+/// The journeys one file declares, as the web has them.
+pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> &Vec<JourneyRead> {
+    journeys_on(db, project, file, Platform::Web)
+}
+
+/// The journeys one file declares, as `platform` has them.
 #[salsa::tracked(returns(ref))]
-pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead> {
+pub fn journeys_on(
+    db: &dyn Db,
+    project: Project,
+    file: File,
+    platform: Platform,
+) -> Vec<JourneyRead> {
     let items = item_tree(db, file);
     if !items.items.iter().any(|i| i.kind == ItemKind::Journey) {
         return Vec::new();
@@ -178,14 +190,19 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
         let Some(Decl::JourneyDecl(decl)) = tree::decl_at(&source, item.index) else {
             continue;
         };
+        let said = platforms::said(
+            file.path(db),
+            &item.name,
+            platforms::Of::Page,
+            decl.member_list(),
+        );
+        if !said.on.contains(&platform) {
+            continue;
+        }
         let mut reader = Reader {
-            db,
-            project,
-            lookup: &lookup,
-            path: file.path(db),
-            out: Vec::new(),
-            leads: Vec::new(),
-            pictures: Vec::new(),
+            platform,
+            changes: said.changes_on(platform),
+            ..Reader::new(db, project, &lookup, file.path(db))
         };
         let stages_span = tree::members(decl.member_list())
             .into_iter()
@@ -193,7 +210,8 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
             .map(|(key, _)| node_span(file.path(db), key.syntax()))
             .or_else(|| Some(node_span(file.path(db), decl.name()?.syntax())))
             .unwrap_or_else(|| node_span(file.path(db), decl.syntax()));
-        let uses = tree::members(decl.member_list())
+        let uses = reader
+            .members(decl.member_list())
             .into_iter()
             .find(|(key, _)| tree::name_text(key).as_deref() == Some("component"))
             .and_then(|(_, member)| components::uses::used(&member));
@@ -214,15 +232,19 @@ pub fn journeys_in(db: &dyn Db, project: Project, file: File) -> Vec<JourneyRead
 /// Area 22's problems in one file.
 #[salsa::tracked(returns(ref))]
 pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagnostic> {
-    let journeys = journeys_in(db, project, file).iter();
-    let pages = pages_in(db, project, file).iter();
+    let mut out = merged(db, project, |platform| {
+        let journeys = journeys_on(db, project, file, platform).iter();
+        let pages = general::pages_on(db, project, file, platform).iter();
+        journeys
+            .flat_map(|read| &read.problems)
+            .chain(pages.flat_map(|read| &read.problems))
+            .cloned()
+            .collect()
+    });
     let components = components_in(db, project, file).iter();
-    journeys
-        .flat_map(|read| &read.problems)
-        .chain(pages.flat_map(|read| &read.problems))
-        .chain(components.flat_map(|read| &read.problems))
-        .cloned()
-        .collect()
+    out.extend(components.flat_map(|read| read.problems.iter().cloned()));
+    out.extend(platforms::file_problems(db, project, file).iter().cloned());
+    out
 }
 
 impl JourneyModel {
@@ -462,11 +484,15 @@ fn any_button(db: &dyn Db, project: Project, is: impl Fn(&ButtonModel) -> bool) 
 /// page asks for have words.
 #[salsa::tracked(returns(ref))]
 pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    merged(db, project, |platform| table_on(db, project, platform))
+}
+
+fn table_on(db: &dyn Db, project: Project, platform: Platform) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     // Each address, what is there, and where it is written.
     let mut taken: Vec<(String, &[Segment], &Span)> = Vec::new();
     for file in project.files(db) {
-        for read in journeys_in(db, project, *file) {
+        for read in journeys_on(db, project, *file, platform) {
             let Some((segments, span)) = &read.address else {
                 continue;
             };
@@ -491,7 +517,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 out.extend(unworded(db, project, page, asked, facts));
             }
         }
-        for read in pages_in(db, project, *file) {
+        for read in general::pages_on(db, project, *file, platform) {
             if let Some((segments, span)) = &read.address {
                 let what = format!("`{}`", read.name);
                 clash(db, project, &mut taken, (what, segments, span), &mut out);
@@ -508,7 +534,7 @@ pub fn table_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
-    out.extend(general::link_problems(db, project));
+    out.extend(general::link_problems(db, project, platform));
     out
 }
 
@@ -740,9 +766,31 @@ struct Reader<'a> {
     leads: Vec<(Opens, Option<String>, Span)>,
     /// The app's own pictures named so far, by path.
     pictures: Vec<String>,
+    /// Where what is read is opened, and what differs there.
+    platform: Platform,
+    changes: Vec<Change>,
 }
 
 impl<'a> Reader<'a> {
+    fn new(db: &'a dyn Db, project: Project, lookup: &'a Lookup<'a>, path: &'a str) -> Self {
+        Reader {
+            db,
+            project,
+            lookup,
+            path,
+            out: Vec::new(),
+            leads: Vec::new(),
+            pictures: Vec::new(),
+            platform: Platform::Web,
+            changes: Vec::new(),
+        }
+    }
+
+    /// The entries of a block, as the platform has them.
+    fn members(&self, list: Option<ast::MemberList>) -> Vec<(ast::Name, ast::Member)> {
+        platforms::members(&self.changes, list)
+    }
+
     fn span(&self, node: &impl AstNode) -> Span {
         node_span(self.path, node.syntax())
     }
@@ -773,7 +821,7 @@ impl<'a> Reader<'a> {
         later: &[&str],
     ) -> Vec<(&'static str, ast::Member, Span)> {
         let mut found: Vec<(&'static str, ast::Member, Span)> = Vec::new();
-        for item in list.iter().flat_map(|list| list.member_items()) {
+        for item in platforms::member_items(&self.changes, list) {
             let (written, span, member) = match &item {
                 MemberItem::Member(member) => {
                     let Some(key) = member.member_key() else {
@@ -905,7 +953,7 @@ impl<'a> Reader<'a> {
         let at = decl
             .name()
             .map_or_else(|| self.span(decl), |name| self.span(&name));
-        let items = self.items(decl.member_list(), "a journey", &ITEMS, &LATER);
+        let items = self.items(decl.member_list(), "a journey", &ITEMS, &[]);
         let mut given = |item: &str| {
             let found = items.iter().find(|(held, _, _)| *held == item);
             if found.is_none() {
@@ -1428,7 +1476,7 @@ impl<'a> Reader<'a> {
         let mut actions: Vec<(String, ast::Member)> = Vec::new();
         let mut written_stages: Vec<(String, ast::Member)> = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
-        for (name, stage) in tree::members(record.member_list()) {
+        for (name, stage) in self.members(record.member_list()) {
             let Some(text) = tree::name_text(&name) else {
                 continue;
             };
@@ -1469,7 +1517,7 @@ impl<'a> Reader<'a> {
             }
             written_stages.push((text.clone(), stage.clone()));
             actions.extend(
-                tree::members(stage.block())
+                self.members(stage.block())
                     .into_iter()
                     .find(|(key, _)| tree::name_text(key).as_deref() == Some("actions"))
                     .map(|(_, member)| (text.clone(), member)),

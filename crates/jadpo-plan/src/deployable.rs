@@ -244,9 +244,21 @@ impl Plan {
                 .into_iter()
                 .map(str::to_string),
         );
-        let kept = Pruning::new(keep, Some(settings));
-        let mut plan = Plan::build_with(db, project, false, false, Some(&kept));
-        let mut unkept = kept.unkept.into_inner();
+        // One that keeps every setting is the plan the first pass made,
+        // which kept them all (chunk 9.5b).
+        let every_setting = first
+            .runtime()
+            .config
+            .fields
+            .iter()
+            .all(|field| settings.contains(&field.name));
+        let (mut plan, mut unkept) = if every_setting {
+            (first, every.unkept.into_inner())
+        } else {
+            let kept = Pruning::new(keep, Some(settings));
+            let plan = Plan::build_with(db, project, false, false, Some(&kept));
+            (plan, kept.unkept.into_inner())
+        };
         unkept.extend(plan.unkept_by_key());
         unkept.extend(
             plan.runtime()

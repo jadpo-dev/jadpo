@@ -330,14 +330,33 @@ fn two_pages_never_share_an_address() {
 }
 
 #[test]
-fn a_later_part_is_not_built_yet_and_never_ignored() {
-    one(
-        &with(
+fn a_stage_s_button_may_be_on_one_platform_alone() {
+    let differs = |inside: &str| {
+        with(
             "    stages: ",
-            "    supported_platforms: []\n\n    stages: ",
-        ),
-        "toolchain.not_built_yet",
-        "`supported_platforms:` in a journey isn't built yet",
+            &format!(
+                "    platform_overrides: {{
+        android: {inside}
+    }}
+
+    stages: "
+            ),
+        )
+    };
+    let found = differs(
+        "{ stages: { placed: { actions: { pack: { on_press: POST /api/orders/{order_id}/pack if_refused: { OrderMoved: {} } } } } } }",
+    );
+    // Its words are all that is missing.
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("translation.")
+            && found[0].contains("place_order.stages.placed.actions.pack"),
+        "{found:#?}"
+    );
+    one(
+        &differs("{ stages: { placed: { waits_for: { store: 1h } } } }"),
+        "page.platform_invalid",
+        "`stages.placed.waits_for` can't differ between platforms",
     );
 }
 

@@ -6533,6 +6533,119 @@ For a size or colour you need only once, name it in `theme:` and use the name.
 For a part of a page Jadpo can't draw, write
 [a component](#an-apps-own-components).
 
+## On phones and the web
+<!-- topic: page-platforms -->
+
+A page is described once for the web, iOS and Android. **Only the web is drawn so
+far**: Jadpo makes no phone app yet, and what you write about phones is read and
+checked, so that the pages are ready for one.
+
+A page is on every platform until it says otherwise. `supported_platforms:` lists
+those it is on, and is always a list:
+
+```jadpo check project=platforms file=app.jadpo hidden
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=platforms file=domains/shop/translations/en_gb.jadpo hidden
+translations {
+    welcome: "Welcome" {
+        links: {
+            hours: "When we're open"
+            press: "For journalists"
+        }
+    }
+    hours: "When we're open"
+    press_office: "For journalists"
+}
+```
+
+```jadpo check project=platforms file=domains/shop/pages/hours.jadpo hidden
+/// When the shop is open.
+page Hours {
+    path: /hours
+}
+```
+
+`domains/shop/pages/press_office.jadpo`:
+
+```jadpo check project=platforms file=domains/shop/pages/press_office.jadpo
+/// For journalists, who come from a search.
+page PressOffice {
+    path: /press
+    supported_platforms: [Platform.web]
+}
+```
+
+On a platform a page isn't on, there is no such page. On the web its address
+answers 404.
+
+`platform_overrides:` says what differs on one platform. `none` takes a part away,
+and anything else replaces the whole part or adds it. Here the phones have no link
+to the page they don't have:
+
+`domains/shop/pages/welcome.jadpo`:
+
+```jadpo check project=platforms file=domains/shop/pages/welcome.jadpo
+/// Where everyone starts.
+page Welcome {
+    path: /
+    links: {
+        hours: /hours
+        press: /press
+    }
+    platform_overrides: {
+        ios: {
+            links: {
+                press: none
+            }
+        }
+        android: {
+            links: {
+                press: none
+            }
+        }
+    }
+}
+```
+
+Each part is named as the page nests it, so a button at a stage of a journey is
+`stages: { placed: { actions: { cancel: none } } }`.
+
+| In | What may differ |
+|---|---|
+| A page, a board or a journey | A part it shows, such as `show:`, `photo:` or `layout:`, a button, a link, a `component:`, and what `each:` holds |
+| A journey's form | One of its `steps:`, or a refusal in `if_refused:` |
+| `site:` | A link in `header:`, `sidebar:`, `footer:` or `notices:` |
+| A `component` | What one of its `settings:` is |
+
+The rest is the same everywhere: the address, what the page loads, who may open it
+and the stages a record goes through. For more than that, write two pages, each
+with its own `supported_platforms:`. They may have the same `path:` when they are
+never on the same platform.
+
+### What the compiler checks on each platform
+
+Every check of a page runs on what each platform ends up with. A form there still
+asks for all its route needs, and nothing leads to a page that isn't there. A
+problem that isn't on every platform the page is on says where it is, such as "On
+Android, `Hours` isn't there to open".
+
+One language file has the words for every platform, so a button only one of them
+has needs its words too. A mistake in the two items themselves is
+[`page.platform_invalid`](../errors/page.platform_invalid.md).
+
 ## Made for everyone
 <!-- topic: made-for-everyone -->
 
@@ -6659,6 +6772,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Fades between pages, and lists and sections that move into place (`motion:`) | Built. |
 | Icons on the links of every page, an app's own pictures in a component, and bars and numbers sized and moved with no script | Built. |
 | Pictures, questions and buttons in a component that have no words, refused | Built. |
+| Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, and drawn on the web. |
+| Phone apps drawn from an app's pages | Not built yet. |
+| Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser | Not built yet. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
 
@@ -6694,6 +6810,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`page.kept_invalid`](../errors/page.kept_invalid.md)
 - [`page.link_invalid`](../errors/page.link_invalid.md)
 - [`page.part_invalid`](../errors/page.part_invalid.md)
+- [`page.platform_invalid`](../errors/page.platform_invalid.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)
 - [`theme.settings_invalid`](../errors/theme.settings_invalid.md)
 - [`theme.value_raw`](../errors/theme.value_raw.md)

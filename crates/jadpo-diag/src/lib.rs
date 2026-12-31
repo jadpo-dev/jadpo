@@ -1002,6 +1002,8 @@ rules! {
         "A site's `origin:` doesn't read a `Url` setting, or `browser_session:` says the app's address too";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
         "A page shows, searches by or does something the route it loads doesn't give or take";
+    PAGE_PLATFORM_INVALID: "page.platform_invalid", area 22, Error, Agent,
+        "A page names a platform Jadpo doesn't have, or changes on one what can't differ between them";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,
         "A batch reaches a tenant's records but saves no value naming which tenant, so every run would find none of them";
     POLICY_BINDING_INVALID: "policy.binding_invalid", area 9, Error, Agent,

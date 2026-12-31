@@ -82,25 +82,26 @@ pub struct Migrations {
 
 impl Migrations {
     /// The latest migration's schema; empty before the first.
-    pub fn latest_schema(&self) -> Schema {
+    pub fn latest_schema(&self) -> &Schema {
         self.list
             .last()
             .and_then(Migration::schema)
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or(&NOTHING_STORED)
     }
 
     /// The schema before the latest migration: the one it migrates from.
-    pub fn before_latest(&self) -> Schema {
+    pub fn before_latest(&self) -> &Schema {
         self.list
             .len()
             .checked_sub(2)
             .and_then(|at| self.list.get(at))
             .and_then(Migration::schema)
-            .cloned()
-            .unwrap_or_default()
+            .unwrap_or(&NOTHING_STORED)
     }
 }
+
+/// The schema of a project before its first migration.
+static NOTHING_STORED: std::sync::LazyLock<Schema> = std::sync::LazyLock::new(Schema::default);
 
 /// Whether a folder name is a timestamp and a purpose:
 /// `20261020T1400_add_priority`.
@@ -1684,9 +1685,9 @@ pub fn jadpo_backfills(db: &dyn Db, project: Project) -> Vec<JadpoBackfill> {
         model,
         decisions: &decisions,
         file,
-        before: &before,
+        before,
     };
-    for need in decisions_needed(&before, after) {
+    for need in decisions_needed(before, after) {
         let Some(decision) = decisions.iter().find(|d| d.key == need.key()) else {
             if let Some(plan) = decide.swap_plan(&need) {
                 out.push(JadpoBackfill {
@@ -1740,6 +1741,7 @@ pub fn jadpo_backfills(db: &dyn Db, project: Project) -> Vec<JadpoBackfill> {
 /// backfill fills. `jadpo migrate apply` reads and writes each through
 /// the route codec of the field's type now, which only the latest
 /// migration is checked against.
+#[salsa::tracked(returns(ref))]
 pub fn stored_json_fields(db: &dyn Db, project: Project) -> Vec<StoredJson> {
     let mut out: Vec<StoredJson> = Vec::new();
     if project.layout(db) != Layout::Project {
@@ -1754,7 +1756,7 @@ pub fn stored_json_fields(db: &dyn Db, project: Project) -> Vec<StoredJson> {
     };
     let before = set.before_latest();
     let model = data_model(db, project);
-    for change in schema::changes(&before, after) {
+    for change in schema::changes(before, after) {
         let (Change::AlterColumn {
             store,
             table,
@@ -1777,7 +1779,7 @@ pub fn stored_json_fields(db: &dyn Db, project: Project) -> Vec<StoredJson> {
             let table = schema.stores.get(store)?.tables.get(table)?;
             Some((table, table.columns.get(column)?))
         }
-        let was = find(&before, store, table, column).map(|(_, was)| was);
+        let was = find(before, store, table, column).map(|(_, was)| was);
         let Some((now_table, now)) = find(after, store, table, column) else {
             continue;
         };
@@ -1947,9 +1949,9 @@ pub fn migration_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     let source = super::schema(db, project);
     let latest = set.latest_schema();
-    let next = next_snapshot(&latest, source);
-    if !next.same_but_deferred(&latest) {
-        out.push(out_of_date(db, project, set, model, &latest, &next));
+    let next = next_snapshot(latest, source);
+    if !next.same_but_deferred(latest) {
+        out.push(out_of_date(db, project, set, model, latest, &next));
         return out;
     }
     if let Some(migration) = set.list.last() {
@@ -2179,7 +2181,7 @@ fn decision_problems(
     let Some(after) = migration.schema() else {
         return out;
     };
-    let needed = decisions_needed(&before, after);
+    let needed = decisions_needed(before, after);
     let path = migration.changes_path();
     let file: Option<File> = project
         .files(db)
@@ -2201,7 +2203,7 @@ fn decision_problems(
         model,
         decisions: &decisions,
         file,
-        before: &before,
+        before,
     };
     for need in &needed {
         let key = need.key();
@@ -2225,7 +2227,7 @@ fn decision_problems(
                 need,
                 span,
                 example,
-                renamed_to(model, &before, after, need),
+                renamed_to(model, before, after, need),
             ));
             continue;
         }
@@ -2306,7 +2308,7 @@ fn decision_problems(
     // Every decision is made: the SQL must hold them. A change no SQL is
     // written for can't have come from `jadpo migrate new`.
     let decided = |need: &Needed| decide.decided(need);
-    let sql = match migration_sql(&before, after, &decided) {
+    let sql = match migration_sql(before, after, &decided) {
         Ok(sql) => sql,
         Err(refusals) => {
             let said: Vec<String> = refusals.iter().map(|r| r.change.clone()).collect();
