@@ -275,7 +275,6 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
 
     // The radio goes: the next command needs nothing else.
     air.turn(false);
-    let carried = air.carried();
     assert_eq!(switch(&controller, LAMP, 0), Answered::Done);
     hears(&controller, false);
     lamp.tell("on", "on");
@@ -283,14 +282,21 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     assert_eq!(switch(&controller, PLUG, 0), Answered::Done);
     assert_eq!(placed(&controller), []);
 
-    // It returns, and has to last before anything goes back to it.
+    // It returns, and has to last before anything goes back to it. While what
+    // the device says through it is lost, only IP can bring an answer; what
+    // the radio carries says less, since the session it had may still send.
+    air.deaf.store(true, Ordering::SeqCst);
     air.turn(true);
     let returned = Instant::now();
-    assert_eq!(switch(&controller, LAMP, 0), Answered::Done);
+    assert_eq!(
+        switch(&controller, LAMP, 0),
+        Answered::Done,
+        "over IP still"
+    );
+    air.deaf.store(false, Ordering::SeqCst);
     hears(&controller, false);
     // Registered there, and said to be reached as it is.
     assert_eq!(placed(&controller), [(LAMP, false)]);
-    assert_eq!(air.carried(), carried, "over IP still");
     // How long that is, `controller/ways.rs`'s own tests say, by a clock
     // they set. Here a session lost on a busy machine may end it sooner,
     // since the next one is opened by the radio.
