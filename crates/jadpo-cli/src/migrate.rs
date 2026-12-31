@@ -208,9 +208,9 @@ fn new(call: &Call) -> Reply {
                 model,
                 decisions: &decisions,
                 file: changes,
-                before: &before,
+                before: before,
             };
-            let finished = finished(&decide, &before, &after, migration);
+            let finished = finished(&decide, before, after, migration);
             (decisions, !finished, changes)
         }
         _ => (Vec::new(), false, None),
@@ -229,12 +229,12 @@ fn new(call: &Call) -> Reply {
             ));
         }
         (
-            set.before_latest(),
-            set.latest_schema(),
+            set.before_latest().clone(),
+            set.latest_schema().clone(),
             migration.name.clone(),
         )
     } else {
-        let latest_schema = set.latest_schema();
+        let latest_schema = set.latest_schema().clone();
         let kept = match drop.map(|name| without_retired(&latest_schema, source, name)) {
             Some(Ok(kept)) => kept,
             Some(Err(why)) => return Reply::failed(undroppable(&why)),
@@ -385,8 +385,8 @@ pub(crate) fn plan_swap(loaded: &Loaded, purpose: &str) -> Result<Planned, Box<D
     let model = data_model(db, project);
     let lookup = jadpo_check::lookups::Lookup::new(db, project);
     let before = set.latest_schema();
-    let after = next_snapshot(&before, schema(db, project));
-    let needed = decisions_needed(&before, &after);
+    let after = next_snapshot(before, schema(db, project));
+    let needed = decisions_needed(before, &after);
     let decide = Decide {
         db,
         project,
@@ -394,9 +394,9 @@ pub(crate) fn plan_swap(loaded: &Loaded, purpose: &str) -> Result<Planned, Box<D
         model,
         decisions: &[],
         file: None,
-        before: &before,
+        before: before,
     };
-    let sql = match migration_sql(&before, &after, &|need: &Needed| decide.decided(need)) {
+    let sql = match migration_sql(before, &after, &|need: &Needed| decide.decided(need)) {
         Ok(sql) => sql,
         Err(refusals) => return Err(Box::new(refusal(&refusals))),
     };
@@ -476,21 +476,21 @@ fn planned_for_check(loaded: &Loaded, problems: &[Diagnostic]) -> Option<Planned
             model: data_model(db, project),
             decisions: &decisions,
             file: loaded.file(&latest.changes_path()),
-            before: &before,
+            before: before,
         };
-        if !finished(&decide, &before, &after, latest) {
+        if !finished(&decide, before, after, latest) {
             return None;
         }
     }
     let latest = set.latest_schema();
-    let next = next_snapshot(&latest, schema(db, project));
-    if next.same_but_deferred(&latest) {
+    let next = next_snapshot(latest, schema(db, project));
+    if next.same_but_deferred(latest) {
         return None;
     }
     let purpose = if set.list.is_empty() {
         "initial".to_string()
     } else {
-        records::purpose(&records::readable_changes(&latest, &next), &latest, &next)
+        records::purpose(&records::readable_changes(latest, &next), latest, &next)
     };
     if !valid_purpose(&purpose) {
         return None;
@@ -607,7 +607,7 @@ fn nothing(set: &Migrations) -> Reply {
         None => "Nothing to migrate: the project has no entities".to_string(),
     };
     // What still holds data no code reaches, and how it goes.
-    let waiting = retired(&set.latest_schema());
+    let waiting = retired(set.latest_schema());
     let mut screen = Screen::new().with(Block::Status {
         outcome: Outcome::Success,
         text,

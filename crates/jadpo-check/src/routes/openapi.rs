@@ -3608,16 +3608,15 @@ pub fn title(db: &dyn Db, project: Project) -> String {
     }
 }
 
-/// One API's document, and its text as `jadpo check` writes it.
+/// One API's document, as the text `jadpo check` writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub api: String,
-    pub document: Value,
     pub text: String,
 }
 
-/// [`documents`] under the project's own [`title`], each with its text:
-/// kept, since every plan holds them (chunk 9.5b).
+/// [`documents`] under the project's own [`title`], each as its text: kept,
+/// since every plan holds them (chunk 9.5b).
 #[salsa::tracked(returns(ref))]
 pub fn written(db: &dyn Db, project: Project) -> Vec<Written> {
     documents(db, project, &title(db, project))
@@ -3625,7 +3624,6 @@ pub fn written(db: &dyn Db, project: Project) -> Vec<Written> {
         .map(|(api, document)| Written {
             api,
             text: document.to_document(),
-            document,
         })
         .collect()
 }
