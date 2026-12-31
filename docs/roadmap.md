@@ -446,6 +446,148 @@ them to be built without waiting for a look at each (2026-12-28).
   Rows: area 22, "A map on a journey or a board, and choosing the map
   service".
 
+- [ ] **PG16 What the browser saw when a page fails** `opus · xhigh`: area 22,
+  "When a page goes wrong" and "Pages with a script"; area 17, "A page's
+  report". A fault on the server is already reported once, with typed text
+  hidden. This adds the faults only the browser knows, with nothing to turn on:
+  Jadpo's script or a component's failing, and answers that arrive out of
+  order. Each open page has an id. When something fails, the page sends its own
+  half under that id: what was pressed, in order, which answers arrived and
+  when, its time zone, language and screen size. The server adds what it had
+  sent to that page and saves one report, with a count when it happens again.
+  A page with no connection sends its half once it is back.
+  Defaults, each to change in one place: typed text becomes a stand-in of the
+  same shape in the browser, and is checked again on the server; what the
+  server sent is kept for an hour, already hidden, in the app's own database,
+  up to 64 KB a page, and a report made later says that part is missing; a
+  page that has no script is not sent one for this; the script grows by at most
+  3 KB compressed; a report is taken only from the app's own pages, up to 64 KB
+  and 20 a minute from one address, and is data, never instructions to an
+  agent; and `JADPO_RECORD_FAILING_REQUESTS=false` turns this off too.
+  Done when a component's failed script and an answer that arrived out of order
+  each give one report with both halves, however many visitors met it; a test
+  types a name, an email address and a card number and finds none of them in
+  the request, the database or the log; and a browser extension's own error
+  gives no report.
+- [ ] **PG17 Replaying what the browser saw** `opus · xhigh` after PG16: area
+  17, "A page's report" and "Capturing a failing request as a test".
+  `jadpo replay` opens the page in a local browser with what the server had
+  sent, the same time zone, language and screen size, and does the same presses
+  with the answers in the same order. `jadpo test new --from` writes the test.
+  Defaults: it runs only on the developer's machine, against stand-in data, and
+  calls no outside service; with no browser installed it says so and still
+  shows the report.
+  Done when a failed component, an answer out of order and a date that is wrong
+  in one time zone each happen again from their report alone, and the test
+  written from each fails, then passes once the code is fixed.
+- [ ] **PG18 A page that is wrong though nothing failed** `opus · xhigh` after
+  PG17: area 22, "When a page goes wrong". Every answer succeeded, but the page
+  shows the wrong thing. After a press or an update, the page is compared with
+  a fresh copy from the server, and a box with the value that was saved. A
+  difference saves the same report as PG16.
+  Defaults: every time in `jadpo dev` and tests, and after one press in twenty
+  in production, at most once a minute for each page; never while someone is
+  typing; only pages that already have a script; and a page whose record has
+  changed since is compared again before anything is reported. A button for
+  people to say that something is wrong is left out until a maintainer agrees
+  its name and look.
+  Done when a page showing a record's old stage and a box that lost what was
+  saved each give a report whose test fails, then passes once fixed, and an
+  hour of two people changing the same records gives none.
+
+## Analytics
+
+What people do in an app and what the app answers, in one place, for its pages,
+its API and its other clients, working without being set up. Jadpo already knows
+every route, journey and way to refuse, so it counts them without an app naming
+events. AN1 to AN5 add no syntax: their settings are environment variables. The
+defaults are chosen to collect little and to be easy to change, and a
+maintainer confirms them before a release says anything about consent.
+
+- [ ] **AN1 One record of what the app answered** `opus · xhigh`: area 16, "What
+  isn't built in", which lists product analytics and changes with this; area
+  15, "Marking personal fields". Each request to a route, its action, whether
+  it worked or which refusal it met, how long it took, the release, the flags
+  that were on and the kind of client. The app answers first and records
+  afterwards, in batches.
+  Defaults: on, in the app's own database, and nothing goes to another service;
+  `JADPO_ANALYTICS=false` turns it off, and an app with no database has none;
+  names, contact details, typed text, record ids, network addresses and whole
+  web addresses are never recorded; a choice or an amount is recorded only from
+  a field marked `personal: none`, and otherwise only whether it was filled in.
+  What is kept goes through one small interface, to add events, add to totals,
+  ask a question and clear, so that another store can replace this one; nothing
+  else reads its tables. When the store is slow or down, requests carry on and
+  the events that were dropped are counted.
+  Done when the store example's orders, refusals and timings are recorded in
+  `jadpo dev`, a native deployable and Workers with nothing written in the app;
+  a test sends personal values through every kind of field and finds none kept;
+  a second, in-memory store passes the same tests; and the cost to a request is
+  measured and within a limit agreed first.
+- [ ] **AN2 A visit, from its pages to its answers** `opus · xhigh` after AN1
+  and PG16: area 22, "Pages with a script" and "Asking about cookies". Which
+  page and step of a journey someone reached, where they stopped, and the
+  requests they made, read together in order.
+  Defaults: nothing is stored on the visitor's device. A visit has a code made
+  from the address, the browser and a random key that is replaced each day
+  and then deleted, so one day's visits can't be joined to the next's; the
+  address itself isn't kept. No person's id is recorded, only whether they were
+  signed in. A browser that sends Global Privacy Control or Do Not Track is
+  counted without a code. Steps are recorded by the server as it draws them, so
+  a page with no script still has none.
+  Done when one visit to the store reads as one list in order, with and without
+  JavaScript; the same browser has a different code the next day, and no key
+  from the day before is left; and a browser sending either signal has no code.
+- [ ] **AN3 Totals, and clearing the detail** `opus · xhigh` after AN2: area 15,
+  "Retention". Totals by the hour and the day, for each route, step, refusal,
+  release and kind of client, added to as events arrive, so an ordinary
+  question reads totals and never the events.
+  Defaults: events are kept until the end of the next day, then deleted
+  (`JADPO_ANALYTICS_EVENT_DAYS`, up to 30); hours for 90 days and days for three
+  years. PostgreSQL was slow to explore a lot of detail, 31 seconds for the
+  slowest of nine questions on 106 million events, but not at one million. So
+  an app holds at most one million events; past that it keeps a share of whole
+  visits, and says so beside any answer that used them. Totals still count
+  everything, except visits, which are then marked as an estimate. A question
+  that totals don't answer can look back only as far as the events go. AN7 is
+  the way past that.
+  Done when totals match the events they were made from, including after a
+  restart and with two instances; clearing runs by itself and is shown to have
+  run; and with a year of totals and a million events, each question AN4 asks
+  meets a limit agreed first, on PostgreSQL and D1.
+- [ ] **AN4 Asking questions of it** `opus · high` after AN3: area 14,
+  "Commands"; area 17, "Production in review". `jadpo analytics` shows how far
+  people get in each journey, what they are refused and how often, what is slow,
+  and how a release compares with the one before, split by one thing at a time.
+  Defaults: a command, with `--json` for an agent, that only reads, over the
+  database connection the other production commands use; no page anyone can open
+  on the web; it names the days and the share of visits behind each answer.
+  Done when an agent given only this command and the source finds a fault
+  planted in the store.
+- [ ] **AN5 Being told what changed** `opus · high` after AN4. A note when a
+  main number really changes, with the refusal, release or kind of client
+  behind it. Finishing a journey is a goal without being named as one.
+  Defaults: statistics find the change, over at most 50 main numbers, compared
+  with the same hours of earlier weeks; nothing is said until there are four
+  weeks to compare; the note is a line in the log and in `jadpo analytics`, and
+  is sent nowhere; no AI model is called and nothing in the app is changed.
+  Done when a fault planted in the store is noticed and traced to its refusal,
+  and a year of made-up ordinary ups and downs raises about one false alarm a
+  month or fewer.
+- [ ] **AN6 A page to explore it** `opus · high` **needs a maintainer** to
+  approve its design first, after AN4 and V1: area 17, "The developer console".
+  The same questions as AN4, by hand, split and filtered as someone looks.
+  Recommended: a part of the developer console, reading only through AN4.
+- [ ] **AN7 Other places to keep it** `opus · xhigh` **needs a maintainer** to
+  choose them, after AN4: the interface AN1 made. For apps that want to explore
+  months of detail. On the questions AN3 names, TimescaleDB took 12 seconds,
+  DuckDB 1.3 and ClickHouse 1.0. Done when an app changes where its data goes
+  in one setting and takes its totals along, and AN4 answers the same from
+  each.
+  Recommended: DuckDB inside the app first, once it is tried with several
+  instances and on a host with no disk, then ClickHouse. Whether to keep detail
+  for longer also depends on legal advice about consent.
+
 ## Without a chunk yet
 
 - **Phone apps from the same pages**, with `supported_platforms:` and
