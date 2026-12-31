@@ -10,8 +10,8 @@ use std::sync::OnceLock;
 
 use jadpo_host_native::{Postgres, Runtime, postgres};
 use jadpo_runtime::{
-    Database, MigrateError, Migration, SqlType, SqlValue, Standing, StoreError, mark_older_builds,
-    migrate, standing, starting,
+    Database, MigrateError, Migration, SqlType, SqlValue, Standing, Starting, StoreError,
+    mark_older_builds, migrate, standing, starting,
 };
 use jadpo_test::postgres::Server;
 
@@ -732,6 +732,41 @@ fn migrations_apply_once_in_order_and_refuse_a_changed_one() {
     });
 }
 
+/// The one statement that compares a database's migrations also says
+/// whether its erasure log is empty, where it has one.
+#[test]
+fn a_start_reads_whether_the_erasure_log_is_empty_beside_the_migrations() {
+    let Some((runtime, store)) = fresh("migrate_erased") else {
+        return;
+    };
+    runtime.block_on(async {
+        let bare = [migration("20261014T1000_first", "d1", "SELECT 1;")];
+        migrate(&store, &bare).await.unwrap();
+        // With no log it can't say, and the build still starts.
+        let found = starting(&store, &bare, true).await.unwrap();
+        assert!(found.standing.pending.is_empty() && !found.nobody_erased);
+
+        let logged = [
+            bare[0].clone(),
+            migration(
+                "20261014T1100_log",
+                "d2",
+                "CREATE TABLE jadpo_erasure_log (entity text, person_id uuid, erased_at timestamptz);",
+            ),
+        ];
+        migrate(&store, &logged).await.unwrap();
+        let nobody = |found: Result<Starting, MigrateError>| found.unwrap().nobody_erased;
+        assert!(nobody(starting(&store, &logged, true).await));
+        assert!(!nobody(starting(&store, &logged, false).await));
+        run(
+            &store,
+            "INSERT INTO jadpo_erasure_log VALUES ('Member', gen_random_uuid(), now())",
+        )
+        .await;
+        assert!(!nobody(starting(&store, &logged, true).await));
+    });
+}
+
 #[test]
 fn a_build_starts_after_later_migrations_only_when_each_is_marked() {
     let Some((runtime, store)) = fresh("migrate_older") else {
@@ -763,49 +798,52 @@ fn a_build_starts_after_later_migrations_only_when_each_is_marked() {
                 name: all[at].name.clone(),
             })
         };
-        let later = |found: Result<(Standing, Vec<String>), MigrateError>| {
-            found.map(|(standing, later)| (standing.pending, later))
+        let later = |found: Result<Starting, MigrateError>| {
+            found.map(|found| (found.standing.pending, found.later))
         };
         migrate(&store, &all).await.unwrap();
         // Nothing is said until it is recorded.
-        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        assert_eq!(later(starting(&store, &all[..1], false).await), unknown(1));
         // One of the two isn't enough.
         mark_older_builds(&store, &all, &safe(&[1])).await.unwrap();
-        assert_eq!(later(starting(&store, &all[..1]).await), unknown(2));
+        assert_eq!(later(starting(&store, &all[..1], false).await), unknown(2));
         mark_older_builds(&store, &all, &safe(&[1, 2]))
             .await
             .unwrap();
         assert_eq!(
-            later(starting(&store, &all[..1]).await),
+            later(starting(&store, &all[..1], false).await),
             Ok((vec![], vec![all[1].name.clone(), all[2].name.clone()]))
         );
-        assert_eq!(later(starting(&store, &all).await), Ok((vec![], vec![])));
+        assert_eq!(
+            later(starting(&store, &all, false).await),
+            Ok((vec![], vec![]))
+        );
         // Applying from older code stays refused.
         assert!(migrate(&store, &all[..1]).await.is_err());
         // A build that lacks one from between its own, as another branch's
         // would, or that has one the store hasn't applied, isn't the one
         // before.
         let gap = [all[0].clone(), all[2].clone()];
-        assert_eq!(later(starting(&store, &gap).await), unknown(1));
+        assert_eq!(later(starting(&store, &gap, false).await), unknown(1));
         let other = [
             all[0].clone(),
             migration("20261014T1050_other", "d4", "SELECT 1;"),
         ];
-        assert!(starting(&store, &other).await.is_err());
+        assert!(starting(&store, &other, false).await.is_err());
         // What no longer holds is taken back.
         mark_older_builds(&store, &all, &safe(&[])).await.unwrap();
-        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        assert_eq!(later(starting(&store, &all[..1], false).await), unknown(1));
         // A table made before the mark existed says nothing, then is given it.
         run(
             &store,
             "ALTER TABLE jadpo_migrations DROP COLUMN older_builds",
         )
         .await;
-        assert_eq!(later(starting(&store, &all[..1]).await), unknown(1));
+        assert_eq!(later(starting(&store, &all[..1], false).await), unknown(1));
         mark_older_builds(&store, &all, &safe(&[1, 2]))
             .await
             .unwrap();
-        assert!(starting(&store, &all[..1]).await.is_ok());
+        assert!(starting(&store, &all[..1], false).await.is_ok());
     });
 }
 

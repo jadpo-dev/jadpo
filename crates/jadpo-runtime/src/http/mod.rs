@@ -496,6 +496,15 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// The worker's start asked each of `stores` something from `at` on, on
+    /// the host's monotonic clock, and each answered: a readiness check
+    /// within a second of it doesn't ask them again.
+    pub fn stores_answered(&self, at: Option<u64>, stores: Vec<&'static str>) {
+        if let Some(at) = at {
+            self.ready.started(at, stores);
+        }
+    }
+
     /// Whether the deployment `host` serves keeps `app`'s analytics.
     fn analytics(&self, app: &App<'_>, host: &dyn Host) -> bool {
         app.table.analytics.is_some()

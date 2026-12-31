@@ -239,8 +239,8 @@ pub use limits::{
 };
 pub use migrate::{
     Backfills, Breaks, MIGRATIONS_TABLE, MigrateError, Migration, NoBackfills, Progress,
-    STEPS_TABLE, Standing, Unworked, has_extensions, mark_older_builds, migrate, migrate_reporting,
-    migrate_with, standing, starting,
+    STEPS_TABLE, Standing, Starting, Unworked, has_extensions, mark_older_builds, migrate,
+    migrate_reporting, migrate_with, standing, starting,
 };
 pub use outcome::{
     Assertion, AssertionDetail, Got, Outcome, Part, emitted_actual, emitted_expected,

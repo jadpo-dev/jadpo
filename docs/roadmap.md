@@ -132,14 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.4d Workers cold start: round trips and CPU:** `opus · high` beside
-  its database a Worker starts 1 to 2 ms sooner than TypeScript on workerd,
-  but with a 20 ms round trip added it takes about 90 ms against 63: the
-  round trip adds 57 ms to Jadpo's start and 29 to TypeScript's. A start
-  also takes 54 ms of CPU against 35. V8's compiling of the module's
-  functions is about 6.6 ms of it, 1.4 of that the plan's decoder; find out
-  what the rest is. Done when the start with 20 ms added falls, measured
-  against the reference.
 - [ ] **9.5b What a save does besides the check:** `opus · high` a comment
   added in the golden todo costs `jadpo dev` 34 million instructions to
   check and 150 million on work it does afresh each time, and in helpdesk 89
@@ -158,7 +150,10 @@ Developers won't touch Jadpo if it's slower.
   among it 900 KB of Jadpo's own tables, 300 KB of the regular expressions'
   Unicode tables, 270 KB of HTML entities and 225 KB of time zone data.
   `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
-  more instructions, so it isn't used. Done when a program that uses none of
+  more instructions, so it isn't used. Size costs CPU too: V8 checks all of a
+  module's code each time a Worker starts, about 3.7 ms of CPU a megabyte on
+  an M6, so the golden todo's 6.7 MB take 25 of the 57 ms a start uses, where
+  TypeScript's whole start takes 35. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
 

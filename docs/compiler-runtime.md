@@ -3091,7 +3091,9 @@ asks for the names and digests in one statement first, which answers for
 a store holding exactly the build's migrations, as almost every start
 finds; anything else it finds or is refused is looked at again in one
 transaction, except a store it can't reach, which it would wait for
-twice. A
+twice. An isolate asks the store that holds the erasure log whether
+anyone is in it in that same statement (`Starting::nobody_erased`), so
+only a log with someone in it takes a round trip of its own. A
 snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
@@ -3233,7 +3235,8 @@ logs `runtime.erasures_replayed` when it found anyone. It runs before anything
 is served: in `jadpo_host_native::deployable::start` after `check_stores`,
 waiting for a store that can't be reached and stopping the start on anything
 else, in its `tick`, in `jadpo dev` after its migrations, and on Workers in
-`ready`, each isolate once, answering 503 until it has. `deployables::reach`
+`ready`, each isolate once, answering 503 until it has, unless comparing the
+stores already found nobody in a log kept in PostgreSQL. `deployables::reach`
 counts the log's connection as reached by every deployable (`Via::ErasureLog`),
 so one on `Driver.disk` is refused on Workers.
 `crates/jadpo-cli/tests/erasure_stores.rs` runs a club's erasure across stores
@@ -5084,7 +5087,9 @@ the transport against live PostgreSQL once connections are open
 `COMMIT`); the write's repeat takes 2.
 `/health/ready` is answered from the worker's last check for a second
 (`Host::monotonic_ms`), so probes cost each store at most one statement a
-second per worker. The interpreter's machine gives the thread back each
+second per worker. An isolate's start has just compared every store, so it
+counts as a check made when it began to ask (`Worker::stores_answered`):
+a check within a second of that asks nothing. The interpreter's machine gives the thread back each
 time it checks a request's deadline (`Step::Yield`,
 `jadpo_runtime::yield_now`), so a route that computes without waiting
 doesn't hold the requests its worker serves until its deadline; an inline
@@ -9263,13 +9268,16 @@ cores there, against 87 to 97% of Bun's and Node's, and about half of
 native's time is the kernel's own, moving the rows through sockets.
 Node's two samples at 1 connection were too far apart to give. Jadpo's
 Wasm build is ahead of TypeScript on workerd on CPU a request and p95 in
-every cell, and starts 1 to 2 ms sooner, though a start takes more CPU:
-54 ms against 35. The TypeScript side of the workerd rows is partial: 5
+every cell. It starts in about the same time, 2 ms sooner in the table's
+run and level at 35 ms in chunk 9.4d's, though a start takes more CPU: 57
+ms against 35, of which V8's check of all the module's code is about 25. The
+TypeScript side of the workerd rows is partial: 5
 of its 14 runs failed, three for reasons not found, and were run again.
 A start's wait on the database grows with the distance to it: with a 20
-ms round trip added, Jadpo's start on workerd takes about 90 ms and
-TypeScript's 63, and closing that is open work on [the
-roadmap](roadmap.md). The benchmark has one store, so comparing several
+ms round trip added, a fresh Worker's readiness answer takes one trip, and
+65 ms on Jadpo and on TypeScript (100 starts each). A signed-in list as
+the first request takes both two trips, and Jadpo 105 ms against 100;
+beside the database it is 43 against 39. The benchmark has one store, so comparing several
 together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else
 building.
