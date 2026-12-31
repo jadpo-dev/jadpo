@@ -36,6 +36,16 @@
 //! connection has been idle for [`SPARE_AFTER`]. Work that has a connection
 //! already doesn't wait for either: it is keeping others waiting.
 //!
+//! **Opening a few at a time.** The system PostgreSQL runs on queues new
+//! connections until PostgreSQL accepts them, and resets or drops those
+//! that come while the queue is full (chunk 9.9). A worker in a server's
+//! total opens only a few at once ([`Share::opening_at_once`]), and other
+//! work waits for one of those, or for a connection to go idle. Two kinds
+//! don't wait: work that has a connection already, which keeps others
+//! waiting, and a store that is opening none, so that a database that
+//! doesn't answer never holds up another. An opening always ends, within
+//! its address's `connect_timeout`, so nothing waits on it for good.
+//!
 //! **Keeping them.** A store keeps every connection it is given back, since
 //! the share already says how many there can be: closing one that the next
 //! work opens again costs a round trip or more and, on the server's side of
@@ -90,6 +100,10 @@ struct Shared {
     /// Whether it is part of a server's total rather than one store's own.
     of_total: bool,
     open: Cell<usize>,
+    /// The most its stores open at the same moment.
+    opening_limit: Cell<usize>,
+    /// Those that PostgreSQL may not have accepted yet.
+    opening: Cell<usize>,
     /// Those of `open` whose sockets are closing.
     closing: Cell<usize>,
     waiting: RefCell<Vec<Waker>>,
@@ -117,6 +131,8 @@ impl fmt::Debug for Share {
 pub(super) trait Store {
     /// How many connections it has open.
     fn open(&self) -> usize;
+    /// How many it is opening that PostgreSQL may not have accepted yet.
+    fn opening(&self) -> usize;
     /// How many of them are idle.
     fn idle(&self) -> usize;
     /// How long the one idle longest has been.
@@ -145,6 +161,13 @@ impl Share {
         Share::of(limit, each, at_once, standing, true)
     }
 
+    /// The same, opening at most `few` at the same moment, and at least
+    /// one.
+    pub fn opening_at_once(self, few: usize) -> Share {
+        self.0.opening_limit.set(few.max(1));
+        self
+    }
+
     /// One store's own, where no server's total is shared.
     pub(super) fn own() -> Share {
         Share::of(MAX_OPEN, MAX_OPEN, 1, usize::MAX, false)
@@ -164,6 +187,8 @@ impl Share {
             said: Cell::new(of_total),
             of_total,
             open: Cell::new(0),
+            opening_limit: Cell::new(usize::MAX),
+            opening: Cell::new(0),
             closing: Cell::new(0),
             waiting: RefCell::default(),
             standing_limit,
@@ -232,6 +257,11 @@ impl Share {
             return Turn::Idle;
         }
         if shared.open.get() < shared.limit.get() {
+            // Whoever is opening one wakes the rest once it is accepted.
+            let queued = shared.opening.get() >= shared.opening_limit.get();
+            if queued && held == 0 && store.opening() > 0 {
+                return Turn::Wait(None);
+            }
             return Turn::Open;
         }
         // Every place is open and another store has an idle one.
@@ -296,6 +326,18 @@ impl Share {
         self.slot(Some(Rc::clone(open)))
     }
 
+    /// Counts a connection as opening until PostgreSQL has accepted it, for
+    /// the store that is opening `store` of them.
+    pub(super) fn begin_opening(&self, store: &Rc<Cell<usize>>) -> Opening {
+        self.0.opening.set(self.0.opening.get() + 1);
+        store.set(store.get() + 1);
+        Opening {
+            share: self.clone(),
+            store: Rc::clone(store),
+            accepted: Cell::new(false),
+        }
+    }
+
     /// A place for a connection that stays open while the worker runs, or
     /// `None` while each is taken.
     pub(super) fn stand(&self) -> Option<Slot> {
@@ -312,6 +354,36 @@ impl Share {
             store,
             closing: Cell::new(false),
         }))
+    }
+}
+
+/// A connection being opened, counted until PostgreSQL has accepted it or
+/// this is dropped.
+pub(super) struct Opening {
+    share: Share,
+    /// Its store's count of those it is opening.
+    store: Rc<Cell<usize>>,
+    accepted: Cell<bool>,
+}
+
+impl Opening {
+    /// PostgreSQL has answered on it, so it is in no queue.
+    pub(super) fn accepted(&self) {
+        if !self.accepted.replace(true) {
+            for count in [&self.share.0.opening, &*self.store] {
+                count.set(count.get().saturating_sub(1));
+            }
+            // With no limit, nothing waited for this.
+            if self.share.0.opening_limit.get() != usize::MAX {
+                self.share.wake();
+            }
+        }
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.accepted();
     }
 }
 
@@ -365,6 +437,7 @@ mod tests {
     #[derive(Default)]
     struct Fixed {
         open: Rc<Cell<usize>>,
+        opening: Rc<Cell<usize>>,
         idle: Cell<usize>,
         longest: Cell<Duration>,
         closed: Cell<usize>,
@@ -374,6 +447,9 @@ mod tests {
     impl Store for Fixed {
         fn open(&self) -> usize {
             self.open.get()
+        }
+        fn opening(&self) -> usize {
+            self.opening.get()
         }
         fn idle(&self) -> usize {
             self.idle.get()
@@ -488,6 +564,42 @@ mod tests {
         assert_eq!(share.turn(&*two, 1), Turn::Open);
     }
 
+    /// A worker opens a few at a time, and the rest wait until PostgreSQL
+    /// has accepted one, or its opening has ended.
+    #[test]
+    fn a_worker_opens_a_few_at_a_time() {
+        let share = Share::new(10, 10, 1, 0).opening_at_once(2);
+        let [store] = stores(&share, [2]);
+        let first = share.begin_opening(&store.opening);
+        assert_eq!(share.turn(&*store, 0), Turn::Open);
+        let second = share.begin_opening(&store.opening);
+        assert_eq!(share.turn(&*store, 0), Turn::Wait(None));
+        first.accepted();
+        assert_eq!(share.turn(&*store, 0), Turn::Open);
+        // It is counted once, however it ends.
+        let _third = share.begin_opening(&store.opening);
+        drop(first);
+        assert_eq!(share.turn(&*store, 0), Turn::Wait(None));
+        drop(second);
+        assert_eq!(share.turn(&*store, 0), Turn::Open);
+        // One that is idle is there to use meanwhile.
+        let _fourth = share.begin_opening(&store.opening);
+        store.idle.set(1);
+        assert_eq!(share.turn(&*store, 0), Turn::Idle);
+    }
+
+    /// Neither work that has a connection nor a store that is opening none
+    /// waits for others' to open.
+    #[test]
+    fn an_opening_never_holds_up_work_that_has_begun_or_another_store() {
+        let share = Share::new(10, 10, 2, 0).opening_at_once(1);
+        let [one, two] = stores(&share, [1, 0]);
+        let _slow = share.begin_opening(&one.opening);
+        assert_eq!(share.turn(&*one, 0), Turn::Wait(None));
+        assert_eq!(share.turn(&*one, 1), Turn::Open);
+        assert_eq!(share.turn(&*two, 0), Turn::Open);
+    }
+
     #[test]
     fn a_connection_that_stands_is_counted_apart() {
         let share = Share::new(1, 1, 1, 1);
@@ -522,6 +634,9 @@ mod work {
     impl Store for Pooled {
         fn open(&self) -> usize {
             self.open.get()
+        }
+        fn opening(&self) -> usize {
+            0
         }
         fn idle(&self) -> usize {
             self.idle.borrow().len()

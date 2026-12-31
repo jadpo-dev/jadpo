@@ -4684,6 +4684,12 @@ A request with no connection free waits until its route's deadline, then answers
 `deadline_exceeded` ([Time limits](07-http.md#time-limits)). Background work waits until one is
 free, or for 30 seconds when it already has one, and then runs again.
 
+The workers open at most 64 connections between them at the same moment, each always at least one,
+and a request that would open one more waits its turn, or for a connection another request has done
+with. The system PostgreSQL runs on queues new connections, at most 128 of them on macOS. When the
+queue is full, macOS refuses more, and Linux has them wait about a second. A request that has a
+connection already, and one to a database its worker is opening no other to, never waits its turn.
+
 A connection stays open for the next request, and is closed once nothing has used it for 5
 minutes. Each worker keeps the last one it has to each database, so the first request after a
 quiet spell needn't open one. A quiet server then keeps at most one connection for each worker and

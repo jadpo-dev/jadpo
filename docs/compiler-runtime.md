@@ -4970,6 +4970,14 @@ none. Another store can still take that one's place. One task does this for
 each store in each worker, and ends once at most one is idle. Work takes the
 connection used last, so the others rest while there is less of it.
 
+The workers open at most 64 connections between them at the same moment
+(`connections::OPENING`, chunk 9.9), so that a cold server doesn't fill the
+queue the system keeps for PostgreSQL. Each worker's `Share` counts those it is
+opening (`Opening`) until the server has answered to begin TLS, or without TLS
+until the connection is ready. `Share::turn` has other work wait for one, but
+never work that has a connection already, or a store that is opening none. A
+store that draws on no share has no such limit.
+
 A connection keeps its place until its socket has closed, for 5 seconds at
 most. A store drawing on no share, as on Workers, in `jadpo dev` and in
 tools, has `MAX_OPEN` (10) of its own, as each store of a server that sets no
