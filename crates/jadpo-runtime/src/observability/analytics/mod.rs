@@ -34,6 +34,7 @@ pub mod changes;
     reason = "what tests hold a store to, which stop at the first thing wrong"
 )]
 pub mod conformance;
+pub mod experiments;
 #[cfg(any(test, feature = "testing"))]
 pub mod memory;
 pub mod store;
@@ -80,6 +81,10 @@ pub const ROUTE: &str = "route";
 pub const PAGE: &str = "page";
 pub const STEP: &str = "step";
 pub const PRESS: &str = "press";
+/// A version of an [`experiments`] flag a visit was given.
+pub const EXPERIMENT: &str = "experiment";
+/// The goal of one, reached.
+pub const GOAL: &str = "goal";
 /// The step someone reaches by finishing a form.
 pub const FINISHED: &str = "finished";
 /// The step where someone checks their answers.
@@ -111,11 +116,12 @@ pub struct Event {
     pub id: [u8; 16],
     /// When it was answered, in milliseconds since 1970.
     pub at: i64,
-    /// [`ROUTE`], [`PAGE`], [`STEP`] or [`PRESS`].
+    /// [`ROUTE`], [`PAGE`], [`STEP`], [`PRESS`], [`EXPERIMENT`] or [`GOAL`].
     pub kind: &'static str,
-    /// The route, `POST /orders`, or the page's or form's name.
+    /// The route, `POST /orders`, or the page's, form's or flag's name.
     pub name: String,
-    /// The stage or step reached, or the button pressed; empty for none.
+    /// The stage or step reached, the button pressed or the version given;
+    /// empty for none.
     pub step: String,
     pub status: u16,
     pub code: String,
@@ -189,6 +195,8 @@ pub struct Held {
     writing: Cell<Option<i64>>,
     /// What today is counted with, and when it was read.
     day: RefCell<Option<(i32, Day, i64)>>,
+    /// The last day whose key was read, and its key, which is never another.
+    key: RefCell<Option<(i32, String)>>,
 }
 
 impl Held {
@@ -315,8 +323,37 @@ impl Held {
             false => None,
         };
         let counted = store.open(day, key).await.map_err(|_| Unkept::Not)?;
+        if let Some(key) = counted.key.clone().filter(|_| day == day_of(now)) {
+            self.key.replace(Some((day, key)));
+        }
         self.day.replace(Some((day, counted.clone(), now)));
         Ok(counted)
+    }
+
+    /// The code of `visitor`'s visit on `day`, once that day's key is known.
+    fn visit(&self, day: i32, visitor: &Browser) -> Option<String> {
+        let held = self.key.borrow();
+        let (_, key) = held.as_ref().filter(|(held, _)| *held == day)?;
+        Some(code(key, visitor))
+    }
+}
+
+/// Learns what today's visits are told apart by, unless it is known: what an
+/// experiment gives its versions by. While it can't be read, everyone gets
+/// everyone's value.
+pub(crate) async fn know_visits(executor: &dyn Executor, host: &dyn Host, now: i64) {
+    let Some(started) = executor.started() else {
+        return;
+    };
+    let (held, day) = (started.analytics(), day_of(now));
+    let known = held.key.borrow().as_ref().is_some_and(|(of, _)| *of == day);
+    if known || !wanted(host) {
+        return;
+    }
+    let app = executor.app();
+    let store = app.table.analytics.as_deref();
+    if let Some(database) = store.and_then(|name| host.database(name)) {
+        let _ = held.day(&store::InDatabase(database), host, now, day).await;
     }
 }
 
@@ -374,9 +411,15 @@ pub async fn write_now(program: &dyn Executor, host: &dyn Host) {
 pub(crate) async fn hourly(
     host: &dyn Host,
     database: &dyn crate::Database,
+    flags: Option<&crate::flags::Held>,
     now: i64,
 ) -> Result<store::Cleared, crate::StoreError> {
-    changes::hourly(&store::InDatabase(database), host, now).await
+    let store = store::InDatabase(database);
+    let cleared = changes::hourly(&store, host, now).await?;
+    if let Some(flags) = flags {
+        experiments::look(&store, flags, host, now).await?;
+    }
+    Ok(cleared)
 }
 
 /// The kind of client `request` came from: a kind, never which.
@@ -478,6 +521,46 @@ pub(crate) struct Seen {
     calls: Vec<Answered>,
     /// The step of a form it was shown, or [`FINISHED`].
     step: Option<String>,
+    /// Whose visit it is part of, and on which day.
+    visitor: Option<Rc<Browser>>,
+    day: i32,
+    /// Each experiment that gave it a version: the flag and the version, each
+    /// by its number.
+    given: Vec<(u32, u32)>,
+}
+
+impl Seen {
+    pub(crate) fn on(day: i32) -> Seen {
+        Seen {
+            day,
+            ..Seen::default()
+        }
+    }
+}
+
+/// Notes whose visit `request` is part of, once its client is known.
+pub(crate) fn follow(ctx: &mut Ctx<'_>, request: &Request) {
+    if ctx.seen_mut().is_none() {
+        return;
+    }
+    let visitor = visitor(ctx, request, client(request));
+    if let Some(seen) = ctx.seen_mut() {
+        seen.visitor = visitor;
+    }
+}
+
+/// The code of the visit being answered, when it is one that is followed.
+pub(crate) fn visit(ctx: &mut Ctx<'_>) -> Option<String> {
+    let seen = ctx.seen_mut()?;
+    let (day, visitor) = (seen.day, seen.visitor.clone()?);
+    ctx.started().analytics().visit(day, &visitor)
+}
+
+/// Flag number `flag`, an experiment, gave this request its version `given`.
+pub(crate) fn gave(ctx: &mut Ctx<'_>, flag: u32, version: u32) {
+    if let Some(seen) = ctx.seen_mut() {
+        seen.given.push((flag, version));
+    }
 }
 
 /// One of the app's routes, answered: on its own, or for a page.
@@ -575,11 +658,11 @@ pub(crate) fn note(
         return;
     }
     let reached = crate::http::reports::reached(ctx, table, request, seen.step.as_deref());
-    if seen.calls.is_empty() && reached.is_none() {
+    if seen.calls.is_empty() && reached.is_none() && seen.given.is_empty() {
         return;
     }
     let client = client(request);
-    let visitor = visitor(ctx, request, client);
+    let visitor = seen.visitor;
     let flags = cut(&ctx.flags_read());
     let signed_in = ctx.caller().is_some();
     let started = ctx.started();
@@ -605,10 +688,41 @@ pub(crate) fn note(
         filled: String::new(),
         visitor: visitor.clone(),
     };
+    let trying = match visitor {
+        Some(_) => started.flags().trying(),
+        None => Vec::new(),
+    };
+    for (flag, version) in seen.given {
+        if let Some(flag) = started.flags().flag(flag)
+            && let Some(version) = flag.values.get(version as usize)
+        {
+            // A version is seen whatever was answered with it.
+            keep(Event {
+                status: 200,
+                code: String::new(),
+                ..event(EXPERIMENT, &flag.name, version)
+            });
+        }
+    }
     for call in seen.calls {
         let Some(route) = table.routes.get(call.route as usize) else {
             continue;
         };
+        if call.status < 400
+            && let jadpo_std::http::Run::Action(action) = route.run
+        {
+            for (_, flag) in &trying {
+                let goal = flag.experiment.as_ref().and_then(|held| held.goal);
+                if goal == Some(action) {
+                    let status = call.status;
+                    keep(Event {
+                        status,
+                        code: String::new(),
+                        ..event(GOAL, &flag.name, "")
+                    });
+                }
+            }
+        }
         keep(Event {
             status: call.status,
             code: cut(call.code.as_deref().unwrap_or_default()),

@@ -528,6 +528,20 @@ fn a_worker_keeps_each_part_its_plan_names() {
             with(|plan| plan.routes.analytics = Some("main".into())),
         ),
         (
+            Part::Analytics,
+            with(|plan| {
+                plan.flags.flags = vec![jadpo_std::flags::FlagPlan {
+                    name: "checkout_layout".into(),
+                    enum_type: None,
+                    values: vec!["classic".into(), "compact".into()],
+                    default: 0,
+                    client: false,
+                    by_tenant: false,
+                    experiment: Some(jadpo_std::flags::ExperimentPlan { goal: None }),
+                }];
+            }),
+        ),
+        (
             Part::Pages,
             with(|plan| plan.schedules.page_answers = Some("main".into())),
         ),

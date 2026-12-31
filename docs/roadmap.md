@@ -132,14 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.4d Workers cold start: round trips and CPU:** `opus · high` beside
-  its database a Worker starts 1 to 2 ms sooner than TypeScript on workerd,
-  but with a 20 ms round trip added it takes about 90 ms against 63: the
-  round trip adds 57 ms to Jadpo's start and 29 to TypeScript's. A start
-  also takes 54 ms of CPU against 35. V8's compiling of the module's
-  functions is about 6.6 ms of it, 1.4 of that the plan's decoder; find out
-  what the rest is. Done when the start with 20 ms added falls, measured
-  against the reference.
 - [ ] **9.5b What a save does besides the check:** `opus · high` a comment
   added in the golden todo costs `jadpo dev` 34 million instructions to
   check and 150 million on work it does afresh each time, and in helpdesk 89
@@ -151,6 +143,7 @@ Developers won't touch Jadpo if it's slower.
   plan (14 and 42). Starting `git log` (`has_a_commit` in `jadpo-db`) takes
   about 10 ms of a save's 25. Done when a save that changes none of a part's
   inputs doesn't work it out again, measured, with the same ids and files.
+
 ## Jadpo and TypeScript as an app grows
 
 - [ ] **10.16 A real product, grown large in both languages** `opus · high`,
@@ -421,6 +414,25 @@ them to be built without waiting for a look at each (2026-12-28).
   map being drawn again, and naming another service.
   Rows: area 22, "A map on a journey or a board, and choosing the map
   service".
+- [ ] **PG19 Speed and accessibility checks on every page** `opus · high`: built:
+  every page Jadpo's own tests draw is opened in Chrome and held to
+  [what area 22 lists](language/22-pages.md#made-for-everyone), and
+  `jadpo check` refuses a component's picture, question or button that has no
+  words. Left: the same check in a browser of an app's own pages, with its
+  `app.css` and scripts, asked for by a command of its own so that no other
+  command needs a browser. Done when an app whose CSS makes text too pale, or
+  whose page scrolls sideways on a phone, is told which page and which element.
+  Rows: area 22, "Checking an app's own pages in a browser".
+- [ ] **PG20 Offline presses that outlive their tab** `opus · high` **needs a
+  maintainer** to choose: built: `show_at_once:` shows a button's result as it is
+  pressed, and a press made offline is kept for 7 days for someone signed in.
+  It is kept in its tab, so closing the tab loses it. Left: whether it should be
+  kept past that, where what someone typed would stay on a device others may
+  use. Recommended: only for an app that asks for it, only for someone signed in,
+  and hidden with a key that signing out throws away. Done when a press made
+  offline is sent after the browser has been closed and opened again, and one
+  person's is never seen or sent by the next.
+  Rows: area 22, "An offline press that outlives its tab".
 
 ## Analytics
 
@@ -445,6 +457,23 @@ release says anything about consent.
   Recommended: DuckDB inside the app first, once it is tried with several
   instances and on a host with no disk, then ClickHouse. Whether to keep detail
   for longer also depends on legal advice about consent.
+
+- [ ] **AN8 Experiments that learn faster** `opus · xhigh` **needs a maintainer**
+  to choose which: experiments work without any of these (area 16, "Trying
+  versions on visitors"). In simulations several experiments at once on one site
+  gained about three times as much, or one and a half when every idea was as
+  good. Early signs, such as reaching the last step of a form, gained about
+  twice as much on 300 visitors a month, and misled when they didn't lead to the
+  goal. Counting only visitors whom the versions would have treated differently
+  makes a small site's numbers surer. An AI model picking the likeliest versions
+  first gained about 1.7 times as much. Only the last was tried on real tests,
+  of headlines, where it was right 71% of the time. Recommended: several at once
+  first, with a check that no two change the same page.
+- [ ] **AN9 The same version on another day** `opus · high` **needs a maintainer**
+  to decide what may be kept on a visitor's device, and what is asked of them
+  first. Someone who comes back tomorrow may now see another version, and what
+  they buy then isn't counted. Recommended: only for people who are signed in,
+  whose version can go by who they are.
 
 ## Without a chunk yet
 

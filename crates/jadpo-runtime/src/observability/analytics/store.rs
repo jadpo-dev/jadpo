@@ -245,6 +245,10 @@ pub enum Question {
     },
     /// The visits of a day whose events are still kept, counted now.
     VisitsNow { day: i32, split: Split },
+    /// How many visits each experiment gave each version, and how many of
+    /// those then met its goal ([`MET`]), a day at a time from `from` until
+    /// `to`.
+    Tried { from: i64, to: i64 },
     /// The latest `most` visits' events, or those of visits that met `code`.
     Latest { code: Option<String>, most: i64 },
     /// Each day from `from` on.
@@ -403,6 +407,15 @@ const VISITS_BY: [VisitsBy; 3] = [VisitsBy::Reached, VisitsBy::Refused, VisitsBy
 
 /// A visit's own kind among a day's visits: every visit, wherever it got to.
 pub const VISIT: &str = "visit";
+/// The kind, among a day's visits, of those that met an experiment's goal
+/// once they had been given a version of it.
+pub const MET: &str = "met";
+
+/// The visits from `$1` until `$2` that were given a version of an experiment
+/// and met its goal then or later.
+const MET_AFTER: &str = "SELECT count(*)::int8 AS \"count\", \"name\", \"step\" FROM (SELECT DISTINCT \"e\".\"visit\", \"e\".\"name\", \"e\".\"step\" FROM \"jadpo_analytics_events\" AS \"e\" JOIN \"jadpo_analytics_events\" AS \"g\" ON \"g\".\"visit\" = \"e\".\"visit\" AND \"g\".\"name\" = \"e\".\"name\" AND \"g\".\"at\" >= \"e\".\"at\" WHERE \"e\".\"at\" >= $1 AND \"e\".\"at\" < $2 AND \"g\".\"at\" >= $1 AND \"g\".\"at\" < $2 AND \"e\".\"visit\" <> '' AND \"e\".\"kind\" = 'experiment' AND \"g\".\"kind\" = 'goal') AS \"seen\" GROUP BY \"name\", \"step\"";
+/// What each experiment's versions came to, by the day.
+const TRIED: &str = "SELECT \"count\", \"start\", \"kind\", \"name\", \"step\" FROM \"jadpo_analytics_totals\" WHERE \"period\" = 'visits' AND \"start\" >= $1 AND \"start\" < $2 AND \"release\" = '' AND \"client\" = '' AND \"kind\" IN ('experiment', 'met')";
 
 fn visits(how: VisitsBy, split: Split) -> String {
     let mut by = match how {
@@ -455,6 +468,8 @@ pub(crate) fn statements() -> Vec<(&'static str, String)> {
         ("analytics::store::LATEST", LATEST),
         ("analytics::store::LATEST_WITH", LATEST_WITH),
         ("analytics::store::EVENTS", EVENTS),
+        ("analytics::store::MET_AFTER", MET_AFTER),
+        ("analytics::store::TRIED", TRIED),
     ]
     .map(|(name, sql)| (name, sql.to_string()))
     .to_vec();
@@ -687,6 +702,19 @@ impl InDatabase<'_> {
                 totals.insert((Period::Visits, start_of(day.day), total.of), total.sum);
             }
         }
+        for row in self.0.query_once(MET_AFTER, &within).await? {
+            let of = Counted {
+                kind: MET.to_string(),
+                name: text(row.get(1)),
+                step: text(row.get(2)),
+                ..Counted::default()
+            };
+            let sum = Sum {
+                count: estimated(int(row.first()), day.share),
+                ..Sum::default()
+            };
+            totals.insert((Period::Visits, start_of(day.day), of), sum);
+        }
         let mut writes = vec![(UNCOUNT, vec![micros(start_of(day.day))])];
         writes.extend(self.counting(&totals));
         self.0.write_all(&writes).await.map_err(|why| why.error)
@@ -782,6 +810,24 @@ impl InDatabase<'_> {
                 ];
                 let visits = self.visits_of(&within, *split, share).await?;
                 Ok(Answer::Totals(visits))
+            }
+            Question::Tried { from, to } => {
+                let within = [micros(*from), micros(*to)];
+                let rows = self.0.query_once(TRIED, &within).await?;
+                let total = |row: &Row| Total {
+                    start: at(row.get(1)),
+                    of: Counted {
+                        kind: text(row.get(2)),
+                        name: text(row.get(3)),
+                        step: text(row.get(4)),
+                        ..Counted::default()
+                    },
+                    sum: Sum {
+                        count: int(row.first()),
+                        ..Sum::default()
+                    },
+                };
+                Ok(Answer::Totals(rows.iter().map(total).collect()))
             }
             Question::Latest { code, most } => {
                 let mut params = vec![SqlValue::Int8(*most)];

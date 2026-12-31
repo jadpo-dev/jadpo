@@ -35,8 +35,8 @@ use std::path::PathBuf;
 use jadpo_diag::{Diagnostic, rule};
 use jadpo_runtime::analytics::store::{Counted, DayRead, Kept, Sum, VISIT, start_of};
 use jadpo_runtime::analytics::{
-    Answer, CHECK, Change, FINISHED, InDatabase, PAGE, PLACES, PRESS, Period, Question, ROUTE,
-    STEP, Split, Store, Total, day_of,
+    Answer, CHECK, Change, EXPERIMENT, FINISHED, GOAL, InDatabase, PAGE, PLACES, PRESS, Period,
+    Question, ROUTE, STEP, Split, Store, Total, day_of,
 };
 use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Table};
 
@@ -257,7 +257,11 @@ async fn read(
     }
     let from = start_of(first);
     if let Answer::Changes(changes) = store.ask(&Question::Changes { from }).await? {
-        out.changes = changes;
+        // An experiment that ended is `jadpo experiments`' to say.
+        out.changes = changes
+            .into_iter()
+            .filter(|change| !change.number.starts_with(EXPERIMENT))
+            .collect();
     }
     Ok(out)
 }
@@ -405,7 +409,10 @@ fn shown(read: &Read, asked: &Asked, journeys: &[(String, Vec<String>)], now: i6
         Split::Client => Some("client"),
     };
 
-    let mut reached: Vec<(&Of, &Line)> = lines.iter().filter(|(of, _)| of.0 != ROUTE).collect();
+    let mut reached: Vec<(&Of, &Line)> = lines
+        .iter()
+        .filter(|(of, _)| [STEP, PAGE, PRESS].contains(&of.0.as_str()))
+        .collect();
     reached.sort_by_key(|((kind, name, step, split), line)| {
         (
             [STEP, PAGE, PRESS].iter().position(|held| held == kind),
@@ -742,6 +749,8 @@ fn did(of: &Counted) -> String {
     match (of.kind.as_str(), of.step.as_str()) {
         (ROUTE, _) => of.name.clone(),
         (PRESS, step) => format!("pressed {step} on {}", of.name),
+        (EXPERIMENT, version) => format!("was given {version} of {}", of.name),
+        (GOAL, _) => format!("met the goal of {}", of.name),
         (STEP, FINISHED) => format!("finished {}", of.name),
         (STEP, step) => format!("reached {step} in {}", of.name),
         (_, "") => format!("opened {}", of.name),

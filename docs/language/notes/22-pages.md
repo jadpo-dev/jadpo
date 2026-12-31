@@ -392,3 +392,34 @@ script on every page and helps people who already know the app.
 | Which movements are built in | Those with at least two different uses: a fade between pages (a shop, a dashboard), rows and cards one after another (a list of products, a dashboard's panels), sections as they are scrolled to (a front page, a long article), a bar that grows (a chart, how much of a goal is raised), a number that rolls (a dashboard's totals, a front page's figures), and something coming in from the side (a message, a row of a feed). |
 | Which are left to `app.css` or a script | A circle that opens a page, a title letter by letter, a marker sliding down a sidebar, a picture flying to its place, a line drawing itself, and a card lifted when it is pointed at, which is one line of CSS. |
 | How movement is asked for | `theme: { motion: { pages: lists: sections: } }` for what Jadpo draws, and `data-motion` in a component. Nothing moves unasked. |
+
+## Made for everyone (chunk PG19)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where Jadpo's own pages are checked | In the tests that draw them, so each new kind of page is held to it with nothing to add. `crates/jadpo-cli/tests/page_quality.rs` keeps every page a test is sent. |
+| Whether anything is timed | Nothing. A busy machine would fail a page that is right. Sizes, and what a page waits for, are the same every time. |
+| How large a page may be | 60 KB compressed, and 20 KB for its style. The largest a test draws is well under both, and either number is one line to change. |
+| What finds the faults | axe-core, at one version, kept by its hash. By its makers' own count such checks find a little over half of what is wrong, so a person still tries a page. |
+| What is refused in an app's component | Only what is never right: a picture, a question or something to press with no words, and a `tabindex` above 0. An error, not a warning, since the fix is a few words. |
+| What isn't, yet | What an app's CSS and scripts do, which only a browser can tell. |
+| How much a component may load at once | 1,000 KB of the app's own pictures, as much as one may be. `loading="lazy"` leaves one out. |
+| A photo someone sent | It has room kept in a shape of 4 by 3 until it arrives, since Jadpo doesn't keep a file's width and height. One of another shape still moves what is under it a little. |
+
+## Showing a result at once, and longer offline (chunk PG20)
+
+Richard asked for a way to say whether a press has to be confirmed first, and
+agreed to build it (2026-12-31). The rest is chosen by Claude, for Richard to
+confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| The names | `show_at_once:` with the fields that change, and `Row.gone`. |
+| Whether it comes with `keep_offline:` | No, each is asked for on its own. A press kept for later isn't shown as done unless the button says so. |
+| Who works out what is shown | The server draws it ahead, from the same record with those fields changed, so wording, tags and buttons are as they will be. A script that changed the page itself would be a second way of drawing it. It costs a copy of the row for each such button. |
+| What can be shown | A `Bool`, an enum's value, `none`, or the row gone. A number that goes up by one, or words someone typed, can come later. |
+| When the server refuses | The row goes back, and the reason stays with the button's name before it until the next press. The row may have moved, so the reason alone wouldn't say what it was about. |
+| Journeys | Refused. A journey's page tells someone where their order has got to, and must not say so early. |
+| How long an offline press is kept | 7 days for someone signed in, and the server knows its key for 8, so it is never done twice. With nobody signed in, 20 hours as before, since nothing tells one person at a device from the next. |
+| Where it is kept | In the tab, as before. Kept past the tab closing, what someone typed would stay on a device others use. |
+| A shared device | Signing out lets go of what is kept, and it is sent only in the session that made it. |

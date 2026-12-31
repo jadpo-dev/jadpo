@@ -485,6 +485,7 @@ async fn slot(
         body: None,
         key: Some(&key),
         csrf: csrf.map(|(_, token)| token.as_str()),
+        late: false,
     };
     let (answered, mut headers) =
         called_with_kept(app, executor, ctx, request, request_id, &calling).await?;

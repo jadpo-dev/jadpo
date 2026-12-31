@@ -148,6 +148,10 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
         ),
         ("erasure::CLEAR_KEY", crate::erasure::CLEAR_KEY.to_string()),
         ("flags::READ", crate::flags::READ.to_string()),
+        (
+            "flags::READ_CHANGES",
+            crate::flags::READ_CHANGES.to_string(),
+        ),
         ("flags::READ_STORED", crate::flags::READ_STORED.to_string()),
         (
             "flags::INSERT_STATE",

@@ -39,6 +39,19 @@ pub struct FlagPlan {
     /// users.
     #[serde(default)]
     pub by_tenant: bool,
+    /// `experiment: { goal: }`: while it has shares, its values are tried
+    /// out on visitors.
+    #[serde(default)]
+    pub experiment: Option<ExperimentPlan>,
+}
+
+/// What a flag's experiment counts.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct ExperimentPlan {
+    /// The action its `goal:` names, by its callable number: `None` in a
+    /// deployable that doesn't run it.
+    pub goal: Option<u32>,
 }
 
 /// Whether the caller of `GET <prefix>/flags?tenant=<id>` holds a

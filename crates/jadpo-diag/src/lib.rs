@@ -254,6 +254,8 @@ rules! {
         "A `jadpo domain` command names a move it doesn't make, a domain the project doesn't have, a new name that is taken or isn't one, or a split or merge the domains can't take";
     CLI_EMAIL_ARGUMENTS: "cli.email_arguments", area 14, Error, Agent,
         "A `jadpo email` command names an action it doesn't have, or a mail or link the dev inbox doesn't hold";
+    CLI_EXPERIMENTS_ARGUMENTS: "cli.experiments_arguments", area 14, Error, Agent,
+        "A `jadpo experiments` command names something that isn't an experiment, or asks for something it doesn't do";
     CLI_EXPLAIN_ARGUMENTS: "cli.explain_arguments", area 14, Error, Agent,
         "A `jadpo explain` command is given an argument, which it doesn't take";
     CLI_FILES_ARGUMENTS: "cli.files_arguments", area 14, Error, Agent,
@@ -360,6 +362,8 @@ rules! {
         "A component's declaration doesn't say what it is given, what a call sends or what a setting is";
     COMPONENT_FILE_MISSING: "component.file_missing", area 22, Error, Agent,
         "A component has no template beside it, or no script when it needs one, or one of those files belongs to no component";
+    COMPONENT_NAME_MISSING: "component.name_missing", area 22, Error, Agent,
+        "A picture, a question or something to press in a component's template has no words for someone who can't see it";
     COMPONENT_SCRIPT_INVALID: "component.script_invalid", area 22, Error, Agent,
         "A component's script has no `start`, or uses something its declaration doesn't list or a component can't have";
     COMPONENT_TEMPLATE_INVALID: "component.template_invalid", area 22, Error, Agent,

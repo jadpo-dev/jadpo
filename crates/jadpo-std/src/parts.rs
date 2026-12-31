@@ -203,7 +203,12 @@ impl Part {
             }
             Part::Redis => connects(|driver| matches!(driver, ConnectionDriver::Redis { .. })),
             Part::Telemetry => plan.telemetry.is_some(),
-            Part::Analytics => routes.analytics.is_some() || plan.schedules.analytics.is_some(),
+            Part::Analytics => {
+                routes.analytics.is_some()
+                    || plan.schedules.analytics.is_some()
+                    // Its versions are given by visits.
+                    || plan.flags.flags.iter().any(|flag| flag.experiment.is_some())
+            }
             Part::Geo | Part::Markup => false,
         }
     }

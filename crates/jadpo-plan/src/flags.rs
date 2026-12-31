@@ -5,14 +5,19 @@
 
 use jadpo_check::flags::flags;
 use jadpo_db::{Db, Project};
-use jadpo_std::flags::{FlagPlan, FlagsPlan};
+use jadpo_std::flags::{ExperimentPlan, FlagPlan, FlagsPlan};
 use jadpo_std::http::Codec;
 
 use crate::routes::Codecs;
 use crate::types::Types;
 
 /// The flags of `project`, and the store their state is kept in.
-pub(crate) fn plan(db: &dyn Db, project: Project, types: &mut Types) -> FlagsPlan {
+pub(crate) fn plan(
+    db: &dyn Db,
+    project: Project,
+    types: &mut Types,
+    callable: &dyn Fn(&jadpo_graph::Key) -> Option<u32>,
+) -> FlagsPlan {
     let model = flags(db, project);
     let lookup = jadpo_check::lookups::Lookup::new(db, project);
     let mut codecs = Codecs::new(types);
@@ -41,6 +46,10 @@ pub(crate) fn plan(db: &dyn Db, project: Project, types: &mut Types) -> FlagsPla
             default: flag.default,
             client: flag.client,
             by_tenant: flag.by_tenant,
+            experiment: flag.experiment.as_ref().map(|experiment| ExperimentPlan {
+                goal: jadpo_check::graph::declaration_key(&lookup, &experiment.goal)
+                    .and_then(|key| callable(&key)),
+            }),
         })
         .collect();
     FlagsPlan {

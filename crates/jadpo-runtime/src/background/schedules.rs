@@ -622,7 +622,9 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     if !budget.spent() && runs.subscribers && host.telemetry().is_some() {
         ticked.waiting = waiting(host, &plan.stores).await;
     }
-    housekeeping(host, &budget, plan, now, &mut ticked).await;
+    let started = executor.started();
+    let flags = started.as_ref().map(|started| started.flags());
+    housekeeping(host, &budget, plan, flags, now, &mut ticked).await;
     ticked
 }
 

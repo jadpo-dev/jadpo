@@ -4729,6 +4729,8 @@ one of the component's words.
 - **Every element is closed where it was opened,** in each `if` and `for`.
 - **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
   page's own. The page draws its title and its `say:` above the component.
+- **Everything has words.** A picture, a question or a button with nothing for a
+  screen reader to say is [refused](#what-you-draw-yourself).
 
 ### A photo in a component
 
@@ -5407,6 +5409,62 @@ route makes of any caller, then opens the page again at its new stage.
 - **What depends on an answer** is asked for [once that is
   given](#choosing-before-a-press).
 
+## Showing the result at once
+<!-- topic: showing-the-result-at-once -->
+
+A press usually shows its result once the server has answered. For something
+small that nearly always works, such as ticking an item off, say what it
+changes, and the page shows that as the button is pressed:
+
+```jadpo fragment
+page PackForOuting {
+    path: /outings/{outing_id}
+    load: GET /api/outings/{outing_id}
+    rows: OutingView.belongings
+    each: {
+        actions: {
+            pack: {
+                on_press: POST /api/outings/{outing_id}/belongings/{belonging_id}/pack
+                show_at_once: {
+                    packed: true
+                }
+            }
+            leave_behind: {
+                on_press: DELETE /api/outings/{outing_id}/belongings/{belonging_id}
+                show_at_once: Row.gone
+            }
+        }
+    }
+}
+```
+
+| Written | What is shown |
+|---|---|
+| `packed: true` | The row with that field changed. It takes a `Bool`, a value of an enum, or `none` for a field that may be `none`. |
+| `show_at_once: Row.gone` | The list without that row, or the board without that card. |
+
+- **The server still decides.** Its answer replaces what was shown, whatever it
+  says.
+- **If it refuses,** the row goes back to how it was. The page says which
+  button it was and why, in the failure's own words. Several refused in a row
+  each say so.
+- **If nothing answers,** the row goes back and the page says so. With
+  [`keep_offline: true`](#pressing-with-no-connection) it stays, with a dashed
+  outline, until it can be sent.
+- **What is shown early can't be pressed** until the server has answered. Other
+  rows can be.
+- **It is right with no JavaScript,** when a press loads the page again.
+
+A button on a row, on a card or on a page of one record can have it. A
+[journey's](#journeys) can't, since its page says only what has happened. Nor
+can a button with `dialog:`, `fields:`, `goes_to:` or `leaves_for:`. The
+compiler checks each field and its value, and that the button's action can move
+the record to the stage shown.
+
+The server draws each row a second time for every such button, so a long list
+with several is a larger page. Leave it off for a payment, or for anything the
+server often refuses.
+
 ## Pressing with no connection
 <!-- topic: pressing-offline -->
 
@@ -5436,12 +5494,17 @@ journey SeeOverhaul {
   again, and the page says that it is waiting. Other buttons still can be, and
   what is kept is sent in the order it was pressed.
 - **It is done once,** however many times it had to be sent.
-- **The page never says it is done before it is.** If the server refuses it, the
+- **The page doesn't say it is done before it is,** unless the button also has
+  [`show_at_once:`](#showing-the-result-at-once). If the server refuses it, the
   page shows why, as for any press.
 - **It is kept in that tab,** with whatever the button asked for, through
   loading the page again. The browser asks before the tab is closed, though a
-  phone's may not. It is kept for 20 hours at most, then the page says it may
-  not have been sent.
+  phone's may not.
+- **It is kept for 7 days** for someone signed in, and for 20 hours when nobody
+  is. After that the page says it may not have been sent.
+- **It belongs to whoever pressed it.** Signing out lets go of what is kept, and
+  so does a session that ends or someone else signing in. The next person at
+  the same device never sees it or sends it.
 - **Leave it off** where a late press would be wrong or surprising: paying,
   or anything with a deadline.
 
@@ -6195,7 +6258,8 @@ Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
-button that has [`keep_offline: true`](#pressing-with-no-connection), with a
+button that has [`keep_offline: true`](#pressing-with-no-connection) or
+[`show_at_once:`](#showing-the-result-at-once), with a
 [photo that follows a choice](#choosing-before-a-press), with a button that [asks
 in a dialog](#asking-first), with [a map](#a-map-on-a-page), or with a [time to write in its reader's
 zone](#drawing-pages).
@@ -6469,6 +6533,60 @@ For a size or colour you need only once, name it in `theme:` and use the name.
 For a part of a page Jadpo can't draw, write
 [a component](#an-apps-own-components).
 
+## Made for everyone
+<!-- topic: made-for-everyone -->
+
+A page has to work for someone who can't see it, who uses a keyboard, or who is
+on a phone with a poor signal. Jadpo sees to that for what it draws, and the
+compiler checks part of what you draw yourself.
+
+### What Jadpo draws
+
+Every kind of page Jadpo draws is opened in Chrome whenever Jadpo changes, at a
+phone's width in light colours and a desktop's in dark. A change is refused when
+one of them:
+
+- has a fault that [axe](https://github.com/dequelabs/axe-core) finds, such as
+  text too pale to read, or an answer with no label. Its menus, dialogs and
+  folded parts are opened too.
+- scrolls sideways, down to 320 pixels wide
+- is over 60 KB compressed, with no pictures or scripts counted
+- waits for a script or a style sheet before it is drawn, or loads anything from
+  another site
+- has a picture with no room kept for it, so the page would move as it arrives
+
+### What you draw yourself
+
+In a component's template the compiler refuses these, as
+[`component.name_missing`](../errors/component.name_missing.md):
+
+| What | What gives it words |
+|---|---|
+| An `img` | `alt`. Write `alt=""` for one that only decorates. |
+| An `input`, `select` or `textarea` | A `label` with words, or `aria-label`. A `placeholder` isn't enough, since it goes as someone types. |
+| A `button`, a link or a `summary` | The words in it, a picture in it with an `alt`, or `aria-label`. |
+
+Anything with `hidden` or `aria-hidden="true"` is left alone, since nobody meets
+it until your script shows it.
+
+Two more are refused as
+[`component.template_invalid`](../errors/component.template_invalid.md):
+
+- **A `tabindex` above 0,** which a keyboard would come to before everything else
+  on the page
+- **More than 1,000 KB of the app's own pictures loaded at once.** Add
+  `loading="lazy"` to those lower down the page, and a browser fetches each as
+  someone nears it.
+
+### What isn't checked
+
+- **What `app.css` and your scripts do** to colours, sizes and the keyboard. Only
+  [your brand colour](#your-brand-colour) is adjusted to stay readable.
+- **Whether words make sense.** `alt="picture"` passes.
+- **How long a page takes,** which depends on your data and where the app runs.
+
+So try each page you change with a keyboard alone, and with a screen reader.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -6526,7 +6644,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
 | Pages that update by themselves, `refresh_on:` | Built, in `jadpo dev`, native deployables and Workers. |
+| A button's result shown at once, `show_at_once:` | Built, in `jadpo dev`, native deployables and Workers. |
 | A press made offline, `keep_offline:` | Built, in `jadpo dev`, native deployables and Workers. |
+| An offline press that outlives its tab | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Choices that depend on an earlier answer, in a form or a button, and a price that changes before paying | Built, and drawn. |
 | Jadpo's own look | Built. |
@@ -6538,12 +6658,15 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing cards, a table's rows, tags, prices, the header and the footer yourself (`replaces:`) | Built, in `jadpo dev`, native deployables and Workers. |
 | Fades between pages, and lists and sections that move into place (`motion:`) | Built. |
 | Icons on the links of every page, an app's own pictures in a component, and bars and numbers sized and moved with no script | Built. |
+| Pictures, questions and buttons in a component that have no words, refused | Built. |
+| Checking an app's own pages in a browser | Not built yet. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
 
 ### Errors
 
 - [`component.declaration_invalid`](../errors/component.declaration_invalid.md)
 - [`component.file_missing`](../errors/component.file_missing.md)
+- [`component.name_missing`](../errors/component.name_missing.md)
 - [`component.script_invalid`](../errors/component.script_invalid.md)
 - [`component.template_invalid`](../errors/component.template_invalid.md)
 - [`component.unused`](../errors/component.unused.md)

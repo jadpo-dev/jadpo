@@ -5050,7 +5050,8 @@ An app that says [`analytics: true`](16-built-in-services.md#analytics) has four
 more, in the same database as those:
 
 - `jadpo_analytics_events`: each thing that was answered lately, by name, with
-  its visit's code.
+  its visit's code, and each version of an
+  [experiment](16-built-in-services.md#trying-versions-on-visitors) it was given.
 - `jadpo_analytics_totals`: how many there were by the hour and by the day, and
   how long they took.
 - `jadpo_analytics_days`: the key each day's visits are coded with, deleted when

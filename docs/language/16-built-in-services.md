@@ -277,6 +277,9 @@ it. Schedules and subscribers have no caller
 ([Policy and background work](09-policy.md#policy-and-background-work)), so they get the
 everyone value. An action that needs a user's value later puts it in the event it emits.
 
+A flag with `experiment:` gives its shares to visitors in place of rule 3, signed in
+or not ([Trying versions on visitors](#trying-versions-on-visitors)).
+
 ### A flag for each tenant
 
 In an app shared by customer companies, you often turn a change on for a whole
@@ -7521,6 +7524,8 @@ with a database needs a migration with it: `jadpo migrate new analytics`.
 | A page | Each time someone opens it, with the stage it was at |
 | A step | Each step of a [form](22-pages.md) someone reaches, checking their answers, and finishing |
 | A press | Each button pressed on a page |
+| A version | Each request that is given a version of an [experiment](#trying-versions-on-visitors) |
+| A goal | Each time a route runs the goal of an experiment that is running, and it works |
 
 Each has when it happened, whether it worked or which refusal it met, how long it
 took, the release that answered, the [flags](#feature-flags) that were read, the
@@ -7597,6 +7602,99 @@ A change that lasts is said once a day.
 |---|---|
 | `JADPO_ANALYTICS=false` | Records nothing, without a new release |
 | `JADPO_ANALYTICS_EVENT_DAYS` | How many days after its own each thing that happened is kept: 1 unless you say, at most 30 |
+
+## Trying versions on visitors
+<!-- topic: experiments -->
+
+An experiment, or A/B test, shows visitors different versions of something and
+counts which one gets more of them to a goal. Here a shop tries a page in one
+column, to see whether more people order. It works on a site with a few hundred
+visitors a month, as well as on a busy one.
+
+It is a [flag](#feature-flags) with a goal, in an app that keeps
+[analytics](#analytics):
+
+```jadpo fragment
+use ordering/types { CheckoutLayout }
+use ordering
+
+flags {
+    /// How the checkout is laid out, while we see which one sells.
+    checkout_layout: CheckoutLayout {
+        default: CheckoutLayout.classic
+        owner: "payments"
+        expires: "2099-12-15"
+        experiment: {
+            goal: ordering.place_order
+        }
+    }
+}
+```
+
+The goal is an action that a route runs. A visitor reaches it when that route
+works for them, from a page or an app of your own.
+
+```text
+jadpo experiments start checkout_layout
+jadpo experiments
+jadpo experiments stop checkout_layout single_column
+```
+
+- The first gives each version an even share of visitors.
+- The second says how it stands, and what to do once it knows
+  ([`jadpo experiments`](14-tooling.md#jadpo-experiments)).
+- The third ends it and gives everyone the version you name, or with none the
+  one they had before.
+
+Until you start it, everyone gets the flag's value. **It never switches by
+itself.** When it ends it says so once in the log, as `experiment.ended`, and
+you decide.
+
+### Who sees which version
+
+A visitor keeps one version for the day, signed in or not, chosen by their
+[visit's code](#visits). Nothing is stored on their device for it. That has a
+price:
+
+- **Another day may show another version**, since a visit's code changes each
+  day.
+- **A goal counts only on the same day**, so someone who looks today and orders
+  on Friday isn't counted as an order. For something people think over for
+  days, choose an earlier goal, such as adding to the basket.
+- **A phone that moves from Wi-Fi to its own network** is a new visit, and may
+  see the other version.
+
+A crawler, a program and a browser that asks not to be followed get everyone's
+value, and aren't counted.
+
+### When it answers
+
+It counts whole days, from the day after you start it, and looks at the numbers
+three times:
+
+| Look | It ends if a version is this likely to be better |
+|---|---|
+| After 2 weeks | 95% |
+| After 4 weeks | 90% |
+| After 8 weeks | 80%, and otherwise it says to keep what you had |
+
+It ends early, too, when every other version is as likely to be worse. Between
+looks it says only that it is too early: a number watched every day looks good
+on some day, whatever it counts.
+
+**80% likely isn't proof.** Waiting for proof on a quiet site takes years, and
+most of what a better version would have earned is lost meanwhile. In a
+simulation with 1,000 visitors a month and big differences between versions, 7 in
+100 of the switches it advised were to a worse version. When versions differed
+only a little it was 22 in 100. So on a quiet site try bold changes, such as a
+new layout or a shorter form, and not the colour of a button.
+
+With as many visitors and two versions that are really the same, it still advised a
+switch one time in seven, which costs nothing but the switch.
+
+Past what an app's analytics hold, visits are an estimate
+([How long it is kept](#how-long-it-is-kept)), and an experiment is that much
+less sure.
 
 ## What isn't built in
 <!-- topic: not-built-in -->
@@ -8957,6 +9055,7 @@ A flag in `flags { }` is a `Bool` or an enum whose variants carry no data. Its s
 | `expires:` | Yes | A date in quotes, `"2027-01-31"` |
 | `client:` | No | `true` or `false`: whether `GET /flags` answers it ([`GET /flags`](#get-flags)) |
 | `by:` | No | What its rules are decided by: `FlagKey.user`, the default, or `FlagKey.tenant`, which needs a `tenant:` in root policy |
+| `experiment:` | No | A block with one `goal:`, an action that a route runs. It needs `analytics: true`, and doesn't go with `by: FlagKey.tenant` |
 
 A flag that breaks one of these, or is declared twice, is `flag.declaration_invalid`.
 
@@ -9010,6 +9109,11 @@ they get everyone's value.
 A flag decided by tenant places the tenant the read names the same way,
 by the tenant's `id`, after its named tenants; whoever is calling, the
 caller or none, makes no difference.
+
+A flag with `experiment:` places the visit the same way, by its [visit's
+code](#visits). A named user keeps their own value and isn't counted. A request
+with no code, and every request while today's key can't be read, gets everyone's
+value and isn't counted.
 
 ### Judging a flag's date
 
@@ -9245,6 +9349,7 @@ The errors this page describes are built with the feature they belong to.
 | Bot protection | Built ([Bot protection](#bot-protection)), with packages for Cloudflare Turnstile, hCaptcha and Google reCAPTCHA ([Jadpo's bot-check packages](#jadpos-bot-check-packages)). |
 | The bot-check packages on the registry | Not built yet: `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`. The three packages are held with Jadpo's tests until each has a repository of its own under jadpo-dev. |
 | Analytics | Built ([Analytics](#analytics)). |
+| Trying versions on visitors | Built ([Trying versions on visitors](#trying-versions-on-visitors)). |
 | Outgoing webhooks | Built ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: sending traces, metrics and logs from a server and from a Worker, custom metrics, and reading them in development ([Telemetry](#telemetry)); [the manifest protocol](#the-manifest-protocol); and [trace context from outside](#trace-context-and-request-ids-from-outside) and [to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts). Not built yet: telemetry in the developer console. |
 | Path IDs | Built ([Path IDs](#path-ids)), with path coverage in `jadpo test` and production counts in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |

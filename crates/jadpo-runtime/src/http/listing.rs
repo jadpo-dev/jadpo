@@ -18,7 +18,7 @@ use jadpo_value::{Decimal, Record, Value, order as value_order};
 
 use super::cards::{Cards, Pieces};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
-use super::pages::{Row, Shown, called, field, row_buttons};
+use super::pages::{EACH, Row, Shown, after, called, field, row_buttons};
 use super::{App, Request, Response, percent_encode};
 use super::{map, photo, price, table};
 use crate::{Ctx, Executor};
@@ -373,19 +373,69 @@ pub(super) fn rows(
     answered: &serde_json::Value,
     card: Option<Row<'_>>,
 ) -> Option<String> {
-    let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
+    let around = Pressed {
+        reader,
+        shown,
+        list,
+        card,
+    };
     let mut out = match card {
-        None if table::is_one(list) => table::drawn(reader, shown, list, answered, &pressed)?,
+        None if table::is_one(list) => table::drawn(reader, shown, list, answered)?,
         _ => laid(
             reader,
             list,
             answered,
             (card, shown.user, Some(shown.cards)),
-            &pressed,
+            &around,
         )?,
     };
     out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
     Some(out)
+}
+
+/// What a list's row has besides what it shows.
+pub(super) trait Around {
+    /// Its buttons.
+    fn buttons(&self, row: Row<'_>) -> Option<String>;
+    /// What those that show their result straight away will make of it.
+    fn after(&self, row: Row<'_>) -> Option<String>;
+}
+
+/// A row with no buttons.
+pub(super) struct Alone;
+
+impl Around for Alone {
+    fn buttons(&self, _: Row<'_>) -> Option<String> {
+        Some(String::new())
+    }
+
+    fn after(&self, _: Row<'_>) -> Option<String> {
+        Some(String::new())
+    }
+}
+
+/// The rows of a page whose list has buttons.
+struct Pressed<'a> {
+    reader: Reader<'a>,
+    shown: &'a Shown<'a>,
+    list: &'a PageList,
+    card: Option<Row<'a>>,
+}
+
+impl Around for Pressed<'_> {
+    fn buttons(&self, row: Row<'_>) -> Option<String> {
+        row_buttons(self.reader, self.shown, &self.list.buttons, row, self.card)
+    }
+
+    fn after(&self, row: Row<'_>) -> Option<String> {
+        let holds = self.card.unwrap_or(row);
+        let buttons = &self.list.buttons;
+        after(self.shown, buttons, EACH, row, holds, &|shown, sent| {
+            let around = Pressed { shown, ..*self };
+            let drawn = (shown.user, Some(shown.cards));
+            laid_row(self.reader, self.list, (row.at, sent), drawn, &around)
+        })
+    }
 }
 
 /// What `answered` holds for `list`.
@@ -399,7 +449,7 @@ pub(super) fn held<'a>(
     }
 }
 
-/// The rows of `list`, each with what `pressed` gives it, or what is said
+/// The rows of `list`, each with what `around` gives it, or what is said
 /// when there are none. `user` is its reader's own `id`, by which their own
 /// messages are told from the rest, and `cards` those the app draws itself.
 pub(super) fn laid(
@@ -407,7 +457,7 @@ pub(super) fn laid(
     list: &PageList,
     answered: &serde_json::Value,
     (card, user, cards): (Option<Row<'_>>, Option<&Value>, Option<&Cards>),
-    pressed: &dyn Fn(Row<'_>) -> Option<String>,
+    around: &dyn Around,
 ) -> Option<String> {
     let rows = held(list, answered)?;
     let mut out = String::new();
@@ -425,47 +475,7 @@ pub(super) fn laid(
                 Some(card) => format!("{}-{at}", card.at),
                 None => at.to_string(),
             };
-            let item = item(reader, list.item, sent)?;
-            let row = Row {
-                at: &at,
-                item: &item,
-                sent,
-            };
-            let own = match &list.laid_out {
-                Some(PageRows::Messages(by)) => user.is_some() && user == field(&item, by),
-                _ => false,
-            };
-            let pieces = [
-                (
-                    "photo",
-                    match &list.photo {
-                        Some(photo) => photo::drawn(reader, photo, &item, true)?,
-                        None => String::new(),
-                    },
-                ),
-                (
-                    "name",
-                    name(
-                        reader,
-                        &list.each,
-                        list.opens.as_ref(),
-                        row,
-                        ("span", !list.buttons.is_empty()),
-                    )?,
-                ),
-                ("say", say(reader, &list.each, &item)?),
-                (
-                    "price",
-                    match &list.price {
-                        Some(price) => price::drawn(reader, price, &item, cards)?,
-                        None => String::new(),
-                    },
-                ),
-                ("facts", facts(reader, &list.facts, &item, cards)?),
-                ("buttons", pressed(row)?),
-            ];
-            let drawn = list.card.as_ref().zip(cards);
-            out.push_str(&one(drawn, sent, own, &pieces));
+            out.push_str(&laid_row(reader, list, (&at, sent), (user, cards), around)?);
         }
         out.push_str("</ul>");
         if matches!(list.laid_out, Some(PageRows::Row)) {
@@ -485,13 +495,66 @@ pub(super) fn laid(
     Some(out)
 }
 
+/// One row of `list`, at `at`.
+fn laid_row(
+    reader: Reader<'_>,
+    list: &PageList,
+    (at, sent): (&str, &serde_json::Value),
+    (user, cards): (Option<&Value>, Option<&Cards>),
+    around: &dyn Around,
+) -> Option<String> {
+    let item = item(reader, list.item, sent)?;
+    let row = Row {
+        at,
+        item: &item,
+        sent,
+    };
+    let own = match &list.laid_out {
+        Some(PageRows::Messages(by)) => user.is_some() && user == field(&item, by),
+        _ => false,
+    };
+    let pieces = [
+        (
+            "photo",
+            match &list.photo {
+                Some(photo) => photo::drawn(reader, photo, &item, true)?,
+                None => String::new(),
+            },
+        ),
+        (
+            "name",
+            name(
+                reader,
+                &list.each,
+                list.opens.as_ref(),
+                row,
+                ("span", !list.buttons.is_empty()),
+            )?,
+        ),
+        ("say", say(reader, &list.each, &item)?),
+        (
+            "price",
+            match &list.price {
+                Some(price) => price::drawn(reader, price, &item, cards)?,
+                None => String::new(),
+            },
+        ),
+        ("facts", facts(reader, &list.facts, &item, cards)?),
+        ("buttons", around.buttons(row)?),
+    ];
+    let drawn = list.card.as_ref().zip(cards);
+    Some(one(drawn, sent, own, &pieces, &around.after(row)?))
+}
+
 /// One card: as the app draws it when it does, with `pieces` where its
-/// template puts them, or `pieces` in their own order.
+/// template puts them, or `pieces` in their own order; `after` is what its
+/// buttons will make of it.
 pub(super) fn one(
     drawn: Option<(&PageCard, &Cards)>,
     sent: &serde_json::Value,
     own: bool,
     pieces: &Pieces<'_>,
+    after: &str,
 ) -> String {
     let html = drawn.and_then(|(card, cards)| {
         let html = cards.drawn(card, sent, pieces)?;
@@ -506,8 +569,8 @@ pub(super) fn one(
         ),
     };
     match class.is_empty() {
-        true => format!("<li>{html}</li>"),
-        false => format!("<li class=\"{class}\">{html}</li>"),
+        true => format!("<li>{html}{after}</li>"),
+        false => format!("<li class=\"{class}\">{html}{after}</li>"),
     }
 }
 

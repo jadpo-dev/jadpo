@@ -65,6 +65,7 @@ pub(super) async fn run(
     host: &dyn Host,
     budget: &Budget<'_>,
     plan: &SchedulesPlan,
+    flags: Option<&crate::flags::Held>,
     now: i64,
     ticked: &mut Ticked,
 ) {
@@ -263,7 +264,7 @@ pub(super) async fn run(
             if budget.spent() {
                 complete = false;
             } else {
-                match crate::boxed(|| crate::analytics::hourly(host, database, now)).await {
+                match crate::boxed(|| crate::analytics::hourly(host, database, flags, now)).await {
                     Ok(cleared) => {
                         ticked.deleted.analytics += cleared.events + cleared.totals;
                         complete &= cleared.done;

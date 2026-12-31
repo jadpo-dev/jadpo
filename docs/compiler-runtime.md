@@ -3091,7 +3091,9 @@ asks for the names and digests in one statement first, which answers for
 a store holding exactly the build's migrations, as almost every start
 finds; anything else it finds or is refused is looked at again in one
 transaction, except a store it can't reach, which it would wait for
-twice. A
+twice. An isolate asks the store that holds the erasure log whether
+anyone is in it in that same statement (`Starting::nobody_erased`), so
+only a log with someone in it takes a round trip of its own. A
 snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
@@ -3233,7 +3235,8 @@ logs `runtime.erasures_replayed` when it found anyone. It runs before anything
 is served: in `jadpo_host_native::deployable::start` after `check_stores`,
 waiting for a store that can't be reached and stopping the start on anything
 else, in its `tick`, in `jadpo dev` after its migrations, and on Workers in
-`ready`, each isolate once, answering 503 until it has. `deployables::reach`
+`ready`, each isolate once, answering 503 until it has, unless comparing the
+stores already found nobody in a log kept in PostgreSQL. `deployables::reach`
 counts the log's connection as reached by every deployable (`Via::ErasureLog`),
 so one on `Driver.disk` is refused on Workers.
 `crates/jadpo-cli/tests/erasure_stores.rs` runs a club's erasure across stores
@@ -3884,6 +3887,27 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 `crates/jadpo-runtime/tests/page_script/page.test.mjs` and
 `crates/jadpo-cli/tests/page_reports.rs`.
 
+**Speed and accessibility of pages** (area 22, "Made for everyone"; chunk
+PG19). `crates/jadpo-cli/tests/page_quality.rs` keeps each page a test is sent
+(`drawn`) and has `page_quality/check.mjs` open them all in Chrome at the
+test's end (`hold`); one of its tests plants a fault of each kind. In a
+component's template, `journeys/components/read_aloud.rs` finds what has no words
+among the elements `template.rs` reads.
+
+**A result shown at once** (area 22, "Showing the result at once"; chunk PG20).
+`journeys/at_once.rs` holds `show_at_once:` to the fields of the page's output.
+`http/pages.rs` (`after`, `record_after`) changes those fields in the route's
+answer and draws the row, card or record from it once more, in a
+`<template data-then="<button>">` beside it. `page.js` puts that in place as the
+button is pressed (`foretell`), over `latest`, the page as the server last drew
+it, so every answer starts again from what the server says and puts back only
+the presses still on their way. These share the queue of presses kept offline.
+A press of a `keep_offline:` button has its key kept for 8 days (`Guard::keep_ms`),
+chosen from the plan and never by what a client sends. Proved by
+`crates/jadpo-runtime/tests/page_script/page.test.mjs`, and in
+`crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
+`drawn_lists.rs`.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each
@@ -3897,6 +3921,16 @@ must do. The housekeeping schedule calls `hourly`, which clears, thins a day pas
 its part of the events and looks for changes (`changes.rs`). Proved by
 `observability/analytics/tests.rs`, `crates/jadpo-cli/tests/analytics.rs`, and in
 `deployable.rs` and `workers/pages.rs` from both kinds of deployable.
+
+**Experiments** (area 16, "Trying versions on visitors"). `Ctx::flag_for` gives
+a flag with `experiment:` by the visit's code (`State::try_out`), whose key
+`flags::refresh` has read before the request is answered, and notes the version
+in `Seen`. `note` keeps it as an event of its own, and another for a route that
+runs the goal, so `Store` counts both by name with no plan. `clear` counts the
+visits that met a goal after their version as a day's visits of the kind `met`.
+`analytics/experiments.rs` judges those days (`read`), for `jadpo experiments`
+and, in `hourly`, for the log. Proved by its own tests, `conformance::holds` and
+`crates/jadpo-cli/tests/experiments.rs`.
 
 **Webhook paths, per-path metrics and production counts** (area 16,
 "Path IDs"; area 17, "Coverage by path", "Production in review" and
@@ -5077,7 +5111,9 @@ the transport against live PostgreSQL once connections are open
 `COMMIT`); the write's repeat takes 2.
 `/health/ready` is answered from the worker's last check for a second
 (`Host::monotonic_ms`), so probes cost each store at most one statement a
-second per worker. The interpreter's machine gives the thread back each
+second per worker. An isolate's start has just compared every store, so it
+counts as a check made when it began to ask (`Worker::stores_answered`):
+a check within a second of that asks nothing. The interpreter's machine gives the thread back each
 time it checks a request's deadline (`Step::Yield`,
 `jadpo_runtime::yield_now`), so a route that computes without waiting
 doesn't hold the requests its worker serves until its deadline; an inline
@@ -9284,13 +9320,16 @@ cores there, against 87 to 97% of Bun's and Node's, and about half of
 native's time is the kernel's own, moving the rows through sockets.
 Node's two samples at 1 connection were too far apart to give. Jadpo's
 Wasm build is ahead of TypeScript on workerd on CPU a request and p95 in
-every cell, and starts 1 to 2 ms sooner, though a start takes more CPU:
-54 ms against 35. The TypeScript side of the workerd rows is partial: 5
+every cell. It starts in about the same time, 2 ms sooner in the table's
+run and level at 35 ms in chunk 9.4d's, though a start takes more CPU: 57
+ms against 35, of which V8's check of all the module's code is about 25. The
+TypeScript side of the workerd rows is partial: 5
 of its 14 runs failed, three for reasons not found, and were run again.
 A start's wait on the database grows with the distance to it: with a 20
-ms round trip added, Jadpo's start on workerd takes about 90 ms and
-TypeScript's 63, and closing that is open work on [the
-roadmap](roadmap.md). The benchmark has one store, so comparing several
+ms round trip added, a fresh Worker's readiness answer takes one trip, and
+65 ms on Jadpo and on TypeScript (100 starts each). A signed-in list as
+the first request takes both two trips, and Jadpo 105 ms against 100;
+beside the database it is 43 against 39. The benchmark has one store, so comparing several
 together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else
 building.

@@ -58,11 +58,11 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/cooking/pages/see_recipes.jadpo",
-        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    found: GET /api/recipes/count\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.secondary\n            }\n        }\n    }\n}\n",
+        "/// Every recipe, narrowed down by what there is time for.\npage SeeRecipes {\n    path: /\n    load: GET /api/recipes\n    find_by: [course, vegetarian, most_minutes]\n    found: GET /api/recipes/count\n    each: {\n        goes_to: /recipes/{recipe_id}\n        actions: {\n            cook: {\n                on_press: POST /api/recipes/{recipe_id}/cook\n                button: Button.secondary\n                keep_offline: true\n            }\n        }\n    }\n}\n",
     ),
     (
         "domains/cooking/pages/show_recipe.jadpo",
-        "/// One recipe.\npage ShowRecipe {\n    path: /recipes/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    show: [course, minutes, vegetarian, source, times_cooked]\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n        }\n    }\n    links: {\n        all: /\n    }\n}\n",
+        "/// One recipe.\npage ShowRecipe {\n    path: /recipes/{recipe_id}\n    load: GET /api/recipes/{recipe_id}\n    show: [course, minutes, vegetarian, source, times_cooked]\n    actions: {\n        cook: {\n            on_press: POST /api/recipes/{recipe_id}/cook\n            show_at_once: { vegetarian: false }\n        }\n    }\n    links: {\n        all: /\n    }\n}\n",
     ),
     (
         "domains/cooking/translations/en_gb.jadpo",
@@ -598,6 +598,15 @@ pub(crate) fn a_recipe_is_found_and_cooked(origin: &str, send: Send<'_>, sql: &d
     );
     assert!(html.contains("<body class=\"page-show-recipe\">"), "{html}");
 
+    // What its button will make of it is drawn ahead, heading and all.
+    let (_, then) = html
+        .split_once("<template data-then=\".cook\">")
+        .unwrap_or_else(|| panic!("{html}"));
+    let (then, _) = then.split_once("</template>").expect("its end");
+    assert!(then.starts_with("<h1>Soup &amp; "), "{then}");
+    assert!(then.contains("<dt>Vegetarian</dt><dd>No</dd>"), "{then}");
+    assert!(html.contains("<form method=\"post\" data-now>"), "{html}");
+
     // Its button is pressed once, however often it is sent.
     let value = |name: &str| {
         let (_, rest) = html
@@ -655,6 +664,10 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
         &|sql| crate::drawn_people::changed(&url, sql),
     );
 
+    // A press the page may keep for later is known for longer than it is kept.
+    let days = "SELECT DISTINCT extract(day FROM kept_until - stored_at)::int::text FROM jadpo_idempotency_keys ORDER BY 1";
+    assert_eq!(crate::deployable::rows(&url, days), [["1"], ["8"]]);
+
     // A browser that reads gzip is sent a page, and its script, that way.
     let gzip = [("accept-encoding", "gzip, deflate, br")];
     let plain = dev.send("GET", "/tiles", &[], "");
@@ -679,4 +692,5 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
     let most = jadpo_std::http::ADDRESS_LIMIT.requests;
     assert!((0..most).map(opens).all(|page| page == (200, true)));
     assert!((0..most).map(opens).any(|(status, _)| status == 429));
+    crate::page_quality::hold();
 }

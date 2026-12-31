@@ -11,6 +11,7 @@ html:has([data-shown]){scroll-padding-bottom:9rem}
 @keyframes waiting{0%{opacity:1}to{opacity:1;rotate:1turn}}
 @media(prefers-reduced-motion:reduce){[aria-busy=true] [aria-disabled=true]::after{animation-duration:4s}}
 [data-kept] button[aria-disabled=true]{background:var(--panel);border-color:var(--line);color:var(--muted);cursor:default;transform:none}
+html:has([data-shown]) [data-unsure]{outline:1px dashed var(--edge);outline-offset:.25rem}
 [tabindex="-1"]:focus{outline:0}
 }
 fieldset:has(>[data-asks]:not([hidden]))>.choices{display:none}

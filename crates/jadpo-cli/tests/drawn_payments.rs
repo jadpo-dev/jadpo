@@ -1005,4 +1005,5 @@ fn jadpo_dev_takes_someone_to_pay_and_back() {
         &till,
         &|sql| crate::drawn_people::changed(&url, sql),
     );
+    crate::page_quality::hold();
 }

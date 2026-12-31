@@ -222,6 +222,7 @@ fn a_page_is_drawn_from_what_its_route_answers() {
         "{}",
         text(&unreadable)
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -258,6 +259,7 @@ fn a_page_takes_the_apps_own_brand_colour() {
     let named = format!(" 'sha256-{}';", jadpo_value::encoding::to_base64(&hash));
     let policy = header(&page, "content-security-policy");
     assert!(policy[0].contains(&named), "{policy:?}");
+    crate::page_quality::hold();
 }
 
 /// An app's own CSS (area 22, "Your own CSS"): sent after Jadpo's look, let
@@ -309,6 +311,7 @@ fn a_page_takes_the_apps_own_css() {
     let named = format!(" 'sha256-{}';", jadpo_value::encoding::to_base64(&hash));
     let policy = header(&page, "content-security-policy");
     assert!(policy[0].contains(&named), "{policy:?}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -372,4 +375,5 @@ fn a_time_is_marked_to_be_written_where_its_reader_is() {
     let (_dir, root) = project(FILES);
     let html = text(&get_with(&root, ORDER, &[]));
     assert!(!html.contains("<script"), "{html}");
+    crate::page_quality::hold();
 }

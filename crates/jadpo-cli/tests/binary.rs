@@ -147,6 +147,7 @@ fn bash_completes_commands_and_values() {
             "analytics",
             "schedules",
             "files",
+            "experiments",
             "flags",
             "services",
             "matter",

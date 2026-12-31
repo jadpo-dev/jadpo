@@ -410,6 +410,7 @@ fn tick(deployable: &Deployable, log: &Log) -> Result<ExitCode, Vec<Value>> {
             },
             drivers.unbuilt(),
             Then::NextTick,
+            None,
         ),
     ) else {
         log.event("runtime.stopped", []);
@@ -642,12 +643,12 @@ fn check_stores(
             let Some(compared) = unless_stopped(
                 &runtime,
                 stop,
-                compare_store(database, drivers.unbuilt(), store, Then::Restart),
+                compare_store(database, drivers.unbuilt(), store, Then::Restart, false),
             ) else {
                 return Ok(drivers.unbuilt().to_vec());
             };
             match compared {
-                Compared::Current => break,
+                Compared::Current { .. } => break,
                 Compared::Ahead(later) => {
                     ahead(log, store.name, &later);
                     break;

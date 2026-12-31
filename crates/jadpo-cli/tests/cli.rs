@@ -106,6 +106,7 @@ Production
   analytics     Show what people do           visits
   schedules     Watch and control schedules   run, pause, resume, history
   files         Read and copy stored files    ls, show, get, put, copy
+  experiments   Try versions on visitors      list, start, stop
   flags         Change and remove flags       list, set, reset, remove
   services      Show and manage the app's services
   matter        Make the Matter fabric and pair devices
@@ -213,6 +214,7 @@ Production
   analytics     Show what people do           visits
   schedules     Watch and control schedules   run · pause · resume · history
   files         Read and copy stored files    ls · show · get · put · copy
+  experiments   Try versions on visitors      list · start · stop
   flags         Change and remove flags       list · set · reset · remove
   services      Show and manage the app's services
   matter        Make the Matter fabric and pair devices
@@ -417,6 +419,7 @@ fn help_json_is_the_whole_command_reference() {
             "analytics",
             "schedules",
             "files",
+            "experiments",
             "flags",
             "services",
             "matter",
@@ -923,6 +926,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "analytics\tShow what people do",
             "schedules\tWatch and control schedules",
             "files\tRead and copy stored files",
+            "experiments\tTry versions on visitors",
             "flags\tChange and remove flags",
             "services\tShow and manage the app's services",
             "matter\tMake the Matter fabric and pair devices",

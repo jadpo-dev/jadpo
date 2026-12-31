@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::components::parts::Part;
 use jadpo_check::journeys::{
-    Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link, Listing, Look, Next,
-    Opens, PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
-    journeys_in, pages_in,
+    AtOnce, Becomes, Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link,
+    Listing, Look, Next, Opens, PageModel, People, Person, Picture, Pressers, Price, Section,
+    Shows, Timeline, Viewer, journeys_in, pages_in,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -24,13 +24,13 @@ use jadpo_std::http::{
     Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable, Run,
 };
 use jadpo_std::pages::{
-    AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton,
-    PageCard, PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField,
-    PageFind, PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink,
-    PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture,
-    PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite,
-    PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail,
-    SignInPage,
+    AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageAtOnce, PageBasket, PageBecomes,
+    PageBoard, PageButton, PageCard, PageChart, PageChecked, PageChoices, PageCounts, PageDialog,
+    PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft,
+    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos,
+    PagePicture, PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment,
+    PageSite, PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS,
+    SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -1073,6 +1073,22 @@ impl Page<'_> {
             at: button.at.clone(),
             goes_to: button.goes_to.as_deref().map(address),
             keep_offline: button.keep_offline,
+            at_once: button.at_once.as_ref().map(|held| match held {
+                AtOnce::Gone => PageAtOnce::Gone,
+                AtOnce::Fields(fields) => PageAtOnce::Fields(
+                    fields
+                        .iter()
+                        .map(|(field, becomes)| {
+                            let becomes = match becomes {
+                                Becomes::Nothing => PageBecomes::Nothing,
+                                Becomes::Bool(yes) => PageBecomes::Bool(*yes),
+                                Becomes::Variant(name) => PageBecomes::Variant(name.clone()),
+                            };
+                            (field.clone(), becomes)
+                        })
+                        .collect(),
+                ),
+            }),
         })
     }
 

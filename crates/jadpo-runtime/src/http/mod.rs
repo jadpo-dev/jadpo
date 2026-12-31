@@ -496,6 +496,15 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// The worker's start asked each of `stores` something from `at` on, on
+    /// the host's monotonic clock, and each answered: a readiness check
+    /// within a second of it doesn't ask them again.
+    pub fn stores_answered(&self, at: Option<u64>, stores: Vec<&'static str>) {
+        if let Some(at) = at {
+            self.ready.started(at, stores);
+        }
+    }
+
     /// Whether the deployment `host` serves keeps `app`'s analytics.
     fn analytics(&self, app: &App<'_>, host: &dyn Host) -> bool {
         app.table.analytics.is_some()
@@ -627,7 +636,7 @@ async fn served(
         crate::recording::start(&mut ctx);
     }
     let began = worker.analytics(app, host).then(|| {
-        ctx.watch_for_analytics();
+        ctx.watch_for_analytics(crate::analytics::day_of(now));
         host.monotonic_ms()
     });
     let id = request_id(&ctx, answered);
@@ -783,6 +792,7 @@ async fn answer_request(
     // Its client's address, chosen as the program started choosing it.
     let client = ctx.started().client().of(request);
     ctx.set_client(client);
+    crate::analytics::follow(ctx, request);
     // The cookie binding a `same_browser:` magic link to this browser, for
     // `magic_links.redeem` in the application's own route (chunk 7.3b3).
     ctx.set_sign_in_cookie(
@@ -2840,6 +2850,7 @@ async fn run_with_caller(
                         secrets.as_ref(),
                     ),
                     at: ctx.now(),
+                    keep_ms: idempotency::keep_ms(ctx.late_press()),
                 });
             }
             (Some(key), None) => client_key = Some((scope, key)),

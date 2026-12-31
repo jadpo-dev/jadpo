@@ -5,6 +5,7 @@
 //! it. A page uses one with `component:`.
 
 pub mod parts;
+pub mod read_aloud;
 pub mod script;
 pub mod template;
 pub mod uses;
@@ -171,9 +172,11 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
             let mut drawn = template::read(path, record(db, project, path));
             let read_whole = drawn.problems.is_empty();
             reader.out.append(&mut drawn.problems);
+            let mut at_once = Vec::new();
             for shown in &drawn.pictures {
                 let folder = format!("domains/{domain}/pictures/");
                 let at = shown.at.clone();
+                let lazy = shown.lazy;
                 match super::front::find_picture(
                     db,
                     project,
@@ -182,7 +185,12 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
                     at,
                     str::to_string,
                 ) {
-                    Ok(path) => reader.pictures.push(path),
+                    Ok(path) => {
+                        if !lazy && !at_once.iter().any(|(held, _)| *held == path) {
+                            at_once.push((path.clone(), shown.at.clone()));
+                        }
+                        reader.pictures.push(path);
+                    }
                     Err(wrong) => {
                         let (problem, named) = *wrong;
                         reader.pictures.extend(named);
@@ -190,6 +198,9 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
                     }
                 }
             }
+            reader
+                .out
+                .extend(pictures_weight(db, project, &read.name, &at_once));
             read.drawn = drawn;
             if let Some(model) = read.model.clone().filter(|_| read_whole) {
                 reader.pieces(&read, &model);
@@ -200,6 +211,31 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
         out.push(read);
     }
     out
+}
+
+/// Told of the largest of the pictures `name` has a page load `at_once`,
+/// before anyone scrolls, when together they are more than one picture may
+/// be (area 22, "Made for everyone"; chunk PG19).
+fn pictures_weight(
+    db: &dyn Db,
+    project: Project,
+    name: &str,
+    at_once: &[(String, Span)],
+) -> Option<Diagnostic> {
+    let sizes = at_once
+        .iter()
+        .filter_map(|(path, at)| Some((super::front::picture(db, project, path)?.len(), at)));
+    let whole: usize = sizes.clone().map(|(size, _)| size).sum();
+    let (largest, at) = sizes.max_by_key(|(size, _)| *size)?;
+    (whole > super::front::PICTURE_LIMIT).then(|| {
+        Diagnostic::new(
+            &rule::COMPONENT_TEMPLATE_INVALID,
+            format!("`{name}` loads {} KB of pictures at once, and the most is 1,000 KB", whole.div_ceil(1000)),
+        )
+        .at(at.clone(), format!("{} KB of it", largest.div_ceil(1000)))
+        .reason("Everyone who opens the page is sent all of them before they scroll, and someone on a phone would wait.")
+        .next("Add `loading=\"lazy\"` to each picture that is lower down the page, or make them smaller")
+    })
 }
 
 /// The text of a component's script or template; empty when it can't be

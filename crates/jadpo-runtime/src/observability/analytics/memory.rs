@@ -5,11 +5,12 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::store::{
-    Asked, Cleared, Counted, DAYS_KEPT_MS, DayRead, HOURS_KEPT_MS, Kept, Sum, VISIT, estimated,
-    first_kept, settled, start_of,
+    Asked, Cleared, Counted, DAYS_KEPT_MS, DayRead, HOURS_KEPT_MS, Kept, MET, Sum, VISIT,
+    estimated, first_kept, settled, start_of,
 };
 use super::{
-    Answer, Batch, Change, Day, PLACES, Period, Question, Split, Store, Total, Unkept, day_of,
+    Answer, Batch, Change, Day, EXPERIMENT, GOAL, PLACES, Period, Question, Split, Store, Total,
+    Unkept, day_of,
 };
 use crate::LocalFuture;
 
@@ -72,6 +73,40 @@ fn visits(held: &Held, day: i32, by: impl Fn(Counted) -> Counted) -> BTreeMap<Co
     counts
 }
 
+/// How many visits of `day` met each experiment's goal once given a version.
+fn met(held: &Held, day: i32) -> BTreeMap<Counted, i64> {
+    let of_day = |kind: &'static str| {
+        let events = held.events.iter();
+        events.filter(move |event| {
+            event.of.kind == kind && day_of(event.at) == day && !event.visit.is_empty()
+        })
+    };
+    let mut met: BTreeSet<(Counted, &str)> = BTreeSet::new();
+    for given in of_day(EXPERIMENT) {
+        let reached = of_day(GOAL).any(|goal| {
+            goal.visit == given.visit && goal.of.name == given.of.name && goal.at >= given.at
+        });
+        if reached {
+            let of = Counted {
+                kind: MET.to_string(),
+                name: given.of.name.clone(),
+                step: given.of.step.clone(),
+                ..Counted::default()
+            };
+            met.insert((of, &given.visit));
+        }
+    }
+    let share = held.days.get(&day).map_or(PLACES, |(day, ..)| day.share);
+    let mut counts: BTreeMap<Counted, i64> = BTreeMap::new();
+    for (of, _) in met {
+        *counts.entry(of).or_default() += 1;
+    }
+    for count in counts.values_mut() {
+        *count = estimated(*count, share);
+    }
+    counts
+}
+
 impl Held {
     fn forget(&mut self, before: i32) {
         for (_, (day, ..)) in self.days.range_mut(..before) {
@@ -119,6 +154,23 @@ impl Held {
                             count,
                             ..Sum::default()
                         },
+                    })
+                    .collect(),
+            ),
+            Question::Tried { from, to } => Answer::Totals(
+                self.totals
+                    .iter()
+                    .filter(|((period, start, of), _)| {
+                        *period == Period::Visits
+                            && (*from..*to).contains(start)
+                            && of.release.is_empty()
+                            && of.client.is_empty()
+                            && [EXPERIMENT, MET].contains(&of.kind.as_str())
+                    })
+                    .map(|((_, start, of), sum)| Total {
+                        start: Some(*start),
+                        of: of.clone(),
+                        sum: *sum,
                     })
                     .collect(),
             ),
@@ -185,6 +237,7 @@ impl Held {
             let counted: Vec<(Counted, i64)> = Split::ALL
                 .iter()
                 .flat_map(|split| visits(self, day, |of| apart(of, *split)))
+                .chain(met(self, day))
                 .collect();
             let start = start_of(day);
             self.totals
