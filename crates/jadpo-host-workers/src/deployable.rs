@@ -279,6 +279,7 @@ async fn ready(deployable: &Deployable, host: &WorkersHost, isolate: &Isolate) -
         return true;
     }
     let plan = isolate.program.plan();
+    let began = host.monotonic_ms();
     let Some(nobody_erased) = stores_current(deployable, host, plan, &isolate.log).await else {
         return false;
     };
@@ -316,6 +317,8 @@ async fn ready(deployable: &Deployable, host: &WorkersHost, isolate: &Isolate) -
         return false;
     }
     if !isolate.current.replace(true) {
+        let stores = deployable.stores.iter().map(|store| store.name).collect();
+        isolate.worker.stores_answered(began, stores);
         isolate.log.event(
             "runtime.started",
             [

@@ -12,7 +12,9 @@
 //!   fabric and how many devices answer; a standby is not ready (chunk
 //!   MT1). A worker reuses its last answer for a
 //!   second ([`Readiness`]), so probes, which no rate limit counts, cost
-//!   each store at most one statement a second on each worker.
+//!   each store at most one statement a second on each worker. A start
+//!   that has just asked a store about its migrations counts as that
+//!   check ([`Readiness::started`]).
 //!
 //! Both answer `HEAD` as `GET` and `OPTIONS` with `Allow`; another method
 //! is 405.
@@ -38,9 +40,34 @@ enum Store {
 pub(crate) const READY_REUSED_MS: u64 = 1_000;
 
 /// One worker's last readiness check: when it was made, on the host's
-/// monotonic clock, and its answer.
+/// monotonic clock, and its answer; and when its start began to ask the
+/// stores that answered it.
 #[derive(Debug, Default)]
-pub(crate) struct Readiness(RefCell<Option<(u64, Response)>>);
+pub(crate) struct Readiness {
+    last: RefCell<Option<(u64, Response)>>,
+    started: RefCell<Option<(u64, Vec<&'static str>)>>,
+}
+
+impl Readiness {
+    /// The worker's start asked each of `stores` something from `at` on, and
+    /// each answered, so a check within a second of `at` needn't ask again
+    /// (chunk 9.4d).
+    pub(crate) fn started(&self, at: u64, stores: Vec<&'static str>) {
+        *self.started.borrow_mut() = Some((at, stores));
+    }
+
+    /// When the start asked `stores`, if it asked every one under a second
+    /// before `now`.
+    fn asked(&self, stores: &[String], now: u64) -> Option<u64> {
+        let started = self.started.borrow();
+        let (at, answered) = started.as_ref()?;
+        (now.saturating_sub(*at) < READY_REUSED_MS
+            && stores
+                .iter()
+                .all(|store| answered.contains(&store.as_str())))
+        .then_some(*at)
+    }
+}
 
 /// The health check at `/health/ready` when `ready`, else at
 /// `/health/live`, answered; `/health/ready` from `ready_cache` when it
@@ -86,31 +113,39 @@ fn json(status: u16, body: String) -> Response {
 }
 
 /// The readiness answer, from `cache` when it is under a second old on the
-/// host's monotonic clock, otherwise checked again and kept there. A host
-/// with no such clock, as a test's, checks every time.
+/// host's monotonic clock, otherwise checked again and kept there, as old as
+/// what the stores said. A host with no such clock, as a test's, checks
+/// every time.
 async fn reused(table: &RouteTable, host: &dyn Host, cache: Option<&Readiness>) -> Response {
     let now = host.monotonic_ms();
     if let (Some(cache), Some(now)) = (cache, now)
-        && let Some((at, answer)) = &*cache.0.borrow()
+        && let Some((at, answer)) = &*cache.last.borrow()
         && now.saturating_sub(*at) < READY_REUSED_MS
     {
         return answer.clone();
     }
-    let answer = readiness(table, host).await;
+    let asked = cache
+        .zip(now)
+        .and_then(|(cache, now)| cache.asked(&table.stores, now));
+    let answer = readiness(table, host, asked.is_some()).await;
     if let (Some(cache), Some(now)) = (cache, now) {
-        *cache.0.borrow_mut() = Some((now, answer.clone()));
+        *cache.last.borrow_mut() = Some((asked.unwrap_or(now), answer.clone()));
     }
     answer
 }
 
 /// `{"status":"ready","stores":{"main":"ready"},"integrations":{}}`, 200
 /// when every store answered within two seconds, 503 with `not_ready`
-/// otherwise.
-async fn readiness(table: &RouteTable, host: &dyn Host) -> Response {
+/// otherwise. No store is asked when all of them have just `answered`.
+async fn readiness(table: &RouteTable, host: &dyn Host, answered: bool) -> Response {
     let found: RefCell<Vec<Store>> = RefCell::new(Vec::new());
     let checks = async {
         for store in &table.stores {
-            let said = check(host, store).await;
+            let said = if answered {
+                Store::Ready
+            } else {
+                check(host, store).await
+            };
             found.borrow_mut().push(said);
         }
     };
