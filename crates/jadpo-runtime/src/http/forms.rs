@@ -1557,6 +1557,7 @@ async fn answered_now(
         body: None,
         key: Some(key),
         csrf,
+        late: false,
     };
     let request_id = asking.request_id;
     let (answered, cookies) =
@@ -1584,9 +1585,13 @@ async fn listed_above(
         .values(executor, ctx, reader, &shows.list, &json)
         .await;
     let list = &shows.list;
-    let drawn = super::listing::laid(reader, list, &json, (None, None, Some(&cards)), &|_| {
-        Some(String::new())
-    })?;
+    let drawn = super::listing::laid(
+        reader,
+        list,
+        &json,
+        (None, None, Some(&cards)),
+        &super::listing::Alone,
+    )?;
     Some((drawn, cards.fault))
 }
 
@@ -2538,6 +2543,7 @@ async fn submit<'s>(
         body: Some(serde_json::Value::Object(body).to_string().into_bytes()),
         key: Some(&drawing.key),
         csrf: field(CSRF),
+        late: false,
     };
     super::pages::called_with_kept(app, executor, ctx, request, request_id, &calling)
         .await

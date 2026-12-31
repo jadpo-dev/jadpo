@@ -250,3 +250,67 @@ fn a_rows_button_acts_on_that_row() {
     );
     assert_eq!(sent.status, 400);
 }
+
+/// What a button makes of its row is drawn ahead, in a list and in a table.
+#[test]
+fn what_a_row_will_be_is_drawn_ahead() {
+    let changes = [
+        (", input: PackInput)", ")"),
+        ("use travel/types { PackInput }\n", ""),
+        ("        input: PackInput\n", ""),
+        ("{ PackInput, TripView }", "{ TripView }"),
+        (
+            "run: pack(trip_id, belonging_id, input)",
+            "run: pack(trip_id, belonging_id)",
+        ),
+        ("fields: [bag]", "show_at_once: { dry: false }"),
+        (
+            "\n                    fields: {\n                        bag: \"Which bag\"\n                    }",
+            "",
+        ),
+    ];
+    let table = [
+        (
+            "    each: {\n        actions",
+            "    each: {\n        show: [dry, name]\n        actions",
+        ),
+        (
+            "each: \"{name}\" {\n",
+            "each: \"{name}\" {\n            show: {\n                dry: \"Dry\"\n                name: \"Name\"\n            }\n",
+        ),
+    ];
+    for (more, starts, says) in [
+        (&[][..], "<li><span id=\"row-0\"", "Dry it first."),
+        (&table[..], "<tr role=\"row\"", ">No</td>"),
+    ] {
+        let mut texts: Vec<(&str, String)> = FILES
+            .iter()
+            .filter(|(path, _)| !path.ends_with("pack_input.jadpo"))
+            .map(|(path, text)| (*path, (*text).to_string()))
+            .collect();
+        for (from, to) in changes.iter().chain(more) {
+            for (_, text) in &mut texts {
+                *text = text.replace(from, to);
+            }
+        }
+        let files: Vec<(&str, &str)> = texts
+            .iter()
+            .map(|(path, text)| (*path, text.as_str()))
+            .collect();
+        let (_dir, root) = project(&files);
+        let sent = get_with(&root, TRIP, &[("host", "spokes.test")]);
+        let html = at(&sent, 200, "Packing for Skye");
+        // The boots aren't dry, so packing them isn't drawn.
+        assert_eq!(
+            html.matches("<template data-then=\"each.pack\">").count(),
+            2
+        );
+        let (_, then) = html
+            .split_once("<template data-then=\"each.pack\">")
+            .expect("one");
+        let (then, _) = then.split_once("</template>").expect("its end");
+        assert!(then.starts_with(starts), "{then}");
+        has(then, &["Tent &lt;big&gt;", says]);
+        assert!(!then.contains("Anvil"), "{then}");
+    }
+}

@@ -141,5 +141,8 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
 
 fn helps(button: &ButtonModel) -> bool {
     let begins = |field: &FieldModel| field.choices.as_ref().is_some_and(|held| held.first);
-    button.keep_offline || button.dialog.is_some() || button.fields.iter().any(begins)
+    button.keep_offline
+        || button.at_once.is_some()
+        || button.dialog.is_some()
+        || button.fields.iter().any(begins)
 }

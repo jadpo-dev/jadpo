@@ -286,6 +286,9 @@ pub struct Ctx<'p> {
     /// The next action to open a boundary of its own answers a `HEAD`, so
     /// it keeps none of the events it emits ([`Ctx::set_serves_nothing`]).
     serves_nothing: bool,
+    /// Whether what is being answered is a press its page may keep for later
+    /// (area 22, "Pressing with no connection"), whose key is kept as long.
+    late_press: bool,
     /// The page the request being answered is drawn as (area 22; chunk
     /// PG6), and who its reader is of the people it tells apart.
     page: Option<Box<PageReader>>,
@@ -502,6 +505,7 @@ impl<'p> Ctx<'p> {
             hold: false,
             read_only: false,
             serves_nothing: false,
+            late_press: false,
             page: None,
             trail: None,
             seen: None,
@@ -2623,6 +2627,14 @@ impl<'p> Ctx<'p> {
     /// 7, "A `GET` that runs an action"; chunk Q16).
     pub fn set_serves_nothing(&mut self, serves_nothing: bool) {
         self.serves_nothing = serves_nothing;
+    }
+
+    pub(crate) fn set_late_press(&mut self, late: bool) {
+        self.late_press = late;
+    }
+
+    pub(crate) fn late_press(&self) -> bool {
+        self.late_press
     }
 
     pub(crate) fn set_page(&mut self, page: Option<Box<PageReader>>) {

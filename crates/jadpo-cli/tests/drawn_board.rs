@@ -477,3 +477,76 @@ fn a_board_counts_sorts_and_acts_on_its_cards() {
     let nameless = [("_press".to_string(), "card.start".to_string())];
     assert_eq!(posted(&root, to, &nameless).status, 400);
 }
+
+/// Each button that shows its result straight away has it drawn ahead, for the
+/// page's script to put there.
+#[test]
+fn what_a_press_will_do_is_drawn_ahead() {
+    let mut files = FILES.to_vec();
+    let board = files.iter_mut().find(|(path, _)| path.contains("/pages/"));
+    let (_, text) = board.expect("the board");
+    let changed = text
+        .replace(
+            "keep_offline: true",
+            "show_at_once: { stage: RepairStage.fixing\ndue: none }",
+        )
+        .replace("button: Button.secondary", "show_at_once: { fitted: true }")
+        .replace(
+            "needs: RepairRow.tested",
+            "needs: RepairRow.tested
+            show_at_once: Row.gone",
+        );
+    *text = &changed;
+    let (_dir, root) = project(&files);
+    let sent = get_with(&root, "/workshop", &[("host", "spokes.test")]);
+    let html = at(&sent, 200, "Repairs");
+    let ahead = |card: &str, press: &str| -> Vec<String> {
+        card.split(&format!("<template data-then=\"{press}\">"))
+            .skip(1)
+            .map(|rest| {
+                rest.split_once("</template>")
+                    .expect("its end")
+                    .0
+                    .to_string()
+            })
+            .collect()
+    };
+
+    // A card with what is drawn ahead for it, which holds a card too.
+    let card = |owner: &str| -> String {
+        html.split("</li><li><h2")
+            .find(|card| card.contains(&format!("{owner}&#39;s bicycle")))
+            .unwrap_or_else(|| panic!("no card {owner}: {html}"))
+            .to_string()
+    };
+
+    // As it will be once started, with the buttons that has.
+    let ada = &card("Ada &lt;A&gt;");
+    has(ada, &["<form method=\"post\" data-now>", "<dt>Due</dt>"]);
+    let [then] = &ahead(ada, "card.start")[..] else {
+        panic!("{ada}")
+    };
+    assert!(
+        then.starts_with("<li><h2") && then.ends_with("</li>"),
+        "{then}"
+    );
+    has(
+        then,
+        &["Being fixed", ">Finish</button>", ">Fit the Chain</button>"],
+    );
+    assert!(
+        !then.contains(">Start<") && !then.contains("<dt>Due</dt>") && !then.contains("<template"),
+        "{then}"
+    );
+    // Only what is offered is drawn ahead.
+    assert!(ahead(ada, "card.finish").is_empty() && ahead(ada, "each.fit").is_empty());
+
+    let bo = &card("Bo");
+    assert!(ahead(bo, "card.finish").is_empty(), "it isn't tested: {bo}");
+    assert_eq!(ahead(&card("Di"), "card.finish"), [""]);
+    let [then] = &ahead(bo, "each.fit")[..] else {
+        panic!("{bo}")
+    };
+    has(then, &["Tyre", "<dd>Yes</dd>"]);
+    assert!(!html.contains("data-keep"), "{html}");
+}

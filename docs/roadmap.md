@@ -432,6 +432,16 @@ them to be built without waiting for a look at each (2026-12-28).
   map being drawn again, and naming another service.
   Rows: area 22, "A map on a journey or a board, and choosing the map
   service".
+- [ ] **PG19 Offline presses that outlive their tab** `opus · high` **needs a
+  maintainer** to choose: built: `show_at_once:` shows a button's result as it is
+  pressed, and a press made offline is kept for 7 days for someone signed in.
+  It is kept in its tab, so closing the tab loses it. Left: whether it should be
+  kept past that, where what someone typed would stay on a device others may
+  use. Recommended: only for an app that asks for it, only for someone signed in,
+  and hidden with a key that signing out throws away. Done when a press made
+  offline is sent after the browser has been closed and opened again, and one
+  person's is never seen or sent by the next.
+  Rows: area 22, "An offline press that outlives its tab".
 
 ## Analytics
 

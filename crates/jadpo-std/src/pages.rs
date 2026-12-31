@@ -996,6 +996,29 @@ pub struct PageButton {
     pub goes_to: Option<Vec<PageSegment>>,
     /// Whether a press the connection loses is kept, to send later.
     pub keep_offline: bool,
+    /// What is shown as it is pressed, before its route has answered (area
+    /// 22, "Showing the result straight away").
+    #[serde(default)]
+    pub at_once: Option<PageAtOnce>,
+}
+
+/// What a button's row, card or record holds once it has worked.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub enum PageAtOnce {
+    /// The fields that change, each with what it becomes.
+    Fields(Vec<(String, PageBecomes)>),
+    /// Its row or its card isn't there any more.
+    Gone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub enum PageBecomes {
+    Nothing,
+    Bool(bool),
+    /// A value of an enum, by its name.
+    Variant(String),
 }
 
 /// Something each browser holds between visits, with nobody signed in.
@@ -1165,9 +1188,11 @@ impl PagePlan {
         stages.chain(rows).chain(cards).flatten()
     }
 
-    /// Whether a press of one of its buttons may be kept, to send later.
+    /// Whether a press of one of its buttons is the page's script's to send:
+    /// it may be kept for later, or its result is shown straight away.
     pub fn keeps_presses(&self) -> bool {
-        self.buttons().any(|button| button.keep_offline)
+        self.buttons()
+            .any(|button| button.keep_offline || button.at_once.is_some())
     }
 
     /// Whether something on it is sent to its own address.

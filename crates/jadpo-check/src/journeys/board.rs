@@ -150,7 +150,7 @@ impl Reader<'_> {
     }
 
     /// The names of the enum `ty` when it is one whose values hold nothing.
-    fn plain_values(&self, ty: &Ty) -> Option<(String, Vec<String>)> {
+    pub(super) fn plain_values(&self, ty: &Ty) -> Option<(String, Vec<String>)> {
         let Ty::Named(name) = self.lookup.structure(ty) else {
             return None;
         };

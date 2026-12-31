@@ -2738,7 +2738,8 @@ may raise events or call providers. So the key covers them too.
 
 - Before the action runs, the runtime claims the key, for this caller alone.
 - Afterwards, it keeps the response with a digest (a hash) of the request,
-  in the action's transaction, for 24 hours.
+  in the action's transaction, for 24 hours, or 8 days for a press a page may
+  [keep for later](22-pages.md#pressing-with-no-connection).
 - A repeat gets the kept response.
 - The same key with a different request fails `idempotency_key_reused`
   (422). A repeat while the first is still running fails `conflict` (409).

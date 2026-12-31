@@ -13,6 +13,7 @@ use jadpo_graph::Key;
 use jadpo_graph::body::{Expr as BodyExpr, Node};
 use jadpo_syntax::ast::{self, AstNode};
 
+use super::at_once::AtOnce;
 use super::form::{FieldModel, put_right, required};
 use super::leave::LeaveModel;
 use super::{Named, Reader, Takes, holds, params};
@@ -25,7 +26,7 @@ use crate::types::{
 };
 
 /// What a button holds.
-const ITEMS: [&str; 9] = [
+const ITEMS: [&str; 10] = [
     "on_press",
     "leaves_for",
     "button",
@@ -34,11 +35,12 @@ const ITEMS: [&str; 9] = [
     "needs",
     "if_refused",
     "goes_to",
+    "show_at_once",
     "keep_offline",
 ];
 
 /// What a board's button holds.
-const ON_A_CARD: [&str; 9] = [
+const ON_A_CARD: [&str; 10] = [
     "on_press",
     "at",
     "button",
@@ -47,6 +49,7 @@ const ON_A_CARD: [&str; 9] = [
     "needs",
     "if_refused",
     "goes_to",
+    "show_at_once",
     "keep_offline",
 ];
 
@@ -140,6 +143,8 @@ pub struct ButtonModel {
     pub goes_to: Option<Vec<Segment>>,
     /// Whether a press the connection loses is kept, to send later.
     pub keep_offline: bool,
+    /// What is shown as it is pressed, before its route has answered.
+    pub at_once: Option<AtOnce>,
 }
 
 /// What the action called `name` does to records, itself or through the
@@ -430,6 +435,13 @@ impl Reader<'_> {
                 "Remove `dialog:`, or `keep_offline:`",
             );
         }
+        let beside = ["dialog", "fields", "goes_to", "leaves_for"]
+            .into_iter()
+            .find(|item| get(item).is_some());
+        let at_once = get("show_at_once").and_then(|(_, member, key)| {
+            let action = action.map(|moves| (route, moves));
+            self.at_once(&name, member, key, page, beside, action)
+        });
         if self.out.len() > before {
             return None;
         }
@@ -447,6 +459,7 @@ impl Reader<'_> {
             at: offered,
             goes_to,
             keep_offline,
+            at_once,
         })
     }
 
@@ -562,7 +575,14 @@ impl Reader<'_> {
     ) -> Option<ButtonModel> {
         let before = self.out.len();
         let get = |item: &str| items.iter().find(|(held, _, _)| *held == item);
-        for item in ["dialog", "fields", "if_refused", "goes_to", "keep_offline"] {
+        for item in [
+            "dialog",
+            "fields",
+            "if_refused",
+            "goes_to",
+            "show_at_once",
+            "keep_offline",
+        ] {
             if let Some((_, _, key)) = get(item) {
                 self.report(
                     &rule::JOURNEY_BUTTON_INVALID,
@@ -606,6 +626,7 @@ impl Reader<'_> {
             at: None,
             goes_to: None,
             keep_offline: false,
+            at_once: None,
         })
     }
 

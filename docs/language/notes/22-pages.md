@@ -392,3 +392,21 @@ script on every page and helps people who already know the app.
 | Which movements are built in | Those with at least two different uses: a fade between pages (a shop, a dashboard), rows and cards one after another (a list of products, a dashboard's panels), sections as they are scrolled to (a front page, a long article), a bar that grows (a chart, how much of a goal is raised), a number that rolls (a dashboard's totals, a front page's figures), and something coming in from the side (a message, a row of a feed). |
 | Which are left to `app.css` or a script | A circle that opens a page, a title letter by letter, a marker sliding down a sidebar, a picture flying to its place, a line drawing itself, and a card lifted when it is pointed at, which is one line of CSS. |
 | How movement is asked for | `theme: { motion: { pages: lists: sections: } }` for what Jadpo draws, and `data-motion` in a component. Nothing moves unasked. |
+
+## Showing a result at once, and longer offline (chunk PG19)
+
+Richard asked for a way to say whether a press has to be confirmed first, and
+agreed to build it (2026-12-31). The rest is chosen by Claude, for Richard to
+confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| The names | `show_at_once:` with the fields that change, and `Row.gone`. |
+| Whether it comes with `keep_offline:` | No, each is asked for on its own. A press kept for later isn't shown as done unless the button says so. |
+| Who works out what is shown | The server draws it ahead, from the same record with those fields changed, so wording, tags and buttons are as they will be. A script that changed the page itself would be a second way of drawing it. It costs a copy of the row for each such button. |
+| What can be shown | A `Bool`, an enum's value, `none`, or the row gone. A number that goes up by one, or words someone typed, can come later. |
+| When the server refuses | The row goes back, and the reason stays with the button's name before it until the next press. The row may have moved, so the reason alone wouldn't say what it was about. |
+| Journeys | Refused. A journey's page tells someone where their order has got to, and must not say so early. |
+| How long an offline press is kept | 7 days for someone signed in, and the server knows its key for 8, so it is never done twice. With nobody signed in, 20 hours as before, since nothing tells one person at a device from the next. |
+| Where it is kept | In the tab, as before. Kept past the tab closing, what someone typed would stay on a device others use. |
+| A shared device | Signing out lets go of what is kept, and it is sent only in the session that made it. |
