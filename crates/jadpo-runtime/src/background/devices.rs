@@ -847,8 +847,9 @@ fn with_every_cluster(record: &str) -> std::borrow::Cow<'_, str> {
         return record.into();
     };
     let mut added = false;
-    for endpoint in read["endpoints"].as_array_mut().into_iter().flatten() {
-        let Some(features) = endpoint["features"].as_object_mut() else {
+    let endpoints = read.get_mut("endpoints").and_then(Json::as_array_mut);
+    for endpoint in endpoints.into_iter().flatten() {
+        let Some(features) = endpoint.get_mut("features").and_then(Json::as_object_mut) else {
             continue;
         };
         for cluster in model::CLUSTERS {

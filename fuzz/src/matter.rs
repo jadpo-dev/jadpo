@@ -99,7 +99,10 @@ const APP: [(&str, &str); 4] = [
                 Matter.Thermostat.Changed,
                 Matter.ThermostatUserInterfaceConfiguration.Changed,
                 Matter.TemperatureMeasurement.Changed,
-                Matter.RelativeHumidityMeasurement.Changed
+                Matter.RelativeHumidityMeasurement.Changed,
+                Matter.IlluminanceMeasurement.Changed,
+                Matter.OccupancySensing.Changed,
+                Matter.BooleanStateConfiguration.Changed
             ]
         }
     }

@@ -2714,11 +2714,10 @@ impl occupancy_cluster::ClusterHandler for Presence {
         _ctx: impl ReadContext,
         out: occupancy_cluster::HoldTimeLimitsStructBuilder<P>,
     ) -> Result<P, Error> {
-        Ok(out
-            .hold_time_min(*HOLD_TIMES.start())?
+        out.hold_time_min(*HOLD_TIMES.start())?
             .hold_time_max(*HOLD_TIMES.end())?
             .hold_time_default(HOLD_TIME)?
-            .end()?)
+            .end()
     }
 
     fn set_hold_time(&self, ctx: impl WriteContext, value: u16) -> Result<(), Error> {

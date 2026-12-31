@@ -2498,7 +2498,7 @@ pub static COMMANDS: &[Command] = &[
                 command: "jadpo matter share 4c1e77a0",
             },
             Example {
-                description: "See what a sensor holds of a cluster, as it sends it",
+                description: "Read a cluster of a device, as the device sends it",
                 command: "jadpo matter read 9b20d3f1 1 occupancy_sensing",
             },
             Example {
