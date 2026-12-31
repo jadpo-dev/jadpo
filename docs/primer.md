@@ -6,8 +6,8 @@ Every example here is compiled and tested.
 
 ## What Jadpo is
 
-Jadpo is a language for web backends, which store an app's data and
-answer its HTTP requests. Coding agents write it and people review it.
+Jadpo is a language for web apps: the server that stores the data and
+answers requests and, if you want them, the pages people see. Coding agents write it and people review it.
 
 One compiler checks the whole app at once: types, stored data, routes,
 sign-in, who may see and change what, settings, outside calls,

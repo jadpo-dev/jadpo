@@ -435,8 +435,8 @@ built = [
 
 [[group]]
 id = "apis"
-title = "APIs"
-summary = "What an app answers: its routes, who is calling them and what each caller may do."
+title = "APIs and live connections"
+summary = "What an app answers: its HTTP and WebSocket routes, who is calling them and what each caller may do."
 
 [[group.page]]
 title = "HTTP"
@@ -527,10 +527,17 @@ built = [
   "policy-built",
 ]
 
-[[group.page]]
+[[group]]
+id = "pages"
 title = "Pages"
+summary = "The web pages an app draws for itself: forms, lists, boards, what people see at each stage, and how it all looks."
+built = [
+  "pages-built",
+]
+
+[[group.page]]
+title = "Journeys"
 topics = [
-  "pages",
   "journeys",
   "journey-forms",
   "journey-buttons",
@@ -539,22 +546,38 @@ topics = [
   "leaving-for-another-site",
   "journey-people",
   "journey-words",
+]
+
+[[group.page]]
+title = "Other kinds of page"
+topics = [
   "general-pages",
+  "showing-records",
   "photos-and-prices",
   "pages-of-words",
   "side-by-side",
   "a-map-on-a-page",
-  "showing-records",
+  "boards",
   "buttons-in-a-list",
   "choosing-before-a-press",
   "header-and-footer",
   "getting-around",
   "kept-between-visits",
-  "boards",
-  "live-pages",
+]
+
+[[group.page]]
+title = "How pages look"
+topics = [
+  "how-pages-look",
   "page-components",
-  "changing-parts",
+]
+
+[[group.page]]
+title = "How pages work"
+topics = [
   "drawing-pages",
+  "live-pages",
+  "changing-parts",
   "pressing-buttons",
   "pressing-offline",
   "filling-in-forms",
@@ -563,10 +586,6 @@ topics = [
   "signing-in-from-a-page",
   "when-a-page-goes-wrong",
   "pages-with-a-script",
-  "how-pages-look",
-]
-built = [
-  "pages-built",
 ]
 
 [[group]]
