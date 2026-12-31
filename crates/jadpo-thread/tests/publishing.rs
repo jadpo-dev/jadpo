@@ -6,6 +6,7 @@
 //! looking for devices is on the bridge itself.
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use domain::base::iana::Rtype;
@@ -520,23 +521,26 @@ fn shares() {
     ear.loses();
     std::thread::sleep(Duration::from_secs(3));
     tells(&mut router, "at 5540 7200");
-    let end = Instant::now() + PATIENCE;
-    let mut defended = 0;
-    // Twice, as the first may have been on its way before.
-    while defended < 2 {
-        assert!(Instant::now() < end, "it never asked");
-        for (_, page) in ear.hears(Duration::from_millis(100)) {
-            if !page.answer && !page.authority.is_empty() {
-                let host = name("another.local");
-                let place = Data::Place { port: 9, host };
-                ear.says(&answer(&[theirs(INSTANCE, place, 120)]));
-                defended += 1;
-                std::thread::sleep(Duration::from_millis(500));
-                ear.hears(Duration::from_millis(10));
+    // Each time, as an answer may come too late to count: until Jadpo leaves
+    // it the name. The host's name is asked for beside it, and nobody's.
+    let left = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let end = Instant::now() + PATIENCE;
+            let asked = format!("{INSTANCE} ANY");
+            while !left.load(Ordering::SeqCst) && Instant::now() < end {
+                for (_, page) in ear.hears(Duration::from_millis(100)) {
+                    if !page.answer && page.questions.contains(&asked) {
+                        let host = name("another.local");
+                        let place = Data::Place { port: 9, host };
+                        ear.says(&answer(&[theirs(INSTANCE, place, 120)]));
+                    }
+                }
             }
-        }
-    }
-    shows(&mut router, "0 here, 1 elsewhere");
+        });
+        shows(&mut router, "0 here, 1 elsewhere");
+        left.store(true, Ordering::SeqCst);
+    });
     ear.loses();
 }
 
