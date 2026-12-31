@@ -735,6 +735,11 @@ impl Host for NativeHost {
         std::env::var(name).ok()
     }
 
+    /// Whether the worker is listening for what is sent to its channels.
+    fn channels_heard(&self) -> LocalFuture<'_, bool> {
+        Box::pin(self.channels.listening())
+    }
+
     fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {
         if let Some(telemetry) = &self.telemetry {
             telemetry.log(jadpo_runtime::Host::now_ms(self), event, &fields);

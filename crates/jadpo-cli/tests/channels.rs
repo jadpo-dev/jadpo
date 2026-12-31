@@ -12,7 +12,10 @@
 //! no longer read it, has the lamp's socket closed with 1008 within a
 //! minute, sending nothing. A panel's socket that only listens hears its
 //! lamp's commands, and a message sent to it is answered with a
-//! `failure`, `invalid_request`, the socket staying open (chunk WS2b).
+//! `failure`, `invalid_request`, the socket staying open (chunk WS2b). When
+//! the connection a server listens on drops, each socket hearing a channel
+//! closes with 1013 `messages_missed`, and one opened next hears all that
+//! is sent once it is open.
 //!
 //! The server is the one `JADPO_TEST_DATABASE_URL` names or one started
 //! from the machine's PostgreSQL tools; `JADPO_SKIP_POSTGRES=1` skips the
@@ -21,6 +24,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use jadpo_runtime::Database;
 use serde_json::{Value, json};
 
 use super::http::{Dev, jadpo, tempdir};
@@ -441,6 +445,7 @@ fn switch(address: &str, bearer: &str, lamp: &str, path: &str, on: bool, label: 
 }
 
 /// The channel message `frame` holds, checked to be one: its data.
+#[track_caller]
 fn command(frame: Frame) -> Value {
     let Frame::Text(text) = frame else {
         panic!("a channel message, not {frame:?}");
@@ -591,4 +596,70 @@ fn a_lamp_hears_its_own_commands_once_they_commit_interpreted() {
     let dev = Dev::start(&root);
     let address = format!("127.0.0.1:{}", dev.port);
     lamps_hear_their_commands(&address, &address);
+}
+
+/// Ends every connection listening on the database at `url`, as a failover
+/// or a network fault does: how many there were.
+pub(crate) fn stop_listening(url: &str) -> usize {
+    let store = jadpo_host_native::postgres(url).expect("a store");
+    let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
+    runtime
+        .block_on(store.query_once(
+            "SELECT pg_terminate_backend(pid)::text FROM pg_stat_activity \
+             WHERE datname = current_database() AND query LIKE 'LISTEN%'",
+            &[],
+        ))
+        .expect("ended")
+        .len()
+}
+
+#[test]
+fn a_socket_closes_when_its_server_stops_hearing_channels_interpreted() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let dir = tempdir::Dir::new("channels-dropped");
+    let root = dir.path().join("lamps");
+    project_at(&root, &files(DEV_APPLICATION));
+    let database = jadpo_test::database::server().expect("a PostgreSQL server");
+    let url = database.create_database("channels").expect("a database");
+    let dev = Dev::start_on(&root, &url);
+    let address = format!("127.0.0.1:{}", dev.port);
+    let (_, bearer) = hub(&address, "Hallway");
+    let lamp = lamp(&address, &bearer, "lamp-1");
+    let auth = [("authorization", bearer.as_str())];
+    let live = || {
+        socket::open(&address, &format!("/lamps/{lamp}/live"), &auth)
+            .unwrap_or_else(|answer| panic!("{answer:?}"))
+    };
+    let switched = |on, label| {
+        let status = switch(&address, &bearer, &lamp, "switch", on, label);
+        assert_eq!(status, 204, "{label}");
+    };
+    let mut socket = live();
+    switched(true, "before");
+    assert_eq!(
+        command(socket.next()),
+        json!({"on": true, "label": "before"})
+    );
+
+    // Its server stops hearing channels, and a command is sent meanwhile.
+    assert!(stop_listening(&url) > 0, "nothing was listening");
+    switched(false, "while away");
+    std::thread::sleep(Duration::from_millis(200));
+
+    // The first was told it missed something, rather than left open.
+    assert_eq!(
+        socket.next(),
+        Frame::Close(1013, "messages_missed".to_string())
+    );
+
+    // A socket opened before the server listens again waits until it does,
+    // so it hears what is sent as soon as it is open.
+    let mut again = live();
+    switched(true, "after it");
+    assert_eq!(
+        command(again.next()),
+        json!({"on": true, "label": "after it"})
+    );
 }

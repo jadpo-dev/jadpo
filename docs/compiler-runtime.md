@@ -7434,7 +7434,9 @@ its key's Durable Object once the action commits (`Host::channel_sent`,
 from `Ctx::note_sent`; "WebSockets on Workers" below). The native host's
 `channels::Hub` keeps, per worker, a `LISTEN` connection on each sending
 store (`Postgres::listen`, read from `Connection::poll_message`) opened
-as the worker starts and again a second after it drops, and hands each
+as the worker starts and again a second after it drops (each `Heard` ends,
+a 1013 `messages_missed`, and an upgrade waits on `Host::channels_heard`,
+503 after five seconds), and hands each
 notice to the sockets heard for its channel and key (`Hub::hear`, a
 `Heard` the socket's `hold` drains into its `Outgoing`, a 1013 when that
 is full). `http::may_hear` asks who may hear at the upgrade (403

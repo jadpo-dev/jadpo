@@ -651,11 +651,18 @@ async fn connection(
             {
                 let handler = Rc::clone(&handler);
                 let holding = Rc::clone(&connections);
+                // What its channel is sent from now on, before its client
+                // is told it is open.
+                let heard = opened
+                    .hears
+                    .as_deref()
+                    .and_then(|(channel, key)| handler.hear(channel, key));
                 tokio::task::spawn_local(connections.track(async move {
                     if let Ok(upgraded) = upgrade.await {
                         let io = TokioIo::new(upgraded);
                         let timers = crate::socket::Timers::default();
-                        crate::socket::hold(io, handler, opened, holding, (timers, held)).await;
+                        crate::socket::hold(io, handler, (opened, heard), holding, (timers, held))
+                            .await;
                     }
                 }));
             }

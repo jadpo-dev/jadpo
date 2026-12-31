@@ -1062,6 +1062,10 @@ impl<H: Host> Host for Faked<H> {
         self.host.channel_sent(sent);
     }
 
+    fn channels_heard(&self) -> LocalFuture<'_, bool> {
+        self.host.channels_heard()
+    }
+
     fn budget_ms(&self, invocation: crate::budget::Invocation) -> u64 {
         self.host.budget_ms(invocation)
     }

@@ -2095,6 +2095,7 @@ fn a_deployable_takes_someone_to_pay_and_back() {
 /// switch that rolled back sends nothing, a command too long for `NOTIFY`
 /// comes from its row, another hub is refused the socket and a hub that
 /// gives its lamp away has the socket closed with 1008 within a minute.
+/// Each logs when the connection it listens on drops.
 #[test]
 fn two_servers_on_one_database_send_a_lamp_its_commands() {
     if !jadpo_test::live() {
@@ -2132,10 +2133,21 @@ fn two_servers_on_one_database_send_a_lamp_its_commands() {
             .as_str()
             .expect("its address")
             .to_string();
-        servers.push((child, address));
+        servers.push((child, address, lines));
     }
     super::channels::lamps_hear_their_commands(&servers[0].1, &servers[1].1);
-    for (mut child, _) in servers {
+    // The connection each listens on is dropped, which each logs.
+    assert!(super::channels::stop_listening(&url) > 0);
+    for (_, _, lines) in &servers {
+        let line = loop {
+            let line = next(lines, 30);
+            if line["event"] == "channels.listen_failed" {
+                break line;
+            }
+        };
+        assert_eq!(line["connection"], "main", "{line}");
+    }
+    for (mut child, ..) in servers {
         let stopped = Command::new("kill")
             .args(["-TERM", &child.id().to_string()])
             .status()
