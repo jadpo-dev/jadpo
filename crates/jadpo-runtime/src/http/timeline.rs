@@ -2,16 +2,21 @@
 //! records"), the first at the top, each with when it was. The last is
 //! where the record is now.
 
-use jadpo_std::email::escape_html;
 use jadpo_std::pages::PageTimeline;
 use jadpo_value::Value;
 
 use super::forms::Reader;
 use super::listing;
 use super::pages::field;
+use super::parts::{Been, Part};
 
-/// `timeline` of `record`; nothing for one that lists no stages yet.
-pub(super) fn drawn(reader: Reader<'_>, timeline: &PageTimeline, record: &Value) -> Option<String> {
+/// `timeline` of `record`; `None` within for one that lists no stages yet.
+#[allow(clippy::option_option)]
+pub(super) fn of<'p>(
+    reader: Reader<'_>,
+    timeline: &PageTimeline,
+    record: &Value,
+) -> Option<Option<Part<'p>>> {
     let Value::List(held) = field(record, &timeline.field)? else {
         return None;
     };
@@ -27,35 +32,26 @@ pub(super) fn drawn(reader: Reader<'_>, timeline: &PageTimeline, record: &Value)
             Some((when, at, field(one, &timeline.stage)?))
         })
         .collect::<Option<Vec<_>>>()?;
+    if stages.is_empty() {
+        return Some(None);
+    }
     // Two at one time stay as the route listed them.
     stages.sort_by_key(|(when, _, _)| *when);
-    let Some(last) = stages.len().checked_sub(1) else {
-        return Some(String::new());
-    };
-    let mut out = format!(
-        "<section class=\"timeline\"><h2>{}</h2><ol>",
-        escape_html(&reader.says(&timeline.words)?)
-    );
-    for (place, (_, at, stage)) in stages.into_iter().enumerate() {
-        let Value::Variant(held) = stage else {
-            return None;
-        };
-        let said = escape_html(&reader.shows(at)?);
-        let time = match at {
-            Value::Instant(at) => listing::local(*at, &said),
-            _ => format!("<span>{said}</span>"),
-        };
-        out.push_str(&format!(
-            "<li{}{}><span>{}</span>{time}</li>",
-            listing::tone(&timeline.tones, &held.name),
-            if place == last {
-                " aria-current=\"step\""
-            } else {
-                ""
-            },
-            escape_html(&reader.shows(stage)?)
-        ));
-    }
-    out.push_str("</ol></section>");
-    Some(out)
+    let stages = stages
+        .into_iter()
+        .map(|(_, at, stage)| {
+            let Value::Variant(held) = stage else {
+                return None;
+            };
+            Some(Been {
+                stage: reader.shows(stage)?,
+                when: listing::said(reader, at)?,
+                tone: listing::tone(&timeline.tones, &held.name),
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Some(Part::Timeline {
+        title: reader.says(&timeline.words)?,
+        stages,
+    }))
 }

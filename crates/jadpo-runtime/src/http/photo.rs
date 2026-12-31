@@ -9,6 +9,7 @@ use jadpo_value::Value;
 
 use super::forms::Reader;
 use super::pages::{Card, field};
+use super::parts::Shot;
 use super::signed::unbase64url;
 
 /// `record`'s picture. When it has none, or its file isn't one a browser
@@ -16,36 +17,43 @@ use super::signed::unbase64url;
 ///
 /// It is loaded at once, never as someone scrolls to it: its link may have
 /// expired by then.
-pub(super) fn drawn(
+#[allow(clippy::option_option)]
+pub(super) fn of(
     reader: Reader<'_>,
     photo: &PagePhoto,
     record: &Value,
     one_of_many: bool,
-) -> Option<String> {
+) -> Option<Option<Shot>> {
     let Some((url, file)) = picture(field(record, &photo.field)?) else {
         // Their name is beside it, so nobody needs the letters read out.
         let letters = match photo.person {
             true => initials(&whose(reader, photo, record)?),
             false => String::new(),
         };
-        if !letters.is_empty() {
-            return Some(format!(
-                "<span class=\"photo person\" aria-hidden=\"true\">{}</span>",
-                escape_html(&letters)
-            ));
-        }
-        return Some(match one_of_many {
-            true => "<span class=\"photo\"></span>".to_string(),
-            false => String::new(),
+        return Some(match letters.is_empty() {
+            false => Some(Shot::Letters(letters)),
+            true => one_of_many.then_some(Shot::Space),
         });
     };
-    let shows = reader.said(&photo.words, record)?;
-    Some(format!(
-        "<img class=\"photo{}\" src=\"{}\" alt=\"{}\" decoding=\"async\" data-file=\"{file}\">",
-        if photo.person { " person" } else { "" },
-        escape_html(url),
-        escape_html(&shows)
-    ))
+    Some(Some(Shot::Photo {
+        url: url.to_string(),
+        shows: reader.said(&photo.words, record)?,
+        file,
+        person: photo.person,
+    }))
+}
+
+/// The same where many are lined up, for a list that shows one.
+#[allow(clippy::option_option)]
+pub(super) fn of_many(
+    reader: Reader<'_>,
+    photo: Option<&PagePhoto>,
+    record: &Value,
+) -> Option<Option<Shot>> {
+    match photo {
+        Some(photo) => of(reader, photo, record, true),
+        None => Some(None),
+    }
 }
 
 /// Whose picture it is: what its words write of `record`, without what they
@@ -76,35 +84,16 @@ fn initials(name: &str) -> String {
         .collect()
 }
 
-/// `lead`, the picture drawn already, and those `more` lists after it, in a
-/// strip that is moved along by hand or by the small ones under it. `title`
-/// is what the page is called, escaped. `lead` alone when there are no more.
-pub(super) fn several(
-    reader: Reader<'_>,
-    more: &PagePhotos,
-    record: &Value,
-    lead: String,
-    title: &str,
-) -> Option<String> {
+/// Those `more` lists after the page's own picture.
+pub(super) fn rest(reader: Reader<'_>, more: &PagePhotos, record: &Value) -> Option<Vec<Shot>> {
     let Value::List(rest) = field(record, &more.field)? else {
         return None;
     };
-    let mut all = vec![lead];
-    for one in rest.iter() {
-        all.push(drawn(reader, &more.photo, one, false)?);
-    }
-    all.retain(|photo| !photo.is_empty());
-    if all.len() < 2 {
-        return Some(all.concat());
-    }
-    let (mut strip, mut small) = (String::new(), String::new());
-    for (at, photo) in (1..).zip(&all) {
-        strip.push_str(&format!("<div id=\"photo-{at}\">{photo}</div>"));
-        small.push_str(&format!("<li><a href=\"#photo-{at}\">{photo}</a></li>"));
-    }
-    Some(format!(
-        "<div class=\"photos\"><div id=\"photos\" role=\"region\" aria-label=\"{title}\" tabindex=\"0\">{strip}</div><ul>{small}</ul></div>"
-    ))
+    let shots = rest
+        .iter()
+        .map(|one| of(reader, &more.photo, one, false))
+        .collect::<Option<Vec<_>>>()?;
+    Some(shots.into_iter().flatten().collect())
 }
 
 /// The same picture for a card of the page, which is drawn long after the

@@ -9,7 +9,6 @@
 
 use std::sync::OnceLock;
 
-use jadpo_std::email::escape_html;
 use jadpo_std::http::RouteTable;
 use jadpo_std::pages::PageList;
 use jadpo_value::{Record, Value};
@@ -17,6 +16,7 @@ use jadpo_value::{Record, Value};
 use super::forms::Reader;
 use super::listing;
 use super::pages::field;
+use super::parts::{Map, Place};
 use super::{Request, Response};
 
 /// Where the maps come from: OpenFreeMap, which asks for no account and no
@@ -174,33 +174,42 @@ fn degrees(place: &Record) -> Option<(String, String)> {
 /// The address of a map on another site with `place` in the middle of it.
 pub(super) fn elsewhere(place: &Record) -> Option<String> {
     let (latitude, longitude) = degrees(place)?;
-    Some(format!(
-        "https://www.openstreetmap.org/?mlat={latitude}&amp;mlon={longitude}#map=16/{latitude}/{longitude}"
-    ))
+    Some(at(&latitude, &longitude))
 }
 
-/// The place `held` of `record` as a link called `called`, which on the map
-/// leads `to` a page of the app's own when there is one; `None` within when
-/// the record has no place.
-fn link(record: &Value, held: &str, called: &str, to: Option<String>) -> Option<Option<String>> {
+fn at(latitude: &str, longitude: &str) -> String {
+    format!(
+        "https://www.openstreetmap.org/?mlat={latitude}&mlon={longitude}#map=16/{latitude}/{longitude}"
+    )
+}
+
+/// Who made the maps, as HTML.
+pub(super) fn credit() -> &'static str {
+    SERVICE.credit
+}
+
+/// The place `held` of `record`, called `called`, which on the map leads
+/// `to` a page of the app's own when there is one; `None` within when the
+/// record has no place.
+#[allow(clippy::option_option)]
+fn place(record: &Value, held: &str, called: String, to: Option<String>) -> Option<Option<Place>> {
     let place = match field(record, held)? {
         Value::None => return Some(None),
         Value::Record(place) => place,
         _ => return None,
     };
     let (latitude, longitude) = degrees(place)?;
-    let to = to.map_or_else(String::new, |to| {
-        format!(" data-to=\"{}\"", escape_html(&to))
-    });
-    Some(Some(format!(
-        "<a href=\"{}\" rel=\"noreferrer\" data-at=\"{longitude},{latitude}\"{to}>{}</a>",
-        elsewhere(place)?,
-        escape_html(called)
-    )))
+    Some(Some(Place {
+        called,
+        elsewhere: at(&latitude, &longitude),
+        latitude,
+        longitude,
+        to,
+    }))
 }
 
-/// `links` with what the script needs to put them on a map.
-fn around(reader: Reader<'_>, links: &str) -> Option<String> {
+/// What the script needs to put links on a map.
+fn given(reader: Reader<'_>) -> Option<String> {
     let given = serde_json::json!({
         "library": LIBRARY_PATH,
         "hash": LIBRARY_HASH,
@@ -213,31 +222,33 @@ fn around(reader: Reader<'_>, links: &str) -> Option<String> {
             "out": reader.own("page_map_out", &[])?,
         },
     });
-    Some(format!(
-        "<div class=\"map\" data-start=\"map\" data-given=\"{}\">{links}<small lang=\"en\" hidden>{}</small></div>",
-        escape_html(&given.to_string()),
-        SERVICE.credit
-    ))
+    Some(given.to_string())
 }
 
-/// The map of a page about `record`, whose place `held` is; empty when it
-/// has none.
-pub(super) fn of_record(reader: Reader<'_>, held: &str, record: &Value) -> Option<String> {
-    match link(record, held, &reader.own("page_map", &[])?, None)? {
-        Some(link) => around(reader, &link),
-        None => Some(String::new()),
+/// The map of a page about `record`, whose place `held` is; `None` within
+/// when it has none.
+#[allow(clippy::option_option)]
+pub(super) fn of_record(reader: Reader<'_>, held: &str, record: &Value) -> Option<Option<Map>> {
+    match place(record, held, reader.own("page_map", &[])?, None)? {
+        Some(place) => Some(Some(Map {
+            given: given(reader)?,
+            called: None,
+            places: vec![place],
+        })),
+        None => Some(None),
     }
 }
 
 /// The map of the rows of `list` that `answered` holds, whose places `held`
-/// are; empty when none has one.
+/// are; `None` within when none has one.
+#[allow(clippy::option_option)]
 pub(super) fn of_rows(
     reader: Reader<'_>,
     held: &str,
     list: &PageList,
     answered: &serde_json::Value,
-) -> Option<String> {
-    let mut links = String::new();
+) -> Option<Option<Map>> {
+    let mut places = Vec::new();
     for sent in listing::held(list, answered)? {
         let item = listing::item(reader, list.item, sent)?;
         let called = reader.said(&list.each.title, &item)?;
@@ -245,15 +256,16 @@ pub(super) fn of_rows(
             .opens
             .as_ref()
             .and_then(|opens| listing::opened(opens, sent));
-        if let Some(link) = link(&item, held, &called, to)? {
-            links.push_str(&format!("<li>{link}</li>"));
-        }
+        places.extend(place(&item, held, called, to)?);
     }
-    if links.is_empty() {
-        return Some(links);
+    if places.is_empty() {
+        return Some(None);
     }
-    let called = escape_html(&reader.own("page_map", &[])?);
-    around(reader, &format!("<p>{called}</p><ul>{links}</ul>"))
+    Some(Some(Map {
+        given: given(reader)?,
+        called: Some(reader.own("page_map", &[])?),
+        places,
+    }))
 }
 
 #[cfg(test)]

@@ -3,113 +3,95 @@
 //! are shown, and in what order, is in the page's address, so two people can
 //! keep two views of one board open, and nothing here needs a script.
 
-use jadpo_std::email::escape_html;
 use jadpo_std::pages::{PageBoard, PageCounts};
 use jadpo_value::Value;
 
 use super::forms::Reader;
-use super::listing;
 use super::pages::{CARD, Row, Shown, after, called, field, row_buttons};
-use super::photo;
+use super::parts::{self, Count, Part};
+use super::{listing, photo};
 
 /// The cards of `board`, whose route `answered`.
-pub(super) fn drawn(
+pub(super) fn of<'p>(
     reader: Reader<'_>,
-    shown: &Shown<'_>,
-    board: &PageBoard,
+    shown: &Shown<'p>,
+    board: &'p PageBoard,
     answered: &serde_json::Value,
-) -> Option<String> {
+) -> Option<Vec<Part<'p>>> {
     let sent = listing::items(answered)?;
     let mut every = sent
         .iter()
         .map(|sent| Some((listing::item(reader, board.item, sent)?, sent)))
         .collect::<Option<Vec<_>>>()?;
-    let mut out = String::new();
+    let mut out = Vec::new();
     let only = shown.searched.only.as_deref();
     if let Some(count) = &board.count {
-        out.push_str(&counts(reader, shown, count, &every)?);
+        out.push(Part::Counts(counts(reader, shown, count, &every)?));
         if let Some(only) = only {
             every.retain(|(card, _)| at(card, &count.field) == Some(only));
         }
     }
-    out.push_str(&listing::sorts(reader, shown)?);
+    out.extend(listing::sorts(reader, shown)?);
     if every.is_empty() {
-        out.push_str(&listing::none(reader, &board.none)?);
+        out.push(Part::Nothing(reader.says(&board.none)?));
     } else {
-        out.push_str("<ul class=\"board\">");
-        for (place, (item, sent)) in every.iter().enumerate() {
+        let cards = every.iter().enumerate().map(|(place, (item, sent))| {
             let place = place.to_string();
-            out.push_str(&card(reader, shown, board, (&place, item, sent))?);
-        }
-        out.push_str("</ul>");
+            card(reader, shown, board, (&place, item, sent))
+        });
+        out.push(Part::Board(cards.collect::<Option<_>>()?));
     }
-    out.push_str(&listing::more(
-        reader,
-        shown,
-        board.more.as_ref(),
-        answered,
-    )?);
+    out.extend(listing::more(reader, shown, board.more.as_ref(), answered)?);
     Some(out)
 }
 
 /// One card, at `place`.
-fn card(
+fn card<'p>(
     reader: Reader<'_>,
-    shown: &Shown<'_>,
-    board: &PageBoard,
+    shown: &Shown<'p>,
+    board: &'p PageBoard,
     (place, item, sent): (&str, &Value, &serde_json::Value),
-) -> Option<String> {
+) -> Option<parts::Row<'p>> {
     let row = Row {
         at: place,
         item,
         sent,
     };
-    let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
+    let drawn = shown.cards.of_record(board.card_drawn.as_ref(), sent);
+    let mut name = listing::name(
+        reader,
+        &board.card,
+        board.opens.as_ref(),
+        row,
+        !board.buttons.is_empty(),
+    )?;
     // A template writes its own heading around what it is called.
-    let heading = match drawn {
-        Some((card, cards)) if cards.has(card, sent) => "span",
-        _ => "h2",
+    name.heading = drawn.is_none();
+    let rows = match &board.rows {
+        Some(rows) => {
+            let more = listing::more(reader, shown, rows.more.as_ref(), sent)?;
+            let laid = listing::of_card(reader, shown, rows, sent, row)?;
+            Some((laid, more.map(Box::new)))
+        }
+        None => None,
     };
-    let pieces = [
-        (
-            "photo",
-            match &board.photo {
-                Some(photo) => photo::drawn(reader, photo, item, true)?,
-                None => String::new(),
-            },
-        ),
-        (
-            "name",
-            listing::name(
-                reader,
-                &board.card,
-                board.opens.as_ref(),
-                row,
-                (heading, !board.buttons.is_empty()),
-            )?,
-        ),
-        ("say", listing::say(reader, &board.card, item)?),
-        (
-            "facts",
-            listing::facts(reader, &board.facts, item, Some(shown.cards))?,
-        ),
-        (
-            "rows",
-            match &board.rows {
-                Some(rows) => listing::rows(reader, shown, rows, sent, Some(row))?,
-                None => String::new(),
-            },
-        ),
-        (
-            "buttons",
-            row_buttons(reader, shown, &board.buttons, row, None)?,
-        ),
-    ];
-    let ahead = after(shown, &board.buttons, CARD, row, row, &|shown, sent| {
-        let item = listing::item(reader, board.item, sent)?;
-        card(reader, shown, board, (place, &item, sent))
-    })?;
-    Some(listing::one(drawn, sent, false, &pieces, &ahead))
+    Some(parts::Row {
+        at: place.to_string(),
+        own: false,
+        photo: photo::of_many(reader, board.photo.as_ref(), item)?,
+        name,
+        say: listing::say(reader, &board.card, item)?,
+        price: None,
+        facts: listing::facts(reader, &board.facts, item, Some(shown.cards))?,
+        cells: Vec::new(),
+        rows,
+        buttons: row_buttons(reader, shown, &board.buttons, row, None)?,
+        drawn,
+        after: after(shown, &board.buttons, CARD, row, row, &|shown, sent| {
+            let item = listing::item(reader, board.item, sent)?;
+            card(reader, shown, board, (place, &item, sent))
+        })?,
+    })
 }
 
 /// The value of the enum `card` holds in `name`.
@@ -127,29 +109,24 @@ fn counts(
     shown: &Shown<'_>,
     count: &PageCounts,
     every: &[(Value, &serde_json::Value)],
-) -> Option<String> {
+) -> Option<Vec<Count>> {
     let searched = shown.searched;
-    let mut out = "<ul class=\"counts\">".to_string();
-    let mut one = |only: Option<&str>, words: &str, many: usize| {
-        let many = reader.shows(&Value::Int(i64::try_from(many).ok()?))?;
-        out.push_str(&format!(
-            "<li><a href=\"{}\"{}>{} <span>{}</span></a></li>",
-            escape_html(&searched.board(shown.page, only, searched.sort.as_deref())),
-            listing::current(searched.only.as_deref() == only),
-            escape_html(words),
-            escape_html(&many)
-        ));
-        Some(())
+    let one = |only: Option<&str>, words: String, many: usize| {
+        Some(Count {
+            to: searched.board(shown.page, only, searched.sort.as_deref()),
+            here: searched.only.as_deref() == only,
+            words,
+            many: reader.shows(&Value::Int(i64::try_from(many).ok()?))?,
+        })
     };
-    one(None, &reader.says(&count.all)?, every.len())?;
+    let mut out = vec![one(None, reader.says(&count.all)?, every.len())?];
     for value in &count.values {
         let many = every
             .iter()
             .filter(|(card, _)| at(card, &count.field) == Some(value.as_str()))
             .count();
         let words = called(&count.words, value, reader.locale, reader.plan)?;
-        one(Some(value), &words, many)?;
+        out.push(one(Some(value), words, many)?);
     }
-    out.push_str("</ul>");
     Some(out)
 }

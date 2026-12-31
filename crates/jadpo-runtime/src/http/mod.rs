@@ -69,6 +69,7 @@ pub mod grants;
 #[cfg(test)]
 mod guarantees;
 mod health;
+mod html;
 pub mod idempotency;
 pub mod identity;
 #[cfg(test)]
@@ -87,6 +88,7 @@ mod moves;
 pub mod oauth_provider;
 mod opens;
 mod pages;
+mod parts;
 pub(crate) mod passkeys;
 mod photo;
 mod price;
