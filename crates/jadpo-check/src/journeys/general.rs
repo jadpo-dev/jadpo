@@ -18,15 +18,16 @@ use super::button::{self, ButtonModel, Look, OneOf};
 use super::components::uses::{Page, UseModel, used};
 use super::form::{FieldModel, required};
 use super::front::{Picture, Section};
+use super::platforms::{self, Platform};
 use super::records::{Chart, Timeline};
-use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, params};
+use super::{LOAD, Named, Reader, Takes, form_address, journeys_in, journeys_on, params};
 use crate::lookups::Lookup;
 use crate::routes::{RouteModel, Segment, path_text};
 use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 20] = [
+pub const ITEMS: [&str; 22] = [
     "path",
     "load",
     "picture",
@@ -47,6 +48,8 @@ pub const ITEMS: [&str; 20] = [
     "actions",
     "component",
     "links",
+    platforms::SUPPORTED,
+    platforms::OVERRIDES,
 ];
 
 /// The address on another site that `member` is, such as a shop's page on a
@@ -137,9 +140,6 @@ const COUNTED: Named = Named {
     example: "GET",
     reason: "A link says how many there are of what it leads to, as one of the app's `GET` routes counts them.",
 };
-
-/// What a page will hold, each a later chunk's.
-const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
 
 /// Whom `shown_to:` names by whether they are signed in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -347,9 +347,14 @@ pub struct PageRead {
     pub problems: Vec<Diagnostic>,
 }
 
-/// The pages one file declares.
+/// The pages one file declares, as the web has them.
+pub fn pages_in(db: &dyn Db, project: Project, file: File) -> &Vec<PageRead> {
+    pages_on(db, project, file, Platform::Web)
+}
+
+/// The pages one file declares, as `platform` has them.
 #[salsa::tracked(returns(ref))]
-pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
+pub fn pages_on(db: &dyn Db, project: Project, file: File, platform: Platform) -> Vec<PageRead> {
     let items = item_tree(db, file);
     if !items.items.iter().any(|item| item.kind == ItemKind::Page) {
         return Vec::new();
@@ -364,14 +369,19 @@ pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
         let Some(Decl::PageDecl(decl)) = tree::decl_at(&source, item.index) else {
             continue;
         };
+        let said = platforms::said(
+            file.path(db),
+            &item.name,
+            platforms::Of::Page,
+            decl.member_list(),
+        );
+        if !said.on.contains(&platform) {
+            continue;
+        }
         let mut reader = Reader {
-            db,
-            project,
-            lookup: &lookup,
-            path: file.path(db),
-            out: Vec::new(),
-            leads: Vec::new(),
-            pictures: Vec::new(),
+            platform,
+            changes: said.changes_on(platform),
+            ..Reader::new(db, project, &lookup, file.path(db))
         };
         let mut read = reader.general(&decl, &item.name);
         read.model = read.model.filter(|_| reader.out.is_empty());
@@ -383,23 +393,31 @@ pub fn pages_in(db: &dyn Db, project: Project, file: File) -> Vec<PageRead> {
     out
 }
 
-/// Every page of the project that reads.
+/// Every page of the project that reads, as the web has it.
 pub fn models(db: &dyn Db, project: Project) -> impl Iterator<Item = &Arc<PageModel>> {
+    models_on(db, project, Platform::Web)
+}
+
+fn models_on(
+    db: &dyn Db,
+    project: Project,
+    platform: Platform,
+) -> impl Iterator<Item = &Arc<PageModel>> {
     project
         .files(db)
         .iter()
-        .flat_map(move |file| pages_in(db, project, *file))
+        .flat_map(move |file| pages_on(db, project, *file, platform))
         .filter_map(|read| read.model.as_ref())
 }
 
 /// The addresses pages lead to that no page of the app is at, or that a
 /// row's field can't fill.
-pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+pub(super) fn link_problems(db: &dyn Db, project: Project, platform: Platform) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     // Each address, and the route that types its placeholders.
     let mut known: Vec<(&[Segment], Option<&str>)> = Vec::new();
     for file in project.files(db) {
-        for read in journeys_in(db, project, *file) {
+        for read in journeys_on(db, project, *file, platform) {
             let Some((segments, _)) = &read.address else {
                 continue;
             };
@@ -409,7 +427,7 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 known.push((form_address(segments), None));
             }
         }
-        for read in pages_in(db, project, *file) {
+        for read in pages_on(db, project, *file, platform) {
             if let Some((segments, _)) = &read.address {
                 known.push((
                     segments,
@@ -420,15 +438,17 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
     }
     let same = |a: &[Segment], b: &[Segment]| path_text(a) == path_text(b);
     let groups = crate::routes::groups(db, project);
-    let asked = questions(db, project);
+    let asked = questions(db, project, platform);
     let leads = project.files(db).iter().flat_map(|file| {
-        let journeys = journeys_in(db, project, *file).iter();
-        let pages = pages_in(db, project, *file).iter();
+        let journeys = journeys_on(db, project, *file, platform).iter();
+        let pages = pages_on(db, project, *file, platform).iter();
         journeys
             .map(|read| &read.leads)
             .chain(pages.map(|read| &read.leads))
     });
-    let every_page = super::site(db, project).iter().map(|site| &site.leads);
+    let every_page = super::every_page::site_on(db, project, platform)
+        .iter()
+        .map(|site| &site.leads);
     for leads in leads.chain(every_page) {
         for (opens, item, span) in leads {
             let Some((_, load)) = known
@@ -436,6 +456,18 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 .find(|(segments, _)| same(segments, &opens.segments))
             else {
                 let written = path_text(&opens.segments);
+                if let Some(name) = elsewhere(db, project, &opens.segments) {
+                    out.push(
+                        Diagnostic::new(
+                            &rule::PAGE_LINK_INVALID,
+                            format!("`{name}` isn't there to open"),
+                        )
+                        .at(span.clone(), "leads nowhere")
+                        .reason("Someone who follows it would be told there is no such page.")
+                        .next(format!("Change or remove it in `platform_overrides:`, or add the platform to `supported_platforms:` in `{name}`")),
+                    );
+                    continue;
+                }
                 let paths: Vec<String> = known.iter().map(|(held, _)| path_text(held)).collect();
                 let near = nearest(&written, paths.iter().map(String::as_str));
                 let problem = Diagnostic::new(
@@ -546,8 +578,36 @@ pub(super) fn link_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
-    out.extend(super::every_page::search_problem(db, project));
+    out.extend(super::every_page::search_problem(db, project, platform));
     out
+}
+
+/// The page at `address` on some platform, for one it isn't on.
+fn elsewhere<'db>(db: &'db dyn Db, project: Project, address: &[Segment]) -> Option<&'db String> {
+    let at = path_text(address);
+    platforms::platforms(db, project)
+        .iter()
+        .find_map(|platform| {
+            project.files(db).iter().find_map(|file| {
+                let journeys = journeys_on(db, project, *file, *platform).iter();
+                let mut journeys = journeys.map(|read| {
+                    let form = read
+                        .model
+                        .as_ref()
+                        .is_some_and(|model| model.form.is_some());
+                    (&read.name, &read.address, form)
+                });
+                let pages = pages_on(db, project, *file, *platform).iter();
+                let mut pages = pages.map(|read| (&read.name, &read.address, false));
+                let mut is = |(_, held, form): &(&String, &Option<(Vec<Segment>, Span)>, bool)| {
+                    held.as_ref().is_some_and(|(held, _)| {
+                        path_text(held) == at || *form && path_text(form_address(held)) == at
+                    })
+                };
+                let found = journeys.find(&mut is).or_else(|| pages.find(&mut is))?;
+                Some(found.0)
+            })
+        })
 }
 
 /// Whether two values name a record of the same entity: a field that points
@@ -581,10 +641,14 @@ fn chosen_one(field: &FieldModel) -> bool {
 
 /// Every question the pages of the app ask of someone on their own, by the
 /// page's address, with the route it is an answer to.
-fn questions(db: &dyn Db, project: Project) -> Vec<(Vec<Segment>, &String, &FieldModel)> {
+fn questions(
+    db: &dyn Db,
+    project: Project,
+    platform: Platform,
+) -> Vec<(Vec<Segment>, &String, &FieldModel)> {
     let mut out = Vec::new();
     let files = project.files(db).iter();
-    let journeys = files.flat_map(|file| journeys_in(db, project, *file));
+    let journeys = files.flat_map(|file| journeys_on(db, project, *file, platform));
     for model in journeys.filter_map(|read| read.model.as_ref()) {
         if let Some(form) = &model.form {
             let at = form_address(&model.segments).to_vec();
@@ -602,7 +666,7 @@ fn questions(db: &dyn Db, project: Project) -> Vec<(Vec<Segment>, &String, &Fiel
             );
         }
     }
-    for model in models(db, project) {
+    for model in models_on(db, project, platform) {
         let Shows::Record { buttons, .. } = &model.shows else {
             continue;
         };
@@ -708,7 +772,7 @@ impl<'a> Reader<'a> {
         let boards = decl.kind().is_some_and(|word| word.text() == "board");
         let items = match boards {
             true => self.items(decl.member_list(), "a board", &board::ITEMS, &board::LATER),
-            false => self.items(decl.member_list(), "a page", &ITEMS, &LATER),
+            false => self.items(decl.member_list(), "a page", &ITEMS, &[]),
         };
         let get = |item: &str| {
             items
@@ -1919,7 +1983,7 @@ impl<'a> Reader<'a> {
             (false, None) => &["goes_to", "button"],
         };
         let mut out: Vec<Link> = Vec::new();
-        for (name, entry) in tree::members(member.block()) {
+        for (name, entry) in self.members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
                 continue;
             };

@@ -3921,6 +3921,14 @@ chosen from the plan and never by what a client sends. Proved by
 `crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
 `drawn_lists.rs`.
 
+**Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
+`journeys/platforms.rs` reads both items into changes to blocks, each a place in
+the file, and the page `Reader` applies them whenever it reads a block, so a
+problem in what differs is where it is written. `pages_on`, `journeys_on` and
+`site_on` read a page as one platform has it, and `merged` says each problem once.
+`pages_in`, `journeys_in` and `site` are the web's, which is all the plan and the
+runtime read.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each

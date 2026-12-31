@@ -10,7 +10,8 @@ use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
 use super::general::{Link, Listing};
-use super::{LOAD, Reader, pages_in, params};
+use super::platforms::platforms;
+use super::{LOAD, Reader, pages_on, params};
 use crate::routes::RouteModel;
 use crate::tree;
 use crate::types::Ty;
@@ -249,12 +250,16 @@ pub fn unused_pictures(db: &dyn Db, project: Project) -> Vec<&String> {
     let used: BTreeSet<&String> = project
         .files(db)
         .iter()
-        .flat_map(|file| pages_in(db, project, *file))
+        .flat_map(|file| {
+            let platforms = platforms(db, project).iter();
+            platforms.flat_map(|platform| pages_on(db, project, *file, *platform))
+        })
         .flat_map(|read| &read.pictures)
         .chain(super::components::reads(db, project).flat_map(|read| &read.pictures))
         .chain(
-            super::every_page::site(db, project)
+            platforms(db, project)
                 .iter()
+                .flat_map(|platform| super::every_page::site_on(db, project, *platform))
                 .flat_map(|site| &site.pictures),
         )
         .collect();

@@ -8,14 +8,14 @@ use jadpo_syntax::ast::{self, AstNode, Expr};
 
 use super::button::{self, ButtonModel, Moves};
 use super::general::{Listing, Opens};
-use super::{Reader, holds};
+use super::{Reader, holds, platforms};
 use crate::lookups::Name;
 use crate::routes::{RouteModel, Segment};
 use crate::tree;
 use crate::types::{Def, Ty, TypeView, transition_key};
 
 /// What a `board` holds.
-pub(super) const ITEMS: [&str; 13] = [
+pub(super) const ITEMS: [&str; 15] = [
     "path",
     "load",
     "refresh_on",
@@ -29,10 +29,12 @@ pub(super) const ITEMS: [&str; 13] = [
     "goes_to",
     "actions",
     "links",
+    platforms::SUPPORTED,
+    platforms::OVERRIDES,
 ];
 
-/// What a board will hold, each a later chunk's.
-pub(super) const LATER: [&str; 3] = ["component", "supported_platforms", "platform_overrides"];
+/// What a board will hold, a later chunk's.
+pub(super) const LATER: [&str; 1] = ["component"];
 
 /// The cards of a board.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

@@ -435,6 +435,14 @@ them to be built without waiting for a look at each (2026-12-28).
   offline is sent after the browser has been closed and opened again, and one
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
+- [ ] **PG22 A page as data** `opus · high`, the first part of phone apps: a
+  page's address also answers with its values, words, choices and buttons as
+  data, for an app that asks, after the same sign-in, policy and refusals as its
+  HTML. It is what `platform_overrides:` leaves on the platform that asks. Done
+  when every page the tests draw says the same as data as it does as HTML.
+  After it: signing in and sending from an app, then an app for each phone.
+  Rows: area 22, "Phone apps drawn from an app's pages", "Words that differ on a
+  platform".
 
 ## Analytics
 
@@ -479,8 +487,7 @@ release says anything about consent.
 
 ## Without a chunk yet
 
-- **Phone apps from the same pages**, with `supported_platforms:` and
-  `platform_overrides:`, and a website built apart from its backend.
+- **A website built apart from its backend.**
 - **A database swapped behind a running native server.** A store keeps the
   name of each extension's type (`vector`, `geography`) by its number for as
   long as it lives, natively the life of the process. If its address comes to

@@ -285,6 +285,47 @@ fn a_whole_form_has_no_problems() {
     assert_eq!(with(&[]), Vec::<String>::new());
 }
 
+/// A step is asked differently on a platform, and the form there is still held
+/// to everything its route needs.
+#[test]
+fn a_step_and_a_refusal_differ_on_a_platform() {
+    let differs = |inside: &str| {
+        with(&[(
+            "    form: {\n",
+            &format!(
+                "    platform_overrides: {{\n        android: {{ form: {inside} }}\n    }}\n\n    form: {{\n"
+            ),
+        )])
+    };
+    assert_eq!(
+        differs("{ steps: { bicycle: { fields: [bicycle] } } }"),
+        Vec::<String>::new()
+    );
+    let found = differs("{ steps: { bicycle: { fields: [note] } } }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("journey.form_field_missing: On Android, ")
+            && found[0].contains("`bicycle`"),
+        "{found:#?}"
+    );
+    assert_eq!(
+        differs("{ if_refused: { MechanicBusy: { back_to: bicycle } } }"),
+        Vec::<String>::new()
+    );
+    let found = differs("{ if_refused: { MechanicBusy: none } }");
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("journey.form_refusal: On Android, "),
+        "{found:#?}"
+    );
+    assert_eq!(
+        differs("{ on_submit: POST /api/repairs }"),
+        [format!(
+            "{JOURNEY} page.platform_invalid: `form.on_submit` can't differ between platforms"
+        )]
+    );
+}
+
 /// The problems when the mechanic is drawn by a component declared with
 /// `takes` and the script `script`.
 fn drawn_by(takes: &str, script: &str) -> Vec<String> {
