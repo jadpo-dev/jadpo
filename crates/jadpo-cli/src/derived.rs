@@ -30,15 +30,18 @@ use crate::help::VERSION;
 /// Each API's OpenAPI document, then the text its clients show for the
 /// failures it answers with, one file for each supported locale
 /// ([`crate::failure_text`]), all written to `build/openapi/`.
-pub fn openapi(
-    db: &dyn jadpo_db::Db,
-    project: jadpo_db::Project,
-    title: &str,
-) -> Vec<(String, jadpo_graph::json::Value)> {
-    let mut files = jadpo_check::routes::openapi::documents(db, project, title);
+pub fn openapi(db: &dyn jadpo_db::Db, project: jadpo_db::Project) -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = jadpo_check::routes::openapi::written(db, project)
+        .iter()
+        .map(|written| (written.api.clone(), written.text.clone()))
+        .collect();
     // Only once the routes read cleanly, as the documents themselves are.
     if !files.is_empty() {
-        files.extend(crate::failure_text::documents(db, project));
+        files.extend(
+            crate::failure_text::documents(db, project)
+                .into_iter()
+                .map(|(name, document)| (name, document.to_document())),
+        );
     }
     files
 }
@@ -207,16 +210,18 @@ const DIAGNOSTICS: &str = "build/diagnostics/errors.json";
 /// The schema and query reports (areas 5, 6 and 14; chunk T4):
 /// `build/report/database.md` and `queries.md`, each with a `.json` twin,
 /// for a project with no errors, since a query or a body that doesn't
-/// check leaves the counts unknown.
+/// check leaves the counts unknown. `plan` is the project's own, with or
+/// without its backfills.
 pub fn database_and_queries(
     db: &dyn jadpo_db::Db,
     project: jadpo_db::Project,
     graph: &Graph,
+    plan: &jadpo_plan::Plan,
 ) -> Vec<(String, String)> {
     let database = jadpo_check::data::report::database(db, project);
-    let queries = crate::query_report::report(db, project, graph);
+    let queries = crate::query_report::report(db, project, graph, plan);
     vec![
-        (DATABASE[0].to_string(), database.markdown),
+        (DATABASE[0].to_string(), database.markdown.clone()),
         (DATABASE[1].to_string(), database.json.to_document()),
         (DATABASE[2].to_string(), queries.markdown),
         (DATABASE[3].to_string(), queries.json.to_document()),
@@ -275,7 +280,7 @@ pub fn write(
     root: &Path,
     graph: &Graph,
     stamp: &Stamp,
-    openapi: &[(String, jadpo_graph::json::Value)],
+    openapi: &[(String, String)],
     permissions: Option<&jadpo_check::policy::report::Report>,
     surfaces: &[(String, String)],
 ) -> Result<Vec<String>, Box<Diagnostic>> {
@@ -301,8 +306,8 @@ pub fn write(
         ),
     ];
     // One OpenAPI document per API (area 7), once its routes read cleanly.
-    for (api, document) in openapi {
-        files.push((format!("build/openapi/{api}.json"), document.to_document()));
+    for (api, text) in openapi {
+        files.push((format!("build/openapi/{api}.json"), text.clone()));
     }
     // Who may do what to every entity (area 9), once policy reads cleanly.
     if let Some(report) = permissions {

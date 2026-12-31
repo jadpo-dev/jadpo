@@ -192,8 +192,8 @@ pub(crate) fn migration_json(
         }
         let number = json_number(json_types, ty);
         migration_json.push(MigrationJson {
-            migration: stored.migration,
-            field: stored.field,
+            migration: stored.migration.clone(),
+            field: stored.field.clone(),
             number: u32::try_from(number).unwrap_or(u32::MAX),
         });
     }

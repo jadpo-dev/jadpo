@@ -72,10 +72,19 @@ impl Loaded {
         if &folder != project.folder(db) {
             project.set_folder(db).to(folder);
         }
-        let committed =
-            assembled.layout == Layout::Project && crate::load::has_a_commit(&self.root);
-        if committed != project.committed(db) {
-            project.set_committed(db).to(committed);
+        // Git is asked again only when it stands somewhere else, or can't be
+        // seen to stand where it did.
+        let head = match assembled.layout {
+            Layout::Project => crate::load::head(&self.root),
+            Layout::Loose => None,
+        };
+        if head.is_none() || head != self.head {
+            let committed =
+                assembled.layout == Layout::Project && crate::load::has_a_commit(&self.root);
+            if committed != project.committed(db) {
+                project.set_committed(db).to(committed);
+            }
+            self.head = head;
         }
         self.unreadable = assembled.unreadable;
         self.links = assembled.links;

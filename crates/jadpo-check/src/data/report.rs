@@ -19,7 +19,7 @@ use crate::lookups::Lookup;
 use crate::types::{Ty, TypeView};
 
 /// A report: its Markdown and its JSON twin.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub markdown: String,
     pub json: Value,
@@ -414,6 +414,7 @@ pub fn statement_name(read: &StatementRead) -> String {
 
 /// The schema report: every store's tables, each column and each key and
 /// index with why it exists, an index with the queries that read it.
+#[salsa::tracked(returns(ref))]
 pub fn database(db: &dyn Db, project: Project) -> Report {
     let schema = schema(db, project);
     let reads = reads(db, project);
