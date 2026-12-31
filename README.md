@@ -3,10 +3,10 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16073/badge)](https://www.bestpractices.dev/projects/16073)
 [![OpenSSF Baseline](https://www.bestpractices.dev/projects/16073/baseline)](https://www.bestpractices.dev/projects/16073)
 
-Jadpo is an experimental programming language for web backends that a
-coding agent writes and a person reviews. Data, HTTP routes, sign-in,
-permissions, outside services and background work are declared in the
-language, so the compiler can check them together and answer the review
+Jadpo is an experimental programming language for web apps that a coding
+agent writes and a person reviews. Data, HTTP and WebSocket routes, web
+pages, sign-in, permissions, outside services and background work are
+declared in the language, so the compiler can check them together and answer the review
 questions: what can this app do, who can do it, and what can it reach?
 
 ## What the compiler catches

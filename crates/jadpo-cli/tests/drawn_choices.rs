@@ -595,6 +595,7 @@ fn what_there_is_to_choose_depends_on_an_earlier_answer() {
     // refusal's own words beside it.
     let dropped = at(&asked(RUST), 404, "Which colour?");
     has(&dropped, &["We stopped making that colour.", "Mill Lane"]);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -615,6 +616,7 @@ fn a_changed_answer_asks_again_for_what_depended_on_it() {
     let html = at(&html, 200, "Which colour?");
     let kept = go(&root, TOTE, &html, &[("dye_id", MOSS)], "next");
     has(&at(&kept, 200, "Is that right?"), &["Moss", "Large"]);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -629,6 +631,7 @@ fn a_choice_is_never_drawn_for_an_answer_nobody_gave() {
     // One that could be a colour, and isn't one here.
     let sent = [("dye_id", SMALL), ("street", "Mill Lane")];
     at(&go(&root, TOTE, &html, &sent, "next"), 422, "Which colour?");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -666,6 +669,7 @@ fn what_someone_agrees_to_is_sent_as_it_was_shown() {
         );
         has(&at(&sent, sent.status, "Is that right?"), &["£40.00"]);
     }
+    crate::page_quality::hold();
 }
 
 /// `FILES`, where what a coat costs depends on how soon it is wanted too.
@@ -758,6 +762,7 @@ fn what_someone_agrees_to_depends_on_an_answer_no_address_can_hold() {
         let sent = go(&root, TOTE, &html, &[], "send");
         assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
     }
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -772,6 +777,7 @@ fn what_a_browser_keeps_is_made_to_show_what_it_comes_to() {
             .any(|(name, value)| name == "set-cookie" && value.starts_with(TOTE));
         assert!(kept, "{:?}", checked.headers);
     }
+    crate::page_quality::hold();
 }
 
 /// The coats, as `jadpo dev` serves them, or built for `target`.
@@ -962,6 +968,7 @@ fn a_page_asks_for_what_depends_on_an_answer() {
     let html = at(&other, 200, "Harbour coat");
     has(&html, &["Slate"]);
     assert!(!html.contains("Moss"), "{html}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -983,6 +990,7 @@ fn jadpo_dev_sells_a_coat() {
         let reply = dev.send(method, path, headers, body);
         (reply.status, reply.body().to_string())
     });
+    crate::page_quality::hold();
 }
 
 /// Every colour there is, with the coat it is a colour of; Rust was dropped,
@@ -1140,6 +1148,7 @@ fn a_page_opens_with_what_a_row_had_chosen() {
     assert!(!html.contains("Mill Lane"), "{html}");
     let html = at(&open("/purchases?dye_id=mauve"), 200, "Which colour?");
     assert!(!html.contains(" checked"), "{html}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -1188,4 +1197,5 @@ fn a_page_opens_with_its_first_choice_made() {
     let html = open(&format!("{COAT}?dye_id={SLATE}"));
     has(&html, &[&format!("value=\"{SLATE}\" checked")]);
     assert_eq!(html.matches(" checked").count(), 1, "{html}");
+    crate::page_quality::hold();
 }

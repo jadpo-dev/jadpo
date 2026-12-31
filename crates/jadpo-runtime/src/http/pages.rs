@@ -2475,8 +2475,13 @@ impl Around {
         }
         if !side.is_empty() {
             let side: String = side.into_iter().map(|(link, _)| link).collect();
+            // The header may have links too, so a screen reader is told which
+            // are these.
+            let named = own(site, "page_menu", locale)
+                .map(|menu| format!(" aria-label=\"{menu}\""))
+                .unwrap_or_default();
             top.push_str(&format!(
-                "<nav class=\"sidebar\"><ul class=\"nav\">{side}</ul></nav>"
+                "<nav class=\"sidebar\"{named}><ul class=\"nav\">{side}</ul></nav>"
             ));
         }
         let mut foot = String::new();

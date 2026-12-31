@@ -249,6 +249,7 @@ fn a_rows_button_acts_on_that_row() {
         &[("_press".to_string(), "each.pack".to_string())],
     );
     assert_eq!(sent.status, 400);
+    crate::page_quality::hold();
 }
 
 /// What a button makes of its row is drawn ahead, in a list and in a table.
@@ -313,4 +314,5 @@ fn what_a_row_will_be_is_drawn_ahead() {
         has(then, &["Tent &lt;big&gt;", says]);
         assert!(!then.contains("Anvil"), "{then}");
     }
+    crate::page_quality::hold();
 }

@@ -68,7 +68,14 @@ struct Served {
 }
 
 impl Served {
+    /// The workshop with its repairs.
     fn new(root: &Path, variables: &[(&str, &str)]) -> Served {
+        let served = Served::start(root, variables);
+        served.rows(&repairs());
+        served
+    }
+
+    fn start(root: &Path, variables: &[(&str, &str)]) -> Served {
         let loaded = jadpo_db::load(root);
         let steps = jadpo_check::data::migrations::store_steps(
             jadpo_check::data::migrations::migrations(&loaded.db, loaded.project),
@@ -81,7 +88,7 @@ impl Served {
         for (name, value) in variables {
             host = host.variable(name, value);
         }
-        let served = Served {
+        Served {
             runtime: Runtime::new().expect("a runtime"),
             program: Program::new(prepared),
             host,
@@ -89,9 +96,7 @@ impl Served {
             url,
             _databases: databases,
             _copy: copy,
-        };
-        served.rows(&repairs());
-        served
+        }
     }
 
     fn rows(&self, sql: &str) -> Vec<Vec<SqlValue>> {
@@ -373,6 +378,63 @@ fn an_app_without_the_line_or_a_deployment_that_says_false_keeps_nothing() {
     assert!(served.events().is_empty());
     assert_eq!(served.command(&root, &[])["visits"], 0);
     assert!(served.screen(&root, &[]).contains("Nothing was counted"));
+}
+
+/// A shop with no page and no form, only an API.
+const API_ONLY: &[(&str, &str)] = &[
+    (
+        "app.jadpo",
+        "application {\n    analytics: true\n    connections: {\n        main: {\n            driver: Driver.postgres\n            url: config.database_url\n        }\n    }\n}\n",
+    ),
+    (
+        "config.jadpo",
+        "config {\n    database_url: PostgresUrl\n}\n",
+    ),
+    (
+        "policy.jadpo",
+        "use shop\n\npolicy {\n    actions: {\n        shop.place_order: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/shop/types/placed.jadpo",
+        "/// An order that was placed.\ntype Placed = Output {\n    id: Uuid\n}\n",
+    ),
+    (
+        "domains/shop/entities/order.jadpo",
+        "/// An order.\nentity Order {\n    id: Uuid\n\n    policy: {\n        create: [Access.public]\n        read: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/shop/actions/place_order.jadpo",
+        "use shop/entities { Order }\nuse shop/types { Placed }\n\n/// Places an order.\naction place_order() -> Placed {\n    var order: Order = Order.create {\n        set: {}\n    }\n    return Placed {\n        id: order.id\n    }\n}\n",
+    ),
+    (
+        "domains/shop/routes/shop.jadpo",
+        "use shop/actions { place_order }\nuse shop/types { Placed }\n\n/// The shop.\nroutes Shop {\n    prefix: /shop\n\n    /// Places an order.\n    POST /orders {\n        output: Placed\n        status: SuccessStatus.created\n        authentication: RouteAuthentication.none\n        run: place_order()\n    }\n}\n",
+    ),
+];
+
+#[test]
+fn an_app_with_no_page_is_counted_too() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let dir = tempdir::Dir::new("analytics-api");
+    let root = dir.path();
+    for (path, text) in API_ONLY {
+        write(root, path, text);
+    }
+    for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
+        let done = jadpo(root, args);
+        assert_eq!(done.code, 0, "{args:?}: {}{}", done.stdout, done.stderr);
+    }
+    let served = Served::start(root, &[]);
+    let ordered = served.answer(&browser(1, "POST", "/shop/orders", ""));
+    assert_eq!(ordered.status, 201, "{ordered:?}");
+    let events = served.events();
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(
+        (&events[0]["kind"], &events[0]["status"]),
+        (&json!("route"), &json!(201))
+    );
 }
 
 #[test]

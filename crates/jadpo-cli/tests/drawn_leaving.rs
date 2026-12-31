@@ -140,6 +140,7 @@ fn a_page_names_the_one_site_it_may_leave_for() {
         policy.contains("; form-action 'self' https://pay.test; "),
         "{policy}"
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -181,6 +182,7 @@ fn a_button_leaves_for_that_site_and_nowhere_else() {
         assert_eq!(stayed.status, 303);
         assert_eq!(header(&stayed, "location"), Some(order("99").as_str()));
     }
+    crate::page_quality::hold();
 }
 
 /// A stand-in on this machine will do while the app is made; any other
@@ -203,6 +205,7 @@ fn only_a_stand_in_on_this_machine_may_go_without_https() {
     let page = get_with(&shop.root, &order("03"), &[]);
     let policy = header(&page, "content-security-policy").expect("a policy");
     assert!(policy.contains("; form-action 'self'; "), "{policy}");
+    crate::page_quality::hold();
 }
 
 /// A page that has Jadpo's script as well keeps the policy that lets it run,
@@ -265,6 +268,7 @@ fn a_page_with_the_script_leaves_for_that_site_too() {
             Some("https://pay.test/pay/1?a=b")
         );
     }
+    crate::page_quality::hold();
 }
 
 /// Another site's page can't send anyone off either.
@@ -285,4 +289,5 @@ fn another_site_cant_press_it() {
         assert_eq!(answered.status, 403);
         assert_eq!(header(&answered, "location"), None);
     }
+    crate::page_quality::hold();
 }

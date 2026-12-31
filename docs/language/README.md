@@ -1,6 +1,6 @@
 # Jadpo language specification
 
-Jadpo is an experimental, statically typed language for web backends written
+Jadpo is an experimental, statically typed language for web apps, written
 mainly by LLMs and reviewed by people. These 22 decided areas define the
 language. They take precedence over introductions and teaching examples.
 The [project README](../../README.md) explains the purpose, capabilities,

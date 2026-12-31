@@ -393,6 +393,19 @@ script on every page and helps people who already know the app.
 | Which are left to `app.css` or a script | A circle that opens a page, a title letter by letter, a marker sliding down a sidebar, a picture flying to its place, a line drawing itself, and a card lifted when it is pointed at, which is one line of CSS. |
 | How movement is asked for | `theme: { motion: { pages: lists: sections: } }` for what Jadpo draws, and `data-motion` in a component. Nothing moves unasked. |
 
+## Made for everyone (chunk PG19)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where Jadpo's own pages are checked | In the tests that draw them, so each new kind of page is held to it with nothing to add. `crates/jadpo-cli/tests/page_quality.rs` keeps every page a test is sent. |
+| Whether anything is timed | Nothing. A busy machine would fail a page that is right. Sizes, and what a page waits for, are the same every time. |
+| How large a page may be | 60 KB compressed, and 20 KB for its style. The largest a test draws is well under both, and either number is one line to change. |
+| What finds the faults | axe-core, at one version, kept by its hash. By its makers' own count such checks find a little over half of what is wrong, so a person still tries a page. |
+| What is refused in an app's component | Only what is never right: a picture, a question or something to press with no words, and a `tabindex` above 0. An error, not a warning, since the fix is a few words. |
+| What isn't, yet | What an app's CSS and scripts do, which only a browser can tell. |
+| How much a component may load at once | 1,000 KB of the app's own pictures, as much as one may be. `loading="lazy"` leaves one out. |
+| A photo someone sent | It has room kept in a shape of 4 by 3 until it arrives, since Jadpo doesn't keep a file's width and height. One of another shape still moves what is under it a little. |
+
 ## Showing a result at once, and longer offline (chunk PG20)
 
 Richard asked for a way to say whether a press has to be confirmed first, and

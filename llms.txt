@@ -1,6 +1,6 @@
 # Jadpo
 
-> An experimental, statically typed programming language for web backends written mainly by LLMs and reviewed by people. The compiler and runtime are written in Rust, with interpreted development and compiled native and WebAssembly deployables.
+> An experimental, statically typed programming language for web apps, written mainly by LLMs and reviewed by people. The compiler and runtime are written in Rust, with interpreted development and compiled native and WebAssembly deployables.
 
 This is a reading index, not the language specification or a guarantee of automatic retrieval. Follow the linked pages for rules and implementation status. Decided does not mean built. Do not infer the language from the README or a small example alone.
 
@@ -24,7 +24,8 @@ The reference is on the site, one page per topic, in these groups. Open the page
 
 - [Language](https://jadpo.dev/docs/language.md): How a Jadpo program is laid out and written: its types, logic, failures and standard library.
 - [Data](https://jadpo.dev/docs/storing-data.md): What an app stores and how it reads and writes it: entities, migrations, queries, personal data and location.
-- [APIs](https://jadpo.dev/docs/apis.md): What an app answers: its routes, who is calling them and what each caller may do.
+- [APIs and live connections](https://jadpo.dev/docs/apis.md): What an app answers: its HTTP and WebSocket routes, who is calling them and what each caller may do.
+- [Pages](https://jadpo.dev/docs/pages.md): The web pages an app draws for itself: forms, lists, boards, what people see at each stage, and how it all looks.
 - [Background work](https://jadpo.dev/docs/jobs-and-events.md): What runs outside a request: schedules, batches, events, and what happens when a delivery fails.
 - [Built-in services](https://jadpo.dev/docs/built-in-services.md): What Jadpo gives an app without a package: email, files, flags, rate limits, search, audit, AI and more.
 - [External services](https://jadpo.dev/docs/external-services.md): Another company's API from your app: connecting to it, calling it, receiving from it, and using packages.

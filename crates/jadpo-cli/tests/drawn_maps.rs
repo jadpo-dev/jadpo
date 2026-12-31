@@ -204,6 +204,7 @@ fn a_list_has_a_place_for_each_row_that_has_one() {
         policy.contains("connect-src 'self' https://tiles.openfreemap.org; worker-src 'self'"),
         "{policy}"
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -213,10 +214,12 @@ fn a_record_has_its_own_place() {
         map(&html),
         "<a href=\"https://www.openstreetmap.org/?mlat=55.9496&amp;mlon=-3.1909#map=16/55.9496/-3.1909\" rel=\"noreferrer\" data-at=\"-3.1909,55.9496\">Open a map</a>"
     );
+    crate::page_quality::hold();
 }
 
 #[test]
 fn a_record_that_isnt_anywhere_has_no_map() {
     let (html, _) = page("/shops/3");
     assert!(!html.contains("class=\"map\""), "{html}");
+    crate::page_quality::hold();
 }

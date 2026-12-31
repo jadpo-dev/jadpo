@@ -381,6 +381,7 @@ fn a_browser_keeps_what_its_first_press_made() {
         &["There are none of those left."],
     );
     assert_eq!(header(&refused, "set-cookie"), [kept.as_str()]);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -424,6 +425,7 @@ fn a_page_of_words_is_drawn() {
             "<div class=\"accordion\"><details><summary><h2>How it began</h2></summary><div><p>With clay.</p><p>And a wheel.</p></div></details></div>",
         ],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -477,6 +479,7 @@ fn a_press_that_worked_is_told_once() {
             .join(";")
             .contains("jadpo_done")
     );
+    crate::page_quality::hold();
 }
 
 /// A PNG `width` by `height` pixels, which is all of it that is read, as a
@@ -604,6 +607,7 @@ fn a_front_page_is_drawn_with_its_pictures_and_records() {
     let picture = opened(&root, address, "");
     assert_eq!(picture.status, 200);
     assert_eq!(picture.body, jadpo_db::picture_bytes(&icon));
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -638,6 +642,7 @@ fn every_page_has_the_same_top_and_foot() {
         &html,
         &["<header class=\"site\">", "<footer class=\"foot\">"],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -675,6 +680,7 @@ fn notices_take_turns_and_a_footer_has_headings() {
             "<script",
         ],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -709,6 +715,7 @@ fn what_is_no_more_use_is_let_go_of() {
             answered.status
         );
     }
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -746,6 +753,7 @@ fn a_form_is_sent_with_what_is_kept() {
     );
     let html = at(&page, 200, "We&#39;re packing it");
     has(&html, &["<ul class=\"rows\">", "<span>Chutney</span>"]);
+    crate::page_quality::hold();
 }
 
 /// The picnic with a page of words, and a header that says how many pots are
@@ -833,6 +841,7 @@ fn a_link_on_every_page_says_how_many_there_are() {
         &at(&opened(&root, "/hamper", ""), 200, "Your hamper is empty"),
         &plain,
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -848,6 +857,7 @@ fn a_link_that_counts_none_says_no_number() {
         &at(&opened(&root, "/", &mine), 200, "Pots"),
         &[">Hamper</a>"],
     );
+    crate::page_quality::hold();
 }
 
 /// The picnic in two languages, with a way round it on every page.
@@ -946,7 +956,7 @@ fn every_page_has_a_way_round() {
             "<form method=\"get\" action=\"/\" role=\"search\" class=\"search\"><input type=\"search\" name=\"words\" aria-label=\"Search\" placeholder=\"Search\">",
             // The side's links are in a narrow screen's menu too.
             "<li><a href=\"/\">All pots</a></li><li class=\"aside\"><a href=\"/hamper\">Hamper</a></li>",
-            "<nav class=\"sidebar\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
+            "<nav class=\"sidebar\" aria-label=\"Menu\"><ul class=\"nav\"><li><a href=\"/hamper\">Hamper</a></li><li><a href=\"/about\" aria-current=\"page\">About</a></li></ul></nav><main id=\"main\">",
             "<nav class=\"breadcrumbs\" aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">All pots</a></li></ol></nav><h1>",
             "<input type=\"hidden\" name=\"back\" value=\"/about\"><button type=\"submit\" name=\"to\" value=\"en-GB\" lang=\"en-GB\" aria-current=\"true\">British English</button><button type=\"submit\" name=\"to\" value=\"en-US\" lang=\"en-US\">American English</button></form></footer>",
         ],
@@ -954,6 +964,7 @@ fn every_page_has_a_way_round() {
     // Nothing is above the first page.
     let first = at(&opened(&root, "/", ""), 200, "Pots");
     assert!(!first.contains("breadcrumbs\" aria"));
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -977,6 +988,7 @@ fn a_front_page_that_no_link_names_is_called_home() {
         &html,
         &["aria-label=\"Breadcrumbs\"><ol><li><a href=\"/\">Home</a></li></ol></nav><h1>"],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -1032,4 +1044,5 @@ fn a_picked_language_is_kept() {
     ];
     let elsewhere = posted_with(&root, "/_jadpo/language", &headers, "to=en-US&back=%2F");
     assert_eq!(elsewhere.status, 403);
+    crate::page_quality::hold();
 }

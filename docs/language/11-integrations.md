@@ -12566,6 +12566,8 @@ to add a device.
    derivation, the range Matter allows. The pairing fails as `wrong_code` only
    when the device's answer shows that its passcode is a different one. A device
    that refuses before that has said nothing about the code.
+   When several devices were tried, the pairing fails for the reason that says
+   most about the code, so one that didn't answer never hides a wrong code.
 3. **Arming the fail-safe.** The device agrees to undo everything unless
    pairing finishes within 60 seconds.
 4. **Checking the device** ([Attestation](#attestation), [The trust

@@ -1,8 +1,8 @@
 # What Jadpo is, and setting up
 <!-- topic: learn-setting-up -->
 
-Jadpo is a programming language for web backends: the server side of an
-app, which keeps its data and answers its HTTP requests. Coding agents
+Jadpo is a programming language for web apps: the server that keeps the
+data and answers requests, and pages too if you want them. Coding agents
 write most Jadpo, and people review it.
 
 By the end of this page you'll have the `jadpo` command on your machine

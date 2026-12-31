@@ -541,4 +541,5 @@ fn jadpo_dev_draws_a_component_and_answers_its_calls() {
     let answered: Vec<u16> = (0..21).map(report).collect();
     assert_eq!(answered[..20], [202; 20]);
     assert_eq!(answered[20], 429);
+    crate::page_quality::hold();
 }
