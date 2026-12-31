@@ -33,7 +33,7 @@ use jadpo_std::{LocalePlan, Runs};
 use jadpo_value::Validator;
 use jadpo_value::shape::Shape;
 
-use crate::http::{App, Routes};
+use crate::http::{App, MapLibrary, Routes};
 use crate::{JsonCodecs, Started};
 
 /// A runtime plan loaded on one thread: see the module.
@@ -48,6 +48,7 @@ pub struct Loaded {
     routes: Routes,
     font: Option<&'static [u8]>,
     script: Option<&'static str>,
+    map: Option<&'static MapLibrary>,
 }
 
 impl Loaded {
@@ -91,6 +92,7 @@ impl Loaded {
             routes,
             font: None,
             script: None,
+            map: None,
         }
     }
 
@@ -103,6 +105,12 @@ impl Loaded {
     /// With `script`, the script some of its pages are sent (area 22).
     pub fn with_script(mut self, script: Option<&'static str>) -> Loaded {
         self.script = script;
+        self
+    }
+
+    /// With `map`, what draws the maps on its pages (area 22).
+    pub fn with_map(mut self, map: Option<&'static MapLibrary>) -> Loaded {
+        self.map = map;
         self
     }
 
@@ -143,6 +151,7 @@ impl Loaded {
             trie: Some(&self.routes),
             font: self.font,
             script: self.script,
+            map: self.map,
             events: Some(&plan.events),
             event_numbers: &plan.json.events,
             batches: &plan.batches,
@@ -201,6 +210,9 @@ pub struct Plan<'a> {
     /// The script some of its pages are sent ([`crate::http::SCRIPT`]), in a
     /// program that has such a page.
     pub script: Option<&'static str>,
+    /// What draws a map ([`crate::http::MAP`]), in a program with a page that
+    /// has one.
+    pub map: Option<&'static MapLibrary>,
     /// The program's subscribers, and each event type's number in the JSON
     /// table.
     pub events: Option<&'a EventsPlan>,
@@ -287,6 +299,7 @@ impl Plan<'static> {
         trie: None,
         font: None,
         script: None,
+        map: None,
         events: None,
         event_numbers: &[],
         batches: &[],

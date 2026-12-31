@@ -5,7 +5,11 @@
 use std::cell::RefCell;
 
 use jadpo_check::journeys::SettingValue;
-use jadpo_check::journeys::components::{self, parts, uses::UseModel};
+use jadpo_check::journeys::components::{
+    self,
+    parts::{self, Part},
+    uses::UseModel,
+};
 use jadpo_check::lookups::Name;
 use jadpo_check::translations::{analyse, page_key};
 use jadpo_db::{Db, Project};
@@ -105,15 +109,19 @@ impl<'a> Components<'a> {
             more: None,
             none: None,
             calls,
-            script: self.script(used, read)?,
+            script: match read.script {
+                Some(_) => Some(self.script(used, read)?),
+                None => None,
+            },
         })
     }
 
-    /// The app's own card for each `item`; `None` when Jadpo draws it, or
-    /// nothing this deployable serves lists it.
-    pub(crate) fn card(&self, item: &str) -> Option<PageCard> {
+    /// The app's own `part` for each `item`, which is empty for one that is
+    /// given nothing; `None` when Jadpo draws it, or nothing this deployable
+    /// serves shows it.
+    pub(crate) fn part(&self, part: Part, item: &str) -> Option<PageCard> {
         let (db, project) = (self.db, self.project);
-        let read = parts::card_of(db, project, item)?;
+        let read = parts::part_of(db, project, part, item)?;
         let model = read.model.as_ref()?;
         let template = Name::new(db, read.template.clone()?);
         let checked = jadpo_check::types::template_body(db, project, template);
@@ -125,6 +133,7 @@ impl<'a> Components<'a> {
         Some(PageCard {
             class: component_class(&model.name),
             template: (self.callable)(checked.key.as_ref()?)?,
+            given: part.takes(),
             written: components::template_words(read)
                 .into_iter()
                 .map(word)

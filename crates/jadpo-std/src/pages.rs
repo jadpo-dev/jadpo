@@ -69,6 +69,9 @@ pub struct PagePlan {
     /// What its record costs.
     #[serde(default)]
     pub price: Option<PagePrice>,
+    /// The field that says where its record is, on a map.
+    #[serde(default)]
+    pub map: Option<String>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
     /// The cards of a board.
@@ -160,6 +163,11 @@ pub struct PageSite {
     /// What is said above it to everyone, such as an offer.
     #[serde(default)]
     pub notice: Option<TranslationEntry>,
+    /// What draws the header and the footer in place of Jadpo.
+    #[serde(default)]
+    pub header_drawn: Option<PageCard>,
+    #[serde(default)]
+    pub footer_drawn: Option<PageCard>,
     pub header: Vec<PageLink>,
     /// Those down the side of a wide screen.
     #[serde(default)]
@@ -232,6 +240,9 @@ pub struct PageLink {
     /// Whether it is for people signed in, or only for those who aren't;
     /// `None` for everyone.
     pub signed_in: Option<bool>,
+    /// The icon in front of its words, by its name in the page's styles.
+    #[serde(default)]
+    pub icon: Option<String>,
     /// Which of the footer's headings it is under.
     #[serde(default)]
     pub group: Option<u32>,
@@ -286,6 +297,9 @@ pub struct PagePrice {
     pub field: String,
     /// The field that holds what it cost before, and what is said of that.
     pub was: Option<(String, TranslationEntry)>,
+    /// What draws it in place of Jadpo.
+    #[serde(default)]
+    pub drawn: Option<PageCard>,
 }
 
 /// One field of a page's record, shown beside its name.
@@ -305,6 +319,9 @@ pub struct PageFact {
     /// For a stage, what each value it can have means for its record.
     #[serde(default)]
     pub tones: Vec<(String, PageTone)>,
+    /// For an enum, what draws each of its values in place of Jadpo.
+    #[serde(default)]
+    pub drawn: Option<PageCard>,
 }
 
 /// What a stage means for its record, as its journey says it.
@@ -378,6 +395,9 @@ pub struct PageList {
     /// The app's own card for each row, when it is drawn as one.
     #[serde(default)]
     pub card: Option<PageCard>,
+    /// The same, for each row when it is a table.
+    #[serde(default)]
+    pub row: Option<PageCard>,
     /// How the rows are laid out.
     #[serde(default)]
     pub laid_out: Option<PageRows>,
@@ -392,6 +412,9 @@ pub struct PageList {
     /// What each costs.
     #[serde(default)]
     pub price: Option<PagePrice>,
+    /// The field that says where each is, on a map above them.
+    #[serde(default)]
+    pub map: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<PageFact>,
     /// What can be done with each.
@@ -401,16 +424,19 @@ pub struct PageList {
     pub more: Option<(String, TranslationEntry)>,
 }
 
-/// The app's own component that draws each card in place of Jadpo's (area
-/// 22, "Changing how a card is drawn").
+/// The app's own component that draws a part of a page in place of Jadpo's,
+/// such as each card (area 22, "Changing how a part is drawn").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
 #[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageCard {
-    /// The class of each card: `component-mug-card`.
+    /// The class of each one: `component-mug-card`.
     pub class: String,
-    /// Its template's callable, given the record, the language, each of
-    /// `written` in it, and a mark for each of `pieces`.
+    /// Its template's callable, given the record when `given` says so, the
+    /// language, each of `written` in it, and a mark for each of `pieces`.
     pub template: u32,
+    /// Whether it is given anything: a header, a footer and a price are the
+    /// same for every record.
+    pub given: bool,
     pub written: Vec<TranslationEntry>,
     /// The pieces of Jadpo's own it puts somewhere, by name.
     pub pieces: Vec<String>,
@@ -743,6 +769,10 @@ pub struct SignInByEmail {
 /// The address of [`SignInPage`].
 pub const SIGN_IN: &str = "sign-in";
 
+/// The newest of Jadpo's looks, which are numbered from 1. An app keeps the
+/// one its `theme: { look: }` names, or the first, whatever comes after it.
+pub const NEWEST_LOOK: u32 = 1;
+
 /// The colours of Jadpo's look by the names CSS has them under, `--brand`
 /// (area 22, "Your own CSS"), with each one's light shade.
 pub const LOOK_COLOURS: [(&str, [u8; 3]); 14] = [
@@ -779,7 +809,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 90] = [
+pub const LOOK_CLASSES: [&str; 91] = [
     "across",
     "arrows",
     "turns",
@@ -837,6 +867,7 @@ pub const LOOK_CLASSES: [&str; 90] = [
     "facts",
     "find",
     "links",
+    "map",
     "destructive",
     "dialog",
     "side",
@@ -1118,6 +1149,11 @@ impl PageStage {
 }
 
 impl PagePlan {
+    /// Whether it has a map, of its record or of its rows.
+    pub fn has_map(&self) -> bool {
+        self.map.is_some() || self.list.as_ref().is_some_and(|list| list.map.is_some())
+    }
+
     /// Each of its buttons, at every stage and in every row.
     pub fn buttons(&self) -> impl Iterator<Item = &PageButton> {
         let stages = self.stages.iter().map(|stage| &stage.buttons);

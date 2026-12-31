@@ -132,7 +132,7 @@ pub const SITE_ICON: &str = "icon.png";
 
 /// What the pictures of an app's own pages can be, by how their names end
 /// (area 22, "A front page").
-pub const PICTURE_EXTENSIONS: [&str; 4] = [".png", ".jpg", ".jpeg", ".webp"];
+pub const PICTURE_EXTENSIONS: [&str; 5] = [".png", ".jpg", ".jpeg", ".webp", ".svg"];
 
 /// Whether a project-relative path is a picture of the app's own,
 /// `<name>.webp` in a domain's `pictures/` folder (area 22, "A front page"),

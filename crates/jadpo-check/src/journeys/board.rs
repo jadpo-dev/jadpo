@@ -86,7 +86,9 @@ impl Reader<'_> {
         };
         let rows = get("rows")
             .and_then(|(member, key)| self.rows(member, key, item))
-            .map(|(field, row)| self.each(get("each"), Some(field), &row, path, Some(item)));
+            .map(|(field, row)| {
+                self.each(get("each"), Some(field), &row, (path, Some(item), false))
+            });
         if let Some((_, span)) = get("each").filter(|_| get("rows").is_none()) {
             self.report(
                 &rule::PAGE_PART_INVALID,

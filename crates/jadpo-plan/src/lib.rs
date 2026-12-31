@@ -71,6 +71,7 @@ mod writes;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use jadpo_check::journeys::components::parts::Part;
 use jadpo_check::types::typed_body;
 use jadpo_db::{Db, Project};
 use jadpo_graph::body::Body;
@@ -1409,6 +1410,7 @@ impl Plan {
             &setting_number,
             pruning.is_some(),
         );
+        let around = [Part::Header, Part::Footer].map(|part| components.part(part, ""));
         routes.components = components.scripts();
         routes.sign_in = pages::sign_in(&routes, identity.as_ref(), &pages, &forms);
         routes.refusals = pages::refusals(
@@ -1428,11 +1430,14 @@ impl Plan {
             routes.keeps = pages::keeps(db, project, &routes);
             routes.files = pages::files(db, project);
             routes.enums = pages::enums(db, project, &routes);
-            routes.site = pages::site(db, project, &routes);
+            routes.site = pages::site(db, project, &routes, around);
             routes.script = page_script::script(db, project, &routes.pages);
+            routes.look = jadpo_check::theme::theme(db, project).look;
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),
+                &pages::icons(db, project),
+                &jadpo_check::journeys::components::moves(db, project),
             );
         }
         // What each committed change clears, from every cache the

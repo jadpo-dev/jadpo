@@ -800,6 +800,32 @@ fn a_photo_is_a_file_its_route_returns_and_is_put_into_words() {
 }
 
 #[test]
+fn a_map_shows_a_place_its_route_returns() {
+    let place = "`map:` isn't a place the page is given";
+    let mut all = PICTURED.to_vec();
+    let photo = "photo: RecipeView.picture";
+    all.push((RECORD, photo, "map: RecipeView.name"));
+    let found = with(&all);
+    assert!(
+        found.contains(&format!("{RECORD} page.part_invalid: {place}")),
+        "{found:#?}"
+    );
+    for (to, message) in [
+        ("    each: {\n        map: RecipeRow.name\n", place),
+        (
+            "    map: RecipeRow.name\n    each: {\n",
+            "`map:` is about one record, and `GET /api/recipes` returns a list",
+        ),
+    ] {
+        let found = with(&[(LIST, "    each: {\n", to)]);
+        assert!(
+            found.contains(&format!("{LIST} page.part_invalid: {message}")),
+            "{found:#?}"
+        );
+    }
+}
+
+#[test]
 fn a_price_is_money_and_more_photos_are_a_list_its_route_returns() {
     let told = |from: &str, to: &str| {
         let mut all = PICTURED.to_vec();

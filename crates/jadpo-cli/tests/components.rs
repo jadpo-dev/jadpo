@@ -116,7 +116,7 @@ const FILES: &[(&str, &str)] = &[
     ),
     (
         "domains/errands/components/trolley_map.html",
-        "<p class=\"spot\">{{ data.spot }}</p>\n<p>It is {{ data.stage }}.</p>\n{{ if (data.note == none or data.due_on == none) }}\n<p>Nothing is planned.</p>\n{{ else }}\n<p>{{ data.note }}, by {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>\n{{ /if }}\n<p>{{ words.help_text }}</p>\n",
+        "<p class=\"spot\">{{ data.spot }}</p>\n<p data-stage=\"{{ data.stage }}\">It is {{ data.stage }}.</p>\n{{ if (data.stage == TrolleyStage.out) }}<p>Bring it in.</p>{{ else }}<p>Thank you.</p>{{ /if }}\n{{ if (data.note == none or data.due_on == none) }}\n<p>Nothing is planned.</p>\n{{ else }}\n<p>{{ data.note }}, by {{ text.format(data.due_on, format: TimeFormat.date_long) }}</p>\n{{ /if }}\n<p>{{ words.help_text }}</p>\n",
     ),
     (
         "domains/errands/components/trolley_map.js",
@@ -448,7 +448,8 @@ pub(crate) fn a_journey_and_a_long_list_have_components(
     );
     assert!(drawn.contains("Bring it back when you can."), "{html}");
     // An enum in its words, and what may be missing only when it is there.
-    assert!(drawn.contains("<p>It is out and about.</p>"), "{html}");
+    let stage = "<p data-stage=\"out\">It is out and about.</p>\n<p>Bring it in.</p>\n";
+    assert!(drawn.contains(stage), "{html}");
     assert!(drawn.contains("<p>Nothing is planned.</p>"), "{html}");
     let note = |note: &str, due: &str| {
         sql(&format!(

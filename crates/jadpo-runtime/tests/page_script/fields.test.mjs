@@ -13,7 +13,7 @@ import { launch } from './chrome.mjs';
 
 const read = (name) => readFileSync(new URL(`../../src/http/${name}`, import.meta.url), 'utf8');
 const hash = (text) => `sha256-${createHash('sha256').update(text).digest('base64')}`;
-const [FIELDS, PAGE, LOOK] = ['fields.js', 'page.js', 'look.css'].map(read);
+const [FIELDS, PAGE, LOOK] = ['fields.min.js', 'page.min.js', 'look.css'].map(read);
 
 const TOWNS = ['Ashford', 'Bath', 'Évry', 'Leeds', 'Newport', 'York'];
 let extra = '';

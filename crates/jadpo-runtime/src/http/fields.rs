@@ -12,10 +12,10 @@ use jadpo_value::Value;
 use super::forms::{Answers, Reader};
 
 /// The script. A page with nothing in it to help is sent none.
-pub const FIELDS: &str = include_str!("fields.js");
+pub const FIELDS: &str = include_str!("fields.min.js");
 /// Where it is served, by the start of its SHA-256, and all of that.
-pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-0a03cc7c.js";
-pub(super) const FIELDS_HASH: &str = "sha256-CgPMfITiIcXTg6vxAU5phgCZ7yGoYSkR6KwRJDlQB80=";
+pub(super) const FIELDS_PATH: &str = "/_jadpo/fields-64cf42c2.js";
+pub(super) const FIELDS_HASH: &str = "sha256-ZM9CwrkD0XtfQFkgGdcXY59dK9i/WVkNFvJbQKcM8Ik=";
 
 /// Text that may be longer than this is written in a box of several lines,
 /// and says how much more there is room for.

@@ -9,8 +9,8 @@ use crate::translation::TranslationEntry;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
 #[cfg_attr(feature = "testing", derive(serde::Deserialize))]
 pub struct PageComponent {
-    /// Its script, by place among the table's `components`.
-    pub script: u32,
+    /// Its script, by place among the table's `components`, when it has one.
+    pub script: Option<u32>,
     /// The class of the element it is drawn in: `component-piles`.
     pub class: String,
     /// Its template's callable, given what the page's route answered, the

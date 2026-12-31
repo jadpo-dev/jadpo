@@ -7,15 +7,15 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, ButtonLook, PageButton, PageField, PageLayout, PageLeave, PageLink,
-    PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
+    AppPicture, BESIDE, ButtonLook, PageButton, PageCard, PageField, PageLayout, PageLeave,
+    PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
-use super::cards::Cards;
+use super::cards::{Cards, Pieces};
 use super::component;
 use super::counts::{self, around};
 use super::done;
@@ -25,7 +25,7 @@ use super::kept::{self, Reads};
 use super::language;
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
-use super::look::{FONT_PATH, LOOK, Sites, policy};
+use super::look::{FONT_PATH, Sites, look, policy};
 use super::script::{Added, added};
 use super::sent_files;
 use super::trie::{Found, Methods, segments};
@@ -34,7 +34,7 @@ use super::{
     Request, Response, UNAVAILABLE, identity, limited_request, once_by_address, percent_decode,
     percent_encode, placeholders, runtime_failure,
 };
-use super::{chart, photo, price, timeline};
+use super::{chart, map, photo, price, timeline};
 use crate::ctx::PageReader;
 use crate::{Ctx, Executor};
 
@@ -1389,8 +1389,7 @@ pub(super) fn finish(
     cache: Cache,
     sites: &Sites,
 ) -> Response {
-    let theme = table.theme.as_deref();
-    let script = added(table, name, locale, policy(theme, sites), &response);
+    let script = added(table, name, locale, policy(table, sites), &response);
     response
         .headers
         .retain(|(name, _)| !OWN.contains(&name.to_ascii_lowercase().as_str()));
@@ -1414,6 +1413,8 @@ pub(super) fn finish(
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
     let around = Around::of(table, name, locale, &sites.around).unwrap_or_default();
+    let failed = || sites.around.drawn.fault.clone();
+    response.fault = response.fault.take().or_else(failed);
     let done = sites
         .around
         .done
@@ -1438,7 +1439,7 @@ pub(super) fn finish(
         name,
         (body, &done),
         locale,
-        (theme, &icon, origin),
+        (look(table), table.theme.as_deref(), &icon, origin),
         &script,
         &around,
     );
@@ -1530,7 +1531,11 @@ pub(super) fn message(text: &str) -> Body {
 }
 
 /// The record a page's route answered, and the stage it is at.
-fn stage<'p>(app: &App<'_>, page: &'p PagePlan, answered: &[u8]) -> Option<(Value, &'p PageStage)> {
+pub(super) fn stage<'p>(
+    app: &App<'_>,
+    page: &'p PagePlan,
+    answered: &[u8],
+) -> Option<(Value, &'p PageStage)> {
     let json = serde_json::from_slice(answered).ok()?;
     // A list has nothing of its own to say.
     let listed = page.list.as_ref().is_some_and(|list| list.field.is_none());
@@ -1585,7 +1590,7 @@ fn body(
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let mut inside = String::new();
     if let Some(price) = &page.price {
-        inside = price::drawn(reader, price, &record)?;
+        inside = price::drawn(reader, price, &record, Some(shown.cards))?;
     }
     if !say.is_empty() {
         inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
@@ -1607,6 +1612,9 @@ fn body(
             None => lead,
         });
     }
+    if let Some(held) = &page.map {
+        inside.push_str(&map::of_record(reader, held, &record)?);
+    }
     if let Some(find) = &page.find {
         inside.push_str(&listing::find(
             reader,
@@ -1627,6 +1635,9 @@ fn body(
         inside.push_str(&listing::sorts(reader, shown)?);
     }
     if let Some(list) = &page.list {
+        if let Some(held) = &list.map {
+            inside.push_str(&map::of_rows(reader, held, list, &sent)?);
+        }
         inside.push_str(&listing::rows(reader, shown, list, &sent, None)?);
     }
     if let Some(board) = &page.board {
@@ -1646,7 +1657,7 @@ fn body(
         Some(layout) => {
             let (texts, facts): (Vec<_>, Vec<_>) =
                 page.facts.iter().cloned().partition(|fact| fact.text);
-            inside.push_str(&listing::facts(reader, &facts, &record)?);
+            inside.push_str(&listing::facts(reader, &facts, &record, Some(shown.cards))?);
             let mut parts = Vec::new();
             for fact in &texts {
                 let value = field(&record, &fact.field)?;
@@ -1667,7 +1678,12 @@ fn body(
             }
             texts_said = laid_out(layout, &parts);
         }
-        None => inside.push_str(&listing::facts(reader, &page.facts, &record)?),
+        None => inside.push_str(&listing::facts(
+            reader,
+            &page.facts,
+            &record,
+            Some(shown.cards),
+        )?),
     }
     let mut buttons = String::new();
     for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
@@ -2136,6 +2152,15 @@ fn own(site: &PageSite, key: &str, locale: u32) -> Option<String> {
 }
 
 /// A button on every page, whose words are `words`, escaped.
+/// The icon in front of the words of `link`, which the page's styles draw in
+/// the colour those have.
+fn icon(link: &PageLink) -> String {
+    let named = link.icon.as_ref();
+    named.map_or_else(String::new, |name| {
+        format!("<i class=\"icon\" data-icon=\"{name}\"></i>")
+    })
+}
+
 fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> String {
     let mut out = format!("<li><form method=\"post\" action=\"{}\">", counts::PRESSED);
     for (name, value) in [(KEY, &now.key), (CSRF, &now.csrf)] {
@@ -2147,8 +2172,9 @@ fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> Stri
         }
     }
     out.push_str(&format!(
-        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{words}</button></form></li>",
-        escape_html(counts::pressed_as(link))
+        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{}{words}</button></form></li>",
+        escape_html(counts::pressed_as(link)),
+        icon(link)
     ));
     out
 }
@@ -2259,7 +2285,9 @@ impl Around {
                     };
                     let drawn = match link.press {
                         Some(_) => every_page_button(link, &words, now),
-                        None => format!("<li><a href=\"{to}\"{mark}>{words}</a></li>"),
+                        None => {
+                            format!("<li><a href=\"{to}\"{mark}>{}{words}</a></li>", icon(link))
+                        }
                     };
                     Some((drawn, link.count.is_some()))
                 })
@@ -2286,9 +2314,9 @@ impl Around {
                 }
             }
         };
-        let mut top = format!("<header class=\"site\">{notice}<div>{home}");
+        let mut search_box = String::new();
         if let Some(search) = &site.search {
-            top.push_str(&format!(
+            search_box.push_str(&format!(
                 "<form method=\"get\" action=\"{}\" role=\"search\" class=\"search\"><input type=\"search\" name=\"{}\" aria-label=\"{words}\" placeholder=\"{words}\"><button type=\"submit\" aria-label=\"{words}\"></button></form>",
                 escape_html(&search.to),
                 escape_html(&search.answer),
@@ -2302,10 +2330,20 @@ impl Around {
             side.iter()
                 .map(|(link, _)| (link.replacen("<li>", "<li class=\"aside\">", 1), false)),
         );
-        if !upper.is_empty() {
-            top.push_str(&navigation(upper, || own(site, "page_menu", locale)));
-        }
-        top.push_str("</div></header>");
+        let menu = match upper.is_empty() {
+            true => String::new(),
+            false => navigation(upper, || own(site, "page_menu", locale)),
+        };
+        let part = |part: &Option<PageCard>, pieces: &Pieces<'_>| {
+            let html = now.drawn.part(part.as_ref(), "", pieces)?;
+            Some((format!(" {}", part.as_ref()?.class), html))
+        };
+        let pieces = [("name", home), ("search", search_box), ("links", menu)];
+        let (class, inside) = part(&site.header_drawn, &pieces).unwrap_or_else(|| {
+            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
+            (String::new(), format!("<div>{all}</div>"))
+        });
+        let mut top = format!("<header class=\"site{class}\">{notice}{inside}</header>");
         if let Some(skip) = own(site, "page_skip", locale) {
             top.insert_str(0, &format!("<a class=\"skip\" href=\"#{MAIN}\">{skip}</a>"));
         }
@@ -2339,15 +2377,15 @@ impl Around {
         let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
             language::list(site, &called, locale, &now.here)
         });
-        if [&columns, &last, &languages]
-            .iter()
-            .any(|held| !held.is_empty())
-        {
-            let last = match last.is_empty() {
-                true => last,
-                false => format!("<ul>{last}</ul>"),
-            };
-            foot = format!("<footer class=\"foot\">{columns}{last}{languages}</footer>");
+        if !last.is_empty() {
+            last = format!("<ul>{last}</ul>");
+        }
+        let pieces = [("links", columns + &last), ("languages", languages)];
+        if let Some((class, html)) = part(&site.footer_drawn, &pieces) {
+            foot = format!("<footer class=\"foot{class}\">{html}</footer>");
+        } else if pieces.iter().any(|(_, piece)| !piece.is_empty()) {
+            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
+            foot = format!("<footer class=\"foot\">{all}</footer>");
         }
         let above = match (site.breadcrumbs, page) {
             (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),
@@ -2367,7 +2405,7 @@ fn document(
     name: &str,
     (body, done): (&Body, &str),
     locale: u32,
-    (theme, icon, origin): (Option<&str>, &str, Option<&str>),
+    (look, theme, icon, origin): (&str, Option<&str>, &str, Option<&str>),
     script: &Added,
     around: &Around,
 ) -> String {
@@ -2435,7 +2473,7 @@ fn document(
     }
     let Added { style, after, .. } = script;
     format!(
-        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}{icon}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{LOOK}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
+        "<!doctype html>\n<html lang=\"{lang}\"{dir}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}{named}</title>{described}{icon}<link rel=\"preload\" href=\"{FONT_PATH}\" as=\"font\" type=\"font/woff2\" crossorigin><style>{look}</style>{theme}{style}</head><body class=\"{class}\">{top}<main{id}{main}>{done}{trail}{above}<h1>{title}</h1>{inside}</main>{foot}{after}</body></html>\n"
     )
 }
 

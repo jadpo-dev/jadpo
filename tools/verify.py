@@ -418,7 +418,7 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         # The script a drawn page may carry, run in a headless Chrome, which
         # GitHub's runners have (area 22, "Pages with a script"; chunk PG8). A test
         # that waits on Chrome for good fails after five minutes.
-        Step('the pages\' scripts in a browser', 'lint', ['node', '--test', '--test-timeout=300000', 'crates/jadpo-runtime/tests/page_script/page.test.mjs', 'crates/jadpo-runtime/tests/page_script/fields.test.mjs']),
+        Step('the pages\' scripts in a browser', 'lint', ['node', '--test', '--test-timeout=300000', 'crates/jadpo-runtime/tests/page_script/page.test.mjs', 'crates/jadpo-runtime/tests/page_script/fields.test.mjs', 'crates/jadpo-runtime/tests/page_script/map.test.mjs']),
         Step('benchmark load correctness', 'lint', ['cargo', 'test', '--locked', '--manifest-path', 'benchmarks/load/Cargo.toml', '--bin', 'load', '--test', 'protocol'], lane='cargo'),
         Step('benchmark load formatting', 'lint', ['rustfmt', '--edition', '2024', '--check', 'benchmarks/load/src/bin/load.rs', 'benchmarks/load/tests/protocol.rs'], lane='cargo'),
         Step('focused benchmark fixture', 'docs', [python, 'benchmarks/harness/check_fixture.py'], jadpo=True),
@@ -428,6 +428,8 @@ def steps(profile: str, require_examples: bool = False, table: list | None = Non
         Step('roadmap covers what isn\'t built', 'docs', [python, 'tools/checks/roadmap_coverage.py', '--check']),
         Step('roadmap coverage check', 'docs', [python, 'tools/checks/roadmap_coverage_test.py']),
         Step('example names', 'lint', [python, 'tools/checks/example_names.py', '--check']),
+        # What a page is sent of Jadpo's own scripts is a copy of them.
+        Step('page scripts are up to date', 'lint', [python, 'tools/checks/page_script.py', '--check']),
         # The workflow `jadpo ci init github` writes passes actionlint, the
         # one fetched by its pinned SHA-256 when none is installed (area 14,
         # "Generated CI").
