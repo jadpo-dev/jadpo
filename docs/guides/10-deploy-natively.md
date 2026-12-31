@@ -221,7 +221,7 @@ its migrations.
 ```
 
 ```text
-{"address":"0.0.0.0:8080","build":"b_bd8f8b62b3ed","commit":null,"compiler":"X.Y.Z","deployable":"app","event":"runtime.started","modified":true,"target":"native","trigger":"native","unbuilt":[],"workers":10}
+{"address":"0.0.0.0:8080","build":"b_bd8f8b62b3ed","commit":null,"compiler":"X.Y.Z","database_connections":80,"deployable":"app","event":"runtime.started","modified":true,"target":"native","trigger":"native","unbuilt":[],"workers":10}
 ```
 
 It writes one line of JSON for each thing worth logging, and listens on
@@ -321,17 +321,69 @@ migration won't
 
 ## Give the database enough connections
 
-The program opens up to 10 connections for each of its workers, and has a
-worker for each processor core: up to 40 on a server with four cores.
-PostgreSQL allows 100 in all unless its `max_connections` says otherwise,
-so count every copy of the program you run against that.
+The program opens at most 80 database connections, shared between its
+workers. PostgreSQL allows 100 in all unless its `max_connections` says
+otherwise, and keeps 3 of those for superusers. That leaves 17 for
+migrations, `psql` and anything else you connect.
+
+You need to change the number when:
+
+- **You run more than one copy.** Each copy has a total of its own, and
+  none knows of the others. Two copies can open 160, and so can the old
+  and new version while a deploy overlaps them. Give each its part: for
+  three copies on a database that allows 100, 30 each.
+- **The database is far away.** A request holds its connection for every
+  round trip it makes, so a long trip needs more connections for the same
+  number of requests. Raise it, and `max_connections` with it.
+- **The server has many cores.** 80 then leaves each worker one or two, or
+  starts fewer workers, as the table below shows.
+
+Set it in the program's environment, here in `/etc/books-app.env`:
+
+```text
+JADPO_DATABASE_CONNECTIONS=30
+```
+
+It is a whole number from 1 to 1000, and anything else stops the program as
+it starts. `runtime.started` logs the number it uses as
+`database_connections`.
+
+The program opens connections as it needs them, and closes one that nothing
+has used for 5 minutes. Each worker keeps one to each database, so the first
+request after a quiet spell doesn't wait for a new one.
+
+When every connection is in use, a request waits for one. It waits until
+its route's deadline, 10 seconds unless the route sets another, and then
+answers 504 `deadline_exceeded`. If you see those while the database is
+idle, the number is too low. If you see 503 `unavailable` and PostgreSQL
+logs `too many clients`, everything that connects to it together opens
+too many.
 
 Most requests use one connection at a time. In some programs one can need
 a second beside it: a program with two PostgreSQL stores, or one that has a
 first sign-in action, signs people in with magic links or a provider, limits
-`ai` use or stores files. Each worker then keeps one of a store's 10
-connections for work that already has one, so 9 requests start there at
-once, not 10. A program with more PostgreSQL stores keeps more.
+`ai` use or stores files. Each worker then keeps one of its connections for
+work that already has one, so one request fewer starts there at once. A
+program with more PostgreSQL stores keeps more.
+
+A worker that can't have as many as one request may need isn't started.
+This is what 80 gives, worked out rather than measured, as workers x
+connections for each:
+
+| Program | 12 cores | 16 cores | 32 cores | 64 cores |
+|---|---|---|---|---|
+| One store | 12 x 6 | 16 x 5 | 32 x 2 | 64 x 1 |
+| One store, with one of those features | 12 x 6 | 16 x 5 | 32 x 2 | 40 x 2 |
+| Two stores | 12 x 6 | 16 x 5 | 32 x 2 | 40 x 2 |
+| Two stores, with one of those features | 12 x 6 | 16 x 5 | 26 x 3 | 26 x 3 |
+| Two stores, and a first sign-in by magic link | 12 x 6 | 16 x 5 | 20 x 4 | 20 x 4 |
+
+Some workers have one more, where 80 doesn't divide evenly. When it starts
+fewer workers than the server has cores, the program logs
+`runtime.workers_limited`, which names the number to raise.
+
+[How a server shares its connections](../language/14-tooling.md#how-a-server-shares-its-connections)
+has the rest.
 
 ## Run more than one copy
 
@@ -339,6 +391,10 @@ Each copy of the program counts rate limits in its own memory, so two copies
 let a client through twice as often. To share one count, name a Redis store in
 `rate_limits: { store: }`
 ([Where the counts are kept](../language/16-built-in-services.md#where-the-counts-are-kept-rate_limits--store-)).
+
+Each copy also has its own total of database connections, so
+[give each its part](#give-the-database-enough-connections) of what the
+database allows.
 
 ## Read more
 

@@ -7,6 +7,7 @@
 use jadpo_std::email::escape_html;
 use jadpo_std::pages::{AppPicture, PagePicture, PagePlan, PageSection, PageWords};
 
+use super::cards::Cards;
 use super::forms::{Reader, call};
 use super::kept::{Reads, reads};
 use super::listing;
@@ -20,6 +21,8 @@ use crate::executor::Executor;
 #[derive(Default)]
 pub(super) struct Listed {
     answers: Vec<Option<serde_json::Value>>,
+    /// The records the app draws itself.
+    cards: Cards,
     /// The page is there without what failed, so only whoever runs the app
     /// is told.
     pub fault: Option<Box<crate::Fault>>,
@@ -32,7 +35,7 @@ pub(super) async fn listed(
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
-    page: &PagePlan,
+    (page, reader): (&PagePlan, Option<Reader<'_>>),
 ) -> Listed {
     let mut out = Listed::default();
     for section in &page.sections {
@@ -46,11 +49,17 @@ pub(super) async fn listed(
                     .await;
             if answered.status == 200 {
                 answer = serde_json::from_slice(&answered.body).ok();
+                if let (Some((_, list)), Some(held), Some(reader)) =
+                    (&section.list, &answer, reader)
+                {
+                    out.cards.list(executor, ctx, reader, list, held).await;
+                }
             }
             out.fault = out.fault.take().or_else(|| answered.fault.take());
         }
         out.answers.push(answer);
     }
+    out.fault = out.fault.take().or_else(|| out.cards.fault.take());
     out
 }
 
@@ -87,8 +96,8 @@ pub(super) fn body(
     for (at, section) in page.sections.iter().enumerate() {
         let answered = listed.answers.get(at).and_then(Option::as_ref);
         match page.layout {
-            Some(_) => folded.extend(under(reader, section, answered)?),
-            None => inside.push_str(&part(reader, section, answered)?),
+            Some(_) => folded.extend(under(reader, section, answered, &listed.cards)?),
+            None => inside.push_str(&part(reader, section, answered, &listed.cards)?),
         }
     }
     if let Some(layout) = page.layout {
@@ -114,6 +123,7 @@ fn under(
     reader: Reader<'_>,
     section: &PageSection,
     answered: Option<&serde_json::Value>,
+    cards: &Cards,
 ) -> Option<Option<(String, String)>> {
     let PageWords { title, say } = &section.words;
     let mut inside = match say {
@@ -124,7 +134,7 @@ fn under(
         let Some(answered) = answered else {
             return Some(None);
         };
-        let rows = listing::laid(reader, list, answered, (None, None), &|_| {
+        let rows = listing::laid(reader, list, answered, (None, None, Some(cards)), &|_| {
             Some(String::new())
         })?;
         inside.push_str(&rows);
@@ -143,6 +153,7 @@ fn part(
     reader: Reader<'_>,
     section: &PageSection,
     answered: Option<&serde_json::Value>,
+    cards: &Cards,
 ) -> Option<String> {
     let PageWords { title, say } = &section.words;
     let mut words = format!("<h2>{}</h2>", escape_html(&reader.says(title)?));
@@ -154,7 +165,7 @@ fn part(
         let Some(answered) = answered else {
             return Some(String::new());
         };
-        let rows = listing::laid(reader, list, answered, (None, None), &|_| {
+        let rows = listing::laid(reader, list, answered, (None, None, Some(cards)), &|_| {
             Some(String::new())
         })?;
         return Some(format!(

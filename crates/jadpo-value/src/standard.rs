@@ -1142,7 +1142,7 @@ fn read_vat_number(entry: &StandardType, raw: &str) -> Option<Value> {
     let countries = standard_type(jadpo_std::standard::places::COUNTRY)?;
     let country = code(countries, country_code)?;
     let bounds = jadpo_std::Part::Matching(jadpo_std::standard::documents::VAT_BOUNDS);
-    bounds.rules().check_text(number).is_ok().then(|| {
+    bounds.check_text(number).is_ok().then(|| {
         Value::record(
             entry.name,
             vec![

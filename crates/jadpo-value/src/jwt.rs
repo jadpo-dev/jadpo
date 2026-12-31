@@ -134,11 +134,7 @@ fn jwk_part(part: jadpo_std::standard::Part, value: &Value) -> bool {
         (Part::List(inner), Value::List(items)) | (Part::Set(inner), Value::Set(items)) => {
             items.iter().all(|item| jwk_part(*inner, item))
         }
-        (Part::Matching(_), Value::Text(_)) => {
-            crate::validate::Validator::new(part.builtin(), vec![part.rules()])
-                .check(value)
-                .is_ok()
-        }
+        (Part::Matching(_), Value::Text(text)) => part.check_text(text).is_ok(),
         _ => false,
     }
 }

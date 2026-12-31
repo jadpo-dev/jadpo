@@ -9,13 +9,14 @@ use std::cmp::Ordering;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageLink, PageList, PageOpens,
-    PagePlan, PageRows, PageSegment, PageSort, PageTone, PageWords,
+    Asks, FOLDED, PageCard, PageFact, PageField, PageFind, PageFound, PageLink, PageList,
+    PageOpens, PagePlan, PageRows, PageSegment, PageSort, PageTone, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
 use jadpo_value::{Decimal, Record, Value, order as value_order};
 
+use super::cards::{Cards, Pieces};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
 use super::{App, Request, Response, percent_encode};
@@ -375,7 +376,13 @@ pub(super) fn rows(
     let pressed = |row: Row<'_>| row_buttons(reader, shown, &list.buttons, row, card);
     let mut out = match card {
         None if table::is_one(list) => table::drawn(reader, shown, list, answered, &pressed)?,
-        _ => laid(reader, list, answered, (card, shown.user), &pressed)?,
+        _ => laid(
+            reader,
+            list,
+            answered,
+            (card, shown.user, Some(shown.cards)),
+            &pressed,
+        )?,
     };
     out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
     Some(out)
@@ -394,12 +401,12 @@ pub(super) fn held<'a>(
 
 /// The rows of `list`, each with what `pressed` gives it, or what is said
 /// when there are none. `user` is its reader's own `id`, by which their own
-/// messages are told from the rest.
+/// messages are told from the rest, and `cards` those the app draws itself.
 pub(super) fn laid(
     reader: Reader<'_>,
     list: &PageList,
     answered: &serde_json::Value,
-    (card, user): (Option<Row<'_>>, Option<&Value>),
+    (card, user, cards): (Option<Row<'_>>, Option<&Value>, Option<&Cards>),
     pressed: &dyn Fn(Row<'_>) -> Option<String>,
 ) -> Option<String> {
     let rows = held(list, answered)?;
@@ -428,23 +435,37 @@ pub(super) fn laid(
                 Some(PageRows::Messages(by)) => user.is_some() && user == field(&item, by),
                 _ => false,
             };
-            out.push_str(if own { "<li class=\"own\">" } else { "<li>" });
-            if let Some(photo) = &list.photo {
-                out.push_str(&photo::drawn(reader, photo, &item, true)?);
-            }
-            out.push_str(&name(
-                reader,
-                &list.each,
-                list.opens.as_ref(),
-                row,
-                ("span", !list.buttons.is_empty()),
-            )?);
-            if let Some(price) = &list.price {
-                out.push_str(&price::drawn(reader, price, &item)?);
-            }
-            out.push_str(&facts(reader, &list.facts, &item)?);
-            out.push_str(&pressed(row)?);
-            out.push_str("</li>");
+            let pieces = [
+                (
+                    "photo",
+                    match &list.photo {
+                        Some(photo) => photo::drawn(reader, photo, &item, true)?,
+                        None => String::new(),
+                    },
+                ),
+                (
+                    "name",
+                    name(
+                        reader,
+                        &list.each,
+                        list.opens.as_ref(),
+                        row,
+                        ("span", !list.buttons.is_empty()),
+                    )?,
+                ),
+                ("say", say(reader, &list.each, &item)?),
+                (
+                    "price",
+                    match &list.price {
+                        Some(price) => price::drawn(reader, price, &item)?,
+                        None => String::new(),
+                    },
+                ),
+                ("facts", facts(reader, &list.facts, &item)?),
+                ("buttons", pressed(row)?),
+            ];
+            let drawn = list.card.as_ref().zip(cards);
+            out.push_str(&one(drawn, sent, own, &pieces));
         }
         out.push_str("</ul>");
         if matches!(list.laid_out, Some(PageRows::Row)) {
@@ -464,6 +485,32 @@ pub(super) fn laid(
     Some(out)
 }
 
+/// One card: as the app draws it when it does, with `pieces` where its
+/// template puts them, or `pieces` in their own order.
+pub(super) fn one(
+    drawn: Option<(&PageCard, &Cards)>,
+    sent: &serde_json::Value,
+    own: bool,
+    pieces: &Pieces<'_>,
+) -> String {
+    let html = drawn.and_then(|(card, cards)| {
+        let html = cards.drawn(Some(card), sent, pieces)?;
+        Some((card.class.as_str(), html))
+    });
+    let (class, html) = match html {
+        Some((class, html)) if own => (format!("own {class}"), html),
+        Some((class, html)) => (class.to_string(), html),
+        None => (
+            if own { "own" } else { "" }.to_string(),
+            pieces.iter().map(|(_, piece)| piece.as_str()).collect(),
+        ),
+    };
+    match class.is_empty() {
+        true => format!("<li>{html}</li>"),
+        false => format!("<li class=\"{class}\">{html}</li>"),
+    }
+}
+
 /// One row, read as its route wrote it.
 pub(super) fn item(reader: Reader<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value> {
     read(reader.app, codec, sent)
@@ -475,8 +522,8 @@ fn read(app: &App<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value
 }
 
 /// What `row` is called, a link when it opens a page and in `element` when
-/// it doesn't, and the text under that. It has an `id` when its buttons need
-/// one, so a screen reader can say which row each is for.
+/// it doesn't. It has an `id` when its buttons need one, so a screen reader
+/// can say which row each is for.
 pub(super) fn name(
     reader: Reader<'_>,
     each: &PageWords,
@@ -484,13 +531,12 @@ pub(super) fn name(
     row: Row<'_>,
     (element, id): (&str, bool),
 ) -> Option<String> {
-    let words = |entry| reader.said(entry, row.item);
-    let title = escape_html(&words(&each.title)?);
+    let title = escape_html(&reader.said(&each.title, row.item)?);
     let id = match id {
         true => format!(" id=\"row-{}\"", row.at),
         false => String::new(),
     };
-    let mut out = match opens {
+    Some(match opens {
         Some(opens) if names_all(opens, row.sent) => {
             let to = escape_html(&leads_to(opens, row.sent)?);
             let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
@@ -500,11 +546,15 @@ pub(super) fn name(
             }
         }
         _ => format!("<{element}{id}>{title}</{element}>"),
-    };
-    if let Some(say) = &each.say {
-        out.push_str(&format!("<p>{}</p>", escape_html(&words(say)?)));
-    }
-    Some(out)
+    })
+}
+
+/// The text under what `item` is called; empty when there is none.
+pub(super) fn say(reader: Reader<'_>, each: &PageWords, item: &Value) -> Option<String> {
+    Some(match &each.say {
+        Some(say) => format!("<p>{}</p>", escape_html(&reader.said(say, item)?)),
+        None => String::new(),
+    })
 }
 
 /// The link to the rows after those `answered` holds.

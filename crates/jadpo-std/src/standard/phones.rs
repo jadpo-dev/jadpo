@@ -27,42 +27,21 @@ use super::{
     Examples, FIRST_RELEASE, Format, FormatKey, Holds, Json, NO_OPTIONS, StandardType, Storage,
     TextForm, Validator,
 };
+use crate::patterns::{self, Anchor};
 use crate::read::SqlType;
 
-/// A compiled pattern from the metadata: matched whole, or from the start
-/// (`lookingAt`), each compiled once.
-fn pattern(source: &'static str, whole: bool) -> Option<regex::Regex> {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    type Cache = Mutex<HashMap<(&'static str, bool), Option<regex::Regex>>>;
-    static COMPILED: OnceLock<Cache> = OnceLock::new();
-    let mut compiled = COMPILED.get_or_init(Mutex::default).lock().ok()?;
-    compiled
-        .entry((source, whole))
-        .or_insert_with(|| {
-            let anchored = if whole {
-                format!("^(?:{source})$")
-            } else {
-                format!("^(?:{source})")
-            };
-            regex::Regex::new(&anchored).ok()
-        })
-        .clone()
-}
-
-/// Whether `digits` match `source` whole.
+/// Whether `digits` match `source`, a pattern from the metadata, whole.
 fn matches(source: &'static str, digits: &str) -> bool {
-    pattern(source, true).is_some_and(|re| re.is_match(digits))
+    patterns::matches_whole(source, digits)
 }
 
 /// Whether `digits` begin with what `source` matches.
 fn begins(source: &'static str, digits: &str) -> bool {
-    pattern(source, false).is_some_and(|re| re.is_match(digits))
+    patterns::with(source, Anchor::Start, |re| re.is_match(digits)).unwrap_or(false)
 }
 
 /// The regions a calling code's digits name, the main one first.
 fn regions_of(calling: &str) -> impl Iterator<Item = &'static Region> {
-    let calling = calling.to_string();
     REGIONS
         .iter()
         .filter(move |region| region.calling == calling)
@@ -238,9 +217,12 @@ pub fn from_written(raw: &str, country: &str) -> Option<String> {
         return international_written(&digits);
     }
     // Dialled abroad from the region: the rest begins with a calling code.
-    if let Some(found) = pattern(region.idd, false).and_then(|re| re.find(&digits))
-        && found.end() > 0
-        && let Some(after) = digits.get(found.end()..)
+    if let Some(found) = patterns::with(region.idd, Anchor::Start, |re| {
+        re.find(&digits).map(|m| m.end())
+    })
+    .flatten()
+        && found > 0
+        && let Some(after) = digits.get(found..)
         && !after.starts_with('0')
     {
         return international_written(after);
@@ -280,10 +262,8 @@ fn strip_prefix(region: &Region, digits: &str) -> String {
     if source.is_empty() {
         return digits.to_string();
     }
-    let Some(re) = pattern(source, false) else {
-        return digits.to_string();
-    };
-    let Some(captures) = re.captures(digits) else {
+    let found = patterns::with(source, Anchor::Start, |re| re.captures(digits)).flatten();
+    let Some(captures) = found else {
         return digits.to_string();
     };
     let Some(whole) = captures.get(0) else {
@@ -319,8 +299,7 @@ fn written(
             && (format.leading.is_empty() || begins(format.leading, digits))
             && matches(format.pattern, digits)
     })?;
-    let re = pattern(chosen.pattern, true)?;
-    let captures = re.captures(digits)?;
+    let captures = patterns::with(chosen.pattern, Anchor::Whole, |re| re.captures(digits))??;
     let mut out = String::new();
     captures.expand(form(chosen), &mut out);
     Some(out)
@@ -716,7 +695,11 @@ mod tests {
                 }
             }
             for source in sources {
-                assert!(pattern(source, true).is_some(), "{}: {source}", region.id);
+                assert!(
+                    patterns::with(source, Anchor::Whole, |_| ()).is_some(),
+                    "{}: {source}",
+                    region.id
+                );
             }
         }
     }

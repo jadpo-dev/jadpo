@@ -1841,8 +1841,14 @@ numbered plans moved into it as the plan is finished), and an executor
 hands the runtime a view of it, `jadpo_runtime::Plan`, through
 `Executor::plan`. Each thread loads it once (`jadpo_runtime::Loaded`):
 its validators compiled once for the process and shared behind an `Arc`
-(`Loaded::compile`, so a project's patterns are compiled once), its
-shapes made per thread, since values never cross threads (§2.6). The
+(`Loaded::compile`, so a project's patterns are compiled once: natively
+as it loads, on Workers when a value is first checked against one, since
+every isolate loads its own), its shapes made per thread, since values
+never cross threads (§2.6). The patterns written in the standard types
+(phone and postal metadata, object parts) are compiled once too, and each
+thread matches with a clone of its own, at most 128 of them (`jadpo-std`'s
+`patterns`; chunk 9.6): about 7 MB a thread at most, beside up to 170 MB
+of compiled patterns should phone numbers reach every region. The
 interpreter's `Program` is such a thread, and reads its own validators
 and shapes from the same `Loaded`. Compiled code holds the plan as a
 constant in its canonical bytes (`RuntimePlan::encode`: a header naming
@@ -2697,7 +2703,7 @@ A store's transaction runs SQL (`query`, `execute`,
 server through a `Transport` the host supplies (open a stream to an
 `Endpoint`, TCP or a Unix socket; spawn a connection's task on the same
 thread), so one driver serves both targets. Its `postgres` feature gives
-`Postgres`, a `Database` over tokio-postgres: a few idle connections kept
+`Postgres`, a `Database` over tokio-postgres: its idle connections kept
 between transactions, each transaction at the isolation level it is
 asked for, set in the transaction's own `BEGIN` and never for the
 session, each parameter's type taken from its value, and
@@ -4885,28 +4891,17 @@ page's bad cursor answers `invalid_input` naming its field
 header timeout, a body has 30 seconds, a write waits at most 30 seconds
 for the client to read (`http::WRITE_TIMEOUT`, so a client that never
 reads its answers doesn't keep its connection), the listener holds at
-most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
-`Postgres` opens at most 10 connections (`MAX_OPEN`), a transaction past
-that waiting for one to go idle or close; a server's workers, one a
-core, can so open more than PostgreSQL's default 100 from ten cores up.
-Work that may need several at once, in one store or over several, is
-given its next only while its store would have as many left as it may
-still ask for (`postgres::places`), so work that needs two connections
-never waits for itself. `serve::at_once` says the most any of a
-program's work needs, which is one in most: then nothing is kept back or
-counted, and all 10 are given. At two, 9 pieces of work start in a store
-at once on each worker. `Holding` counts what each has open; a debug
-build refuses work that asks for more than was said, or gives back a
-connection before a later one, and names where it asked. A release build
-ends such a wait after 30 seconds, or at the request's deadline. A
-statement whose caller gave up on it (a request past its deadline, a run
-stopped) has the server asked to stop it (`postgres::driver::Running`),
-over a connection of its own, and its place among the ten goes back once
-the server was asked. The request stops whatever the session is at, so
-one in a transaction is sent only once the server says the transaction
-has begun: stopping the `BEGIN` would leave the statement sent with it
-to commit alone. A `COMMIT` is left to finish. On Workers nothing is
-asked, since a socket there ends with its
+most 1,024 connections (`http::MAX_CONNECTIONS`), and its workers open at
+most 80 PostgreSQL connections between them ("Database connections",
+below), a transaction past its worker's part waiting for one to go idle or
+close. A statement whose caller gave up on it (a request past its
+deadline, a run stopped) has the server asked to stop it
+(`postgres::driver::Running`), over a connection of its own, and its place
+in the worker's part goes back once the server was asked. The request
+stops whatever the session is at, so one in a transaction is sent only
+once the server says the transaction has begun: stopping the `BEGIN`
+would leave the statement sent with it to commit alone. A `COMMIT` is left
+to finish. On Workers nothing is asked, since a socket there ends with its
 request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
@@ -4914,6 +4909,46 @@ responses from what it runs (`openapi::facts`: policy reach through calls,
 `Time` and a mixed enum's plain variants as they are sent, and puts each
 API's sign-in methods (`apis::accepted_methods`) and each route's caller
 kind in the record.
+
+**Database connections** (area 14, "How a server shares its connections";
+chunk 9.8). `connections::Shares` (`jadpo-host-native`) divides a native
+server's total, `JADPO_DATABASE_CONNECTIONS` or 80, before a worker starts:
+`serve::standing` counts what stays open outside any transaction (each
+worker's `LISTEN`, the first worker's advisory locks), and the rest is
+divided evenly, the first workers taking the remainder. The parts are fixed
+rather than borrowed from one pool. HTTP connections are handed to the
+workers in turn, so their loads are close, while a pool would have workers
+closing each other's idle connections across threads. Each part is a
+`postgres::Share`, which all of a worker's stores draw on, so it needs no
+lock.
+
+Work that may need several connections at once, in one store or over
+several, is given its next only while as many would be left as it may still
+ask for (`Share::turn`), so work that needs two never waits for itself.
+`serve::at_once` says the most any of a program's work needs, which is one
+in most: then nothing is kept back or counted. `Holding` counts what each
+piece of work has open. A debug build refuses work that asks for more than
+was said, or gives back a connection before a later one, and names where it
+asked. A release build ends such a wait after 30 seconds, or at the
+request's deadline.
+
+A full share's idle connection makes way for another store only when that
+store has at least two fewer, or once it has been idle for a second, so two
+busy stores don't close and reopen each other's. Work that has a connection
+already doesn't wait for either, since it keeps others waiting.
+
+A store keeps every connection it is given back, so work that comes after as
+much as before opens none. In a server's total, one idle for 5 minutes
+(`IDLE_FOR`) is closed (`Pool::close_when_idle`), but never the last idle one
+its store has in that worker, so the first request after a quiet spell opens
+none. Another store can still take that one's place. One task does this for
+each store in each worker, and ends once at most one is idle. Work takes the
+connection used last, so the others rest while there is less of it.
+
+A connection keeps its place until its socket has closed, for 5 seconds at
+most. A store drawing on no share, as on Workers, in `jadpo dev` and in
+tools, has `MAX_OPEN` (10) of its own, as each store of a server that sets no
+total does within its worker's part.
 
 **What both executors share, and round trips.** What compiled code must
 share is the runtime's or the plan's, as reads and writes are. The action boundary checks an action's gate before its body
@@ -6454,8 +6489,12 @@ which deallocates each time the connection goes idle) it fails with `26000`,
 each `RowDescription` as the built-in `unknown`, with its real number in the
 column's table number, tokio-postgres then looks nothing up, and the driver
 asks for the types' names itself in one unnamed statement (`names_of`, kept
-for the store's life) and reads those columns by name. The test holds that no
-statement is named. That this ends the failures on Hyperdrive itself awaits a
+for the store's life) and reads those columns by name. A Worker's store
+lasts one request, so a thread remembers which statements needed a name,
+and a later store asks in such a statement's own round trip
+(`send_asking`); it keeps no name or number between stores, so an
+extension made again, or another database, is read right at once (chunk
+9.6). The test holds that no statement is named. That this ends the failures on Hyperdrive itself awaits a
 redeploy (the roadmap's 8.2n). *Rejected:* a patched copy of tokio-postgres,
 which every deployable's workspace would have to carry and follow upstream;
 casting such columns in the generated SQL, at each of the runtime's and the
@@ -9171,16 +9210,24 @@ request matters as well as throughput; the load is closed loop, so these
 are not open-loop latency targets or production capacity; the host was
 not isolated. Native is ahead of Bun and Node on CPU a request, p95 and
 cold start in every golden cell. On large rows at 64 connections it uses
-more CPU a request than either, 42% more than Bun and 57% more than Node,
-while serving about 2.8 times as many requests a second; why is open work
-on [the roadmap](roadmap.md). Node's two samples at 1 connection were too
-far apart to give. Jadpo's Wasm build is ahead of TypeScript on workerd on
-CPU a request and p95 in every cell, and starts 1 to 2 ms sooner, though a
-start takes more CPU: 54 ms against 35. The TypeScript side of the workerd
-rows is partial: 5 of its 14 runs failed, three for reasons not found, and
-were run again. A start's wait on the database grows with the distance to
-it: with a 20 ms round trip added, Jadpo's start on workerd takes about 90
-ms and TypeScript's 63, and closing that is open work on [the
+more CPU a request than either, 42% more than Bun and 57% more than
+Node, while serving about 2.8 times as many requests a second. That
+isn't more work (chunk 9.6, on the M6): flat out, native runs half of
+Bun's instructions a request and two fifths of Node's, and with all
+three held to 8,000 requests a second each uses 0.082 to 0.086 ms of CPU
+in the same cycles. The difference flat out is where and how it runs:
+the kernel counts only a tenth of native's CPU time as on performance
+cores there, against 87 to 97% of Bun's and Node's, and about half of
+native's time is the kernel's own, moving the rows through sockets.
+Node's two samples at 1 connection were too far apart to give. Jadpo's
+Wasm build is ahead of TypeScript on workerd on CPU a request and p95 in
+every cell, and starts 1 to 2 ms sooner, though a start takes more CPU:
+54 ms against 35. The TypeScript side of the workerd rows is partial: 5
+of its 14 runs failed, three for reasons not found, and were run again.
+A start's wait on the database grows with the distance to it: with a 20
+ms round trip added, Jadpo's start on workerd takes about 90 ms and
+TypeScript's 63, and closing that is open work on [the
 roadmap](roadmap.md). The benchmark has one store, so comparing several
 together isn't measured. Reproduce a row with its harness's commands in
-`benchmarks/README.md`, from a clean checkout with nothing else building.
+`benchmarks/README.md`, from a clean checkout with nothing else
+building.

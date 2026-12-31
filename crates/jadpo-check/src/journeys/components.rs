@@ -4,6 +4,7 @@
 //! with its script in `<name>.js` and its template in `<name>.html` beside
 //! it. A page uses one with `component:`.
 
+pub mod parts;
 pub mod script;
 pub mod template;
 pub mod uses;
@@ -25,7 +26,7 @@ use crate::tree;
 use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
 
 /// What a `component` holds.
-pub const ITEMS: [&str; 3] = ["takes", "calls", "settings"];
+pub const ITEMS: [&str; 4] = ["replaces", "takes", "calls", "settings"];
 
 /// What a component will hold, each a later chunk's.
 const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
@@ -75,6 +76,9 @@ pub struct ComponentModel {
     /// What it is given: an `Output`, or a list of them.
     pub item: String,
     pub many: bool,
+    /// Whether it draws each card of that type in place of Jadpo's own
+    /// (`replaces: Part.card`), rather than a part of one page.
+    pub replaces_card: bool,
     /// Each call it makes, and the names it sends with it.
     pub calls: Vec<(String, Vec<String>)>,
     /// What can be set about it, each with what it is when a page doesn't
@@ -161,8 +165,12 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
         }
         if let Some(path) = &read.template {
             let mut drawn = template::read(path, record(db, project, path));
+            let read_whole = drawn.problems.is_empty();
             reader.out.append(&mut drawn.problems);
             read.drawn = drawn;
+            if let Some(model) = read.model.clone().filter(|_| read_whole) {
+                reader.pieces(&read, model.replaces_card);
+            }
         }
         read.problems = reader.out;
         out.push(read);
@@ -236,6 +244,11 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         template_words(read)
             .into_iter()
             .map(|word| (word_param(word), Ty::Prim(Prim::Text))),
+    )
+    .chain(
+        parts::pieces(read)
+            .into_iter()
+            .map(|piece| (parts::piece_param(piece), Ty::Prim(Prim::Text))),
     )
     .map(|(name, ty)| (name, ty, read.at.clone()))
     .collect();
@@ -323,6 +336,7 @@ pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) ->
             let path = Name::new(db, read.template.clone()?);
             crate::types::template_body(db, project, path).key.clone()
         })
+        .chain(parts::drawn_by(db, project, &served))
         .collect()
 }
 
@@ -444,8 +458,9 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             }
         }
     }
+    parts::problems(db, project, &mut out);
     for read in reads(db, project) {
-        let Some(model) = &read.model else {
+        let Some(model) = read.model.as_ref().filter(|model| !model.replaces_card) else {
             continue;
         };
         if unread.contains(&model.domain.as_str()) {
@@ -573,6 +588,19 @@ impl Reader<'_> {
                 .find(|(held, _, _)| *held == item)
                 .map(|(_, member, span)| (member, span.clone()))
         };
+        let replaces = get("replaces").map(|(member, key)| self.replaces(member, key));
+        for item in ["calls", "settings"] {
+            if let Some((_, key)) = get(item).filter(|_| replaces.is_some()) {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    format!("A component with `replaces:` has no `{item}:`"),
+                    (key, "for a component with a script"),
+                    "It is a template alone, drawn for each card. What can be done with a record is its page's `actions:`, and `{{ jadpo.buttons }}` puts them in the card.",
+                    format!("Remove `{item}:`"),
+                );
+                return read;
+            }
+        }
         let calls = get("calls").map(|(member, key)| self.calls(member, key));
         let settings = get("settings").map(|(member, key)| self.settings(member, key));
         let Some((member, key)) = get("takes") else {
@@ -585,12 +613,23 @@ impl Reader<'_> {
             );
             return read;
         };
-        if let Some((item, many)) = self.takes(member, key) {
+        if let Some((item, many)) = self.takes(member, key.clone()) {
+            if many && replaces.is_some() {
+                self.report(
+                    &rule::COMPONENT_DECLARATION_INVALID,
+                    "A card is given one record, not a list",
+                    (key, "a list"),
+                    "The template is drawn once for each record of a list.",
+                    "Write `takes: <Output>`, without the brackets",
+                );
+                return read;
+            }
             read.model = Some(Arc::new(ComponentModel {
                 name: name.to_string(),
                 domain: domain.to_string(),
                 item,
                 many,
+                replaces_card: replaces == Some(true),
                 calls: calls.unwrap_or_default(),
                 settings: settings.unwrap_or_default(),
             }));
@@ -786,6 +825,19 @@ impl Reader<'_> {
         };
         read.script = find(".js");
         read.template = find(".html");
+        // One in a declaration that doesn't read may be meant for a card.
+        let card = read.model.as_ref().map(|model| model.replaces_card);
+        if card == Some(true)
+            && let Some(path) = &read.script
+        {
+            self.report(
+                &rule::COMPONENT_DECLARATION_INVALID,
+                format!("`{}` has a script, and a card has none", read.name),
+                (read.at.clone(), "a template alone"),
+                "A component with `replaces:` changes how Jadpo's own card looks. One with a script is a part of a page, named in its `component:`.",
+                format!("Remove `{path}`, or remove `replaces:`"),
+            );
+        }
         for (found, extension, what, why) in [
             (
                 &read.script,
@@ -800,7 +852,7 @@ impl Reader<'_> {
                 "The template is drawn on the server, so the page can be read before the script runs and without it.",
             ),
         ] {
-            if found.is_none() {
+            if found.is_none() && (extension == ".html" || card == Some(false)) {
                 self.report(
                     &rule::COMPONENT_FILE_MISSING,
                     format!("`{}` has no {what}", read.name),
