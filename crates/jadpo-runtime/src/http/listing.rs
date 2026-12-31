@@ -695,7 +695,7 @@ pub(super) fn said(reader: Reader<'_>, value: &Value) -> Option<Said> {
     Some(Said {
         text: reader.shows(value)?,
         at: match value {
-            Value::Instant(at) => Some(*at),
+            Value::Instant(at) => Some(jadpo_std::format_instant(*at)),
             _ => None,
         },
     })

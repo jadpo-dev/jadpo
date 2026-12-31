@@ -190,7 +190,8 @@ pub(super) struct Point {
 /// shown in their own time zone.
 pub(super) struct Said {
     pub text: String,
-    pub at: Option<i64>,
+    /// As the contract writes a moment.
+    pub at: Option<String>,
 }
 
 pub(super) struct Order {

@@ -862,11 +862,11 @@ fn value_of(out: &mut String, held: &Held<'_>) {
 /// What is said, and a moment as the page's script reads it: that writes it
 /// in its reader's own time zone, which no server is told.
 pub(super) fn said(out: &mut String, held: &Said) {
-    match held.at {
+    match &held.at {
         Some(at) => put!(
             out,
             "<time data-local datetime=\"",
-            jadpo_std::format_instant(at),
+            Esc(at),
             "\">",
             Esc(&held.text),
             "</time>"
