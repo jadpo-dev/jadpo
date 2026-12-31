@@ -53,6 +53,15 @@ Why [Built-in services](../16-built-in-services.md) is the way it is: the decisi
 - **Per-tenant flags.** A flag says it is decided by tenant, and each
   read names the tenant, since area 9 gives a request no current tenant
   (decided 2026-11-29, below).
+- **Experiments that don't wait for proof.** On a site with a few hundred
+  visitors a month, a test held to 95% proof takes years, and switching at 80%
+  likely gained several times as much in simulations and in a replay of real
+  headline tests. Three looks, stricter first, keep a busy site from waiting
+  eight weeks for what is plain in two. Waiting for a maintainer to confirm: the
+  words `experiment:` and `goal:`, the command, and the three marks.
+- **An experiment remembers nobody.** Its versions go by the day's visit code,
+  so nothing is kept on a device. Remembering a visitor for longer would count
+  goals reached on a later day, and needs a choice about consent first.
 - **Multipart uploads.** A single signed `PUT` would be limited to 5 GiB,
   could not resume, and through Cloudflare's proxy is limited to 100 MB
   on the Free and Pro plans, so fields over 100 MB get a multipart slot.

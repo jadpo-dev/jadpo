@@ -1548,7 +1548,7 @@ impl Plan {
         let documents = documents::plan(db, project, &numbering, &setting_number).filter(|plan| {
             pruning.is_none_or(|pruning| pruning.keep.connections.contains(&plan.connection))
         });
-        let flags = flags::plan(db, project, &mut types);
+        let flags = flags::plan(db, project, &mut types, &callable_number);
         // Whether the tick has work that can't wait a minute, where this
         // deployable runs it: deliveries to sweep and retry, and grants to
         // revoke, where it runs the subscribers; batch runs to pick up

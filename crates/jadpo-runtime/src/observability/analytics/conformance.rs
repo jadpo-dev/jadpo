@@ -4,10 +4,10 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::store::{Counted, Kept, VISIT, start_of};
+use super::store::{Counted, Kept, MET, VISIT, start_of};
 use super::{
-    Answer, Batch, Browser, Change, DAY_MS, Day, Event, FINISHED, HOUR_MS, PAGE, PLACES, Period,
-    Question, ROUTE, STEP, Split, Store, Total, code, day_of,
+    Answer, Batch, Browser, Change, DAY_MS, Day, EXPERIMENT, Event, FINISHED, GOAL, HOUR_MS, PAGE,
+    PLACES, Period, Question, ROUTE, STEP, Split, Store, Total, code, day_of,
 };
 
 /// 2026-11-30T09:12:44Z.
@@ -291,6 +291,54 @@ pub async fn holds(store: &dyn Store) {
     assert_eq!(asked.expect("changes"), Answer::Changes(vec![change]));
     let asked = store.ask(&Question::Changes { from: NOW + 1 }).await;
     assert_eq!(asked.expect("changes"), Answer::Changes(Vec::new()));
+
+    tries_versions(store).await;
+}
+
+/// What each version of an experiment came to: a visit is counted once, and
+/// its goal only when it was met with or after a version.
+async fn tries_versions(store: &dyn Store) {
+    let now = NOW + 5 * 366 * DAY_MS;
+    let today = day_of(now);
+    let day = store.open(today, Some("five".into())).await.expect("a day");
+    let given = |n, at, version: &str, who| Event {
+        step: version.into(),
+        ..event(n, now + at, EXPERIMENT, "layout", Some(who))
+    };
+    let goal = |n, at, who| event(n, now + at, GOAL, "layout", who);
+    let events = [
+        given(1, 0, "wide", "a"),
+        given(2, 5, "wide", "a"),
+        goal(3, 6, Some("a")),
+        goal(4, 7, Some("a")),
+        // With the version, in one request.
+        given(5, 0, "narrow", "b"),
+        goal(6, 0, Some("b")),
+        // Before it, another experiment's, and nobody's.
+        goal(7, 0, Some("c")),
+        given(8, 1, "wide", "c"),
+        given(9, 0, "narrow", "d"),
+        event(10, now + 1, GOAL, "price", Some("d")),
+        goal(11, 9, None),
+    ];
+    let batch = Batch::of(today, &day, &events, "r1", 0);
+    store.add(&batch).await.expect("kept");
+    let of = |kind: &str, step: &str| (Some(start_of(today)), of(kind, "layout", step, ""));
+    let tried = BTreeMap::from([
+        (of(EXPERIMENT, "narrow"), 2),
+        (of(EXPERIMENT, "wide"), 2),
+        (of(MET, "narrow"), 1),
+        (of(MET, "wide"), 1),
+    ]);
+    let asked = |from: i32, to: i32| Question::Tried {
+        from: start_of(from),
+        to: start_of(to),
+    };
+    for _ in 0..2 {
+        store.clear(now + HOUR_MS, 1).await.expect("cleared");
+        assert_eq!(totals(store, &asked(today, today + 1)).await, tried);
+    }
+    assert!(totals(store, &asked(today + 1, today + 9)).await.is_empty());
 }
 
 fn batch_events(of: &[Kept], visit: &str) -> Vec<Kept> {

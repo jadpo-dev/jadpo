@@ -254,6 +254,8 @@ rules! {
         "A `jadpo domain` command names a move it doesn't make, a domain the project doesn't have, a new name that is taken or isn't one, or a split or merge the domains can't take";
     CLI_EMAIL_ARGUMENTS: "cli.email_arguments", area 14, Error, Agent,
         "A `jadpo email` command names an action it doesn't have, or a mail or link the dev inbox doesn't hold";
+    CLI_EXPERIMENTS_ARGUMENTS: "cli.experiments_arguments", area 14, Error, Agent,
+        "A `jadpo experiments` command names something that isn't an experiment, or asks for something it doesn't do";
     CLI_EXPLAIN_ARGUMENTS: "cli.explain_arguments", area 14, Error, Agent,
         "A `jadpo explain` command is given an argument, which it doesn't take";
     CLI_FILES_ARGUMENTS: "cli.files_arguments", area 14, Error, Agent,

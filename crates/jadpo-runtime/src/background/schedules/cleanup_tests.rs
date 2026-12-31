@@ -247,6 +247,7 @@ fn an_interrupted_pass_releases_without_completing_or_admitting_another_delete()
             &host,
             &budget,
             &executor.plan,
+            None,
             0,
             &mut ticked,
         ))

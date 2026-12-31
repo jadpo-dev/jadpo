@@ -3908,6 +3908,16 @@ its part of the events and looks for changes (`changes.rs`). Proved by
 `observability/analytics/tests.rs`, `crates/jadpo-cli/tests/analytics.rs`, and in
 `deployable.rs` and `workers/pages.rs` from both kinds of deployable.
 
+**Experiments** (area 16, "Trying versions on visitors"). `Ctx::flag_for` gives
+a flag with `experiment:` by the visit's code (`State::try_out`), whose key
+`flags::refresh` has read before the request is answered, and notes the version
+in `Seen`. `note` keeps it as an event of its own, and another for a route that
+runs the goal, so `Store` counts both by name with no plan. `clear` counts the
+visits that met a goal after their version as a day's visits of the kind `met`.
+`analytics/experiments.rs` judges those days (`read`), for `jadpo experiments`
+and, in `hourly`, for the log. Proved by its own tests, `conformance::holds` and
+`crates/jadpo-cli/tests/experiments.rs`.
+
 **Webhook paths, per-path metrics and production counts** (area 16,
 "Path IDs"; area 17, "Coverage by path", "Production in review" and
 "Query cost of a change"; chunk E1c). A path's first digit is a place in

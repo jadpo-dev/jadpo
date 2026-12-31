@@ -140,6 +140,7 @@ mod erasure_stores;
 mod event_retention;
 mod events;
 mod every_record;
+mod experiments;
 mod explain;
 mod external_first_sign_in;
 mod external_tokens;

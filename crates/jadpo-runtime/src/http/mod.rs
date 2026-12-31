@@ -636,7 +636,7 @@ async fn served(
         crate::recording::start(&mut ctx);
     }
     let began = worker.analytics(app, host).then(|| {
-        ctx.watch_for_analytics();
+        ctx.watch_for_analytics(crate::analytics::day_of(now));
         host.monotonic_ms()
     });
     let id = request_id(&ctx, answered);
@@ -790,6 +790,7 @@ async fn answer_request(
     // Its client's address, chosen as the program started choosing it.
     let client = ctx.started().client().of(request);
     ctx.set_client(client);
+    crate::analytics::follow(ctx, request);
     // The cookie binding a `same_browser:` magic link to this browser, for
     // `magic_links.redeem` in the application's own route (chunk 7.3b3).
     ctx.set_sign_in_cookie(

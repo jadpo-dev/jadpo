@@ -461,6 +461,23 @@ release says anything about consent.
   instances and on a host with no disk, then ClickHouse. Whether to keep detail
   for longer also depends on legal advice about consent.
 
+- [ ] **AN8 Experiments that learn faster** `opus · xhigh` **needs a maintainer**
+  to choose which: experiments work without any of these (area 16, "Trying
+  versions on visitors"). In simulations several experiments at once on one site
+  gained about three times as much, or one and a half when every idea was as
+  good. Early signs, such as reaching the last step of a form, gained about
+  twice as much on 300 visitors a month, and misled when they didn't lead to the
+  goal. Counting only visitors whom the versions would have treated differently
+  makes a small site's numbers surer. An AI model picking the likeliest versions
+  first gained about 1.7 times as much. Only the last was tried on real tests,
+  of headlines, where it was right 71% of the time. Recommended: several at once
+  first, with a check that no two change the same page.
+- [ ] **AN9 The same version on another day** `opus · high` **needs a maintainer**
+  to decide what may be kept on a visitor's device, and what is asked of them
+  first. Someone who comes back tomorrow may now see another version, and what
+  they buy then isn't counted. Recommended: only for people who are signed in,
+  whose version can go by who they are.
+
 ## Without a chunk yet
 
 - **Phone apps from the same pages**, with `supported_platforms:` and

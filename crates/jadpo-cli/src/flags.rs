@@ -91,13 +91,13 @@ pub fn flags(call: &Call) -> Reply {
                     "Run `jadpo flags list`".to_string(),
                 ));
             }
-            match Project::load(call) {
+            match Project::load(call, "flags") {
                 Ok(project) => list(call, &project),
                 Err(reply) => reply,
             }
         }
         Some(action @ ("set" | "reset" | "remove")) => {
-            let project = match Project::load(call) {
+            let project = match Project::load(call, "flags") {
                 Ok(project) => project,
                 Err(reply) => return reply,
             };
@@ -154,19 +154,19 @@ fn arguments(message: String, reason: String, next: String) -> Diagnostic {
 
 /// The project as these commands need it: its flags and where their state
 /// is kept.
-struct Project {
-    root: PathBuf,
+pub(crate) struct Project {
+    pub(crate) root: PathBuf,
     cwd: PathBuf,
-    loaded: jadpo_db::Loaded,
-    flags: Vec<Flag>,
+    pub(crate) loaded: jadpo_db::Loaded,
+    pub(crate) flags: Vec<Flag>,
     store: Option<String>,
 }
 
 impl Project {
-    fn load(call: &Call) -> Result<Project, Reply> {
+    pub(crate) fn load(call: &Call, command: &str) -> Result<Project, Reply> {
         let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
         let Some(root) = jadpo_db::find_root(&cwd) else {
-            return Err(crate::fmt::project_needed("flags"));
+            return Err(crate::fmt::project_needed(command));
         };
         let loaded = jadpo_db::load(&root);
         let flags = jadpo_check::flags::flags(&loaded.db, loaded.project)
@@ -234,7 +234,7 @@ impl Project {
 
     /// The flags' database: `(store, url)`, a D1 store's its local D1
     /// (chunk Q20d).
-    fn address(&self, call: &Call) -> Result<(String, Where), Reply> {
+    pub(crate) fn address(&self, call: &Call) -> Result<(String, Where), Reply> {
         let store = self.database()?;
         match crate::schedules::where_of(call, &self.root, &self.loaded, &store) {
             Ok(Some(url)) => Ok((store, url)),
@@ -248,7 +248,7 @@ impl Project {
     }
 }
 
-fn with_database<T>(
+pub(crate) fn with_database<T>(
     store: &str,
     url: &Where,
     work: impl for<'d> FnOnce(
@@ -318,6 +318,10 @@ fn described(flag: &Flag, given: Option<&Given>) -> String {
         .map(|(value, percent)| format!("{value} for {percent}%"))
         .collect();
     if !shares.is_empty() {
+        let who = match flag.experiment {
+            Some(_) => "visitor",
+            None => who,
+        };
         parts.push(format!("{} of {who}s", shares.join(", ")));
     }
     let everyone = match &given.value {
@@ -332,7 +336,7 @@ fn described(flag: &Flag, given: Option<&Given>) -> String {
     parts.join("; ")
 }
 
-fn default_name(flag: &Flag) -> String {
+pub(crate) fn default_name(flag: &Flag) -> String {
     flag.values
         .get(flag.default as usize)
         .cloned()
@@ -341,7 +345,7 @@ fn default_name(flag: &Flag) -> String {
 
 /// The place among `flag`'s values `written` names: a value as a test's
 /// `flags:` writes it, `true` or a variant's name, or `Type.variant`.
-fn value_of(flag: &Flag, written: &str) -> Option<String> {
+pub(crate) fn value_of(flag: &Flag, written: &str) -> Option<String> {
     let bare = match &flag.enum_type {
         Some(own) => written.strip_prefix(&format!("{own}.")).unwrap_or(written),
         None => written,
@@ -349,7 +353,7 @@ fn value_of(flag: &Flag, written: &str) -> Option<String> {
     flag.values.iter().find(|value| *value == bare).cloned()
 }
 
-fn not_a_value(flag: &Flag, written: &str) -> Reply {
+pub(crate) fn not_a_value(flag: &Flag, written: &str) -> Reply {
     let near = jadpo_diag::nearest(written, flag.values.iter().map(String::as_str));
     Reply::failed(arguments(
         format!("`{written}` isn't a value of `{}`", flag.name),
@@ -807,7 +811,7 @@ fn reset(call: &Call, project: &Project, flag: &Flag) -> Reply {
 
 /// Reads `flag`'s row, works out its new state with `change` (`None` for
 /// no row) and makes the change, logged, unless it changes nothing.
-fn change(
+pub(crate) fn change(
     call: &Call,
     flag: &Flag,
     (store, url): (&str, &Where),

@@ -2089,6 +2089,76 @@ pub static COMMANDS: &[Command] = &[
         run: commands::files,
     },
     Command {
+        name: "experiments",
+        synonyms: &["experiment"],
+        group: "Production",
+        summary: "Try versions on visitors",
+        description: "An experiment is a flag with `experiment: { goal: }` (Built-in services, \"Trying versions \
+                      on visitors\"). `start` gives each version an even share of visitors, and the app's \
+                      analytics count how many of each go on to reach the goal. On its own the command \
+                      shows how each one stands. It is looked at after two, four and eight weeks, and \
+                      ends at the first look where a version is likely enough to be better, so a site \
+                      with few visitors gets an answer too: likely, and not proved. Nothing changes \
+                      until someone runs `stop`, which gives everyone the version it names, or the one \
+                      they had before. Each change is logged as `jadpo flags` logs one. The databases \
+                      are found as `jadpo flags` finds its own.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: list, start or stop",
+                required: false,
+                values: Values::Fixed(crate::experiments::ACTIONS),
+            },
+            Argument {
+                name: "flag",
+                description: "The flag's name, as `flags.jadpo` declares it",
+                required: false,
+                values: Values::Flag,
+            },
+            Argument {
+                name: "version",
+                description: "For `stop`: the version everyone is to have",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database the flags' state is in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "See how each experiment stands",
+                command: "jadpo experiments",
+            },
+            Example {
+                description: "Try a flag's versions on visitors",
+                command: "jadpo experiments start banner_style",
+            },
+            Example {
+                description: "End one, giving everyone the new version",
+                command: "jadpo experiments stop banner_style new",
+            },
+        ],
+        arguments_rule: &rule::CLI_EXPERIMENTS_ARGUMENTS,
+        raises: &[
+            &rule::ANALYTICS_UNAVAILABLE,
+            &rule::FLAGS_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::experiments,
+    },
+    Command {
         name: "flags",
         synonyms: &["flag"],
         group: "Production",

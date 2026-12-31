@@ -838,6 +838,7 @@ topics = [
 title = "Analytics"
 topics = [
   "analytics",
+  "experiments",
 ]
 
 [[group]]
@@ -1104,7 +1105,7 @@ commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "
 [[group.page.section]]
 id = "commands-for-batches-deploys-and-search-indexes"
 title = "Commands for batches, deploys and search indexes"
-commands = ["batches", "runs", "search", "analytics"]
+commands = ["batches", "runs", "search", "analytics", "experiments"]
 
 [[group.page.section]]
 id = "commands-for-services-run-beside-the-app"
@@ -1282,6 +1283,7 @@ monitoring-thresholds = ["16-built-in-services: Monitoring thresholds"]
 telemetry = ["16-built-in-services: The `telemetry:` section"]
 path-ids = ["16-built-in-services: Path IDs"]
 analytics = ["16-built-in-services: Analytics"]
+experiments = ["16-built-in-services: Trying versions on visitors"]
 oauth-grants = ["11-integrations: OAuth grants"]
 where-packages-come-from = [
   "11-integrations: Installing: `add` from a folder or git",

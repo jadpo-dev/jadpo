@@ -1067,8 +1067,8 @@ impl<'p> Ctx<'p> {
     }
 
     /// Notes what this request does, from now on, for the app's analytics.
-    pub(crate) fn watch_for_analytics(&mut self) {
-        self.seen = Some(Box::default());
+    pub(crate) fn watch_for_analytics(&mut self, day: i32) {
+        self.seen = Some(Box::new(crate::analytics::Seen::on(day)));
     }
 
     pub(crate) fn take_seen(&mut self) -> Option<Box<crate::analytics::Seen>> {
@@ -2294,12 +2294,21 @@ impl<'p> Ctx<'p> {
                 let state = self
                     .flag_state
                     .get_or_insert_with(|| started.flags().state());
+                let state = std::rc::Rc::clone(state);
                 let key = if flag.by_tenant {
                     tenant.clone()
                 } else {
                     crate::flags::user_of(self.caller.as_ref())
                 };
-                state.choose(at, flag, key.as_deref())
+                let visit = match state.trying(at, flag) {
+                    true => crate::analytics::visit(self),
+                    false => None,
+                };
+                let given = visit.and_then(|visit| state.try_out(at, flag, key.as_deref(), &visit));
+                if let Some(version) = given {
+                    crate::analytics::gave(self, at, version);
+                }
+                given.unwrap_or_else(|| state.choose(at, flag, key.as_deref()))
             }
         };
         let value = crate::flags::value(flag, place);

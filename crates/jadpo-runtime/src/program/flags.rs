@@ -19,6 +19,11 @@
 //! same way by the tenant each read names, from its named tenants and
 //! its share of tenants, whoever is calling, so everyone in a company,
 //! and the background work done for it, gets one value.
+//!
+//! A flag with an `experiment:` gives its shares to visitors instead: each
+//! is known by their visit's code ([`crate::analytics::code`]), signed in or
+//! not, so signing in on the way keeps the version they saw. Who has none, a
+//! crawler or a browser that asks not to be followed, gets everyone's value.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -49,6 +54,18 @@ pub struct Row {
     pub shares: Vec<(u32, u8)>,
     /// Each named tenant's fixed value, by the tenant's `id` in lowercase.
     pub tenants: Vec<(String, u32)>,
+}
+
+impl Row {
+    /// The share of flag `flag` that `id` falls in, when it falls in one.
+    fn share(&self, flag: &str, id: &str) -> Option<u32> {
+        let bucket = u32::from(bucket(flag, id));
+        let mut reached: u32 = 0;
+        self.shares.iter().find_map(|(value, percent)| {
+            reached += u32::from(*percent);
+            (bucket < reached).then_some(*value)
+        })
+    }
 }
 
 /// Every flag's state, by the flag's number in the plan; a flag with no
@@ -134,16 +151,42 @@ impl State {
             if let Some((_, value)) = named.iter().find(|(id, _)| *id == user) {
                 return *value;
             }
-            let bucket = bucket(&flag.name, &user);
-            let mut reached: u32 = 0;
-            for (value, percent) in &row.shares {
-                reached += u32::from(*percent);
-                if u32::from(bucket) < reached {
-                    return *value;
-                }
+            if flag.experiment.is_none()
+                && let Some(value) = row.share(&flag.name, &user)
+            {
+                return value;
             }
         }
         row.value.unwrap_or(flag.default)
+    }
+
+    /// The version that flag number `at`, an experiment, gives the visit
+    /// whose code is `visit`, when it is one its shares are tried on: a named
+    /// `user` keeps their own value, and is no part of it.
+    pub fn try_out(
+        &self,
+        at: u32,
+        flag: &FlagPlan,
+        user: Option<&str>,
+        visit: &str,
+    ) -> Option<u32> {
+        flag.experiment.as_ref()?;
+        let row = self.rows.get(at as usize)?.as_ref()?;
+        let named = user.is_some_and(|user| {
+            let mut ids = row.users.iter().map(|(id, _)| id);
+            ids.any(|id| id.eq_ignore_ascii_case(user))
+        });
+        if named {
+            return None;
+        }
+        row.share(&flag.name, visit)
+    }
+
+    /// Whether flag number `at`, an experiment, is being tried on anyone.
+    pub fn trying(&self, at: u32, flag: &FlagPlan) -> bool {
+        let row = self.rows.get(at as usize).and_then(Option::as_ref);
+        flag.experiment.is_some()
+            && row.is_some_and(|row| row.shares.iter().any(|(_, percent)| *percent > 0))
     }
 }
 
@@ -245,6 +288,20 @@ impl Held {
         Rc::clone(&self.state.borrow().state)
     }
 
+    /// The experiments being tried on visitors now, by flag number.
+    pub fn trying(&self) -> Vec<(u32, &FlagPlan)> {
+        let state = self.state();
+        (0u32..)
+            .zip(&self.plan.flags)
+            .filter(|(at, flag)| state.trying(*at, flag))
+            .collect()
+    }
+
+    /// The store their state is kept in.
+    pub fn store(&self) -> Option<&str> {
+        self.plan.store.as_deref()
+    }
+
     /// Whether the state is due to be read at `now`: never read, or read
     /// [`REFRESH_MS`] or more ago, or the clock went back.
     fn due(&self, now: i64) -> bool {
@@ -277,6 +334,9 @@ pub async fn refresh(executor: &dyn Executor, host: &dyn Host, now: i64) {
     };
     if let Ok(rows) = database.query_once(READ, &[]).await {
         held.state.borrow_mut().state = Rc::new(State::read(&held.plan, &rows));
+    }
+    if !held.trying().is_empty() {
+        crate::analytics::know_visits(executor, host, now).await;
     }
 }
 
@@ -391,6 +451,31 @@ pub struct Stored {
     /// When it last changed, in microseconds since 1970: what a change
     /// made from this reading holds the row to.
     pub set_at: i64,
+}
+
+/// Each change of flag `$1`, the latest first.
+pub const READ_CHANGES: &str = "SELECT \"made_at\", \"was\", \"now\" FROM \"jadpo_flag_changes\" WHERE \"flag\" = $1 ORDER BY \"made_at\" DESC, \"id\" DESC";
+
+/// When the shares of `flag` were last changed, in milliseconds since 1970:
+/// when an experiment on it began. Naming a user changes the flag and not
+/// its shares.
+pub async fn shared_at(
+    database: &dyn crate::Database,
+    flag: &str,
+) -> Result<Option<i64>, crate::StoreError> {
+    let flag = SqlValue::Text(flag.to_string());
+    let rows = database.query_once(READ_CHANGES, &[flag]).await?;
+    let shares = |state: Option<&SqlValue>| {
+        let state = state.and_then(json).unwrap_or_default();
+        let shares = state.get("shares").and_then(serde_json::Value::as_array);
+        shares.cloned().unwrap_or_default()
+    };
+    Ok(rows.iter().find_map(|row| match row.first() {
+        Some(SqlValue::Timestamp(at)) if shares(row.get(1)) != shares(row.get(2)) => {
+            Some(at.div_euclid(1000))
+        }
+        _ => None,
+    }))
 }
 
 /// Every flag's row, in name order.
@@ -639,6 +724,7 @@ mod tests {
                     default: 0,
                     client: false,
                     by_tenant: false,
+                    experiment: None,
                 },
                 FlagPlan {
                     name: "new_checkout".into(),
@@ -647,6 +733,7 @@ mod tests {
                     default: 0,
                     client: false,
                     by_tenant: false,
+                    experiment: None,
                 },
                 FlagPlan {
                     name: "new_invoices".into(),
@@ -655,6 +742,7 @@ mod tests {
                     default: 0,
                     client: true,
                     by_tenant: true,
+                    experiment: None,
                 },
             ],
             store: Some("main".into()),
@@ -723,6 +811,42 @@ mod tests {
         let everyone = State::read(&plan, &[row("new_checkout", Some("true"), None, None)]);
         assert_eq!(everyone.choose(1, flag, Some(&user(2))), 1);
         assert_eq!(everyone.choose(1, flag, None), 1, "the system and services");
+    }
+
+    #[test]
+    fn an_experiment_is_tried_on_visits_and_never_on_a_named_user() {
+        let mut plan = plan();
+        plan.flags[0].experiment = Some(jadpo_std::flags::ExperimentPlan { goal: Some(3) });
+        let flag = &plan.flags[0];
+        let users = format!(r#"{{"{}": "wide"}}"#, user(1));
+        let of = |shares: &str| {
+            let row = row("checkout_layout", None, Some(&users), Some(shares));
+            State::read(&plan, &[row])
+        };
+        let state = of(r#"[["classic", 50], ["compact", 50]]"#);
+        assert!(state.trying(0, flag));
+        assert_eq!(state.try_out(0, flag, Some(&user(1)), "a"), None);
+        assert_eq!(state.choose(0, flag, Some(&user(1))), 2);
+        let mut given = [0; 3];
+        for n in 0..2000 {
+            let visit = format!("visit-{n}");
+            let version = state.try_out(0, flag, None, &visit);
+            assert_eq!(state.try_out(0, flag, Some(&user(2)), &visit), version);
+            given[version.expect("a version") as usize] += 1;
+        }
+        assert!(given[0] > 900 && given[1] > 900, "{given:?}");
+        // Without a visit's code, everyone's value and never a share.
+        for n in 2..200 {
+            assert_eq!(state.choose(0, flag, Some(&user(n))), 0);
+        }
+        // Whoever is outside the shares is part of nothing.
+        assert_eq!(of("[]").try_out(0, flag, None, "a"), None);
+        assert!(!of("[]").trying(0, flag));
+        assert!(!of(r#"[["wide", 0]]"#).trying(0, flag));
+        // The same shares on a flag that is no experiment.
+        let plain = &plan.flags[1];
+        assert!(!state.trying(1, plain));
+        assert_eq!(state.try_out(1, plain, None, "a"), None);
     }
 
     #[test]
