@@ -154,6 +154,10 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
             out.insert(feature);
         }
     }
+    // Without a script, a map is links to one.
+    if crate::journeys::any_map(db, project) {
+        out.extend([Feature::Map, Feature::DrawnMap]);
+    }
     if crate::journeys::models(db, project).any(|page| page.slides()) {
         out.insert(Feature::Sliding);
     }

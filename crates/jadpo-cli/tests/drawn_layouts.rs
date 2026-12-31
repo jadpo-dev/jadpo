@@ -128,3 +128,27 @@ fn a_list_is_a_grid_of_cards() {
     assert!(html.contains("<dt>Beds</dt><dd>8</dd>"), "{html}");
     assert!(html.contains(MAP), "{html}");
 }
+
+#[test]
+fn a_row_that_slides_needs_nothing_else_of_jadpos_on_the_page() {
+    let files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, held)| {
+            let held = held
+                .replace("Layout.grid", "Layout.row")
+                .replace(", spot]", "]")
+                .replace("                spot: \"Where\"\n", "")
+                .replace("            spot: \"Where\"\n", "");
+            (*path, held)
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, held)| (*path, held.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let page = get_with(&root, "/huts", &[]);
+    let html = text(&page);
+    assert_eq!(page.status, 200, "{html}");
+    assert!(html.contains("aria-label=\"Next\""), "{html}");
+}

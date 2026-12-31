@@ -26,7 +26,7 @@ use crate::tree;
 use crate::types::{Def, FieldDef, Prim, Ty, TypeView};
 
 /// What a `page` holds.
-pub const ITEMS: [&str; 19] = [
+pub const ITEMS: [&str; 20] = [
     "path",
     "load",
     "picture",
@@ -40,6 +40,7 @@ pub const ITEMS: [&str; 19] = [
     "each",
     "photo",
     "price",
+    "map",
     "show",
     "timeline",
     "chart",
@@ -113,7 +114,7 @@ const LAYOUT: OneOf<'static, Layout> = OneOf {
 };
 
 /// What a page has only when it loads something.
-const LOADED: [&str; 13] = [
+const LOADED: [&str; 14] = [
     "found",
     "sort",
     "refresh_on",
@@ -122,6 +123,7 @@ const LOADED: [&str; 13] = [
     "each",
     "photo",
     "price",
+    "map",
     "show",
     "timeline",
     "chart",
@@ -243,6 +245,8 @@ pub struct Listing {
     /// The field each has a picture in.
     pub photo: Option<String>,
     pub price: Option<Price>,
+    /// The field that says where each is, on a map above them.
+    pub map: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     /// What can be done with each.
@@ -262,6 +266,8 @@ pub enum Shows {
         /// The pictures after that one.
         more: Option<Photos>,
         price: Option<Price>,
+        /// The field that says where it is, on a map.
+        map: Option<String>,
         facts: Vec<String>,
         buttons: Vec<ButtonModel>,
         rows: Option<Listing>,
@@ -909,14 +915,16 @@ impl<'a> Reader<'a> {
                     false => None,
                 };
                 Shows::List {
-                    rows: self.each(get("each"), None, item, &path, None),
+                    rows: self.each(get("each"), None, item, (&path, None, true)),
                     after,
                 }
             }
             (None, Some(Ty::Named(output))) => {
                 let rows = get("rows")
                     .and_then(|(member, key)| self.rows(member, key, output))
-                    .map(|(field, item)| self.each(get("each"), Some(field), &item, &path, None));
+                    .map(|(field, item)| {
+                        self.each(get("each"), Some(field), &item, (&path, None, true))
+                    });
                 if let Some((_, span)) = get("each")
                     && get("rows").is_none()
                 {
@@ -962,12 +970,14 @@ impl<'a> Reader<'a> {
                 let (photo, besides) = photo.unzip();
                 let (follows, more) = besides.unwrap_or_default();
                 let price = get("price").and_then(|(member, key)| self.price(member, key, output));
+                let map = get("map").and_then(|(member, key)| self.map(member, key, output));
                 Shows::Record {
                     output: output.clone(),
                     photo,
                     follows,
                     more,
                     price,
+                    map,
                     facts,
                     buttons,
                     rows,
@@ -1214,7 +1224,9 @@ impl<'a> Reader<'a> {
         get: &impl Fn(&str) -> Option<(&'m ast::Member, Span)>,
         load: &str,
     ) {
-        for item in ["photo", "price", "show", "timeline", "actions", "rows"] {
+        for item in [
+            "photo", "price", "map", "show", "timeline", "actions", "rows",
+        ] {
             if let Some((_, span)) = get(item) {
                 self.report(
                     &rule::PAGE_PART_INVALID,
@@ -1222,7 +1234,7 @@ impl<'a> Reader<'a> {
                     (span, "not for a list"),
                     "A list's page says what each row is in its words, and `each:` says what a row opens and what can be done with it.",
                     match item {
-                        "actions" | "photo" | "price" => format!("Put `{item}:` in `each:`"),
+                        "actions" | "photo" | "price" | "map" => format!("Put `{item}:` in `each:`"),
                         _ => format!("Remove `{item}:`, or put it on the page a row opens"),
                     },
                 );
@@ -1572,6 +1584,33 @@ impl<'a> Reader<'a> {
         Some(Price { field, was })
     }
 
+    /// `map: ShopView.place`: where it is.
+    fn map(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let named = self.field_of(value.as_ref(), of);
+        let fields = self.lookup.fields(of).unwrap_or_default().iter();
+        let all: Vec<String> = fields
+            .filter(|field| leads_out(self.lookup, &field.declared) == Some(LeadsOut::Map))
+            .map(|field| field.name.clone())
+            .collect();
+        let found = named.filter(|named| all.contains(named));
+        if found.is_none() {
+            let all: Vec<String> = all.iter().map(|held| format!("`{of}.{held}`")).collect();
+            self.report(
+                &rule::PAGE_PART_INVALID,
+                "`map:` isn't a place the page is given",
+                (span, "not a `Point` its route returns"),
+                "A page puts a pin on its map where a `Point` field of what its route returns says.",
+                match all.is_empty() {
+                    true => format!("Give `{of}` a `Point` field, and name it here"),
+                    false => format!("Use {}", crate::or_list(&all)),
+                },
+            );
+        }
+        found
+    }
+
     /// The field of `of` that `value` names, which holds money.
     fn money(&mut self, item: &str, value: Option<&Expr>, key: Span, of: &str) -> Option<String> {
         let span = value.map_or(key, |value| self.span(value));
@@ -1690,14 +1729,14 @@ impl<'a> Reader<'a> {
 
     /// `each: { goes_to: /styles/{style_id} actions: { } }`: the page a row
     /// opens, what it shows and what can be done with it. `card` is the
-    /// board's card that holds the list.
+    /// board's card that holds the list, and `maps` whether there is a place
+    /// for a map of them.
     pub(super) fn each(
         &mut self,
         given: Option<(&ast::Member, Span)>,
         field: Option<String>,
         item: &str,
-        path: &[Segment],
-        card: Option<&str>,
+        (path, card, maps): (&[Segment], Option<&str>, bool),
     ) -> Listing {
         let mut out = Listing {
             field,
@@ -1705,6 +1744,7 @@ impl<'a> Reader<'a> {
             opens: None,
             photo: None,
             price: None,
+            map: None,
             facts: Vec::new(),
             buttons: Vec::new(),
         };
@@ -1712,12 +1752,14 @@ impl<'a> Reader<'a> {
             return out;
         };
         let mut chosen = None;
-        for (what, entry, key) in self.items(
-            member.block(),
-            "a list's `each:`",
-            &["goes_to", "chosen", "photo", "price", "show", "actions"],
-            &[],
-        ) {
+        let all = [
+            "goes_to", "chosen", "photo", "price", "show", "actions", "map",
+        ];
+        let known = match maps {
+            true => all.as_slice(),
+            false => &all[..all.len() - 1],
+        };
+        for (what, entry, key) in self.items(member.block(), "a list's `each:`", known, &[]) {
             if what == "goes_to" {
                 out.opens = self.opened("goes_to", &entry, key, item);
                 continue;
@@ -1732,6 +1774,10 @@ impl<'a> Reader<'a> {
             }
             if what == "price" {
                 out.price = self.price(&entry, key, item);
+                continue;
+            }
+            if what == "map" {
+                out.map = self.map(&entry, key, item);
                 continue;
             }
             if what == "show" {

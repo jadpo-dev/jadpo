@@ -14,25 +14,45 @@ use jadpo_std::http::RouteTable;
 use super::{Request, Response};
 use crate::Ctx;
 
-/// How every page looks. It is sent inside the page, since a file of its own
-/// would cost a first visit another trip to the server, and it is all in one
-/// CSS layer, so any rule outside it wins.
-pub(super) const LOOK: &str = include_str!("look.css");
+/// How a page looks: each look there has been, the first first. One is sent
+/// inside the page, since a file of its own would cost a first visit another
+/// trip to the server, and it is all in one CSS layer, so any rule outside it
+/// wins.
+///
+/// An app keeps the look it names, so once a release has one, what changes
+/// how pages look goes in a new file here, with
+/// [`jadpo_std::pages::NEWEST_LOOK`] one more. A new part of a page, and
+/// whatever puts right something nobody could read or use, goes in every one.
+const LOOKS: [&str; 1] = [include_str!("look.css")];
+
+/// The one `table`'s pages have.
+pub(super) fn look(table: &RouteTable) -> &'static str {
+    LOOKS.get(chosen(table)).copied().unwrap_or(LOOKS[0])
+}
+
+/// Its place among [`LOOKS`].
+fn chosen(table: &RouteTable) -> usize {
+    table.look.map_or(0, |look| look.saturating_sub(1) as usize)
+}
 
 /// Nothing runs and nothing loads from elsewhere: a page is its HTML, its
-/// typeface and its look, with the app's `theme` when it has one. Each is
+/// typeface and `table`'s look, with the app's theme when it has one. Each is
 /// named by its hash, so that no other style is let in. A form is sent to
 /// this site, and on to those of `sites` its buttons leave for. A page with a
 /// script has more ([`super::script`]).
-pub(super) fn policy(theme: Option<&str>, sites: &Sites) -> String {
-    static OWN: LazyLock<String> = LazyLock::new(|| hash(LOOK));
-    let theme = theme.map_or_else(String::new, |theme| format!(" {}", hash(theme)));
+pub(super) fn policy(table: &RouteTable, sites: &Sites) -> String {
+    static OWN: LazyLock<[String; LOOKS.len()]> = LazyLock::new(|| LOOKS.map(hash));
+    let own = OWN.get(chosen(table)).or_else(|| OWN.first());
+    let own = own.map_or("", String::as_str);
+    let theme = table
+        .theme
+        .as_deref()
+        .map_or_else(String::new, |theme| format!(" {}", hash(theme)));
     let all =
         |sites: &[String]| -> String { sites.iter().map(|site| format!(" {site}")).collect() };
     let (forms, photos) = (all(&sites.forms), all(&sites.photos));
     format!(
-        "default-src 'none'; style-src {}{theme}; font-src 'self'; img-src 'self'{photos}; form-action 'self'{forms}; base-uri 'none'; frame-ancestors 'none'",
-        *OWN
+        "default-src 'none'; style-src {own}{theme}; font-src 'self'; img-src 'self'{photos}; form-action 'self'{forms}; base-uri 'none'; frame-ancestors 'none'"
     )
 }
 
@@ -120,12 +140,35 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         assert_eq!(FONT_PATH, format!("/_jadpo/hanken-grotesk-{hash}.woff2"));
-        assert!(LOOK.contains(&format!("url({FONT_PATH})")));
+        for look in LOOKS {
+            assert!(look.contains(&format!("url({FONT_PATH})")));
+        }
     }
 
     #[test]
-    fn an_apps_css_is_told_the_names_the_look_has() {
-        let light = LOOK.split_once("@media").map_or(LOOK, |(light, _)| light);
+    fn an_app_has_the_look_it_names_and_the_first_when_it_names_none() {
+        assert_eq!(LOOKS.len(), jadpo_std::pages::NEWEST_LOOK as usize);
+        assert_eq!(look(&RouteTable::default()), LOOKS[0]);
+        for (at, held) in (1..).zip(LOOKS) {
+            let table = RouteTable {
+                look: Some(at),
+                ..RouteTable::default()
+            };
+            assert_eq!(look(&table), held);
+            let policy = policy(&table, &Sites::default());
+            assert!(policy.contains(&hash(held)), "{policy}");
+        }
+    }
+
+    #[test]
+    fn an_apps_css_is_told_the_names_every_look_has() {
+        for look in LOOKS {
+            has_every_name(look);
+        }
+    }
+
+    fn has_every_name(look: &str) {
+        let light = look.split_once("@media").map_or(look, |(light, _)| light);
         for (name, [red, green, blue]) in LOOK_COLOURS {
             let long = format!("--{name}:#{red:02x}{green:02x}{blue:02x}");
             let short = format!("--{name}:#{:x}{:x}{:x};", red & 15, green & 15, blue & 15);
@@ -136,14 +179,14 @@ mod tests {
             .filter(|class| **class != "page-sign-in")
         {
             assert!(
-                LOOK.contains(&format!(".{class}")) || *class == "left",
+                look.contains(&format!(".{class}")) || *class == "left",
                 "{class}"
             );
         }
         // And the other way about, so that a new part of a page can be
         // styled from the day it is drawn. `.aside` only moves a link into
         // the menu on a phone.
-        let rules = LOOK.split('}').filter_map(|rule| rule.rsplit_once('{'));
+        let rules = look.split('}').filter_map(|rule| rule.rsplit_once('{'));
         for (selectors, _) in rules {
             let after_a_dot = selectors.split('.').skip(1);
             for class in

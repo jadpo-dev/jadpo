@@ -440,22 +440,21 @@ them to be built without waiting for a look at each (2026-12-28).
   end, to look at one real journey. Its brand colour, its own
   colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
   and `app.css`). An app draws the cards of a list itself with `replaces:
-  Part.card`. Left: replacing other parts, and a change to Jadpo's look
-  reaches an app that changed its own only when the app takes the new version. The look so far
+  Part.card`, and keeps the look it names with `theme: { look: 1 }`. Left:
+  replacing other parts. The look so far
   covers what pages draw; the rest of the agreed component set, such as a
   record's stages and what it has cost, comes with the pages that need it.
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
-  Rows: area 22, "Replacing other parts of a page, and keeping a look until
-  you choose the new one".
-- [ ] **PG15 A map on a page** `opus · high`: `map:` draws where a record is, or
-  a pin for each row of a list. The pictures of a map come from a service, so
-  the app names one it has chosen, with its key when it needs one, and a page's
-  policy lets in that one address. A page has a link to a map until then
-  (area 22, "Files and places"). Done when a page shows its place and a list its
-  pins, each can be reached by keyboard, and with no script or no answer from
-  the service the link is still there.
-  Rows: area 22, "A map drawn on a page".
+  Rows: area 22, "Replacing other parts of a page".
+- [ ] **PG15 A map on a page** `opus · high`: built: `map:` draws where a record is,
+  or a pin for each row of a list. The pictures come from OpenFreeMap, which
+  only such a page's policy lets in, and MapLibre, which the app serves, draws
+  them. Each pin is a link, and the links stay with no script or no answer from
+  the service. Left: a map on a journey or a board, a pin that moves without the
+  map being drawn again, and naming another service.
+  Rows: area 22, "A map on a journey or a board, and choosing the map
+  service".
 
 - [ ] **PG16 What the browser saw when a page fails** `opus · xhigh`: area 22,
   "When a page goes wrong" and "Pages with a script"; area 17, "A page's

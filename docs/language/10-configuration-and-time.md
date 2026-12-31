@@ -2796,6 +2796,7 @@ code:
 | Choosing a language | there is [a language to pick](22-pages.md#getting-around) | `page_language` |
 | Files on a page | a page [shows a file](22-pages.md#files-and-places) | `page_file` |
 | Places on a map | a page [shows a place](22-pages.md#files-and-places) | `page_map` |
+| A map on a page | a page [has a map on it](22-pages.md#a-map-on-a-page) | `page_map_shown`, `page_map_in`, `page_map_out` |
 | Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs`, `page_home` |
 | Notices that take turns | the application has [two notices or more](22-pages.md#telling-everyone-something) | `page_notices_stop` |
 | Rows that slide | a page has [a row that slides](22-pages.md#a-row-that-slides) | `page_row_back`, `page_row_on` |

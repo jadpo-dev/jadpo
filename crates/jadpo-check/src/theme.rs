@@ -5,7 +5,7 @@
 
 use jadpo_db::{Db, Project};
 use jadpo_diag::{Diagnostic, Span, nearest, rule};
-use jadpo_std::pages::{LOOK_COLOURS, LOOK_SIZES};
+use jadpo_std::pages::{LOOK_COLOURS, LOOK_SIZES, NEWEST_LOOK};
 use jadpo_syntax::ast::{self, AstNode};
 
 use crate::connections::whole;
@@ -13,7 +13,7 @@ use crate::emails::{application, literal_text};
 use crate::tree::{self, name_text, node_span};
 
 /// What `theme:` holds.
-pub const KEYS: [&str; 3] = ["brand", "colours", "sizes"];
+pub const KEYS: [&str; 4] = ["look", "brand", "colours", "sizes"];
 
 /// The largest of an app's own sizes, in pixels.
 const LARGEST: u32 = 4000;
@@ -21,6 +21,8 @@ const LARGEST: u32 = 4000;
 /// `theme:` as read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Theme {
+    /// `look:`, which of Jadpo's looks its pages have.
+    pub look: Option<u32>,
     /// `brand:`, its red, green and blue.
     pub brand: Option<[u8; 3]>,
     /// `colours:`, each by its name in CSS, on a light page and a dark one.
@@ -46,12 +48,13 @@ pub fn theme(db: &dyn Db, project: Project) -> Theme {
         if settings.is_empty() {
             out.problems.push(
                 invalid("`theme:` gives nothing", node_span(&path, member.syntax()), "no `brand:`")
-                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from, and the app's own `colours:` and `sizes:`.")
+                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from, the app's own `colours:` and `sizes:`, and `look:`, which of Jadpo's looks to keep.")
                     .next("Write `theme: { brand: \"#0b7a63\" }` with your brand's colour, or remove `theme:` to keep Jadpo's green"),
             );
         }
         for (setting, entry) in settings {
             match name_text(&setting).unwrap_or_default().as_str() {
+                "look" => out.look = out.look(&path, &entry),
                 "brand" => out.brand = out.colour(&path, "brand", &entry),
                 "colours" => out.colours(&path, &entry),
                 "sizes" => out.sizes(&path, &entry),
@@ -78,6 +81,22 @@ impl Theme {
             .reason(format!("`{of}:` holds {}.", all.join(", ")))
             .next(next),
         );
+    }
+
+    fn look(&mut self, path: &str, entry: &ast::Member) -> Option<u32> {
+        let look = whole(entry).filter(|look| *look <= NEWEST_LOOK);
+        if look.is_none() {
+            let label = match NEWEST_LOOK {
+                1 => "not 1".to_string(),
+                newest => format!("not a whole number from 1 to {newest}"),
+            };
+            self.problems.push(
+                invalid("Jadpo has no such look", value_span(path, entry), &label)
+                    .reason("Each of Jadpo's looks has a number. An app keeps the one it names, so upgrading Jadpo never changes how its pages look.")
+                    .next(format!("Write `look: {NEWEST_LOOK}`, the newest this version of Jadpo has")),
+            );
+        }
+        look
     }
 
     fn colour(&mut self, path: &str, key: &str, entry: &ast::Member) -> Option<[u8; 3]> {
