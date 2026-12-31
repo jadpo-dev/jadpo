@@ -735,6 +735,11 @@ impl Host for NativeHost {
         std::env::var(name).ok()
     }
 
+    /// Whether the worker is listening for what is sent to its channels.
+    fn channels_heard(&self) -> LocalFuture<'_, bool> {
+        Box::pin(self.channels.listening())
+    }
+
     fn release(&self) -> String {
         self.log
             .as_ref()

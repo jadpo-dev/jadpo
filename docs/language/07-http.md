@@ -2063,41 +2063,10 @@ its own code:
 | 1008 | `not_signed_in`, `not_permitted` | The caller's credential lapsed, or policy no longer lets it hear the channel |
 | 1009 | `message_too_large` | A frame was over 64 KiB |
 | 1011 | `internal_fault`, `open_failed` | The server failed, or `opened:` failed |
-| 1013 | `too_slow` | The client read too slowly (below) |
+| 1013 | `too_slow`, `messages_missed` | The client read too slowly, or [a channel's message may have been missed](#messages-a-socket-misses) |
 
 A client that closes is let go: the message it was waiting on still
 finishes, and its reply isn't sent.
-
-### When the client reads slowly
-
-Jadpo queues each socket's outgoing messages. When a client reads so
-slowly that its queue holds more than 1 MiB, Jadpo closes the socket with
-1013 rather than drop a message quietly or hold the server's memory. The
-client reconnects and reads what it missed from the app's records. On
-Workers, Cloudflare queues what is sent and doesn't say how much is
-waiting, so there Jadpo closes no socket with 1013.
-
-### Deploys and restarts
-
-Natively, a server told to stop accepts no new socket, lets each running
-message's action finish, and closes every socket with 1001 within its
-10-second drain, running each one's `closed:`; one not finished when the
-drain ends is lost, as on a crash.
-
-On Workers, a deploy leaves a socket open while its Durable Object is
-hibernating, and the object runs the new version from the next time it
-wakes. An object that is awake when the deploy comes keeps running the
-old version until it hibernates or Cloudflare's wait for it ends, after
-5 minutes by default, and then Cloudflare restarts it on the new
-version, dropping its sockets with no close frame (the client sees
-1006). Their `closed:` doesn't run, as on a crash. (Cloudflare's
-documentation, checked 2026-12-25.)
-
-When a socket is closed or dropped, the client reconnects, waiting longer
-after each failed try, and a channel's messages sent while it was away
-aren't sent again. A device
-that must not miss a command reads the commands it missed when it
-reconnects, from a query, so keep them as records.
 
 ### Where it runs
 
@@ -2157,6 +2126,63 @@ reconnects, from a query, so keep them as records.
   elsewhere a token goes as a header, which Bun's and Node's WebSocket
   send. A socket closed with 1008 isn't opened again, since its caller
   may no longer hold it.
+
+## Messages a socket misses
+<!-- topic: messages-a-socket-misses -->
+
+A channel's message is sent once, to the sockets open then. Jadpo closes a
+[socket](#websockets) that may have missed one, so its client knows to
+reconnect and read the app's records.
+
+### When the client reads slowly
+
+Jadpo queues each socket's outgoing messages. When a client reads so
+slowly that its queue holds more than 1 MiB, Jadpo closes the socket with
+1013 rather than drop a message quietly or hold the server's memory. The
+client reconnects and reads what it missed from the app's records. On
+Workers, Cloudflare queues what is sent and doesn't say how much is
+waiting, so there Jadpo closes no socket with 1013.
+
+### When the server stops hearing channels
+
+A native server hears channels on a PostgreSQL connection of its own. When
+that connection drops, in a failover or a network fault, what is sent before
+it is open again can't be heard. So Jadpo closes every socket that hears a
+channel with 1013 `messages_missed` rather than leave a client believing it
+missed nothing. The client reconnects and reads what it missed from the app's
+records. A socket on a route without `subscribe:` stays open.
+
+The server opens the connection again a second later, and again each second
+until it can. An upgrade to a route with `subscribe:` waits for it, and
+answers 503 `unavailable` with `Retry-After` after 5 seconds, so once a socket
+is open it hears what is sent. A deployable logs
+`channels.listen_failed`, naming the store, each time one of its worker
+threads loses its connection.
+
+On Workers a message goes to the channel's Durable Object without that
+connection, so there Jadpo closes no socket with `messages_missed`.
+
+### Deploys and restarts
+
+Natively, a server told to stop accepts no new socket, lets each running
+message's action finish, and closes every socket with 1001 within its
+10-second drain, running each one's `closed:`; one not finished when the
+drain ends is lost, as on a crash.
+
+On Workers, a deploy leaves a socket open while its Durable Object is
+hibernating, and the object runs the new version from the next time it
+wakes. An object that is awake when the deploy comes keeps running the
+old version until it hibernates or Cloudflare's wait for it ends, after
+5 minutes by default, and then Cloudflare restarts it on the new
+version, dropping its sockets with no close frame (the client sees
+1006). Their `closed:` doesn't run, as on a crash. (Cloudflare's
+documentation, checked 2026-12-25.)
+
+When a socket is closed or dropped, the client reconnects, waiting longer
+after each failed try, and a channel's messages sent while it was away
+aren't sent again. A device
+that must not miss a command reads the commands it missed when it
+reconnects, from a query, so keep them as records.
 
 ## Sockets in a route test
 <!-- topic: websocket-route-tests -->

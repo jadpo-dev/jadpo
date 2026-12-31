@@ -9,7 +9,8 @@
 //! 1009 without being read. A socket the client says nothing on for 90
 //! seconds closes with 1000; once a minute one that sends nothing has its
 //! caller looked up again ([`Handler::check`](crate::http::Handler::check));
-//! what waits to be written past 1 MiB closes it with 1013; the server
+//! what waits to be written past 1 MiB closes it with 1013, as does a
+//! channel's message it may have missed; the server
 //! holds at most [`jadpo_std::http::SOCKET_SERVER_LIMIT`] sockets; and as
 //! it stops, each socket lets its running message finish and closes with
 //! 1001 within the drain.
@@ -289,6 +290,8 @@ enum Woke {
     Broken,
     /// More of its channel's messages wait than the queue holds.
     TooSlow,
+    /// A message sent to its channel may have been missed.
+    Missed,
 }
 
 /// How long the client has to answer the server's close before the
@@ -314,24 +317,20 @@ impl Default for Timers {
     }
 }
 
-/// Holds the socket `opened` on `io` until one side closes it, answering
-/// each message through `handler`; it closes with 1001 once `connections`,
+/// Holds the socket `opened` on `io`, sending what is `heard` of its
+/// channel, until one side closes it, answering each message through
+/// `handler`; it closes with 1001 once `connections`,
 /// the worker's, are told to stop, a running message finished first. Its
 /// route's `opened:` runs before any message is read, and its `closed:`
 /// once it has ended, whatever ended it (area 7, "WebSockets").
 pub(crate) async fn hold<IO: AsyncRead + AsyncWrite + Unpin>(
     mut io: IO,
     handler: Rc<dyn Handler>,
-    opened: Opened,
+    (opened, heard): (Opened, Option<crate::channels::Heard>),
     connections: Rc<Tracked>,
     (timers, _held): (Timers, Held),
 ) {
     let mut out = Outgoing::default();
-    // What its channel is sent from now on, held until `opened:` has run.
-    let heard = opened
-        .hears
-        .as_deref()
-        .and_then(|(channel, key)| handler.hear(channel, key));
     // No message is read until `opened:` has committed; one that fails
     // closes the socket with 1011, which still ends with its `closed:`.
     let mut opening = Opening::Open;
@@ -495,7 +494,10 @@ async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
             // queue holds, the client reads too slowly (area 7, "When the
             // client reads slowly").
             if let Some(hearing) = hearing.as_mut() {
-                while let Poll::Ready(Some(sent)) = hearing.poll_frame(cx) {
+                while let Poll::Ready(sent) = hearing.poll_frame(cx) {
+                    let Some(sent) = sent else {
+                        return Poll::Ready(Woke::Missed);
+                    };
                     if !out.push(text(&sent)) {
                         return Poll::Ready(Woke::TooSlow);
                     }
@@ -532,6 +534,7 @@ async fn held<IO: AsyncRead + AsyncWrite + Unpin>(
             Woke::Read(_) => {}
             Woke::Silent => break Ok(Close::IDLE),
             Woke::TooSlow => break Ok(Close::TOO_SLOW),
+            Woke::Missed => break Ok(Close::MESSAGES_MISSED),
             Woke::Stopping => break Ok(Close::GOING_AWAY),
             Woke::Check => {
                 if let Some(close) = handler.check(&opened.request).await {
@@ -947,7 +950,14 @@ mod tests {
                 hears: None,
             };
             let place = Sockets::default().reserve().unwrap();
-            hold(stream, handler, opened, connections, (timers, place)).await;
+            hold(
+                stream,
+                handler,
+                (opened, None),
+                connections,
+                (timers, place),
+            )
+            .await;
             tokio::task::spawn_blocking(move || driving.join().unwrap())
                 .await
                 .unwrap();

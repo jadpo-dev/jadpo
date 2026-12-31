@@ -2037,6 +2037,22 @@ async fn run_route(
                 }
                 First::Right(()) => return runtime_failure(DEADLINE_EXCEEDED, request_id, None),
             };
+            // One that hears a channel opens only while what is sent to it
+            // is heard, so its client misses nothing sent once it is open.
+            if hears.is_some() {
+                let host = ctx.host();
+                match race(host.channels_heard(), &mut deadline).await {
+                    First::Left(true) => {}
+                    First::Left(false) | First::Right(()) => {
+                        ctx.set_caller(None);
+                        let mut response = runtime_failure(NOT_LISTENING, request_id, None);
+                        response
+                            .headers
+                            .push(("retry-after".to_string(), SOCKETS_RETRY_S.to_string()));
+                        return response;
+                    }
+                }
+            }
             let id = ctx
                 .new_id()
                 .map(|id| crate::uuid_text(&id))
@@ -2181,6 +2197,14 @@ const LISTENS_ONLY: (u16, &str, &str) = (
     400,
     "invalid_request",
     "This socket only listens: it takes no message but {\"type\": \"ping\"}.",
+);
+
+/// An upgrade whose server isn't hearing what is sent to channels (area 7,
+/// "When the server stops hearing channels").
+const NOT_LISTENING: (u16, &str, &str) = (
+    503,
+    "unavailable",
+    "This server isn't hearing its channels; try again.",
 );
 
 /// An upgrade whose caller couldn't be asked about its channel, a store

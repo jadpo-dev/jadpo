@@ -1286,6 +1286,14 @@ pub trait Host {
         None
     }
 
+    /// Whether what is sent to a channel is being heard now, so a socket
+    /// that hears one may open: a native server waits a few seconds while
+    /// it opens the connection it listens on again (area 7, "When the
+    /// server stops hearing channels").
+    fn channels_heard(&self) -> LocalFuture<'_, bool> {
+        Box::pin(async { true })
+    }
+
     /// Hands on what an action sent to channels, once it has committed
     /// (area 7, "Where it runs"; chunk WS3): on Workers, each message to
     /// the Durable Object holding its channel's key, in `waitUntil`. A host
@@ -1474,6 +1482,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn channel_sent(&self, sent: &[crate::channel::Sent]) {
         (**self).channel_sent(sent);
+    }
+
+    fn channels_heard(&self) -> LocalFuture<'_, bool> {
+        (**self).channels_heard()
     }
 
     fn broker(&self, connection: &str) -> Option<std::rc::Rc<dyn crate::brokers::Broker>> {

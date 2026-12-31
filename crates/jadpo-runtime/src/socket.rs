@@ -199,6 +199,12 @@ impl Close {
         code: 1013,
         reason: "too_slow",
     };
+    /// A message sent to its channel may have been missed: its server
+    /// stopped hearing channels, or couldn't read the message.
+    pub const MESSAGES_MISSED: Close = Close {
+        code: 1013,
+        reason: "messages_missed",
+    };
 
     /// The close a sign-in refusal with `status` and `code` ends a socket
     /// with; `None` for one that says nothing of the caller, a store that
