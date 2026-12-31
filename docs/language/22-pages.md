@@ -5248,7 +5248,7 @@ in `domains/bakery/pages/queue_now.jadpo`:
 page QueueNow {
     path: /queue
     load: GET /api/queue
-    show: [people]
+    show: [waiting]
 }
 ```
 
@@ -5276,7 +5276,7 @@ What the route returns is in `domains/bakery/types/queue_length.jadpo`:
 ```jadpo check project=queue-now file=domains/bakery/types/queue_length.jadpo
 /// How many people are waiting.
 type QueueLength = Output {
-    people: Int
+    waiting: Int
 }
 ```
 
@@ -5289,7 +5289,7 @@ use bakery/types { QueueLength }
 /// Counts the queue.
 action count_queue() -> QueueLength {
     return QueueLength {
-        people: 3
+        waiting: 3
     }
 }
 ```
@@ -5312,7 +5312,7 @@ The page's words are in `domains/bakery/translations/en_gb.jadpo`:
 translations {
     queue_now: "The queue now" {
         show: {
-            people: "People waiting"
+            waiting: "People waiting"
         }
     }
 }
