@@ -144,6 +144,7 @@ fn bash_completes_commands_and_values() {
             "rename",
             "suggest",
             "translations",
+            "analytics",
             "schedules",
             "files",
             "flags",

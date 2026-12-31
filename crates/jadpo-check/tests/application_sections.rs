@@ -137,6 +137,7 @@ fn the_list_is_every_section_the_area_pages_give() {
         all,
         [
             "ai",
+            "analytics",
             "apis",
             "bot_check",
             "client_address",

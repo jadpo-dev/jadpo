@@ -163,9 +163,11 @@ fn the_project_is_on_this_jadpos_own_line() {
     assert_eq!(jadpo(&parent, &["new", "shop"]).code, 0);
     let app = fs::read_to_string(parent.join("shop/app.jadpo")).expect("app.jadpo");
     assert!(
-        app.starts_with(&format!("application {{\n    jadpo: \"{}\"\n}}\n", line())),
+        app.starts_with(&format!("application {{\n    jadpo: \"{}\"\n", line())),
         "{app}"
     );
+    // A new app counts what it answers from the start (area 16).
+    assert!(app.contains("\n    analytics: true\n}\n"), "{app}");
     let agents = fs::read_to_string(parent.join("shop/AGENTS.md")).expect("AGENTS.md");
     assert!(
         agents.contains(&format!("`jadpo: \"{}\"`", line())),

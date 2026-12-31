@@ -39,6 +39,10 @@ pub const VARIABLE: &str = "JADPO_RECORD_FAILING_REQUESTS";
 /// The log event a recording is.
 pub const EVENT: &str = "request.recorded";
 
+/// The log event that says a report's fault has been met again, with how
+/// many times: at the 10th, the 100th and so on (chunk PG16).
+pub const AGAIN: &str = "request.recorded_again";
+
 /// The version of a recording's document.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -216,7 +220,7 @@ const MOST_REPORTED: usize = 256;
 /// and an isolate's on Workers. It forgets the oldest past
 /// [`MOST_REPORTED`], and everything when the program stops.
 #[derive(Debug, Default)]
-pub struct Reported(std::sync::Mutex<std::collections::VecDeque<String>>);
+pub struct Reported(std::sync::Mutex<std::collections::VecDeque<(String, u64)>>);
 
 impl Reported {
     /// The process's own.
@@ -225,29 +229,34 @@ impl Reported {
         PROCESS.get_or_init(Reported::default)
     }
 
-    /// Whether `fingerprint` has been reported, as far as it remembers.
-    pub(crate) fn known(&self, fingerprint: &str) -> bool {
+    fn held(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<(String, u64)>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .any(|known| known == fingerprint)
+    }
+
+    /// Whether `fingerprint` has been reported, as far as it remembers.
+    pub(crate) fn known(&self, fingerprint: &str) -> bool {
+        self.held().iter().any(|(known, _)| known == fingerprint)
     }
 
     /// Whether `fingerprint` is reported now for the first time.
     pub fn first(&self, fingerprint: &str) -> bool {
-        let mut held = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if held.iter().any(|known| known == fingerprint) {
-            return false;
+        self.times(fingerprint) == 1
+    }
+
+    /// How many times `fingerprint` has been met, this one among them.
+    pub(crate) fn times(&self, fingerprint: &str) -> u64 {
+        let mut held = self.held();
+        if let Some((_, times)) = held.iter_mut().find(|(known, _)| known == fingerprint) {
+            *times = times.saturating_add(1);
+            return *times;
         }
         if held.len() >= MOST_REPORTED {
             held.pop_front();
         }
-        held.push_back(fingerprint.to_string());
-        true
+        held.push_back((fingerprint.to_string(), 1));
+        1
     }
 }
 

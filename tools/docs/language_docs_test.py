@@ -118,6 +118,7 @@ class Pages(unittest.TestCase):
         self.assertEqual([m and m.group(1) for m in names], [
             'Email', 'Files', 'Feature flags', 'Rate limits', 'Search', 'Audit trail', 'AI', 'Monitoring',
             'Caches', 'Documents', 'Bot protection', 'Outgoing webhooks', "What isn't built in",
+            'Analytics',
         ])
         for row in rows:
             self.assertNotIn('start to finish', row, 'a row says what the service is, not what its guide does')

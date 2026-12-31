@@ -427,6 +427,7 @@ database/
   seeds/          local_demo.jadpo
 translations/     fr_fr.jadpo        the app's wording for Jadpo's and packages' text
 tests/            checkout_to_delivery.test.jadpo
+  pages/          time_work_4be1c02d.json
 build/
 ```
 

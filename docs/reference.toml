@@ -813,6 +813,12 @@ topics = [
   "not-built-in",
 ]
 
+[[group.page]]
+title = "Analytics"
+topics = [
+  "analytics",
+]
+
 [[group]]
 id = "external-services"
 title = "External services"
@@ -1077,7 +1083,7 @@ commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "
 [[group.page.section]]
 id = "commands-for-batches-deploys-and-search-indexes"
 title = "Commands for batches, deploys and search indexes"
-commands = ["batches", "runs", "search"]
+commands = ["batches", "runs", "search", "analytics"]
 
 [[group.page.section]]
 id = "commands-for-services-run-beside-the-app"
@@ -1164,6 +1170,7 @@ topics = [
   "breakpoints-and-stepping",
   "the-developer-console",
   "what-the-graph-and-production-evidence-add",
+  "reports-from-pages",
 ]
 built = [
   "debugging-and-review-built",
@@ -1252,6 +1259,7 @@ the-dev-inbox-and-the-health-score = ["16-built-in-services: The dev inbox and t
 monitoring-thresholds = ["16-built-in-services: Monitoring thresholds"]
 telemetry = ["16-built-in-services: The `telemetry:` section"]
 path-ids = ["16-built-in-services: Path IDs"]
+analytics = ["16-built-in-services: Analytics"]
 oauth-grants = ["11-integrations: OAuth grants"]
 where-packages-come-from = [
   "11-integrations: Installing: `add` from a folder or git",
@@ -1268,6 +1276,7 @@ traces-metrics-and-logs-in-development = ["17-debugging-and-review: `jadpo trace
 production-incidents-after-the-code-has-changed = ["17-debugging-and-review: Mapped `.jadpo` stacks", "17-debugging-and-review: `jadpo incidents`"]
 the-developer-console = ["17-debugging-and-review: The developer console"]
 what-the-graph-and-production-evidence-add = ["17-debugging-and-review: Path coverage in `jadpo test`", "17-debugging-and-review: Recording failing requests and `jadpo replay`", "17-debugging-and-review: `jadpo watch`; production counts in review and query cost"]
+reports-from-pages = ["17-debugging-and-review: A page's report", "17-debugging-and-review: Replaying what a browser reported"]
 
 # A topic whose first sentence doesn't say what it is, or runs too long for a row.
 [topic_summary]

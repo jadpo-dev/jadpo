@@ -77,6 +77,17 @@ pub struct Stamp {
     pub target: &'static str,
 }
 
+impl Stamp {
+    /// What one release is called apart from another: the commit it was
+    /// built from, cut short, or its build when the commit isn't all of it.
+    pub fn release(&self) -> String {
+        match self.commit.filter(|_| !self.modified) {
+            Some(commit) => commit.chars().take(12).collect(),
+            None => self.build.to_string(),
+        }
+    }
+}
+
 /// A database the project keeps migrations in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Store {
@@ -556,6 +567,8 @@ pub fn ticked_fields(
         deleted.parked,
         deleted.ai_usage,
         deleted.ai_content,
+        deleted.page_answers,
+        deleted.analytics,
     ]
     .iter()
     .fold(0u64, |sum, rows| sum.saturating_add(*rows));

@@ -8,6 +8,7 @@ use crate::completion;
 
 pub use crate::acceptance::acceptance;
 pub use crate::ai::ai;
+pub use crate::analytics::analytics;
 pub use crate::api::api;
 pub use crate::approval::approval;
 pub use crate::batches::batches;

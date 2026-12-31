@@ -16,6 +16,7 @@ pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod analytics;
 pub mod app_breaks;
 pub mod app_css;
 pub mod application;
@@ -593,6 +594,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(bot_check::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(theme::theme(db, project).problems.iter().cloned());
+        out.extend(analytics::analytics(db, project).problems.iter().cloned());
         out.extend(journeys::kept_records(db, project).problems.iter().cloned());
         let site = journeys::site(db, project).iter();
         out.extend(site.flat_map(|site| site.problems.iter().cloned()));

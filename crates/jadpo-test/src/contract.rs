@@ -218,7 +218,12 @@ pub(crate) fn scope(loaded: &jadpo_db::Loaded, prepared: &Prepared, tests: &[Tes
         .collect();
     let mut cases = BTreeMap::new();
     for test in tests {
-        if test.generated() || test.kind == crate::TestKind::Recording {
+        if test.generated()
+            || matches!(
+                test.kind,
+                crate::TestKind::Recording | crate::TestKind::Page
+            )
+        {
             continue;
         }
         let Some(&id) = keyed.get(test.key.as_str()) else {

@@ -74,7 +74,7 @@ domain, `hello`:
 
 ```text
 todo-app/
-  app.jadpo        application { jadpo: "X.Y" } and the project token
+  app.jadpo        application { jadpo: "X.Y" analytics: true } and the project token
   config.jadpo     config {}, with no settings yet
   policy.jadpo     who may run greet: Access.public
   access.jadpo_record    as jadpo records update writes it
@@ -504,6 +504,7 @@ and a domain's move.
 | `jadpo ai show <prompt>` | Prints what a prompt sends a model |
 | `jadpo ai record <prompt> --as <name>` | Records the model's answer to a prompt, for tests |
 | `jadpo ai usage` | Shows the tokens and cost of the app's model calls |
+| `jadpo analytics` | Shows how far people get in the app, what they are refused and what is slow |
 
 ### `jadpo explain`
 
@@ -1713,7 +1714,8 @@ sees](12-jobs-and-events.md#what-an-operator-sees)).
 | `jadpo privacy` | Lists a person's data requests |
 
 **A D1 store's database.** For a store on D1, these commands, and
-`jadpo flags`, `jadpo batches`, `jadpo runs` and `jadpo ai usage`, read
+`jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo ai usage` and
+`jadpo analytics`, read
 and change its database on this machine, workerd's local D1 under
 `.jadpo/d1/`. With `--remote` they use its database on Cloudflare
 instead, reached as [`jadpo migrate apply --remote`](#jadpo-migrate)
@@ -2429,9 +2431,13 @@ records it read are made in a throwaway database, its provider calls are answere
 fakes, its clock and random bytes are as recorded, and its personal data is given
 generated values.
 
+What a browser reported of a page is done again in Chrome instead
+([Replaying what the browser saw](17-debugging-and-review.md#replaying-what-the-browser-saw)).
+
 | Error | When |
 |---|---|
 | [`replay.differed`](../errors/replay.differed.md) | The results differ |
+| [`replay.no_browser`](../errors/replay.no_browser.md) | A browser's report needs Chrome, and this machine has none |
 | [`cli.replay_arguments`](../errors/cli.replay_arguments.md) | The log can't be read, holds no recording or doesn't hold the one named |
 | [`test.database_unavailable`](../errors/test.database_unavailable.md) | The request needs a database and none can be had |
 
@@ -2678,6 +2684,33 @@ It is `search.reindex_failed` when a setting the connection reads has no value, 
 database can't be reached or read, or an engine refuses or can't be reached. It
 stops at the first refusal, saying how many records were sent. Sending a record
 again changes nothing, so you can run it again from the start.
+
+### `jadpo analytics`
+
+Shows what people did in the app and what it answered, from its
+[analytics](16-built-in-services.md#analytics):
+
+- how many times, and in how many visits, each step of each journey was reached;
+- what each route refused, how often, and out of how many;
+- the slowest routes, with their average and how many took over a second;
+- the numbers that really changed.
+
+It names the days, and says so when visits are an estimate or events were
+missed. It only reads.
+
+| Option | What it does |
+|---|---|
+| `--days 30` | Reads that many days, today the last. Without it, 7 |
+| `--by release` | Splits every line by release, to hold one against the one before |
+| `--by client` | Splits every line by kind of client |
+| `--json` | Gives every line as data, for an agent |
+
+`jadpo analytics visits` lists the five latest visits, with each thing they did
+in order, and `--code card_declined` those that met that refusal. It can look
+back only as far as the events are kept.
+
+The database is the one its connection's setting names, a running `jadpo dev`'s,
+or `--url`'s. One it can't read is `analytics.unavailable`.
 
 ## Commands for services run beside the app
 <!-- topic: commands-for-services-run-beside-the-app -->
@@ -5392,6 +5425,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
 | `recording.refused` | `package record`, `ai record` | A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with |
+| `replay.no_browser` | `replay` | What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in |
 | `configuration.local_changed` | `config` | Something else saved `.env.local` while `jadpo config set` was saving a value in it |
 | `configuration.local_invalid_encoding` | `config` | The `.env.local` file holds bytes that aren't UTF-8 text |
 | `configuration.local_read_failed` | `config` | The `.env.local` file is there, but it couldn't be read: it is a folder, or you aren't allowed to read it |
@@ -5501,6 +5535,7 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `test.contract_refused` | `test` | A contract run sent nothing to the provider's sandbox, because a connection it goes through has nothing set, or nothing valid, for its credential or address, or its environment chooses `live` |
 | `test.failed` | `test`, `package check` | A test failed under `jadpo test`, or among a package's own tests under `jadpo package check` |
 | `test.no_tests` | `test` | A `jadpo test` command found no test to run: the project has none, or none matches the path, line, name, kind or `--failed` it gives |
+| `test.page_replay_failed` | `test` | A page goes wrong again as a browser reported it, or the report can't be followed on the page as it is now |
 | `test.runtime_start_failed` | `test` | The tests couldn't start, because the machine couldn't give `jadpo test` the thread with a large stack they run on, usually for lack of memory |
 | `toolchain.artifact_cleanup_failed` | `artifacts`, `build` | Previous build backup could not be removed |
 | `toolchain.artifact_promote_failed` | `artifacts`, `build` | Staged build artifacts could not be promoted |
@@ -5541,6 +5576,7 @@ other commands replace.
 |---|---|---|
 | `cli.acceptance_arguments` | `acceptance` | A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new` |
 | `cli.ai_arguments` | `ai` | A `jadpo ai` command names no action, one it doesn't have, or a prompt the project doesn't declare |
+| `cli.analytics_arguments` | `analytics` | A `jadpo analytics` command names something it can't show, or is run in an app that keeps no analytics |
 | `cli.api_arguments` | `api` | A `jadpo api` command names no action, one it doesn't have, or more than `update` |
 | `cli.approval_arguments` | `approval` | A `jadpo approval` command is given an argument it doesn't take, names a `--before` git doesn't know, or has nothing to compare with |
 | `cli.batches_arguments` | `batches` | A `jadpo batches` command names an action it doesn't have, no id or an id no batch run has, or a state or page it doesn't list |
@@ -5632,6 +5668,7 @@ against one.
 | Rule | Raised by | What it means |
 |---|---|---|
 | `ai.usage_unavailable` | `ai usage` | The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet |
+| `analytics.unavailable` | `analytics` | The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet |
 | `batches.unavailable` | `batches` | The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet |
 | `call.production_refused` | `call` | A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production |
 | `call.unavailable` | `call` | The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run |

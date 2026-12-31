@@ -256,6 +256,7 @@ async fn drive(
                     queue.extend(ctx.take_deferred());
                 }
             }
+            Deferred::Page(_) => {}
         }
     }
     (ran, queue.len())
