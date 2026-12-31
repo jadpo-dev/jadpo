@@ -4350,6 +4350,17 @@ pub fn schema(db: &dyn Db, project: Project) -> Arc<Schema> {
             columns::system_table(&system::PAGE_ANSWERS),
         );
     }
+    // What an app with `analytics: true` answered, and what it adds up to
+    // (area 16, "Analytics"; chunks AN1 to AN5).
+    if let Some(store) = crate::analytics::store(db, project)
+        && let Some(found) = schema.stores.get_mut(&store)
+    {
+        for table in system::ANALYTICS_TABLES {
+            found
+                .tables
+                .insert(table.table.to_string(), columns::system_table(table));
+        }
+    }
     // The erasure log goes in the database `privacy: { erasure_log: }`
     // names, which may hold no entity (area 15; chunk P4c).
     if let Some((store, crate::data::ConnectionKind::Postgres | crate::data::ConnectionKind::D1)) =

@@ -74,7 +74,7 @@ domain, `hello`:
 
 ```text
 todo-app/
-  app.jadpo        application { jadpo: "X.Y" } and the project token
+  app.jadpo        application { jadpo: "X.Y" analytics: true } and the project token
   config.jadpo     config {}, with no settings yet
   policy.jadpo     who may run greet: Access.public
   access.jadpo_record    as jadpo records update writes it
@@ -504,6 +504,7 @@ and a domain's move.
 | `jadpo ai show <prompt>` | Prints what a prompt sends a model |
 | `jadpo ai record <prompt> --as <name>` | Records the model's answer to a prompt, for tests |
 | `jadpo ai usage` | Shows the tokens and cost of the app's model calls |
+| `jadpo analytics` | Shows how far people get in the app, what they are refused and what is slow |
 
 ### `jadpo explain`
 
@@ -1235,6 +1236,33 @@ each prompt and model, and a footer that fails once the day's tokens are
 spent. The database is the one its connection's setting names, a running
 `jadpo dev`'s, or `--url`'s. One it can't read is `ai.usage_unavailable`.
 
+### `jadpo analytics`
+
+Shows what people did in the app and what it answered, from its
+[analytics](16-built-in-services.md#analytics):
+
+- how many times, and in how many visits, each step of each journey was reached;
+- what each route refused, how often, and out of how many;
+- the slowest routes, with their average and how many took over a second;
+- the numbers that really changed.
+
+It names the days, and says so when visits are an estimate or events were
+missed. It only reads.
+
+| Option | What it does |
+|---|---|
+| `--days 30` | Reads that many days, today the last. Without it, 7 |
+| `--by release` | Splits every line by release, to hold one against the one before |
+| `--by client` | Splits every line by kind of client |
+| `--json` | Gives every line as data, for an agent |
+
+`jadpo analytics visits` lists the five latest visits, with each thing they did
+in order, and `--code card_declined` those that met that refusal. It can look
+back only as far as the events are kept.
+
+The database is the one its connection's setting names, a running `jadpo dev`'s,
+or `--url`'s. One it can't read is `analytics.unavailable`.
+
 ## Commands for the database, settings and translations
 <!-- topic: commands-for-the-database-settings-and-translations -->
 
@@ -1713,7 +1741,8 @@ sees](12-jobs-and-events.md#what-an-operator-sees)).
 | `jadpo privacy` | Lists a person's data requests |
 
 **A D1 store's database.** For a store on D1, these commands, and
-`jadpo flags`, `jadpo batches`, `jadpo runs` and `jadpo ai usage`, read
+`jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo ai usage` and
+`jadpo analytics`, read
 and change its database on this machine, workerd's local D1 under
 `.jadpo/d1/`. With `--remote` they use its database on Cloudflare
 instead, reached as [`jadpo migrate apply --remote`](#jadpo-migrate)
@@ -5482,6 +5511,7 @@ other commands replace.
 | Rule | Raised by | What it means |
 |---|---|---|
 | `cli.acceptance_arguments` | `acceptance` | A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new` |
+| `cli.analytics_arguments` | `analytics` | A `jadpo analytics` command names something it can't show, or is run in an app that keeps no analytics |
 | `cli.ai_arguments` | `ai` | A `jadpo ai` command names no action, one it doesn't have, or a prompt the project doesn't declare |
 | `cli.api_arguments` | `api` | A `jadpo api` command names no action, one it doesn't have, or more than `update` |
 | `cli.approval_arguments` | `approval` | A `jadpo approval` command is given an argument it doesn't take, names a `--before` git doesn't know, or has nothing to compare with |
@@ -5573,6 +5603,7 @@ against one.
 
 | Rule | Raised by | What it means |
 |---|---|---|
+| `analytics.unavailable` | `analytics` | The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet |
 | `ai.usage_unavailable` | `ai usage` | The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet |
 | `batches.unavailable` | `batches` | The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet |
 | `call.production_refused` | `call` | A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production |

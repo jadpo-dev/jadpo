@@ -177,6 +177,7 @@ pub use llm::ai_budget;
 pub use llm::ai_keep;
 pub use llm::embed;
 pub use llm::stream;
+pub use observability::analytics;
 pub use observability::call_log;
 pub use observability::logging;
 pub use observability::path_ids;

@@ -736,6 +736,9 @@ those it can't work without: who is signed in, what a browser
 None follows anyone from one site to another. If a component of yours keeps
 something else on someone's device, you may have to ask them first.
 
+[Analytics](16-built-in-services.md#analytics) keeps nothing on anyone's device
+either, and a browser that asks not to be tracked is only counted.
+
 ## Leaving for another site
 <!-- topic: leaving-for-another-site -->
 

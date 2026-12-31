@@ -235,6 +235,7 @@ impl Serving {
             Rc::clone(&self.host),
             std::mem::take(&mut response.deferred),
         );
+        crate::analytics::write_soon(&program, &self.host);
         let spans = std::mem::take(&mut response.spans);
         let ms = since(self.host.as_ref(), began);
         if let Some(observer) = &self.observer {

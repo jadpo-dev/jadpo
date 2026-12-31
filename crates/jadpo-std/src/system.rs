@@ -1379,6 +1379,123 @@ pub const PAGE_ANSWERS: SystemTable = SystemTable {
     }],
 };
 
+/// What an app with `analytics: true` answered lately (area 16, "Analytics";
+/// chunks AN1 and AN2): one row per route, page, step or press, deleted when
+/// its days are up. Every name in it is one the app declares; `visit` is a
+/// code no address can be read back from, or empty, and `filled` names the
+/// fields that were filled in, never what with. `bucket` places its visit
+/// among 1024, so that a share of whole visits can be kept.
+pub const ANALYTICS_EVENTS: SystemTable = SystemTable {
+    table: "jadpo_analytics_events",
+    columns: &[
+        column("id", SqlType::Uuid, false),
+        column("at", SqlType::Timestamp, false),
+        column("bucket", SqlType::Int4, false),
+        column("visit", SqlType::Text, false),
+        // `route`, `page`, `step` or `press`.
+        column("kind", SqlType::Text, false),
+        column("name", SqlType::Text, false),
+        column("step", SqlType::Text, false),
+        column("status", SqlType::Int4, false),
+        column("code", SqlType::Text, false),
+        column("ms", SqlType::Int8, false),
+        column("release", SqlType::Text, false),
+        column("client", SqlType::Text, false),
+        column("signed_in", SqlType::Bool, false),
+        column("flags", SqlType::Text, false),
+        column("filled", SqlType::Text, false),
+    ],
+    primary_key: &["id"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["at"],
+        reason: "system analytics events",
+    }],
+};
+
+/// What those events add up to (chunk AN3): a row for each hour, day and
+/// day's visits (`period`), and each thing they are told apart by. An empty
+/// `code` on a day's visits is every visit that got there, whatever it was
+/// answered.
+pub const ANALYTICS_TOTALS: SystemTable = SystemTable {
+    table: "jadpo_analytics_totals",
+    columns: &[
+        // `hour`, `day` or `visits`.
+        column("period", SqlType::Text, false),
+        column("start", SqlType::Timestamp, false),
+        column("kind", SqlType::Text, false),
+        column("name", SqlType::Text, false),
+        column("step", SqlType::Text, false),
+        column("status", SqlType::Int4, false),
+        column("code", SqlType::Text, false),
+        column("release", SqlType::Text, false),
+        column("client", SqlType::Text, false),
+        column("count", SqlType::Int8, false),
+        // How long they took together, and how many took under each time.
+        column("ms", SqlType::Int8, false),
+        column("under_100", SqlType::Int8, false),
+        column("under_300", SqlType::Int8, false),
+        column("under_1000", SqlType::Int8, false),
+        column("under_3000", SqlType::Int8, false),
+    ],
+    primary_key: &[
+        "period", "start", "kind", "name", "step", "status", "code", "release", "client",
+    ],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// What each day's analytics were made with (chunks AN2 and AN3): the key
+/// its visits' codes are made from, deleted once the day is over, how many
+/// in 1024 of its visits have their events kept, how many events were lost,
+/// and when its events were last cleared.
+pub const ANALYTICS_DAYS: SystemTable = SystemTable {
+    table: "jadpo_analytics_days",
+    columns: &[
+        column("day", SqlType::Date, false),
+        column("visit_key", SqlType::Text, true),
+        column("share", SqlType::Int4, false),
+        // How many of its events are kept, about.
+        column("kept", SqlType::Int8, false),
+        column("dropped", SqlType::Int8, false),
+        column("cleared_at", SqlType::Timestamp, true),
+    ],
+    primary_key: &["day"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[],
+};
+
+/// Each time a main number really changed (chunk AN5): said once, however
+/// many instances saw it.
+pub const ANALYTICS_CHANGES: SystemTable = SystemTable {
+    table: "jadpo_analytics_changes",
+    columns: &[
+        // The number, `step Order finished`.
+        column("number", SqlType::Text, false),
+        column("at", SqlType::Timestamp, false),
+        // What it was, what was expected and what is behind it, as JSON.
+        column("detail", SqlType::Text, false),
+    ],
+    primary_key: &["number", "at"],
+    unique: &[],
+    foreign_keys: &[],
+    indexes: &[SystemIndex {
+        columns: &["at"],
+        reason: "system analytics changes",
+    }],
+};
+
+/// The tables an app with `analytics: true` keeps, all in one store.
+pub const ANALYTICS_TABLES: [&SystemTable; 4] = [
+    &ANALYTICS_EVENTS,
+    &ANALYTICS_TOTALS,
+    &ANALYTICS_DAYS,
+    &ANALYTICS_CHANGES,
+];
+
 /// The prompts and answers `ai: { keep_content: }` keeps (area 21,
 /// "Prompts and answers in logs"; chunks K6 and K14), in the store it
 /// names: one row per `ai.generate` call of a prompt it lists that a model
@@ -1845,7 +1962,7 @@ pub const BATCH_TABLES: [&SystemTable; 3] = [&BATCH_RUNS, &BATCH_PROBLEMS, &BATC
 pub const STEP_TABLES: [&SystemTable; 2] = [&STEP_RECORDS, &STEPS];
 
 /// Every system table.
-pub const ALL: [&SystemTable; 56] = [
+pub const ALL: [&SystemTable; 60] = [
     &OUTBOX,
     &DELIVERIES,
     &CIRCUIT_BREAKERS,
@@ -1885,6 +2002,10 @@ pub const ALL: [&SystemTable; 56] = [
     &AI_USAGE,
     &AI_CONTENT,
     &PAGE_ANSWERS,
+    &ANALYTICS_EVENTS,
+    &ANALYTICS_TOTALS,
+    &ANALYTICS_DAYS,
+    &ANALYTICS_CHANGES,
     &AUDIT,
     &ERASURE_LOG,
     &FLAGS,

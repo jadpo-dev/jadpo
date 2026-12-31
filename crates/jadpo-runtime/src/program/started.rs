@@ -61,6 +61,8 @@ pub struct Started {
     search: jadpo_std::search::EnginesPlan,
     /// The flags, and the state of them it last read (area 16; chunk B9).
     flags: crate::flags::Held,
+    /// What waits to be written of its analytics (area 16; chunk AN1).
+    analytics: crate::analytics::Held,
 }
 
 impl fmt::Debug for Started {
@@ -253,6 +255,11 @@ impl Started {
     /// Each API's origins a browser may call it from.
     pub fn origins(&self) -> &crate::http::cors::Origins {
         &self.origins
+    }
+
+    /// What it holds of its analytics between requests.
+    pub(crate) fn analytics(&self) -> &crate::analytics::Held {
+        &self.analytics
     }
 
     /// The flags, and the state of them last read (area 16).

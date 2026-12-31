@@ -54,6 +54,7 @@ fn stores(plan: &SchedulesPlan) -> Vec<String> {
     stores.extend(plan.ai_usage.iter().cloned());
     stores.extend(plan.ai_content.iter().map(|(store, _)| store.clone()));
     stores.extend(plan.page_answers.iter().cloned());
+    stores.extend(plan.analytics.iter().cloned());
     stores.extend(plan.steps.iter().cloned());
     stores.sort();
     stores.dedup();
@@ -255,6 +256,22 @@ pub(super) async fn run(
                 Err(error) => {
                     complete = false;
                     ticked.problems.push((store.clone(), error));
+                }
+            }
+        }
+        if plan.analytics.as_ref() == Some(&store) {
+            if budget.spent() {
+                complete = false;
+            } else {
+                match crate::analytics::hourly(host, database, now).await {
+                    Ok(cleared) => {
+                        ticked.deleted.analytics += cleared.events + cleared.totals;
+                        complete &= cleared.done;
+                    }
+                    Err(error) => {
+                        complete = false;
+                        ticked.problems.push((store.clone(), error));
+                    }
                 }
             }
         }

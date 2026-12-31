@@ -1018,6 +1018,52 @@ impl Doing {
     }
 }
 
+/// What someone did on the page `request` is for, for the app's analytics:
+/// `None` for a request that is for no page.
+#[inline(never)]
+pub(crate) fn reached(
+    ctx: &Ctx<'_>,
+    table: &jadpo_std::http::RouteTable,
+    request: &Request,
+    step: Option<&str>,
+) -> Option<crate::analytics::Reached> {
+    use crate::analytics::{PAGE, PRESS, Reached, STEP};
+    let trail = ctx.trail()?;
+    let of = |kind, name: &str, step: Option<&str>| Reached {
+        kind,
+        name: name.to_string(),
+        step: step.unwrap_or_default().to_string(),
+    };
+    match trail.drawn {
+        Drawn::Form(number) => {
+            let form = table.forms.get(number as usize)?;
+            Some(of(STEP, &form.name, step))
+        }
+        Drawn::Page(number) => {
+            let page = table.pages.get(number as usize)?;
+            if request.method != "POST" {
+                // A script asking for the page again is no visit to it.
+                let again = request.header(super::browser::SEEN).is_some();
+                let stage = stage(page, &trail.answer);
+                return (!again).then(|| of(PAGE, &page.name, stage.as_deref()));
+            }
+            let form = match trail.posted.is_empty() {
+                true if request.body.len() <= super::BODY_LIMIT => super::pages::form(request),
+                _ => trail.posted.clone(),
+            };
+            let field = |name: &str| form.iter().find(|(held, _)| held == name);
+            let mut calls = page.component.iter().flat_map(|held| &held.calls);
+            let button = match field(super::component::CALL) {
+                Some((_, name)) => calls.find(|call| call.name == *name).map(|call| &call.name),
+                None => field("_press")
+                    .and_then(|(_, at)| pressed(page, at))
+                    .map(|(_, button)| &button.name),
+            };
+            button.map(|button| of(PRESS, &page.name, Some(button)))
+        }
+    }
+}
+
 /// The button `at` names, `booked.quote`, with its stage.
 pub(super) fn pressed<'p>(page: &'p PagePlan, at: &str) -> Option<(&'p PageStage, &'p PageButton)> {
     let (stage, button) = at.split_once('.')?;

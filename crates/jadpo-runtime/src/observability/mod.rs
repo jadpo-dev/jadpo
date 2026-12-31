@@ -2,6 +2,7 @@
 //! the development call log, path IDs, the paths a run took and recordings
 //! for replay.
 
+pub mod analytics;
 pub mod call_log;
 pub mod logging;
 pub mod path_ids;

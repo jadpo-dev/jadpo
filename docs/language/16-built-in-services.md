@@ -7491,6 +7491,112 @@ credentials](08-identity.md#service-credentials)).
   event in place of sending it, `… publish order.placed ✓ logged to
   outgoing_webhooks`, and a test's host catches it.
 
+## Analytics
+<!-- topic: analytics -->
+
+Jadpo can count what people do in your app and what the app answers: how far
+they get in each journey, what they are refused and how often, and what is slow.
+Turn it on with one line, which `jadpo new` writes for a new app:
+
+```jadpo check project=analytics file=app.jadpo
+application {
+    analytics: true
+}
+```
+
+An app without the line records nothing, so taking a new version of Jadpo never
+starts it. There are no events to name: Jadpo already knows every route, journey
+and way to refuse. Read it with
+[`jadpo analytics`](14-tooling.md#jadpo-analytics).
+
+It is kept in the app's own database, PostgreSQL or D1, and sent to nobody else.
+An app with no database keeps none.
+
+### What is recorded
+
+| What | When |
+|---|---|
+| A route | Each time it is called, on its own or for a page |
+| A page | Each time someone opens it, with the stage it was at |
+| A step | Each step of a [form](22-pages.md) someone reaches, checking their answers, and finishing |
+| A press | Each button pressed on a page |
+
+Each has when it happened, whether it worked or which refusal it met, how long it
+took, the release that answered, the [flags](#feature-flags) that were read, the
+kind of client (`phone`, `tablet`, `computer`, `program` or `crawler`) and
+whether someone was signed in. A route has the names of the fields that were
+filled in.
+
+**What someone sent is never recorded:** no name, contact detail, choice or
+amount, and nothing they typed. Nor is a record's id, a person's id, an address
+on the network, the browser's own description of itself or a whole web address.
+A route is `GET /orders/{order_id}`, and never which order. A request for
+something the app doesn't have isn't recorded at all.
+
+### Visits
+
+What one browser does in one day is a visit, and reads as one list in order. The
+server records each step as it draws it, so a visit is the same with and without
+JavaScript, and nothing is stored on the visitor's device for it.
+
+A visit is known by a code made from the address, the browser and a random key.
+The key is replaced each day and the old one deleted, so one day's visits can't
+be joined to the next day's, by you or by Jadpo. The address is used to make the
+code, and isn't kept.
+
+A browser that sends Global Privacy Control or Do Not Track is counted without a
+code, so nothing it does is joined together. So is a crawler, and a program.
+
+Whether you must ask people first depends on where they are and what you do with
+the numbers. Jadpo doesn't answer that for you.
+
+### How long it is kept
+
+| What | Kept |
+|---|---|
+| Each thing that happened | Until the end of the next day |
+| Totals by the hour | 90 days |
+| Totals by the day | 3 years |
+
+The app's own [tick](12-jobs-and-events.md#the-tick) clears them, once an hour,
+and `jadpo analytics --json` says when it last did.
+
+An app holds about a million events at most. Past its part of that, a day keeps
+a share of its visits, each whole, and `jadpo analytics` says so. Totals still
+count everything, apart from visits, which are then an estimate.
+
+### When the database is slow or down
+
+The app answers first and records afterwards, a second's requests at a time, so
+nobody waits for it. What can't be written waits in memory, up to 2,000 events.
+Past that they are dropped, and how many is counted and shown.
+
+### When something really changed
+
+Once an hour Jadpo holds up to 50 main numbers against the same hours of earlier
+weeks: how often each route, step and button is used, and how often a route
+refuses and is slow. A number has changed only when it is far from what every
+one of those weeks had, two hours running. Nothing is said until there are four
+weeks to compare.
+
+A change is one `analytics.changed` line in the log, and is shown by `jadpo
+analytics`. It is sent nowhere. The line gives what was counted and what was
+expected, with the refusal behind it, and the release or the kind of client when
+one is:
+
+```json
+{"event":"analytics.changed","what":"refused","kind":"route","name":"POST /orders","count":41,"expected":3,"happened":160,"code":"card_declined","release":"4f2a90c1d7e3"}
+```
+
+A change that lasts is said once a day.
+
+### Settings of a deployment
+
+| Variable | What it does |
+|---|---|
+| `JADPO_ANALYTICS=false` | Records nothing, without a new release |
+| `JADPO_ANALYTICS_EVENT_DAYS` | How many days after its own each thing that happened is kept: 1 unless you say, at most 30 |
+
 ## What isn't built in
 <!-- topic: not-built-in -->
 
@@ -7503,7 +7609,6 @@ gains little by knowing about them. This is what to do instead:
 | Generated admin screens | Not in Jadpo. A screen that may change any record is the hole policy exists to close. Staff use routes their roles grant, from the app's own frontend, and operators use `jadpo` commands ([The `jadpo` command](14-tooling.md#the-jadpo-command)) |
 | Payments | Money moves at the provider, so an integration plus [webhooks](07-http.md#webhooks) ([External services](11-integrations.md)) is the right shape, and the compiler gains nothing more |
 | Content management | Content is application data |
-| Product analytics | Events and metrics above feed whichever tool a team uses |
 | Quotas and plan limits | A plan's limits are application data, checked by an action; counting uses [counters](06-reads-and-writes.md#counters-and-other-one-step-updates) or a [total the runtime keeps](05-data.md#totals-the-runtime-keeps), whose bound holds a fixed limit however many requests race |
 | Background job dashboards | Already the operator commands ([Commands for background work](14-tooling.md#commands-for-background-work)) |
 
@@ -7524,6 +7629,7 @@ gains little by knowing about them. This is what to do instead:
 | Documents | Yes, through the `documents` capability | Templates typed and translated as email's; rendered in subscribers | `type X = Document` in `documents/`; a `documents:` connection in `app.jadpo` |
 | Search | Yes, through the `search` capability | Index, query and migration generated from one declaration; results always pass policy | `search:` section on an entity; PostgreSQL |
 | Bot protection | Yes, through the `bot_check` capability | Jadpo's own public endpoints need it; the token never enters a route's input | `bot_check:` in `application { }`, `bot_check: true` on a route or feature |
+| Analytics | Yes | Jadpo knows every route, journey and way to refuse, so there are no events to name, and it can hold back what someone sent | `analytics: true` in `application { }`; tables in the app's own database |
 | Outgoing webhooks | Yes | Payloads typed from events; signing and retries generated; one guarded network exception | `publishing:` in `application { }`, through a `Driver.webhook` connection; the addresses customers register, `webhooks:` on the customer's entity |
 | Field encryption | Yes | Encrypted fields kept out of logs, indexes and filters | [Encrypted fields](15-personal-data.md#encrypted-fields) |
 | Realtime messages | Yes, as part of HTTP | Sign-in and policy are checked when a socket opens and for each message; a channel's messages hold only what every subscriber may read | `WEBSOCKET` routes ([WebSockets](07-http.md#websockets)) and channels in a domain's `channels/` ([Channels](12-jobs-and-events.md#channels)) |
@@ -9137,6 +9243,7 @@ The errors this page describes are built with the feature they belong to.
 | Documents | Built, as HTML ([Documents](#documents)) and as PDFs through a hosted API's package or Gotenberg's ([PDFs](#pdfs)). |
 | Bot protection | Built ([Bot protection](#bot-protection)), with packages for Cloudflare Turnstile, hCaptcha and Google reCAPTCHA ([Jadpo's bot-check packages](#jadpos-bot-check-packages)). |
 | The bot-check packages on the registry | Not built yet: `@jadpo/turnstile`, `@jadpo/hcaptcha` and `@jadpo/recaptcha`. The three packages are held with Jadpo's tests until each has a repository of its own under jadpo-dev. |
+| Analytics | Built ([Analytics](#analytics)). |
 | Outgoing webhooks | Built ([Outgoing webhooks](#outgoing-webhooks)). |
 | The `telemetry:` section | Partly built: sending traces, metrics and logs from a server and from a Worker, custom metrics, and reading them in development ([Telemetry](#telemetry)); [the manifest protocol](#the-manifest-protocol); and [trace context from outside](#trace-context-and-request-ids-from-outside) and [to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts). Not built yet: telemetry in the developer console. |
 | Path IDs | Built ([Path IDs](#path-ids)), with path coverage in `jadpo test` and production counts in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
@@ -9144,6 +9251,7 @@ The errors this page describes are built with the feature they belong to.
 
 ## Errors
 
+- [`analytics.invalid`](../errors/analytics.invalid.md)
 - [`connection.disk_path_invalid`](../errors/connection.disk_path_invalid.md)
 - [`data.file_field_invalid`](../errors/data.file_field_invalid.md)
 - [`type.file_read_too_large`](../errors/type.file_read_too_large.md)

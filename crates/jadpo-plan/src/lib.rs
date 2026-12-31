@@ -763,6 +763,7 @@ fn schedules_plan(
         parked: holding(jadpo_std::system::PARKED_MESSAGES.table).next(),
         ai_usage: holding(jadpo_std::system::AI_USAGE.table).next(),
         page_answers: holding(jadpo_std::system::PAGE_ANSWERS.table).next(),
+        analytics: holding(jadpo_std::system::ANALYTICS_TOTALS.table).next(),
         // The calls `ai: { keep_content: }` keeps, deleted at `keep:`
         // (chunk K6).
         ai_content: holding(jadpo_std::system::AI_CONTENT.table)
@@ -1431,6 +1432,7 @@ impl Plan {
             routes.enums = pages::enums(db, project, &routes);
             routes.site = pages::site(db, project, &routes);
             routes.script = page_script::script(db, project, &routes.pages);
+            routes.analytics = jadpo_check::analytics::store(db, project);
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
                 jadpo_check::app_css::app_css(db, project).text.as_deref(),

@@ -859,6 +859,8 @@ pub enum Via {
     /// a report of what goes wrong in a browser (area 22, "When a page goes
     /// wrong"; chunk PG16).
     PageAnswers,
+    /// It keeps its analytics there (area 16, "Analytics"; chunk AN1).
+    Analytics,
 }
 
 impl Via {
@@ -887,6 +889,7 @@ impl Via {
             }
             Via::BotChecks => "by checking the requests it answers for bots".to_string(),
             Via::PageAnswers => "by keeping what its pages are sent there for an hour".to_string(),
+            Via::Analytics => "by keeping its analytics there".to_string(),
         }
     }
 }
@@ -1116,6 +1119,12 @@ fn reach(
         })
     {
         connection(&mut out, &store, Via::PageAnswers);
+    }
+    // What it answers is counted, in the app's own database (chunk AN1).
+    if !deployable.serves.is_empty()
+        && let Some(store) = crate::analytics::store(db, project)
+    {
+        connection(&mut out, &store, Via::Analytics);
     }
     let packages = &crate::connections::package_connections(db, project).connections;
     if deployable.runs.subscribers {

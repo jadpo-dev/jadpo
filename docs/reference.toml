@@ -811,6 +811,12 @@ topics = [
   "not-built-in",
 ]
 
+[[group.page]]
+title = "Analytics"
+topics = [
+  "analytics",
+]
+
 [[group]]
 id = "external-services"
 title = "External services"
@@ -1251,6 +1257,7 @@ the-dev-inbox-and-the-health-score = ["16-built-in-services: The dev inbox and t
 monitoring-thresholds = ["16-built-in-services: Monitoring thresholds"]
 telemetry = ["16-built-in-services: The `telemetry:` section"]
 path-ids = ["16-built-in-services: Path IDs"]
+analytics = ["16-built-in-services: Analytics"]
 oauth-grants = ["11-integrations: OAuth grants"]
 where-packages-come-from = [
   "11-integrations: Installing: `add` from a folder or git",

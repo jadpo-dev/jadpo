@@ -484,9 +484,22 @@ pub struct Worker {
     /// "Replaying a production request"; chunk E1b), read from its
     /// environment once: `None` until then.
     records: Cell<Option<bool>>,
+    /// Whether the deployment keeps its app's analytics (area 16; chunk
+    /// AN1), read as `records` is.
+    analytics: Cell<Option<bool>>,
 }
 
 impl Worker {
+    /// Whether the deployment `host` serves keeps `app`'s analytics.
+    fn analytics(&self, app: &App<'_>, host: &dyn Host) -> bool {
+        app.table.analytics.is_some()
+            && self.analytics.get().unwrap_or_else(|| {
+                let wanted = crate::analytics::wanted(host);
+                self.analytics.set(Some(wanted));
+                wanted
+            })
+    }
+
     /// Whether the deployment `host` serves records its failing requests,
     /// read from its environment the first time it is asked.
     fn records(&self, host: &dyn Host) -> bool {
@@ -607,6 +620,10 @@ async fn served(
     if worker.records(host) {
         crate::recording::start(&mut ctx);
     }
+    let began = worker.analytics(app, host).then(|| {
+        ctx.watch_for_analytics();
+        host.monotonic_ms()
+    });
     let id = request_id(&ctx, answered);
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
@@ -615,6 +632,10 @@ async fn served(
         magic_links::named_locally(&mut response);
     }
     crate::stream::abandon_left(&mut ctx).await;
+    if let Some(began) = began {
+        let ms = crate::analytics::since(host, began);
+        crate::analytics::note(&mut ctx, app.table, request, &response, now, ms);
+    }
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
     response.steps = ctx.take_steps(0);
@@ -1082,6 +1103,10 @@ async fn limited_request(
     request_id: &str,
     found: Found,
 ) -> Response {
+    let seen = match found {
+        Found::Route { route, .. } => crate::analytics::calling(ctx, route),
+        _ => None,
+    };
     // Which route a page's request calls, for its report (chunk PG12).
     let called = match found {
         Found::Route { route, .. } if ctx.trail().is_some() => route,
@@ -1102,6 +1127,7 @@ async fn limited_request(
             ..Response::default()
         };
         reports::called(ctx, app, number, &response);
+        crate::analytics::called(ctx, app.table, request, seen, &response);
         return response;
     }
     // A request with a credential counts against its caller once signed
@@ -1124,6 +1150,7 @@ async fn limited_request(
         if let Some(number) = called {
             reports::called(ctx, app, number, &response);
         }
+        crate::analytics::called(ctx, app.table, request, seen, &response);
         return response;
     }
     let mut response =
@@ -1138,6 +1165,7 @@ async fn limited_request(
     if let Some(number) = called {
         reports::called(ctx, app, number, &response);
     }
+    crate::analytics::called(ctx, app.table, request, seen, &response);
     response
 }
 

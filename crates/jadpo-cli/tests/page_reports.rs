@@ -29,7 +29,7 @@ use super::http::{jadpo, tempdir, write};
 
 /// 2026-11-30T09:12:44Z.
 const NOW: i64 = 1_796_029_964_000;
-const REPAIR: &str = "00000000-0000-4000-8000-0000000000b1";
+pub(crate) const REPAIR: &str = "00000000-0000-4000-8000-0000000000b1";
 /// Three wheels, which opening it can't add up.
 const TRICYCLE: &str = "00000000-0000-4000-8000-0000000000b3";
 
@@ -51,7 +51,7 @@ const SHOW: &str = "domains/repairs/actions/show_repair.jadpo";
 const QUOTE: &str = "domains/repairs/actions/quote_repair.jadpo";
 const FINISH: &str = "domains/repairs/actions/finish_repair.jadpo";
 
-const FILES: &[(&str, &str)] = &[
+pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         "application {\n    display_name: \"Spokes\"\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",

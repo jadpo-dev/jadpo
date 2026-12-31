@@ -2941,6 +2941,11 @@ pub struct RouteTable {
     /// The app's own pictures its pages show (area 22, "A front page").
     #[serde(default)]
     pub pictures: Vec<crate::pages::AppPicture>,
+    /// The store an app with `analytics: true` keeps its analytics in (area
+    /// 16, "Analytics"; chunk AN1); `None` for one without, which records
+    /// nothing.
+    #[serde(default)]
+    pub analytics: Option<String>,
 }
 
 /// What a recording of a failing request replaces with a keyed hash

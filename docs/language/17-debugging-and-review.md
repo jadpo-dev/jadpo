@@ -1305,6 +1305,10 @@ declarations `changed` on it; and `unplaced`, the `paths` and `requests`
 the before side doesn't have. Without `--production`, there is no
 `production`.
 
+To see what people did and what stopped them, rather than which paths a change
+touches, use [`jadpo analytics`](14-tooling.md#jadpo-analytics). It holds one
+release against the one before with `--by release`.
+
 ### Replaying a production request
 
 You can run a request that failed in production again on your own machine and get the

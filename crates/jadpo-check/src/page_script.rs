@@ -26,6 +26,13 @@ pub fn store(db: &dyn Db, project: Project) -> Option<String> {
     if journeys(db, project).is_empty() {
         return None;
     }
+    records_store(db, project)
+}
+
+/// The database Jadpo keeps what no code names a store for: the one the
+/// app's sessions are in, or else the first by name that holds any of its
+/// records. `None` when the app keeps no records.
+pub fn records_store(db: &dyn Db, project: Project) -> Option<String> {
     let entities = &crate::data::data_model(db, project).entities;
     let mut holding: Vec<&String> = entities
         .iter()

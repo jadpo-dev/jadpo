@@ -9,6 +9,7 @@
 //! [`check`] assembles every diagnostic for a project, sorted by file and
 //! position so the same source always gives the same output.
 
+pub mod analytics;
 pub mod acceptances;
 pub mod added_lines;
 pub mod ai;
@@ -593,6 +594,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(bot_check::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(theme::theme(db, project).problems.iter().cloned());
+        out.extend(analytics::analytics(db, project).problems.iter().cloned());
         out.extend(journeys::kept_records(db, project).problems.iter().cloned());
         let site = journeys::site(db, project).iter();
         out.extend(site.flat_map(|site| site.problems.iter().cloned()));

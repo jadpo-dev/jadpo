@@ -38,7 +38,9 @@ pub(super) const PATH: &str = "/_jadpo/report";
 /// made, in milliseconds.
 pub(super) const SENT: &str = "jadpo-sent";
 /// The header a page's script names the open page in.
-const SEEN: &str = "jadpo-seen";
+pub(super) const SEEN: &str = "jadpo-seen";
+/// Sent by a page's script when it only looks whether the page is right.
+pub(crate) const CHECKS: &str = "jadpo-check";
 
 /// The most of a report that is read, in bytes.
 const MOST_REPORT: usize = 64 * 1024;

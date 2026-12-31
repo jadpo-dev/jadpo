@@ -994,6 +994,12 @@ pub trait Host {
         None
     }
 
+    /// Which release of the app this is, for its analytics (area 16): the
+    /// commit it was built from, or its build.
+    fn release(&self) -> String {
+        "dev".to_string()
+    }
+
     /// Runs `work` once the response being answered has been handed back,
     /// without holding that response up: what the runner gives it to run
     /// a committed action's follow-on work in the background (area 12,
@@ -1320,6 +1326,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn telemetry(&self) -> Option<&crate::telemetry::Telemetry> {
         (**self).telemetry()
+    }
+
+    fn release(&self) -> String {
+        (**self).release()
     }
 
     fn defer(&self, work: LocalFuture<'static, ()>) {

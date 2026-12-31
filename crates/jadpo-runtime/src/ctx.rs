@@ -292,6 +292,9 @@ pub struct Ctx<'p> {
     /// What a request for a page has done so far, for its report (area 17,
     /// "A page's report"; chunk PG12); `None` for every other request.
     trail: Option<Box<crate::http::reports::Trail>>,
+    /// What the request being answered did, for the app's analytics (area
+    /// 16; chunk AN1); `None` when they are off.
+    seen: Option<Box<crate::analytics::Seen>>,
     /// What a request for a page has counted against by default; `None` for
     /// every other request ([`Ctx::counts_once`]).
     counts: Option<Vec<String>>,
@@ -501,6 +504,7 @@ impl<'p> Ctx<'p> {
             serves_nothing: false,
             page: None,
             trail: None,
+            seen: None,
             counts: None,
             held: None,
             caller: None,
@@ -1055,6 +1059,39 @@ impl<'p> Ctx<'p> {
         if let Some(counts) = &mut self.counts {
             counts.push(key);
         }
+    }
+
+    /// What the request being answered did, for the app's analytics.
+    pub(crate) fn seen_mut(&mut self) -> Option<&mut crate::analytics::Seen> {
+        self.seen.as_deref_mut()
+    }
+
+    /// Notes what this request does, from now on, for the app's analytics.
+    pub(crate) fn watch_for_analytics(&mut self) {
+        self.seen = Some(Box::default());
+    }
+
+    pub(crate) fn take_seen(&mut self) -> Option<Box<crate::analytics::Seen>> {
+        self.seen.take()
+    }
+
+    /// Each flag this request read, with the value it gave: `basket=true`.
+    pub(crate) fn flags_read(&self) -> String {
+        let started = self.started();
+        let mut read: Vec<String> = self
+            .flag_values
+            .iter()
+            .filter_map(|(at, _, value)| {
+                let flag = started.flags().flag(*at)?;
+                let place = (0u32..).zip(&flag.values).find(|(place, _)| {
+                    crate::flags::value(flag, *place) == *value
+                });
+                Some(format!("{}={}", flag.name, place?.1))
+            })
+            .collect();
+        read.sort_unstable();
+        read.dedup();
+        read.join(",")
     }
 
     /// What a request for a page has done so far.

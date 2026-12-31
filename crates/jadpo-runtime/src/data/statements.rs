@@ -10,7 +10,8 @@
 
 /// Each statement, by `module::NAME`, with its SQL.
 pub fn system_statements() -> Vec<(&'static str, String)> {
-    vec![
+    let mut statements = crate::analytics::store::statements();
+    statements.extend(vec![
         (
             "schedules::housekeeping::CLAIM",
             crate::schedules::housekeeping::CLAIM.to_string(),
@@ -1197,7 +1198,8 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "schedules::watch::METRICS_ROWS",
             crate::schedules::watch::METRICS_ROWS.to_string(),
         ),
-    ]
+    ]);
+    statements
 }
 
 #[cfg(test)]
