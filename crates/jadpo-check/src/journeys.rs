@@ -59,7 +59,7 @@ pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use every_page::{PLACES, Site, has_site, searched_by, site};
 pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
-pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
+pub use front::{Drawing, Picture, Section, drawing, picture, served_picture, unused_pictures};
 pub use general::{
     Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
     Viewer, chosen_at, is_text, leads_out, models, pages_in,
@@ -262,6 +262,12 @@ impl PageModel {
             || matches!(&self.shows, Shows::Words { sections } if sections.iter().any(|held| held.row))
     }
 
+    /// Whether it has a map, of its record or of its rows.
+    pub fn has_map(&self) -> bool {
+        let own = matches!(&self.shows, Shows::Record { map: Some(_), .. });
+        own || self.rows().is_some_and(|rows| rows.map.is_some())
+    }
+
     /// The rows it lists.
     pub fn rows(&self) -> Option<&Listing> {
         match &self.shows {
@@ -358,6 +364,11 @@ pub fn any_leads_out(db: &dyn Db, project: Project, what: LeadsOut) -> bool {
                 })
             })
         })
+}
+
+/// Whether any page has a map.
+pub fn any_map(db: &dyn Db, project: Project) -> bool {
+    models(db, project).any(|page| page.has_map())
 }
 
 /// Whether any page asks for something, or answers yes or no, which Jadpo
@@ -870,7 +881,7 @@ impl<'a> Reader<'a> {
         };
         let (field, item) = self.rows(member, key.clone(), output)?;
         let given = each.map(|(_, member, span)| (member, span.clone()));
-        let listing = self.each(given, Some(field), &item, segments, None);
+        let listing = self.each(given, Some(field), &item, (segments, None, false));
         if let Some((_, _, span)) = each.filter(|_| !listing.buttons.is_empty()) {
             self.report(
                 &rule::JOURNEY_ITEM_INVALID,

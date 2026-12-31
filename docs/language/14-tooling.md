@@ -4649,7 +4649,66 @@ The binary starts in this order:
    ([How a native deployable runs its services](11-integrations.md#how-a-native-deployable-runs-its-services)).
    A service that can't start yet doesn't stop the start.
 7. **Listening.** It listens on `PORT` (8080 when unset) on `HOST` (every IPv4 interface when unset),
-   with a worker per core.
+   with a worker per core, or fewer when its database connections don't go round
+   ([How a server shares its connections](#how-a-server-shares-its-connections)).
+
+### How a server shares its connections
+
+A server opens at most 80 connections to PostgreSQL, or as many as
+`JADPO_DATABASE_CONNECTIONS` says, a whole number from 1 to 1000. Anything else in it
+stops the start as `database_connections_invalid`. Unset or empty, it is 80.
+
+The total is the server's, not each database's, because PostgreSQL's `max_connections` counts
+every database on it and two connections in `app.jadpo` may name the same one. Each server has its
+own total, so several servers of one database need a part of its limit each.
+
+It is shared out as the server starts:
+
+1. **What stays open** comes off first. A server with
+   [channels](12-jobs-and-events.md#sending-to-a-channel) keeps a connection in each worker for
+   each database they are sent from. It also keeps one for each WebSocket device and MQTT broker,
+   and one for a Matter fabric.
+2. **The rest is divided** between the workers, the first of them taking what is left over: on 12
+   cores, 80 is 7 for eight workers and 6 for four. A worker's part is for all its databases. When
+   the variable isn't set, no database has more than 10 of it to begin work on.
+
+A worker needs one connection for each database, since an action may read them all at once. It
+needs one more where a request may take one beside its action's: to sign someone in with a magic
+link, a provider or a first sign-in action, to count a limited `ai` call, or to store a file. An
+app whose magic links have a first sign-in action needs two for each database. When
+the total can't give every core's worker that many, the server starts fewer workers and logs
+`runtime.workers_limited`. When it isn't enough for one worker, the start stops, saying how many
+the app needs.
+
+A request with no connection free waits until its route's deadline, then answers 504
+`deadline_exceeded` ([Time limits](07-http.md#time-limits)). Background work waits until one is
+free, or for 30 seconds when it already has one, and then runs again.
+
+A connection stays open for the next request, and is closed once nothing has used it for 5
+minutes. Each worker keeps the last one it has to each database, so the first request after a
+quiet spell needn't open one. A quiet server then keeps at most one connection for each worker and
+database, beside those that always stay open.
+
+Up to Jadpo 0.10 each worker opened 10 connections to each database, whatever that came to. With one
+database and 8 cores or fewer, nothing changes. An app with several databases, channels or devices
+has fewer at a time in each worker, most of all on 8 cores:
+
+| App, on 8 cores | Up to 0.10, in each worker | Now, in each worker |
+|---|---|---|
+| One database | 10 (80 in all) | 10 (80 in all) |
+| Two databases | 10 for each (160 in all) | 10 between them (80 in all) |
+| One database, with channels | 10, and one that listens (88 in all) | 9, and one that listens (80 in all) |
+| Two databases, with channels sent from one | 10 for each, and one that listens (168 in all) | 9 between them, and one that listens (80 in all) |
+| One database and four devices | 10, and four for the devices in the first (84 in all) | 10 in four and 9 in four, and four for the devices in the first (80 in all) |
+
+On 4 cores only the fourth of these changes, to 19 between its databases, and an app with more
+than two databases does. To have as many as before, set the variable to the number the server
+had in all.
+
+These aren't counted: the request that asks PostgreSQL to stop a statement, which takes no place
+in its limit, and other programs, such as `jadpo migrate`. `<deployable> tick` has a total of its
+own, set the same way. `jadpo dev` doesn't read the variable: it opens up to 10 connections to each
+database in each of at most 8 workers.
 
 ### Running and stopping
 
@@ -4712,7 +4771,10 @@ with the stamp's fields (`build`, `commit`, `modified`, `compiler`,
   ([Replaying a production request](17-debugging-and-review.md#replaying-a-production-request)),
   and a page's fault without being asked, unless it is `false`
   ([A page's report](17-debugging-and-review.md#a-pages-report));
-- `runtime.started`, with the address, workers, `trigger` (`native` or
+- `runtime.workers_limited`, when its database connections leave it fewer workers than cores:
+  `workers`, `cores`, `database_connections` and a `message`;
+- `runtime.started`, with the address, workers, the most database connections it opens
+  (`database_connections`, `null` with no PostgreSQL database), `trigger` (`native` or
   `external`), each connection whose driver wasn't built (`unbuilt`), where
   the log's hashes get their key (`log_hash_key`, `variable` or
   `per_process`) and each service it started (`services`: its `service`,

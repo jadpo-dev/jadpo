@@ -66,6 +66,7 @@
 
 mod aside;
 pub mod channels;
+pub mod connections;
 pub mod control;
 pub mod deployable;
 mod deployable_services;

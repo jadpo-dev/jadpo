@@ -20,8 +20,8 @@ mod driver;
 #[cfg(feature = "postgres")]
 mod extension_types;
 #[cfg(feature = "postgres")]
-mod places;
-
+mod share;
+#[cfg(feature = "postgres")]
 mod statements;
 #[cfg(any(feature = "postgres", test))]
 mod wire;
@@ -29,3 +29,5 @@ mod wire;
 pub use classify::{Cause, classify};
 #[cfg(feature = "postgres")]
 pub use driver::{Listening, Postgres, Security};
+#[cfg(feature = "postgres")]
+pub use share::{MAX_OPEN, Share};

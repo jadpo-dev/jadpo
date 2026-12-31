@@ -898,3 +898,5 @@ chromium
 
 # A kind of client, as analytics tell them apart (area 16)
 tablet
+# A movement of what a page shows, `Motion.rise` (area 22)
+rise

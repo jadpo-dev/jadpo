@@ -2703,7 +2703,7 @@ A store's transaction runs SQL (`query`, `execute`,
 server through a `Transport` the host supplies (open a stream to an
 `Endpoint`, TCP or a Unix socket; spawn a connection's task on the same
 thread), so one driver serves both targets. Its `postgres` feature gives
-`Postgres`, a `Database` over tokio-postgres: a few idle connections kept
+`Postgres`, a `Database` over tokio-postgres: its idle connections kept
 between transactions, each transaction at the isolation level it is
 asked for, set in the transaction's own `BEGIN` and never for the
 session, each parameter's type taken from its value, and
@@ -4916,28 +4916,17 @@ page's bad cursor answers `invalid_input` naming its field
 header timeout, a body has 30 seconds, a write waits at most 30 seconds
 for the client to read (`http::WRITE_TIMEOUT`, so a client that never
 reads its answers doesn't keep its connection), the listener holds at
-most 1,024 connections (`http::MAX_CONNECTIONS`), and each worker's
-`Postgres` opens at most 10 connections (`MAX_OPEN`), a transaction past
-that waiting for one to go idle or close; a server's workers, one a
-core, can so open more than PostgreSQL's default 100 from ten cores up.
-Work that may need several at once, in one store or over several, is
-given its next only while its store would have as many left as it may
-still ask for (`postgres::places`), so work that needs two connections
-never waits for itself. `serve::at_once` says the most any of a
-program's work needs, which is one in most: then nothing is kept back or
-counted, and all 10 are given. At two, 9 pieces of work start in a store
-at once on each worker. `Holding` counts what each has open; a debug
-build refuses work that asks for more than was said, or gives back a
-connection before a later one, and names where it asked. A release build
-ends such a wait after 30 seconds, or at the request's deadline. A
-statement whose caller gave up on it (a request past its deadline, a run
-stopped) has the server asked to stop it (`postgres::driver::Running`),
-over a connection of its own, and its place among the ten goes back once
-the server was asked. The request stops whatever the session is at, so
-one in a transaction is sent only once the server says the transaction
-has begun: stopping the `BEGIN` would leave the statement sent with it
-to commit alone. A `COMMIT` is left to finish. On Workers nothing is
-asked, since a socket there ends with its
+most 1,024 connections (`http::MAX_CONNECTIONS`), and its workers open at
+most 80 PostgreSQL connections between them ("Database connections",
+below), a transaction past its worker's part waiting for one to go idle or
+close. A statement whose caller gave up on it (a request past its
+deadline, a run stopped) has the server asked to stop it
+(`postgres::driver::Running`), over a connection of its own, and its place
+in the worker's part goes back once the server was asked. The request
+stops whatever the session is at, so one in a transaction is sent only
+once the server says the transaction has begun: stopping the `BEGIN`
+would leave the statement sent with it to commit alone. A `COMMIT` is left
+to finish. On Workers nothing is asked, since a socket there ends with its
 request. `jadpo-check` derives each route's OpenAPI
 responses from what it runs (`openapi::facts`: policy reach through calls,
 `types::used_stores` for 503, `types::written_stores` and
@@ -4945,6 +4934,46 @@ responses from what it runs (`openapi::facts`: policy reach through calls,
 `Time` and a mixed enum's plain variants as they are sent, and puts each
 API's sign-in methods (`apis::accepted_methods`) and each route's caller
 kind in the record.
+
+**Database connections** (area 14, "How a server shares its connections";
+chunk 9.8). `connections::Shares` (`jadpo-host-native`) divides a native
+server's total, `JADPO_DATABASE_CONNECTIONS` or 80, before a worker starts:
+`serve::standing` counts what stays open outside any transaction (each
+worker's `LISTEN`, the first worker's advisory locks), and the rest is
+divided evenly, the first workers taking the remainder. The parts are fixed
+rather than borrowed from one pool. HTTP connections are handed to the
+workers in turn, so their loads are close, while a pool would have workers
+closing each other's idle connections across threads. Each part is a
+`postgres::Share`, which all of a worker's stores draw on, so it needs no
+lock.
+
+Work that may need several connections at once, in one store or over
+several, is given its next only while as many would be left as it may still
+ask for (`Share::turn`), so work that needs two never waits for itself.
+`serve::at_once` says the most any of a program's work needs, which is one
+in most: then nothing is kept back or counted. `Holding` counts what each
+piece of work has open. A debug build refuses work that asks for more than
+was said, or gives back a connection before a later one, and names where it
+asked. A release build ends such a wait after 30 seconds, or at the
+request's deadline.
+
+A full share's idle connection makes way for another store only when that
+store has at least two fewer, or once it has been idle for a second, so two
+busy stores don't close and reopen each other's. Work that has a connection
+already doesn't wait for either, since it keeps others waiting.
+
+A store keeps every connection it is given back, so work that comes after as
+much as before opens none. In a server's total, one idle for 5 minutes
+(`IDLE_FOR`) is closed (`Pool::close_when_idle`), but never the last idle one
+its store has in that worker, so the first request after a quiet spell opens
+none. Another store can still take that one's place. One task does this for
+each store in each worker, and ends once at most one is idle. Work takes the
+connection used last, so the others rest while there is less of it.
+
+A connection keeps its place until its socket has closed, for 5 seconds at
+most. A store drawing on no share, as on Workers, in `jadpo dev` and in
+tools, has `MAX_OPEN` (10) of its own, as each store of a server that sets no
+total does within its worker's part.
 
 **What both executors share, and round trips.** What compiled code must
 share is the runtime's or the plan's, as reads and writes are. The action boundary checks an action's gate before its body

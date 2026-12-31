@@ -361,7 +361,7 @@ fn an_app_without_the_line_or_a_deployment_that_says_false_keeps_nothing() {
         .expect("the first")
         .path();
     let sql = std::fs::read_to_string(folder.join("postgres.sql")).expect("its SQL");
-    assert!(sql.contains("jadpo_repair") || !sql.is_empty());
+    assert!(sql.contains("CREATE TABLE"), "{sql}");
     assert!(!sql.contains("jadpo_analytics"));
 
     if !jadpo_test::live() {

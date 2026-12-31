@@ -896,6 +896,68 @@ fn declare(root: &Path) {
     jadpo(root, &["records", "update"]);
 }
 
+/// Serves the café with a total of one database connection, which it says
+/// leaves it one worker, and has it answer 40 requests at once: PostgreSQL
+/// never has more than one session of it, and each is answered (chunk 9.8).
+#[cfg(unix)]
+fn within_a_total(binary: &Path, connection: &str, settings: &[(&str, &str)]) {
+    let mut settings = settings.to_vec();
+    settings.push(("JADPO_DATABASE_CONNECTIONS", "1"));
+    let (mut child, lines) = start(binary, &settings);
+    let mut started = next(&lines, 60);
+    if std::thread::available_parallelism().map_or(1, usize::from) > 1 {
+        assert_eq!(started["event"], "runtime.workers_limited", "{started}");
+        assert_eq!(started["workers"], 1, "{started}");
+        started = next(&lines, 60);
+    }
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    assert_eq!(started["workers"], 1, "{started}");
+    assert_eq!(started["database_connections"], 1, "{started}");
+    let address = started["address"].as_str().expect("its address");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| {
+            use jadpo_runtime::Database;
+            let store = jadpo_host_native::postgres(connection).expect("a store");
+            let runtime = jadpo_host_native::Runtime::new().expect("a runtime");
+            let mut most = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                // Every session of the café's database but this one.
+                let found = runtime.block_on(store.query_once(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()",
+                    &[],
+                ));
+                match found.expect("counted").first().map(Vec::as_slice) {
+                    Some([jadpo_std::SqlValue::Int8(now)]) => most = most.max(*now),
+                    other => panic!("a count gave {other:?}"),
+                }
+            }
+            most
+        });
+        let asking: Vec<_> = (0..40)
+            .map(|at| {
+                scope.spawn(move || {
+                    if at % 2 == 0 {
+                        return exchange(address, "GET", "/health/ready", "").0;
+                    }
+                    let body = r#"{"item":"lamp","symptom":"flickers when the shade is touched"}"#;
+                    exchange(address, "POST", "/repairs", body).0
+                })
+            })
+            .collect();
+        // The watch ends whether or not one wasn't answered.
+        let asked: Vec<_> = asking.into_iter().map(|asked| asked.join()).collect();
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        for status in asked {
+            let status = status.expect("answered");
+            assert!(matches!(status, 200..=202 | 429), "{status}");
+        }
+        assert_eq!(watching.join().expect("watched"), 1);
+    });
+    child.kill().expect("killed");
+    child.wait().expect("ended");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_then_as_two_deployables()
@@ -1011,8 +1073,28 @@ fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_th
     );
     assert_eq!(ended(&mut child, 30), Some(1));
 
-    // Up to date, it starts, serves and ticks.
+    // Up to date, it still doesn't start on a total of database
+    // connections that isn't one, whatever is wrong with it.
     apply(&connection, &migrations);
+    for wrong in ["0", "-3", "many", "1001"] {
+        let mut settings = settings.to_vec();
+        settings.push(("JADPO_DATABASE_CONNECTIONS", wrong));
+        let (mut child, lines) = start(&binary, &settings);
+        let failed = next(&lines, 60);
+        assert_eq!(failed["event"], "runtime.startup_failed", "{failed}");
+        assert_eq!(
+            failed["problems"],
+            serde_json::json!([{
+                "problem": "database_connections_invalid",
+                "message": "`JADPO_DATABASE_CONNECTIONS` isn't a number of connections: it is a whole number from 1 to 1000.",
+            }]),
+            "{failed}"
+        );
+        assert_eq!(ended(&mut child, 30), Some(1));
+    }
+    within_a_total(&binary, &connection, &settings);
+
+    // It starts, serves and ticks.
     let (mut child, lines) = start(&binary, &settings);
     let started = next(&lines, 60);
     assert_eq!(started["event"], "runtime.started", "{started}");

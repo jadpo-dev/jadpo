@@ -20,7 +20,7 @@ use super::cards::{Cards, Pieces};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
 use super::{App, Request, Response, percent_encode};
-use super::{photo, price, table};
+use super::{map, photo, price, table};
 use crate::{Ctx, Executor};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -457,11 +457,11 @@ pub(super) fn laid(
                 (
                     "price",
                     match &list.price {
-                        Some(price) => price::drawn(reader, price, &item)?,
+                        Some(price) => price::drawn(reader, price, &item, cards)?,
                         None => String::new(),
                     },
                 ),
-                ("facts", facts(reader, &list.facts, &item)?),
+                ("facts", facts(reader, &list.facts, &item, cards)?),
                 ("buttons", pressed(row)?),
             ];
             let drawn = list.card.as_ref().zip(cards);
@@ -494,7 +494,7 @@ pub(super) fn one(
     pieces: &Pieces<'_>,
 ) -> String {
     let html = drawn.and_then(|(card, cards)| {
-        let html = cards.drawn(Some(card), sent, pieces)?;
+        let html = cards.drawn(card, sent, pieces)?;
         Some((card.class.as_str(), html))
     });
     let (class, html) = match html {
@@ -613,6 +613,13 @@ fn names_all(opens: &PageOpens, record: &serde_json::Value) -> bool {
     from.all(|(_, held)| record.get(held).is_some_and(|held| !held.is_null()))
 }
 
+/// The address `record` opens; `None` when it opens nothing.
+pub(super) fn opened(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
+    names_all(opens, record)
+        .then(|| leads_to(opens, record))
+        .flatten()
+}
+
 /// The address of the page `record` opens, with what it has chosen there.
 fn leads_to(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
     let mut to = address(&opens.segments, &opens.from, record)?;
@@ -637,10 +644,15 @@ fn explained(field: &str, label: &str, hint: &str) -> String {
 
 /// The fields a page shows beside their names; one with nothing in it is
 /// left out.
-pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> Option<String> {
+pub(super) fn facts(
+    reader: Reader<'_>,
+    facts: &[PageFact],
+    record: &Value,
+    cards: Option<&Cards>,
+) -> Option<String> {
     let mut out = String::new();
     for fact in facts {
-        let Some(value) = value(reader, fact, record)? else {
+        let Some(value) = value(reader, fact, record, cards)? else {
             continue;
         };
         let mut label = escape_html(&reader.says(&fact.label)?);
@@ -658,13 +670,18 @@ pub(super) fn facts(reader: Reader<'_>, facts: &[PageFact], record: &Value) -> O
 /// What `record` holds for `fact`, as its reader is shown it, escaped; the
 /// inner `None` when that is nothing.
 #[allow(clippy::option_option)]
-pub(super) fn value(reader: Reader<'_>, fact: &PageFact, record: &Value) -> Option<Option<String>> {
+pub(super) fn value(
+    reader: Reader<'_>,
+    fact: &PageFact,
+    record: &Value,
+    cards: Option<&Cards>,
+) -> Option<Option<String>> {
     let held = field(record, &fact.field)?;
     let said = match held {
         // Its words are always there, so its colour is never the only sign.
         Value::Variant(at) => {
             let said = called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?;
-            return Some(Some(tag(&fact.tones, &at.name, &escape_html(&said))));
+            return Some(Some(tag(fact, &at.name, &escape_html(&said), cards)));
         }
         Value::None => return Some(None),
         Value::Record(link) if link.get("url").is_some() => return Some(Some(file(reader, held)?)),
@@ -689,8 +706,17 @@ pub(super) fn value(reader: Reader<'_>, fact: &PageFact, record: &Value) -> Opti
 
 /// `said`, what `value` is called, as a tag: coloured by what it means for
 /// its record when it is a stage, and grey when it isn't.
-fn tag(tones: &[(String, PageTone)], value: &str, said: &str) -> String {
-    format!("<span class=\"tag\"{}>{said}</span>", tone(tones, value))
+/// As the app draws it when it does, from `cards`.
+fn tag(fact: &PageFact, value: &str, said: &str, cards: Option<&Cards>) -> String {
+    let tone = tone(&fact.tones, value);
+    let own = cards.zip(fact.drawn.as_ref()).and_then(|(cards, own)| {
+        let html = cards.part(Some(own), value, &[("name", said.to_string())])?;
+        Some((own.class.as_str(), html))
+    });
+    match own {
+        Some((class, html)) => format!("<span class=\"tag {class}\"{tone}>{html}</span>"),
+        None => format!("<span class=\"tag\"{tone}>{said}</span>"),
+    }
 }
 
 /// The attribute the look colours `value` by.
@@ -738,14 +764,9 @@ fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
 /// The link to a map with `place` in the middle of it. The map's site is told
 /// nothing of the page it was opened from.
 fn on_a_map(reader: Reader<'_>, place: &Record) -> Option<String> {
-    let part = |name| match place.get(name)? {
-        Value::Int(degrees) => Some(degrees.to_string()),
-        Value::Decimal(degrees) => Some(degrees.to_string()),
-        _ => None,
-    };
-    let (latitude, longitude) = (part("latitude")?, part("longitude")?);
     Some(format!(
-        "<a href=\"https://www.openstreetmap.org/?mlat={latitude}&amp;mlon={longitude}#map=16/{latitude}/{longitude}\" rel=\"noreferrer\">{}</a>",
+        "<a href=\"{}\" rel=\"noreferrer\">{}</a>",
+        map::elsewhere(place)?,
         escape_html(&reader.own("page_map", &[])?)
     ))
 }

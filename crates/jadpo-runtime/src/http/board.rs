@@ -69,7 +69,10 @@ pub(super) fn drawn(
                     )?,
                 ),
                 ("say", listing::say(reader, &board.card, item)?),
-                ("facts", listing::facts(reader, &board.facts, item)?),
+                (
+                    "facts",
+                    listing::facts(reader, &board.facts, item, Some(shown.cards))?,
+                ),
                 (
                     "rows",
                     match &board.rows {

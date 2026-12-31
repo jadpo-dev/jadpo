@@ -7,17 +7,18 @@ use jadpo_std::http::RouteTable;
 use jadpo_std::pages::Asks;
 
 use super::fields::{self, FIELDS, FIELDS_HASH, FIELDS_PATH};
-use super::{KEY_IN_FLIGHT, Request, Response, look};
+use super::{KEY_IN_FLIGHT, Request, Response, look, map};
 
-/// The script. Only a program with a page that needs it names it, so no
+/// The script, `page.js` without its comments and indentation, which
+/// `tools/checks/page_script.py` writes. Only a program with a page that needs it names it, so no
 /// other's binary holds it.
-pub const SCRIPT: &str = include_str!("page.js");
+pub const SCRIPT: &str = include_str!("page.min.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-0b6b7249.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-87657040.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-C2tySdwywafYWikfYAZMMmm2ySRHfKYh8y4WF4ZB/q8=";
+const SCRIPT_HASH: &str = "sha256-h2VwQI9tf2TvunELR2vxVLotFGCI7nUfNInfO/MIVS0=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -117,7 +118,7 @@ pub(super) fn added(
     let mut held: Vec<u32> = pages
         .filter_map(|page| page.component.as_ref())
         .chain(questions)
-        .map(|component| component.script)
+        .filter_map(|component| component.script)
         .collect();
     held.sort_unstable();
     held.dedup();
@@ -143,6 +144,10 @@ pub(super) fn added(
             1
         )
     );
+    let (policy, map_tag) = match map::on(table, name) {
+        true => map::let_in(&policy),
+        false => (policy, String::new()),
+    };
     // The policy names every style and script of the page by its hash, so
     // it changes whenever a release changes one of them.
     let by: String = jadpo_value::hash::sha256(policy.as_bytes())
@@ -174,7 +179,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\"{answer} defer></script>{answers_tag}{theirs_tag}",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\"{answer} defer></script>{answers_tag}{theirs_tag}{map_tag}",
             escape_html(load)
         ),
     }
@@ -224,7 +229,7 @@ mod tests {
             table,
             name,
             3,
-            look::policy(None, &look::Sites::default()),
+            look::policy(table, &look::Sites::default()),
             response,
             None,
         )
@@ -263,7 +268,7 @@ mod tests {
             (table(), "PlaceOrder", 4),
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
-            let policy = look::policy(None, &look::Sites::default());
+            let policy = look::policy(&table, &look::Sites::default());
             let left = added(
                 &table,
                 name,
@@ -297,11 +302,15 @@ mod tests {
             page.after
         );
         // Another release's page is told apart by its styles too.
+        let own = RouteTable {
+            theme: Some("h1{margin:0}".into()),
+            ..table()
+        };
         let themed = added(
             &table(),
             "PlaceOrder",
             3,
-            look::policy(Some("h1{margin:0}"), &look::Sites::default()),
+            look::policy(&own, &look::Sites::default()),
             &Response::default(),
             None,
         );

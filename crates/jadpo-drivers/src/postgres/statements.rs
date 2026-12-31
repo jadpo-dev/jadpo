@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 /// The most statements a connection remembers, prepared or used once. The
 /// server holds 8 to 16 kB for each small read prepared, so about 1 MB for
 /// a connection, of which a worker thread opens up to
-/// [`MAX_OPEN`](super::driver::MAX_OPEN).
+/// [`MAX_OPEN`](super::share::MAX_OPEN).
 pub(super) const MOST: usize = 64;
 
 /// Asks the server which process serves this session and how many seconds

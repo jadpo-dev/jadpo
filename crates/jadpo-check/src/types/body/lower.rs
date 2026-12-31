@@ -225,7 +225,12 @@ pub(super) fn lower_template(
         .map(|at| LocalId(at as u32));
     lower.template_locale = locale;
     let end = u32::from(template.syntax().text_range().end());
-    let writing = Writing { out, locale, html };
+    let writing = Writing {
+        out,
+        locale,
+        html,
+        swaps: host.swaps.clone(),
+    };
     let empty = lower.made(
         (0, 0),
         TypeRef::Builtin(Prim::Text),
@@ -320,6 +325,30 @@ struct Writing {
     locale: Option<LocalId>,
     /// Whether values are escaped as HTML.
     html: bool,
+    /// What is written in place of some of its own text.
+    swaps: Vec<crate::emails::Swap>,
+}
+
+impl Writing {
+    /// `text`, which starts at `start` in the template, as it is written.
+    fn swapped(&self, text: &str, start: u32) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut done = 0;
+        for swap in &self.swaps {
+            let at = |at: u32| at.checked_sub(start).map(|at| at as usize);
+            let Some((from, to)) = at(swap.start).zip(at(swap.end)) else {
+                continue;
+            };
+            let Some(before) = text.get(done..from).filter(|_| to <= text.len()) else {
+                continue;
+            };
+            out.push_str(before);
+            out.push_str(&swap.text);
+            done = to;
+        }
+        out.push_str(text.get(done..).unwrap_or_default());
+        out
+    }
 }
 
 /// A callable's parameters, result, `fails` list and block.
@@ -655,7 +684,7 @@ impl Lower<'_> {
                         range,
                         TypeRef::Builtin(Prim::Text),
                         typed::Node::Expr(typed::Expr::Literal(Literal::Text(
-                            token.text().to_string(),
+                            writing.swapped(token.text(), range.0),
                         ))),
                     );
                     out.push(self.written(piece, range, writing));
@@ -959,6 +988,36 @@ impl Lower<'_> {
                         callee: Callee::Std(jadpo_std::Op::TextFrom),
                         args,
                         fallible: typed::Fallible::Never,
+                    }),
+                )
+            }
+            TemplateWrite::Named(host, variants) => {
+                let subject = self.expr(expr);
+                let of = self.sites.len() - 1;
+                let arms = variants
+                    .into_iter()
+                    .map(|(variant, sent)| {
+                        let branch = self.branch(of, expr.syntax());
+                        let sent = typed::Expr::Literal(Literal::Text(sent));
+                        typed::Arm {
+                            pattern: Pattern::Variant(variant_key(self.names, &host, &variant)),
+                            binding: None,
+                            body: ArmBody::Value(self.made(
+                                at,
+                                text.clone(),
+                                typed::Node::Expr(sent),
+                            )),
+                            branch,
+                        }
+                    })
+                    .collect();
+                self.made(
+                    at,
+                    text.clone(),
+                    typed::Node::Expr(typed::Expr::Match {
+                        subject: Some(subject),
+                        outcome: false,
+                        arms,
                     }),
                 )
             }
