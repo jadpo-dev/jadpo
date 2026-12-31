@@ -2434,7 +2434,7 @@ action show_voyage(voyage_id: Voyage.id) -> VoyageView {
 }
 ```
 
-```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden migrate=initial
+```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden
 use sailings/entities { Voyage }
 use sailings/types { VoyageRow, VoyageView }
 use sailings/actions { list_voyages, show_voyage }
@@ -2568,7 +2568,7 @@ The initials come from the fields that the photo's own words write, so
 `timeline:` shows the stages a record has been through, each with when it was.
 A journey can have one, and so can a page about one record:
 
-```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo
+```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo migrate=initial
 use sailings/entities { Voyage }
 use sailings/types { VoyageView }
 

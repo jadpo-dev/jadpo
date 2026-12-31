@@ -25,43 +25,34 @@ locales {
 }
 ```
 
-```jadpo check project=e-component-use-invalid file=domains/errands/entities/pile.jadpo hidden
-/// A pile of the board.
-entity Pile {
-    id: Uuid
-    title: Text
-
-    policy: {
-        read: [Access.public]
-        update: [Access.public]
+```jadpo check project=e-component-use-invalid file=policy.jadpo hidden
+policy {
+    actions: {
+        errands.see_piles: [Access.public]
     }
 }
 ```
 
 ```jadpo check project=e-component-use-invalid file=domains/errands/types/pile_view.jadpo hidden
-use errands/entities { Pile }
-
 /// A pile, as the board shows it.
 type PileView = Output {
-    pick: [Pile.id, Pile.title]
+    id: Uuid
+    title: Text
 }
 ```
 
-```jadpo check project=e-component-use-invalid file=domains/errands/queries/see_piles.jadpo hidden
-use errands/entities { Pile }
+```jadpo check project=e-component-use-invalid file=domains/errands/actions/see_piles.jadpo hidden
 use errands/types { PileView }
 
-/// The board's piles, by title.
-query see_piles() -> List<PileView> {
-    from: Pile
-    order: [Pile.title asc]
-    limit: 20
+/// The board's piles.
+action see_piles() -> List<PileView> {
+    return []
 }
 ```
 
-```jadpo check project=e-component-use-invalid file=domains/errands/routes/api_piles.jadpo hidden migrate=initial
+```jadpo check project=e-component-use-invalid file=domains/errands/routes/api_piles.jadpo hidden
 use errands/types { PileView }
-use errands/queries { see_piles }
+use errands/actions { see_piles }
 
 /// The board.
 routes ApiPiles {
@@ -161,43 +152,34 @@ locales {
 }
 ```
 
-```jadpo check project=e-component-use-invalid-fixed file=domains/errands/entities/pile.jadpo hidden
-/// A pile of the board.
-entity Pile {
-    id: Uuid
-    title: Text
-
-    policy: {
-        read: [Access.public]
-        update: [Access.public]
+```jadpo check project=e-component-use-invalid-fixed file=policy.jadpo hidden
+policy {
+    actions: {
+        errands.see_piles: [Access.public]
     }
 }
 ```
 
 ```jadpo check project=e-component-use-invalid-fixed file=domains/errands/types/pile_view.jadpo hidden
-use errands/entities { Pile }
-
 /// A pile, as the board shows it.
 type PileView = Output {
-    pick: [Pile.id, Pile.title]
+    id: Uuid
+    title: Text
 }
 ```
 
-```jadpo check project=e-component-use-invalid-fixed file=domains/errands/queries/see_piles.jadpo hidden
-use errands/entities { Pile }
+```jadpo check project=e-component-use-invalid-fixed file=domains/errands/actions/see_piles.jadpo hidden
 use errands/types { PileView }
 
-/// The board's piles, by title.
-query see_piles() -> List<PileView> {
-    from: Pile
-    order: [Pile.title asc]
-    limit: 20
+/// The board's piles.
+action see_piles() -> List<PileView> {
+    return []
 }
 ```
 
-```jadpo check project=e-component-use-invalid-fixed file=domains/errands/routes/api_piles.jadpo hidden migrate=initial
+```jadpo check project=e-component-use-invalid-fixed file=domains/errands/routes/api_piles.jadpo hidden
 use errands/types { PileView }
-use errands/queries { see_piles }
+use errands/actions { see_piles }
 
 /// The board.
 routes ApiPiles {

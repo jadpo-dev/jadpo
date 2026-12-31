@@ -961,12 +961,13 @@ async fn respond(
     if let Some(picture) = front::file(request, &app.table.pictures) {
         return picture;
     }
-    if let Some(script) = script::file(request, app.table, executor.plan().script) {
+    let own = executor.plan().script;
+    if let Some(script) = script::file(request, app.table, own) {
         return script;
     }
     // What a page says went wrong in its browser (chunk PG16).
     if browser::is_report(request, app) {
-        return crate::boxed(|| browser::answer(app, ctx, request, request_id)).await;
+        return crate::boxed(|| browser::answer(app, own, ctx, request, request_id)).await;
     }
     // A button that is on every page belongs to none of them.
     if counts::is_press(request, app.table) {

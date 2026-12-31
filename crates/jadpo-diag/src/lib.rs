@@ -1204,10 +1204,10 @@ rules! {
         "A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with";
     REGISTRY_UNREACHABLE: "registry.unreachable", area 14, Error, Human,
         "The registry couldn't be reached, or answered in a way that can't be read";
-    REPLAY_NO_BROWSER: "replay.no_browser", area 17, Error, Human,
-        "What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in";
     REPLAY_DIFFERED: "replay.differed", area 14, Error, Agent,
         "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
+    REPLAY_NO_BROWSER: "replay.no_browser", area 14, Error, Human,
+        "What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,
@@ -1584,7 +1584,7 @@ rules! {
         "A test stopped because the code it ran hit a fault";
     TEST_NO_TESTS: "test.no_tests", area 14, Error, Agent,
         "A `jadpo test` command found no test to run: the project has none, or none matches the path, line, name, kind or `--failed` it gives";
-    TEST_PAGE_REPLAY_FAILED: "test.page_replay_failed", area 17, Error, Agent,
+    TEST_PAGE_REPLAY_FAILED: "test.page_replay_failed", area 14, Error, Agent,
         "A page goes wrong again as a browser reported it, or the report can't be followed on the page as it is now";
     TEST_RECORDING_UNDECODABLE: "test.recording_undecodable", area 11, Error, Agent,
         "A saved answer from an outside service doesn't fit the types your integration reads that answer as";
