@@ -876,6 +876,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "counts what `ai` calls use: the day's cost limit read from its `Money` setting's value, and the day a price holds from (chunk 5.5v5)",
     ),
     (
+        "crates/jadpo-cli/src/analytics.rs",
+        "shows the days `jadpo analytics` counts are for and when a visit's events and a change were, never an app's value (chunk AN4)",
+    ),
+    (
         "crates/jadpo-cli/src/ai_usage.rs",
         "shows the day `jadpo ai usage` counts are for (chunk 5.5v5)",
     ),

@@ -1310,7 +1310,7 @@ pub static COMMANDS: &[Command] = &[
         name: "analytics",
         synonyms: &["stats"],
         group: "Production",
-        summary: "See what people do and what stops them",
+        summary: "Show what people do",
         description: "Shows what the app answered (Built-in services, \"Analytics\"): how far people got \
                       in each journey, what they were refused and how often, which routes are slow, \
                       and which numbers really changed. It names the days, and says when visits are \

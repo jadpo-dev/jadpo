@@ -103,6 +103,7 @@ Change safely
   translations  Keep translations up to date
 
 Production
+  analytics     Show what people do           visits
   schedules     Watch and control schedules   run, pause, resume, history
   files         Read and copy stored files    ls, show, get, put, copy
   flags         Change and remove flags       list, set, reset, remove
@@ -209,6 +210,7 @@ Change safely
   translations  Keep translations up to date
 
 Production
+  analytics     Show what people do           visits
   schedules     Watch and control schedules   run · pause · resume · history
   files         Read and copy stored files    ls · show · get · put · copy
   flags         Change and remove flags       list · set · reset · remove
@@ -412,6 +414,7 @@ fn help_json_is_the_whole_command_reference() {
             "rename",
             "suggest",
             "translations",
+            "analytics",
             "schedules",
             "files",
             "flags",
@@ -917,6 +920,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "rename\tRename a declaration or field everywhere",
             "suggest\tHint where a standard type or operation fits",
             "translations\tKeep translations up to date",
+            "analytics\tShow what people do",
             "schedules\tWatch and control schedules",
             "files\tRead and copy stored files",
             "flags\tChange and remove flags",

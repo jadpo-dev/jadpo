@@ -50,6 +50,9 @@ jadpo analytics --days 30 --by release
 jadpo analytics visits --code card_declined
 ```
 
+The first shows 30 days, each release apart. The second lists the latest visits
+that met that refusal.
+
 ## Related
 
 - [`jadpo analytics`](../language/14-tooling.md#jadpo-analytics)

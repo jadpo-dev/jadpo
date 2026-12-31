@@ -58,9 +58,9 @@ error: The database `main` can't be reached
   help: https://jadpo.dev/docs/errors/analytics.unavailable
 ```
 
-`(human)` at the end of the `next:` line tells your coding agent to stop
-and ask you which fix you want, because it decides which database the command
-reads.
+`(human)` at the end of the `next:` line tells your coding agent to stop and
+ask you which fix you want, because the choice is yours to make: it decides which
+database the command reads.
 
 ## How to fix it
 
@@ -87,6 +87,8 @@ with `--url`:
 ```sh
 jadpo analytics --url "$PRODUCTION_DATABASE_URL"
 ```
+
+The command reads that database, and the setting stays as it is.
 
 ## Related
 

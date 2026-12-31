@@ -36,7 +36,7 @@ the fix itself.
 
 ## How to fix it
 
-**To count what your app answers**, write `true`:
+**If your app is to count what it answers**, write `true`:
 
 ```jadpo check project=e-analytics-invalid-fixed file=app.jadpo
 application {
@@ -47,7 +47,13 @@ application {
 Jadpo keeps the numbers in your app's own database, and `jadpo analytics` shows
 them.
 
-**To count nothing**, leave the line out.
+**If it is to count nothing**, leave the line out:
+
+```jadpo check project=e-analytics-invalid-off file=app.jadpo
+application {}
+```
+
+Jadpo keeps no numbers, and nothing else in the app changes.
 
 ## Related
 
