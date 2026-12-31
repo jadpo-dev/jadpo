@@ -3,6 +3,7 @@
 
 use jadpo_db::{Db, Project};
 
+use crate::journeys::components::{self, uses::UseModel};
 use crate::journeys::{ButtonModel, FieldModel, Listing, Shows};
 use crate::lookups::Lookup;
 use crate::types::{Prim, TypeView};
@@ -18,11 +19,55 @@ pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
     names
 }
 
+/// The database what those pages were sent is kept in for an hour (area 22,
+/// "When a page goes wrong"; chunk PG16): the one the app's sessions are in,
+/// or else the first by name that holds any of its records. `None` when no
+/// page has the script or the app keeps no records.
+pub fn store(db: &dyn Db, project: Project) -> Option<String> {
+    if journeys(db, project).is_empty() {
+        return None;
+    }
+    records_store(db, project)
+}
+
+/// The database Jadpo keeps what no code names a store for: the one the
+/// app's sessions are in, or else the first by name that holds any of its
+/// records. `None` when the app keeps no records.
+pub fn records_store(db: &dyn Db, project: Project) -> Option<String> {
+    let entities = &crate::data::data_model(db, project).entities;
+    let mut holding: Vec<&String> = entities
+        .iter()
+        .filter(|entity| !entity.redis)
+        .filter_map(|entity| entity.store.as_ref())
+        .collect();
+    holding.sort();
+    let sessions = crate::identity::identity(db, project).sessions_store();
+    let sessions = sessions.filter(|name| holding.iter().any(|held| held.as_str() == *name));
+    sessions
+        .map(str::to_string)
+        .or_else(|| holding.first().map(|name| name.to_string()))
+}
+
+/// Whether any of those pages is one whose own route is `served`.
+pub fn sent(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> bool {
+    let names = journeys(db, project);
+    let pages = crate::journeys::models(db, project);
+    let mut pages = pages.filter(|page| names.contains(&page.name));
+    let files = project.files(db).iter();
+    let mut read = files
+        .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
+        .filter_map(|read| read.model.as_ref())
+        .filter(|journey| names.contains(&journey.name));
+    pages.any(|page| page.load.as_ref().is_none_or(|load| served(load)))
+        || read.any(|journey| served(&journey.load))
+}
+
 /// Those that bring themselves up to date (area 22, "Pages that update by
 /// themselves"; chunk PG9), and those with a button whose press is kept while
 /// there is no connection ("Pressing with no connection") or that asks in a
 /// dialog, which an older browser can't open by itself, and those drawn with
-/// a component of the app's own, to begin its script and make its calls, and
+/// a component of the app's own that has a script, to begin it and make its
+/// calls, and
 /// those whose photo follows a choice, to change it at once, or that start
 /// with one made, to put another in the address, and
 /// those with a map, to draw it, and
@@ -38,9 +83,13 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     };
     let of = |item: &str, facts: &[String]| facts.iter().any(|name| timed((item, name)));
     let listed = |rows: &Listing| of(&rows.item, &rows.facts);
+    let begun = |used: &Option<UseModel>| {
+        used.as_ref()
+            .is_some_and(|used| components::has_script(db, project, used))
+    };
     let pages = crate::journeys::models(db, project)
         .filter(|page| {
-            page.component.is_some()
+            begun(&page.component)
                 || matches!(
                     &page.shows,
                     Shows::Record {
@@ -75,7 +124,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
         .filter(|journey| {
             let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);
             let mut forms = journey.form.iter();
-            journey.component.is_some()
+            begun(&journey.component)
                 || forms.any(|form| {
                     form.components().next().is_some()
                         || form.check.as_ref().is_some_and(|check| listed(&check.rows))

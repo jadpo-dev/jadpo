@@ -1571,11 +1571,23 @@ async fn answered_now(
 
 /// What a form lists as its answers are checked, from what its route
 /// `answered`.
-fn listed_above(reader: Reader<'_>, shows: &PageChecked, answered: &[u8]) -> Option<String> {
+async fn listed_above(
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    reader: Reader<'_>,
+    shows: &PageChecked,
+    answered: &[u8],
+) -> Option<(String, Option<Box<crate::Fault>>)> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
-    super::listing::laid(reader, &shows.list, &json, (None, None, None), &|_| {
+    let mut cards = super::cards::Cards::default();
+    cards
+        .values(executor, ctx, reader, &shows.list, &json)
+        .await;
+    let list = &shows.list;
+    let drawn = super::listing::laid(reader, list, &json, (None, None, Some(&cards)), &|_| {
         Some(String::new())
-    })
+    })?;
+    Some((drawn, cards.fault))
 }
 
 /// What `answered` says of `agreed`, or nothing when that is empty.
@@ -1923,6 +1935,7 @@ async fn stepped(
                 ]);
                 answered.status = 303;
                 answered.body = Vec::new();
+                crate::analytics::reached(ctx, crate::analytics::FINISHED);
                 return answered;
             }
             // What was refused is over, and sending it again is a new try.
@@ -1994,10 +2007,17 @@ async fn stepped(
                             rekeyed.extend(cookies);
                             // The list is asked for first, when there is one.
                             let drawn = match at.checked_sub(usize::from(form.shows.is_some())) {
-                                None => form.shows.as_ref().and_then(|shows| {
-                                    drawing.above = listed_above(reader, shows, &body)?;
-                                    Some(())
-                                }),
+                                None => match &form.shows {
+                                    Some(shows) => {
+                                        let above =
+                                            listed_above(executor, ctx, reader, shows, &body).await;
+                                        above.map(|(above, fault)| {
+                                            drawing.above = above;
+                                            broken = broken.take().or(fault);
+                                        })
+                                    }
+                                    None => None,
+                                },
                                 Some(at) => form.agreed.get(at).and_then(|agreed| {
                                     drawing.agreed.extend(shown(app, reader, agreed, &body)?);
                                     Some(())
@@ -2052,6 +2072,11 @@ async fn stepped(
     let Some(body) = drawing.draw(reader, &choices) else {
         return refused(cant(request_id));
     };
+    let step = match drawing.at {
+        At::Check => Some(crate::analytics::CHECK),
+        At::Step(at) => form.steps.get(at).map(|step| step.name.as_str()),
+    };
+    crate::analytics::reached(ctx, step.unwrap_or_default());
     let response = Response {
         status: drawing.status,
         code: drawing.code,

@@ -108,6 +108,9 @@ pub fn replay(call: &Call) -> Reply {
         Ok(event) => event,
         Err(diagnostic) => return Reply::failed(*diagnostic),
     };
+    if let Some(report) = jadpo_test::pages::Report::read(&event) {
+        return on_the_page(&root, &event, &report, &source);
+    }
     let page = OnPage::read(&event);
     if let Some(page) = &page
         && page.replays().is_none()
@@ -439,6 +442,138 @@ fn shown(found: &Found<'_>, recorded: &Results, replayed: &Results) -> Reply {
     Reply::Report {
         screen,
         data,
+        diagnostics: vec![diagnostic],
+        sources: std::collections::BTreeMap::new(),
+    }
+}
+
+/// `jadpo replay` of what a browser reported (area 17, "Replaying what the
+/// browser saw"; chunk PG17): the page opened in a browser on this machine,
+/// given what it was sent and done again to what was done to it.
+fn on_the_page(
+    root: &std::path::Path,
+    event: &Value,
+    report: &jadpo_test::pages::Report,
+    source: &str,
+) -> Reply {
+    use jadpo_test::pages::Opened;
+    let started = std::time::Instant::now();
+    crate::run::say("Replaying");
+    let opened = jadpo_test::pages::open(root, report);
+    let word = |value: &Value| crate::page_report::plain(value);
+    let request = word(&event["request_id"]).unwrap_or_default();
+    let at = word(&event["recording"]["at"]).unwrap_or_default();
+    let mut screen = Screen::new();
+    screen.push(Block::header(
+        "jadpo replay",
+        [format!("page {}", report.page), request.clone(), at.clone()]
+            .into_iter()
+            .filter(|fact| !fact.is_empty()),
+    ));
+    let mut rows = crate::page_report::in_the_browser(event, report);
+    let mut data = vec![
+        ("request", Json::from(request.as_str())),
+        ("page", Json::from(report.page.as_str())),
+        ("fingerprint", Json::from(report.fingerprint.as_str())),
+        ("at", Json::from(at.as_str())),
+        ("recorded", Json::from(report.what().as_str())),
+    ];
+    let build = word(&event["build"]);
+    rows.push((
+        "build".to_string(),
+        match (&build, word(&event["commit"])) {
+            (Some(build), Some(commit)) => {
+                format!("{build} at {commit} reported it; replayed on the source now")
+            }
+            (Some(build), None) => format!("{build} reported it; replayed on the source now"),
+            _ => "replayed on the source now".to_string(),
+        },
+    ));
+    let diagnostic = match opened {
+        Opened::Refused(ran) => return crate::test::reply(ran),
+        Opened::NoBrowser => {
+            data.push(("replayed", Json::Null));
+            data.push(("same", Json::Null));
+            Diagnostic::new(
+                &rule::REPLAY_NO_BROWSER,
+                "The page wasn't opened: this machine has no Chrome",
+            )
+            .reason("What a browser reported is done again in Chrome, on this machine, and none is in a place it is installed. The report itself is above.")
+            .next_for(
+                format!(
+                    "Install Chrome or Chromium, or name one with the variable `{}`, then run the command again",
+                    jadpo_test::pages::VARIABLE
+                ),
+                Decider::Human,
+            )
+        }
+        Opened::Failed(error) => {
+            data.push(("replayed", Json::Null));
+            data.push(("same", Json::Null));
+            Diagnostic::new(&rule::REPLAY_DIFFERED, "The page couldn't be opened")
+                .reason(format!("Opening it in Chrome failed: {error}."))
+                .next("Open the page under `jadpo dev`, to see whether it opens there")
+        }
+        Opened::Done(replayed) => {
+            let same = replayed.again(&report.fingerprint);
+            let did = match replayed.faults.first() {
+                _ if same => report.what(),
+                Some((_, fault)) => fault.clone(),
+                None => "nothing went wrong".to_string(),
+            };
+            data.push(("replayed", Json::from(did.as_str())));
+            data.push(("same", same.into()));
+            let unanswered = replayed.unanswered.iter().map(Json::from);
+            data.push(("unanswered", Json::array(unanswered)));
+            data.push((
+                "stopped",
+                replayed.stopped.as_deref().map_or(Json::Null, Json::from),
+            ));
+            rows.push(("replayed".to_string(), did.clone()));
+            if !replayed.unanswered.is_empty() {
+                rows.push((
+                    "unanswered".to_string(),
+                    format!(
+                        "{}, which the report has no answer of",
+                        replayed.unanswered.join(", ")
+                    ),
+                ));
+            }
+            if same {
+                screen.push(Block::Fields(rows));
+                screen.push(Block::summary(
+                    Outcome::Success,
+                    "replayed",
+                    [Fact::plain(format!(
+                        "the page went wrong the same way in {:.1} s",
+                        started.elapsed().as_secs_f64()
+                    ))],
+                ));
+                if source != "-" {
+                    screen.push(Block::Hint {
+                        command: format!("jadpo test new --from-event {source}"),
+                        reason: "keeps it as a test".to_string(),
+                    });
+                }
+                return Reply::screen(screen, Json::object(data));
+            }
+            let reason = match &replayed.stopped {
+                Some(stopped) => format!("The report couldn't be followed to its end: {stopped}."),
+                None => "Everything the report says was done on the page was done again, with the answers it had then.".to_string(),
+            };
+            Diagnostic::new(
+                &rule::REPLAY_DIFFERED,
+                format!("On the replayed page, {did}, not {}", report.what()),
+            )
+            .reason(reason)
+            .next("If a change since is the fix, keep the report as a test with `jadpo test new --from-event <file>`; otherwise replay it on the commit that reported it")
+        }
+    };
+    screen.push(Block::Fields(rows));
+    screen.push(Block::diagnostic(&diagnostic, &()));
+    Reply::Report {
+        screen,
+        data: Json::object(data),
         diagnostics: vec![diagnostic],
         sources: std::collections::BTreeMap::new(),
     }

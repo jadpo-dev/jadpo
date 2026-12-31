@@ -166,6 +166,10 @@ rules! {
         "The application's `ai:` holds a setting it doesn't take, or leaves out one it needs";
     AI_USAGE_UNAVAILABLE: "ai.usage_unavailable", area 14, Error, Human,
         "The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet";
+    ANALYTICS_INVALID: "analytics.invalid", area 16, Error, Agent,
+        "The application's `analytics:` is neither `true` nor `false`";
+    ANALYTICS_UNAVAILABLE: "analytics.unavailable", area 14, Error, Human,
+        "The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet";
     API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
         "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     API_AUTHENTICATION_INVALID: "api.authentication_invalid", area 7, Error, Agent,
@@ -200,6 +204,8 @@ rules! {
         "A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new`";
     CLI_AI_ARGUMENTS: "cli.ai_arguments", area 14, Error, Agent,
         "A `jadpo ai` command names no action, one it doesn't have, or a prompt the project doesn't declare";
+    CLI_ANALYTICS_ARGUMENTS: "cli.analytics_arguments", area 14, Error, Agent,
+        "A `jadpo analytics` command names something it can't show, or is run in an app that keeps no analytics";
     CLI_API_ARGUMENTS: "cli.api_arguments", area 14, Error, Agent,
         "A `jadpo api` command names no action, one it doesn't have, or more than `update`";
     CLI_APPROVAL_ARGUMENTS: "cli.approval_arguments", area 14, Error, Agent,
@@ -353,7 +359,7 @@ rules! {
     COMPONENT_DECLARATION_INVALID: "component.declaration_invalid", area 22, Error, Agent,
         "A component's declaration doesn't say what it is given, what a call sends or what a setting is";
     COMPONENT_FILE_MISSING: "component.file_missing", area 22, Error, Agent,
-        "A component has no script or no template beside it, or one of those files belongs to no component";
+        "A component has no template beside it, or no script when it needs one, or one of those files belongs to no component";
     COMPONENT_SCRIPT_INVALID: "component.script_invalid", area 22, Error, Agent,
         "A component's script has no `start`, or uses something its declaration doesn't list or a component can't have";
     COMPONENT_TEMPLATE_INVALID: "component.template_invalid", area 22, Error, Agent,
@@ -1206,6 +1212,8 @@ rules! {
         "The registry couldn't be reached, or answered in a way that can't be read";
     REPLAY_DIFFERED: "replay.differed", area 14, Error, Agent,
         "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
+    REPLAY_NO_BROWSER: "replay.no_browser", area 14, Error, Human,
+        "What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,
@@ -1582,6 +1590,8 @@ rules! {
         "A test stopped because the code it ran hit a fault";
     TEST_NO_TESTS: "test.no_tests", area 14, Error, Agent,
         "A `jadpo test` command found no test to run: the project has none, or none matches the path, line, name, kind or `--failed` it gives";
+    TEST_PAGE_REPLAY_FAILED: "test.page_replay_failed", area 14, Error, Agent,
+        "A page goes wrong again as a browser reported it, or the report can't be followed on the page as it is now";
     TEST_RECORDING_UNDECODABLE: "test.recording_undecodable", area 11, Error, Agent,
         "A saved answer from an outside service doesn't fit the types your integration reads that answer as";
     TEST_ROUND_TRIP_FAILED: "test.round_trip_failed", area 11, Error, Agent,

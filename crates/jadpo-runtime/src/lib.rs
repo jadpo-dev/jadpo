@@ -177,6 +177,7 @@ pub use llm::ai_budget;
 pub use llm::ai_keep;
 pub use llm::embed;
 pub use llm::stream;
+pub use observability::analytics;
 pub use observability::call_log;
 pub use observability::logging;
 pub use observability::path_ids;
@@ -228,7 +229,7 @@ pub use host::{
     Aside, Beside, Database, Document, Event, HeldConnection, HeldLock, Holding, Host, LocalFuture,
     MemoryHost, NoStore, Outbound, PasskeyAnswer, PasskeyError, PasskeyParts, Passkeys,
     RELEASE_SAVEPOINT, ROLLBACK_TO_SAVEPOINT, Reading, Readings, Row, SAVEPOINT, SqlType, SqlValue,
-    StoreError, TestAuthenticators, Transaction, boxed, public_address,
+    StoreError, TestAuthenticators, Transaction, Unwritten, boxed, public_address,
 };
 pub use jadpo_std::Isolation;
 pub use jadpo_std::geography;

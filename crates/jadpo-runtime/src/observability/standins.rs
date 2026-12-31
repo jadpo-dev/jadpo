@@ -17,6 +17,12 @@
 //! under another name on an earlier visit, or one worked out from it, can't
 //! be told from the app's own. Each is drawn from the host's
 //! randomness, whatever was typed, so none can be worked back.
+//!
+//! What one open page is sent is hidden an answer at a time, and has to say
+//! the same of the same value each time ([`StandIns::of_page`]; chunk PG16).
+//! There each is drawn from a hash of the value under a key made from the
+//! page's id, which its browser and the app's own database have and no
+//! report or log does.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -44,6 +50,8 @@ pub(crate) struct StandIns<'h> {
     /// Each number typed, and what stands for it.
     numbers: RefCell<Vec<(Num, Num)>>,
     dates: RefCell<Vec<(i32, i32)>>,
+    /// The key each is drawn under, and what is drawn from now, for a page's.
+    page: Option<([u8; 32], RefCell<Option<blake3::OutputReader>>)>,
 }
 
 impl std::fmt::Debug for StandIns<'_> {
@@ -78,7 +86,40 @@ impl<'h> StandIns<'h> {
             texts: RefCell::default(),
             numbers: RefCell::default(),
             dates: RefCell::default(),
+            page: None,
         }
+    }
+
+    /// Those of what the open page `id` is sent, the same in each answer.
+    pub fn of_page(host: &'h dyn Host, now: i64, id: &[u8; 16]) -> StandIns<'h> {
+        let mut key = blake3::Hasher::new_derive_key("jadpo 2026-12-30 page answers v1");
+        key.update(id);
+        StandIns {
+            page: Some((*key.finalize().as_bytes(), RefCell::default())),
+            ..StandIns::new(host, now)
+        }
+    }
+
+    /// Draws from here on what stands for `value`, a `kind`.
+    fn draw_for(&self, kind: &str, value: &str) {
+        if let Some((key, drawn)) = &self.page {
+            let mut hasher = blake3::Hasher::new_keyed(key);
+            hasher.update(kind.as_bytes());
+            hasher.update(b"\n");
+            hasher.update(value.as_bytes());
+            *drawn.borrow_mut() = Some(hasher.finalize_xof());
+        }
+    }
+
+    /// An id that stands for `id`, one that is personal.
+    pub fn id(&self, id: &str) -> String {
+        self.draw_for("id", id);
+        let mut bytes = [0u8; 16];
+        self.fill(&mut bytes);
+        // A version 4 id, as one drawn at random is.
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        crate::uuid_text(&bytes)
     }
 
     /// `value`, a record's, an input's or a provider's, in a field of the
@@ -193,6 +234,7 @@ impl<'h> StandIns<'h> {
                 let date = self.date(date)?;
                 Some(jadpo_std::format_date(date))
             });
+        self.draw_for("text", text);
         let stand = known.unwrap_or_else(|| {
             // An address's scheme isn't anyone's words, and one without it
             // is no address.
@@ -270,6 +312,7 @@ impl<'h> StandIns<'h> {
         if self.date(days).is_some() {
             return;
         }
+        self.draw_for("date", &days.to_string());
         let before = days < self.today;
         let mut stand = days;
         while stand == days {
@@ -286,6 +329,7 @@ impl<'h> StandIns<'h> {
         if self.stands_for(number).is_some() {
             return;
         }
+        self.draw_for("number", &number.to_string());
         let stand = self.beside(number, rules);
         self.numbers.borrow_mut().push((number, stand));
     }
@@ -405,14 +449,24 @@ impl<'h> StandIns<'h> {
     /// has none from the process's.
     fn below(&self, several: u128) -> u128 {
         let mut bytes = [0u8; 16];
-        if !self.host.random(&mut bytes) {
+        self.fill(&mut bytes);
+        u128::from_le_bytes(bytes) % several.max(1)
+    }
+
+    fn fill(&self, bytes: &mut [u8; 16]) {
+        if let Some((_, drawn)) = &self.page
+            && let Some(drawn) = drawn.borrow_mut().as_mut()
+        {
+            drawn.fill(bytes);
+            return;
+        }
+        if !self.host.random(bytes) {
             use std::hash::{BuildHasher, Hasher as _};
             for half in bytes.chunks_mut(8) {
                 let state = std::collections::hash_map::RandomState::new().build_hasher();
                 half.copy_from_slice(&state.finish().to_le_bytes());
             }
         }
-        u128::from_le_bytes(bytes) % several.max(1)
     }
 }
 

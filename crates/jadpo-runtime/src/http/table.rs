@@ -25,6 +25,7 @@ pub(super) fn drawn(
     answered: &serde_json::Value,
     pressed: &dyn Fn(Row<'_>) -> Option<String>,
 ) -> Option<String> {
+    let cards = Some(shown.cards);
     let rows = listing::held(list, answered)?;
     if rows.is_empty() {
         return match &list.none {
@@ -79,30 +80,68 @@ pub(super) fn drawn(
             item,
             sent,
         };
-        out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\">");
-        if let Some(photo) = &list.photo {
-            out.push_str(&photo::drawn(reader, photo, item, true)?);
+        let mut photo = String::new();
+        if let Some(held) = &list.photo {
+            photo = photo::drawn(reader, held, item, true)?;
         }
-        out.push_str(&listing::name(
-            reader,
-            &list.each,
-            list.opens.as_ref(),
-            row,
-            ("span", !list.buttons.is_empty()),
-        )?);
-        out.push_str(&listing::say(reader, &list.each, item)?);
+        let mut cost = String::new();
         if let Some(price) = &list.price {
-            out.push_str(&price::drawn(reader, price, item)?);
+            cost = price::drawn(reader, price, item, cards)?;
         }
-        out.push_str("</th>");
-        for (fact, name, mark) in &columns {
-            let value = listing::value(reader, fact, item)?.unwrap_or_default();
-            out.push_str(&format!(
-                "<td role=\"cell\" data-name=\"{name}\"{mark}>{value}</td>"
-            ));
+        let mut pieces = vec![
+            ("photo", photo),
+            (
+                "name",
+                listing::name(
+                    reader,
+                    &list.each,
+                    list.opens.as_ref(),
+                    row,
+                    ("span", !list.buttons.is_empty()),
+                )?,
+            ),
+            ("say", listing::say(reader, &list.each, item)?),
+            ("price", cost),
+        ];
+        // What the first cell holds, and then a field in each of the rest.
+        let first = pieces.len();
+        for (fact, ..) in &columns {
+            let value = listing::value(reader, fact, item, cards)?.unwrap_or_default();
+            pieces.push((fact.field.as_str(), value));
+        }
+        let buttons = match list.buttons.is_empty() {
+            true => String::new(),
+            false => pressed(row)?,
+        };
+        let column = |at: usize| match at.checked_sub(1).and_then(|at| columns.get(at)) {
+            Some((_, name, mark)) => format!(" data-name=\"{name}\"{mark}"),
+            None => String::new(),
+        };
+        let own = list.row.as_ref().and_then(|own| {
+            // The buttons are found before a field that has their name.
+            let mut pieces = pieces.clone();
+            pieces.insert(first, ("buttons", buttons.clone()));
+            let html = shown.cards.row(own, sent, &pieces, &column)?;
+            Some((own.class.as_str(), html))
+        });
+        if let Some((class, html)) = own {
+            out.push_str(&format!("<tr role=\"row\" class=\"{class}\">{html}</tr>"));
+            continue;
+        }
+        out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\">");
+        for (at, (_, piece)) in pieces.iter().enumerate() {
+            if at < first {
+                out.push_str(piece);
+                continue;
+            }
+            if at == first {
+                out.push_str("</th>");
+            }
+            let column = column(at + 1 - first);
+            out.push_str(&format!("<td role=\"cell\"{column}>{piece}</td>"));
         }
         if !list.buttons.is_empty() {
-            out.push_str(&format!("<td role=\"cell\">{}</td>", pressed(row)?));
+            out.push_str(&format!("<td role=\"cell\">{buttons}</td>"));
         }
         out.push_str("</tr>");
     }

@@ -436,6 +436,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
             document: None,
             plain: None,
             links: BTreeMap::new(),
+            swaps: Vec::new(),
         });
     }
     let document = analysis.document_of(path)?;
@@ -457,6 +458,7 @@ pub fn template_host(db: &dyn Db, project: Project, path: &str) -> Option<Templa
         }),
         plain: None,
         links: BTreeMap::new(),
+        swaps: Vec::new(),
     })
 }
 

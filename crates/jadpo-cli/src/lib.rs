@@ -6,6 +6,7 @@ mod acceptance;
 mod ai;
 mod ai_record;
 mod ai_usage;
+mod analytics;
 mod api;
 mod app_changes;
 mod approval;

@@ -10,7 +10,8 @@
 
 /// Each statement, by `module::NAME`, with its SQL.
 pub fn system_statements() -> Vec<(&'static str, String)> {
-    vec![
+    let mut statements = crate::analytics::store::statements();
+    statements.extend(vec![
         (
             "schedules::housekeeping::CLAIM",
             crate::schedules::housekeeping::CLAIM.to_string(),
@@ -122,6 +123,15 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "reports::LEFT",
             crate::background::reports::LEFT.to_string(),
         ),
+        (
+            "http::browser::KEEP",
+            crate::http::browser::KEEP.to_string(),
+        ),
+        (
+            "http::browser::READ",
+            crate::http::browser::READ.to_string(),
+        ),
+        ("http::browser::OLD", crate::http::browser::OLD.to_string()),
         ("ai_keep::KEEP", crate::ai_keep::KEEP.to_string()),
         (
             "ai_keep::OLD_CONTENT",
@@ -1188,7 +1198,8 @@ pub fn system_statements() -> Vec<(&'static str, String)> {
             "schedules::watch::METRICS_ROWS",
             crate::schedules::watch::METRICS_ROWS.to_string(),
         ),
-    ]
+    ]);
+    statements
 }
 
 #[cfg(test)]

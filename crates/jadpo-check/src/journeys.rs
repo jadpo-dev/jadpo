@@ -59,7 +59,7 @@ pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
 pub use every_page::{PLACES, Site, has_site, searched_by, site};
 pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
-pub use front::{Drawing, Picture, Section, drawing, picture, unused_pictures};
+pub use front::{Drawing, Picture, Section, drawing, picture, served_picture, unused_pictures};
 pub use general::{
     Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
     Viewer, chosen_at, is_text, leads_out, models, pages_in,

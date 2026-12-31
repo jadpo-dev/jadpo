@@ -179,12 +179,12 @@ impl Reader<'_> {
             .filter(|read| own(&read.at.path))
             .collect();
         if let Some(read) = all.iter().find(|read| read.name == name) {
-            if read.model.as_ref().is_some_and(|model| model.replaces_card) {
+            if let Some(part) = read.model.as_ref().and_then(|model| model.replaces) {
                 self.report(
                     &rule::COMPONENT_USE_INVALID,
-                    format!("`{name}` draws cards, not a page"),
+                    format!("`{name}` draws {}, not a page", part.many()),
                     (at, "has `replaces:`"),
-                    "A component with `replaces:` is used by itself wherever its type is listed as cards.",
+                    "A component with `replaces:` is used by itself wherever Jadpo would draw that part.",
                     "Remove `component:`, or name a component without `replaces:`",
                 );
                 return None;

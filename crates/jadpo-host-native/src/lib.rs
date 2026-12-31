@@ -740,6 +740,12 @@ impl Host for NativeHost {
         Box::pin(self.channels.listening())
     }
 
+    fn release(&self) -> String {
+        self.log
+            .as_ref()
+            .map_or_else(|| "dev".to_string(), |log| log.stamp().release())
+    }
+
     fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {
         if let Some(telemetry) = &self.telemetry {
             telemetry.log(jadpo_runtime::Host::now_ms(self), event, &fields);

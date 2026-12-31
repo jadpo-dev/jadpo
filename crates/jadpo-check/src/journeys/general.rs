@@ -176,6 +176,8 @@ pub struct Link {
     pub on_press: Option<String>,
     /// Who sees it; `None` for everyone.
     pub shown_to: Option<Viewer>,
+    /// The app's own picture in front of its words, by path.
+    pub icon: Option<String>,
 }
 
 /// How many of something a link on every page leads to.
@@ -1912,7 +1914,7 @@ impl<'a> Reader<'a> {
         record: Option<&str>,
     ) -> Vec<Link> {
         let known: &[&'static str] = match (every_page, record) {
-            (true, _) => &["goes_to", "button", "count", "on_press", "shown_to"],
+            (true, _) => &["goes_to", "button", "count", "on_press", "shown_to", "icon"],
             (false, Some(_)) => &["goes_to", "chosen", "button"],
             (false, None) => &["goes_to", "button"],
         };
@@ -1938,6 +1940,7 @@ impl<'a> Reader<'a> {
             }
             let (mut look, mut goes_to, mut count) = (None, None, None);
             let (mut on_press, mut shown_to, mut chosen) = (None, None, None);
+            let mut icon = None;
             if entry.block().is_some() {
                 let held = self.items(entry.block(), "a link", known, &[]);
                 for (what, member, key) in held {
@@ -1947,6 +1950,7 @@ impl<'a> Reader<'a> {
                         "count" => count = self.link_count(&text, &member, key),
                         "on_press" => on_press = Some((member, key)),
                         "shown_to" => shown_to = self.shown_to(&member, key),
+                        "icon" => icon = self.icon(&member, key),
                         _ => look = Some((member, key)),
                     }
                 }
@@ -2013,6 +2017,7 @@ impl<'a> Reader<'a> {
                         count: None,
                         on_press: None,
                         shown_to: None,
+                        icon: None,
                     });
                 }
                 continue;
@@ -2044,6 +2049,7 @@ impl<'a> Reader<'a> {
                     count: None,
                     on_press: None,
                     shown_to,
+                    icon,
                 });
                 continue;
             }
@@ -2078,6 +2084,7 @@ impl<'a> Reader<'a> {
                 count,
                 on_press,
                 shown_to,
+                icon,
             });
         }
         out

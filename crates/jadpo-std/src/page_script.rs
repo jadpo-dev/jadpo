@@ -11,6 +11,11 @@ pub struct PageScript {
     /// What it says in each of the application's languages, by the
     /// language's place among `Locale`'s variants.
     pub words: Vec<(u32, Vec<ScriptWord>)>,
+    /// The database what those pages were sent is kept in for an hour, for a
+    /// report of what went wrong in a browser (chunk PG16); `None` for an
+    /// app with none, whose reports say that part is missing.
+    #[serde(default)]
+    pub store: Option<String>,
 }
 
 /// One thing the script says.

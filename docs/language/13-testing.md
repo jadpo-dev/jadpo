@@ -132,8 +132,8 @@ Each kind proves something different, so the report counts them separately.
 | schedule | a schedule, through `.run()` | what one run of the schedule does |
 
 A test that calls actions to set up its data and then makes a request is a
-route test. A fifth kind, [recording tests](#recording-tests), has no `test`
-declaration.
+route test. Two more kinds have no `test` declaration:
+[recording tests](#recording-tests) and [page tests](#page-tests).
 
 You don't need to test a route's limits yourself. `jadpo test` writes its own
 tests for every route. They check that it refuses bad input, that it sends each
@@ -914,6 +914,16 @@ Each recording of a prompt's answer,
 named `<prompt>'s <name> recording decodes`. It is read through each type
 the prompt is asked for as ([Testing AI calls](21-ai.md#testing-ai-calls)). A recording made
 from an older version of its prompt passes, with an alert on the report.
+
+### Page tests
+
+A page test is a report of a page that went wrong in someone's browser, kept in
+`tests/pages/` by `jadpo test new --from-event`. It opens the page in Chrome and does
+what the report says was done, and fails while the page still goes wrong
+([Keeping a browser's report as a test](17-debugging-and-review.md#keeping-a-browsers-report-as-a-test)).
+
+`jadpo test --kind page` runs only these. They run one at a time, as each is timed.
+Without Chrome they aren't run, and the run says so.
 
 ## Test settings
 <!-- topic: test-settings -->

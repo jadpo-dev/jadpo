@@ -9,15 +9,16 @@ use jadpo_std::pages::Asks;
 use super::fields::{self, FIELDS, FIELDS_HASH, FIELDS_PATH};
 use super::{KEY_IN_FLIGHT, Request, Response, look, map};
 
-/// The script. Only a program with a page that needs it names it, so no
+/// The script, `page.js` without its comments and indentation, which
+/// `tools/checks/page_script.py` writes. Only a program with a page that needs it names it, so no
 /// other's binary holds it.
-pub const SCRIPT: &str = include_str!("page.js");
+pub const SCRIPT: &str = include_str!("page.min.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-08efe1df.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-87657040.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-CO/h31TGZAvqjaO48Z5Rbp8qRp7SQyUm7bVCgmZ/xCo=";
+const SCRIPT_HASH: &str = "sha256-h2VwQI9tf2TvunELR2vxVLotFGCI7nUfNInfO/MIVS0=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -77,6 +78,7 @@ pub(super) fn added(
     locale: u32,
     policy: String,
     response: &Response,
+    sent: Option<&str>,
 ) -> Added {
     let words = table
         .script
@@ -116,7 +118,7 @@ pub(super) fn added(
     let mut held: Vec<u32> = pages
         .filter_map(|page| page.component.as_ref())
         .chain(questions)
-        .map(|component| component.script)
+        .filter_map(|component| component.script)
         .collect();
     held.sort_unstable();
     held.dedup();
@@ -157,6 +159,12 @@ pub(super) fn added(
     if unsettled(table, response) {
         headers.push((UNSETTLED.to_string(), "1".to_string()));
     }
+    // An id, a time and a digest, which say nothing its reader can't see.
+    let mut answer = String::new();
+    if let Some(sent) = sent {
+        headers.push((super::browser::SENT.to_string(), sent.to_string()));
+        answer = format!(" data-sent=\"{sent}\"");
+    }
     let mut said = String::new();
     let mut load = "";
     for word in words {
@@ -171,7 +179,7 @@ pub(super) fn added(
         style: format!("<style>{STYLE}</style>"),
         // Where a report's id goes is left empty (chunk PG12).
         after: format!(
-            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\" defer></script>{answers_tag}{theirs_tag}{map_tag}",
+            "<div data-notice{said}><div role=\"status\"><p></p><p data-report></p></div><button type=\"button\" class=\"secondary\" hidden>{}</button></div><script src=\"{SCRIPT_PATH}\" integrity=\"{SCRIPT_HASH}\" data-page=\"{by}\"{answer} defer></script>{answers_tag}{theirs_tag}{map_tag}",
             escape_html(load)
         ),
     }
@@ -210,6 +218,7 @@ mod tests {
                     3,
                     vec![word("lost", "Say \"no\" <b>"), word("load", "Load")],
                 )],
+                store: None,
             }),
             ..RouteTable::default()
         }
@@ -222,6 +231,7 @@ mod tests {
             3,
             look::policy(table, &look::Sites::default()),
             response,
+            None,
         )
     }
 
@@ -259,7 +269,14 @@ mod tests {
             (RouteTable::default(), "PlaceOrder", 3),
         ] {
             let policy = look::policy(&table, &look::Sites::default());
-            let left = added(&table, name, locale, policy.clone(), &Response::default());
+            let left = added(
+                &table,
+                name,
+                locale,
+                policy.clone(),
+                &Response::default(),
+                None,
+            );
             assert_eq!(left.policy, policy);
             assert!(left.headers.is_empty() && left.style.is_empty() && left.after.is_empty());
         }
@@ -295,6 +312,7 @@ mod tests {
             3,
             look::policy(&own, &look::Sites::default()),
             &Response::default(),
+            None,
         );
         assert_ne!(themed.headers, page.headers);
     }

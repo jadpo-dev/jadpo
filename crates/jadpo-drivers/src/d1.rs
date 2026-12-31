@@ -27,7 +27,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use jadpo_runtime::{Database, LocalFuture, Row, SqlValue, StoreError, Transaction};
+use jadpo_runtime::{Database, LocalFuture, Row, SqlValue, StoreError, Transaction, Unwritten};
 use jadpo_std::sqlite::value::{self, Stored};
 use jadpo_std::sqlite::{Preview, Source, Statement, Tables};
 use jadpo_std::{Isolation, SqlType};
@@ -142,6 +142,35 @@ impl Database for D1 {
 
     fn speaks_sqlite(&self) -> bool {
         true
+    }
+
+    /// One batch, which D1 keeps whole or not at all.
+    fn write_all<'a>(
+        &'a self,
+        writes: &'a [(&'a str, Vec<SqlValue>)],
+    ) -> LocalFuture<'a, Result<(), Unwritten>> {
+        Box::pin(async move {
+            let nothing = |error| Unwritten {
+                error,
+                perhaps: false,
+            };
+            let mut batch = Vec::with_capacity(writes.len());
+            for (sql, params) in writes {
+                batch.push(Query {
+                    sql: self.inner.statement(sql).map_err(nothing)?.sql.clone(),
+                    params: bind(params).map_err(nothing)?,
+                    rows: false,
+                });
+            }
+            let sent = self.inner.client.batch(&batch).await;
+            sent.map_err(|error| match error {
+                D1Error::Refused(message) => nothing(StoreError::Statement(message)),
+                D1Error::Unavailable(_) => Unwritten {
+                    error: StoreError::Unavailable,
+                    perhaps: true,
+                },
+            })
+        })
     }
 
     /// One statement on its own commits on its own, as D1 runs it: sent

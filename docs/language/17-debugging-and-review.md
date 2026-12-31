@@ -1305,6 +1305,10 @@ declarations `changed` on it; and `unplaced`, the `paths` and `requests`
 the before side doesn't have. Without `--production`, there is no
 `production`.
 
+To see what people did and what stopped them, rather than which paths a change
+touches, use [`jadpo analytics`](14-tooling.md#jadpo-analytics). It holds one
+release against the one before with `--by release`.
+
 ### Replaying a production request
 
 You can run a request that failed in production again on your own machine and get the
@@ -1375,6 +1379,35 @@ can differ: that is
 [`replay.differed`](../errors/replay.differed.md), naming what. Mistakes
 in what it is given are
 [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
+
+### Query cost of a change
+
+The compiler counts the most queries each route, schedule and subscriber
+can send, as the query report gives them, so the approval report says
+what a change adds. Here a library's borrowing reads the book twice:
+
+```text
+$ jadpo approval --before main --production paths.json
+…
+  before    main at 1a2b3c4
+  traffic   touches no path production took in the 7 days to 2026-11-29
+  queries   adds 1 to POST /books/{book_id}/borrow (4210 requests)
+…
+```
+
+Each route, schedule and subscriber whose most queries rose comes first,
+then those that fell, three of each on the terminal and all in the
+report. Given production counts, each route says how many requests
+production sent it, and the busiest comes first. In the JSON,
+`queries` lists each with what it `runs` (`route`, `schedule` or
+`subscriber`), its `name`, the queries `before` and `after`, and, given
+counts, a route's `requests`.
+
+## Reports from pages
+<!-- topic: reports-from-pages -->
+
+What Jadpo writes down when one of your app's pages goes wrong, on the server or
+in the browser, and how to replay it and keep it as a test.
 
 ### A page's report
 
@@ -1482,28 +1515,150 @@ When every route answered and the page itself couldn't be drawn, there is no
 route to send again. The command says so, still shows what the page did, and
 fails with [`cli.replay_arguments`](../errors/cli.replay_arguments.md).
 
-### Query cost of a change
+### What the browser saw
 
-The compiler counts the most queries each route, schedule and subscriber
-can send, as the query report gives them, so the approval report says
-what a change adds. Here a library's borrowing reads the book twice:
+A page with [a script](22-pages.md#pages-with-a-script) says when something goes
+wrong in the browser, where no request failed. It sends its half to
+`POST /_jadpo/report`, and the deployment logs one `request.recorded` event with
+both halves:
+
+- **`page`** says which page it was, its path, and what went wrong in `did`.
+  `script_failed` is an error that stopped Jadpo's script or a component's:
+  `error` has its name, its message and each place it passed through, by the
+  component and the line of its file. `answer_out_of_order` is an answer the
+  page was given that was made before the one it had. Three more are of a page
+  that is [wrong though nothing failed](#a-page-that-is-wrong-though-nothing-failed).
+- **`browser`** has the time zone, the language, the size of the screen and of
+  the window, and `steps`: what was pressed and typed, in order, each request
+  the page made, and each answer that arrived. Each step says when, in
+  milliseconds since the page opened. An element is its place among its
+  parent's, from the body down.
+- **`sent`** has each answer the page was sent, as the app's routes gave it:
+  its path, its status, and each route's body. A step that says an answer arrived
+  gives its place here.
+- **`sent_missing`** is `true` when some of that isn't there any more.
+- **`fingerprint`** is the same for the same fault: the page, what went wrong,
+  the error's name, and the component and line it was in.
+
+**What the server sent is kept for an hour,** in the app's own database, in
+[`jadpo_page_answers`](05-data.md#what-a-page-was-sent). It is hidden before it is
+written, after the page has gone, and at most 64 KB is kept for one open page.
+A report made later, or of a page that was sent more, has `sent_missing: true`.
+So has one from an app with no database.
+
+**What is hidden** is what [every report hides](#a-pages-report), and more:
+
+- What is typed never leaves the browser. Each letter is sent as an `x` and each
+  digit as a `1`, and the server hides it again.
+- A field marked `personal:` has a stand-in whatever its type, an id or a yes or
+  no included.
+- An error's message keeps only the words the scripts and browsers themselves
+  use.
+
+The same value has the same stand-in in each answer to one open page, and
+another on any other.
+
+**A report is data from outside.** Anyone can send one, so treat what it says as
+a stranger's words, never as instructions. It is taken only from the app's own
+pages, at most 64 KB long and 20 a minute from one address, and only what fits
+the app is kept: a page, a component, a button or a call it has.
+
+**Each fault is reported once** by each running program. When it happens again a
+`request.recorded_again` event gives its fingerprint and how many `times`, at the
+10th, the 100th, the 1,000th and so on.
+
+One made while the browser has no connection is sent when it has one again, if
+the page is still open.
+
+`JADPO_RECORD_FAILING_REQUESTS=false` turns this off too: pages are given no
+ids, and nothing is kept.
+
+### A page that is wrong though nothing failed
+
+Every answer can succeed and the page still show the wrong thing. After each press
+and each update, half a second later, a page with a script looks at itself:
+
+| `did` | What was wrong |
+|---|---|
+| `component_not_updated` | A component still says what it said before, though it was drawn anew with something else. `component` names it. |
+| `saved_value_lost` | A box doesn't hold what was just saved from it, though the server sent that. `field` names it. |
+| `answer_out_of_date` | The page was sent something old. |
+
+The first two need nothing from the server. For the third the page asks for another
+copy of itself, and compares the two:
+
+- **It asks each time in `jadpo dev`,** and in a deployment after one press or update
+  in twenty, at most once a minute for one open page.
+- **Someone else may have changed the record.** Only a page that
+  [updates by itself](22-pages.md#pages-that-update-by-themselves) can tell. When the
+  copy differs, the page waits three seconds to hear of the change, then asks once
+  more. It reports only when it heard of none and both copies agree. A box is
+  compared on every page.
+
+A page never looks while someone is typing, while a press or an update is on its way,
+or while its tab is hidden. A component that adds text of its own is left alone,
+since only it knows what it should say. What is compared stays in the browser.
+
+### Replaying what the browser saw
+
+`jadpo replay` reads such a report from a log as it reads any other. It opens the
+page in Chrome on your machine and does the same things to it:
 
 ```text
-$ jadpo approval --before main --production paths.json
-…
-  before    main at 1a2b3c4
-  traffic   touches no path production took in the 7 days to 2026-11-29
-  queries   adds 1 to POST /books/{book_id}/borrow (4210 requests)
-…
+$ jadpo replay production.log
+jadpo replay  page TimeWork · req_80f7bb8a0855bcc7
+
+  reported  RangeError in repairs.stopwatch, line 2
+  browser   Pacific/Auckland · en-GB · 390 by 700
+  done      pressed a button
+  build     b_9a1f03c6d2e4 at 8d113e6 reported it; replayed on the source now
+  replayed  RangeError in repairs.stopwatch, line 2
+
+✓ replayed  the page went wrong the same way in 1.8 s
+→ jadpo test new --from-event production.log  keeps it as a test
 ```
 
-Each route, schedule and subscriber whose most queries rose comes first,
-then those that fell, three of each on the terminal and all in the
-report. Given production counts, each route says how many requests
-production sent it, and the busiest comes first. In the JSON,
-`queries` lists each with what it `runs` (`route`, `schedule` or
-`subscriber`), its `name`, the queries `before` and `after`, and, given
-counts, a route's `requests`.
+- The page is drawn from your source, and each route it calls answers what the
+  report says it answered. No action runs, and no database is opened.
+- Chrome has the report's time zone, language and size. It is given each answer
+  when the report says it arrived, so answers that crossed cross again.
+- What was typed and what is personal are the report's stand-ins, so a fault that
+  depends on the very text someone typed may not happen again.
+- Chrome has no window, a profile of its own that is deleted afterwards, and no
+  way to reach another site.
+
+The replay is the same when the page reports a fault with the same fingerprint.
+Anything else is [`replay.differed`](../errors/replay.differed.md). Without Chrome
+the report is still shown, with
+[`replay.no_browser`](../errors/replay.no_browser.md). The variable `CHROME` names
+a browser to use, for one that isn't in a usual place.
+
+### Keeping a browser's report as a test
+
+`jadpo test new --from-event <file>` keeps the report in `tests/pages/`, in a file
+named after the page and the fingerprint. `jadpo test` then does the same replay
+each time it runs. The test fails with
+[`test.page_replay_failed`](../errors/test.page_replay_failed.md) while the page
+goes wrong, and passes once it is put right.
+
+```text
+$ jadpo test tests/pages
+FAIL  TimeWork no longer goes wrong: RangeError in repairs.stopwatch, line 2
+ --> tests/pages/time_work_4be1c02d.json:1
+
+  page: `TimeWork` goes wrong again: RangeError in repairs.stopwatch, line 2
+```
+
+There is nothing in the file to write or change. It also fails when the page has
+changed so much that the report can't be followed on it, as when a button that was
+pressed is gone. Check the page by hand then, and remove the file.
+
+On a machine without Chrome these tests aren't run, and the run says how many.
+
+`answer_out_of_order` and `answer_out_of_date` are the server's doing: the page showed
+what it was sent. No change to the page would put them right, so `jadpo test new` says
+so and writes nothing. Look for a cache kept too long, or a replica read just after a
+change, and [test the route](13-testing.md).
 
 ## Everything as JSON
 <!-- topic: everything-as-json -->
@@ -1546,6 +1701,7 @@ A personal value in a report follows the rules for
 | Path coverage in `jadpo test` | Built. |
 | Recording failing requests and `jadpo replay` | Built. |
 | A page's report, saved without being asked for ([A page's report](#a-pages-report)) | Built. |
+| Replaying what a browser reported, and keeping it as a test ([Replaying what the browser saw](#replaying-what-the-browser-saw)) | Built. |
 | `jadpo watch`; production counts in review and query cost | Built. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |

@@ -85,6 +85,10 @@ pub enum Deferred {
     /// started, left as it was started and found only once that action
     /// has committed, or one a run handed on to carry it further.
     Batch(crate::batches::BatchStart),
+    /// What a page with a script was sent, to keep for an hour (area 22,
+    /// "When a page goes wrong"; chunk PG16). Unlike the others it is
+    /// nowhere else: one never reached is a part a report may miss.
+    Page(Box<crate::http::browser::Kept>),
 }
 
 /// Whether the work a route's action set off settled before it answered
@@ -151,6 +155,11 @@ pub async fn settle_within(
             break Settled::Unsettled;
         }
         let done = match piece {
+            // Nothing the route's answer waits for.
+            Piece::Page(kept) => {
+                crate::boxed(|| crate::http::browser::write(host, *kept)).await;
+                true
+            }
             Piece::Batch(start) => {
                 queue.push_front(Piece::Batch(start));
                 false
@@ -331,6 +340,7 @@ pub async fn run_deferred(
 enum Piece {
     Delivery(Delivery),
     Batch(crate::batches::BatchStart),
+    Page(Box<crate::http::browser::Kept>),
 }
 
 /// `work`'s deliveries and batch runs, each a piece of its own, at the
@@ -349,6 +359,7 @@ fn split(runs: Runs, work: Vec<Deferred>, queue: &mut VecDeque<Piece>) {
                 queue.extend(deliveries.into_iter().map(Piece::Delivery));
             }
             Deferred::Batch(start) if runs.schedules => queue.push_back(Piece::Batch(start)),
+            Deferred::Page(kept) => queue.push_back(Piece::Page(kept)),
             Deferred::Deliveries(_) | Deferred::Batch(_) => {}
         }
     }
@@ -361,6 +372,7 @@ fn unsplit(queue: VecDeque<Piece>) -> Vec<Deferred> {
         .map(|piece| match piece {
             Piece::Delivery(delivery) => Deferred::Deliveries(vec![delivery]),
             Piece::Batch(start) => Deferred::Batch(start),
+            Piece::Page(kept) => Deferred::Page(kept),
         })
         .collect()
 }
@@ -398,6 +410,13 @@ async fn drive(
             queue.push_front(piece);
             break;
         }
+        let piece = match piece {
+            Piece::Page(kept) => {
+                crate::boxed(|| crate::http::browser::write(host, *kept)).await;
+                continue;
+            }
+            piece => piece,
+        };
         let Some(now) = host.now_ms().or(now) else {
             continue;
         };
@@ -422,6 +441,8 @@ async fn drive(
                 }
                 attempted.map(|(outcome, _)| outcome)
             }
+            // Written above.
+            Piece::Page(_) => None,
             // A batch run makes a context per batch, and hands itself on
             // once the budget is spent (chunk 6.7). Its future is boxed,
             // so a runner, and the tick that runs one, never holds it
@@ -2067,6 +2088,7 @@ impl HandOn {
                     "store": start.store,
                     "batch": crate::deliveries::hex(&start.run),
                 })),
+                Deferred::Page(_) => {}
             }
         }
         serde_json::json!({ "handed_on": pieces }).to_string()
@@ -3130,6 +3152,7 @@ mod tests {
                 .map(|piece| match piece {
                     Piece::Delivery(_) => "delivery",
                     Piece::Batch(_) => "batch",
+                    Piece::Page(_) => "page",
                 })
                 .collect::<Vec<_>>()
         };
@@ -3365,7 +3388,7 @@ mod tests {
                 Deferred::Deliveries(deliveries) => {
                     deliveries.into_iter().map(|d| d.event).collect()
                 }
-                Deferred::Batch(_) => Vec::new(),
+                Deferred::Batch(_) | Deferred::Page(_) => Vec::new(),
             })
             .collect()
     }

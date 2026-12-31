@@ -50,6 +50,7 @@ pub mod address;
 #[cfg(test)]
 mod blank_body;
 mod board;
+pub(crate) mod browser;
 mod cards;
 mod chart;
 mod client_metadata;
@@ -82,6 +83,7 @@ mod look;
 pub mod magic_links;
 mod map;
 mod mcp;
+mod moves;
 pub mod oauth_provider;
 mod opens;
 mod pages;
@@ -488,9 +490,22 @@ pub struct Worker {
     /// "Replaying a production request"; chunk E1b), read from its
     /// environment once: `None` until then.
     records: Cell<Option<bool>>,
+    /// Whether the deployment keeps its app's analytics (area 16; chunk
+    /// AN1), read as `records` is.
+    analytics: Cell<Option<bool>>,
 }
 
 impl Worker {
+    /// Whether the deployment `host` serves keeps `app`'s analytics.
+    fn analytics(&self, app: &App<'_>, host: &dyn Host) -> bool {
+        app.table.analytics.is_some()
+            && self.analytics.get().unwrap_or_else(|| {
+                let wanted = crate::analytics::wanted(host);
+                self.analytics.set(Some(wanted));
+                wanted
+            })
+    }
+
     /// Whether the deployment `host` serves records its failing requests,
     /// read from its environment the first time it is asked.
     fn records(&self, host: &dyn Host) -> bool {
@@ -611,6 +626,10 @@ async fn served(
     if worker.records(host) {
         crate::recording::start(&mut ctx);
     }
+    let began = worker.analytics(app, host).then(|| {
+        ctx.watch_for_analytics();
+        host.monotonic_ms()
+    });
     let id = request_id(&ctx, answered);
     let mut response =
         crate::boxed(|| answer_request(app, executor, &mut ctx, request, &id, Some(&worker.ready)))
@@ -619,6 +638,10 @@ async fn served(
         magic_links::named_locally(&mut response);
     }
     crate::stream::abandon_left(&mut ctx).await;
+    if let Some(began) = began {
+        let ms = crate::analytics::since(host, began);
+        crate::analytics::note(&mut ctx, app.table, request, &response, now, ms);
+    }
     response.deferred = ctx.take_deferred();
     response.calls = ctx.take_calls();
     response.steps = ctx.take_steps(0);
@@ -795,6 +818,7 @@ async fn answer_request(
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
     if ctx.trail().is_some() {
+        reports::keep(ctx, app, request, &mut response);
         reports::settle(ctx, app, request, &mut response);
         // Only for a report about to be written, and never on the answer.
         if reports::recovers(ctx) {
@@ -966,8 +990,13 @@ async fn respond(
     if let Some(picture) = front::file(request, &app.table.pictures) {
         return picture;
     }
-    if let Some(script) = script::file(request, app.table, executor.plan().script) {
+    let own = executor.plan().script;
+    if let Some(script) = script::file(request, app.table, own) {
         return script;
+    }
+    // What a page says went wrong in its browser (chunk PG16).
+    if browser::is_report(request, app) {
+        return crate::boxed(|| browser::answer(app, own, ctx, request, request_id)).await;
     }
     if let Some(held) = map::file(request, app.table, executor.plan().map) {
         return held;
@@ -1043,14 +1072,14 @@ async fn respond(
     }
     if let Found::Page(number) = found {
         if ready.is_some() {
-            reports::start(ctx, reports::Drawn::Page(number));
+            reports::start(ctx, app, request, reports::Drawn::Page(number));
         }
         return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
             .await;
     }
     if let Found::Form(number) = found {
         if ready.is_some() {
-            reports::start(ctx, reports::Drawn::Form(number));
+            reports::start(ctx, app, request, reports::Drawn::Form(number));
         }
         return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
             .await;
@@ -1064,6 +1093,18 @@ async fn respond(
     limited_request(app, executor, ctx, request, request_id, found).await
 }
 
+/// What one of the app's routes answered a page, given again where a
+/// browser's report is replayed (chunk PG17).
+#[cfg(feature = "testing")]
+#[derive(Clone, Debug, Default)]
+pub struct StoodIn {
+    pub status: u16,
+    pub code: Option<String>,
+    pub body: Vec<u8>,
+    /// Which of the page's people its reader is.
+    pub people: Vec<u32>,
+}
+
 /// Answers `request` with the route `found`, counting it against its
 /// limits.
 async fn limited_request(
@@ -1074,6 +1115,10 @@ async fn limited_request(
     request_id: &str,
     found: Found,
 ) -> Response {
+    let seen = match found {
+        Found::Route { route, .. } => crate::analytics::calling(ctx, route),
+        _ => None,
+    };
     // Which route a page's request calls, for its report (chunk PG12).
     let called = match found {
         Found::Route { route, .. } if ctx.trail().is_some() => route,
@@ -1081,6 +1126,21 @@ async fn limited_request(
     };
     if called.is_some() {
         reports::calling(ctx);
+    }
+    #[cfg(feature = "testing")]
+    if let Some(number) = called
+        && let Some(stood) = ctx.host().stands_in(number)
+    {
+        ctx.set_page_people(stood.people);
+        let response = Response {
+            status: stood.status,
+            code: stood.code,
+            body: stood.body,
+            ..Response::default()
+        };
+        reports::called(ctx, app, number, &response);
+        crate::analytics::called(ctx, app.table, request, seen, &response);
+        return response;
     }
     // A request with a credential counts against its caller once signed
     // in, or against its address if it isn't; every other request against
@@ -1102,6 +1162,7 @@ async fn limited_request(
         if let Some(number) = called {
             reports::called(ctx, app, number, &response);
         }
+        crate::analytics::called(ctx, app.table, request, seen, &response);
         return response;
     }
     let mut response =
@@ -1116,6 +1177,7 @@ async fn limited_request(
     if let Some(number) = called {
         reports::called(ctx, app, number, &response);
     }
+    crate::analytics::called(ctx, app.table, request, seen, &response);
     response
 }
 

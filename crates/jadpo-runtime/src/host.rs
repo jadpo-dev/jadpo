@@ -238,6 +238,15 @@ pub trait Transaction {
     fn last(&mut self) {}
 }
 
+/// Why [`Database::write_all`] didn't say its writes were kept.
+#[derive(Debug)]
+pub struct Unwritten {
+    pub error: StoreError,
+    /// Whether they may have been all the same: the store stopped answering
+    /// as it kept them.
+    pub perhaps: bool,
+}
+
 /// A store that runs transactions: PostgreSQL from chunk 3.1.
 pub trait Database {
     /// Begins a transaction at `isolation`: an action's own, decided from
@@ -303,6 +312,36 @@ pub trait Database {
     /// action, such as migrations, purge and tools.
     fn begin(&self) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         self.begin_at(Isolation::RepeatableRead)
+    }
+
+    /// Runs `writes` in order, keeping all of them or none, for a caller
+    /// that needs neither their rows nor how many they changed: counts
+    /// added up, as analytics are (area 16). A store that sends an action's
+    /// writes at its end, D1, sends these at once with nothing read first.
+    fn write_all<'a>(
+        &'a self,
+        writes: &'a [(&'a str, Vec<SqlValue>)],
+    ) -> LocalFuture<'a, Result<(), Unwritten>> {
+        Box::pin(async move {
+            let nothing = |error| Unwritten {
+                error,
+                perhaps: false,
+            };
+            let mut transaction = self
+                .begin_at(Isolation::ReadCommitted)
+                .await
+                .map_err(nothing)?;
+            for (sql, params) in writes {
+                if let Err(error) = transaction.execute(sql, params).await {
+                    let _ = transaction.rollback().await;
+                    return Err(nothing(error));
+                }
+            }
+            transaction.commit().await.map_err(|error| Unwritten {
+                perhaps: !matches!(error, StoreError::ConcurrentChange),
+                error,
+            })
+        })
     }
 
     /// Runs one statement on its own, outside any transaction, so the store
@@ -994,6 +1033,12 @@ pub trait Host {
         None
     }
 
+    /// Which release of the app this is, for its analytics (area 16): the
+    /// commit it was built from, or its build.
+    fn release(&self) -> String {
+        "dev".to_string()
+    }
+
     /// Runs `work` once the response being answered has been handed back,
     /// without holding that response up: what the runner gives it to run
     /// a committed action's follow-on work in the background (area 12,
@@ -1166,6 +1211,22 @@ pub trait Host {
         crate::slots::Slots::process()
     }
 
+    /// Which share of a page's presses and updates its script checks against
+    /// another copy (area 22, "When a page goes wrong"; chunk PG18): each
+    /// in `jadpo dev`, and one in twenty in a deployment.
+    fn page_checks(&self) -> &'static str {
+        if self.keeps_timelines() { "1" } else { "0.05" }
+    }
+
+    /// What the app's route `route` answers a page with in place of being
+    /// run, where a browser's report is replayed (area 17, "Replaying what
+    /// the browser saw"; chunk PG17). Only that replay's host gives any.
+    #[cfg(feature = "testing")]
+    fn stands_in(&self, route: u32) -> Option<crate::http::StoodIn> {
+        let _ = route;
+        None
+    }
+
     /// The page faults reported so far, each saved once (area 17, "A
     /// page's report"; chunk PG12): the app instance's own, as its slots
     /// are; a test's host keeps its own.
@@ -1314,6 +1375,10 @@ impl<H: Host + ?Sized> Host for &H {
         (**self).telemetry()
     }
 
+    fn release(&self) -> String {
+        (**self).release()
+    }
+
     fn defer(&self, work: LocalFuture<'static, ()>) {
         (**self).defer(work);
     }
@@ -1381,6 +1446,10 @@ impl<H: Host + ?Sized> Host for &H {
 
     fn slots(&self) -> &crate::slots::Slots {
         (**self).slots()
+    }
+
+    fn page_checks(&self) -> &'static str {
+        (**self).page_checks()
     }
 
     fn reported(&self) -> &crate::recording::Reported {
