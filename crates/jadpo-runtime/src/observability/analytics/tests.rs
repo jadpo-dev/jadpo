@@ -24,7 +24,7 @@ fn event(at: i64, who: &str) -> Event {
         id: [1; 16],
         at,
         kind: ROUTE,
-        name: "GET /cakes".into(),
+        name: "GET /rows".into(),
         step: String::new(),
         status: 200,
         code: String::new(),
@@ -33,7 +33,7 @@ fn event(at: i64, who: &str) -> Event {
         signed_in: false,
         flags: String::new(),
         filled: String::new(),
-        visitor: Some(Rc::new(Visitor::new(who, "Mozilla/5.0"))),
+        visitor: Some(Rc::new(Browser::new(who, "Mozilla/5.0"))),
     }
 }
 
@@ -84,24 +84,24 @@ fn a_store_in_memory_does_what_every_store_must() {
 
 #[test]
 fn a_visit_s_code_says_nothing_and_changes_with_the_day_s_key() {
-    let who = Visitor::new("10.0.0.1", "Mozilla/5.0");
+    let who = Browser::new("10.0.0.1", "Mozilla/5.0");
     let one = code("monday", &who);
     assert_eq!(one.len(), 16);
     assert_eq!(
         one,
-        code("monday", &Visitor::new("10.0.0.1", "Mozilla/5.0"))
+        code("monday", &Browser::new("10.0.0.1", "Mozilla/5.0"))
     );
     assert_ne!(one, code("tuesday", &who));
     assert_ne!(
         one,
-        code("monday", &Visitor::new("10.0.0.2", "Mozilla/5.0"))
+        code("monday", &Browser::new("10.0.0.2", "Mozilla/5.0"))
     );
     // What one part ends with is never read as what the next begins with.
     assert_ne!(
-        code("k", &Visitor::new("ab", "c")),
-        code("k", &Visitor::new("a", "bc"))
+        code("k", &Browser::new("ab", "c")),
+        code("k", &Browser::new("a", "bc"))
     );
-    assert_eq!(format!("{who:?}"), "Visitor");
+    assert_eq!(format!("{who:?}"), "Browser");
     let day = Day {
         key: Some("monday".into()),
         share: PLACES,

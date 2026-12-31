@@ -55,7 +55,7 @@ pub const MOST_WAITING: usize = 2_000;
 const MOST_A_BATCH: usize = 500;
 /// How long requests are gathered for before they are written, in
 /// milliseconds.
-const GATHER_MS: u64 = 1_000;
+const WAIT_MS: u64 = 1_000;
 /// How long one batch may take to write.
 const WRITE_WITHIN_MS: u64 = 10_000;
 /// How long a write under way is waited for before another may begin: longer
@@ -126,37 +126,37 @@ pub struct Event {
     pub filled: String,
     /// Whose visit it is, until it is written; `None` for one that isn't
     /// followed.
-    pub visitor: Option<Rc<Visitor>>,
+    pub visitor: Option<Rc<Browser>>,
 }
 
 /// What a visit's code is made from. It is held only until the events it
 /// came with are written, and is never written itself.
 #[derive(PartialEq, Eq)]
-pub struct Visitor {
+pub struct Browser {
     address: String,
     browser: String,
 }
 
-impl Visitor {
-    pub fn new(address: impl Into<String>, browser: impl Into<String>) -> Visitor {
-        Visitor {
+impl Browser {
+    pub fn new(address: impl Into<String>, browser: impl Into<String>) -> Browser {
+        Browser {
             address: address.into(),
             browser: browser.into(),
         }
     }
 }
 
-impl std::fmt::Debug for Visitor {
+impl std::fmt::Debug for Browser {
     /// Never who.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Visitor")
+        f.write_str("Browser")
     }
 }
 
 /// The code of `visitor`'s visit on the day whose key is `key`: 16
 /// hexadecimal digits that give neither back, and differ with the next day's
 /// key.
-pub fn code(key: &str, visitor: &Visitor) -> String {
+pub fn code(key: &str, visitor: &Browser) -> String {
     let mut hasher = blake3::Hasher::new_derive_key("jadpo analytics visit 1");
     for part in [key, &visitor.address, &visitor.browser] {
         hasher.update(&(part.len() as u64).to_le_bytes());
@@ -339,7 +339,7 @@ pub fn write_soon(program: &Rc<dyn Executor>, host: &Rc<dyn Host>) {
     let (program, runs) = (Rc::clone(program), Rc::clone(host));
     host.defer(Box::pin(async move {
         // Written at once when the server is stopping.
-        race(runs.sleep(GATHER_MS), runs.stopping()).await;
+        race(runs.sleep(WAIT_MS), runs.stopping()).await;
         write_now(program.as_ref(), runs.as_ref()).await;
     }));
 }
@@ -396,13 +396,13 @@ pub fn client(request: &Request) -> &'static str {
 
 /// Whose visit `request` is part of: `None` for a program or a crawler, and
 /// for a browser that asks not to be followed.
-fn visitor(ctx: &Ctx<'_>, request: &Request, client: &str) -> Option<Rc<Visitor>> {
+fn visitor(ctx: &Ctx<'_>, request: &Request, client: &str) -> Option<Rc<Browser>> {
     let asks_not = |name| request.header(name).map(str::trim) == Some("1");
     if matches!(client, "crawler" | "program") || asks_not("sec-gpc") || asks_not("dnt") {
         return None;
     }
     let browser = request.header("user-agent").unwrap_or_default();
-    Some(Rc::new(Visitor::new(ctx.client()?, browser)))
+    Some(Rc::new(Browser::new(ctx.client()?, browser)))
 }
 
 /// The names of `route`'s fields that `request` fills in, never what with.

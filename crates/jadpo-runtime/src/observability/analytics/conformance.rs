@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use super::store::{Counted, Kept, VISIT, start_of};
 use super::{
-    Answer, Batch, Change, DAY_MS, Day, Event, FINISHED, HOUR_MS, PAGE, PLACES, Period, Question,
-    ROUTE, STEP, Split, Store, Total, Visitor, code, day_of,
+    Answer, Batch, Browser, Change, DAY_MS, Day, Event, FINISHED, HOUR_MS, PAGE, PLACES, Period,
+    Question, ROUTE, STEP, Split, Store, Total, code, day_of,
 };
 
 /// 2026-11-30T09:12:44Z.
@@ -30,7 +30,7 @@ fn event(n: u32, at: i64, kind: &'static str, name: &str, who: Option<&str>) -> 
         signed_in: n % 2 == 1,
         flags: "basket=true".into(),
         filled: "city,name".into(),
-        visitor: who.map(|who| Rc::new(Visitor::new(who, "Mozilla/5.0"))),
+        visitor: who.map(|who| Rc::new(Browser::new(who, "Mozilla/5.0"))),
     }
 }
 
@@ -84,7 +84,7 @@ pub async fn holds(store: &dyn Store) {
     let next_hour = NOW + HOUR_MS;
     let refused = |n, at, who| Event {
         status: 409,
-        code: "out_of_stock".into(),
+        code: "limit_reached".into(),
         ..event(n, at, ROUTE, "POST /orders", who)
     };
     let step = |n, step: &str, who| Event {
@@ -112,8 +112,8 @@ pub async fn holds(store: &dyn Store) {
     assert_eq!(store.add(&batch).await.expect("kept"), 8);
 
     // One visit reads as one list, in order, with whose it was gone.
-    let a = code("one", &Visitor::new("a", "Mozilla/5.0"));
-    let b = code("one", &Visitor::new("b", "Mozilla/5.0"));
+    let a = code("one", &Browser::new("a", "Mozilla/5.0"));
+    let b = code("one", &Browser::new("b", "Mozilla/5.0"));
     let latest = events(store, None).await;
     let of_visit = |visit: &str| -> Vec<(String, String)> {
         let of = latest.iter().filter(|held| held.visit == visit);
@@ -130,7 +130,7 @@ pub async fn holds(store: &dyn Store) {
         ]
     );
     assert_eq!(latest.len(), 6);
-    let met = events(store, Some("out_of_stock")).await;
+    let met = events(store, Some("limit_reached")).await;
     assert!(
         met.len() == 3 && met.iter().all(|held| held.visit == b),
         "{met:?}"
@@ -149,9 +149,9 @@ pub async fn holds(store: &dyn Store) {
     let day = totals(store, &ask(Period::Day, Split::None, false)).await;
     let status = |of: Counted, status| Counted { status, ..of };
     let orders = of(ROUTE, "POST /orders", "", "");
-    let stock = of(ROUTE, "POST /orders", "", "out_of_stock");
+    let limited = of(ROUTE, "POST /orders", "", "limit_reached");
     assert_eq!(day[&(None, status(orders.clone(), 200))], 2);
-    assert_eq!(day[&(None, status(stock.clone(), 409))], 2);
+    assert_eq!(day[&(None, status(limited.clone(), 409))], 2);
     assert_eq!(
         day[&(None, status(of(STEP, "Checkout", "address", ""), 200))],
         2
@@ -161,7 +161,7 @@ pub async fn holds(store: &dyn Store) {
     let hours = totals(store, &ask(Period::Hour, Split::Release, true)).await;
     let in_release = |release: &str| Counted {
         release: release.into(),
-        ..status(stock.clone(), 409)
+        ..status(limited.clone(), 409)
     };
     assert_eq!(hours[&(Some(hour), in_release("r1"))], 1);
     assert_eq!(hours[&(Some(hour + HOUR_MS), in_release("r2"))], 1);
@@ -191,7 +191,7 @@ pub async fn holds(store: &dyn Store) {
     let visits = BTreeMap::from([
         ((None, of(VISIT, "", "", "")), 2),
         ((None, orders.clone()), 2),
-        ((None, stock.clone()), 1),
+        ((None, limited.clone()), 1),
         ((None, of(STEP, "Checkout", "address", "")), 2),
         ((None, of(STEP, "Checkout", FINISHED, "")), 1),
     ]);

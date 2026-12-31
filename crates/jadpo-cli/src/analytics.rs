@@ -321,7 +321,7 @@ fn heading(read: &Read, asked: &Asked, now: i64) -> (Vec<(String, String)>, Json
         fields.push((
             "share".to_string(),
             format!(
-                "{} of visits were kept on the busiest day, so visits are an estimate",
+                "{} of visits were kept on the busiest day, so visits are about right and not exact",
                 percent(i64::from(least), i64::from(PLACES))
             ),
         ));

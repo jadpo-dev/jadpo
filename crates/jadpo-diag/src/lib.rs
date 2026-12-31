@@ -166,12 +166,12 @@ rules! {
         "The application's `ai:` holds a setting it doesn't take, or leaves out one it needs";
     AI_USAGE_UNAVAILABLE: "ai.usage_unavailable", area 14, Error, Human,
         "The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet";
-    API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
-        "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     ANALYTICS_INVALID: "analytics.invalid", area 16, Error, Agent,
         "The application's `analytics:` is neither `true` nor `false`";
     ANALYTICS_UNAVAILABLE: "analytics.unavailable", area 14, Error, Human,
         "The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet";
+    API_ALLOWED_ORIGINS_INVALID: "api.allowed_origins_invalid", area 7, Error, Agent,
+        "An API's `allowed_origins:` isn't a list of origins, each a `Url` setting or a fixed origin of another scheme written as text";
     API_AUTHENTICATION_INVALID: "api.authentication_invalid", area 7, Error, Agent,
         "An API's `authentication:` isn't a list of sign-in methods the application declares";
     API_IDEMPOTENCY_INVALID: "api.idempotency_invalid", area 7, Error, Agent,

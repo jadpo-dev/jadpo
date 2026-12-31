@@ -18,6 +18,17 @@ application {
 ```
 
 ```text output
+error: `analytics:` is `true` or `false`
+ --> app.jadpo:2:5
+  |
+2 |     analytics: "yes"
+  |     ^^^^^^^^^^^^^^^^ neither `true` nor `false`
+  reason: `analytics: true` has Jadpo count what your app answers, in your app's own database. There is nothing else to set here.
+  next: Write `analytics: true`, or remove the line to keep none (agent)
+  rule: analytics.invalid
+  help: https://jadpo.dev/docs/errors/analytics.invalid
+
+check failed: 1 error, 1 file
 ```
 
 `(agent)` at the end of the `next:` line means your coding agent can make

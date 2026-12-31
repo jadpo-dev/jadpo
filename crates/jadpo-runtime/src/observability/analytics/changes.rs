@@ -131,11 +131,11 @@ impl Found {
 
 fn median(mut of: Vec<i64>) -> f64 {
     of.sort_unstable();
-    let middle = of.len() / 2;
+    let half = of.len() / 2;
     let at = |place: usize| of.get(place).copied().unwrap_or(0) as f64;
     match of.len() % 2 {
-        0 if !of.is_empty() => f64::midpoint(at(middle - 1), at(middle)),
-        _ => at(middle),
+        0 if !of.is_empty() => f64::midpoint(at(half - 1), at(half)),
+        _ => at(half),
     }
 }
 

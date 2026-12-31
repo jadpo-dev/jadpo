@@ -1236,33 +1236,6 @@ each prompt and model, and a footer that fails once the day's tokens are
 spent. The database is the one its connection's setting names, a running
 `jadpo dev`'s, or `--url`'s. One it can't read is `ai.usage_unavailable`.
 
-### `jadpo analytics`
-
-Shows what people did in the app and what it answered, from its
-[analytics](16-built-in-services.md#analytics):
-
-- how many times, and in how many visits, each step of each journey was reached;
-- what each route refused, how often, and out of how many;
-- the slowest routes, with their average and how many took over a second;
-- the numbers that really changed.
-
-It names the days, and says so when visits are an estimate or events were
-missed. It only reads.
-
-| Option | What it does |
-|---|---|
-| `--days 30` | Reads that many days, today the last. Without it, 7 |
-| `--by release` | Splits every line by release, to hold one against the one before |
-| `--by client` | Splits every line by kind of client |
-| `--json` | Gives every line as data, for an agent |
-
-`jadpo analytics visits` lists the five latest visits, with each thing they did
-in order, and `--code card_declined` those that met that refusal. It can look
-back only as far as the events are kept.
-
-The database is the one its connection's setting names, a running `jadpo dev`'s,
-or `--url`'s. One it can't read is `analytics.unavailable`.
-
 ## Commands for the database, settings and translations
 <!-- topic: commands-for-the-database-settings-and-translations -->
 
@@ -2711,6 +2684,33 @@ It is `search.reindex_failed` when a setting the connection reads has no value, 
 database can't be reached or read, or an engine refuses or can't be reached. It
 stops at the first refusal, saying how many records were sent. Sending a record
 again changes nothing, so you can run it again from the start.
+
+### `jadpo analytics`
+
+Shows what people did in the app and what it answered, from its
+[analytics](16-built-in-services.md#analytics):
+
+- how many times, and in how many visits, each step of each journey was reached;
+- what each route refused, how often, and out of how many;
+- the slowest routes, with their average and how many took over a second;
+- the numbers that really changed.
+
+It names the days, and says so when visits are an estimate or events were
+missed. It only reads.
+
+| Option | What it does |
+|---|---|
+| `--days 30` | Reads that many days, today the last. Without it, 7 |
+| `--by release` | Splits every line by release, to hold one against the one before |
+| `--by client` | Splits every line by kind of client |
+| `--json` | Gives every line as data, for an agent |
+
+`jadpo analytics visits` lists the five latest visits, with each thing they did
+in order, and `--code card_declined` those that met that refusal. It can look
+back only as far as the events are kept.
+
+The database is the one its connection's setting names, a running `jadpo dev`'s,
+or `--url`'s. One it can't read is `analytics.unavailable`.
 
 ## Commands for services run beside the app
 <!-- topic: commands-for-services-run-beside-the-app -->
@@ -5513,8 +5513,8 @@ other commands replace.
 | Rule | Raised by | What it means |
 |---|---|---|
 | `cli.acceptance_arguments` | `acceptance` | A `jadpo acceptance` command names no action, one it doesn't have, or no purpose for `new` |
-| `cli.analytics_arguments` | `analytics` | A `jadpo analytics` command names something it can't show, or is run in an app that keeps no analytics |
 | `cli.ai_arguments` | `ai` | A `jadpo ai` command names no action, one it doesn't have, or a prompt the project doesn't declare |
+| `cli.analytics_arguments` | `analytics` | A `jadpo analytics` command names something it can't show, or is run in an app that keeps no analytics |
 | `cli.api_arguments` | `api` | A `jadpo api` command names no action, one it doesn't have, or more than `update` |
 | `cli.approval_arguments` | `approval` | A `jadpo approval` command is given an argument it doesn't take, names a `--before` git doesn't know, or has nothing to compare with |
 | `cli.batches_arguments` | `batches` | A `jadpo batches` command names an action it doesn't have, no id or an id no batch run has, or a state or page it doesn't list |
@@ -5605,8 +5605,8 @@ against one.
 
 | Rule | Raised by | What it means |
 |---|---|---|
-| `analytics.unavailable` | `analytics` | The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet |
 | `ai.usage_unavailable` | `ai usage` | The app's AI usage couldn't be read from its database, because it can't be reached or has no table for it yet |
+| `analytics.unavailable` | `analytics` | The app's analytics couldn't be read from its database, because it can't be reached or has no table for them yet |
 | `batches.unavailable` | `batches` | The app's batch runs couldn't be read or cancelled in their database, because it can't be reached or has no table for them yet |
 | `call.production_refused` | `call` | A query or action was run with `jadpo call` against a database that isn't on this machine, which may be production |
 | `call.unavailable` | `call` | The database `jadpo call` runs against couldn't be reached or has migrations not yet applied, so nothing was run |

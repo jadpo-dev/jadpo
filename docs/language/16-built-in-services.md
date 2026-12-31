@@ -7510,7 +7510,8 @@ and way to refuse. Read it with
 [`jadpo analytics`](14-tooling.md#jadpo-analytics).
 
 It is kept in the app's own database, PostgreSQL or D1, and sent to nobody else.
-An app with no database keeps none.
+An app with no database keeps none. Adding the line adds four tables, so an app
+with a database needs a migration with it: `jadpo migrate new analytics`.
 
 ### What is recorded
 

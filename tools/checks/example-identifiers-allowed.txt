@@ -895,3 +895,6 @@ notices
 # The browser a page report is replayed in, by the name its program has
 # (area 17, "Replaying what the browser saw"; chunk PG17)
 chromium
+
+# A kind of client, as analytics tell them apart (area 16)
+tablet

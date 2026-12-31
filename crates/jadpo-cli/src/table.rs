@@ -1314,7 +1314,7 @@ pub static COMMANDS: &[Command] = &[
         description: "Shows what the app answered (Built-in services, \"Analytics\"): how far people got \
                       in each journey, what they were refused and how often, which routes are slow, \
                       and which numbers really changed. It names the days, and says when visits are \
-                      an estimate. `--by release` holds one release against another, and `--by \
+                      not exact. `--by release` holds one release against another, and `--by \
                       client` one kind of client. `visits` lists the latest visits, each thing in \
                       order, or with `--code` those that met one refusal. It only reads, and \
                       nothing it reads holds a name, an address or an answer. The database is \
@@ -1382,7 +1382,7 @@ pub static COMMANDS: &[Command] = &[
             },
             Example {
                 description: "Follow the visits that met a refusal",
-                command: "jadpo analytics visits --code out_of_stock",
+                command: "jadpo analytics visits --code rate_limited",
             },
         ],
         arguments_rule: &rule::CLI_ANALYTICS_ARGUMENTS,

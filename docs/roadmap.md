@@ -461,92 +461,23 @@ them to be built without waiting for a look at each (2026-12-28).
 ## Analytics
 
 What people do in an app and what the app answers, in one place, for its pages,
-its API and its other clients, working without being set up. Jadpo already knows
-every route, journey and way to refuse, so it counts them without an app naming
-events. AN1 to AN5 add no syntax: their settings are environment variables. The
-defaults are chosen to collect little and to be easy to change, and a
-maintainer confirms them before a release says anything about consent.
+its API and its other clients (area 16, "Analytics"). A new app has it from the
+start, through `application { analytics: true }`, which `jadpo new` writes. An
+existing app stays off until it adds that line. The defaults are chosen to
+collect little and to be easy to change, and a maintainer confirms them before a
+release says anything about consent.
 
-- [ ] **AN1 One record of what the app answered** `opus · xhigh`: area 16, "What
-  isn't built in", which lists product analytics and changes with this; area
-  15, "Marking personal fields". Each request to a route, its action, whether
-  it worked or which refusal it met, how long it took, the release, the flags
-  that were on and the kind of client. The app answers first and records
-  afterwards, in batches.
-  Defaults: on, in the app's own database, and nothing goes to another service;
-  `JADPO_ANALYTICS=false` turns it off, and an app with no database has none;
-  names, contact details, typed text, record ids, network addresses and whole
-  web addresses are never recorded; a choice or an amount is recorded only from
-  a field marked `personal: none`, and otherwise only whether it was filled in.
-  What is kept goes through one small interface, to add events, add to totals,
-  ask a question and clear, so that another store can replace this one; nothing
-  else reads its tables. When the store is slow or down, requests carry on and
-  the events that were dropped are counted.
-  Done when the store example's orders, refusals and timings are recorded in
-  `jadpo dev`, a native deployable and Workers with nothing written in the app;
-  a test sends personal values through every kind of field and finds none kept;
-  a second, in-memory store passes the same tests; and the cost to a request is
-  measured and within a limit agreed first.
-- [ ] **AN2 A visit, from its pages to its answers** `opus · xhigh` after AN1:
-  area 22, "Pages with a script" and "Asking about cookies". Which
-  page and step of a journey someone reached, where they stopped, and the
-  requests they made, read together in order.
-  Defaults: nothing is stored on the visitor's device. A visit has a code made
-  from the address, the browser and a random key that is replaced each day
-  and then deleted, so one day's visits can't be joined to the next's; the
-  address itself isn't kept. No person's id is recorded, only whether they were
-  signed in. A browser that sends Global Privacy Control or Do Not Track is
-  counted without a code. Steps are recorded by the server as it draws them, so
-  a page with no script still has none.
-  Done when one visit to the store reads as one list in order, with and without
-  JavaScript; the same browser has a different code the next day, and no key
-  from the day before is left; and a browser sending either signal has no code.
-- [ ] **AN3 Totals, and clearing the detail** `opus · xhigh` after AN2: area 15,
-  "Retention". Totals by the hour and the day, for each route, step, refusal,
-  release and kind of client, added to as events arrive, so an ordinary
-  question reads totals and never the events.
-  Defaults: events are kept until the end of the next day, then deleted
-  (`JADPO_ANALYTICS_EVENT_DAYS`, up to 30); hours for 90 days and days for three
-  years. PostgreSQL was slow to explore a lot of detail, 31 seconds for the
-  slowest of nine questions on 106 million events, but not at one million. So
-  an app holds at most one million events; past that it keeps a share of whole
-  visits, and says so beside any answer that used them. Totals still count
-  everything, except visits, which are then marked as an estimate. A question
-  that totals don't answer can look back only as far as the events go. AN7 is
-  the way past that.
-  Done when totals match the events they were made from, including after a
-  restart and with two instances; clearing runs by itself and is shown to have
-  run; and with a year of totals and a million events, each question AN4 asks
-  meets a limit agreed first, on PostgreSQL and D1.
-- [ ] **AN4 Asking questions of it** `opus · high` after AN3: area 14,
-  "Commands"; area 17, "Production in review". `jadpo analytics` shows how far
-  people get in each journey, what they are refused and how often, what is slow,
-  and how a release compares with the one before, split by one thing at a time.
-  Defaults: a command, with `--json` for an agent, that only reads, over the
-  database connection the other production commands use; no page anyone can open
-  on the web; it names the days and the share of visits behind each answer.
-  Done when an agent given only this command and the source finds a fault
-  planted in the store.
-- [ ] **AN5 Being told what changed** `opus · high` after AN4. A note when a
-  main number really changes, with the refusal, release or kind of client
-  behind it. Finishing a journey is a goal without being named as one.
-  Defaults: statistics find the change, over at most 50 main numbers, compared
-  with the same hours of earlier weeks; nothing is said until there are four
-  weeks to compare; the note is a line in the log and in `jadpo analytics`, and
-  is sent nowhere; no AI model is called and nothing in the app is changed.
-  Done when a fault planted in the store is noticed and traced to its refusal,
-  and a year of made-up ordinary ups and downs raises about one false alarm a
-  month or fewer.
 - [ ] **AN6 A page to explore it** `opus · high` **needs a maintainer** to
-  approve its design first, after AN4 and V1: area 17, "The developer console".
-  The same questions as AN4, by hand, split and filtered as someone looks.
-  Recommended: a part of the developer console, reading only through AN4.
+  approve its design first, after V1: area 17, "The developer console". The
+  same questions as `jadpo analytics`, by hand, split and filtered as someone
+  looks. Recommended: a part of the developer console, reading only what that
+  command reads.
 - [ ] **AN7 Other places to keep it** `opus · xhigh` **needs a maintainer** to
-  choose them, after AN4: the interface AN1 made. For apps that want to explore
-  months of detail. On the questions AN3 names, TimescaleDB took 12 seconds,
-  DuckDB 1.3 and ClickHouse 1.0. Done when an app changes where its data goes
-  in one setting and takes its totals along, and AN4 answers the same from
-  each.
+  choose them: the interface analytics go through already has two stores. For
+  apps that want to explore months of detail. The slowest of nine questions on
+  106 million events took PostgreSQL 31 seconds, TimescaleDB 12, DuckDB 1.3 and
+  ClickHouse 1.0. Done when an app changes where its data goes in one setting
+  and takes its totals along, and `jadpo analytics` answers the same from each.
   Recommended: DuckDB inside the app first, once it is tried with several
   instances and on a host with no disk, then ClickHouse. Whether to keep detail
   for longer also depends on legal advice about consent.
