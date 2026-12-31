@@ -1,12 +1,8 @@
 # What `cargo audit` ignores (the gate runs it with `--deny warnings`;
-# docs/security.md, "Supply chain"). deny.toml ignores the same advisory,
-# with the same reason.
+# docs/security.md, "Supply chain"). deny.toml ignores the same advisories,
+# with the same reasons.
 
 [advisories]
-# rsa's Marvin attack (RUSTSEC-2023-0071) recovers a private key from the
-# timing of operations with it. Jadpo only verifies RSA signatures with
-# public keys (jadpo-value: external JWTs, passkeys, certificates) and
-# holds no RSA private key; no fixed release exists.
 # paste (RUSTSEC-2024-0436) is unmaintained, with no vulnerability: a
 # proc macro that runs only while compiling, taken by pinned-init, which
 # rs-matter (jadpo-matter, the Matter controller) requires and can't be
@@ -21,7 +17,6 @@
 # - zvariant_derive (RUSTSEC-2026-0372) is a proc macro that runs only while
 #   compiling.
 ignore = [
-    "RUSTSEC-2023-0071",
     "RUSTSEC-2024-0436",
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",

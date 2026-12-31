@@ -160,10 +160,7 @@ pub fn rsa_signed(pem: &str, now: i64, digest: RsaDigest, signed: &[u8], signatu
     if n.len() * 8 < RSA_BITS_MIN {
         return false;
     }
-    let Ok(key) = rsa::RsaPublicKey::new(
-        rsa::BigUint::from_bytes_be(&n),
-        rsa::BigUint::from_bytes_be(&e),
-    ) else {
+    let Some(key) = crate::public_key::rsa_key(&n, &e) else {
         return false;
     };
     let (scheme, hashed) = match digest {
