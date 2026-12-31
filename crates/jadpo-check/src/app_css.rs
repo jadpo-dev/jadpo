@@ -82,13 +82,27 @@ pub fn app_css(db: &dyn Db, project: Project) -> AppCss {
         let read = crate::journeys::pages_in(db, project, *file).iter();
         journeys.extend(read.map(|read| read.name.as_str()));
     }
-    let drawn = crate::journeys::components::classes(db, project);
-    check(text, theme(db, project), &journeys, drawn)
+    let mut drawn = crate::journeys::components::classes(db, project);
+    let site = crate::journeys::site(db, project).as_ref();
+    if let Some(drawn) = &mut drawn
+        && site.is_some_and(|site| site.links().any(|link| link.icon.is_some()))
+    {
+        drawn.push("icon".to_string());
+    }
+    let (shares, _) = crate::journeys::components::moves(db, project);
+    check(text, theme(db, project), &journeys, drawn, shares)
 }
 
 /// `drawn` is the classes of the app's own components, or `None` when one of
-/// them has a mistake, which may be what hides its classes.
-fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Option<Vec<String>>) -> AppCss {
+/// them has a mistake, which may be what hides its classes; `shares` is
+/// whether one of them gives the CSS `--share`.
+fn check(
+    text: &str,
+    theme: &Theme,
+    journeys: &[&str],
+    drawn: Option<Vec<String>>,
+    shares: bool,
+) -> AppCss {
     let whole = drawn.is_some();
     let classes = LOOK_CLASSES
         .iter()
@@ -117,7 +131,10 @@ fn check(text: &str, theme: &Theme, journeys: &[&str], drawn: Option<Vec<String>
         sizes,
         classes,
         whole,
-        declared: BTreeSet::new(),
+        declared: (shares || !whole)
+            .then(|| "share".to_string())
+            .into_iter()
+            .collect(),
         used: Vec::new(),
         problems: Vec::new(),
     };
@@ -317,7 +334,9 @@ impl<'t> Reader<'t> {
         {
             return match name.to_ascii_lowercase().as_str() {
                 "keyframes" | "-webkit-keyframes" => Holds::Frames,
-                "font-face" | "property" | "page" | "counter-style" => Holds::Declarations,
+                "font-face" | "property" | "page" | "counter-style" | "view-transition" => {
+                    Holds::Declarations
+                }
                 _ => holds,
             };
         }
@@ -640,7 +659,7 @@ mod tests {
             sizes: vec![("poster".to_string(), 320)],
             ..Theme::default()
         };
-        check(css, &theme, &["PlaceOrder"], Some(Vec::new()))
+        check(css, &theme, &["PlaceOrder"], Some(Vec::new()), false)
             .problems
             .into_iter()
             .map(|problem| format!("{}: {}", problem.rule.id, problem.message))
@@ -652,6 +671,7 @@ mod tests {
         for css in [
             "",
             "/* nothing yet */",
+            "@view-transition { navigation: auto; }",
             ".primary > button { background: var(--sale); }",
             ".page-place-order h1 { font-size: var(--size-48); margin: 0 auto }",
             // What isn't a colour or a fixed size is the app's to write.
@@ -724,7 +744,14 @@ mod tests {
     #[test]
     fn the_closest_name_is_offered() {
         let next = |css: &str| {
-            let found = check(css, &Theme::default(), &["PlaceOrder"], Some(Vec::new())).problems;
+            let found = check(
+                css,
+                &Theme::default(),
+                &["PlaceOrder"],
+                Some(Vec::new()),
+                false,
+            )
+            .problems;
             found[0]
                 .next
                 .as_ref()
@@ -784,6 +811,7 @@ mod tests {
             &Theme::default(),
             &[],
             Some(Vec::new()),
+            false,
         )
         .problems;
         assert_eq!(found.len(), 1);

@@ -49,8 +49,8 @@ pub struct Drawing {
     pub height: u32,
 }
 
-/// Reads what `bytes` are a picture of: a PNG, a JPEG or a WebP, which are
-/// what every browser shows; `None` for anything else.
+/// Reads what `bytes` are a picture of: a PNG, a JPEG, a WebP or an SVG,
+/// which are what every browser shows; `None` for anything else.
 pub fn drawing(bytes: &[u8]) -> Option<Drawing> {
     let (media, width, height) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         let size = |at: usize| Some(u32::from_be_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
@@ -62,6 +62,8 @@ pub fn drawing(bytes: &[u8]) -> Option<Drawing> {
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12)? == b"WEBP" {
         let (width, height) = webp(bytes)?;
         ("image/webp", width, height)
+    } else if let Some((width, height)) = svg(bytes) {
+        ("image/svg+xml", width, height)
     } else {
         return None;
     };
@@ -93,6 +95,46 @@ fn jpeg(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
+/// An SVG's size, from its `width` and `height` or else its `viewBox`.
+fn svg(bytes: &[u8]) -> Option<(u32, u32)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let mut rest = text.trim_start_matches('\u{feff}').trim_start();
+    // What may be before it: `<?xml ?>`, comments and a doctype.
+    while let Some((start, end)) = [("<?", "?>"), ("<!--", "-->"), ("<!", ">")]
+        .into_iter()
+        .find(|(start, _)| rest.starts_with(start))
+    {
+        rest = rest.get(start.len()..)?.split_once(end)?.1.trim_start();
+    }
+    let tag = rest.strip_prefix("<svg")?.split_once('>')?.0;
+    let said = |name: &str| {
+        let (_, after) = tag
+            .match_indices(name)
+            .find(|(at, _)| tag[..*at].ends_with(|c: char| c.is_ascii_whitespace()))
+            .map(|(at, _)| tag.split_at(at + name.len()))?;
+        let after = after.trim_start().strip_prefix('=')?.trim_start();
+        let quote = after.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        after.get(1..)?.split(quote).next()
+    };
+    let whole = |size: &str| {
+        let size: f64 = size.trim().trim_end_matches("px").parse().ok()?;
+        (size.is_finite() && size > 0.0 && size < 1e6).then(|| size.ceil() as u32)
+    };
+    let given = said("width")
+        .and_then(whole)
+        .zip(said("height").and_then(whole));
+    given.or_else(|| {
+        let of: Vec<&str> = said("viewBox")?
+            .split([' ', ',', '\n', '\t'])
+            .filter(|part| !part.is_empty())
+            .collect();
+        let [_, _, width, height] = of.as_slice() else {
+            return None;
+        };
+        whole(width).zip(whole(height))
+    })
+}
+
 /// A WebP's size, however it is packed.
 fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
     let byte = |at: usize| bytes.get(at).copied().map(u32::from);
@@ -120,6 +162,79 @@ pub fn picture(db: &dyn Db, project: Project, path: &str) -> Option<Vec<u8>> {
     record.text.as_ref().ok().map(|text| picture_bytes(text))
 }
 
+/// The picture `name` of `folder`, by its path, or what is wrong with it,
+/// and its path when it is there. `written` is how its name is put where
+/// `span` is.
+pub(super) fn find_picture(
+    db: &dyn Db,
+    project: Project,
+    folder: &str,
+    name: &str,
+    span: Span,
+    written: impl Fn(&str) -> String,
+) -> Result<String, Box<(Diagnostic, Option<String>)>> {
+    let path = format!("{folder}{name}");
+    let records = project.records(db);
+    let invalid = |title: String| Diagnostic::new(&rule::PAGE_PART_INVALID, title);
+    let Some(record) = records
+        .iter()
+        .find(|record| record.path == path && is_picture(&path))
+    else {
+        let held: Vec<&str> = records
+            .iter()
+            .filter(|record| is_picture(&record.path))
+            .filter_map(|record| record.path.strip_prefix(folder))
+            .collect();
+        let near = nearest(name, held.iter().copied());
+        let problem = invalid(format!("`{folder}` holds no `{name}`"))
+            .at(span.clone(), "no such picture")
+            .reason("A page's own picture is a PNG, JPEG, WebP or SVG file in its domain's `pictures/` folder.");
+        let problem = match near {
+            Some(near) => problem
+                .next(format!("Use `{}` instead", written(near)))
+                .edit(span, written(near)),
+            None => problem.next(format!(
+                "Put the picture at `{folder}<name>.webp`, and name it here"
+            )),
+        };
+        return Err(Box::new((problem, None)));
+    };
+    let bytes = match &record.text {
+        Ok(text) => picture_bytes(text),
+        Err(_) => Vec::new(),
+    };
+    let problem = if drawing(&bytes).is_none() {
+        invalid(format!("`{name}` isn't a picture a browser shows"))
+            .at(span, "not a PNG, JPEG, WebP or SVG")
+            .reason("What a file is comes from what is in it, whatever its name ends in. An SVG also has to say its size, in its `viewBox` or its `width` and `height`.")
+            .next("Save it again as a WebP, a JPEG, a PNG or an SVG")
+    } else if bytes.len() > PICTURE_LIMIT {
+        invalid(format!(
+            "`{name}` is {} KB, and a page's picture is at most 1,000 KB",
+            bytes.len() / 1000
+        ))
+        .at(span, "too large")
+        .reason("The whole file is sent to everyone who opens the page, and someone on a phone would wait for it.")
+        .next("Make it smaller: 2,000 pixels wide is enough for a desktop, and a WebP is the smallest")
+    } else {
+        return Ok(path);
+    };
+    Err(Box::new((problem, Some(path))))
+}
+
+/// Where the picture at `path`, which holds `bytes`, is served: the start of
+/// its hash is in its name, so a browser can keep it for good.
+pub fn served_picture(path: &str, bytes: &[u8]) -> Option<String> {
+    let (name, extension) = path.rsplit('/').next()?.rsplit_once('.')?;
+    // Nothing of an address then has to be escaped.
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .collect();
+    let hash = blake3::hash(bytes).to_hex();
+    Some(format!("/_jadpo/{name}-{}.{extension}", hash.get(..8)?))
+}
+
 /// The app's pictures that no page shows, by path.
 pub fn unused_pictures(db: &dyn Db, project: Project) -> Vec<&String> {
     let mut pictures = project
@@ -136,6 +251,12 @@ pub fn unused_pictures(db: &dyn Db, project: Project) -> Vec<&String> {
         .iter()
         .flat_map(|file| pages_in(db, project, *file))
         .flat_map(|read| &read.pictures)
+        .chain(super::components::reads(db, project).flat_map(|read| &read.pictures))
+        .chain(
+            super::every_page::site(db, project)
+                .iter()
+                .flat_map(|site| &site.pictures),
+        )
         .collect();
     pictures.filter(|path| !used.contains(path)).collect()
 }
@@ -187,60 +308,63 @@ impl<'a> Reader<'a> {
             );
             return None;
         };
-        let path = format!("{folder}{name}");
-        let records = self.project.records(self.db);
-        let Some(record) = records
-            .iter()
-            .find(|record| record.path == path && is_picture(&path))
-        else {
-            let held: Vec<&str> = records
-                .iter()
-                .filter(|record| is_picture(&record.path))
-                .filter_map(|record| record.path.strip_prefix(&folder))
-                .collect();
-            let near = nearest(&name, held.iter().copied());
-            let problem = Diagnostic::new(
-                &rule::PAGE_PART_INVALID,
-                format!("`{folder}` holds no `{name}`"),
-            )
-            .at(span.clone(), "no such picture")
-            .reason("A page's own picture is a PNG, JPEG or WebP file in its domain's `pictures/` folder.");
-            self.out.push(match near {
-                Some(near) => problem
-                    .next(format!("Use `\"{near}\"` instead"))
-                    .edit(span, format!("\"{near}\"")),
-                None => problem.next(format!(
-                    "Put the picture at `{folder}<name>.webp`, and name it here"
-                )),
-            });
-            return None;
-        };
-        self.pictures.push(path.clone());
-        let bytes = match &record.text {
-            Ok(text) => picture_bytes(text),
-            Err(_) => Vec::new(),
-        };
-        if drawing(&bytes).is_none() {
+        match find_picture(self.db, self.project, &folder, &name, span, |name| {
+            format!("\"{name}\"")
+        }) {
+            Ok(path) => {
+                self.pictures.push(path.clone());
+                Some(path)
+            }
+            Err(wrong) => {
+                let (problem, named) = *wrong;
+                self.pictures.extend(named);
+                self.out.push(problem);
+                None
+            }
+        }
+    }
+
+    /// `icon: "shop/basket.svg"`: the picture in front of a link's words. It
+    /// is written in `app.jadpo`, which is in no domain, so it names one.
+    pub(super) fn icon(&mut self, member: &ast::Member, key: Span) -> Option<String> {
+        let value = member.value();
+        let span = value.as_ref().map_or(key, |value| self.span(value));
+        let written = value.as_ref().and_then(crate::emails::literal_text);
+        let Some((domain, name)) = written.as_deref().and_then(|held| held.split_once('/')) else {
             self.report(
-                &rule::PAGE_PART_INVALID,
-                format!("`{name}` isn't a picture a browser shows"),
-                (span, "not a PNG, JPEG or WebP"),
-                "What a file is comes from what is in it, whatever its name ends in.",
-                "Save it again as a WebP, a JPEG or a PNG",
+                &rule::PAGE_LINK_INVALID,
+                "`icon:` doesn't name a picture",
+                (span, "not `<domain>/<file>`"),
+                "A link's icon is a file in a domain's `pictures/` folder, named by the domain and the file.",
+                "Write `icon: \"<domain>/<name>.svg\"`",
             );
             return None;
+        };
+        let folder = format!("domains/{domain}/pictures/");
+        match find_picture(self.db, self.project, &folder, name, span.clone(), |name| {
+            format!("\"{domain}/{name}\"")
+        }) {
+            Ok(path) => {
+                self.pictures.push(path.clone());
+                if path.ends_with(".jpg") || path.ends_with(".jpeg") {
+                    self.report(
+                        &rule::PAGE_LINK_INVALID,
+                        "A JPEG can't be an icon",
+                        (span, "has no see-through part"),
+                        "An icon is drawn in the colour of its link, light or dark, wherever the picture isn't see-through. All of a JPEG would be one square.",
+                        "Save it as an SVG, or as a PNG with nothing behind it",
+                    );
+                    return None;
+                }
+                Some(path)
+            }
+            Err(wrong) => {
+                let (problem, named) = *wrong;
+                self.pictures.extend(named);
+                self.out.push(problem);
+                None
+            }
         }
-        if bytes.len() > PICTURE_LIMIT {
-            self.report(
-                &rule::PAGE_PART_INVALID,
-                format!("`{name}` is {} KB, and a page's picture is at most 1,000 KB", bytes.len() / 1000),
-                (span, "too large"),
-                "The whole file is sent to everyone who opens the page, and someone on a phone would wait for it.",
-                "Make it smaller: 2,000 pixels wide is enough for a desktop, and a WebP is the smallest",
-            );
-            return None;
-        }
-        Some(path)
     }
 
     /// `sections:`: names alone, or a block that says what else each has.

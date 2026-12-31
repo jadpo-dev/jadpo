@@ -184,6 +184,19 @@ fn a_component_has_a_script_and_a_template() {
             "{DECLARED} component.file_missing: `Piles` has no template"
         )]
     );
+    // One that only draws has no script.
+    let calls = "    calls: {\n        move: [errand_id, pile_id]\n    }\n";
+    let settings = "    settings: {\n        piles_on_screen: 3\n    }\n";
+    let used = " {\n        calls: {\n            move: POST /api/errands/{errand_id}/move\n        }\n        settings: {\n            piles_on_screen: 4\n        }\n    }";
+    let found = with(&[
+        (SCRIPT, "", ""),
+        (DECLARED, calls, ""),
+        (DECLARED, settings, ""),
+        (PAGE, used, ""),
+    ]);
+    // Its script's words are nobody's now.
+    let words = |problem: &String| problem.contains("translation.member_unknown");
+    assert!(found.iter().all(words), "{found:?}");
     // The page that names it and the words it would have are told too.
     let found = with(&[(DECLARED, "", "")]);
     for problem in [
@@ -292,6 +305,45 @@ fn of(path: &str, from: &str, to: &str) -> Vec<String> {
                 .map_or(problem.clone(), str::to_string)
         })
         .collect()
+}
+
+#[test]
+fn a_template_s_shares_movements_and_pictures_are_ones_there_are() {
+    let place = format!("{TEMPLATE} component.template_invalid");
+    for (to, message) in [
+        (
+            "<i data-share=\"{{ pile.title }}\"></i>",
+            format!("{TEMPLATE} template.value_invalid: `data-share` is a number, and this isn't"),
+        ),
+        (
+            "<i data-share=\"{{ pile.title }}%\"></i>",
+            format!("{place}: `data-share=` isn't one number"),
+        ),
+        (
+            "<i data-share=\"3\" data-of=\"many\"></i>",
+            format!("{place}: `data-of=` isn't one number"),
+        ),
+        (
+            "<i data-motion=\"raise\"></i>",
+            format!("{place}: Jadpo has no movement called `raise`"),
+        ),
+        (
+            "<p data-motion=\"count\">1 <b>2</b></p>",
+            format!("{place}: A `<b>` is inside a number that rolls"),
+        ),
+        (
+            "<img src=\"shed.png\" alt=\"\">",
+            "domains/errands/components/piles.html page.part_invalid: `domains/errands/pictures/` holds no `shed.png`".to_string(),
+        ),
+    ] {
+        let found = with(&[(TEMPLATE, TITLE, to)]);
+        assert_eq!(found.first(), Some(&message), "{to}");
+    }
+    let fine = "<b data-motion=\"count\">3</b><i data-motion=\"grow\" data-share=\"3\"></i>";
+    assert_eq!(
+        with(&[(TEMPLATE, TITLE, &format!("{TITLE}{fine}"))]),
+        Vec::<String>::new()
+    );
 }
 
 const PAGE: &str = "domains/errands/pages/see_board.jadpo";
@@ -612,10 +664,17 @@ fn a_template_writes_an_enum_s_words() {
     // Words translated or formatted go in any attribute too.
     let html = "{{ if (data.due_on != none) }}<p data-due=\"{{ text.format(data.due_on, format: TimeFormat.date_long) }}\">x</p>{{ /if }}";
     assert_eq!(told(html), Vec::<String>::new());
-    // Where a program reads it, its words aren't what is meant.
-    let found = told("<p data-stage=\"{{ data.stage }}\">x</p>");
+    // Where a program reads it, it is written by its own name, and it is
+    // compared by that too.
+    for html in [
+        "<p data-stage=\"{{ data.stage }}\" class=\"at at-{{ data.stage }}\">x</p>",
+        "{{ if (data.stage == TrolleyStage.back) }}<p>x</p>{{ else }}<p>y</p>{{ /if }}",
+        "{{ if (data.stage in [TrolleyStage.out, TrolleyStage.back]) }}<p>x</p>{{ /if }}",
+    ] {
+        assert_eq!(told(html), Vec::<String>::new(), "{html}");
+    }
+    let found = told("{{ if (data.stage == TrolleyStage.lost) }}<p>x</p>{{ /if }}");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].starts_with("template.value_invalid"), "{found:?}");
 }
 
 #[test]
@@ -815,8 +874,20 @@ fn a_card_s_component_is_a_template_for_one_record() {
     card(
         CARD,
         "Part.card",
+        "Part.crad",
+        &format!("{rule}: `replaces:` doesn't name a part"),
+    );
+    card(
+        CARD,
+        "Part.card",
         "Part.header",
-        &format!("{rule}: `replaces:` is `Part.card`"),
+        &format!("{rule}: A header is given nothing"),
+    );
+    card(
+        CARD,
+        "Part.card",
+        "Part.tag",
+        &format!("{rule}: `takes:` doesn't name an enum"),
     );
     card(
         CARD,
@@ -940,4 +1011,164 @@ fn a_card_has_somewhere_for_its_page_s_buttons() {
     let put = (CARD_HTML, "{{ jadpo.facts }}", "{{ jadpo.buttons }}");
     let found = cards(&[buttons, put]);
     assert!(!found.contains(&problem), "{found:?}");
+}
+
+/// The list as a table, and what draws its rows.
+const TABLE: &[(&str, &str, &str)] = &[
+    (
+        "domains/errands/entities/errand.jadpo",
+        "    title: Text\n",
+        "    title: Text\n    note: Text\n",
+    ),
+    (
+        "domains/errands/types/errand_row.jadpo",
+        "Errand.title]",
+        "Errand.title, Errand.note]",
+    ),
+    (ERRANDS, "    layout: Layout.grid\n", ""),
+    (ERRANDS, "show: [title]", "show: [title, note]"),
+    (CARD, "Part.card", "Part.row"),
+    (
+        CARD_HTML,
+        "<div class=\"top\" data-errand=\"{{ data.id }}\">{{ jadpo.name }}</div>\n<p>{{ words.hint }}</p>\n{{ jadpo.facts }}\n",
+        "<td>{{ jadpo.name }} {{ words.hint }}</td>\n<td><b>{{ jadpo.title }}</b></td>\n<td>{{ data.note }}</td>\n",
+    ),
+];
+
+fn rows(changes: &[(&str, &str, &str)]) -> Vec<String> {
+    let words = (
+        "domains/errands/translations/en_gb.jadpo",
+        "                title: \"To do\"\n",
+        "                title: \"To do\"\n                note: \"Note\"\n",
+    );
+    cards(&[&[words], TABLE, changes].concat())
+}
+
+#[test]
+fn a_table_s_rows_are_a_cell_for_each_column() {
+    assert_eq!(rows(&[]), Vec::<String>::new());
+    let last = "<td>{{ data.note }}</td>";
+    for (to, at, message) in [
+        (
+            "",
+            CARD,
+            "`ErrandCard` has 2 cells, and the table of `SeeErrands` has 3 columns",
+        ),
+        (
+            "<div>{{ data.note }}</div>",
+            CARD_HTML,
+            "A row's `<div>` is in no cell",
+        ),
+        (
+            "<td></td>{{ data.note }}",
+            CARD_HTML,
+            "This is in no cell of the row",
+        ),
+        (
+            "{{ if (data.title == \"x\") }}<td></td>{{ /if }}",
+            CARD_HTML,
+            "This cell is only sometimes there",
+        ),
+        (
+            "<td><table><tr><td></td></tr></table></td>",
+            CARD,
+            "`ErrandCard` has a `<td>` that isn't one of the row's cells",
+        ),
+        (
+            "<td>{{ jadpo.nam }}</td>",
+            CARD_HTML,
+            "A row has no piece called `nam`",
+        ),
+    ] {
+        let found = rows(&[(CARD_HTML, last, to)]);
+        let problem = format!("{at} component.template_invalid: {message}");
+        assert_eq!(found, [problem], "{to}");
+    }
+    // A row is for a table, and a card for any other list.
+    let found = rows(&[(ERRANDS, "[title, note]", "[title]")]);
+    let unused = format!("{CARD} component.unused: No page lists `ErrandRow` as a table");
+    assert!(found.contains(&unused), "{found:?}");
+}
+
+const TOP: &str = "domains/errands/components/shop_top.jadpo";
+const TOP_HTML: &str = "domains/errands/components/shop_top.html";
+
+/// The board, with a site that has links and a search, and `part` drawn by
+/// `html`.
+fn part(part: &str, html: &str) -> Vec<String> {
+    let declared = format!("/// A part.\ncomponent ShopTop {{\n    replaces: {part}\n}}\n");
+    let mut files = [FILES, CARDS].concat();
+    files.push((TOP, &declared));
+    files.push((TOP_HTML, html));
+    files.push((
+        "shared/translations/en_gb.jadpo",
+        "translations {\n    site: \"Errands\" {\n        header: {\n            all: \"All\"\n        }\n        footer: {\n            all: \"All\"\n        }\n    }\n}\n",
+    ));
+    let app = (
+        "app.jadpo",
+        "application {\n",
+        "application {\n    site: {\n        header: {\n            all: /errands\n        }\n        footer: {\n            all: /errands\n        }\n    }\n",
+    );
+    let words = (
+        "domains/errands/translations/en_gb.jadpo",
+        "translations {\n",
+        "translations {\n    see_errands: \"Errands\" {\n        each: \"{title}\" {\n            show: {\n                title: \"To do\"\n            }\n        }\n        none: \"Nothing to do.\"\n    }\n    errand_card: {\n        hint: \"Soon, please.\"\n    }\n",
+    );
+    changed(&files, &[app, words])
+}
+
+#[test]
+fn a_header_and_a_footer_have_all_the_site_has() {
+    let rule = "component.template_invalid";
+    let whole = "<b>{{ jadpo.name }}</b><div>{{ jadpo.links }}</div>";
+    let none = Vec::<String>::new();
+    assert_eq!(part("Part.header", whole), none);
+    assert_eq!(part("Part.footer", "<div>{{ jadpo.links }}</div>"), none);
+    for (named, html, at, message) in [
+        (
+            "Part.header",
+            "<b>{{ jadpo.name }}</b>",
+            TOP,
+            "`ShopTop` leaves out the site's links",
+        ),
+        (
+            "Part.header",
+            "<div>{{ jadpo.links }}</div>",
+            TOP,
+            "`ShopTop` leaves out the site's name",
+        ),
+        (
+            "Part.footer",
+            "<p>Hello</p>",
+            TOP,
+            "`ShopTop` leaves out the site's links",
+        ),
+        (
+            "Part.header",
+            "{{ jadpo.name }}{{ if (locale == Locale.en_gb) }}{{ jadpo.links }}{{ /if }}",
+            TOP_HTML,
+            "`jadpo.links` is only sometimes there",
+        ),
+        (
+            "Part.footer",
+            "<p>{{ jadpo.links }}</p>",
+            TOP_HTML,
+            "`jadpo.links` can't be in a `<p>`",
+        ),
+    ] {
+        let problem = format!("{at} {rule}: {message}");
+        assert_eq!(part(named, html), [problem], "{html}");
+    }
+}
+
+#[test]
+fn a_price_and_a_tag_are_drawn_where_a_page_has_one() {
+    assert_eq!(
+        part("Part.price", "<b>{{ jadpo.now }}</b>{{ jadpo.was }}"),
+        [format!("{TOP} component.unused: No page shows a price")]
+    );
+    assert_eq!(
+        part("Part.price", "{{ jadpo.was }}")[0],
+        format!("{TOP} component.template_invalid: `ShopTop` leaves out what things cost")
+    );
 }

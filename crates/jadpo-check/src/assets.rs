@@ -92,9 +92,9 @@ fn unreferenced(path: &str) -> Diagnostic {
     } else if jadpo_db::is_picture(path) {
         (
             format!(
-                "A domain's `pictures/` holds the pictures its own pages show, and no page there names `{file}`."
+                "A domain's `pictures/` holds the pictures its own pages and components show, and the icons of the links on every page, and none of them names `{file}`."
             ),
-            format!("Name it in a page's `picture:`, or delete `{path}`"),
+            format!("Name it in a page's `picture:` or a component's `src`, or delete `{path}`"),
         )
     } else {
         (

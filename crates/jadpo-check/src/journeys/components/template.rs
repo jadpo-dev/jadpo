@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_diag::{Diagnostic, Span, rule};
+use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode};
 
 use super::parts::{Piece, named};
@@ -80,6 +80,23 @@ const ALOUD: [&str; 7] = [
     "aria-valuetext",
     "aria-roledescription",
 ];
+
+/// How much of something a value is: Jadpo gives `app.css` the share as
+/// `--share`, so a bar has its size with no script.
+const SHARES: [&str; 2] = ["data-share", "data-of"];
+
+/// The movements an element may be given, `data-motion="rise"`.
+pub const MOTIONS: [&str; 5] = ["fade", "rise", "slip", "grow", "count"];
+
+/// A picture of the app's own that a template names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    /// `mug.webp`, a file in the `pictures/` of the component's domain.
+    pub name: String,
+    pub at: Span,
+    /// The quote around it, when its size may be written after it.
+    pub sized: Option<char>,
+}
 
 /// Why a component never has an attribute of this name, when it doesn't.
 fn refused_attribute(name: &str) -> Option<&'static str> {
@@ -198,14 +215,26 @@ pub struct TemplateRead {
     /// Where each value starts that is written plainly, in an attribute
     /// nobody is read.
     pub plain: BTreeSet<u32>,
-    /// Where each value starts that begins a picture's `src` or a link's
-    /// `href`, with that attribute. Only a file's own link may, which the
-    /// body checker, who knows its type, holds it to.
+    /// Where each value starts that only the body checker, who knows its
+    /// type, can hold to what its attribute needs, with that attribute: a
+    /// picture's `src` or a link's `href`, which only a file's own link may
+    /// begin, and `data-share` and `data-of`, which are numbers.
     pub links: BTreeMap<u32, String>,
     /// The words it reads, by name, and where.
     pub words: Vec<(String, Span)>,
     /// Where it puts the pieces Jadpo draws.
     pub pieces: Vec<Piece>,
+    /// The elements that are in no other, in order: each one's name, where
+    /// it starts, and whether it is in an `if` or a `for`.
+    pub outermost: Vec<(String, Span, bool)>,
+    /// The first text or value that is in no element.
+    pub loose: Option<Span>,
+    /// The app's own pictures it shows.
+    pub pictures: Vec<Shown>,
+    /// Whether it says how much of something a value is, and the movements
+    /// it uses.
+    pub shares: bool,
+    pub motions: BTreeSet<String>,
     /// The classes it gives its elements.
     pub classes: BTreeSet<String>,
     pub problems: Vec<Diagnostic>,
@@ -231,6 +260,11 @@ pub fn read(path: &str, text: &str) -> TemplateRead {
         out: TemplateRead::default(),
         broken: false,
         around: (0, 0),
+        begun: 0,
+        shown: Vec::new(),
+        sized: false,
+        counts: false,
+        counting: None,
     };
     walk.parts(template.template_body());
     walk.end(text.len());
@@ -289,6 +323,15 @@ struct Walk<'t> {
     broken: bool,
     /// How many `for`s and `if`s are open.
     around: (u32, u32),
+    /// Where the value being read starts.
+    begun: usize,
+    /// The pictures of the tag being read, whether it says a size, and
+    /// whether its digits roll.
+    shown: Vec<Shown>,
+    sized: bool,
+    counts: bool,
+    /// How many elements are open inside which one's digits roll.
+    counting: Option<usize>,
 }
 
 impl Walk<'_> {
@@ -379,6 +422,12 @@ impl Walk<'_> {
             self.address(name.clone(), at);
             return;
         }
+        if let Place::Value { name, .. } = &self.here.place
+            && SHARES.contains(&name.as_str())
+        {
+            self.not_a_number(name.clone(), at);
+            return;
+        }
         let start = self.here.clone();
         for body in bodies {
             self.here = start.clone();
@@ -438,11 +487,24 @@ impl Walk<'_> {
         }
     }
 
+    fn not_a_number(&mut self, name: String, at: Span) {
+        self.report(
+            format!("`{name}=` isn't one number"),
+            at,
+            "not a number alone",
+            "`data-share` is how much there is, and `data-of` how much there could be, 100 when it isn't said. `app.css` is given the share as `--share`, from 0 to 1.",
+            format!("Write `{name}=\"{{{{ data.<field> }}}}\"`, or a number"),
+        );
+    }
+
     fn value(&mut self, value: &ast::TemplateValue) {
         let Some(expr) = value.expr() else {
             return;
         };
         let at = node_span(self.path, value.syntax());
+        if self.here.place == Place::Text && self.here.open.is_empty() {
+            self.out.loose.get_or_insert_with(|| at.clone());
+        }
         if let Some(name) = named(&expr) {
             let open = self.here.open.iter();
             self.out.pieces.push(Piece {
@@ -470,6 +532,15 @@ impl Walk<'_> {
                     if !leads || !held.is_empty() || !names_link(&expr) {
                         let name = name.clone();
                         self.address(name, at);
+                        return;
+                    }
+                    let start = node_span(self.path, expr.syntax()).start;
+                    self.out.links.insert(start, name.clone());
+                }
+                if SHARES.contains(&name.as_str()) {
+                    if *valued || !held.is_empty() {
+                        let name = name.clone();
+                        self.not_a_number(name, at);
                         return;
                     }
                     let start = node_span(self.path, expr.syntax()).start;
@@ -508,6 +579,8 @@ impl Walk<'_> {
                 if c == '<' {
                     self.here.place = Place::Opened;
                     self.here.tag = (String::new(), at, false);
+                } else if !space && self.here.open.is_empty() && self.out.loose.is_none() {
+                    self.out.loose = Some(self.span(at, at + c.len_utf8()));
                 }
             }
             Place::Opened => match c {
@@ -627,6 +700,7 @@ impl Walk<'_> {
                     return;
                 }
                 let quote = matches!(c, '"' | '\'').then_some(c);
+                self.begun = at + usize::from(quote.is_some());
                 if quote.is_none() && matches!(c, '>' | '<' | '=' | '`') {
                     let at = self.span(at, at + 1);
                     self.report(
@@ -739,11 +813,14 @@ impl Walk<'_> {
 
     /// An attribute has been read, and its value when it has one.
     fn attribute_ended(&mut self) {
-        let (name, value) = match &self.here.place {
-            Place::Attribute { name, .. } => (name.clone(), None),
+        let (name, quote, value) = match &self.here.place {
+            Place::Attribute { name, .. } => (name.clone(), None, None),
             Place::Value {
-                name, held, valued, ..
-            } => (name.clone(), Some((held.clone(), *valued))),
+                name,
+                held,
+                valued,
+                quote,
+            } => (name.clone(), *quote, Some((held.clone(), *valued))),
             _ => return,
         };
         self.here.place = Place::Inside {
@@ -761,9 +838,45 @@ impl Walk<'_> {
             );
             return;
         }
+        self.sized |= name == "width" || name == "height";
         let Some((held, valued)) = value else {
             return;
         };
+        if SHARES.contains(&name.as_str()) {
+            let number = held.parse::<f64>().is_ok_and(|held| held >= 0.0);
+            if valued != held.is_empty() || (!valued && !number) {
+                self.not_a_number(name, at);
+                return;
+            }
+            self.out.shares = true;
+        }
+        if name == "data-motion" {
+            if valued || !MOTIONS.contains(&held.as_str()) {
+                let near = nearest(&held, MOTIONS).unwrap_or("rise");
+                self.report(
+                    format!("Jadpo has no movement called `{held}`"),
+                    at,
+                    "on this element",
+                    "`data-motion` is `fade`, `rise` or `slip`, for something arriving, `grow` for what `--share` sizes, or `count` for a number whose digits roll. Any other movement is written in `app.css`.",
+                    format!("Write `data-motion=\"{near}\"`"),
+                );
+                return;
+            }
+            self.counts = held == "count";
+            self.out.motions.insert(held);
+            return;
+        }
+        // A name alone: any other address starts with a `/` or its scheme.
+        let file = !held.is_empty() && !held.starts_with(['/', '#', '?']) && !held.contains(':');
+        if name == "src" && self.here.tag.0 == "img" && !valued && file {
+            let at = self.span(self.begun, self.begun + held.len());
+            self.shown.push(Shown {
+                name: held,
+                at,
+                sized: quote,
+            });
+            return;
+        }
         if ADDRESSES.contains(&name.as_str()) && !valued && !written_out(&held) {
             self.report(
                 format!("`{name}` isn't an address a page leads to"),
@@ -795,7 +908,36 @@ impl Walk<'_> {
         self.here.place = Place::Text;
         let (name, start, alone) = std::mem::take(&mut self.here.tag);
         let at = self.span(start, end);
+        let (sized, counts) = (
+            std::mem::take(&mut self.sized),
+            std::mem::take(&mut self.counts),
+        );
+        self.out
+            .pictures
+            .extend(self.shown.drain(..).map(|shown| Shown {
+                sized: shown.sized.filter(|_| !sized),
+                ..shown
+            }));
+        if !closing && self.counting.is_some() {
+            self.report(
+                format!("A `<{name}>` is inside a number that rolls"),
+                at,
+                "not text",
+                "`data-motion=\"count\"` rolls each digit of a number, so the element with it holds the number and nothing else.",
+                "Give `data-motion=\"count\"` to an element around the number alone".to_string(),
+            );
+            return;
+        }
+        if closing && self.counting == Some(self.here.open.len()) {
+            self.counting = None;
+        }
         if !closing {
+            if self.here.open.is_empty() {
+                let sometimes = self.around != (0, 0);
+                self.out
+                    .outermost
+                    .push((name.clone(), at.clone(), sometimes));
+            }
             let drawn = self
                 .here
                 .open
@@ -815,6 +957,9 @@ impl Walk<'_> {
                 return;
             }
             self.here.open.push((name, start));
+            if counts {
+                self.counting = Some(self.here.open.len());
+            }
             return;
         }
         let Some(outer) = self.here.open.iter().rposition(|(open, _)| *open == name) else {

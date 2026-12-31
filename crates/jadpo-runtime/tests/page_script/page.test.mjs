@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { launch, until, wait } from './chrome.mjs';
 
-const SCRIPT = readFileSync(new URL('../../src/http/page.js', import.meta.url));
+const SCRIPT = readFileSync(new URL('../../src/http/page.min.js', import.meta.url));
 const HASH = `sha256-${createHash('sha256').update(SCRIPT).digest('base64')}`;
 const WORDS = {
   sending: 'Sending',

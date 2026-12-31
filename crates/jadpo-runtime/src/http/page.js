@@ -389,6 +389,8 @@
     }
     for (const [mine, theirs] of kept) theirs.replaceWith(mine);
     if (holds(old, notice)) document.body.append(notice);
+    // Nothing arrives twice: it was here already.
+    document.documentElement.dataset.still = '';
     old.replaceWith(next);
     for (const menu of opened) menu.showPopover({ source: menuButton(menu) });
     for (const dialog of new Set([...asked, ...next.querySelectorAll('dialog[open]')])) askIn(dialog, true);

@@ -52,6 +52,8 @@ pub struct Site {
     pub at: Span,
     /// Every address it leads to and where that is written.
     pub leads: Vec<(Opens, Option<String>, Span)>,
+    /// The app's own pictures it names, by path.
+    pub pictures: Vec<String>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -171,6 +173,7 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
         search,
         at,
         leads: reader.leads,
+        pictures: reader.pictures,
         problems: reader.out,
     })
 }

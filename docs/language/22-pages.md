@@ -2111,7 +2111,7 @@ home: "Recipes that work the first time" {
 
 **Pictures**
 
-- **A picture is a PNG, JPEG or WebP file** of at most 1,000 KB. It is sent as it
+- **A picture is a PNG, JPEG, WebP or SVG file** of at most 1,000 KB. It is sent as it
   is, to everyone who opens the page, so make it small first. 2,000 pixels wide is
   enough.
 - **What is inside the file goes with it.** A photo from a phone can hold where it
@@ -3149,6 +3149,32 @@ comes under them all.
 A link on every page can lead to another site, such as the app's page on a social
 network. Its address is written in full, and starts with `https://`. Only the
 footer has headings.
+
+### Links with icons
+
+`icon:` puts a picture in front of a link's words, in the header, the sidebar or
+the footer:
+
+```jadpo fragment
+application {
+    site: {
+        header: {
+            basket: {
+                goes_to: /basket
+                icon: "shop/basket.svg"
+            }
+        }
+    }
+}
+```
+
+`"shop/basket.svg"` is `domains/shop/pictures/basket.svg`. `app.jadpo` is in no
+domain, so it says which one the file is in.
+
+- **It is drawn in the colour of its link,** light or dark, pointed at or not:
+  only its shape counts. Use an SVG, or a PNG with nothing behind it.
+- **The words stay.** An icon alone is a guess for many people, and nothing for
+  someone who hears the page read out.
 
 ### Links for whoever is signed in
 
@@ -4430,7 +4456,8 @@ dragged from pile to pile. You write that part yourself, as a component: HTML
 that the server draws, and a script that brings it to life. The rest of the page
 stays Jadpo's.
 
-A component is three files in its domain's `components/` folder, with one name.
+A component is files in its domain's `components/` folder, with one name. One
+that only draws, such as [a chart](#sizes-and-movement), needs no script.
 This one shows a board. `piles.jadpo` says what it is given and what it may do:
 
 ```jadpo check project=errand-board file=app.jadpo hidden
@@ -4648,6 +4675,10 @@ one of the component's words.
 - **In an attribute a value is written plainly,** an id included, so
   `data-position` is `1000` and never `1,000`. One that is read aloud, such as
   `title` or `aria-label`, is written as text is.
+- **An enum's value is its words in text, and its own name in an attribute.**
+  `data-state="{{ errand.state }}"` is `data-state="late"` in every language, so
+  `app.css` can style `[data-state="late"]`. To draw something only for one, compare
+  it: `{{ if (errand.state == ErrandState.late) }}`.
 - **Every element is closed where it was opened,** in each `if` and `for`.
 - **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
   page's own. The page draws its title and its `say:` above the component.
@@ -4673,7 +4704,73 @@ sent](16-built-in-services.md#downloading), so a component can draw it:
 link is a new one, so when the page brings itself up to date, a component with a
 photo is drawn again.
 
+### A component's pictures
+
+A picture of the app's own is a file in the `pictures/` folder of the component's
+domain, and `src` is its name:
+
+```text
+<img src="workbench.webp" alt="{{ words.workbench }}">
+```
+
+- **The compiler checks that it is there,** and that a browser can show it: a PNG,
+  JPEG, WebP or SVG of at most 1,000 KB.
+- **Jadpo writes its width and height,** so nothing moves as it arrives. Say your
+  own `width` or `height` and it writes neither.
+- **Browsers keep it.** Its address changes when the picture does.
+
+### Sizes and movement
+
+A page's policy lets no element have a `style`, so a bar can't be given its width
+there. `data-share` says how much of something there is, and `data-of` how much
+there could be:
+
+```text
+<span class="bar" data-share="{{ pile.done }}" data-of="{{ pile.total }}"></span>
+```
+
+`app.css` is then given the share as `--share`, from 0 to 1, for that element and
+what is in it:
+
+```css
+.bar::before {
+    content: "";
+    display: block;
+    width: calc(var(--share) * 100%);
+    height: var(--size-8);
+    background: var(--brand);
+}
+```
+
+- **It needs no script,** so a chart is right for everyone.
+- **Each is a number,** an `Int` or a `Decimal`. Without `data-of`, it is of 100.
+- **It is exact to a tenth of a percent,** never under 0 or over 1. Write
+  the number itself too, for whoever can't see the bar.
+
+`data-motion` makes an element move as its page opens:
+
+| `data-motion` | What the element does |
+|---|---|
+| `"fade"` | Appears. |
+| `"rise"` | Appears as it comes up into place. |
+| `"slip"` | Appears as it comes in from the side. |
+| `"grow"` | Has its `--share` go up from 0, whatever `app.css` sizes with it. |
+| `"count"` | Rolls each digit of the number it holds, and holds nothing else. |
+
+- **Several beside each other come one after another,** the first eight of them,
+  and the rest with the last.
+- **None of it moves twice.** A page that brings itself up to date shows what is
+  new at once.
+- **Someone who asks their device for less motion** sees everything in place.
+- **A number that rolls is read out and copied as it is.**
+
+Any other movement is a [`@keyframes`](#your-own-css) of your own. For how lists
+and whole pages move, see [Movement](#movement).
+
 ### Its script
+
+A script is what makes a component do something. Leave it out when there is
+nothing to do; `calls:` and `settings:` are for it alone.
 
 `piles.js` has one function, `start`. It is called with the element that holds
 the HTML, once the page is there:
@@ -4931,11 +5028,37 @@ function start(el, { answer }) {
   basket, several answers, something typed and a button's own questions stay
   Jadpo's.
 
-### Changing how a card is drawn
+### Its looks
 
-When Jadpo draws a list and only its cards should look different, a component
-can draw each card and leave the rest alone. `replaces: Part.card` says so, and
-`takes:` says which records it is for:
+`app.css` can style `.component-piles`, which the component is drawn in, and any
+class its HTML or its script writes:
+
+```jadpo check project=errand-board file=app.css
+.piles {
+    display: grid;
+    gap: var(--size-16);
+}
+```
+
+## Changing how a part is drawn
+<!-- topic: changing-parts -->
+
+A component can draw one part of what Jadpo draws and leave the rest alone.
+`replaces:` says which part, everywhere it would be drawn:
+
+| `replaces:` | What it draws | `takes:` |
+|---|---|---|
+| `Part.card` | A record in a list, a grid, a row that slides or a board. | The records' `Output`. |
+| `Part.row` | A record in [a table](#a-list-as-a-table). | The records' `Output`. |
+| `Part.tag` | A value of an enum, where a page's `show:` names a field that holds one. | The enum. |
+| `Part.price` | What something [costs](#prices), and what it did. | Nothing. |
+| `Part.header` | The top of every page. | Nothing. |
+| `Part.footer` | The foot of every page. | Nothing. |
+
+It has a template and no script. The template says where Jadpo's own pieces go,
+each as `{{ jadpo.<piece> }}`, and the page never names the component.
+
+A card is drawn like this:
 
 ```jadpo fragment
 component MugCard {
@@ -4944,8 +5067,8 @@ component MugCard {
 }
 ```
 
-It has a template, `mug_card.html`, and no script. The template says where
-Jadpo's own pieces go, and writes anything else from `data`:
+Its template is `mug_card.html`, which writes anything that isn't one of Jadpo's
+pieces from `data`:
 
 ```text
 <div class="top">{{ jadpo.photo }}</div>
@@ -4977,8 +5100,8 @@ Jadpo's own pieces go, and writes anything else from `data`:
   reader is told. A piece the page doesn't have is empty.
 - **Each piece is written once, between tags.** It can't go in an attribute, or in
   an element such as a `<p>` or an `<a>` that can't hold it.
-- **[A list as a table](#a-list-as-a-table) has no cards,** so nothing in it is
-  replaced.
+- **[A list as a table](#a-list-as-a-table) has rows and no cards,** and they
+  are replaced with `Part.row`.
 - **`app.css` styles `.component-mug-card`,** which is each card.
 - **If the template fails, Jadpo draws the cards itself,** so people can still use
   the page, and the fault is reported.
@@ -4986,18 +5109,82 @@ Jadpo's own pieces go, and writes anything else from `data`:
 When the pieces aren't enough, draw the whole list with a component of your own,
 named in the page's [`component:`](#its-page).
 
-### Its looks
+### A row of a table
 
-`app.css` can style `.component-piles`, which the component is drawn in, and any
-class its HTML or its script writes:
+Jadpo draws the table and its headings, and the template is one row of it: a
+`<td>` for each column and nothing outside them. The first is what the record is
+called, then come the fields in the page's `show:`, in order, and last the
+buttons when the page has some:
 
-```jadpo check project=errand-board file=app.css
-.piles {
-    display: grid;
-    gap: var(--size-16);
+```text
+<td>{{ jadpo.name }}{{ jadpo.price }}</td>
+<td class="left">{{ jadpo.left }} {{ words.left }}</td>
+<td>{{ jadpo.stage }}</td>
+<td>{{ jadpo.buttons }}</td>
+```
+
+- **Its pieces are `name`, `say`, `photo`, `price` and `buttons`,** as a card's
+  are, and each field in the page's `show:` by its own name, such as
+  `{{ jadpo.left }}`. A field that has one of those five names is written
+  `{{ data.price }}`.
+- **Its cells are counted against every table that lists the type.** Two tables
+  with different columns need an `Output` each.
+- **Jadpo writes each cell's column on it,** so a narrow screen still shows the
+  column's name beside the value, and a screen reader still says it.
+
+### A tag
+
+The component is given the value, and its one piece is `name`, what the
+language files call it:
+
+```jadpo fragment
+component StageTag {
+    replaces: Part.tag
+    takes: OrderStage
 }
 ```
 
+```text
+<i class="dot" data-stage="{{ data }}"></i>{{ jadpo.name }}
+```
+
+`app.css` then styles `.dot[data-stage="late"]`. An enum has one such component
+at most, and every page that shows it uses that.
+
+### A price
+
+There is one for the whole app. Its pieces are `now`, what something costs, and
+`was`, the crossed-out old price, which is empty when there is none:
+
+```text
+{{ jadpo.was }} <b>{{ jadpo.now }}</b>
+```
+
+It is used on a record's page, in lists and tables, and in what a form lists
+before it is sent.
+
+### The header and the footer
+
+There is one of each for the whole app, which needs [`site:`](#a-header-and-footer).
+A header's pieces are `name`, the site's name, `links`, and `search`. A footer's
+are `links` and `languages`:
+
+```text
+<div class="top">
+  {{ jadpo.links }}
+  <strong>{{ jadpo.name }}</strong>
+  {{ jadpo.search }}
+</div>
+```
+
+- **Everything the site has is put somewhere,** so nobody loses the search box or
+  a link because of how a header looks. The compiler says what is missing.
+- **The links still fold behind a menu on a narrow screen,** mark the page that is
+  open, and count what they count.
+- **Jadpo still draws what is around them:** the link past them for keyboards, a
+  notice, a sidebar and the links back up.
+- **They are the same on every page,** so they have words of their own and no
+  `data`.
 
 ## Drawing pages
 <!-- topic: drawing-pages -->
@@ -5999,6 +6186,36 @@ Jadpo's sizes are `--size-4`, `--size-8`, `--size-12`, `--size-14`,
 `--size-16`, `--size-24`, `--size-32`, `--size-48` and `--size-64`, each named
 by its pixels, and `--corner`, how round a corner is.
 
+### Movement
+
+Nothing on a page moves by itself until you ask. `motion:` says what does:
+
+```jadpo check project=motion file=app.jadpo
+application {
+    theme: {
+        motion: {
+            pages: Motion.fade
+            lists: Motion.rise
+            sections: Motion.rise
+        }
+    }
+}
+```
+
+| Line | What moves |
+|---|---|
+| `pages: Motion.fade` | One page fades into the next. A browser that can't do it shows the next page at once. |
+| `lists: Motion.rise` | The rows, cards or table rows of a list come one after another as the page opens. |
+| `sections: Motion.rise` | Each section of [a page of words](#a-front-page) comes as someone scrolls to it. A browser that can't do it shows them in place. |
+
+- **`Motion.rise` comes up into place, and `Motion.fade` only appears.** Pages have
+  `Motion.fade` alone.
+- **It is short:** under half a second for each, and a long list is never waited
+  for.
+- **It needs no script,** and someone who asks their device for less motion sees
+  none of it.
+- **A component's own parts** move with [`data-motion`](#sizes-and-movement).
+
 ### Your own CSS
 
 Write `app.css` beside `app.jadpo`. It is ordinary CSS, for every page the app
@@ -6055,7 +6272,7 @@ classes, which stay the same from release to release:
 | `.done`, `.notice`, `.turns` | What a press did, what every page says above the site's name, and several of those that take turns |
 | `.filters` | What folds a list's search away on a phone |
 | `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
-| `.site`, `.home`, `.nav`, `.foot`, `.groups` | The top of every page, the site's name in it, its links, the foot of every page, and the lists under headings there |
+| `.site`, `.home`, `.nav`, `.icon`, `.foot`, `.groups` | The top of every page, the site's name in it, its links, a link's icon, the foot of every page, and the lists under headings there |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
 | `.map` | A map, or the links there are in its place |
 | `.photos` | Several pictures of a record, and the small ones under them |
@@ -6158,9 +6375,10 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Jadpo's script, on a page that needs it | Built. |
 | A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
-| Drawing the cards of a list yourself (`replaces: Part.card`) | Built. |
+| Drawing cards, a table's rows, tags, prices, the header and the footer yourself (`replaces:`) | Built, in `jadpo dev`, native deployables and Workers. |
+| Fades between pages, and lists and sections that move into place (`motion:`) | Built. |
+| Icons on the links of every page, an app's own pictures in a component, and bars and numbers sized and moved with no script | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
-| Replacing other parts of a page | Not built yet. |
 
 ### Errors
 

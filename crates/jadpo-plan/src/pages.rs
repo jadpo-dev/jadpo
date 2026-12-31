@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
+use jadpo_check::journeys::components::parts::Part;
 use jadpo_check::journeys::{
     Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link, Listing, Look, Next,
     Opens, PageModel, People, Person, Picture, Pressers, Price, Section, Shows, Timeline, Viewer,
@@ -24,11 +25,12 @@ use jadpo_std::http::{
 };
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageBasket, PageBoard, PageButton,
-    PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField, PageFind,
-    PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink, PageLinkCount,
-    PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture, PagePlan,
-    PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite, PageSort,
-    PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail, SignInPage,
+    PageCard, PageChart, PageChecked, PageChoices, PageCounts, PageDialog, PageFact, PageField,
+    PageFind, PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft, PageLink,
+    PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos, PagePicture,
+    PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment, PageSite,
+    PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS, SignInByEmail,
+    SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -207,10 +209,8 @@ pub(crate) fn pages(
 fn served(db: &dyn Db, project: Project, path: &str) -> Option<AppPicture> {
     let bytes = jadpo_check::journeys::picture(db, project, path)?;
     let drawing = jadpo_check::journeys::drawing(&bytes)?;
-    let (name, extension) = path.rsplit('/').next()?.rsplit_once('.')?;
-    let hash = blake3::hash(&bytes).to_hex();
     Some(AppPicture {
-        path: format!("/_jadpo/{}-{}.{extension}", plainly(name), hash.get(..8)?),
+        path: jadpo_check::journeys::served_picture(path, &bytes)?,
         media: drawing.media.to_string(),
         width: drawing.width,
         height: drawing.height,
@@ -223,14 +223,6 @@ fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
     let icon = served(db, project, jadpo_db::SITE_ICON)?;
     let path = icon.path.replace("/_jadpo/icon-", SITE_ICONS);
     Some(AppPicture { path, ..icon })
-}
-
-/// `name` with everything but letters, digits, `-` and `_` left out, so an
-/// address needs nothing of it escaped.
-fn plainly(name: &str) -> String {
-    name.chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .collect()
 }
 
 /// Every picture of its own the app's pages show, each once.
@@ -251,8 +243,38 @@ pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
             }
         }
     }
+    let components = jadpo_check::journeys::components::reads(db, project);
+    let site = jadpo_check::journeys::site(db, project).iter();
+    for path in components
+        .flat_map(|read| &read.pictures)
+        .chain(site.flat_map(|site| &site.pictures))
+    {
+        let held = served(db, project, path);
+        out.extend(held.filter(|held| !out.iter().any(|own| own.path == held.path)));
+    }
     out.extend(site_icon(db, project));
     out
+}
+
+/// The icons of the links on every page: what each is known by in the
+/// page's HTML, and where it is served.
+pub(crate) fn icons(db: &dyn Db, project: Project) -> Vec<(String, String)> {
+    let site = jadpo_check::journeys::site(db, project).as_ref();
+    let mut out: Vec<(String, String)> = Vec::new();
+    for link in site.iter().flat_map(|site| site.links()) {
+        let served = link.icon.as_ref().and_then(|path| {
+            let served = served(db, project, path)?.path;
+            Some((icon_name(&served)?, served))
+        });
+        out.extend(served.filter(|held| !out.contains(held)));
+    }
+    out
+}
+
+/// `basket-1f0c9a2e`, of the icon served at `path`.
+fn icon_name(path: &str) -> Option<String> {
+    let (name, _) = path.strip_prefix("/_jadpo/")?.rsplit_once('.')?;
+    Some(name.to_string())
 }
 
 /// The number of the route `label` names.
@@ -287,7 +309,12 @@ pub(crate) fn enums(
 }
 
 /// What every page has at its top and its foot, when the app says.
-pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<PageSite> {
+pub(crate) fn site(
+    db: &dyn Db,
+    project: Project,
+    table: &RouteTable,
+    [header_drawn, footer_drawn]: [Option<PageCard>; 2],
+) -> Option<PageSite> {
     let site = jadpo_check::journeys::site(db, project).as_ref()?;
     let scope = jadpo_check::translations::SHARED.to_string();
     let words = &analyse(db, project, Name::new(db, scope)).pages;
@@ -326,6 +353,10 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
                         .as_ref()
                         .and_then(|route| number(table, route)),
                     signed_in: link.shown_to.map(|who| who == Viewer::SignedIn),
+                    icon: match &link.icon {
+                        Some(path) => Some(icon_name(&served(db, project, path)?.path)?),
+                        None => None,
+                    },
                     group: link.name.split_once(".links.").and_then(|(group, _)| {
                         let at = site.groups.iter().position(|held| held == group)?;
                         u32::try_from(at).ok()
@@ -354,6 +385,8 @@ pub(crate) fn site(db: &dyn Db, project: Project, table: &RouteTable) -> Option<
         origin: site.origin.clone(),
         name: word("site".to_string())?,
         notice: word("site.notice".to_string()),
+        header_drawn,
+        footer_drawn,
         header: links("header", &site.header)?,
         sidebar: links("sidebar", &site.sidebar)?,
         footer: links("footer", &site.footer)?,
@@ -1248,6 +1281,7 @@ impl Page<'_> {
                 Some(was) => Some((was.clone(), self.entry(&format!("{key}.price.was"))?)),
                 None => None,
             },
+            drawn: self.components.part(Part::Price, ""),
         }))
     }
 
@@ -1273,6 +1307,10 @@ impl Page<'_> {
                     tones: match &ty {
                         Ty::Named(ty) => self.tones(ty),
                         _ => Vec::new(),
+                    },
+                    drawn: match &ty {
+                        Ty::Named(ty) => self.components.part(Part::Tag, ty),
+                        _ => None,
                     },
                 })
             })
@@ -1301,7 +1339,7 @@ impl Page<'_> {
         let lookup = Lookup::new(self.db, self.project);
         Some(PageBoard {
             item,
-            card_drawn: self.components.card(&board.item),
+            card_drawn: self.components.part(Part::Card, &board.item),
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
@@ -1362,7 +1400,8 @@ impl Page<'_> {
         Some(PageList {
             field: rows.field.clone(),
             item,
-            card: self.components.card(&rows.item),
+            card: self.components.part(Part::Card, &rows.item),
+            row: self.components.part(Part::Row, &rows.item),
             laid_out: None,
             each: self.words(&each)?,
             none,
@@ -1599,6 +1638,7 @@ impl Page<'_> {
                     count: None,
                     press: None,
                     signed_in: None,
+                    icon: None,
                     group: None,
                 })
             })
