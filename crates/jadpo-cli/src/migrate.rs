@@ -208,7 +208,7 @@ fn new(call: &Call) -> Reply {
                 model,
                 decisions: &decisions,
                 file: changes,
-                before: before,
+                before,
             };
             let finished = finished(&decide, before, after, migration);
             (decisions, !finished, changes)
@@ -394,7 +394,7 @@ pub(crate) fn plan_swap(loaded: &Loaded, purpose: &str) -> Result<Planned, Box<D
         model,
         decisions: &[],
         file: None,
-        before: before,
+        before,
     };
     let sql = match migration_sql(before, &after, &|need: &Needed| decide.decided(need)) {
         Ok(sql) => sql,
@@ -476,7 +476,7 @@ fn planned_for_check(loaded: &Loaded, problems: &[Diagnostic]) -> Option<Planned
             model: data_model(db, project),
             decisions: &decisions,
             file: loaded.file(&latest.changes_path()),
-            before: before,
+            before,
         };
         if !finished(&decide, before, after, latest) {
             return None;
