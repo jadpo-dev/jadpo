@@ -42,7 +42,10 @@ fn opened(controller: &Controller, node_id: u64) -> SharingCode {
     }
 }
 
-/// `text`, a manual code or a QR code's, as the runtime reads one.
+/// `text`, a manual code or a QR code's, as the runtime reads one. A manual
+/// code names four bits of a discriminator Jadpo draws, so it may find other
+/// tests' devices too: a test pairs by the QR code's unless it is about the
+/// manual one.
 fn code(text: &str) -> Code {
     let parts = setup_code::parse(text).expect("the code reads");
     Code::new(
@@ -155,7 +158,7 @@ fn a_device_shared_again_takes_the_newest_code_alone() {
             (_, other) => panic!("the {which} code: expected a refusal, got {other:?}"),
         }
     }
-    paired_by(&theirs, code(&second.manual), 0x32);
+    paired_by(&theirs, code(&second.qr), 0x32);
     switches(&theirs, 0x32, true);
     switches(&ours, 0x21, false);
 }
@@ -177,7 +180,7 @@ fn a_window_another_opened_is_left_open() {
     let shared = opened(&theirs, 0x31);
     assert!(matches!(share(&ours, 0x21), Shared::WindowOpen));
     let third = controller(true);
-    paired_by(&third, code(&shared.manual), 0x41);
+    paired_by(&third, code(&shared.qr), 0x41);
     for (controller, node_id) in [(&ours, 0x21), (&theirs, 0x31), (&third, 0x41)] {
         switches(controller, node_id, true);
         switches(controller, node_id, false);
@@ -191,7 +194,7 @@ fn a_device_being_changed_is_busy_and_one_that_is_gone_is_unreachable() {
     let (ours, theirs) = (controller(true), controller(true));
     let plug = Device::start("plug", &[]);
     paired(&ours, &plug, 0x21);
-    paired_by(&theirs, code(&opened(&ours, 0x21).manual), 0x31);
+    paired_by(&theirs, code(&opened(&ours, 0x21).qr), 0x31);
     let fail_safe = |seconds: u64| Asking::Invoke {
         endpoint: 0,
         cluster: 0x0030,

@@ -459,10 +459,15 @@ fn a_device_is_found_behind_a_stranger_at_one_of_its_addresses() {
     let [(lamp, name), (plug, _)] = plugs(&fabric, [LAMP, PLUG]);
     let air = Air::new();
     air.register(&name, &[Some(&plug), Some(&lamp)]);
+    // Only the radio leads to it: over IP it would be reached first where the
+    // stranger takes longer to refuse than the radio's head start.
+    air.says.store(true, Ordering::SeqCst);
     let controller = controller_with(fabric, &air);
     assert_eq!(switch(&controller, LAMP, 1), Answered::Done);
     let carried = air.carried();
     assert!(is_on(&controller, LAMP));
     assert!(air.carried() > carried, "through the radio");
+    // The stranger isn't on the radio's network by its own name.
+    air.says.store(false, Ordering::SeqCst);
     assert!(!is_on(&controller, PLUG));
 }

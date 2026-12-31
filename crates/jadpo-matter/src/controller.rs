@@ -60,6 +60,7 @@
 
 use core::num::NonZeroU8;
 use core::pin::pin;
+use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::Arc;
@@ -160,6 +161,12 @@ const CALLS_WAITING: usize = 32;
 /// How long each step waits for a device that has stopped answering,
 /// over what rs-matter's own retransmissions wait.
 const STEP_SECS: u64 = 30;
+
+/// How long a device has at each of its addresses to answer the first message
+/// of a pairing: a little over how long rs-matter goes on sending it. After
+/// that rs-matter spends as long again telling the device that the pairing is
+/// off, which one that never answered needn't hear.
+const ANSWER_SECS: u64 = 11;
 
 /// How long a stopping controller gives a device to disarm.
 const DISARM_SECS: u64 = 8;
@@ -1423,11 +1430,19 @@ impl<C: Crypto> Node<'_, C> {
         // Those the passcode wasn't tried on, asked again once nothing new is
         // found.
         let mut held: pase::Held<Tried> = pase::Held::new();
+        // Those that didn't answer at the addresses tried so far, and the rest
+        // of their addresses: tried one at a time, a search before each, so
+        // that one which is gone doesn't keep the one meant waiting.
+        let mut unanswered: VecDeque<(u64, Vec<Address>)> = VecDeque::new();
         let mut opening = false;
         let session = loop {
             // Something may answer under a new name each time, or always be
             // busy, so all the searches and tries together end too.
-            let due = held.due();
+            let due = if unanswered.is_empty() {
+                held.due()
+            } else {
+                Some(now())
+            };
             let full = tried.len() + nearby.tried() >= DEVICES_TRIED;
             if (now() >= ends || (due.is_none() && (full || now() >= until)))
                 && let Some(ended) = refused.take()
@@ -1454,6 +1469,7 @@ impl<C: Crypto> Node<'_, C> {
                     Err(ended) => return Err(ended),
                 }
             };
+            let mut elsewhere = false;
             let candidates = match found {
                 Some(found) => found,
                 None if now() >= ends => continue,
@@ -1465,7 +1481,13 @@ impl<C: Crypto> Node<'_, C> {
                         until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                         continue;
                     }
-                    None => continue,
+                    None => match unanswered.pop_front() {
+                        Some(device) => {
+                            elsewhere = true;
+                            Found::OnNetwork(vec![device])
+                        }
+                        None => continue,
+                    },
                 },
             };
             self.nearby.set(matches!(candidates, Found::Nearby(_)));
@@ -1501,8 +1523,9 @@ impl<C: Crypto> Node<'_, C> {
             };
             nearby.rest();
             let mut untried = Vec::new();
+            let mut silent = Vec::new();
             match self
-                .open(&candidates, &request.code, ends, &mut untried)
+                .open(&candidates, &request.code, ends, &mut untried, &mut silent)
                 .await
             {
                 Ok(session) => break session,
@@ -1512,12 +1535,21 @@ impl<C: Crypto> Node<'_, C> {
                         let again = untried.iter().find(|(untried, _)| *untried == id);
                         if let Some((_, most)) = again {
                             held.again(&Tried::OnNetwork(id, addrs), now(), *most);
+                        } else if silent.contains(&id)
+                            && let Some((_, rest)) = addrs.split_first()
+                            && !rest.is_empty()
+                        {
+                            unanswered.push_back((id, rest.to_vec()));
                         }
                         if !tried.contains(&id) {
                             tried.push(id);
                         }
                     }
-                    refused = Some(why.ended());
+                    // That one is silent at another address too says nothing
+                    // more, and less than what another device said.
+                    if !elsewhere || why != Unopened::Unanswered {
+                        refused = Some(why.ended());
+                    }
                     until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                 }
             }
@@ -1682,51 +1714,55 @@ impl<C: Crypto> Node<'_, C> {
     }
 
     /// A PASE session with the first device the passcode opens. Each is
-    /// tried at each of its addresses until one answers: a device that
-    /// refuses the passcode isn't asked again, and one it wasn't tried on is
-    /// added to `untried`, with how often it may be asked again. No try
-    /// begins after `ends` but the first.
+    /// tried at the first of its addresses: one that doesn't answer there is
+    /// added to `silent`, and may at its next; one that refuses the passcode
+    /// isn't asked again; and one it wasn't tried on is added to `untried`,
+    /// with how often it may be asked again. No try begins after `ends` but
+    /// the first.
     async fn open(
         &self,
         devices: &[(u64, Vec<Address>)],
         code: &Code,
         ends: std::time::Instant,
         untried: &mut Vec<(u64, usize)>,
+        silent: &mut Vec<u64>,
     ) -> Result<u32, Unopened> {
         let mut worst = Unopened::Unanswered;
         let mut began = false;
         for (id, addrs) in devices {
-            for addr in addrs {
-                if began && std::time::Instant::now() >= ends {
-                    return Err(worst);
+            let Some(addr) = addrs.first() else {
+                continue;
+            };
+            if began && std::time::Instant::now() >= ends {
+                return Err(worst);
+            }
+            began = true;
+            let crypto = pase::Bounded::new(self.crypto);
+            let opening = self.cancellable(
+                STEP_SECS,
+                Exchange::establish_pase(self.matter, &crypto, *addr, *code.passcode),
+            );
+            let nothing = async {
+                Timer::after(Duration::from_secs(ANSWER_SECS)).await;
+                if crypto.derived() {
+                    core::future::pending::<()>().await;
                 }
-                began = true;
-                let crypto = pase::Bounded::new(self.crypto);
-                match self
-                    .cancellable(
-                        STEP_SECS,
-                        Exchange::establish_pase(self.matter, &crypto, *addr, *code.passcode),
-                    )
-                    .await
-                {
-                    Ok(session) => return Ok(session),
-                    Err(Failure::Stopped) => return Err(Unopened::Stopped),
-                    // The device took the request at this address and
-                    // never answered, as one busy pairing with someone
-                    // else may: its other addresses reach the same device,
-                    // so the next device is tried instead (chunk MT3).
-                    Err(Failure::Late) => break,
-                    // Nothing took the request: the device may answer at
-                    // its next address.
-                    Err(Failure::Matter(error)) if error.is_peer_unresponsive() => {}
-                    Err(Failure::Matter(error)) => {
-                        let why = unopened(&error, &crypto);
-                        if let Some(most) = why.asked_again() {
-                            untried.push((*id, most));
-                        }
-                        worst = worst.max(why);
-                        break;
+                Err(Failure::Matter(ErrorCode::TxTimeout.into()))
+            };
+            match futures_lite::future::or(opening, nothing).await {
+                Ok(session) => return Ok(session),
+                Err(Failure::Stopped) => return Err(Unopened::Stopped),
+                // The device answered at this address and then went quiet:
+                // its other addresses reach the same device (chunk MT3).
+                Err(Failure::Late) => {}
+                // Nothing answers here: the device may at its next address.
+                Err(Failure::Matter(error)) if error.is_peer_unresponsive() => silent.push(*id),
+                Err(Failure::Matter(error)) => {
+                    let why = unopened(&error, &crypto);
+                    if let Some(most) = why.asked_again() {
+                        untried.push((*id, most));
                     }
+                    worst = worst.max(why);
                 }
             }
         }

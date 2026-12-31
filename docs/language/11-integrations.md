@@ -12549,9 +12549,11 @@ to add a device.
 1. **Finding the device.** Jadpo looks for the code's discriminator on the
    network (`_matterc._udp`) and over Bluetooth at once. It tries up to 16
    devices with that discriminator, one at a time, those on the network first.
-   One that another code opens, or that doesn't answer within 30 seconds, is
-   passed over. Then it searches for 12 seconds more. If it finds none, the
-   pairing fails for the last one's reason.
+   One that another code opens is passed over. One that doesn't answer has 11
+   seconds at one of its addresses. Jadpo then searches again, and tries what it
+   finds before the silent one's next address. Once every device has been tried,
+   it searches for 12 seconds more. If it finds none, the pairing fails for the
+   last one's reason.
 
    A device can be busy for up to a minute after someone else's pairing with it
    went quiet. Jadpo asks a busy one again up to seven times, after 2 seconds at
