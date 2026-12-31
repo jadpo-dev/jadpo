@@ -132,19 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.7 Leave out what a program doesn't use:** `opus · xhigh` the todo
-  apps' Worker modules are 8.9 MB, 3.4 MB gzipped, over the 3 MB Cloudflare's
-  free plan takes (the paid one takes 10 MB). About 5.9 MB is code, three
-  fifths of it the runtime, value and standard-type crates, and 3.0 MB data,
-  among it 900 KB of Jadpo's own tables, 300 KB of the regular expressions'
-  Unicode tables, 270 KB of HTML entities and 225 KB of time zone data.
-  `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
-  more instructions, so it isn't used. Size costs CPU too: V8 checks all of a
-  module's code each time a Worker starts, about 3.7 ms of CPU a megabyte on
-  an M6, so the golden todo's 6.7 MB take 25 of the 57 ms a start uses, where
-  TypeScript's whole start takes 35. Done when a program that uses none of
-  a feature doesn't carry it, and the todo's module is under 3 MB gzipped
-  with no more CPU a request, measured.
 
 ## Jadpo and TypeScript as an app grows
 

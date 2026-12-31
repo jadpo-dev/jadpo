@@ -278,10 +278,10 @@ async fn run(
         StoreOp::Read(plan) => match match &plan.redis {
             // An entity in Redis (area 6, "Reading and writing entities in
             // Redis"; chunk Q10).
-            Some(redis) => {
+            Some(redis) if crate::parts::REDIS => {
                 crate::boxed(|| crate::redis::read(ctx, plan, redis, json, args, site)).await
             }
-            None => crate::boxed(|| read(ctx, plan, json, args, site)).await,
+            _ => crate::boxed(|| read(ctx, plan, json, args, site)).await,
         } {
             Ok(Found::Value(value)) => Stored::Value(value),
             // A read for exactly one record found none: the failure its
@@ -295,10 +295,10 @@ async fn run(
             Ok(Some(refused)) => Ok(refused),
             Err(stop) => Err(stop),
             Ok(None) => match &plan.redis {
-                Some(redis) => {
+                Some(redis) if crate::parts::REDIS => {
                     crate::boxed(|| crate::redis::write(ctx, plan, redis, json, args, site)).await
                 }
-                None => {
+                _ => {
                     if ctx.trail().is_some() {
                         page_record(ctx, plan, args);
                     }

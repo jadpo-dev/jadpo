@@ -335,8 +335,8 @@ pub async fn refresh(executor: &dyn Executor, host: &dyn Host, now: i64) {
     if let Ok(rows) = database.query_once(READ, &[]).await {
         held.state.borrow_mut().state = Rc::new(State::read(&held.plan, &rows));
     }
-    if !held.trying().is_empty() {
-        crate::analytics::know_visits(executor, host, now).await;
+    if crate::parts::ANALYTICS && !held.trying().is_empty() {
+        crate::boxed(|| crate::analytics::know_visits(executor, host, now)).await;
     }
 }
 
