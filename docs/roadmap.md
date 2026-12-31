@@ -432,6 +432,15 @@ them to be built without waiting for a look at each (2026-12-28).
   map being drawn again, and naming another service.
   Rows: area 22, "A map on a journey or a board, and choosing the map
   service".
+- [ ] **PG19 Speed and accessibility checks on every page** `opus · high`: built:
+  every page Jadpo's own tests draw is opened in Chrome and held to
+  [what area 22 lists](language/22-pages.md#made-for-everyone), and
+  `jadpo check` refuses a component's picture, question or button that has no
+  words. Left: the same check in a browser of an app's own pages, with its
+  `app.css` and scripts, asked for by a command of its own so that no other
+  command needs a browser. Done when an app whose CSS makes text too pale, or
+  whose page scrolls sideways on a phone, is told which page and which element.
+  Rows: area 22, "Checking an app's own pages in a browser".
 
 ## Analytics
 

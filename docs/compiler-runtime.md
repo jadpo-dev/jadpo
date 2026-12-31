@@ -3884,6 +3884,13 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 `crates/jadpo-runtime/tests/page_script/page.test.mjs` and
 `crates/jadpo-cli/tests/page_reports.rs`.
 
+**Speed and accessibility of pages** (area 22, "Made for everyone"; chunk
+PG19). `crates/jadpo-cli/tests/page_quality.rs` keeps each page a test is sent
+(`drawn`) and has `page_quality/check.mjs` open them all in Chrome at the
+test's end (`hold`); one of its tests plants a fault of each kind. In a
+component's template, `journeys/components/read_aloud.rs` finds what has no words
+among the elements `template.rs` reads.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each

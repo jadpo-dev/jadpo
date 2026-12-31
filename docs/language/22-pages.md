@@ -4729,6 +4729,8 @@ one of the component's words.
 - **Every element is closed where it was opened,** in each `if` and `for`.
 - **No `script`, `style` or `form`,** nor a `main` or an `h1`, which are the
   page's own. The page draws its title and its `say:` above the component.
+- **Everything has words.** A picture, a question or a button with nothing for a
+  screen reader to say is [refused](#what-you-draw-yourself).
 
 ### A photo in a component
 
@@ -6469,6 +6471,60 @@ For a size or colour you need only once, name it in `theme:` and use the name.
 For a part of a page Jadpo can't draw, write
 [a component](#an-apps-own-components).
 
+## Made for everyone
+<!-- topic: made-for-everyone -->
+
+A page has to work for someone who can't see it, who uses a keyboard, or who is
+on a phone with a poor signal. Jadpo sees to that for what it draws, and the
+compiler checks part of what you draw yourself.
+
+### What Jadpo draws
+
+Every kind of page Jadpo draws is opened in Chrome whenever Jadpo changes, at a
+phone's width in light colours and a desktop's in dark. A change is refused when
+one of them:
+
+- has a fault that [axe](https://github.com/dequelabs/axe-core) finds, such as
+  text too pale to read, or an answer with no label. Its menus, dialogs and
+  folded parts are opened too.
+- scrolls sideways, down to 320 pixels wide
+- is over 60 KB compressed, with no pictures or scripts counted
+- waits for a script or a style sheet before it is drawn, or loads anything from
+  another site
+- has a picture with no room kept for it, so the page would move as it arrives
+
+### What you draw yourself
+
+In a component's template the compiler refuses these, as
+[`component.name_missing`](../errors/component.name_missing.md):
+
+| What | What gives it words |
+|---|---|
+| An `img` | `alt`. Write `alt=""` for one that only decorates. |
+| An `input`, `select` or `textarea` | A `label` with words, or `aria-label`. A `placeholder` isn't enough, since it goes as someone types. |
+| A `button`, a link or a `summary` | The words in it, a picture in it with an `alt`, or `aria-label`. |
+
+Anything with `hidden` or `aria-hidden="true"` is left alone, since nobody meets
+it until your script shows it.
+
+Two more are refused as
+[`component.template_invalid`](../errors/component.template_invalid.md):
+
+- **A `tabindex` above 0,** which a keyboard would come to before everything else
+  on the page
+- **More than 1,000 KB of the app's own pictures loaded at once.** Add
+  `loading="lazy"` to those lower down the page, and a browser fetches each as
+  someone nears it.
+
+### What isn't checked
+
+- **What `app.css` and your scripts do** to colours, sizes and the keyboard. Only
+  [your brand colour](#your-brand-colour) is adjusted to stay readable.
+- **Whether words make sense.** `alt="picture"` passes.
+- **How long a page takes,** which depends on your data and where the app runs.
+
+So try each page you change with a keyboard alone, and with a screen reader.
+
 ## What is built
 <!-- topic: pages-built -->
 
@@ -6538,12 +6594,15 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Drawing cards, a table's rows, tags, prices, the header and the footer yourself (`replaces:`) | Built, in `jadpo dev`, native deployables and Workers. |
 | Fades between pages, and lists and sections that move into place (`motion:`) | Built. |
 | Icons on the links of every page, an app's own pictures in a component, and bars and numbers sized and moved with no script | Built. |
+| Pictures, questions and buttons in a component that have no words, refused | Built. |
+| Checking an app's own pages in a browser | Not built yet. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
 
 ### Errors
 
 - [`component.declaration_invalid`](../errors/component.declaration_invalid.md)
 - [`component.file_missing`](../errors/component.file_missing.md)
+- [`component.name_missing`](../errors/component.name_missing.md)
 - [`component.script_invalid`](../errors/component.script_invalid.md)
 - [`component.template_invalid`](../errors/component.template_invalid.md)
 - [`component.unused`](../errors/component.unused.md)

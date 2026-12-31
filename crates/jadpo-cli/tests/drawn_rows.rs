@@ -249,4 +249,5 @@ fn a_rows_button_acts_on_that_row() {
         &[("_press".to_string(), "each.pack".to_string())],
     );
     assert_eq!(sent.status, 400);
+    crate::page_quality::hold();
 }

@@ -367,6 +367,7 @@ fn jadpo_dev_signs_a_member_of_staff_in_with_google_through_the_chooser() {
     // The accounts outlast the session.
     let kept = std::fs::read_to_string(root.join("build/dev/accounts.json")).expect("kept");
     assert!(kept.contains("ann@desk.example"), "{kept}");
+    crate::page_quality::hold();
 }
 
 /// Jadpo's own sign-in page offers the company (area 22, "Signing in from a
@@ -494,4 +495,5 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
         "{}",
         page.body()
     );
+    crate::page_quality::hold();
 }

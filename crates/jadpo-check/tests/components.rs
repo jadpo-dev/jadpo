@@ -346,6 +346,117 @@ fn a_template_s_shares_movements_and_pictures_are_ones_there_are() {
     );
 }
 
+/// Each picture, question and thing to press has words for someone who can't
+/// see it, and what has them already is left alone.
+#[test]
+fn what_a_template_draws_has_words() {
+    for (to, message) in [
+        (
+            "<img src=\"/a.png\">",
+            "This picture says nothing to someone who can't see it",
+        ),
+        (
+            "<input name=\"of\">",
+            "Nothing says what this `<input>` is for",
+        ),
+        (
+            "<input name=\"of\" placeholder=\"Of\">",
+            "Nothing says what this `<input>` is for",
+        ),
+        (
+            "<label for=\"a\">Of</label><input id=\"b\">",
+            "Nothing says what this `<input>` is for",
+        ),
+        (
+            "<label for=\"a\"></label><select id=\"a\"></select>",
+            "Nothing says what this `<select>` is for",
+        ),
+        (
+            "<label><textarea></textarea></label>",
+            "Nothing says what this `<textarea>` is for",
+        ),
+        (
+            "<button type=\"button\"></button>",
+            "This `<button>` has no words",
+        ),
+        (
+            "<button aria-label=\"\"> </button>",
+            "This `<button>` has no words",
+        ),
+        (
+            "<button><span aria-hidden=\"true\">x</span></button>",
+            "This `<button>` has no words",
+        ),
+        (
+            "<button><img src=\"/a.png\" alt=\"\"></button>",
+            "This `<button>` has no words",
+        ),
+        (
+            "<a href=\"/piles/{{ pile.id }}\"><i></i></a>",
+            "This `<a>` has no words",
+        ),
+        (
+            "<details><summary></summary>x</details>",
+            "This `<summary>` has no words",
+        ),
+        ("<input type=\"button\">", "This `<input>` has no words"),
+    ] {
+        let found = of(TEMPLATE, TITLE, &format!("{TITLE}{to}"));
+        assert_eq!(
+            found,
+            [format!("component.name_missing: {message}")],
+            "{to}"
+        );
+    }
+    for to in [
+        "<img src=\"/a.png\" alt=\"\">",
+        "<img src=\"/a.png\" role=\"presentation\">",
+        "<label>Of <input name=\"of\"></label>",
+        "<label for=\"a\">{{ pile.title }}</label><input id=\"a\">",
+        "<label for=\"a-{{ pile.id }}\">Of</label><input id=\"a-{{ pile.id }}\">",
+        "<input type=\"hidden\" name=\"of\"><input type=\"submit\">",
+        "<input aria-label=\"{{ pile.title }}\"><input aria-labelledby=\"pile-{{ pile.id }}\">",
+        "<button><b>{{ pile.title }}</b></button>",
+        "<button><img src=\"/a.png\" alt=\"Tidy\"></button>",
+        "<button aria-label=\"Tidy\"><i></i></button>",
+        // The script shows it, and may name it.
+        "<button hidden></button><div aria-hidden=\"true\"><img src=\"/a.png\"></div>",
+        "<a id=\"top\"></a>",
+        "{{ if (pile.title == \"x\") }}<button>x</button>{{ else }}<button>y</button>{{ /if }}",
+    ] {
+        let found = of(TEMPLATE, TITLE, &format!("{TITLE}{to}"));
+        assert_eq!(found, Vec::<String>::new(), "{to}");
+    }
+    assert_eq!(
+        of(TEMPLATE, "tabindex=\"0\"", "tabindex=\"2\""),
+        ["component.template_invalid: `tabindex=\"2\"` moves this ahead of the whole page"]
+    );
+}
+
+/// What a component has a page load before anyone scrolls is at most as much
+/// as one large picture; a picture shown twice is sent once.
+#[test]
+fn a_component_loads_only_so_much_at_once() {
+    let picture = |size: usize| {
+        let filler = "x".repeat(size);
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 3\"><!--{filler}--></svg>"
+        )
+    };
+    let (shed, gate) = (picture(700_000), picture(600_000));
+    let mut files = FILES.to_vec();
+    files.push(("domains/errands/pictures/shed.svg", &shed));
+    files.push(("domains/errands/pictures/gate.svg", &gate));
+    let shown = |gate: &str| {
+        let shed = "<img src=\"shed.svg\" alt=\"\">";
+        let to = format!("{TITLE}{shed}{shed}<img src=\"gate.svg\" alt=\"\"{gate}>");
+        changed(&files, &[(TEMPLATE, TITLE, &to)])
+    };
+    let heavy = "component.template_invalid: `Piles` loads 1301 KB of pictures at once, and the most is 1,000 KB";
+    assert_eq!(shown(""), [format!("{TEMPLATE} {heavy}")]);
+    assert_eq!(shown(" loading=\"lazy\""), Vec::<String>::new());
+}
+
 const PAGE: &str = "domains/errands/pages/see_board.jadpo";
 const ROW: &str = "<li data-errand=\"{{ errand.id }}\"";
 const TITLE: &str = "<h2 id=\"pile-{{ pile.id }}\">{{ pile.title }}</h2>";

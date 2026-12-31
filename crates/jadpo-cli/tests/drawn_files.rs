@@ -760,4 +760,5 @@ fn jadpo_dev_takes_a_file_from_a_page() {
         held: &|| files_under(&root.join(".jadpo")),
         read: &|url| send("GET", url, &[], "").2,
     });
+    crate::page_quality::hold();
 }

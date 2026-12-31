@@ -368,6 +368,7 @@ fn a_table_s_rows_are_the_app_s_under_jadpo_s_headings() {
         "{html}"
     );
     assert!(rows[1].contains(&format!("\"Stock\">{FEW}")), "{html}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -378,6 +379,7 @@ fn a_record_s_price_and_tag_are_the_app_s_too() {
         "{html}"
     );
     assert!(html.contains(&format!("<dd>{FEW}</dd>")), "{html}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -405,4 +407,5 @@ fn every_page_has_the_app_s_header_and_footer() {
         // The way past it all is still first.
         assert!(html.contains("<a class=\"skip\" href=\"#main\">"), "{html}");
     }
+    crate::page_quality::hold();
 }

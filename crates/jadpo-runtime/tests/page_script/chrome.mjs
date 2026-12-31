@@ -117,7 +117,7 @@ export async function launch() {
       async open(url) {
         const before = loads;
         await call('Page.navigate', { url });
-        await until(() => loads > before, `${url} to load`);
+        await until(() => loads > before, `${url} to load`, 60_000);
       },
       async loaded(work) {
         const before = loads;
