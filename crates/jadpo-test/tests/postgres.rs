@@ -1278,8 +1278,10 @@ fn what_runs_left_long_ago_is_dropped() {
     server.admin(&format!("DROP DATABASE \"{new}\"")).unwrap();
 }
 
-/// How many sessions a server has of the databases `names`, read each
-/// millisecond until `done`: the most at once.
+/// How many clients' sessions a server has of the databases `names`, read
+/// each millisecond until `done`: the most at once. PostgreSQL lists its own
+/// workers beside them, such as one vacuuming a database, and those are no
+/// part of what an app opens.
 fn most_sessions(names: &[String], done: &std::sync::atomic::AtomicBool) -> i64 {
     let runtime = Runtime::new().unwrap();
     let watcher = postgres(&server().create_database("watcher").unwrap()).unwrap();
@@ -1289,7 +1291,8 @@ fn most_sessions(names: &[String], done: &std::sync::atomic::AtomicBool) -> i64 
         while !done.load(std::sync::atomic::Ordering::SeqCst) {
             let read = rows(
                 &watcher,
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = ANY($1)",
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = ANY($1) \
+                 AND backend_type = 'client backend'",
                 &[SqlValue::Array(SqlType::Text, names.clone())],
             )
             .await;
