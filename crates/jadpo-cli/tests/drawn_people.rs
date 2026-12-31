@@ -382,14 +382,17 @@ impl Served {
             address: Some("10.0.0.1".into()),
             ..Request::default()
         };
-        let answered = self.runtime.block_on(serve_request(
-            &self.program.app(),
-            &self.program,
-            &self.host,
-            &self.worker,
-            &request,
-        ));
-        crate::page_quality::drawn(path, &String::from_utf8_lossy(&answered.body));
+        let ask = |request: &Request| {
+            self.runtime.block_on(serve_request(
+                &self.program.app(),
+                &self.program,
+                &self.host,
+                &self.worker,
+                request,
+            ))
+        };
+        let answered = ask(&request);
+        crate::page_quality::answered(request, &answered.body, ask);
         answered
     }
 

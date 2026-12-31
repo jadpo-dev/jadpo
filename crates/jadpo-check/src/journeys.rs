@@ -62,12 +62,12 @@ pub use at_once::{AtOnce, Becomes};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};
-pub use every_page::{PLACES, Site, has_site, searched_by, site, site_on, site_problems};
+pub use every_page::{PLACES, Site, has_site, searched_on, site, site_on, site_problems};
 pub use form::{Choices, FieldModel, FileModel, FormModel, Rows, StepModel};
 pub use front::{Drawing, Picture, Section, drawing, picture, served_picture, unused_pictures};
 pub use general::{
     Count, Layout, LeadsOut, Link, Listing, Opens, PageModel, PageRead, Photos, Price, Shows,
-    Viewer, chosen_at, is_text, leads_out, models, pages_in, pages_on,
+    Viewer, chosen_at, is_text, leads_out, models, models_on, pages_in, pages_on,
 };
 pub use leave::LeaveModel;
 pub use people::{People, Person, Pressers};
@@ -378,16 +378,23 @@ pub fn any_leads_out(db: &dyn Db, project: Project, what: LeadsOut) -> bool {
         fields.any(|field| general::leads_out(&lookup, &field.declared) == Some(what))
     };
     models(db, project).any(|page| page.facts().iter().any(|(of, name)| leads(of, name)))
-        || project.files(db).iter().any(|file| {
-            journeys_in(db, project, *file).iter().any(|read| {
-                read.model.as_ref().is_some_and(|model| {
-                    model.facts.iter().any(|name| leads(&model.output, name))
-                        || model.rows.as_ref().is_some_and(|rows| {
-                            rows.facts.iter().any(|name| leads(&rows.item, name))
-                        })
-                })
-            })
+        || every_journey(db, project).any(|model| {
+            model.facts.iter().any(|name| leads(&model.output, name))
+                || model
+                    .rows
+                    .as_ref()
+                    .is_some_and(|rows| rows.facts.iter().any(|name| leads(&rows.item, name)))
         })
+}
+
+/// Every journey of the project that reads, as each platform it is on has it.
+pub fn every_journey(db: &dyn Db, project: Project) -> impl Iterator<Item = &JourneyModel> {
+    let each = platforms::platforms(db, project).iter();
+    each.flat_map(move |platform| {
+        let files = project.files(db).iter();
+        files.flat_map(move |file| journeys_on(db, project, *file, *platform))
+    })
+    .filter_map(|read| read.model.as_deref())
 }
 
 /// Whether any page has a map.
@@ -432,12 +439,7 @@ pub fn any_asks(db: &dyn Db, project: Project) -> bool {
 pub fn signs_in(db: &dyn Db, project: Project) -> bool {
     let identity = crate::identity::identity(db, project);
     (identity.magic_link_routes().is_some() || !identity.providers.is_empty())
-        && (models(db, project).next().is_some()
-            || project.files(db).iter().any(|file| {
-                journeys_in(db, project, *file)
-                    .iter()
-                    .any(|read| read.model.is_some())
-            }))
+        && (models(db, project).next().is_some() || every_journey(db, project).next().is_some())
 }
 
 /// Whether any page has a button that leaves for another site.
@@ -469,13 +471,9 @@ pub fn any_filters(db: &dyn Db, project: Project) -> bool {
 
 fn any_button(db: &dyn Db, project: Project, is: impl Fn(&ButtonModel) -> bool) -> bool {
     models(db, project).any(|page| page.buttons().any(&is))
-        || project.files(db).iter().any(|file| {
-            journeys_in(db, project, *file).iter().any(|read| {
-                read.model.as_ref().is_some_and(|model| {
-                    let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
-                    buttons.any(&is)
-                })
-            })
+        || every_journey(db, project).any(|model| {
+            let mut buttons = model.stages.iter().flat_map(|stage| &stage.buttons);
+            buttons.any(&is)
         })
 }
 

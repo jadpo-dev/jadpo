@@ -4,10 +4,10 @@
 
 use std::borrow::Cow;
 
-use jadpo_std::email::escape_html;
 use jadpo_std::http::RouteTable;
-use jadpo_std::pages::PageSite;
 
+use super::frame::Languages;
+use super::html::{Esc, put};
 use super::magic_links::{cookie_value, locale_named, site_path};
 use super::pages::{ELSEWHERE, form, redirect, tag};
 use super::{App, BODY_LIMIT, INVALID_REQUEST, REQUEST_TOO_LARGE, Request, Response};
@@ -15,14 +15,14 @@ use super::{identity, runtime_failure};
 use crate::ctx::Ctx;
 
 /// Where a choice is sent.
-const PICKED: &str = "/_jadpo/language";
+pub(super) const PICKED: &str = "/_jadpo/language";
 /// `__Host-` has browsers take it from this site alone.
 const COOKIE: &str = "__Host-jadpo_language";
 /// A year, in seconds.
 const KEPT: u32 = 31_536_000;
 
-const TO: &str = "to";
-const BACK: &str = "back";
+pub(super) const TO: &str = "to";
+pub(super) const BACK: &str = "back";
 
 /// The languages `request` asks for: the one that was picked, ahead of those
 /// the browser says.
@@ -38,27 +38,25 @@ pub(super) fn wanted(request: &Request) -> Option<Cow<'_, str>> {
     })
 }
 
-/// The list, for the foot of the page at `here`; empty when there is only
-/// one language.
-pub(super) fn list(site: &PageSite, called: &str, locale: u32, here: &str) -> String {
-    if site.languages.is_empty() {
-        return String::new();
-    }
-    let mut out = format!(
-        "<form method=\"post\" action=\"{PICKED}\" class=\"languages\" aria-label=\"{called}\"><input type=\"hidden\" name=\"{BACK}\" value=\"{}\">",
-        escape_html(here)
+/// The list, for the foot of the page at `here`.
+pub(super) fn list(out: &mut String, held: &Languages<'_>, here: &str) {
+    put!(out, "<form method=\"post\" action=\"", PICKED);
+    put!(
+        out,
+        "\" class=\"languages\" aria-label=\"",
+        Esc(&held.called)
     );
-    for (each, name) in &site.languages {
-        let (tag, name) = (tag(*each), escape_html(name));
-        let now = match *each == locale {
-            true => " aria-current=\"true\"",
-            false => "",
-        };
-        out.push_str(&format!(
-            "<button type=\"submit\" name=\"{TO}\" value=\"{tag}\" lang=\"{tag}\"{now}>{name}</button>"
-        ));
+    put!(out, "\"><input type=\"hidden\" name=\"", BACK);
+    put!(out, "\" value=\"", Esc(here), "\">");
+    for (tag, name, now) in &held.all {
+        put!(out, "<button type=\"submit\" name=\"", TO, "\" value=\"");
+        put!(out, *tag, "\" lang=\"", *tag, "\"");
+        if *now {
+            out.push_str(" aria-current=\"true\"");
+        }
+        put!(out, ">", Esc(*name), "</button>");
     }
-    out + "</form>"
+    out.push_str("</form>");
 }
 
 /// Whether `request` picks a language.

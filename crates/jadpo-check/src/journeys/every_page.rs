@@ -357,11 +357,7 @@ pub(super) fn held(entry: &ast::Member) -> Option<ast::Member> {
 
 /// The answer that is typed on the page at `address`: the one text its
 /// `find_by:` asks for. `None` when it isn't clear which that is.
-pub fn searched_by(db: &dyn Db, project: Project, address: &[Segment]) -> Option<String> {
-    searched_on(db, project, address, Platform::Web)
-}
-
-fn searched_on(
+pub fn searched_on(
     db: &dyn Db,
     project: Project,
     address: &[Segment],

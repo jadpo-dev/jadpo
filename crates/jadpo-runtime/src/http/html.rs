@@ -12,7 +12,7 @@ use super::pages::{Body, PRESS, REFUSED_HERE};
 use super::parts::{
     After, Asked, At, Basket, Been, Button, Buttons, Choice, Column, Count, Fact, File, Find, Form,
     Held, Image, Kind, Line, Link, Map, Name, Order, Page, Part, Picture, Place, Price, Question,
-    Room, Row, Rows, Said, Section, Shot, Table, Waiting,
+    Room, Row, Rows, Said, Script, Section, Shot, Table, Waiting,
 };
 use super::{chart, map};
 
@@ -112,13 +112,39 @@ pub(super) fn body(page: Page<'_>) -> Body {
         about: escaped(&page.about),
         above,
         title: escaped(&page.title),
-        inside: drawn(|out| parts(out, &page.inside)),
+        inside: drawn(|out| {
+            parts(out, &page.inside);
+            for (press, after) in &page.after {
+                then(out, press, |out| {
+                    put!(out, "<h1>", Esc(&after.title), "</h1>");
+                    parts(out, &after.inside);
+                });
+            }
+        }),
         card: page.card,
-        main: page.main,
+        main: scripted(&page.script),
+        data: None,
     }
 }
 
-pub(super) fn parts(out: &mut String, all: &[Part<'_>]) {
+/// What a page with something for its script to do says on its `main`: its
+/// buttons are sent without leaving it, so it goes on listening where it
+/// hears of changes and holds the presses it has kept.
+fn scripted(script: &Script) -> String {
+    drawn(|out| {
+        if script.presses {
+            out.push_str(" data-press");
+            if let Some(token) = &script.csrf {
+                put!(out, " data-csrf=\"", Esc(token), "\"");
+            }
+        }
+        if let Some(address) = &script.live {
+            put!(out, " data-start=\"live\" data-live=\"", Esc(address), "\"");
+        }
+    })
+}
+
+fn parts(out: &mut String, all: &[Part<'_>]) {
     for one in all {
         part(out, one);
     }
@@ -181,7 +207,7 @@ fn part(out: &mut String, part: &Part<'_>) {
             Esc(words),
             "</a></p>"
         ),
-        Part::Own(html) => out.push_str(html),
+        Part::Own(own) => out.push_str(&own.html),
         Part::Facts(held) => facts(out, held),
         Part::Folded {
             layout,
@@ -576,7 +602,7 @@ fn after(out: &mut String, held: &[After<'_>], row: &dyn Fn(&mut String, &Row<'_
 }
 
 /// What the page's script finds by the button it is for.
-pub(super) fn then(out: &mut String, press: &str, inside: impl FnOnce(&mut String)) {
+fn then(out: &mut String, press: &str, inside: impl FnOnce(&mut String)) {
     put!(out, "<template data-then=\"", press, "\">");
     inside(out);
     out.push_str("</template>");
@@ -1353,7 +1379,7 @@ fn question(out: &mut String, held: &Question) {
         && out.ends_with(FIELDSET_END)
     {
         out.truncate(out.len() - FIELDSET_END.len());
-        put!(out, *element, FIELDSET_END);
+        put!(out, element.html.as_str(), FIELDSET_END);
     }
     if held.high {
         out.push_str("</div>");

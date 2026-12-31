@@ -412,12 +412,7 @@ pub fn words(
 pub fn drawn_by(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> Vec<Key> {
     let pages =
         super::models(db, project).filter_map(|page| Some((page.load.as_ref()?, &page.component)));
-    let journeys = || {
-        let files = project.files(db).iter();
-        files
-            .flat_map(|file| super::journeys_in(db, project, *file))
-            .filter_map(|read| read.model.as_ref())
-    };
+    let journeys = || super::every_journey(db, project);
     let forms = journeys().filter_map(|journey| journey.form.as_ref());
     let questions = forms
         .filter(|form| served(&form.on_submit))

@@ -561,6 +561,7 @@ mod tests {
                 failures: &[],
                 json: JsonCodecs::NONE,
                 entries: Some(entries),
+                apps: &[],
             }
         }
 
@@ -651,6 +652,7 @@ mod tests {
                 failures: &[],
                 json: JsonCodecs::NONE,
                 entries: None,
+                apps: &[],
             }
         }
 

@@ -33,7 +33,7 @@ use jadpo_std::{LocalePlan, Runs};
 use jadpo_value::Validator;
 use jadpo_value::shape::Shape;
 
-use crate::http::{App, MapLibrary, Routes};
+use crate::http::{App, AppRoutes, MapLibrary, Routes};
 use crate::{JsonCodecs, Started};
 
 /// A runtime plan loaded on one thread: see the module.
@@ -46,6 +46,8 @@ pub struct Loaded {
     /// The trie of the route table's routes, health's paths and the
     /// webhooks', built once as the plan is loaded (chunk 8.1k).
     routes: Routes,
+    /// What an app is answered from where its platform's pages differ.
+    apps: Vec<AppRoutes>,
     font: Option<&'static [u8]>,
     script: Option<&'static str>,
     map: Option<&'static MapLibrary>,
@@ -81,15 +83,29 @@ impl Loaded {
     /// [`Loaded::compile`] made from it, on this thread or another.
     pub fn sharing(plan: Arc<RuntimePlan>, validators: Arc<[Validator]>) -> Loaded {
         let shapes = plan.shapes.iter().map(Shape::new).collect();
-        let mut routes = Routes::new(&plan.routes, &plan.providers.webhooks);
-        if let Some(reader) = &plan.events.erasure.reader {
-            routes = routes.with_erasure_log(&reader.path);
-        }
+        let trie = |table: &RouteTable| {
+            let routes = Routes::new(table, &plan.providers.webhooks);
+            match &plan.events.erasure.reader {
+                Some(reader) => routes.with_erasure_log(&reader.path),
+                None => routes,
+            }
+        };
+        let routes = trie(&plan.routes);
+        let apps = plan.routes.apps.iter().map(|own| {
+            let table = plan.routes.on(own);
+            AppRoutes {
+                platform: own.platform.clone(),
+                routes: trie(&table),
+                table,
+            }
+        });
+        let apps = apps.collect();
         Loaded {
             plan,
             validators,
             shapes,
             routes,
+            apps,
             font: None,
             script: None,
             map: None,
@@ -149,6 +165,7 @@ impl Loaded {
             flags: Some(&plan.flags),
             routes: Some(&plan.routes),
             trie: Some(&self.routes),
+            apps: &self.apps,
             font: self.font,
             script: self.script,
             map: self.map,
@@ -204,6 +221,8 @@ pub struct Plan<'a> {
     /// webhooks' (chunk 8.1k), which [`Loaded`] builds with the plan:
     /// what [`Plan::app`] finds a request's route in.
     pub trie: Option<&'a Routes>,
+    /// The same for each platform whose pages differ from the web's.
+    pub apps: &'a [AppRoutes],
     /// The typeface its pages are drawn with ([`crate::http::FONT`]), in a
     /// program that draws any.
     pub font: Option<&'static [u8]>,
@@ -297,6 +316,7 @@ impl Plan<'static> {
         flags: None,
         routes: None,
         trie: None,
+        apps: &[],
         font: None,
         script: None,
         map: None,
@@ -414,6 +434,7 @@ impl<'a> Plan<'a> {
             failures: self.failures,
             json: self.json,
             entries: None,
+            apps: self.apps,
         }
     }
 

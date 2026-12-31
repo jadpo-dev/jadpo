@@ -1,6 +1,8 @@
 // Holds pages Jadpo drew to being quick to load and usable by everyone
 // (area 22, "Made for everyone"). It is given a folder of them,
-// opens each in a headless Chrome and prints what is wrong with it.
+// opens each in a headless Chrome and prints what is wrong with it. A page
+// with a .json file beside it, what an app that asks is told, says the same in
+// both ("A page as data").
 //
 // Nothing here is timed, so a busy machine changes no answer: what makes a
 // page slow is counted instead (what it is sent, what it waits for, what
@@ -150,12 +152,73 @@ async function reached() {
   return [...wrong.values()];
 }
 
+/** Where a page drawn as `html` and what an app is told of it, `data`, differ. */
+function told(html, data) {
+  const wrong = [];
+  // A file's address is signed anew each time, for as long as it says.
+  const plain = (text) => text.replace(/(\/files\/[^/\s]+\/)[\w.~%-]+/g, '$1').replace(/\s+/g, ' ').trim();
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  // What the page's script puts in place of a part as a button is pressed.
+  const whole = [doc.documentElement];
+  for (const root of whole) whole.push(...[...root.querySelectorAll('template')].map(({ content }) => content));
+
+  const all = [];
+  const shown = [];
+  // What isn't for its reader, and what is told of it elsewhere.
+  const unseen = new Set(['kind', 'url', 'to', 'page', 'language', 'file', 'given', 'component', 'drawn_by', 'laid_out', 'tone', 'look', 'press', 'sends', 'name', 'value', 'at', 'accept', 'question', 'opens', 'live', 'latitude', 'longitude', 'range', 'sorted', 'sorts', 'elsewhere', 'home', 'across', 'up', 'ends', 'most', 'goes_on', 'over']);
+  const walk = (held, key) => {
+    if (held && typeof held === 'object') {
+      for (const [name, one] of Object.entries(held)) {
+        if (Array.isArray(held)) walk(one, key);
+        // What a component of the app's own draws, it may leave out.
+        else walk(one, held.drawn_by ? 'drawn_by' : unseen.has(key) ? key : name);
+      }
+      return;
+    }
+    all.push(plain(String(held)));
+    if (typeof held !== 'string' || unseen.has(key)) return;
+    shown.push(...held.split('\n').map((line) => [key, plain(line)]));
+  };
+  walk(data, '');
+  const exact = new Set(all);
+  const has = (text) => exact.has(text) || all.some((one) => one.includes(text));
+
+  // An app's own component says what it likes, and a browser alone has a
+  // menu to open, a link past it, small pictures to go to, a map's credit, and
+  // a newer page to load.
+  const own = '[class^="component-"], [class*=" component-"], .skip, .opens.menu > summary, .photos > ul, .map > small, [data-notice], .filters > summary > span, script, style, title';
+  const outside = (el) => !el?.closest(own);
+  const seen = [];
+  for (const root of whole) {
+    const texts = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = plain(texts.currentNode.data);
+      seen.push(text);
+      if (text && outside(texts.currentNode.parentElement) && !has(text)) wrong.push(`an app isn't told the words: ${text}`);
+    }
+    for (const el of root.querySelectorAll('*')) seen.push(...[...el.attributes].map(({ value }) => plain(value)));
+    for (const el of root.querySelectorAll('a[href]')) {
+      if (outside(el) && !exact.has(plain(el.getAttribute('href')))) wrong.push(`an app isn't told of the link: ${el.outerHTML.slice(0, 160)}`);
+    }
+    for (const el of root.querySelectorAll('[name]:is(input, select, textarea, button)')) {
+      if (outside(el) && !exact.has(el.name)) wrong.push(`an app isn't told of the answer: ${el.outerHTML.slice(0, 160)}`);
+      if (outside(el) && el.type === 'submit' && !exact.has(plain(el.value))) wrong.push(`an app isn't told of the press: ${el.outerHTML.slice(0, 160)}`);
+    }
+  }
+  const page = seen.join('\n');
+  for (const [key, text] of shown) {
+    if (!page.includes(text)) wrong.push(`a browser isn't told the ${key}: ${text}`);
+  }
+  return [...new Set(wrong)];
+}
+
 const SCREENS = [
   { name: 'a phone in the light', width: 390, height: 844, scheme: 'light' },
   { name: 'a wide screen in the dark', width: 1280, height: 800, scheme: 'dark' },
 ];
 
 const folder = process.argv[2];
+const data = (name) => name.replace(/html$/, 'json');
 const names = readdirSync(folder).filter((name) => name.endsWith('.html')).sort();
 if (!names.length) throw new Error(`no pages in ${folder}`);
 const script = await axe();
@@ -190,6 +253,10 @@ try {
       });
       await tab.open(`${origin}/${name}`);
       await tab.see('document.fonts.ready.then(() => true)');
+      if (width === 390 && existsSync(join(folder, data(name)))) {
+        const [html, asked] = [name, data(name)].map((one) => readFileSync(join(folder, one), 'utf8'));
+        say(await tab.see(`(${told})(${JSON.stringify(html)}, ${asked})`), 'an app');
+      }
       say(await tab.see(`(${loads})()`), where);
       say(await tab.see(`(${sideways})()`), where);
       await tab.call('Runtime.evaluate', { expression: script });

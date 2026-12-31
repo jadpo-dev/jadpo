@@ -207,6 +207,7 @@ fn read(request: &Request) -> String {
         failures: &[],
         json: crate::JsonCodecs::NONE,
         entries,
+        apps: &[],
     };
     let number = ROUTES
         .iter()

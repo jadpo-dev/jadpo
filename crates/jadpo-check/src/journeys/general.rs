@@ -393,12 +393,14 @@ pub fn pages_on(db: &dyn Db, project: Project, file: File, platform: Platform) -
     out
 }
 
-/// Every page of the project that reads, as the web has it.
+/// Every page of the project that reads, as each platform it is on has it.
 pub fn models(db: &dyn Db, project: Project) -> impl Iterator<Item = &Arc<PageModel>> {
-    models_on(db, project, Platform::Web)
+    let each = platforms::platforms(db, project).iter();
+    each.flat_map(move |platform| models_on(db, project, *platform))
 }
 
-fn models_on(
+/// The same, as `platform` has them.
+pub fn models_on(
     db: &dyn Db,
     project: Project,
     platform: Platform,

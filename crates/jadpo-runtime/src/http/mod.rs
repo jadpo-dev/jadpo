@@ -58,12 +58,14 @@ mod component;
 pub(crate) mod confirmation;
 pub mod cors;
 mod counts;
+mod data;
 mod done;
 pub mod downloads;
 mod erasure_log;
 pub mod external_token;
 mod fields;
 mod forms;
+mod frame;
 mod front;
 pub mod grants;
 #[cfg(test)]
@@ -306,9 +308,40 @@ pub struct App<'a> {
     /// one (chunk 8.1p); the interpreter gives none, and reads and writes
     /// every route by the codec walk.
     pub entries: Option<Entries>,
+    /// What an app of its own is answered from, on each platform whose pages
+    /// differ from the web's.
+    pub apps: &'a [AppRoutes],
 }
 
-impl App<'_> {
+/// A program's routes with its pages as one platform has them (area 22, "On
+/// phones and the web"; chunk PG22).
+#[derive(Debug)]
+pub struct AppRoutes {
+    /// As it is written: `ios`.
+    pub(crate) platform: String,
+    pub(crate) table: RouteTable,
+    pub(crate) routes: Routes,
+}
+
+impl<'a> App<'a> {
+    /// What answers `request`: the pages of the platform it says it is on,
+    /// when they differ there.
+    fn answering(&self, request: &Request) -> App<'a> {
+        let own = match self.apps {
+            [] => None,
+            _ if !crate::parts::PAGES => None,
+            apps => data::asked(request)
+                .ok()
+                .flatten()
+                .and_then(|platform| apps.iter().find(|held| held.platform == platform.name())),
+        };
+        own.map_or(*self, |own| App {
+            table: &own.table,
+            routes: &own.routes,
+            ..*self
+        })
+    }
+
     /// Route `number`'s typed entry, where the program gives one.
     pub fn entry(&self, number: u32) -> Option<&'static Entry> {
         self.entries.and_then(|entries| entries(number))
@@ -609,6 +642,7 @@ async fn served(
     request: &Request,
     admitted: Option<crate::Caller>,
 ) -> Response {
+    let app = &app.answering(request);
     let answered = worker.answered.get().wrapping_add(1);
     worker.answered.set(answered);
     let Some(now) = host.now_ms() else {
@@ -776,6 +810,7 @@ pub async fn handle(
     request: &Request,
     request_id: &str,
 ) -> Response {
+    let app = &app.answering(request);
     let response = answer_request(app, executor, ctx, request, request_id, None).await;
     crate::stream::abandon_left(ctx).await;
     response
@@ -1058,6 +1093,9 @@ async fn respond(
             Found::Page(_) | Found::Form(_) | Found::SignIn { .. }
         ) {
             ctx.counts_once();
+            if data::asked(request).is_err() {
+                return runtime_failure(data::NOT_ACCEPTABLE, request_id, None);
+            }
         }
         if let Found::Page(number) = found {
             if ready.is_some() {

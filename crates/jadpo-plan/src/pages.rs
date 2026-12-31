@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use jadpo_check::graph::declaration_key;
 use jadpo_check::journeys::components::parts::Part;
+use jadpo_check::journeys::platforms::platforms;
 use jadpo_check::journeys::{
     AtOnce, Becomes, Board, ButtonModel, DialogPlace, JourneyModel, Layout, LeadsOut, Link,
-    Listing, Look, Next, Opens, PageModel, People, Person, Picture, Pressers, Price, Section,
-    Shows, Timeline, Viewer, journeys_in, pages_in,
+    Listing, Look, Next, Opens, PageModel, People, Person, Picture, Platform, Pressers, Price,
+    Section, Shows, Timeline, Viewer, journeys_on, pages_on, site_on,
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
@@ -21,7 +22,8 @@ use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
 use jadpo_std::http::{
-    Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable, Run,
+    AppPages, Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable,
+    Run,
 };
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageAtOnce, PageBasket, PageBecomes,
@@ -38,8 +40,9 @@ use jadpo_std::{AuthenticationMethod, Builtin, Ending};
 use crate::components::Components;
 use crate::types::Types;
 
-/// The project's journeys, by path and place in the file.
-fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
+/// The project's journeys as `platform` has them, by path and place in the
+/// file.
+fn journeys(db: &dyn Db, project: Project, platform: Platform) -> Vec<(&Symbol, &JourneyModel)> {
     let mut found: Vec<&Symbol> = symbols(db, project)
         .declarations
         .values()
@@ -52,7 +55,7 @@ fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
         .into_iter()
         .filter_map(|symbol| {
             let file = file_at(db, project, Name::new(db, symbol.path.clone()))?;
-            let read = journeys_in(db, project, file)
+            let read = journeys_on(db, project, file, platform)
                 .iter()
                 .find(|read| read.name == symbol.name)?;
             Some((symbol, &**read.model.as_ref()?))
@@ -61,7 +64,7 @@ fn journeys(db: &dyn Db, project: Project) -> Vec<(&Symbol, &JourneyModel)> {
 }
 
 /// The project's general pages, the same way.
-fn general(db: &dyn Db, project: Project) -> Vec<(&Symbol, &PageModel)> {
+fn general(db: &dyn Db, project: Project, platform: Platform) -> Vec<(&Symbol, &PageModel)> {
     let mut found: Vec<&Symbol> = symbols(db, project)
         .declarations
         .values()
@@ -74,7 +77,7 @@ fn general(db: &dyn Db, project: Project) -> Vec<(&Symbol, &PageModel)> {
         .into_iter()
         .filter_map(|symbol| {
             let file = file_at(db, project, Name::new(db, symbol.path.clone()))?;
-            let read = pages_in(db, project, file)
+            let read = pages_on(db, project, file, platform)
                 .iter()
                 .find(|read| read.name == symbol.name)?;
             Some((symbol, &**read.model.as_ref()?))
@@ -115,31 +118,124 @@ pub(crate) fn people(
     types: &mut Types,
     json: &RefCell<Vec<TypeRef>>,
 ) -> BTreeMap<String, Vec<PagePerson>> {
-    journeys(db, project)
-        .into_iter()
-        .filter_map(|(symbol, model)| {
+    let mut out = BTreeMap::new();
+    // Who may open it is the same on every platform.
+    for platform in platforms(db, project) {
+        for (symbol, model) in journeys(db, project, *platform) {
+            if out.contains_key(&symbol.name) {
+                continue;
+            }
             let people = told_apart(&model.people);
             let plans =
-                crate::queries::page_people(db, project, types, json, &model.entity, &people)?;
-            Some((symbol.name.clone(), plans))
-        })
-        .collect()
+                crate::queries::page_people(db, project, types, json, &model.entity, &people);
+            out.extend(plans.map(|plans| (symbol.name.clone(), plans)));
+        }
+    }
+    out
+}
+
+/// What an app's pages are planned from, whichever platform has them.
+pub(crate) struct Pages<'a> {
+    pub(crate) db: &'a dyn Db,
+    pub(crate) project: Project,
+    /// What [`people`] gives.
+    pub(crate) people: &'a BTreeMap<String, Vec<PagePerson>>,
+    pub(crate) components: &'a Components<'a>,
+    /// The number of the setting of this name.
+    pub(crate) setting: &'a dyn Fn(&str) -> Option<u32>,
+    pub(crate) identity: Option<&'a IdentityPlan>,
+    pub(crate) pruned: bool,
+}
+
+impl Pages<'_> {
+    /// Gives `table` its pages, and all that is drawn or told with them.
+    pub(crate) fn plan(&self, table: &mut RouteTable) {
+        let (db, project) = (self.db, self.project);
+        table.pictures = pictures(db, project);
+        // The web's are the table's own, and another platform's are there
+        // when they differ from them.
+        for platform in platforms(db, project) {
+            let own = self.on(table, *platform);
+            if *platform == Platform::Web {
+                *table = table.on(&own);
+            } else if own != table.pages_of(platform.name()) {
+                table.apps.push(own);
+            }
+        }
+        table.form_words = form_words(db, project, table);
+        if !has_any(table) {
+            table.pictures.clear();
+            return;
+        }
+        table.keeps = keeps(db, project, table);
+        table.files = files(db, project);
+        table.enums = enums(db, project, table);
+        let theme = jadpo_check::theme::theme(db, project);
+        table.look = theme.look;
+        table.theme = crate::theme::look(
+            theme,
+            jadpo_check::app_css::app_css(db, project).text.as_deref(),
+            &icons(db, project),
+            &jadpo_check::journeys::components::moves(db, project),
+        );
+    }
+
+    /// The pages as `platform` has them.
+    fn on(&self, table: &RouteTable, platform: Platform) -> AppPages {
+        let (db, project) = (self.db, self.project);
+        let (pages, forms) = pages(self, table, platform);
+        let sign_in = sign_in(table, self.identity, &pages, &forms);
+        let refusals = refusals(
+            db,
+            project,
+            platform,
+            &pages,
+            &forms,
+            sign_in.as_ref(),
+            table,
+        );
+        let around = [Part::Header, Part::Footer].map(|part| self.components.part(part, ""));
+        let any = !(pages.is_empty() && forms.is_empty());
+        AppPages {
+            platform: platform.name().to_string(),
+            site: any
+                .then(|| site(db, project, platform, table, around))
+                .flatten(),
+            script: any
+                .then(|| crate::page_script::script(db, project, platform, &pages))
+                .flatten(),
+            pages,
+            refusals,
+            forms,
+            sign_in,
+        }
+    }
+}
+
+/// Whether `table` has a page on any platform.
+fn has_any(table: &RouteTable) -> bool {
+    let apps = table.apps.iter();
+    !(table.pages.is_empty() && table.forms.is_empty())
+        || apps
+            .into_iter()
+            .any(|app| !(app.pages.is_empty() && app.forms.is_empty()))
 }
 
 /// Every page whose route is in `table`: every one the project has, unless
 /// `pruned` for a deployable that serves less.
-pub(crate) fn pages(
-    db: &dyn Db,
-    project: Project,
-    table: &RouteTable,
-    mut people: BTreeMap<String, Vec<PagePerson>>,
-    components: &Components<'_>,
-    setting: &dyn Fn(&str) -> Option<u32>,
-    pruned: bool,
-) -> (Vec<PagePlan>, Vec<PageForm>) {
+fn pages(of: &Pages<'_>, table: &RouteTable, platform: Platform) -> (Vec<PagePlan>, Vec<PageForm>) {
+    let &Pages {
+        db,
+        project,
+        people,
+        components,
+        setting,
+        pruned,
+        ..
+    } = of;
     let mut pages = Vec::new();
     let mut forms = Vec::new();
-    for (symbol, model) in journeys(db, project) {
+    for (symbol, model) in journeys(db, project, platform) {
         let page = (|| {
             let load = table
                 .routes
@@ -150,6 +246,7 @@ pub(crate) fn pages(
             Some(Page {
                 db,
                 project,
+                platform,
                 load: Some(u32::try_from(load).ok()?),
                 api,
                 record,
@@ -161,7 +258,7 @@ pub(crate) fn pages(
         })()
         .and_then(|page| {
             Some((
-                page.plan(model, people.remove(&symbol.name)?)?,
+                page.plan(model, people.get(&symbol.name)?.clone())?,
                 page.form(model),
             ))
         });
@@ -172,7 +269,7 @@ pub(crate) fn pages(
             forms.extend(form);
         }
     }
-    for (symbol, model) in general(db, project) {
+    for (symbol, model) in general(db, project, platform) {
         let page = (|| {
             let scope = jadpo_check::translations::scope_of(&symbol.ownership)?;
             let groups = jadpo_check::routes::groups(db, project);
@@ -189,6 +286,7 @@ pub(crate) fn pages(
             Page {
                 db,
                 project,
+                platform,
                 load,
                 api,
                 record: 0,
@@ -226,9 +324,13 @@ fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
 }
 
 /// Every picture of its own the app's pages show, each once.
-pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
+fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
     let mut out: Vec<AppPicture> = Vec::new();
-    for (_, model) in general(db, project) {
+    let everywhere = platforms(db, project);
+    let pages = everywhere
+        .iter()
+        .flat_map(|platform| general(db, project, *platform));
+    for (_, model) in pages {
         let sections = match &model.shows {
             Shows::Words { sections } => sections.as_slice(),
             _ => &[],
@@ -244,7 +346,9 @@ pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
         }
     }
     let components = jadpo_check::journeys::components::reads(db, project);
-    let site = jadpo_check::journeys::site(db, project).iter();
+    let site = everywhere
+        .iter()
+        .flat_map(|platform| site_on(db, project, *platform));
     for path in components
         .flat_map(|read| &read.pictures)
         .chain(site.flat_map(|site| &site.pictures))
@@ -258,10 +362,12 @@ pub(crate) fn pictures(db: &dyn Db, project: Project) -> Vec<AppPicture> {
 
 /// The icons of the links on every page: what each is known by in the
 /// page's HTML, and where it is served.
-pub(crate) fn icons(db: &dyn Db, project: Project) -> Vec<(String, String)> {
-    let site = jadpo_check::journeys::site(db, project).as_ref();
+fn icons(db: &dyn Db, project: Project) -> Vec<(String, String)> {
+    let sites = platforms(db, project)
+        .iter()
+        .flat_map(|platform| site_on(db, project, *platform));
     let mut out: Vec<(String, String)> = Vec::new();
-    for link in site.iter().flat_map(|site| site.links()) {
+    for link in sites.flat_map(|site| site.links()) {
         let served = link.icon.as_ref().and_then(|path| {
             let served = served(db, project, path)?.path;
             Some((icon_name(&served)?, served))
@@ -287,11 +393,7 @@ fn number(table: &RouteTable, label: &str) -> Option<u32> {
 }
 
 /// The words for each enum a route returns, which a page may write.
-pub(crate) fn enums(
-    db: &dyn Db,
-    project: Project,
-    table: &RouteTable,
-) -> Vec<(String, TranslationEntry)> {
+fn enums(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<(String, TranslationEntry)> {
     let mut out: Vec<(String, TranslationEntry)> = table
         .codecs
         .iter()
@@ -309,13 +411,14 @@ pub(crate) fn enums(
 }
 
 /// What every page has at its top and its foot, when the app says.
-pub(crate) fn site(
+fn site(
     db: &dyn Db,
     project: Project,
+    platform: Platform,
     table: &RouteTable,
     [header_drawn, footer_drawn]: [Option<PageCard>; 2],
 ) -> Option<PageSite> {
-    let site = jadpo_check::journeys::site(db, project).as_ref()?;
+    let site = site_on(db, project, platform).as_ref()?;
     let scope = jadpo_check::translations::SHARED.to_string();
     let words = &analyse(db, project, Name::new(db, scope)).pages;
     let word = |key: String| words.iter().find(|entry| entry.key == key).cloned();
@@ -377,7 +480,7 @@ pub(crate) fn site(
     let search = site.search.as_ref().and_then(|(address, _)| {
         Some(PageSearch {
             to: jadpo_check::routes::path_text(address),
-            answer: jadpo_check::journeys::searched_by(db, project, address)?,
+            answer: jadpo_check::journeys::searched_on(db, project, address, platform)?,
             words: word("site.search".to_string())?,
         })
     });
@@ -438,7 +541,7 @@ fn languages(db: &dyn Db, project: Project) -> Vec<(u32, String)> {
 }
 
 /// The stores the app's records keep files in, in name order.
-pub(crate) fn files(db: &dyn Db, project: Project) -> Vec<String> {
+fn files(db: &dyn Db, project: Project) -> Vec<String> {
     let model = jadpo_check::data::data_model(db, project);
     let fields = model.entities.iter().flat_map(|entity| &entity.fields);
     let mut out: Vec<String> = fields
@@ -451,7 +554,7 @@ pub(crate) fn files(db: &dyn Db, project: Project) -> Vec<String> {
 
 /// What each browser holds for the pages `table` serves (area 22, "Kept
 /// between visits").
-pub(crate) fn keeps(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<PageKept> {
+fn keeps(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<PageKept> {
     let code = |name: &String| {
         jadpo_check::lookups::failure_info(db, project, Name::new(db, name.clone()))
             .as_ref()
@@ -473,7 +576,7 @@ pub(crate) fn keeps(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<Pa
 
 /// The page that signs people in, when one of `pages` or `forms` may ask
 /// for it and `table` has a way that needs no script.
-pub(crate) fn sign_in(
+fn sign_in(
     table: &RouteTable,
     identity: Option<&IdentityPlan>,
     pages: &[PagePlan],
@@ -547,9 +650,10 @@ fn company(connection: &str) -> String {
 }
 
 /// What each failure says on a page, for the APIs `pages` read from.
-pub(crate) fn refusals(
+fn refusals(
     db: &dyn Db,
     project: Project,
+    platform: Platform,
     pages: &[PagePlan],
     forms: &[PageForm],
     sign_in: Option<&SignInPage>,
@@ -560,7 +664,7 @@ pub(crate) fn refusals(
     }
     let lookup = Lookup::new(db, project);
     // Those of the buttons on every page.
-    let site = jadpo_check::journeys::site(db, project).as_ref();
+    let site = site_on(db, project, platform).as_ref();
     let pressed: Vec<&str> = site
         .iter()
         .flat_map(|site| site.links())
@@ -659,9 +763,10 @@ fn address(segments: &[Segment]) -> Vec<PageSegment> {
 
 /// What Jadpo itself says on a page, when any of `table` asks for something
 /// or leaves for another site.
-pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
-    let drawn = !(table.pages.is_empty() && table.forms.is_empty());
+fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormWords> {
+    let drawn = has_any(table);
     let asks = table.sign_in.is_some()
+        || table.apps.iter().any(|app| app.sign_in.is_some())
         || (drawn
             && (jadpo_check::journeys::any_asks(db, project)
                 || jadpo_check::journeys::any_leaves(db, project)
@@ -692,6 +797,7 @@ fn own_words(db: &dyn Db, project: Project, wanted: impl Fn(&str) -> bool) -> Fo
 struct Page<'a> {
     db: &'a dyn Db,
     project: Project,
+    platform: Platform,
     /// `None` on a page of words alone.
     load: Option<u32>,
     api: String,
@@ -1242,7 +1348,7 @@ impl Page<'_> {
     fn tones(&self, ty: &str) -> Vec<(String, PageTone)> {
         let lookup = Lookup::new(self.db, self.project);
         let mut out: Vec<(String, Option<PageTone>)> = Vec::new();
-        for (_, journey) in journeys(self.db, self.project) {
+        for (_, journey) in journeys(self.db, self.project, self.platform) {
             let of = jadpo_check::journeys::asked_type(&lookup, &journey.entity, &journey.field);
             if !matches!(of, Some(Ty::Named(held)) if held == ty) {
                 continue;

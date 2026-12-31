@@ -19,7 +19,7 @@ use super::fields;
 use super::html;
 use super::look::Sites;
 use super::pages::{
-    CSRF, Cache, ELSEWHERE, KEY, called, field, finish, message, tag, translated, why,
+    Body, CSRF, Cache, ELSEWHERE, KEY, called, field, finish, message, tag, translated, why,
 };
 use super::parts::{
     self, Agreed, Asked, Basket, Kind, Line, Page, Part, Question, Rows, Shot, Waiting,
@@ -35,6 +35,9 @@ use crate::{Ctx, Executor};
 
 /// The step whose answers are being sent; [`CHECK`] where they are checked.
 pub(super) const STEP: &str = "_step";
+/// How a switch says what it is.
+pub(super) const SWITCH_ON: &str = "yes";
+pub(super) const SWITCH_OFF: &str = "no";
 /// Which way to go: [`NEXT`], [`BACK`], [`SEND`], or [`CHANGE`] and the
 /// answer to go back to.
 pub(super) const GO: &str = "_go";
@@ -193,7 +196,7 @@ impl Answers {
                     out.extend(ends.map(|(end, held)| (format!("{name}.{end}"), text(held))));
                 }
                 Some(serde_json::Value::Bool(held)) => {
-                    let held = if *held { "yes" } else { "no" };
+                    let held = if *held { SWITCH_ON } else { SWITCH_OFF };
                     out.push((name.clone(), held.to_string()));
                 }
                 Some(held) => out.push((name.clone(), text(held))),
@@ -1538,7 +1541,7 @@ struct Drawing<'a> {
     /// What is listed above them there.
     above: Option<Rows<'a>>,
     /// Each question a component of the app's own draws, as it drew it.
-    elements: Vec<(String, String)>,
+    elements: Vec<(String, parts::Element)>,
     checked: bool,
     key: String,
     csrf: Option<&'a str>,
@@ -1851,6 +1854,7 @@ async fn stepped(
         }
         left = None;
     };
+    let data = sites.around.data.is_some();
     if let At::Step(now) = drawing.at {
         for asked in form.steps.get(now).iter().flat_map(|step| &step.fields) {
             let Asks::Record(held) = &asked.asks else {
@@ -1864,14 +1868,16 @@ async fn stepped(
                 .iter()
                 .map(|choice| (choice.item.clone(), choice.sent.clone()))
                 .unzip();
-            match super::component::question(app, executor, ctx, component, given, reader).await {
+            match super::component::question(app, executor, ctx, component, given, reader, data)
+                .await
+            {
                 Ok(element) => drawing.elements.push((asked.name.clone(), element)),
                 // Jadpo's own choices are there, so the question still is.
                 Err(fault) => broken = broken.or(fault),
             }
         }
     }
-    let Some(body) = drawing.page(reader, &choices).map(html::body) else {
+    let Some(body) = drawing.page(reader, &choices) else {
         return refused(cant(request_id));
     };
     let step = match drawing.at {
@@ -1890,7 +1896,7 @@ async fn stepped(
         app.table,
         &form.name,
         response,
-        &body,
+        &Body::of(body, &sites),
         locale,
         Cache::Back,
         &sites,
@@ -2175,7 +2181,8 @@ impl<'a> Drawing<'a> {
         Some(Page {
             about: String::new(),
             card: None,
-            main: String::new(),
+            script: parts::Script::default(),
+            after: Vec::new(),
             above,
             title,
             inside,

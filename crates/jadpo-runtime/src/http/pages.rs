@@ -7,28 +7,29 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, PageAtOnce, PageBecomes, PageButton, PageCard, PageFact, PageField,
-    PageLayout, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage,
-    SITE_ICONS, page_class,
+    AppPicture, BESIDE, PageAtOnce, PageBecomes, PageButton, PageFact, PageField, PageLayout,
+    PageLeave, PageNeed, PagePlan, PageSegment, PageStage, SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
-use super::cards::{Cards, Pieces};
+use super::cards::Cards;
 use super::component;
 use super::counts::{self, around};
+use super::data;
 use super::done;
 use super::forms::{self, Answers, GO, In, Listed, REMOVE, Reader, Wrong};
+use super::frame;
 use super::front;
-use super::html::{self, Esc, put};
+use super::html;
 use super::kept::{self, Reads};
 use super::language;
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, Sites, look, policy};
-use super::parts::{self, After, Button, Buttons, Dialog, Page, Part, Shot};
+use super::parts::{self, After, Button, Buttons, Dialog, Page, Part, Script, Shot};
 use super::script::{Added, added};
 use super::sent_files;
 use super::trie::{Found, Methods, segments};
@@ -238,13 +239,18 @@ pub(super) async fn answer(
     }
     let csrf = identity::csrf_token(app.table, request);
     let mut element = None;
+    let as_data = sites.around.data.is_some();
     if let Some(reader) = reader.filter(|_| {
         let component = page.component.as_ref();
         response.status == 200
             && component.is_some_and(|held| empty(held, &response.body).is_none())
     }) {
         let body = &response.body;
-        match component::element(app, executor, ctx, page, body, reader, csrf).await {
+        let given = match as_data {
+            true => component::Given::App,
+            false => component::Given::Page(csrf),
+        };
+        match component::element(app, executor, ctx, page, body, reader, given).await {
             Ok(drawn) => element = Some(drawn),
             Err(fault) => response.fault = fault,
         }
@@ -278,7 +284,7 @@ pub(super) async fn answer(
         found: found.as_ref(),
         shared: shared(app, page, request),
         refresh_on: page.refresh_on.as_ref().map(|to| filled(to, page, request)),
-        element,
+        element: element.as_ref(),
         searched: &searched,
         listed: &listed,
         sites: &sites,
@@ -851,18 +857,20 @@ fn nothing(
         .zip(page.nothing.as_ref())
         .and_then(|(plan, words)| {
             let title = Reader { app, locale, plan }.says(words)?;
-            Some(html::body(Page {
+            Some(Page {
                 about: String::new(),
                 card: None,
-                main: String::new(),
+                script: Script::default(),
+                after: Vec::new(),
                 above: Vec::new(),
                 title,
                 inside: listing::links(Reader { app, locale, plan }, page, None)?.into(),
-            }))
+            })
         });
-    let Some(mut drawn) = drawn else {
+    let Some(drawn) = drawn else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
+    let mut drawn = Body::of(drawn, sites);
     let mut response = Response {
         status: 200,
         ..Response::default()
@@ -872,7 +880,7 @@ fn nothing(
         response.status = sent.status;
         response.code.clone_from(&sent.code);
         let json = serde_json::from_slice(&sent.body).ok();
-        drawn.above = alert(&why(app, &page.api, json.as_ref(), locale, locales));
+        drawn.refuse(&why(app, &page.api, json.as_ref(), locale, locales));
     }
     finish(
         app.table,
@@ -896,7 +904,7 @@ fn plain(
 ) -> Response {
     let drawn = reader.zip(listed).and_then(|(reader, listed)| {
         let about = |say: &str| about(reader, page, &Value::None, say);
-        front::of(reader, page, listed, &about).map(html::body)
+        front::of(reader, page, listed, &about)
     });
     let Some(drawn) = drawn else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
@@ -914,7 +922,7 @@ fn plain(
         app.table,
         &page.name,
         response,
-        &drawn,
+        &Body::of(drawn, sites),
         locale,
         match reads || counts::differs(app.table.site.as_ref()) {
             true => Cache::Never,
@@ -1207,7 +1215,7 @@ pub(super) struct Shown<'a> {
     /// may open the page.
     shared: Option<String>,
     /// Its component, drawn.
-    element: Option<String>,
+    element: Option<&'a parts::Element>,
     /// What its address says it is searched by.
     pub searched: &'a Searched,
     /// Who its reader is of the people it tells apart, by place.
@@ -1251,16 +1259,19 @@ fn drawn(
     mut response: Response,
 ) -> Response {
     let api = &shown.page.api;
+    let ahead = shown.page.buttons().any(|button| button.at_once.is_some());
+    let ahead = ahead.then(|| shown.ahead());
     let body = if response.status == 200 {
         let drawn = locales.and_then(|plan| {
-            let page = of(app, shown, &response.body, locale, plan)?;
-            Some(html::body(page))
+            let mut page = of(app, shown, &response.body, locale, plan)?;
+            if let Some(ahead) = &ahead {
+                let after = record_after(app, ahead, &response.body, locale, plan);
+                page.after = after.unwrap_or_default();
+            }
+            Some(Body::of(page, shown.sites))
         });
         match drawn {
             Some(mut drawn) => {
-                let after =
-                    locales.and_then(|plan| record_after(app, shown, &response.body, locale, plan));
-                drawn.inside.push_str(&after.unwrap_or_default());
                 // Nothing was refused when there is only more to ask.
                 if let Some(refused) = shown.refused.filter(|refused| refused.sent()) {
                     let sent = &refused.response;
@@ -1280,13 +1291,7 @@ fn drawn(
                         let json = serde_json::from_slice(&sent.body).ok();
                         why(app, api, json.as_ref(), locale, locales)
                     });
-                    let alert = alert(&why);
-                    // Beside what it is about, when that is a dialog.
-                    if drawn.inside.contains(REFUSED_HERE) {
-                        drawn.inside = drawn.inside.replacen(REFUSED_HERE, &alert, 1);
-                    } else {
-                        drawn.above.insert_str(0, &alert);
-                    }
+                    drawn.refuse(&why);
                 }
                 drawn
             }
@@ -1343,14 +1348,16 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
         false => reader.own("page_check_answers", &[])?,
     };
     let find = listing::find(reader, find, shown.searched, &wrong, shown.listed)?;
-    Some(html::body(Page {
+    let page = Page {
         about: String::new(),
         card: None,
-        main: String::new(),
+        script: Script::default(),
+        after: Vec::new(),
         above: vec![Part::Alert(refused)],
         title,
         inside: vec![Part::Find(find)],
-    }))
+    };
+    Some(Body::of(page, shown.sites))
 }
 
 /// The language a request is answered in.
@@ -1379,6 +1386,14 @@ pub(super) fn finish(
     cache: Cache,
     sites: &Sites,
 ) -> Response {
+    let now = &sites.around;
+    let frame = frame::of(table, name, locale, now);
+    if let (Some(_), Some(page)) = (now.data, &body.data) {
+        let mut response =
+            data::finish(response, (name, page.clone()), frame.as_ref(), now, locale);
+        told(&mut response, now);
+        return response;
+    }
     let script = added(
         table,
         name,
@@ -1409,9 +1424,10 @@ pub(super) fn finish(
         ]
         .map(|(name, value)| (name.to_string(), value.to_string())),
     );
-    let around = Around::of(table, name, locale, &sites.around).unwrap_or_default();
-    let failed = || sites.around.drawn.fault.clone();
-    response.fault = response.fault.take().or_else(failed);
+    let around = frame.zip(table.site.as_ref());
+    let around = around.map_or_else(Default::default, |(held, site)| {
+        frame::html(site, &held, now)
+    });
     let done = sites
         .around
         .done
@@ -1442,15 +1458,20 @@ pub(super) fn finish(
     );
     response.body = drawn.into_bytes();
     response.headers.extend(script.headers);
+    told(&mut response, now);
+    response
+}
+
+/// What `response` tells of who opened the page and what they did before it.
+fn told(response: &mut Response, now: &counts::Around) {
+    let failed = || now.drawn.fault.clone();
+    response.fault = response.fault.take().or_else(failed);
     // Its route has renewed the session already when it read who this is.
     let set = |(name, _): &(String, String)| name.eq_ignore_ascii_case("set-cookie");
     if !response.headers.iter().any(set) {
-        response
-            .headers
-            .extend(sites.around.renewed.iter().cloned());
+        response.headers.extend(now.renewed.iter().cloned());
     }
-    response.headers.extend(sites.around.told.clone());
-    response
+    response.headers.extend(now.told.clone());
 }
 
 /// Why a route refused, as it answered: the language files' wording, as a
@@ -1485,6 +1506,7 @@ const OWN: [&str; 7] = [
 ];
 
 /// A page's title and what is above and under it, escaped.
+#[derive(Default)]
 pub(super) struct Body {
     /// What it is about, for search engines and wherever it is shared;
     /// empty for one only its reader can open.
@@ -1496,6 +1518,36 @@ pub(super) struct Body {
     pub above: String,
     pub title: String,
     pub inside: String,
+    /// All of it but what a browser alone needs, for an app that asks.
+    pub data: Option<serde_json::Value>,
+}
+
+impl Body {
+    /// `page`, for whichever of a browser and an app has asked for it.
+    pub fn of(page: Page<'_>, sites: &Sites) -> Body {
+        match sites.around.data {
+            Some(_) => Body {
+                data: Some(data::page(&page)),
+                ..Body::default()
+            },
+            None => html::body(page),
+        }
+    }
+
+    /// Says why what was just sent was refused.
+    fn refuse(&mut self, why: &str) {
+        if let Some(serde_json::Value::Object(page)) = &mut self.data {
+            page.insert("refused".to_string(), why.into());
+            return;
+        }
+        let alert = alert(why);
+        // Beside what it is about, when that is a dialog.
+        if self.inside.contains(REFUSED_HERE) {
+            self.inside = self.inside.replacen(REFUSED_HERE, &alert, 1);
+        } else {
+            self.above.insert_str(0, &alert);
+        }
+    }
 }
 
 /// The picture on a card of the page, such as a message shows of a link to
@@ -1524,6 +1576,7 @@ pub(super) fn message(text: &str) -> Body {
         above: String::new(),
         title: escape_html(text),
         inside: String::new(),
+        data: Some(serde_json::json!({ "title": text })),
     }
 }
 
@@ -1637,7 +1690,7 @@ fn of<'p>(
     if let Some(component) = &page.component {
         inside.push(match empty(component, answered) {
             Some(none) => Part::Nothing(reader.says(none)?),
-            None => Part::Own(shown.element.as_deref()?),
+            None => Part::Own(shown.element?),
         });
         let more = component.more.as_ref();
         inside.extend(listing::more(reader, shown, more, &sent)?);
@@ -1685,7 +1738,12 @@ fn of<'p>(
                 None => None,
             },
         },
-        main: scripted(page, refresh_on.as_deref(), shown.csrf),
+        script: Script {
+            live: refresh_on.clone(),
+            presses: refresh_on.is_some() || page.keeps_presses(),
+            csrf: shown.csrf.map(str::to_string),
+        },
+        after: Vec::new(),
         above: Vec::new(),
         title,
         inside,
@@ -1720,27 +1778,6 @@ fn followed(
         }
     };
     Some((answer.to_string(), chosen.cloned()))
-}
-
-/// What a page with something for its script to do says on its `main`: its
-/// buttons are sent without leaving it, so it goes on listening at `live`
-/// and holds the presses it has kept.
-fn scripted(page: &PagePlan, live: Option<&str>, csrf: Option<&str>) -> String {
-    let mut out = String::new();
-    if live.is_some() || page.keeps_presses() {
-        out.push_str(" data-press");
-        // What tells one session's kept presses from another's.
-        if let Some(token) = csrf {
-            out.push_str(&format!(" data-csrf=\"{}\"", escape_html(token)));
-        }
-    }
-    if let Some(address) = live {
-        out.push_str(&format!(
-            " data-start=\"live\" data-live=\"{}\"",
-            escape_html(address)
-        ));
-    }
-    out
 }
 
 /// Where a dialog that is open again says why its press was refused.
@@ -1949,32 +1986,28 @@ pub(super) fn after<'p>(
     Some(out)
 }
 
-/// The same for the page's own record, whose heading may change too.
-fn record_after(
-    app: &App<'_>,
-    shown: &Shown<'_>,
+/// The same for the page's own record, whose heading may change too, given
+/// the page as it is drawn `ahead`.
+fn record_after<'p>(
+    app: &'p App<'_>,
+    ahead: &'p Shown<'_>,
     answered: &[u8],
     locale: u32,
-    plan: &LocalePlan,
-) -> Option<String> {
-    let (_, stage) = stage(app, shown.page, answered)?;
-    let mut out = String::new();
+    plan: &'p LocalePlan,
+) -> Option<Vec<(String, Page<'p>)>> {
+    let (_, stage) = stage(app, ahead.page, answered)?;
+    let mut out = Vec::new();
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
     for button in &stage.buttons {
         if let Some(sent) = button
             .at_once
             .as_ref()
-            .filter(|_| button.shown_to(shown.people))
+            .filter(|_| button.shown_to(ahead.people))
             .and_then(|at_once| becomes(at_once, &sent))
         {
             let sent = sent.to_string();
-            let ahead = shown.ahead();
-            let held = of(app, &ahead, sent.as_bytes(), locale, plan)?;
-            let press = format!("{}.{}", stage.name, button.name);
-            html::then(&mut out, &press, |out| {
-                put!(out, "<h1>", Esc(&held.title), "</h1>");
-                html::parts(out, &held.inside);
-            });
+            let held = of(app, ahead, sent.as_bytes(), locale, plan)?;
+            out.push((format!("{}.{}", stage.name, button.name), held));
         }
     }
     Some(out)
@@ -2098,314 +2131,15 @@ pub(super) fn called(
     translated(words, std::slice::from_ref(&value), locale, plan).ok()
 }
 
-/// The header's links. On a narrow screen those that count nothing are behind
-/// a button, when there is more than one: a `details`, which opens with no
-/// script and by keyboard. Those that count something come after them, and
-/// stay in view.
-fn navigation(links: Vec<(String, bool)>, menu: impl FnOnce() -> Option<String>) -> String {
-    let list = |links: Vec<(String, bool)>| {
-        let links: String = links.into_iter().map(|(link, _)| link).collect();
-        format!("<ul class=\"nav\">{links}</ul>")
-    };
-    if links.is_empty() {
-        return String::new();
-    }
-    let many = links.iter().filter(|(_, counts)| !counts).count() > 1;
-    let Some(menu) = many.then(menu).flatten() else {
-        return format!("<nav>{}</nav>", list(links));
-    };
-    let (kept, folded): (Vec<_>, Vec<_>) = links.into_iter().partition(|(_, counts)| *counts);
-    let folded = list(folded);
-    let kept = match kept.is_empty() {
-        true => String::new(),
-        false => list(kept),
-    };
-    format!(
-        "<nav>{}{kept}</nav>",
-        super::opens::opens("menu", &menu, &folded)
-    )
-}
-
-/// One of Jadpo's own words for getting around, escaped; `None` when the
-/// site has no use for it.
-fn own(site: &PageSite, key: &str, locale: u32) -> Option<String> {
-    let words = &site.own;
-    let mut entries = words.entries.iter();
-    let entry = entries.find(|entry| entry.key.strip_prefix("jadpo.") == Some(key))?;
-    // It may name the app, as any of Jadpo's words may, and nothing else.
-    let args: Vec<Value> = entry
-        .params
-        .iter()
-        .map(|_| Value::text(&words.app_name))
-        .collect();
-    let said = translated(entry, &args, locale, &site.locales).ok()?;
-    Some(escape_html(&said))
-}
-
-/// A button on every page, whose words are `words`, escaped.
-/// The icon in front of the words of `link`, which the page's styles draw in
-/// the colour those have.
-fn icon(link: &PageLink) -> String {
-    let named = link.icon.as_ref();
-    named.map_or_else(String::new, |name| {
-        format!("<i class=\"icon\" data-icon=\"{name}\"></i>")
-    })
-}
-
-fn every_page_button(link: &PageLink, words: &str, now: &counts::Around) -> String {
-    let mut out = format!("<li><form method=\"post\" action=\"{}\">", counts::PRESSED);
-    for (name, value) in [(KEY, &now.key), (CSRF, &now.csrf)] {
-        if let Some(value) = value {
-            out.push_str(&format!(
-                "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
-                escape_html(value)
-            ));
-        }
-    }
-    out.push_str(&format!(
-        "<button type=\"submit\" name=\"{PRESS}\" value=\"{}\">{}{words}</button></form></li>",
-        escape_html(counts::pressed_as(link)),
-        icon(link)
-    ));
-    out
-}
-
-/// What every page of an app has around it, once `application { site: }`
-/// says (area 22, "On every page"): outside `main`, so a page brought up to
-/// date by its script leaves it be.
-#[derive(Default)]
-struct Around {
-    /// What follows a page's title in the browser's tab.
-    named: String,
-    /// The site's name.
-    called: String,
-    top: String,
-    foot: String,
-    /// The links to the pages above this one, which `main` starts with.
-    trail: String,
-}
-
-/// What `main` is called, for the link past what every page has.
-const MAIN: &str = "main";
-
-/// The links to the pages above `page`, told by its address: those at its
-/// start that are pages too, whose names need no record.
-fn above(
-    table: &RouteTable,
-    site: &PageSite,
-    page: &PagePlan,
-    locale: u32,
-    here: &str,
-) -> Option<String> {
-    let path = here.split('?').next()?;
-    let given: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let mut out = String::new();
-    for upto in 0..page.segments.len() {
-        let start = page.segments.get(..upto)?;
-        let Some(held) = table.pages.iter().find(|held| held.segments == start) else {
-            continue;
-        };
-        let to = format!("/{}", given.get(..upto)?.join("/"));
-        // What the links on every page call it, or its own title, which on a
-        // front page is a line about the app.
-        let link = site
-            .links()
-            .find(|link| link.press.is_none() && link.to == to);
-        let words = match (link, held.stages.as_slice()) {
-            (Some(link), _) => &link.words,
-            (None, _) if start.is_empty() => {
-                let home = own(site, "page_home", locale)?;
-                out.push_str(&format!("<li><a href=\"/\">{home}</a></li>"));
-                continue;
-            }
-            (None, [only]) => &only.words.title,
-            _ => continue,
-        };
-        if let Ok(words) = translated(words, &[], locale, &site.locales) {
-            let (to, words) = (escape_html(&to), escape_html(&words));
-            out.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>"));
-        }
-    }
-    if out.is_empty() {
-        return None;
-    }
-    let called = own(site, "page_breadcrumbs", locale)?;
-    Some(format!(
-        "<nav class=\"breadcrumbs\" aria-label=\"{called}\"><ol>{out}</ol></nav>"
-    ))
-}
-
-impl Around {
-    fn of(table: &RouteTable, name: &str, locale: u32, now: &counts::Around) -> Option<Around> {
-        let site = table.site.as_ref()?;
-        let says = |words: &TranslationEntry| {
-            Some(escape_html(
-                &translated(words, &[], locale, &site.locales).ok()?,
-            ))
-        };
-        let page = table.pages.iter().find(|page| page.name == name);
-        // The page shown is marked where a link leads to it.
-        let here = |to: &str| {
-            page.is_some_and(|page| {
-                let mut at = String::new();
-                for segment in &page.segments {
-                    let PageSegment::Fixed(text) = segment else {
-                        return false;
-                    };
-                    at.push('/');
-                    at.push_str(text);
-                }
-                to == if at.is_empty() { "/" } else { &at }
-            })
-        };
-        // Those of `links`, the first of which is number `first` of all, that
-        // whoever opened the page sees: each, and whether it counts something.
-        let links = |links: &[PageLink], first: usize| {
-            let seen = links.iter().zip(first..);
-            seen.filter(|(link, _)| now.shows(link))
-                .map(|(link, at)| {
-                    let to = escape_html(&link.to);
-                    let words = match now.counts.get(at) {
-                        Some(Some(words)) => escape_html(words),
-                        _ => says(&link.words)?,
-                    };
-                    let mark = if here(&link.to) {
-                        " aria-current=\"page\""
-                    } else {
-                        ""
-                    };
-                    let drawn = match link.press {
-                        Some(_) => every_page_button(link, &words, now),
-                        None => {
-                            format!("<li><a href=\"{to}\"{mark}>{}{words}</a></li>", icon(link))
-                        }
-                    };
-                    Some((drawn, link.count.is_some()))
-                })
-                .collect::<Option<Vec<(String, bool)>>>()
-        };
-        let called = says(&site.name)?;
-        // Its name leads home, in an app with a page there.
-        let home = match table.pages.iter().any(|page| page.segments.is_empty()) {
-            true => format!("<a class=\"home\" href=\"/\">{called}</a>"),
-            false => format!("<span class=\"home\">{called}</span>"),
-        };
-        let before = site.header.len() + site.sidebar.len();
-        let notices = links(&site.notices, before + site.footer.len())?;
-        let notice = match (&site.notice, notices.len()) {
-            (Some(notice), 0) => format!("<p class=\"notice\">{}</p>", says(notice)?),
-            (None, 0) => String::new(),
-            (_, several) => {
-                let all: String = notices.into_iter().map(|(link, _)| link).collect();
-                match own(site, "page_notices_stop", locale).filter(|_| several > 1) {
-                    Some(stop) => format!(
-                        "<section class=\"notice turns\"><input type=\"checkbox\" aria-label=\"{stop}\"><ul>{all}</ul></section>"
-                    ),
-                    None => format!("<section class=\"notice\"><ul>{all}</ul></section>"),
-                }
-            }
-        };
-        let mut search_box = String::new();
-        if let Some(search) = &site.search {
-            search_box.push_str(&format!(
-                "<form method=\"get\" action=\"{}\" role=\"search\" class=\"search\"><input type=\"search\" name=\"{}\" aria-label=\"{words}\" placeholder=\"{words}\"><button type=\"submit\" aria-label=\"{words}\"></button></form>",
-                escape_html(&search.to),
-                escape_html(&search.answer),
-                words = says(&search.words)?,
-            ));
-        }
-        let mut upper = links(&site.header, 0)?;
-        let side = links(&site.sidebar, site.header.len())?;
-        // A narrow screen has no side, so its menu holds those too.
-        upper.extend(
-            side.iter()
-                .map(|(link, _)| (link.replacen("<li>", "<li class=\"aside\">", 1), false)),
-        );
-        let menu = match upper.is_empty() {
-            true => String::new(),
-            false => navigation(upper, || own(site, "page_menu", locale)),
-        };
-        let part = |part: &Option<PageCard>, pieces: &Pieces<'_>| {
-            let html = now.drawn.part(part.as_ref(), pieces)?;
-            Some((format!(" {}", part.as_ref()?.class), html))
-        };
-        let pieces = [("name", home), ("search", search_box), ("links", menu)];
-        let (class, inside) = part(&site.header_drawn, &pieces).unwrap_or_else(|| {
-            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
-            (String::new(), format!("<div>{all}</div>"))
-        });
-        let mut top = format!("<header class=\"site{class}\">{notice}{inside}</header>");
-        if let Some(skip) = own(site, "page_skip", locale) {
-            top.insert_str(0, &format!("<a class=\"skip\" href=\"#{MAIN}\">{skip}</a>"));
-        }
-        if !side.is_empty() {
-            let side: String = side.into_iter().map(|(link, _)| link).collect();
-            // The header may have links too, so a screen reader is told which
-            // are these.
-            let named = own(site, "page_menu", locale)
-                .map(|menu| format!(" aria-label=\"{menu}\""))
-                .unwrap_or_default();
-            top.push_str(&format!(
-                "<nav class=\"sidebar\"{named}><ul class=\"nav\">{side}</ul></nav>"
-            ));
-        }
-        let mut foot = String::new();
-        let mut groups = vec![String::new(); site.groups.len()];
-        let mut last = String::new();
-        for (at, link) in site.footer.iter().enumerate() {
-            let drawn = links(std::slice::from_ref(link), before + at)?;
-            let group = link.group.and_then(|group| groups.get_mut(group as usize));
-            let into = group.unwrap_or(&mut last);
-            into.extend(drawn.into_iter().map(|(link, _)| link));
-        }
-        let mut columns = String::new();
-        for (words, held) in site.groups.iter().zip(&groups) {
-            if !held.is_empty() {
-                let words = says(words)?;
-                columns.push_str(&format!(
-                    "<section><h2>{words}</h2><ul>{held}</ul></section>"
-                ));
-            }
-        }
-        if !columns.is_empty() {
-            columns = format!("<div class=\"groups\">{columns}</div>");
-        }
-        let languages = own(site, "page_language", locale).map_or_else(String::new, |called| {
-            language::list(site, &called, locale, &now.here)
-        });
-        if !last.is_empty() {
-            last = format!("<ul>{last}</ul>");
-        }
-        let pieces = [("links", columns + &last), ("languages", languages)];
-        if let Some((class, html)) = part(&site.footer_drawn, &pieces) {
-            foot = format!("<footer class=\"foot{class}\">{html}</footer>");
-        } else if pieces.iter().any(|(_, piece)| !piece.is_empty()) {
-            let all: String = pieces.iter().map(|(_, piece)| piece.as_str()).collect();
-            foot = format!("<footer class=\"foot\">{all}</footer>");
-        }
-        let above = match (site.breadcrumbs, page) {
-            (true, Some(page)) => above(table, site, page, locale, &now.here).unwrap_or_default(),
-            _ => String::new(),
-        };
-        Some(Around {
-            named: format!(" \u{b7} {called}"),
-            called,
-            top,
-            foot,
-            trail: above,
-        })
-    }
-}
-
 fn document(
     name: &str,
     (body, done): (&Body, &str),
     locale: u32,
     (look, theme, icon, origin): (&str, Option<&str>, &str, Option<&str>),
     script: &Added,
-    around: &Around,
+    around: &frame::Drawn,
 ) -> String {
-    let Around {
+    let frame::Drawn {
         named,
         called,
         top,
@@ -2414,7 +2148,7 @@ fn document(
     } = around;
     let id = match top.is_empty() {
         true => String::new(),
-        false => format!(" id=\"{MAIN}\""),
+        false => format!(" id=\"{}\"", frame::MAIN),
     };
     let lang = tag(locale);
     let dir = match jadpo_value::locale::direction(locale) {
@@ -2431,6 +2165,7 @@ fn document(
         above,
         title,
         inside,
+        data: _,
     } = body;
     // Who shares it is shown its title too, without the site's name.
     let mut described = String::new();

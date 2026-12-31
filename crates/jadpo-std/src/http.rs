@@ -2950,6 +2950,54 @@ pub struct RouteTable {
     /// nothing.
     #[serde(default)]
     pub analytics: Option<String>,
+    /// The pages as each platform has them that an app of its own is told
+    /// (area 22, "On phones and the web"; chunk PG22), when they differ there
+    /// from the web's.
+    #[serde(default)]
+    pub apps: Vec<AppPages>,
+}
+
+/// What of a [`RouteTable`] is its pages', as one platform has them.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct AppPages {
+    /// As it is written: `ios`.
+    pub platform: String,
+    pub pages: Vec<crate::pages::PagePlan>,
+    pub refusals: Vec<crate::pages::PageRefusal>,
+    pub forms: Vec<crate::pages::PageForm>,
+    pub sign_in: Option<crate::pages::SignInPage>,
+    pub site: Option<crate::pages::PageSite>,
+    pub script: Option<crate::page_script::PageScript>,
+}
+
+impl RouteTable {
+    /// The table as an app on `apps`' platform is answered from.
+    pub fn on(&self, apps: &AppPages) -> RouteTable {
+        RouteTable {
+            pages: apps.pages.clone(),
+            refusals: apps.refusals.clone(),
+            forms: apps.forms.clone(),
+            sign_in: apps.sign_in.clone(),
+            site: apps.site.clone(),
+            script: apps.script.clone(),
+            apps: Vec::new(),
+            ..self.clone()
+        }
+    }
+
+    /// Its pages, as those of `platform`.
+    pub fn pages_of(&self, platform: &str) -> AppPages {
+        AppPages {
+            platform: platform.to_string(),
+            pages: self.pages.clone(),
+            refusals: self.refusals.clone(),
+            forms: self.forms.clone(),
+            sign_in: self.sign_in.clone(),
+            site: self.site.clone(),
+            script: self.script.clone(),
+        }
+    }
 }
 
 /// What a recording of a failing request replaces with a keyed hash

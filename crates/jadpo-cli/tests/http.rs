@@ -478,7 +478,19 @@ impl Dev {
         body: &str,
     ) -> Reply {
         let reply = send(self.port, method, path, headers, body);
-        crate::page_quality::drawn(path, &String::from_utf8_lossy(reply.bytes()));
+        let drawn = String::from_utf8_lossy(reply.bytes());
+        let accepts = |(name, _): &(&str, &str)| name.eq_ignore_ascii_case("accept");
+        if method != "GET" || headers.iter().any(accepts) {
+            // Asked again, a press would be pressed again; and one that says
+            // what it takes is asked once, where requests are counted.
+            crate::page_quality::drawn(path, &drawn);
+            return reply;
+        }
+        crate::page_quality::drawn_and_told(path, &drawn, || {
+            let headers = [headers, &[crate::page_quality::AS_DATA]].concat();
+            let told = send(self.port, method, path, &headers, body);
+            String::from_utf8_lossy(told.bytes()).into_owned()
+        });
         reply
     }
 

@@ -1,15 +1,21 @@
 //! The script some pages are sent, in the runtime plan (area 22, "Pages with
 //! a script"; chunk PG8): which pages, and what it says in each language.
 
+use jadpo_check::journeys::Platform;
 use jadpo_db::{Db, Project};
 use jadpo_std::jadpo_text::{Feature, MESSAGES, Message, SHIPS_IN, Shape};
 use jadpo_std::page_script::{PageScript, ScriptWord};
 use jadpo_std::pages::PagePlan;
 use jadpo_std::translation::{Piece, Wording};
 
-/// The script of `project`'s pages; `None` when none of `served` needs it.
-pub(crate) fn script(db: &dyn Db, project: Project, served: &[PagePlan]) -> Option<PageScript> {
-    let mut journeys = jadpo_check::page_script::journeys(db, project);
+/// The script of `project`'s pages as `platform` has them; `None` when none of `served` needs it.
+pub(crate) fn script(
+    db: &dyn Db,
+    project: Project,
+    platform: Platform,
+    served: &[PagePlan],
+) -> Option<PageScript> {
+    let mut journeys = jadpo_check::page_script::journeys_on(db, project, platform);
     journeys.retain(|name| served.iter().any(|page| page.name == *name));
     if journeys.is_empty() {
         return None;

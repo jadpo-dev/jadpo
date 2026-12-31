@@ -10,7 +10,9 @@ use jadpo_graph::Key;
 use jadpo_syntax::ast::{self, AstNode};
 
 use super::super::general::{Listing, Shows};
-use super::super::{Reader, asked_type, has_site, journeys_in, models, pages_in, site};
+use super::super::{
+    Reader, asked_type, every_journey, has_site, journeys_in, models, pages_in, site,
+};
 use super::{ComponentModel, ComponentRead, reads};
 use crate::lookups::{Lookup, Name};
 use crate::tree;
@@ -238,6 +240,7 @@ pub fn pieces(read: &ComponentRead) -> Vec<&str> {
 }
 
 /// A list the app's pages draw.
+#[derive(PartialEq, Eq)]
 struct Drawn {
     /// Whether each record is a card, or a row of a table.
     part: Part,
@@ -326,17 +329,21 @@ fn places(db: &dyn Db, project: Project) -> Places {
             Shows::Drawn { .. } => {}
         }
     }
-    let journeys = project.files(db).iter();
-    for journey in journeys
-        .flat_map(|file| journeys_in(db, project, *file))
-        .filter_map(|read| read.model.as_ref())
-    {
+    for journey in every_journey(db, project) {
         shows.push((journey.output.clone(), journey.facts.clone()));
         if let Some(rows) = &journey.rows {
             add(&journey.name, &journey.load, rows, true);
         }
     }
     out.lists.extend(boards);
+    // Most are the same on every platform.
+    let mut said: Vec<Drawn> = Vec::new();
+    for list in std::mem::take(&mut out.lists) {
+        if !said.contains(&list) {
+            said.push(list);
+        }
+    }
+    out.lists = said;
     out.shows.extend(shows);
     out.prices |= prices;
     out
