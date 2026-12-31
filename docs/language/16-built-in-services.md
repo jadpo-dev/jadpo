@@ -7615,8 +7615,8 @@ It is a [flag](#feature-flags) with a goal, in an app that keeps
 [analytics](#analytics):
 
 ```jadpo fragment
-use ordering
 use ordering/types { CheckoutLayout }
+use ordering
 
 flags {
     /// How the checkout is laid out, while we see which one sells.

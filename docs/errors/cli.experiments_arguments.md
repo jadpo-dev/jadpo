@@ -36,8 +36,81 @@ error: `checkout_layout` isn't an experiment
 runs:
 
 ```jadpo fragment
-experiment: {
-    goal: ordering.place_order
+    new_checkout: Bool {
+        default: false
+        owner: "payments"
+        expires: "2099-01-31"
+        experiment: {
+            goal: ordering.place_order
+        }
+    }
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=flags.jadpo hidden
+use ordering
+
+flags {
+    /// The checkout on one page.
+    new_checkout: Bool {
+        default: false
+        owner: "payments"
+        expires: "2099-01-31"
+        experiment: {
+            goal: ordering.place_order
+        }
+    }
+}
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=app.jadpo hidden
+application {
+    analytics: true
+}
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=policy.jadpo hidden
+use ordering
+
+policy {
+    actions: {
+        ordering.place_order: [Access.public]
+    }
+}
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=domains/ordering/types/placed.jadpo hidden
+/// What an order says once it is placed.
+type Placed = Output {
+    paid: Bool
+}
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=domains/ordering/actions/place_order.jadpo hidden
+use ordering/types { Placed }
+
+/// Places an order.
+action place_order() -> Placed {
+    return Placed {
+        paid: true
+    }
+}
+```
+
+```jadpo check project=e-experiments-arguments-fixed file=domains/ordering/routes/orders.jadpo migrate=initial hidden
+use ordering/types { Placed }
+use ordering/actions { place_order }
+
+/// Orders.
+routes Orders {
+    prefix: /orders
+
+    /// Places an order.
+    POST / {
+        authentication: RouteAuthentication.none
+        output: Placed
+        status: SuccessStatus.created
+        run: place_order()
+    }
 }
 ```
 
