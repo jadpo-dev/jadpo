@@ -6242,17 +6242,17 @@ whole, and a queue's messages are retried. A Worker whose plan names a part
 it was built without refuses to start (`part_missing`).
 
 The todo app's module went from 9.8 MB, 3.7 MB gzipped, to 6.6 MB, 2.4 MB
-gzipped. *Cost:* apps that use different parts compile the runtime's crates
+gzipped, and a start takes 19% less CPU, which is why it matters:
+Cloudflare's own limit has been 64 MiB uncompressed since September 2026.
+*Cost:* apps that use different parts compile the runtime's crates
 apart, about 40 seconds the first time for each set, and so does an app
 that starts using another part. *Rejected:* features that add a part, since
 a crate forgetting one would lose it; and leaving parts out of a native
-binary, which has no limit to meet.
+binary, which no isolate has to load before it answers.
 
 *Why this profile:* fat link-time optimisation in one codegen unit makes
 the Workers module about 40% smaller and a native binary about 30%
-smaller, bringing a typical Workers upload to about the 3 MB Cloudflare
-documents for a Free plan's compressed Worker, and costs a booking no
-CPU. Thin link-time optimisation in 16 units gives a larger binary and
+smaller, and costs a booking no CPU. Thin link-time optimisation in 16 units gives a larger binary and
 module. The cost is the rebuild, a minute natively and half a minute for
 Workers where it took seconds, which `jadpo dev` never pays, since it
 interprets. The gate

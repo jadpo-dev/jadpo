@@ -5275,7 +5275,8 @@ The `--json` data gives `wrangler`; the module's `path`, `bytes` and
 null; and every deployable's `per_instance`, each `connection` and its
 `max_concurrent`, empty except on a Worker that reaches a cap.
 
-Cloudflare's limits are 10 MB compressed on its paid plan and 1 second to start. These were measured
+Cloudflare's limits are 64 MiB uncompressed, on its free and paid plans alike, and 1 second to
+start. These were measured
 once, from one location, on 2026-11-04:
 
 | Worker | Upload | Gzipped | Start |
