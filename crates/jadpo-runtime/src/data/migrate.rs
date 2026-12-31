@@ -316,6 +316,17 @@ pub async fn standing(
     compare(&found?, migrations)
 }
 
+/// What a build that is starting found in its database.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Starting {
+    pub standing: Standing,
+    /// The migrations applied that the build doesn't have.
+    pub later: Vec<String>,
+    /// Whether the erasure log this database holds was found empty. `false`
+    /// when it wasn't looked at.
+    pub nobody_erased: bool,
+}
+
 /// Where `database` stands for a build that is starting, which holds
 /// `migrations`, and the migrations it applied that the build doesn't have.
 /// There are some only when each comes after every one the build has and is
@@ -330,22 +341,47 @@ pub async fn standing(
 /// has no such table), is looked at again in a transaction, so what is
 /// reported is read from one snapshot; only a database it can't reach isn't
 /// asked twice, which would wait for it twice.
+///
+/// With `erasures`, that statement also says whether the erasure log this
+/// database holds is empty, so that a start with nobody to erase again
+/// makes no round trip to find it out (chunk 9.4d). A database with no such
+/// log refuses it, and is looked at again as above.
 pub async fn starting(
     database: &dyn Database,
     migrations: &[Migration],
-) -> Result<(Standing, Vec<String>), MigrateError> {
+    erasures: bool,
+) -> Result<Starting, MigrateError> {
+    let found = |standing, later| Starting {
+        standing,
+        later,
+        nobody_erased: false,
+    };
     if database.speaks_sqlite() {
-        return Ok((standing(database, migrations).await?, Vec::new()));
+        return Ok(found(standing(database, migrations).await?, Vec::new()));
     }
     // A build with no migrations finds no table where nothing else made one.
     if !migrations.is_empty() {
-        match database.query_once(RECORDED, &[]).await {
+        let asked = if erasures {
+            RECORDED_AND_ERASED
+        } else {
+            RECORDED
+        };
+        match database.query_once(asked, &[]).await {
             Ok(rows) => {
-                if let Ok(found) = named(rows)
-                    && let Ok(standing) = compare(&found, migrations)
+                // Every row says the same of the log, as one snapshot does.
+                let nobody_erased = erasures
+                    && matches!(
+                        rows.first().and_then(|row| row.get(2)),
+                        Some(SqlValue::Bool(true))
+                    );
+                if let Ok(names) = named(rows)
+                    && let Ok(standing) = compare(&names, migrations)
                     && standing.pending.is_empty()
                 {
-                    return Ok((standing, Vec::new()));
+                    return Ok(Starting {
+                        nobody_erased,
+                        ..found(standing, Vec::new())
+                    });
                 }
             }
             Err(StoreError::Unavailable) => return Err(StoreError::Unavailable.into()),
@@ -354,14 +390,14 @@ pub async fn starting(
     }
     let mut transaction = database.begin().await?;
     let read = async {
-        let found = recorded(transaction.as_mut(), false).await?;
+        let applied = recorded(transaction.as_mut(), false).await?;
         let last = migrations.last().map(|migration| migration.name.as_str());
-        let (known, later): (Vec<_>, Vec<_>) = found
+        let (known, later): (Vec<_>, Vec<_>) = applied
             .into_iter()
             .partition(|(name, _)| migrations.iter().any(|m| &m.name == name));
         let standing = compare(&known, migrations)?;
         if later.is_empty() {
-            return Ok((standing, Vec::new()));
+            return Ok(found(standing, Vec::new()));
         }
         let allowed = started_after(transaction.as_mut()).await?;
         for (name, _) in &later {
@@ -372,7 +408,8 @@ pub async fn starting(
                 return Err(MigrateError::Unknown { name: name.clone() });
             }
         }
-        Ok((standing, later.into_iter().map(|(name, _)| name).collect()))
+        let later = later.into_iter().map(|(name, _)| name).collect();
+        Ok(found(standing, later))
     }
     .await;
     let _ = transaction.rollback().await;
@@ -1834,6 +1871,9 @@ async fn recorded(
 
 /// Every migration a database records, by name.
 const RECORDED: &str = "SELECT name, digest FROM jadpo_migrations ORDER BY name";
+
+/// [`RECORDED`], and whether nobody is in the erasure log.
+const RECORDED_AND_ERASED: &str = "SELECT name, digest, NOT EXISTS (SELECT 1 FROM jadpo_erasure_log) FROM jadpo_migrations ORDER BY name";
 
 /// The names and digests [`RECORDED`] gave.
 fn named(rows: Vec<Row>) -> Result<Vec<(String, String)>, MigrateError> {
