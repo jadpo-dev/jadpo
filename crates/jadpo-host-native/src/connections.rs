@@ -26,8 +26,9 @@ pub const DEFAULT_TOTAL: usize = 80;
 /// The most a server's workers open between them at the same moment, each
 /// always at least one. The system PostgreSQL runs on queues new
 /// connections until it accepts them, at most 128 of them on macOS and on
-/// Linux before 5.4, and resets or drops those past that (chunk 9.9). Half
-/// of that lets two servers start together.
+/// Linux before 5.4. macOS resets those past that, and Linux drops them, so
+/// that they are asked for again a second later (chunk 9.9). Half of 128
+/// lets two servers start together.
 pub const OPENING: usize = 64;
 
 /// The most the variable may ask for. A server answers at most 1,024 HTTP
