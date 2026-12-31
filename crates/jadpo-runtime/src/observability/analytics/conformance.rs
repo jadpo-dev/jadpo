@@ -131,7 +131,10 @@ pub async fn holds(store: &dyn Store) {
     );
     assert_eq!(latest.len(), 6);
     let met = events(store, Some("out_of_stock")).await;
-    assert!(met.len() == 3 && met.iter().all(|held| held.visit == b), "{met:?}");
+    assert!(
+        met.len() == 3 && met.iter().all(|held| held.visit == b),
+        "{met:?}"
+    );
     assert_eq!(met, batch_events(&latest, &b));
     assert!(events(store, Some("nothing")).await.is_empty());
 
@@ -149,7 +152,10 @@ pub async fn holds(store: &dyn Store) {
     let stock = of(ROUTE, "POST /orders", "", "out_of_stock");
     assert_eq!(day[&(None, status(orders.clone(), 200))], 2);
     assert_eq!(day[&(None, status(stock.clone(), 409))], 2);
-    assert_eq!(day[&(None, status(of(STEP, "Checkout", "address", ""), 200))], 2);
+    assert_eq!(
+        day[&(None, status(of(STEP, "Checkout", "address", ""), 200))],
+        2
+    );
     assert_eq!(day.values().sum::<i64>(), 8);
     let hour = NOW.div_euclid(HOUR_MS) * HOUR_MS;
     let hours = totals(store, &ask(Period::Hour, Split::Release, true)).await;
@@ -197,6 +203,12 @@ pub async fn holds(store: &dyn Store) {
         let kept = totals(store, &ask(Period::Visits, Split::None, false)).await;
         assert_eq!(kept, visits);
     }
+    // One that met two releases is one of each, and still one visit.
+    for split in [Split::Release, Split::Client] {
+        let now = Question::VisitsNow { day: today, split };
+        let kept = totals(store, &ask(Period::Visits, split, false)).await;
+        assert_eq!(kept, totals(store, &now).await);
+    }
 
     // A share of whole visits is kept, and stands for all of them.
     let share = latest
@@ -240,7 +252,10 @@ pub async fn holds(store: &dyn Store) {
     assert_eq!(kept.events, 0);
     let later = start_of(today + 2) + HOUR_MS;
     let cleared = store.clear(later, 1).await.expect("cleared");
-    assert_eq!(cleared.events, latest.len() as u64 + unvisited(&there, share));
+    assert_eq!(
+        cleared.events,
+        latest.len() as u64 + unvisited(&there, share)
+    );
     assert!(events(store, None).await.is_empty());
     assert!(days(today).await.iter().all(|day| !day.keyed));
     assert_eq!(days(today).await[1].cleared_at, Some(later));
@@ -256,7 +271,10 @@ pub async fn holds(store: &dyn Store) {
         totals(store, &ask(Period::Day, Split::None, false)).await,
         day
     );
-    store.clear(NOW + 4 * 366 * DAY_MS, 1).await.expect("cleared");
+    store
+        .clear(NOW + 4 * 366 * DAY_MS, 1)
+        .await
+        .expect("cleared");
     assert!(days(0).await.is_empty());
     let gone = totals(store, &ask(Period::Day, Split::None, false)).await;
     assert!(gone.is_empty(), "{gone:?}");

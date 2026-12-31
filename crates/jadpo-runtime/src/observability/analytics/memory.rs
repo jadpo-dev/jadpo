@@ -8,7 +8,9 @@ use super::store::{
     Asked, Cleared, Counted, DAYS_KEPT_MS, DayRead, HOURS_KEPT_MS, Kept, Sum, VISIT, estimated,
     first_kept, settled, start_of,
 };
-use super::{Answer, Batch, Change, Day, PLACES, Period, Question, Split, Store, Total, Unkept, day_of};
+use super::{
+    Answer, Batch, Change, Day, PLACES, Period, Question, Split, Store, Total, Unkept, day_of,
+};
 use crate::LocalFuture;
 
 #[derive(Debug, Default)]
@@ -95,7 +97,11 @@ impl Held {
             } => {
                 let mut out: BTreeMap<(Option<i64>, Counted), Sum> = BTreeMap::new();
                 for ((held, start, of), sum) in &self.totals {
-                    if held == period && (*from..*to).contains(start) {
+                    // A day's visits are kept counted each way they are asked for.
+                    let counted = *period != Period::Visits
+                        || (of.release.is_empty() != (*split == Split::Release)
+                            && of.client.is_empty() != (*split == Split::Client));
+                    if held == period && counted && (*from..*to).contains(start) {
                         let key = (each.then_some(*start), apart(of.clone(), *split));
                         out.entry(key).or_default().add(*sum);
                     }
@@ -176,7 +182,10 @@ impl Held {
             .map(|(day, _)| *day)
             .collect();
         for day in days {
-            let counted = visits(self, day, |of| of);
+            let counted: Vec<(Counted, i64)> = Split::ALL
+                .iter()
+                .flat_map(|split| visits(self, day, |of| apart(of, *split)))
+                .collect();
             let start = start_of(day);
             self.totals
                 .retain(|(period, at, _), _| *period != Period::Visits || *at != start);

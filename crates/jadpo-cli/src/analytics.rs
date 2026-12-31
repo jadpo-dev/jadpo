@@ -43,8 +43,6 @@ use jadpo_term::{Block, Cell, Fact, Json, Outcome, Screen, Table};
 use crate::run::{Call, Reply};
 use crate::schedules::{clock, now, plural, unreadable, where_of};
 
-pub(crate) const ACTIONS: &[&str] = &["visits"];
-pub(crate) const BY: &[&str] = &["release", "client"];
 /// How many days are read when `--days` says nothing, and the most.
 const DAYS: i32 = 7;
 const MOST_DAYS: i32 = 3 * 365;
@@ -96,7 +94,9 @@ fn asked(call: &Call) -> Result<Asked, Reply> {
             _ => {
                 return Err(arguments(
                     format!("`--days {text}` is no number of days"),
-                    format!("It is a whole number from 1, today alone, to {MOST_DAYS}, as long as the days are kept."),
+                    format!(
+                        "It is a whole number from 1, today alone, to {MOST_DAYS}, as long as the days are kept."
+                    ),
                     "Give a number, such as `--days 30`",
                 ));
             }
@@ -242,10 +242,7 @@ async fn read(
         split: asked.split,
         each: false,
     };
-    if let Answer::Totals(totals) = store
-        .ask(&of(Period::Day, today.saturating_add(1)))
-        .await?
-    {
+    if let Answer::Totals(totals) = store.ask(&of(Period::Day, today.saturating_add(1))).await? {
         out.totals = totals;
     }
     // Today's are counted now; the days before, once an hour.
@@ -346,9 +343,7 @@ fn heading(read: &Read, asked: &Asked, now: i64) -> (Vec<(String, String)>, Json
         ("missed", Json::from(dropped)),
         (
             "clearedAt",
-            cleared.map_or(Json::Null, |at| {
-                Json::from(jadpo_std::format_instant(at))
-            }),
+            cleared.map_or(Json::Null, |at| Json::from(jadpo_std::format_instant(at))),
         ),
     ]);
     (fields, data)
@@ -410,10 +405,7 @@ fn shown(read: &Read, asked: &Asked, journeys: &[(String, Vec<String>)], now: i6
         Split::Client => Some("client"),
     };
 
-    let mut reached: Vec<(&Of, &Line)> = lines
-        .iter()
-        .filter(|(of, _)| of.0 != ROUTE)
-        .collect();
+    let mut reached: Vec<(&Of, &Line)> = lines.iter().filter(|(of, _)| of.0 != ROUTE).collect();
     reached.sort_by_key(|((kind, name, step, split), line)| {
         (
             [STEP, PAGE, PRESS].iter().position(|held| held == kind),
@@ -505,10 +497,7 @@ fn shown(read: &Read, asked: &Asked, journeys: &[(String, Vec<String>)], now: i6
             Json::array(read.changes.iter().map(|change| {
                 Json::object([
                     ("number", Json::from(&change.number)),
-                    (
-                        "at",
-                        Json::from(jadpo_std::format_instant(change.at)),
-                    ),
+                    ("at", Json::from(jadpo_std::format_instant(change.at))),
                     ("detail", detail(&change.detail)),
                 ])
             })),
@@ -682,7 +671,11 @@ fn visits(read: &Read, asked: &Asked, now: i64) -> Reply {
     let mut latest: Vec<(&str, i64)> = latest.into_iter().collect();
     latest.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
     let of = |visit: &str| {
-        let mut events: Vec<&Kept> = read.events.iter().filter(|held| held.visit == visit).collect();
+        let mut events: Vec<&Kept> = read
+            .events
+            .iter()
+            .filter(|held| held.visit == visit)
+            .collect();
         events.sort_by_key(|event| (event.at, order(&event.of.kind), event.id));
         events
     };
@@ -691,10 +684,7 @@ fn visits(read: &Read, asked: &Asked, now: i64) -> Reply {
         Json::array(latest.iter().map(|(visit, _)| {
             Json::object([
                 ("visit", Json::from(*visit)),
-                (
-                    "events",
-                    Json::array(of(visit).into_iter().map(event_json)),
-                ),
+                ("events", Json::array(of(visit).into_iter().map(event_json))),
             ])
         })),
     )]);
@@ -761,10 +751,7 @@ fn did(of: &Counted) -> String {
 
 fn event_json(event: &Kept) -> Json {
     Json::object([
-        (
-            "at",
-            Json::from(jadpo_std::format_instant(event.at)),
-        ),
+        ("at", Json::from(jadpo_std::format_instant(event.at))),
         ("kind", Json::from(&event.of.kind)),
         ("name", Json::from(&event.of.name)),
         ("step", Json::from(&event.of.step)),

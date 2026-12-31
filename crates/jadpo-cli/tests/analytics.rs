@@ -253,7 +253,10 @@ fn a_visit_reads_in_order_and_keeps_nothing_anyone_typed() {
     let press = press.expect("the button that was pressed");
     assert_eq!(press[2], "finish");
     // Nothing nobody declares is a name.
-    assert!(said.iter().all(|each| !each.to_string().contains("nowhere")));
+    assert!(
+        said.iter()
+            .all(|each| !each.to_string().contains("nowhere"))
+    );
     // One visit, whose code gives nothing back.
     let visit = events[0]["visit"].as_str().expect("a code");
     assert_eq!(visit.len(), 16);
@@ -306,7 +309,11 @@ fn who_asks_not_to_be_followed_and_who_is_nobody_have_no_code() {
         with(open(), "sec-gpc", "1"),
         with(open(), "dnt", "1"),
         with(open(), "user-agent", "curl/8.7.1"),
-        with(open(), "user-agent", "Mozilla/5.0 (compatible; Examplebot/2.1)"),
+        with(
+            open(),
+            "user-agent",
+            "Mozilla/5.0 (compatible; Examplebot/2.1)",
+        ),
     ] {
         served.answer(&request);
     }
@@ -342,14 +349,20 @@ fn an_app_without_the_line_or_a_deployment_that_says_false_keeps_nothing() {
     let plan = jadpo_plan::Plan::build(&loaded.db, loaded.project);
     assert_eq!(plan.routes().analytics, None);
     let refused = jadpo(&root, &["analytics"]);
-    assert_eq!(refused.code, 1);
-    assert!(refused.stderr.contains("cli.analytics_arguments"), "{refused:?}");
-    let migrations = std::fs::read_dir(root.join("migrations")).expect("migrations");
-    for file in migrations {
-        let path = file.expect("a file").path();
-        let text = std::fs::read_to_string(path).unwrap_or_default();
-        assert!(!text.contains("jadpo_analytics"));
-    }
+    assert_eq!(refused.code, 2);
+    assert!(
+        refused.stderr.contains("cli.analytics_arguments"),
+        "{refused:?}"
+    );
+    let folder = std::fs::read_dir(root.join("database/migrations"))
+        .expect("its migrations")
+        .flatten()
+        .find(|entry| entry.path().is_dir())
+        .expect("the first")
+        .path();
+    let sql = std::fs::read_to_string(folder.join("postgres.sql")).expect("its SQL");
+    assert!(sql.contains("jadpo_repair") || !sql.is_empty());
+    assert!(!sql.contains("jadpo_analytics"));
 
     if !jadpo_test::live() {
         return;
@@ -371,7 +384,7 @@ fn anything_but_true_or_false_is_refused() {
     std::fs::write(&path, text).expect("written");
     let refused = jadpo(&root, &["check"]);
     assert_eq!(refused.code, 1);
-    assert!(refused.stderr.contains("analytics.invalid"), "{refused:?}");
+    assert!(refused.stdout.contains("analytics.invalid"), "{refused:?}");
 }
 
 /// Someone given only `jadpo analytics` and the source finds the fault: from
@@ -392,9 +405,16 @@ fn a_planted_fault_is_seen_in_the_command_alone() {
     let refused = &data["refused"][0];
     assert_eq!(refused["route"], "POST /api/repairs/{repair_id}/quote");
     assert_eq!(refused["code"], "work_refused");
-    assert_eq!((&refused["times"], &refused["visits"]), (&json!(6), &json!(6)));
+    assert_eq!(
+        (&refused["times"], &refused["visits"]),
+        (&json!(6), &json!(6))
+    );
     let screen = served.screen(&root, &[]);
-    for said in ["work_refused", "100%", "jadpo analytics visits --code work_refused"] {
+    for said in [
+        "work_refused",
+        "100%",
+        "jadpo analytics visits --code work_refused",
+    ] {
         assert!(screen.contains(said), "`{said}` isn't in:\n{screen}");
     }
     let visits = served.command(&root, &["visits", "--code", "work_refused"]);
@@ -503,12 +523,7 @@ fn d1_keeps_them_as_every_store_must() {
     write(
         root,
         "domains/notes/entities/note.jadpo",
-        "/// A note.\nentity Note {\n    id: Uuid\n    body: Text\n}\n",
-    );
-    write(
-        root,
-        "domains/notes/routes/notes.jadpo",
-        "use notes/entities { Note }\n\n/// Notes.\nroutes Notes {\n    prefix: /notes\n\n    /// One note.\n    GET /{note_id: Note.id} {\n        authentication: RouteAuthentication.none\n        output: Note\n        run: Note.get(note_id)\n    }\n}\n",
+        "/// A note.\nentity Note {\n    id: Uuid\n}\n",
     );
     for args in [&["migrate", "new", "initial"][..], &["records", "update"]] {
         let done = jadpo(root, args);
@@ -623,7 +638,14 @@ pub(crate) fn kept_by_a_deployable(url: &str) {
         "{said:#?}"
     );
     assert!(
-        said.contains(&json!(["route", "GET /api/repairs/{repair_id}", "", 200, "", ""])),
+        said.contains(&json!([
+            "route",
+            "GET /api/repairs/{repair_id}",
+            "",
+            200,
+            "",
+            ""
+        ])),
         "{said:#?}"
     );
     for event in &events {

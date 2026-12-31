@@ -238,6 +238,15 @@ pub trait Transaction {
     fn last(&mut self) {}
 }
 
+/// Why [`Database::write_all`] didn't say its writes were kept.
+#[derive(Debug)]
+pub struct Unwritten {
+    pub error: StoreError,
+    /// Whether they may have been all the same: the store stopped answering
+    /// as it kept them.
+    pub perhaps: bool,
+}
+
 /// A store that runs transactions: PostgreSQL from chunk 3.1.
 pub trait Database {
     /// Begins a transaction at `isolation`: an action's own, decided from
@@ -303,6 +312,36 @@ pub trait Database {
     /// action, such as migrations, purge and tools.
     fn begin(&self) -> LocalFuture<'_, Result<Box<dyn Transaction>, StoreError>> {
         self.begin_at(Isolation::RepeatableRead)
+    }
+
+    /// Runs `writes` in order, keeping all of them or none, for a caller
+    /// that needs neither their rows nor how many they changed: counts
+    /// added up, as analytics are (area 16). A store that sends an action's
+    /// writes at its end, D1, sends these at once with nothing read first.
+    fn write_all<'a>(
+        &'a self,
+        writes: &'a [(&'a str, Vec<SqlValue>)],
+    ) -> LocalFuture<'a, Result<(), Unwritten>> {
+        Box::pin(async move {
+            let nothing = |error| Unwritten {
+                error,
+                perhaps: false,
+            };
+            let mut transaction = self
+                .begin_at(Isolation::ReadCommitted)
+                .await
+                .map_err(nothing)?;
+            for (sql, params) in writes {
+                if let Err(error) = transaction.execute(sql, params).await {
+                    let _ = transaction.rollback().await;
+                    return Err(nothing(error));
+                }
+            }
+            transaction.commit().await.map_err(|error| Unwritten {
+                perhaps: !matches!(error, StoreError::ConcurrentChange),
+                error,
+            })
+        })
     }
 
     /// Runs one statement on its own, outside any transaction, so the store

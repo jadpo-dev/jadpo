@@ -9,7 +9,6 @@
 //! [`check`] assembles every diagnostic for a project, sorted by file and
 //! position so the same source always gives the same output.
 
-pub mod analytics;
 pub mod acceptances;
 pub mod added_lines;
 pub mod ai;
@@ -17,6 +16,7 @@ pub mod ai_keep;
 pub mod ai_limits;
 pub mod ai_mapping;
 pub mod ai_personal;
+pub mod analytics;
 pub mod app_breaks;
 pub mod app_css;
 pub mod application;

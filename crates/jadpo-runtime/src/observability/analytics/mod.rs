@@ -21,18 +21,26 @@ use std::rc::Rc;
 
 use jadpo_std::http::{Codec, RouteTable};
 
-use crate::http::{App, Request, Response};
+use crate::http::{Request, Response};
 use crate::race::{First, race};
 use crate::{Ctx, Executor, Host};
 
 pub mod changes;
 #[cfg(any(test, feature = "testing"))]
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "what tests hold a store to, which stop at the first thing wrong"
+)]
 pub mod conformance;
 #[cfg(any(test, feature = "testing"))]
 pub mod memory;
 pub mod store;
 
-pub use store::{Answer, Batch, Change, Day, InDatabase, Period, Question, Split, Store, Total, Unkept};
+pub use store::{
+    Answer, Batch, Change, Day, InDatabase, Period, Question, Split, Store, Total, Unkept,
+};
 
 /// Turns analytics off for one deployment, with `false`.
 pub const VARIABLE: &str = "JADPO_ANALYTICS";

@@ -1083,9 +1083,9 @@ impl<'p> Ctx<'p> {
             .iter()
             .filter_map(|(at, _, value)| {
                 let flag = started.flags().flag(*at)?;
-                let place = (0u32..).zip(&flag.values).find(|(place, _)| {
-                    crate::flags::value(flag, *place) == *value
-                });
+                let place = (0u32..)
+                    .zip(&flag.values)
+                    .find(|(place, _)| crate::flags::value(flag, *place) == *value);
                 Some(format!("{}={}", flag.name, place?.1))
             })
             .collect();

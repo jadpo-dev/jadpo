@@ -83,6 +83,11 @@ pub enum Split {
     Client,
 }
 
+impl Split {
+    /// Every way there is.
+    pub const ALL: [Split; 3] = [Split::None, Split::Release, Split::Client];
+}
+
 /// What is counted together.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Counted {
@@ -313,6 +318,9 @@ pub fn estimated(count: i64, share: i32) -> i64 {
         / share
 }
 
+/// A statement and what it is given.
+type Write = (&'static str, Vec<SqlValue>);
+
 /// Analytics in the app's own database, PostgreSQL or D1.
 pub struct InDatabase<'d>(pub &'d dyn Database);
 
@@ -332,7 +340,8 @@ const THIN: &str = "UPDATE \"jadpo_analytics_days\" SET \"share\" = $3, \"kept\"
 /// Deletes at most `$4` events from `$1` until `$2` past the share `$3`.
 const PAST_SHARE: &str = "DELETE FROM \"jadpo_analytics_events\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_analytics_events\" WHERE \"at\" >= $1 AND \"at\" < $2 AND \"bucket\" >= $3 LIMIT $4) RETURNING 1";
 const OLD_EVENTS: &str = "DELETE FROM \"jadpo_analytics_events\" WHERE \"id\" IN (SELECT \"id\" FROM \"jadpo_analytics_events\" WHERE \"at\" < $1 ORDER BY \"at\" LIMIT $2) RETURNING 1";
-const OLD_TOTALS: &str = "DELETE FROM \"jadpo_analytics_totals\" WHERE \"period\" = $1 AND \"start\" < $2";
+const OLD_TOTALS: &str =
+    "DELETE FROM \"jadpo_analytics_totals\" WHERE \"period\" = $1 AND \"start\" < $2";
 const OLD_DAYS: &str = "DELETE FROM \"jadpo_analytics_days\" WHERE \"day\" < $1";
 const OLD_CHANGES: &str = "DELETE FROM \"jadpo_analytics_changes\" WHERE \"at\" < $1";
 const DAYS: &str = "SELECT \"day\", \"share\", \"dropped\", \"cleared_at\", (\"visit_key\" IS NOT NULL) AS \"keyed\" FROM \"jadpo_analytics_days\" WHERE \"day\" >= $1 ORDER BY \"day\"";
@@ -346,7 +355,11 @@ const LATEST_WITH: &str = "SELECT \"visit\" FROM \"jadpo_analytics_events\" WHER
 const EVENTS: &str = "SELECT \"id\", \"at\", \"bucket\", \"visit\", \"kind\", \"name\", \"step\", \"status\", \"code\", \"ms\", \"release\", \"client\", \"signed_in\", \"flags\", \"filled\" FROM \"jadpo_analytics_events\" WHERE \"visit\" = ANY($1::text[]) ORDER BY \"at\", \"id\" LIMIT 5000";
 
 /// What totals are read with: their period `$1`, from `$2` until `$3`.
-fn totals(split: Split, each: bool) -> String {
+///
+/// A day's visits are kept counted each way they are asked for, since one
+/// that met two releases is one visit and yet one of each: `visits` reads
+/// those counted by `split`, whose other columns are empty.
+fn totals(split: Split, each: bool, visits: bool) -> String {
     let mut by = vec!["kind", "name", "step", "status", "code"];
     by.extend(match split {
         Split::None => None,
@@ -356,6 +369,12 @@ fn totals(split: Split, each: bool) -> String {
     by.extend(each.then_some("start"));
     let by: Vec<String> = by.iter().map(|name| format!("\"{name}\"")).collect();
     let by = by.join(", ");
+    let counted = match (visits, split) {
+        (false, _) => "",
+        (true, Split::None) => " AND \"release\" = '' AND \"client\" = ''",
+        (true, Split::Release) => " AND \"release\" <> '' AND \"client\" = ''",
+        (true, Split::Client) => " AND \"release\" = '' AND \"client\" <> ''",
+    };
     let sums = [
         "count",
         "ms",
@@ -367,7 +386,7 @@ fn totals(split: Split, each: bool) -> String {
     .map(|name| format!("sum(\"{name}\")::int8 AS \"{name}\""))
     .join(", ");
     format!(
-        "SELECT {sums}, {by} FROM \"jadpo_analytics_totals\" WHERE \"period\" = $1 AND \"start\" >= $2 AND \"start\" < $3 GROUP BY {by}"
+        "SELECT {sums}, {by} FROM \"jadpo_analytics_totals\" WHERE \"period\" = $1 AND \"start\" >= $2 AND \"start\" < $3{counted} GROUP BY {by}"
     )
 }
 
@@ -413,54 +432,40 @@ fn visits(how: VisitsBy, split: Split) -> String {
     )
 }
 
-/// The visits of a day apart by release and client, which is how a day's are
-/// kept once it is over.
-fn visits_apart(how: VisitsBy) -> String {
-    let columns = match how {
-        VisitsBy::Reached => "\"kind\", \"name\", \"step\", \"release\", \"client\"",
-        VisitsBy::Refused => "\"kind\", \"name\", \"step\", \"code\", \"release\", \"client\"",
-        VisitsBy::All => "\"release\", \"client\"",
-    };
-    let with = match how {
-        VisitsBy::Refused => " AND \"code\" <> ''",
-        _ => "",
-    };
-    format!(
-        "SELECT count(DISTINCT \"visit\")::int8 AS \"count\", {columns} FROM \"jadpo_analytics_events\" WHERE \"at\" >= $1 AND \"at\" < $2 AND \"visit\" <> ''{with} GROUP BY {columns}"
-    )
-}
-
 /// Every statement run on the tables, each with a name, for the test that
 /// prepares them on both databases.
 pub(crate) fn statements() -> Vec<(&'static str, String)> {
     let mut out: Vec<(&'static str, String)> = [
-        ("analytics::OPEN", OPEN),
-        ("analytics::FORGET", FORGET),
-        ("analytics::KEEP", KEEP),
-        ("analytics::COUNT", COUNT),
-        ("analytics::KEPT", KEPT),
-        ("analytics::THIN", THIN),
-        ("analytics::PAST_SHARE", PAST_SHARE),
-        ("analytics::OLD_EVENTS", OLD_EVENTS),
-        ("analytics::OLD_TOTALS", OLD_TOTALS),
-        ("analytics::OLD_DAYS", OLD_DAYS),
-        ("analytics::OLD_CHANGES", OLD_CHANGES),
-        ("analytics::DAYS", DAYS),
-        ("analytics::UNCOUNT", UNCOUNT),
-        ("analytics::CLEARED", CLEARED),
-        ("analytics::SAY", SAY),
-        ("analytics::CHANGES", CHANGES),
-        ("analytics::LATEST", LATEST),
-        ("analytics::LATEST_WITH", LATEST_WITH),
-        ("analytics::EVENTS", EVENTS),
+        ("analytics::store::OPEN", OPEN),
+        ("analytics::store::FORGET", FORGET),
+        ("analytics::store::KEEP", KEEP),
+        ("analytics::store::COUNT", COUNT),
+        ("analytics::store::KEPT", KEPT),
+        ("analytics::store::THIN", THIN),
+        ("analytics::store::PAST_SHARE", PAST_SHARE),
+        ("analytics::store::OLD_EVENTS", OLD_EVENTS),
+        ("analytics::store::OLD_TOTALS", OLD_TOTALS),
+        ("analytics::store::OLD_DAYS", OLD_DAYS),
+        ("analytics::store::OLD_CHANGES", OLD_CHANGES),
+        ("analytics::store::DAYS", DAYS),
+        ("analytics::store::UNCOUNT", UNCOUNT),
+        ("analytics::store::CLEARED", CLEARED),
+        ("analytics::store::SAY", SAY),
+        ("analytics::store::CHANGES", CHANGES),
+        ("analytics::store::LATEST", LATEST),
+        ("analytics::store::LATEST_WITH", LATEST_WITH),
+        ("analytics::store::EVENTS", EVENTS),
     ]
     .map(|(name, sql)| (name, sql.to_string()))
     .to_vec();
-    for split in [Split::None, Split::Release, Split::Client] {
-        out.extend([false, true].map(|each| ("analytics::totals", totals(split, each))));
-        out.extend(VISITS_BY.map(|how| ("analytics::visits", visits(how, split))));
+    for split in Split::ALL {
+        for visits in [false, true] {
+            out.extend(
+                [false, true].map(|each| ("analytics::store::totals", totals(split, each, visits))),
+            );
+        }
+        out.extend(VISITS_BY.map(|how| ("analytics::store::visits", visits(how, split))));
     }
-    out.extend(VISITS_BY.map(|how| ("analytics::visits_apart", visits_apart(how))));
     out
 }
 
@@ -588,8 +593,7 @@ fn kept(row: &Row) -> Option<Kept> {
     })
 }
 
-/// What was reached, met or counted, read from the columns after `from` as
-/// [`visits`] and [`visits_apart`] order them.
+/// What was reached, met or counted, read from `row` as [`visits`] orders them.
 fn visited(how: VisitsBy, row: &Row) -> (Counted, usize) {
     let mut of = Counted {
         kind: VISIT.to_string(),
@@ -616,41 +620,14 @@ impl InDatabase<'_> {
         }
     }
 
-    /// Writes `lines` in `transaction`, in one order whoever writes them, so
+    /// The writes that add `totals`, in one order whoever writes them, so
     /// two instances never wait for each other in a circle.
-    async fn count(
-        &self,
-        transaction: &mut dyn crate::Transaction,
-        totals: &BTreeMap<(Period, i64, Counted), Sum>,
-    ) -> Result<(), StoreError> {
+    fn counting(&self, totals: &BTreeMap<(Period, i64, Counted), Sum>) -> Vec<Write> {
         let lines: Vec<Line<'_>> = totals.iter().collect();
-        for lines in lines.chunks(self.rows()) {
-            transaction.execute(COUNT, &total_lists(lines)).await?;
-        }
-        Ok(())
-    }
-
-    async fn write(
-        &self,
-        transaction: &mut dyn crate::Transaction,
-        batch: &Batch,
-    ) -> Result<(), StoreError> {
-        for events in batch.events.chunks(self.rows()) {
-            transaction.execute(KEEP, &event_lists(events)).await?;
-        }
-        self.count(transaction, &batch.totals).await?;
-        let more = i64::try_from(batch.events.len()).unwrap_or(i64::MAX);
-        transaction
-            .execute(
-                KEPT,
-                &[
-                    SqlValue::Date(batch.day),
-                    SqlValue::Int8(more),
-                    SqlValue::Int8(batch.dropped),
-                ],
-            )
-            .await?;
-        Ok(())
+        lines
+            .chunks(self.rows())
+            .map(|lines| (COUNT, total_lists(lines).to_vec()))
+            .collect()
     }
 
     /// Runs the delete `sql` with `params` and a limit until nothing is left,
@@ -705,33 +682,45 @@ impl InDatabase<'_> {
             micros(start_of(day.day.saturating_add(1))),
         ];
         let mut totals = BTreeMap::new();
+        for split in Split::ALL {
+            for total in self.visits_of(&within, split, day.share).await? {
+                totals.insert((Period::Visits, start_of(day.day), total.of), total.sum);
+            }
+        }
+        let mut writes = vec![(UNCOUNT, vec![micros(start_of(day.day))])];
+        writes.extend(self.counting(&totals));
+        self.0.write_all(&writes).await.map_err(|why| why.error)
+    }
+
+    /// The visits whose events are `within`, counted by `split` from the
+    /// `share` of them that is kept.
+    async fn visits_of(
+        &self,
+        within: &[SqlValue],
+        split: Split,
+        share: i32,
+    ) -> Result<Vec<Total>, StoreError> {
+        let mut out = Vec::new();
         for how in VISITS_BY {
-            for row in self.0.query_once(&visits_apart(how), &within).await? {
+            for row in self.0.query_once(&visits(how, split), within).await? {
                 let (mut of, next) = visited(how, &row);
-                of.release = text(row.get(next));
-                of.client = text(row.get(next + 1));
-                let sum = Sum {
-                    count: estimated(int(row.first()), day.share),
-                    ..Sum::default()
-                };
-                totals.insert((Period::Visits, start_of(day.day), of), sum);
+                match split {
+                    Split::None => {}
+                    Split::Release => of.release = text(row.get(next)),
+                    Split::Client => of.client = text(row.get(next)),
+                }
+                let count = estimated(int(row.first()), share);
+                if count > 0 {
+                    let sum = Sum {
+                        count,
+                        ..Sum::default()
+                    };
+                    let start = None;
+                    out.push(Total { start, of, sum });
+                }
             }
         }
-        let mut transaction = self.0.begin().await?;
-        let written = async {
-            transaction
-                .execute(UNCOUNT, &[micros(start_of(day.day))])
-                .await?;
-            self.count(transaction.as_mut(), &totals).await
-        }
-        .await;
-        match written {
-            Ok(()) => transaction.commit().await,
-            Err(error) => {
-                let _ = transaction.rollback().await;
-                Err(error)
-            }
-        }
+        Ok(out)
     }
 
     async fn asked(&self, question: &Question) -> Result<Answer, StoreError> {
@@ -748,7 +737,10 @@ impl InDatabase<'_> {
                     micros(*from),
                     micros(*to),
                 ];
-                let rows = self.0.query_once(&totals(*split, *each), &params).await?;
+                let rows = self
+                    .0
+                    .query_once(&totals(*split, *each, *period == Period::Visits), &params)
+                    .await?;
                 let total = |row: &Row| {
                     let under = [2, 3, 4, 5].map(|place| int(row.get(place)));
                     let split_by = text(row.get(11));
@@ -788,29 +780,8 @@ impl InDatabase<'_> {
                     micros(start_of(*day)),
                     micros(start_of(day.saturating_add(1))),
                 ];
-                let mut out = Vec::new();
-                for how in VISITS_BY {
-                    for row in self.0.query_once(&visits(how, *split), &within).await? {
-                        let (mut of, next) = visited(how, &row);
-                        match split {
-                            Split::None => {}
-                            Split::Release => of.release = text(row.get(next)),
-                            Split::Client => of.client = text(row.get(next)),
-                        }
-                        let count = estimated(int(row.first()), share);
-                        if count > 0 {
-                            out.push(Total {
-                                start: None,
-                                of,
-                                sum: Sum {
-                                    count,
-                                    ..Sum::default()
-                                },
-                            });
-                        }
-                    }
-                }
-                Ok(Answer::Totals(out))
+                let visits = self.visits_of(&within, *split, share).await?;
+                Ok(Answer::Totals(visits))
             }
             Question::Latest { code, most } => {
                 let mut params = vec![SqlValue::Int8(*most)];
@@ -870,15 +841,23 @@ impl Store for InDatabase<'_> {
 
     fn add<'a>(&'a self, batch: &'a Batch) -> LocalFuture<'a, Result<i64, Unkept>> {
         Box::pin(async move {
-            let mut transaction = self.0.begin().await.map_err(|_| Unkept::Not)?;
-            if self.write(transaction.as_mut(), batch).await.is_err() {
-                let _ = transaction.rollback().await;
-                return Err(Unkept::Not);
-            }
-            transaction.commit().await.map_err(|error| match error {
-                StoreError::ConcurrentChange => Unkept::Not,
-                _ => Unkept::Unknown,
-            })?;
+            let mut writes: Vec<Write> = batch
+                .events
+                .chunks(self.rows())
+                .map(|events| (KEEP, event_lists(events).to_vec()))
+                .collect();
+            writes.extend(self.counting(&batch.totals));
+            let more = i64::try_from(batch.events.len()).unwrap_or(i64::MAX);
+            let day = SqlValue::Date(batch.day);
+            let counts = [SqlValue::Int8(more), SqlValue::Int8(batch.dropped)];
+            writes.push((KEPT, [vec![day], counts.to_vec()].concat()));
+            self.0
+                .write_all(&writes)
+                .await
+                .map_err(|why| match why.perhaps {
+                    true => Unkept::Unknown,
+                    false => Unkept::Not,
+                })?;
             let kept = self
                 .0
                 .query_once(
@@ -924,7 +903,10 @@ impl Store for InDatabase<'_> {
             self.0.query_once(FORGET, &[SqlValue::Date(today)]).await?;
             // Counted before any goes, a day at a time, with those a tick
             // missed.
-            for day in self.days(first.saturating_sub(super::MOST_EVENT_DAYS)).await? {
+            for day in self
+                .days(first.saturating_sub(super::MOST_EVENT_DAYS))
+                .await?
+            {
                 if day.share < PLACES {
                     let (gone, all) = self.past_share(day.day, day.share).await?;
                     out.events += gone;

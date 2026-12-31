@@ -10,7 +10,10 @@ const NOW: i64 = 1_796_029_964_000;
 /// Runs `future`, which never waits here.
 fn now<T>(future: impl Future<Output = T>) -> T {
     let mut future = std::pin::pin!(future);
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(value) => value,
         Poll::Pending => panic!("it waited"),
     }
@@ -84,9 +87,15 @@ fn a_visit_s_code_says_nothing_and_changes_with_the_day_s_key() {
     let who = Visitor::new("10.0.0.1", "Mozilla/5.0");
     let one = code("monday", &who);
     assert_eq!(one.len(), 16);
-    assert_eq!(one, code("monday", &Visitor::new("10.0.0.1", "Mozilla/5.0")));
+    assert_eq!(
+        one,
+        code("monday", &Visitor::new("10.0.0.1", "Mozilla/5.0"))
+    );
     assert_ne!(one, code("tuesday", &who));
-    assert_ne!(one, code("monday", &Visitor::new("10.0.0.2", "Mozilla/5.0")));
+    assert_ne!(
+        one,
+        code("monday", &Visitor::new("10.0.0.2", "Mozilla/5.0"))
+    );
     // What one part ends with is never read as what the next begins with.
     assert_ne!(
         code("k", &Visitor::new("ab", "c")),
@@ -109,6 +118,7 @@ fn a_store_that_is_down_holds_up_nothing_and_what_is_dropped_is_counted() {
     }
     assert_eq!(held.waiting(), (MOST_WAITING, 5));
     now(held.write(&Broken(Unkept::Not), &host, NOW));
+    held.day.replace(None);
     assert_eq!(held.waiting(), (MOST_WAITING, 5));
     // Once it is back, everything is there and what was dropped is said.
     let store = InMemory::default();
@@ -167,8 +177,14 @@ fn a_client_is_a_kind_and_never_which() {
             "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Mobile/15E148 Safari/604.1",
             "phone",
         ),
-        ("Mozilla/5.0 (Linux; Android 16) Chrome/143.0 Mobile Safari/537.36", "phone"),
-        ("Mozilla/5.0 (Linux; Android 16) Chrome/143.0 Safari/537.36", "tablet"),
+        (
+            "Mozilla/5.0 (Linux; Android 16) Chrome/143.0 Mobile Safari/537.36",
+            "phone",
+        ),
+        (
+            "Mozilla/5.0 (Linux; Android 16) Chrome/143.0 Safari/537.36",
+            "tablet",
+        ),
         ("Mozilla/5.0 (iPad; CPU OS 19_0 like Mac OS X)", "tablet"),
         ("Mozilla/5.0 (X11; Linux x86_64) Firefox/147.0", "computer"),
         ("Mozilla/5.0 (compatible; Examplebot/2.1)", "crawler"),

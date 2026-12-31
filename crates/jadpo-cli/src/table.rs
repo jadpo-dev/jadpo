@@ -1325,7 +1325,10 @@ pub static COMMANDS: &[Command] = &[
             name: "what",
             description: "visits, for the latest visits",
             required: false,
-            values: Values::Fixed(crate::analytics::ACTIONS),
+            values: Values::Fixed(&[Value {
+                name: "visits",
+                description: "The latest visits, each thing in order",
+            }]),
         }],
         flags: &[
             Flag {
@@ -1338,7 +1341,16 @@ pub static COMMANDS: &[Command] = &[
                 name: "--by",
                 value: Some("what"),
                 description: "Split by release or by client",
-                values: crate::analytics::BY,
+                values: &[
+                    Value {
+                        name: "release",
+                        description: "Each release beside the others",
+                    },
+                    Value {
+                        name: "client",
+                        description: "Each kind of client",
+                    },
+                ],
             },
             Flag {
                 name: "--code",

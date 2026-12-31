@@ -160,6 +160,7 @@ impl Started {
             .and_then(|ring| crate::sealed::field_ring(ring).ok());
         Started {
             settings,
+            analytics: crate::analytics::Held::default(),
             keys,
             field_ring,
             credentials: Credentials::read(plan.connections, plan.providers, values),
