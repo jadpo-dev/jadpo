@@ -278,13 +278,17 @@ async fn ready(deployable: &Deployable, host: &WorkersHost, isolate: &Isolate) -
     if isolate.current.get() {
         return true;
     }
-    if !stores_current(deployable, host, &isolate.log).await {
+    let plan = isolate.program.plan();
+    let began = host.monotonic_ms();
+    let Some(nobody_erased) = stores_current(deployable, host, plan, &isolate.log).await else {
         return false;
-    }
+    };
     // A restored backup is erased before the isolate serves anything (area
-    // 15; chunk P4c), each isolate replaying the log as it starts.
-    if let Err(stopped) =
-        jadpo_runtime::deployable::replay_erasures(host, isolate.program.plan(), &isolate.log).await
+    // 15; chunk P4c), each isolate replaying the log as it starts, unless
+    // comparing the stores found nobody in it.
+    if !nobody_erased
+        && let Err(stopped) =
+            jadpo_runtime::deployable::replay_erasures(host, plan, &isolate.log).await
     {
         if stopped.waiting {
             waiting(&isolate.log, &stopped.store, Then::NextRequest);
@@ -313,6 +317,8 @@ async fn ready(deployable: &Deployable, host: &WorkersHost, isolate: &Isolate) -
         return false;
     }
     if !isolate.current.replace(true) {
+        let stores = deployable.stores.iter().map(|store| store.name).collect();
+        isolate.worker.stores_answered(began, stores);
         isolate.log.event(
             "runtime.started",
             [
@@ -424,13 +430,20 @@ const _: () = assert!(jadpo_runtime::deployable::COMPARED_AT_ONCE <= crate::open
 
 /// Whether each store's database has applied every migration the build
 /// holds and nothing else, logging what it found when one hasn't
-/// (`runtime.startup_failed`) or can't be reached (`runtime.waiting`).
-async fn stores_current(deployable: &Deployable, host: &WorkersHost, log: &Log) -> bool {
+/// (`runtime.startup_failed`) or can't be reached (`runtime.waiting`):
+/// `None` then, and otherwise whether the erasure log was found empty.
+async fn stores_current(
+    deployable: &Deployable,
+    host: &WorkersHost,
+    plan: jadpo_runtime::Plan<'_>,
+    log: &Log,
+) -> Option<bool> {
     let stores = compare_stores(
         deployable,
         |name| host.database(name),
         host.unbuilt(),
         Then::NextRequest,
+        jadpo_runtime::deployable::erasure_log(plan),
     )
     .await;
     for (store, later) in &stores.ahead {
@@ -444,9 +457,12 @@ async fn stores_current(deployable: &Deployable, host: &WorkersHost, log: &Log) 
             "runtime.startup_failed",
             [("problems", Value::Array(stores.problems))],
         );
-        return false;
+        return None;
     }
-    stores.unreachable.is_empty()
+    stores
+        .unreachable
+        .is_empty()
+        .then_some(stores.nobody_erased)
 }
 
 /// The runtime's request from Workers' `Request`: its body read whole or,

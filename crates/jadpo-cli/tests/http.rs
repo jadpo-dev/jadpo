@@ -477,7 +477,9 @@ impl Dev {
         headers: &[(&str, &str)],
         body: &str,
     ) -> Reply {
-        send(self.port, method, path, headers, body)
+        let reply = send(self.port, method, path, headers, body);
+        crate::page_quality::drawn(path, &String::from_utf8_lossy(reply.bytes()));
+        reply
     }
 
     /// The local issuer's account-chooser page (chunk A7c): its address,
@@ -519,7 +521,9 @@ impl Dev {
         }
         request.push_str("\r\n");
         request.push_str(body);
-        send_raw(port, request.as_bytes())
+        let reply = send_raw(port, request.as_bytes());
+        crate::page_quality::drawn(path, &String::from_utf8_lossy(reply.bytes()));
+        reply
     }
 }
 

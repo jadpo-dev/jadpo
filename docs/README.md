@@ -1,7 +1,7 @@
 # Jadpo documentation
 
-Jadpo is an experimental programming language for web backends written mainly
-by LLMs and reviewed by people. New to it? Start on the [Learn path](learn/README.md).
+Jadpo is an experimental programming language for web apps, written mainly by
+LLMs and reviewed by people. New to it? Start on the [Learn path](learn/README.md).
 Otherwise start with the [project introduction](../README.md),
 [teaching examples](../examples/README.md) or the [language map](language/README.md).
 

@@ -1040,6 +1040,7 @@ fn jadpo_dev_shows_a_picture() {
         SITE,
     );
     pictures_leave_a_visitor_their_requests(send);
+    crate::page_quality::hold();
 }
 
 /// Pictures load with their page, so they aren't counted among the requests

@@ -758,6 +758,60 @@ fn readiness_lists_integrations_without_calling_them() {
     );
 }
 
+/// A start that has just heard from every store counts as a readiness
+/// check made when it began to ask: one within a second of that asks
+/// nothing, and one after it, or of a store the start didn't ask, does.
+#[test]
+fn a_readiness_check_counts_what_the_start_just_heard() {
+    let table = table(Some("main"), false);
+    let program = Program::new(Ends::Writes);
+    let routes = super::Routes::new(&table, &[]);
+    let app = App {
+        table: &table,
+        routes: &routes,
+        codecs: Codecs {
+            codecs: &CODECS,
+            validators: &[],
+            shapes: &[],
+            coder: None,
+        },
+        failures: &[],
+        json: crate::JsonCodecs::NONE,
+        entries: None,
+    };
+    let ready = Request {
+        method: "GET".into(),
+        path: "/health/ready".into(),
+        ..Request::default()
+    };
+    // When the start began, which stores it heard from, when each check is
+    // made and how many times the store has been asked by then.
+    for (began, heard, checks) in [
+        (Some(5_000), "main", [(5_600, 0), (5_999, 0), (6_000, 1)]),
+        (Some(5_000), "main", [(6_000, 1), (6_999, 1), (7_000, 2)]),
+        (Some(5_000), "other", [(5_600, 1), (6_599, 1), (6_600, 2)]),
+        (None, "main", [(5_600, 1), (6_599, 1), (6_600, 2)]),
+    ] {
+        let host = Fake {
+            still: Some(Cell::new(5_000)),
+            ..Fake::default()
+        };
+        let worker = super::Worker::default();
+        worker.stores_answered(began, vec![heard]);
+        for (now, asked) in checks {
+            if let Some(still) = &host.still {
+                still.set(now);
+            }
+            let answer = block_on(super::serve_request(&app, &program, &host, &worker, &ready))
+                .expect("nothing waits");
+            assert_eq!(answer.status, 200);
+            let body: serde_json::Value = serde_json::from_slice(&answer.body).expect("JSON");
+            assert_eq!(body["stores"], serde_json::json!({"main": "ready"}));
+            assert_eq!(host.store.lines().len(), asked, "{began:?} {heard} {now}");
+        }
+    }
+}
+
 #[test]
 fn a_worker_reuses_its_readiness_check_for_a_second() {
     let table = table(Some("main"), false);

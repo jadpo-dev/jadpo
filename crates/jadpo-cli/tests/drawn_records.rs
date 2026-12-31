@@ -474,6 +474,7 @@ fn a_list_with_several_facts_is_a_table_its_headings_sort() {
         &["aria-sort=\"descending\"><a href=\"?_sort=shallowest\">Depth</a>"],
     );
     assert_eq!(deepest.matches("aria-sort=\"").count(), 1, "{deepest}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -492,6 +493,7 @@ fn a_stage_is_a_tag_coloured_by_how_it_ends() {
         &page(DIVE),
         &["<span class=\"tag\" data-tone=\"goal\">Back up</span>"],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -500,6 +502,7 @@ fn someone_with_no_picture_has_their_initials() {
         &page("/divers"),
         &["<span class=\"photo person\" aria-hidden=\"true\">AL</span>"],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -519,6 +522,7 @@ fn a_record_says_what_it_has_been_through_in_order() {
         html.find("10:05:00Z") < html.find("10:40:00Z"),
         "the oldest first: {html}"
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -528,6 +532,7 @@ fn a_journey_links_to_what_its_record_names() {
         &page(DIVE),
         &[&same, "<li><a href=\"/dives\">Every dive</a></li>"],
     );
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -542,4 +547,5 @@ fn a_list_s_numbers_are_a_chart_with_a_table_to_read() {
             "<th scope=\"row\">10 May 2026</th><td>0</td>",
         ],
     );
+    crate::page_quality::hold();
 }

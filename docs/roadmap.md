@@ -132,14 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.4d Workers cold start: round trips and CPU:** `opus · high` beside
-  its database a Worker starts 1 to 2 ms sooner than TypeScript on workerd,
-  but with a 20 ms round trip added it takes about 90 ms against 63: the
-  round trip adds 57 ms to Jadpo's start and 29 to TypeScript's. A start
-  also takes 54 ms of CPU against 35. V8's compiling of the module's
-  functions is about 6.6 ms of it, 1.4 of that the plan's decoder; find out
-  what the rest is. Done when the start with 20 ms added falls, measured
-  against the reference.
 - [ ] **9.7 Leave out what a program doesn't use:** `opus · xhigh` the todo
   apps' Worker modules are 8.9 MB, 3.4 MB gzipped, over the 3 MB Cloudflare's
   free plan takes (the paid one takes 10 MB). About 5.9 MB is code, three
@@ -147,7 +139,10 @@ Developers won't touch Jadpo if it's slower.
   among it 900 KB of Jadpo's own tables, 300 KB of the regular expressions'
   Unicode tables, 270 KB of HTML entities and 225 KB of time zone data.
   `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
-  more instructions, so it isn't used. Done when a program that uses none of
+  more instructions, so it isn't used. Size costs CPU too: V8 checks all of a
+  module's code each time a Worker starts, about 3.7 ms of CPU a megabyte on
+  an M6, so the golden todo's 6.7 MB take 25 of the 57 ms a start uses, where
+  TypeScript's whole start takes 35. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
 
@@ -421,6 +416,15 @@ them to be built without waiting for a look at each (2026-12-28).
   map being drawn again, and naming another service.
   Rows: area 22, "A map on a journey or a board, and choosing the map
   service".
+- [ ] **PG19 Speed and accessibility checks on every page** `opus · high`: built:
+  every page Jadpo's own tests draw is opened in Chrome and held to
+  [what area 22 lists](language/22-pages.md#made-for-everyone), and
+  `jadpo check` refuses a component's picture, question or button that has no
+  words. Left: the same check in a browser of an app's own pages, with its
+  `app.css` and scripts, asked for by a command of its own so that no other
+  command needs a browser. Done when an app whose CSS makes text too pale, or
+  whose page scrolls sideways on a phone, is told which page and which element.
+  Rows: area 22, "Checking an app's own pages in a browser".
 
 ## Analytics
 

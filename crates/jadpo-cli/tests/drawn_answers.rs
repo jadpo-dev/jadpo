@@ -451,6 +451,7 @@ fn dates_and_times_are_asked_for_with_the_browsers_own() {
     );
     assert!(!html.contains("doors-wrong"), "{html}");
     at(&sent_to(&root, "/halls", &html, &DAYS, "next"), 200, HALL);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -521,4 +522,5 @@ fn numbers_and_yes_or_no_start_as_what_they_are_when_left() {
     assert!(!check.contains("name=\"least\" value"), "{check}");
     let sent = sent_to(&root, "/halls", &check, &[], "send");
     assert_eq!(sent.status, 303, "{}", String::from_utf8_lossy(&sent.body));
+    crate::page_quality::hold();
 }

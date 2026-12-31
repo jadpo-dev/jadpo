@@ -679,4 +679,5 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
     let most = jadpo_std::http::ADDRESS_LIMIT.requests;
     assert!((0..most).map(opens).all(|page| page == (200, true)));
     assert!((0..most).map(opens).any(|(status, _)| status == 429));
+    crate::page_quality::hold();
 }

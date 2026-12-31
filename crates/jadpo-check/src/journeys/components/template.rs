@@ -15,6 +15,7 @@ use jadpo_diag::{Diagnostic, Span, nearest, rule};
 use jadpo_syntax::ast::{self, AstNode};
 
 use super::parts::{Piece, named};
+use super::read_aloud::{self, Attribute, Element};
 use crate::tree::{self, node_span};
 
 /// Elements with nothing inside, which are never closed.
@@ -96,6 +97,8 @@ pub struct Shown {
     pub at: Span,
     /// The quote around it, when its size may be written after it.
     pub sized: Option<char>,
+    /// Whether a browser waits to load it until it is nearly in view.
+    pub lazy: bool,
 }
 
 /// Why a component never has an attribute of this name, when it doesn't.
@@ -265,9 +268,14 @@ pub fn read(path: &str, text: &str) -> TemplateRead {
         sized: false,
         counts: false,
         counting: None,
+        attributes: Vec::new(),
+        elements: Vec::new(),
     };
     walk.parts(template.template_body());
     walk.end(text.len());
+    if !walk.broken {
+        walk.out.problems = read_aloud::unnamed(&walk.elements);
+    }
     if walk.broken {
         // Where the values after it are isn't known, so none is refused for
         // being in text: one mistake is told once.
@@ -332,6 +340,9 @@ struct Walk<'t> {
     counts: bool,
     /// How many elements are open inside which one's digits roll.
     counting: Option<usize>,
+    /// The attributes of the tag being read, and every element so far.
+    attributes: Vec<Attribute>,
+    elements: Vec<Element>,
 }
 
 impl Walk<'_> {
@@ -346,6 +357,18 @@ impl Walk<'_> {
                 .reason(reason)
                 .next(next),
         );
+    }
+
+    /// Something is read out here, in the innermost element that is open.
+    fn says(&mut self) {
+        let at = self.innermost();
+        read_aloud::says(&mut self.elements, at);
+    }
+
+    /// The innermost open element, by its place among them all.
+    fn innermost(&self) -> Option<usize> {
+        let (_, start) = self.here.open.last()?;
+        self.elements.iter().rposition(|held| held.start == *start)
     }
 
     fn span(&self, start: usize, end: usize) -> Span {
@@ -516,6 +539,9 @@ impl Walk<'_> {
                 sometimes: self.around.1 > 0,
             });
         }
+        if self.here.place == Place::Text {
+            self.says();
+        }
         match &mut self.here.place {
             Place::Text => {}
             Place::Value {
@@ -579,7 +605,12 @@ impl Walk<'_> {
                 if c == '<' {
                     self.here.place = Place::Opened;
                     self.here.tag = (String::new(), at, false);
-                } else if !space && self.here.open.is_empty() && self.out.loose.is_none() {
+                    return;
+                }
+                if !space {
+                    self.says();
+                }
+                if !space && self.here.open.is_empty() && self.out.loose.is_none() {
                     self.out.loose = Some(self.span(at, at + c.len_utf8()));
                 }
             }
@@ -838,6 +869,12 @@ impl Walk<'_> {
             );
             return;
         }
+        let (held, valued) = value.clone().unwrap_or_default();
+        self.attributes.push(Attribute {
+            name: name.clone(),
+            held,
+            valued,
+        });
         self.sized |= name == "width" || name == "height";
         let Some((held, valued)) = value else {
             return;
@@ -849,6 +886,16 @@ impl Walk<'_> {
                 return;
             }
             self.out.shares = true;
+        }
+        if name == "tabindex" && !valued && held.trim().parse::<u32>().is_ok_and(|held| held > 0) {
+            self.report(
+                format!("`tabindex=\"{held}\"` moves this ahead of the whole page"),
+                at,
+                "out of turn",
+                "Someone using a keyboard would come to it before the menu and everything above it.",
+                "Write `tabindex=\"0\"`, and put it where it should be come to".to_string(),
+            );
+            return;
         }
         if name == "data-motion" {
             if valued || !MOTIONS.contains(&held.as_str()) {
@@ -874,6 +921,7 @@ impl Walk<'_> {
                 name: held,
                 at,
                 sized: quote,
+                lazy: false,
             });
             return;
         }
@@ -912,9 +960,29 @@ impl Walk<'_> {
             std::mem::take(&mut self.sized),
             std::mem::take(&mut self.counts),
         );
+        let attributes = std::mem::take(&mut self.attributes);
+        let lazy = attributes
+            .iter()
+            .any(|held| held.name == "loading" && held.held.eq_ignore_ascii_case("lazy"));
+        if !closing {
+            let element = Element {
+                name: name.clone(),
+                start,
+                at: at.clone(),
+                attributes,
+                within: self.innermost(),
+                says: false,
+            };
+            let (within, described) = (element.within, element.described());
+            self.elements.push(element);
+            if described {
+                read_aloud::says(&mut self.elements, within);
+            }
+        }
         self.out
             .pictures
             .extend(self.shown.drain(..).map(|shown| Shown {
+                lazy,
                 sized: shown.sized.filter(|_| !sized),
                 ..shown
             }));

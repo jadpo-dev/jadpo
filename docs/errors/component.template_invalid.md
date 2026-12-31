@@ -246,6 +246,13 @@ a call.
 **Close each element where it was opened**, inside the same `{{ if }}` or
 `{{ for }}`.
 
+**For a `tabindex` above 0**, write `tabindex="0"`, and put the element where
+someone using a keyboard should come to it.
+
+**For pictures over 1,000 KB together**, add `loading="lazy"` to those lower down
+the page, or make them smaller.
+
 ## Related
 
+- [Made for everyone](../language/22-pages.md#made-for-everyone)
 - [An app's own components](../language/22-pages.md#an-apps-own-components)

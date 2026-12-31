@@ -1426,7 +1426,9 @@ impl<C: Crypto> Node<'_, C> {
         let mut until = now() + StdDuration::from_secs(FIND_SECS);
         let ends = now() + StdDuration::from_secs(OPEN_SECS);
         let mut tried: Vec<u64> = Vec::new();
-        let mut refused: Option<Ended> = None;
+        // Why, of the devices tried, the one that says most didn't open: that
+        // another then doesn't answer takes nothing from a wrong code.
+        let mut refused: Option<(Unopened, Ended)> = None;
         // Those the passcode wasn't tried on, asked again once nothing new is
         // found.
         let mut held: pase::Held<Tried> = pase::Held::new();
@@ -1445,7 +1447,7 @@ impl<C: Crypto> Node<'_, C> {
             };
             let full = tried.len() + nearby.tried() >= DEVICES_TRIED;
             if (now() >= ends || (due.is_none() && (full || now() >= until)))
-                && let Some(ended) = refused.take()
+                && let Some((_, ended)) = refused.take()
             {
                 return Err(ended);
             }
@@ -1462,14 +1464,13 @@ impl<C: Crypto> Node<'_, C> {
                     Ok(found) => Some(found),
                     Err(ended) if ended.refusal == Refusal::NotFound => {
                         if due.is_none() {
-                            return Err(refused.unwrap_or(ended));
+                            return Err(refused.map_or(ended, |(_, ended)| ended));
                         }
                         None
                     }
                     Err(ended) => return Err(ended),
                 }
             };
-            let mut elsewhere = false;
             let candidates = match found {
                 Some(found) => found,
                 None if now() >= ends => continue,
@@ -1482,10 +1483,7 @@ impl<C: Crypto> Node<'_, C> {
                         continue;
                     }
                     None => match unanswered.pop_front() {
-                        Some(device) => {
-                            elsewhere = true;
-                            Found::OnNetwork(vec![device])
-                        }
+                        Some(device) => Found::OnNetwork(vec![device]),
                         None => continue,
                     },
                 },
@@ -1514,7 +1512,9 @@ impl<C: Crypto> Node<'_, C> {
                                 ended.detail =
                                     joining::hinted(format!("{}: {trouble}", ended.detail));
                             }
-                            refused = Some(ended);
+                            if refused.as_ref().is_none_or(|(worst, _)| why >= *worst) {
+                                refused = Some((why, ended));
+                            }
                             until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                             continue;
                         }
@@ -1545,10 +1545,8 @@ impl<C: Crypto> Node<'_, C> {
                             tried.push(id);
                         }
                     }
-                    // That one is silent at another address too says nothing
-                    // more, and less than what another device said.
-                    if !elsewhere || why != Unopened::Unanswered {
-                        refused = Some(why.ended());
+                    if refused.as_ref().is_none_or(|(worst, _)| why >= *worst) {
+                        refused = Some((why, why.ended()));
                     }
                     until = now() + StdDuration::from_secs(FIND_AGAIN_SECS);
                 }

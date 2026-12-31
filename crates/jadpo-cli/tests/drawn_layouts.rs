@@ -115,6 +115,7 @@ fn sections_and_texts_are_side_by_side() {
         html.contains("<div class=\"columns\"><section><h2>Getting there</h2><p>Follow the burn.</p></section><section><h2>What to bring</h2>"),
         "{html}"
     );
+    crate::page_quality::hold();
 }
 
 /// Several facts would make a table of any other list.
@@ -127,6 +128,7 @@ fn a_list_is_a_grid_of_cards() {
     );
     assert!(html.contains("<dt>Beds</dt><dd>8</dd>"), "{html}");
     assert!(html.contains(MAP), "{html}");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -151,4 +153,5 @@ fn a_row_that_slides_needs_nothing_else_of_jadpos_on_the_page() {
     let html = text(&page);
     assert_eq!(page.status, 200, "{html}");
     assert!(html.contains("aria-label=\"Next\""), "{html}");
+    crate::page_quality::hold();
 }

@@ -688,6 +688,7 @@ fn a_form_is_filled_in_one_step_at_a_time() {
         &text(&american),
         &["<html lang=\"en-US\">", "What needs fixing?", "Continue"],
     );
+    crate::page_quality::hold();
 }
 
 /// The check page of a booking with `mechanic` and `wheels`.
@@ -756,6 +757,7 @@ fn what_the_route_refuses_goes_back_to_the_answer_it_is_about() {
         "Who should mend it?",
     );
     has(&html, &["Choose one of these."]);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -785,6 +787,7 @@ fn a_form_is_only_sent_from_itself() {
         "What needs mending?",
     );
     has(&html, &["Enter 3 or less."]);
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -821,6 +824,7 @@ fn a_button_asks_for_what_it_needs() {
         );
     }
     assert_eq!(press("3").status, 303);
+    crate::page_quality::hold();
 }
 
 /// The form, its mechanic picked from cards of the app's own.
@@ -899,4 +903,5 @@ fn an_apps_own_component_draws_a_question() {
         200,
         "About you",
     );
+    crate::page_quality::hold();
 }

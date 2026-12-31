@@ -166,7 +166,8 @@ fn answer(root: &Path, mut request: jadpo_runtime::http::Request) -> jadpo_runti
     let program = Program::load(&loaded.db, loaded.project).expect("the project checks");
     let host = Harness::new(NoStore);
     let runtime = jadpo_host_native::Runtime::new().expect("runtime");
-    runtime.block_on(async {
+    let path = request.path.clone();
+    let answered = runtime.block_on(async {
         let mut ctx = Ctx::of(
             &program,
             &host,
@@ -176,7 +177,9 @@ fn answer(root: &Path, mut request: jadpo_runtime::http::Request) -> jadpo_runti
             },
         );
         jadpo_runtime::http::handle(&program.app(), &program, &mut ctx, &request, "req_1").await
-    })
+    });
+    crate::page_quality::drawn(&path, &String::from_utf8_lossy(&answered.body));
+    answered
 }
 
 #[test]

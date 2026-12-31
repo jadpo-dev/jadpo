@@ -894,8 +894,9 @@ pub fn store_error(error: &StoreError) -> String {
 /// What comparing a store's database with the build's migrations found.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Compared {
-    /// Every migration the build holds is applied, and nothing else.
-    Current,
+    /// Every migration the build holds is applied, and nothing else, and
+    /// whether the erasure log there was asked about and is empty.
+    Current { nobody_erased: bool },
     /// So is each of these later ones, which a build made before them can
     /// start after (area 5, "Going back to the build before").
     Ahead(Vec<String>),
@@ -910,7 +911,13 @@ pub enum Compared {
 
 /// Compares `database` with `store`'s migrations (area 5, "Migrations"),
 /// a deployable that finds it behind serving once it is current, `then`.
-pub async fn compare(database: &dyn Database, store: &Store, then: Then) -> Compared {
+/// `erasures` when the erasure log is there and should be asked about too.
+pub async fn compare(
+    database: &dyn Database,
+    store: &Store,
+    then: Then,
+    erasures: bool,
+) -> Compared {
     let migrations: Vec<jadpo_std::Migration> = store
         .migrations
         .iter()
@@ -920,15 +927,14 @@ pub async fn compare(database: &dyn Database, store: &Store, then: Then) -> Comp
             sql: String::new(),
         })
         .collect();
-    match crate::starting(database, &migrations).await {
-        Ok((standing, later)) if standing.pending.is_empty() => {
-            if later.is_empty() {
-                Compared::Current
-            } else {
-                Compared::Ahead(later)
-            }
+    match crate::starting(database, &migrations, erasures).await {
+        Ok(found) if !found.standing.pending.is_empty() => {
+            Compared::Refused(pending(store.name, &found.standing.pending, then))
         }
-        Ok((standing, _)) => Compared::Refused(pending(store.name, &standing.pending, then)),
+        Ok(found) if found.later.is_empty() => Compared::Current {
+            nobody_erased: found.nobody_erased,
+        },
+        Ok(found) => Compared::Ahead(found.later),
         Err(MigrateError::Store(StoreError::Unavailable)) => Compared::Unreachable,
         Err(error) => Compared::Refused(diverged(store.name, &error)),
     }
@@ -942,6 +948,7 @@ pub async fn compare_store<U: NotBuilt>(
     unbuilt: &[U],
     store: &Store,
     then: Then,
+    erasures: bool,
 ) -> Compared {
     let Some(database) = database else {
         let why = unbuilt
@@ -953,7 +960,7 @@ pub async fn compare_store<U: NotBuilt>(
             why.map(|why| why as &dyn fmt::Display),
         ));
     };
-    compare(database, store, then).await
+    compare(database, store, then, erasures).await
 }
 
 /// What comparing each of a deployable's stores found.
@@ -967,6 +974,9 @@ pub struct Stores {
     /// The stores that applied later migrations than the build has, with
     /// their names, for the start to log ([`ahead`]).
     pub ahead: Vec<(&'static str, Vec<String>)>,
+    /// Whether the erasure log was asked about and is empty, so that there
+    /// is nobody to erase again ([`replay_erasures`]).
+    pub nobody_erased: bool,
 }
 
 impl Stores {
@@ -988,23 +998,29 @@ pub const COMPARED_AT_ONCE: usize = 6;
 /// needs anything of another, and what was found in the build's order. A
 /// tick ([`Then::NextTick`]) waits for no database: one it can't reach is a
 /// problem, `store_unreachable`, since the scheduler's next run is the next
-/// try.
+/// try. `log` is the store that holds the erasure log ([`erasure_log`]),
+/// for a host that would replay it next: it is asked about in the statement
+/// that compares that store.
 pub async fn compare_stores<'d, U: NotBuilt>(
     deployable: &Deployable,
     database: impl Fn(&str) -> Option<&'d dyn Database>,
     unbuilt: &[U],
     then: Then,
+    log: Option<&str>,
 ) -> Stores {
     let comparing = deployable
         .stores
         .iter()
-        .map(|store| compare_store(database(store.name), unbuilt, store, then))
+        .map(|store| {
+            let erasures = log == Some(store.name);
+            compare_store(database(store.name), unbuilt, store, then, erasures)
+        })
         .collect();
     let compared = crate::race::join_at_most(COMPARED_AT_ONCE, comparing).await;
     let mut stores = Stores::default();
     for (store, compared) in deployable.stores.iter().zip(compared) {
         match compared {
-            Compared::Current => {}
+            Compared::Current { nobody_erased } => stores.nobody_erased |= nobody_erased,
             Compared::Ahead(later) => stores.ahead.push((store.name, later)),
             Compared::Refused(problem) => stores.problems.push(problem),
             Compared::Unreachable if then == Then::NextTick => {
@@ -1021,6 +1037,15 @@ pub async fn compare_stores<'d, U: NotBuilt>(
         }
     }
     stores
+}
+
+/// The PostgreSQL store that keeps `plan`'s erasure log: `None` when it has
+/// none, or keeps it in files.
+pub fn erasure_log(plan: crate::Plan<'_>) -> Option<&str> {
+    match plan.events()?.plan.erasure.log.as_ref()? {
+        jadpo_std::erasure::ErasureLog::Database { store } => Some(store),
+        jadpo_std::erasure::ErasureLog::Files { .. } => None,
+    }
 }
 
 /// Replays the erasure log before a deployable serves anything (area 15,
@@ -1817,8 +1842,14 @@ mod tests {
             connection: "main",
             unaddressed: false,
         }];
-        let stores = block_on(compare_stores(&deployable, none, &unset, Then::Restart))
-            .expect("nothing waits");
+        let stores = block_on(compare_stores(
+            &deployable,
+            none,
+            &unset,
+            Then::Restart,
+            None,
+        ))
+        .expect("nothing waits");
         assert!(!stores.current());
         assert_eq!(stores.problems[0]["problem"], "store_unbuilt");
         assert!(
@@ -1833,6 +1864,7 @@ mod tests {
             none,
             &unbuildable,
             Then::Restart,
+            None,
         ))
         .expect("nothing waits");
         assert_eq!(
@@ -1844,6 +1876,7 @@ mod tests {
             down,
             &[] as &[Unbuilt],
             Then::NextRequest,
+            None,
         ))
         .expect("nothing waits");
         assert_eq!(
@@ -1852,6 +1885,7 @@ mod tests {
                 problems: Vec::new(),
                 unreachable: vec!["main"],
                 ahead: Vec::new(),
+                nobody_erased: false,
             }
         );
         let stores = block_on(compare_stores(
@@ -1859,6 +1893,7 @@ mod tests {
             down,
             &[] as &[Unbuilt],
             Then::NextTick,
+            None,
         ))
         .expect("nothing waits");
         assert!(stores.unreachable.is_empty());
@@ -1901,6 +1936,8 @@ mod tests {
     struct Slow {
         turns: usize,
         applied: Option<Vec<(&'static str, &'static str)>>,
+        /// Whether anyone is in its erasure log: `None` when it has none.
+        erased: Option<bool>,
         asking: Rc<Asking>,
     }
 
@@ -1909,6 +1946,7 @@ mod tests {
     struct Asked {
         turns: usize,
         applied: Vec<(&'static str, &'static str)>,
+        erased: Option<bool>,
         asking: Rc<Asking>,
     }
 
@@ -1931,6 +1969,7 @@ mod tests {
                 let asked = Asked {
                     turns: self.turns,
                     applied: self.applied.clone().unwrap_or_default(),
+                    erased: self.erased,
                     asking: Rc::clone(&self.asking),
                 };
                 turns(self.turns).await;
@@ -1958,14 +1997,20 @@ mod tests {
                 if sql.contains("older_builds") {
                     return Ok(vec![vec![crate::SqlValue::Text("later".into())]]);
                 }
+                let asked = sql.contains("jadpo_erasure_log");
+                if asked && self.erased.is_none() {
+                    return Err(StoreError::Statement("no such table".into()));
+                }
+                let empty = self.erased.filter(|_| asked).map(|erased| !erased);
                 Ok(self
                     .applied
                     .iter()
                     .map(|(name, digest)| {
-                        vec![
-                            crate::SqlValue::Text((*name).into()),
-                            crate::SqlValue::Text((*digest).into()),
-                        ]
+                        let text = |text: &str| crate::SqlValue::Text(text.into());
+                        [text(name), text(digest)]
+                            .into_iter()
+                            .chain(empty.map(crate::SqlValue::Bool))
+                            .collect()
                     })
                     .collect())
             })
@@ -2041,6 +2086,7 @@ mod tests {
         let slow = |turns, applied: Option<&[(&'static str, &'static str)]>| Slow {
             turns,
             applied: applied.map(<[_]>::to_vec),
+            erased: None,
             asking: Rc::clone(&asking),
         };
         let first = ("a_first", "1");
@@ -2064,6 +2110,7 @@ mod tests {
             },
             &[] as &[Unbuilt],
             Then::NextRequest,
+            None,
         ))
         .expect("each wakes itself");
         let problems: Vec<_> = found
@@ -2103,19 +2150,74 @@ mod tests {
             }],
         };
         for (applied, statements, expected) in [
-            (Some(vec![("a_first", "1")]), 1, Compared::Current),
+            (
+                Some(vec![("a_first", "1")]),
+                1,
+                Compared::Current {
+                    nobody_erased: false,
+                },
+            ),
             (None, 0, Compared::Unreachable),
         ] {
             let asking = Rc::new(Asking::default());
             let store = Slow {
                 turns: 1,
                 applied,
+                erased: None,
                 asking: Rc::clone(&asking),
             };
-            let found = block_on(compare(&store, &STORE, Then::NextRequest)).unwrap();
+            let found = block_on(compare(&store, &STORE, Then::NextRequest, false)).unwrap();
             assert_eq!(found, expected);
             assert_eq!(asking.begun.get(), 1, "{expected:?}");
             assert_eq!(asking.statements.get(), statements, "{expected:?}");
+        }
+    }
+
+    /// The statement that compares the store holding the erasure log says
+    /// whether anyone is in it, so a start with nobody to erase again asks
+    /// once. Someone there, a log that isn't there and a store that isn't
+    /// asked about its log all leave the log to be read.
+    #[test]
+    fn a_start_learns_that_nobody_was_erased_as_it_compares_the_store() {
+        const STORES: &[Store] = &[Store {
+            name: "main",
+            migrations: &[Migration {
+                name: "a_first",
+                digest: "1",
+            }],
+        }];
+        let deployable = Deployable {
+            program: || Err(Unreadable::NotThisFormat),
+            stamp: STAMP,
+            stores: STORES,
+            qualified: "kiosk",
+        };
+        for (log, erased, nobody_erased, statements) in [
+            (Some("main"), Some(false), true, 1),
+            (Some("main"), Some(true), false, 1),
+            // Refused, then looked at again in a transaction.
+            (Some("main"), None, false, 3),
+            (Some("other"), Some(false), false, 1),
+            (None, Some(false), false, 1),
+        ] {
+            let asking = Rc::new(Asking::default());
+            let store = Slow {
+                turns: 1,
+                applied: Some(vec![("a_first", "1")]),
+                erased,
+                asking: Rc::clone(&asking),
+            };
+            let found = block_on(compare_stores(
+                &deployable,
+                |_| Some(&store as &dyn Database),
+                &[] as &[Unbuilt],
+                Then::NextRequest,
+                log,
+            ))
+            .expect("it wakes itself");
+            assert!(found.current(), "{found:?}");
+            assert_eq!(found.nobody_erased, nobody_erased, "{log:?} {erased:?}");
+            assert_eq!(asking.statements.get(), statements, "{log:?} {erased:?}");
         }
     }
 

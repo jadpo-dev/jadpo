@@ -226,6 +226,7 @@ mod package_translation_versions;
 mod package_translations;
 mod package_upgrades;
 mod packages;
+mod page_quality;
 mod page_reports;
 mod page_script;
 mod passkey_tokens;
