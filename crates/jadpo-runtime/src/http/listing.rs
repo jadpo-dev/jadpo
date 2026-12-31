@@ -20,7 +20,7 @@ use super::cards::{Cards, Pieces};
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{Row, Shown, called, field, row_buttons};
 use super::{App, Request, Response, percent_encode};
-use super::{photo, price, table};
+use super::{map, photo, price, table};
 use crate::{Ctx, Executor};
 
 /// What `request`'s address says `page` is searched by, and where in the
@@ -613,6 +613,13 @@ fn names_all(opens: &PageOpens, record: &serde_json::Value) -> bool {
     from.all(|(_, held)| record.get(held).is_some_and(|held| !held.is_null()))
 }
 
+/// The address `record` opens; `None` when it opens nothing.
+pub(super) fn opened(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
+    names_all(opens, record)
+        .then(|| leads_to(opens, record))
+        .flatten()
+}
+
 /// The address of the page `record` opens, with what it has chosen there.
 fn leads_to(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
     let mut to = address(&opens.segments, &opens.from, record)?;
@@ -738,14 +745,9 @@ fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
 /// The link to a map with `place` in the middle of it. The map's site is told
 /// nothing of the page it was opened from.
 fn on_a_map(reader: Reader<'_>, place: &Record) -> Option<String> {
-    let part = |name| match place.get(name)? {
-        Value::Int(degrees) => Some(degrees.to_string()),
-        Value::Decimal(degrees) => Some(degrees.to_string()),
-        _ => None,
-    };
-    let (latitude, longitude) = (part("latitude")?, part("longitude")?);
     Some(format!(
-        "<a href=\"https://www.openstreetmap.org/?mlat={latitude}&amp;mlon={longitude}#map=16/{latitude}/{longitude}\" rel=\"noreferrer\">{}</a>",
+        "<a href=\"{}\" rel=\"noreferrer\">{}</a>",
+        map::elsewhere(place)?,
         escape_html(&reader.own("page_map", &[])?)
     ))
 }

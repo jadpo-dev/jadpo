@@ -161,19 +161,18 @@ Developers won't touch Jadpo if it's slower.
   more instructions, so it isn't used. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
-- [ ] **9.8 A native server's total of database connections:** `opus · high`
-  **needs a maintainer**: each worker keeps up to 10 connections (`MAX_OPEN`)
-  to each PostgreSQL store, and there is a worker a core, so on 12 cores a
-  server opens up to 120 and keeps 96 idle, against PostgreSQL's default
-  `max_connections` of 100. Against that default, at 256 HTTP connections
-  0.86% of requests answered 503 (1,516 of 177,000, "too many clients"); at
-  64 there were 64 backends and no errors. To be decided: the server's total,
-  and whether `app.jadpo` can set it. Recommended: 80, shared out among the
-  workers, which changes nothing on 8 cores or fewer; its cost is that a
-  server far from its database serves fewer requests at once (6 a worker on
-  12 cores, not 10). A total per server doesn't protect the database from
-  several servers, which together can still pass its limit. Done when a
-  server under load stays within its total, measured.
+- [ ] **9.9 Many database connections opened at the same moment:**
+  `opus · high` PostgreSQL's machine queues new connections, and resets those
+  that come while the queue is full; a request that needed one answers 503
+  `unavailable`. macOS queues at most 128 (`kern.ipc.somaxconn`). Measured
+  there against a local PostgreSQL, a server opening 107 at once had none
+  reset, and opening 117 to 120 had some reset every time. A server's total
+  of 80 keeps it below that, but one set higher doesn't, nor do several
+  servers that start together. Recommended: each worker opens only a few at a
+  time and the rest wait their turn, but never work that already has a
+  connection and needs another. Measure Linux first, where the queue is
+  usually longer. Done when a server with a total of 200, started cold under
+  load, has no connection reset, measured.
 
 ## Jadpo and TypeScript as an app grows
 
@@ -441,22 +440,21 @@ them to be built without waiting for a look at each (2026-12-28).
   end, to look at one real journey. Its brand colour, its own
   colours and sizes and its own CSS are built (`theme: { }`, names to confirm,
   and `app.css`). An app draws the cards of a list itself with `replaces:
-  Part.card`. Left: replacing other parts, and a change to Jadpo's look
-  reaches an app that changed its own only when the app takes the new version. The look so far
+  Part.card`, and keeps the look it names with `theme: { look: 1 }`. Left:
+  replacing other parts. The look so far
   covers what pages draw; the rest of the agreed component set, such as a
   record's stages and what it has cost, comes with the pages that need it.
   Names to confirm. Done when the store's journey passes the prototype's
   checks.
-  Rows: area 22, "Replacing other parts of a page, and keeping a look until
-  you choose the new one".
-- [ ] **PG15 A map on a page** `opus · high`: `map:` draws where a record is, or
-  a pin for each row of a list. The pictures of a map come from a service, so
-  the app names one it has chosen, with its key when it needs one, and a page's
-  policy lets in that one address. A page has a link to a map until then
-  (area 22, "Files and places"). Done when a page shows its place and a list its
-  pins, each can be reached by keyboard, and with no script or no answer from
-  the service the link is still there.
-  Rows: area 22, "A map drawn on a page".
+  Rows: area 22, "Replacing other parts of a page".
+- [ ] **PG15 A map on a page** `opus · high`: built: `map:` draws where a record is,
+  or a pin for each row of a list. The pictures come from OpenFreeMap, which
+  only such a page's policy lets in, and MapLibre, which the app serves, draws
+  them. Each pin is a link, and the links stay with no script or no answer from
+  the service. Left: a map on a journey or a board, a pin that moves without the
+  map being drawn again, and naming another service.
+  Rows: area 22, "A map on a journey or a board, and choosing the map
+  service".
 
 ## Analytics
 

@@ -69,6 +69,9 @@ pub struct PagePlan {
     /// What its record costs.
     #[serde(default)]
     pub price: Option<PagePrice>,
+    /// The field that says where its record is, on a map.
+    #[serde(default)]
+    pub map: Option<String>,
     /// The rows it shows, when its route returns a list.
     pub list: Option<PageList>,
     /// The cards of a board.
@@ -392,6 +395,9 @@ pub struct PageList {
     /// What each costs.
     #[serde(default)]
     pub price: Option<PagePrice>,
+    /// The field that says where each is, on a map above them.
+    #[serde(default)]
+    pub map: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<PageFact>,
     /// What can be done with each.
@@ -743,6 +749,10 @@ pub struct SignInByEmail {
 /// The address of [`SignInPage`].
 pub const SIGN_IN: &str = "sign-in";
 
+/// The newest of Jadpo's looks, which are numbered from 1. An app keeps the
+/// one its `theme: { look: }` names, or the first, whatever comes after it.
+pub const NEWEST_LOOK: u32 = 1;
+
 /// The colours of Jadpo's look by the names CSS has them under, `--brand`
 /// (area 22, "Your own CSS"), with each one's light shade.
 pub const LOOK_COLOURS: [(&str, [u8; 3]); 14] = [
@@ -779,7 +789,7 @@ pub const LOOK_SIZES: [(&str, u32); 10] = [
 
 /// The classes of what Jadpo draws, which an app's CSS may style. They are
 /// kept from release to release.
-pub const LOOK_CLASSES: [&str; 90] = [
+pub const LOOK_CLASSES: [&str; 91] = [
     "across",
     "arrows",
     "turns",
@@ -837,6 +847,7 @@ pub const LOOK_CLASSES: [&str; 90] = [
     "facts",
     "find",
     "links",
+    "map",
     "destructive",
     "dialog",
     "side",
@@ -1118,6 +1129,11 @@ impl PageStage {
 }
 
 impl PagePlan {
+    /// Whether it has a map, of its record or of its rows.
+    pub fn has_map(&self) -> bool {
+        self.map.is_some() || self.list.as_ref().is_some_and(|list| list.map.is_some())
+    }
+
     /// Each of its buttons, at every stage and in every row.
     pub fn buttons(&self) -> impl Iterator<Item = &PageButton> {
         let stages = self.stages.iter().map(|stage| &stage.buttons);

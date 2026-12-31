@@ -68,7 +68,7 @@ pub(super) fn sent(
 }
 
 /// Whether an `accept-encoding` of `value` takes gzip.
-fn reads_gzip(value: &str) -> bool {
+pub(super) fn reads_gzip(value: &str) -> bool {
     value.split(',').any(|one| {
         let (name, weight) = one.split_once(';').unwrap_or((one, ""));
         let refused = weight
@@ -82,7 +82,7 @@ fn reads_gzip(value: &str) -> bool {
 
 /// `body` as one gzip member (RFC 1952), its file name as long as
 /// `padding`.
-fn gzip(body: &[u8], padding: &[u8]) -> Vec<u8> {
+pub(super) fn gzip(body: &[u8], padding: &[u8]) -> Vec<u8> {
     const NAMED: u8 = 8;
     let deflated = miniz_oxide::deflate::compress_to_vec(body, EFFORT);
     let mut out = Vec::with_capacity(deflated.len() + padding.len() + 19);

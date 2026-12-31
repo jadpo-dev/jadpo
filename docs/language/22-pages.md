@@ -2289,11 +2289,100 @@ place:
 
 - **Whoever may read the page may open the file,** by the short-lived link its
   route returned.
-- **The map isn't on the page.** Drawing one there would tell another site about
-  everyone who opened the page. A link tells it only when someone presses, and
-  not which page they came from.
+- **A link tells the map's site only when someone presses it,** and not which
+  page they came from. To draw the map itself, use [`map:`](#a-map-on-a-page).
 - **To show a picture and not a link to it,** use
   [`photo:`](#photos-and-prices).
+
+## A map on a page
+<!-- topic: a-map-on-a-page -->
+
+`map:` draws a map where a record is, from a `Point` field of what the page's
+route returns:
+
+```jadpo fragment
+/// One shop.
+page SeeShop {
+    path: /shops/{shop_id}
+    load: GET /api/shops/{shop_id}
+    map: ShopView.place
+}
+```
+
+In a list it goes in `each:`, and one map above the rows has a pin for every
+row:
+
+```jadpo fragment
+/// Every shop, on a map and in a list.
+page FindShops {
+    path: /shops
+    load: GET /api/shops
+    each: {
+        goes_to: /shops/{shop_id}
+        map: ShopView.place
+    }
+}
+```
+
+- **A pin has the row's name,** and opens the page its row opens. On a page
+  about one record it opens OpenStreetMap there.
+- **A record whose field is `none` has no pin.** A page with no pins has no map.
+- **A list that comes a page at a time** has pins for the rows it shows.
+- **Each pin is a link,** so it is reached and pressed by keyboard, and read out
+  by a screen reader. Buttons on the map zoom in and out.
+- **Scrolling past the map scrolls the page.** It moves when someone drags it,
+  with two fingers on a phone.
+- **It is light or dark** as the reader's device asks.
+- **The places are links until the map is drawn,** and stay links when there is
+  no JavaScript, the browser can't draw a map, or the map service doesn't answer.
+
+`map:` works on general pages. A journey, a board and a section of a front page
+have none yet. `Open a map` in their [`show:`](#files-and-places) is a link to
+one.
+
+### Tell people about the map service
+
+The pictures of the map come from
+[OpenFreeMap](https://openfreemap.org), which is free, and needs no account or
+key. **Each visitor's own browser asks it for them,** so it is told the visitor's
+IP address, your site's address and which part of the world they are looking at.
+It isn't told which page they are on, or anything else your app holds.
+
+You have to tell your visitors that, wherever your site says what happens to
+their data:
+
+- **In your privacy notice:** name OpenFreeMap, and say it receives a visitor's
+  IP address when they look at a map on your site. Its own
+  [privacy policy](https://openfreemap.org/privacy/) says what it keeps.
+- **In your terms,** if you have some: say that maps come from OpenFreeMap, and
+  link its [terms](https://openfreemap.org/tos/).
+
+You could start from this:
+
+> Some pages show a map. The map comes from OpenFreeMap, and your browser asks
+> for it directly, so OpenFreeMap receives your IP address and the area you look
+> at.
+
+A place can be personal data itself, such as somebody's home. Whoever sees the
+map sees where that is, and the service is asked for the area around it.
+
+- **Nothing is asked for until the map is nearly in view.** Someone who opens the
+  page and never scrolls to it isn't known to the service.
+- **The map names who made it,** which its licence asks. `app.css` mustn't hide
+  that line.
+- **OpenFreeMap promises nothing about being there.** The links are what a
+  visitor has when it isn't. You can't choose another service yet.
+
+### What a page with a map is sent
+
+| What | Why |
+|---|---|
+| `/_jadpo/map-<hash>.js`, about 3 KB compressed | Puts the page's places on the map. |
+| `/_jadpo/maplibre-<hash>.js` and `/_jadpo/maplibre-worker-<hash>.js`, about 420 KB compressed together | [MapLibre](https://maplibre.org), which draws it. Your app serves it, only once a map is nearly in view, and a browser keeps it. |
+| `connect-src` in the page's policy, with OpenFreeMap's address | Only a page with a map may ask that site for anything. |
+
+A program with no `map:` holds none of this. One with a map is about 1.5 MB
+bigger.
 
 ## Showing records
 <!-- topic: showing-records -->
@@ -5779,7 +5868,7 @@ again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
 button that has [`keep_offline: true`](#pressing-with-no-connection), with a
 [photo that follows a choice](#choosing-before-a-press), with a button that [asks
-in a dialog](#asking-first), or with a [time to write in its reader's
+in a dialog](#asking-first), with [a map](#a-map-on-a-page), or with a [time to write in its reader's
 zone](#drawing-pages).
 
 A page with [an answer that a script makes easier to
@@ -5841,6 +5930,27 @@ asks.
   beside the answer it is about.
 - **Text can be made larger** in the browser, and everything grows with it.
 - **Someone who asks their device for less motion** sees none.
+
+### Keeping a look
+
+Jadpo's look will change over time, and yours shouldn't change because you
+upgraded. So each look has a number, and an app keeps the one it names:
+
+```jadpo check project=kept-look file=app.jadpo
+application {
+    theme: {
+        look: 1
+    }
+}
+```
+
+- **There is one so far.** When there is a newer one, your pages stay as they
+  are until you write its number.
+- **With no `look:` an app has the first,** for good.
+- **A new part of a page comes in every look,** and so does a fix for something
+  that couldn't be read or used.
+- **Your brand colour, `app.css` and your own components** go on top of whichever
+  look you have. Look at your pages again when you change it.
 
 ### Your brand colour
 
@@ -5965,6 +6075,7 @@ classes, which stay the same from release to release:
 | `.breadcrumbs`, `.sidebar`, `.search`, `.languages`, `.skip` | [What gets people around](#getting-around): the links above a page's title and down its side, the search, the languages, and the link past them |
 | `.site`, `.home`, `.nav`, `.foot`, `.groups` | The top of every page, the site's name in it, its links, the foot of every page, and the lists under headings there |
 | `.photo` | A record's picture, or the space left where one is missing from a list |
+| `.map` | A map, or the links there are in its place |
 | `.photos` | Several pictures of a record, and the small ones under them |
 | `.cost` | What a record costs, with its old price in an `s` |
 | `.brief` | Choices with short names, side by side |
@@ -6040,7 +6151,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Sections or texts folded, in tabs or in columns, `layout:` | Built, and drawn. |
 | A list as a grid or as messages | Built, and drawn. |
 | Links to a record's files, and to where a place is | Built, and drawn. |
-| A map drawn on a page | Not built yet. |
+| A map of where a record or a list's rows are, `map:` | Built, and drawn. |
+| A map on a journey or a board, and choosing the map service | Not built yet. |
 | Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
 | Dates, times and date ranges in a form | Built, and drawn. |
 | Sending a file from a page, `from:` | Built, and drawn. |
@@ -6065,7 +6177,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A form's question drawn by an app's own component | Built. |
 | An app's own components, on a general page or a journey's | Built, in `jadpo dev`, native deployables and Workers. |
 | Drawing the cards of a list yourself (`replaces: Part.card`) | Built. |
-| Replacing other parts of a page, and keeping a look until you choose the new one | Not built yet. |
+| Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
+| Replacing other parts of a page | Not built yet. |
 
 ### Errors
 

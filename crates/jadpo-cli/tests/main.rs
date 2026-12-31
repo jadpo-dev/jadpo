@@ -118,6 +118,7 @@ mod drawn_kept;
 mod drawn_layouts;
 mod drawn_leaving;
 mod drawn_lists;
+mod drawn_maps;
 mod drawn_pages;
 mod drawn_payments;
 mod drawn_people;

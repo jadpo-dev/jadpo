@@ -308,6 +308,7 @@ fn compiled(program: &Program) -> jadpo_runtime::compiled::Program {
         routes: |_| None,
         font: None,
         script: None,
+        map: None,
         shared: Box::leak(Box::new(Shared::new())),
     }));
     jadpo_runtime::compiled::Program::new(code).expect("the plan decodes")

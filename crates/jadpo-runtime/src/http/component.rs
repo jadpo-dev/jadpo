@@ -270,12 +270,11 @@ pub(super) async fn call(
             response.body = json.to_string().into_bytes();
         }
     }
-    let theme = app.table.theme.as_deref();
     let script = added(
         app.table,
         &page.name,
         locale,
-        policy(theme, &Sites::default()),
+        policy(app.table, &Sites::default()),
         &response,
         super::reports::sent(ctx).as_deref(),
     );

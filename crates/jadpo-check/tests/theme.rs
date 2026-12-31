@@ -31,6 +31,12 @@ fn an_app_names_colours_and_sizes_of_its_own() {
 }
 
 #[test]
+fn an_app_keeps_the_look_it_names() {
+    let found = problems("{\n        look: 1\n    }");
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn anything_else_is_refused() {
     for (theme, title) in [
         (
@@ -51,6 +57,9 @@ fn anything_else_is_refused() {
             "`brandd` isn't something `theme:` has",
         ),
         ("{}", "`theme:` gives nothing"),
+        ("{\n        look: 0\n    }", "Jadpo has no such look"),
+        ("{\n        look: 2\n    }", "Jadpo has no such look"),
+        ("{\n        look: newest\n    }", "Jadpo has no such look"),
         (
             "{\n        colours: {\n            sale: {\n                light: \"#b3261e\"\n            }\n        }\n    }",
             "`sale` has no `dark:` colour",

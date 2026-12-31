@@ -240,7 +240,8 @@ impl Program {
             Arc::clone(&prepared.validators),
         )
         .with_font(Some(jadpo_runtime::http::FONT))
-        .with_script(Some(jadpo_runtime::http::SCRIPT));
+        .with_script(Some(jadpo_runtime::http::SCRIPT))
+        .with_map(Some(&jadpo_runtime::http::MAP));
         // Until it is given the settings an application started with, a
         // program reads the ones a test run does: each `test:` value and
         // default.

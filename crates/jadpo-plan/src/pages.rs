@@ -632,6 +632,8 @@ pub(crate) fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> O
         || (drawn
             && (jadpo_check::journeys::any_asks(db, project)
                 || jadpo_check::journeys::any_leaves(db, project)
+                || jadpo_check::journeys::models(db, project)
+                    .any(|page| page.slides() || page.has_map())
                 || [LeadsOut::File, LeadsOut::Map]
                     .into_iter()
                     .any(|what| jadpo_check::journeys::any_leads_out(db, project, what))));
@@ -1128,6 +1130,7 @@ impl Page<'_> {
             chart: None,
             photo: self.photo(&key, &model.output, model.photo.as_ref())?,
             price: None,
+            map: None,
             list: match &model.rows {
                 Some(rows) => {
                     let held = self.table.routes.get(self.load? as usize)?.output?;
@@ -1366,6 +1369,7 @@ impl Page<'_> {
             opens: rows.opens.as_ref().map(opened),
             photo: self.photo(&each, &rows.item, rows.photo.as_ref())?,
             price: self.price(&each, rows.price.as_ref())?,
+            map: rows.map.clone(),
             facts: self.facts(&each, &rows.item, &rows.facts)?,
             buttons: self.pressed(&each, &rows.buttons),
             more: match after {
@@ -1392,7 +1396,7 @@ impl Page<'_> {
         };
         let mut board = None;
         let mut photo = None;
-        let mut price = None;
+        let (mut price, mut map) = (None, None);
         let (facts, buttons, mut list) = match &model.shows {
             Shows::Record {
                 output,
@@ -1400,6 +1404,7 @@ impl Page<'_> {
                 follows,
                 more,
                 price: costs,
+                map: place,
                 facts,
                 buttons,
                 rows,
@@ -1421,6 +1426,7 @@ impl Page<'_> {
                     }
                 }
                 price = self.price(&key, costs.as_ref())?;
+                map.clone_from(place);
                 let list = match rows {
                     Some(rows) => {
                         Some(self.list(&key, output, rows, load?, Some(word("none")?), None)?)
@@ -1538,6 +1544,7 @@ impl Page<'_> {
             },
             photo,
             price,
+            map,
             list,
             board,
             sort: match model.sort.is_empty() {

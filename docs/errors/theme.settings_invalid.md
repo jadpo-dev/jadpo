@@ -1,6 +1,6 @@
 # `theme.settings_invalid`
 
-The application's `theme:` is empty, or gives a colour, a size or a name it can't have, or something `theme:` doesn't have.
+The application's `theme:` is empty, or gives a look, a colour, a size or a name it can't have, or something `theme:` doesn't have.
 
 ## Why Jadpo refuses it
 

@@ -81,6 +81,7 @@ mod listing;
 pub mod local_issuer;
 mod look;
 pub mod magic_links;
+mod map;
 mod mcp;
 pub mod oauth_provider;
 mod opens;
@@ -131,6 +132,7 @@ use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, Sto
 pub use fields::FIELDS;
 use idempotency::{Claim, Guard};
 pub use look::FONT;
+pub use map::{MAP, MapLibrary};
 pub use script::SCRIPT;
 pub use trie::{Found, Methods, Routes};
 
@@ -973,6 +975,9 @@ async fn respond(
     // What a page says went wrong in its browser (chunk PG16).
     if browser::is_report(request, app) {
         return crate::boxed(|| browser::answer(app, own, ctx, request, request_id)).await;
+    }
+    if let Some(held) = map::file(request, app.table, executor.plan().map) {
+        return held;
     }
     // A button that is on every page belongs to none of them.
     if counts::is_press(request, app.table) {
