@@ -141,7 +141,8 @@ authentication {
 | `on_first_sign_in: todos.welcome_user` | The action to run the first time someone signs in with an address no user has. |
 
 Your front end owns the `/sign-in` page: it reads the token from the link
-and sends it to the app. Jadpo writes routes, never pages.
+and sends it to the app. Only an app with [web pages of its
+own](../language/22-pages.md) has this page drawn by Jadpo.
 
 If you leave out `on_first_sign_in:`, only people who already have a user
 record can sign in.

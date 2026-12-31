@@ -167,8 +167,9 @@ tells you the Jadpo way:
 - No truthiness, no semicolons, and no `!`, `&&` or `||`: you write
   `not`, `and` and `or`.
 
-Jadpo has no front end. A web page or a phone app calls it over HTTP,
-the same as any other API.
+A website or a phone app calls a Jadpo app over HTTP, the same as any
+other API. An app can also have [web pages of its
+own](../language/22-pages.md), which these pages don't use.
 
 ## Using it with a coding agent
 
