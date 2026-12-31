@@ -378,3 +378,17 @@ script on every page and helps people who already know the app.
 | Who the lasting address answers | Nobody signed in, even when the request has a session. What draws a card has none, so this shows what a card will, and no session is spent on it. |
 | What it answers with | A redirect to a link made then, kept by no cache. The file still comes from its store. |
 | A journey | None. It is about one person's own. |
+
+## Drawing parts of a page, and movement
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Which parts an app can draw itself | `replaces:` with `Part.card`, `.row`, `.tag`, `.price`, `.header` or `.footer`. Each keeps what Jadpo knows, as pieces the template places: links, buttons, names for screen readers. |
+| What a header or footer may leave out | Nothing the site has. A search box lost to a redesign is lost for everyone, and the compiler can tell. |
+| Whether a component needs a script | Only for `calls:` and `settings:`. A chart that only draws has none, so it is right with no JavaScript. |
+| How a bar has its size with no script | `data-share` and `data-of`, which `app.css` is given as `--share`. A page's policy refuses `style`, and letting it in would let in whatever anyone managed to write there. |
+| How an icon is given | `icon: "shop/basket.svg"` on a link of every page, drawn as a mask in the link's colour, so one file does for light and dark. The words always stay. |
+| SVG pictures | Wherever a picture of the app's own is, but for the card a message shows of a link, which nothing draws an SVG on. Opened by itself, one is served with a policy that runs nothing. |
+| Which movements are built in | Those with at least two different uses: a fade between pages (a shop, a dashboard), rows and cards one after another (a list of products, a dashboard's panels), sections as they are scrolled to (a front page, a long article), a bar that grows (a chart, how much of a goal is raised), a number that rolls (a dashboard's totals, a front page's figures), and something coming in from the side (a message, a row of a feed). |
+| Which are left to `app.css` or a script | A circle that opens a page, a title letter by letter, a marker sliding down a sidebar, a picture flying to its place, a line drawing itself, and a card lifted when it is pointed at, which is one line of CSS. |
+| How movement is asked for | `theme: { motion: { pages: lists: sections: } }` for what Jadpo draws, and `data-motion` in a component. Nothing moves unasked. |

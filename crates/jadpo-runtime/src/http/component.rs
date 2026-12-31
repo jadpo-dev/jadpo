@@ -132,16 +132,15 @@ async fn drawn(
         args.push(Value::text(&text));
     }
     let html = match executor.run(ctx, component.template, args).await {
-        Outcome::Value(Value::Text(html)) => html,
+        Outcome::Value(Value::Text(html)) => super::moves::finished(html.to_string()),
         Outcome::Fault(fault) => return Err(Some(fault)),
         _ => return Err(None),
     };
+    let Some(script) = component.script else {
+        return Ok(format!("<div class=\"{}\">{html}</div>", component.class));
+    };
     let given = given(component, data, locale, plan, csrf).map_err(|_| None)?;
-    let start = app
-        .table
-        .components
-        .get(component.script as usize)
-        .ok_or(None)?;
+    let start = app.table.components.get(script as usize).ok_or(None)?;
     Ok(format!(
         "<div class=\"{}\" data-start=\"{}\" data-given=\"{}\"{more}>{html}</div>",
         component.class,

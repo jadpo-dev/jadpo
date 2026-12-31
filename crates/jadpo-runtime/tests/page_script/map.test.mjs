@@ -13,7 +13,7 @@ import { launch, wait } from './chrome.mjs';
 
 const read = (name) => readFileSync(new URL(`../../src/http/${name}`, import.meta.url), 'utf8');
 const hash = (text) => `sha256-${createHash('sha256').update(text).digest('base64')}`;
-const [MAP, PAGE, LOOK] = ['map.js', 'page.js', 'look.css'].map(read);
+const [MAP, PAGE, LOOK] = ['map.min.js', 'page.min.js', 'look.css'].map(read);
 
 // It says what it was asked for, and does what `window.goes` says.
 const LIBRARY = `

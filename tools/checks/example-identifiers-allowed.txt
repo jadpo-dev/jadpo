@@ -895,3 +895,5 @@ notices
 # The browser a page report is replayed in, by the name its program has
 # (area 17, "Replaying what the browser saw"; chunk PG17)
 chromium
+# A movement of what a page shows, `Motion.rise` (area 22)
+rise

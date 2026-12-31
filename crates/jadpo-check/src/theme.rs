@@ -13,7 +13,32 @@ use crate::emails::{application, literal_text};
 use crate::tree::{self, name_text, node_span};
 
 /// What `theme:` holds.
-pub const KEYS: [&str; 4] = ["look", "brand", "colours", "sizes"];
+pub const KEYS: [&str; 5] = ["look", "brand", "colours", "sizes", "motion"];
+
+/// What `motion:` moves, and how each may.
+pub const MOTION: [(&str, &[Motion]); 3] = [
+    ("pages", &[Motion::Fade]),
+    ("lists", &[Motion::Fade, Motion::Rise]),
+    ("sections", &[Motion::Fade, Motion::Rise]),
+];
+
+/// How something Jadpo draws moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// `Motion.fade`: it appears.
+    Fade,
+    /// `Motion.rise`: it appears as it comes up into place.
+    Rise,
+}
+
+impl Motion {
+    fn written(self) -> &'static str {
+        match self {
+            Motion::Fade => "Motion.fade",
+            Motion::Rise => "Motion.rise",
+        }
+    }
+}
 
 /// The largest of an app's own sizes, in pixels.
 const LARGEST: u32 = 4000;
@@ -29,6 +54,11 @@ pub struct Theme {
     pub colours: Vec<(String, [u8; 3], [u8; 3])>,
     /// `sizes:`, each by its name in CSS, in pixels.
     pub sizes: Vec<(String, u32)>,
+    /// `motion:`, how one page gives way to the next, how what a list holds
+    /// arrives, and how the sections of a page of words do.
+    pub pages: Option<Motion>,
+    pub lists: Option<Motion>,
+    pub sections: Option<Motion>,
     pub problems: Vec<Diagnostic>,
 }
 
@@ -48,7 +78,7 @@ pub fn theme(db: &dyn Db, project: Project) -> Theme {
         if settings.is_empty() {
             out.problems.push(
                 invalid("`theme:` gives nothing", node_span(&path, member.syntax()), "no `brand:`")
-                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from, the app's own `colours:` and `sizes:`, and `look:`, which of Jadpo's looks to keep.")
+                    .reason("`theme:` holds `brand:`, the colour Jadpo works out your pages' other shades from, the app's own `colours:` and `sizes:`, `motion:`, what moves, and `look:`, which of Jadpo's looks to keep.")
                     .next("Write `theme: { brand: \"#0b7a63\" }` with your brand's colour, or remove `theme:` to keep Jadpo's green"),
             );
         }
@@ -58,6 +88,7 @@ pub fn theme(db: &dyn Db, project: Project) -> Theme {
                 "brand" => out.brand = out.colour(&path, "brand", &entry),
                 "colours" => out.colours(&path, &entry),
                 "sizes" => out.sizes(&path, &entry),
+                "motion" => out.motion(&path, &entry),
                 name => out.unknown(&path, name, &setting, "theme", &KEYS),
             }
         }
@@ -180,6 +211,42 @@ impl Theme {
             }
             if let (Some(light), Some(dark)) = (light, dark) {
                 self.colours.push((name, light, dark));
+            }
+        }
+    }
+
+    /// `motion: { pages: Motion.fade lists: Motion.rise }`.
+    fn motion(&mut self, path: &str, entry: &ast::Member) {
+        for (key, member) in tree::members(entry.block()) {
+            let name = name_text(&key).unwrap_or_default();
+            let Some((_, may)) = MOTION.iter().find(|(held, _)| *held == name) else {
+                self.unknown(path, &name, &key, "motion", &MOTION.map(|(held, _)| held));
+                continue;
+            };
+            let written = member.value().map(|value| tree::written(value.syntax()));
+            let motion = may
+                .iter()
+                .find(|motion| written.as_deref() == Some(motion.written()));
+            let Some(motion) = motion.copied() else {
+                let all: Vec<String> = may
+                    .iter()
+                    .map(|motion| format!("`{}`", motion.written()))
+                    .collect();
+                self.problems.push(
+                    invalid(
+                        format!("`{name}:` doesn't say how they move"),
+                        value_span(path, &member),
+                        &format!("not {}", all.join(" or ")),
+                    )
+                    .reason("Someone who asks their device for less motion never sees any of it, whatever this says.")
+                    .next(format!("Write `{name}: {}`, or remove it so that they don't move", may[0].written())),
+                );
+                continue;
+            };
+            match name.as_str() {
+                "pages" => self.pages = Some(motion),
+                "lists" => self.lists = Some(motion),
+                _ => self.sections = Some(motion),
             }
         }
     }

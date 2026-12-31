@@ -83,6 +83,7 @@ mod look;
 pub mod magic_links;
 mod map;
 mod mcp;
+mod moves;
 pub mod oauth_provider;
 mod opens;
 mod pages;

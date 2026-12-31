@@ -9,6 +9,7 @@ use jadpo_std::pages::{PageLink, PageSite};
 use jadpo_value::Value;
 use jadpo_value::json::Path;
 
+use super::cards::Cards;
 use super::forms::{Reader, call};
 use super::identity::{self, Admitted};
 use super::kept::{Reads, reads};
@@ -46,6 +47,8 @@ pub(super) struct Around {
     /// the page after from saying it too.
     pub done: Option<String>,
     pub told: Option<(String, String)>,
+    /// The header and the footer, when the app draws them itself.
+    pub drawn: Cards,
 }
 
 impl Around {
@@ -82,8 +85,21 @@ pub(super) async fn around(
         Some(query) => format!("{}?{query}", request.path),
         None => request.path.clone(),
     };
+    let mut drawn = Cards::default();
+    if let Some(site) = &app.table.site
+        && let Some(plan) = executor.plan().locales
+    {
+        for part in [&site.header_drawn, &site.footer_drawn]
+            .into_iter()
+            .flatten()
+        {
+            let reader = Reader { app, locale, plan };
+            drawn.alone(executor, ctx, reader, part).await;
+        }
+    }
     if !differs(app.table.site.as_ref()) {
         return Around {
+            drawn,
             here,
             done,
             told,
@@ -96,6 +112,7 @@ pub(super) async fn around(
         Some(identity::renewal(plan, admitted.reissued.as_ref()?))
     });
     Around {
+        drawn,
         counts: counted(app, executor, ctx, request, request_id, locale).await,
         signed_in: admitted.is_some(),
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),

@@ -39,9 +39,9 @@ const SERVICE: Service = Service {
 };
 
 /// The script that puts a page's places on a map.
-const SCRIPT: &str = include_str!("map.js");
-const SCRIPT_PATH: &str = "/_jadpo/map-33bc8074.js";
-const SCRIPT_HASH: &str = "sha256-M7yAdCBsZDZVlvW+hDwrI92Rav1lIZx9y/QPaeLc6q8=";
+const SCRIPT: &str = include_str!("map.min.js");
+const SCRIPT_PATH: &str = "/_jadpo/map-c71ca78c.js";
+const SCRIPT_HASH: &str = "sha256-xxynjLVCQVY4WxkbyQBMEH6Vh+MTT5Mkro7h7vMyB+s=";
 
 /// The library, which that script fetches once a map is nearly in view.
 #[derive(Debug)]

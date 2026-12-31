@@ -9,15 +9,16 @@ use jadpo_std::pages::Asks;
 use super::fields::{self, FIELDS, FIELDS_HASH, FIELDS_PATH};
 use super::{KEY_IN_FLIGHT, Request, Response, look, map};
 
-/// The script. Only a program with a page that needs it names it, so no
+/// The script, `page.js` without its comments and indentation, which
+/// `tools/checks/page_script.py` writes. Only a program with a page that needs it names it, so no
 /// other's binary holds it.
-pub const SCRIPT: &str = include_str!("page.js");
+pub const SCRIPT: &str = include_str!("page.min.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-0b6b7249.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-87657040.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-C2tySdwywafYWikfYAZMMmm2ySRHfKYh8y4WF4ZB/q8=";
+const SCRIPT_HASH: &str = "sha256-h2VwQI9tf2TvunELR2vxVLotFGCI7nUfNInfO/MIVS0=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -117,7 +118,7 @@ pub(super) fn added(
     let mut held: Vec<u32> = pages
         .filter_map(|page| page.component.as_ref())
         .chain(questions)
-        .map(|component| component.script)
+        .filter_map(|component| component.script)
         .collect();
     held.sort_unstable();
     held.dedup();

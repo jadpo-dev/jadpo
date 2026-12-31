@@ -1,17 +1,18 @@
 # `component.file_missing`
 
-A component has no script or no template beside it, or one of those files belongs to no component.
+A component has no template beside it, or no script when it needs one, or one of those files belongs to no component.
 
 ## Why Jadpo refuses it
 
-A component is three files with one name: its declaration, its script and its
-template. The template is drawn on the server, so the page can be read before
-the script runs and without it. Without its script it would be a page Jadpo can
-draw by itself, and a file named after no component is used by nothing.
+A component is files with one name: its declaration, its template, and a script
+when it does something in the browser. The template is drawn on the server, so
+the page can be read before the script runs and without it. `calls:` and
+`settings:` are for the script, so a component with either needs one. A file
+named after no component is used by nothing.
 
 ## What it looks like
 
-`Piles` has a declaration and a template, and no script.
+`Piles` has a declaration and a script, and no template.
 
 ```jadpo check project=e-component-file-missing file=app.jadpo hidden
 application {
@@ -91,10 +92,10 @@ page SeeBoard {
 }
 ```
 
-```jadpo check project=e-component-file-missing file=domains/errands/components/piles.html hidden
-{{ for pile in data }}
-<h2>{{ pile.title }}</h2>
-{{ /for }}
+```jadpo check project=e-component-file-missing file=domains/errands/components/piles.js hidden
+function start(el) {
+  el.classList.add('ready');
+}
 ```
 
 `domains/errands/components/piles.jadpo`:
@@ -109,13 +110,13 @@ component Piles {
 ```
 
 ```text output
-error: `Piles` has no script
+error: `Piles` has no template
  --> domains/errands/components/piles.jadpo:4:11
   |
 4 | component Piles {
   |           ^^^^^ a file is missing
-  reason: A component's script is what makes it more than a page Jadpo draws; one with nothing to do in the browser is a page with `show:` or `each:`.
-  next: Create `domains/errands/components/piles.js` (agent)
+  reason: The template is drawn on the server, so the page can be read before the script runs and without it.
+  next: Create `domains/errands/components/piles.html` (agent)
   rule: component.file_missing
   help: https://jadpo.dev/docs/errors/component.file_missing
 
@@ -127,7 +128,7 @@ the fix itself.
 
 ## How to fix it
 
-**If the component has no script yet**, create the file the `next:` line names,
+**If the component has no template yet**, create the file the `next:` line names,
 beside the declaration:
 
 ```jadpo check project=e-component-file-missing-fixed file=app.jadpo hidden
@@ -217,22 +218,23 @@ component Piles {
 }
 ```
 
-```jadpo check project=e-component-file-missing-fixed file=domains/errands/components/piles.html hidden
-{{ for pile in data }}
-<h2>{{ pile.title }}</h2>
-{{ /for }}
-```
-
-`domains/errands/components/piles.js`:
-
-```jadpo check project=e-component-file-missing-fixed file=domains/errands/components/piles.js
+```jadpo check project=e-component-file-missing-fixed file=domains/errands/components/piles.js hidden
 function start(el) {
   el.classList.add('ready');
 }
 ```
 
-The page is drawn as before, and then the script is given its element. After
-renaming a component, rename its script and template too: each file is
+`domains/errands/components/piles.html`:
+
+```jadpo check project=e-component-file-missing-fixed file=domains/errands/components/piles.html
+{{ for pile in data }}
+<h2>{{ pile.title }}</h2>
+{{ /for }}
+```
+
+The server draws the page with it, and then the script is given its element. A
+component whose script is missing needs one only for its `calls:` and
+`settings:`; remove those if it only draws. After renaming a component, rename its script and template too: each file is
 the component's name in lower_snake_case.
 
 ## Related
