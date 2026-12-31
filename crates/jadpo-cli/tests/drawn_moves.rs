@@ -243,6 +243,7 @@ fn a_component_s_bars_and_numbers_need_no_script() {
         assert!(html.contains(style), "no {style}: {html}");
     }
     assert!(!html.contains("jadpo-slip"), "{html}");
+    crate::page_quality::hold();
 }
 
 /// What is after `before` in `html`, up to a quote.
@@ -281,4 +282,5 @@ fn an_app_s_own_pictures_are_its_component_s_and_its_links_icons() {
         let policy = served.header("content-security-policy");
         assert!(policy.is_some_and(|held| held.contains("sandbox")));
     }
+    crate::page_quality::hold();
 }

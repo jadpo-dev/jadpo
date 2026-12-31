@@ -181,7 +181,7 @@ fn line(named: &Named, mut points: Vec<Point>, scale: &Scale) -> String {
         .unwrap_or_default();
     let end = |point: Option<&Point>| point.map(|point| point.label.clone()).unwrap_or_default();
     let mut out = format!(
-        "<figure class=\"chart\" role=\"group\"><figcaption>{}</figcaption><p aria-hidden=\"true\">{most}</p><svg aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><path d=\"M0 {nought:.2}H100\"/><polyline points=\"{}\"/></svg><p aria-hidden=\"true\"><span>{}</span><span>{}</span></p><div class=\"first\"><table>{}<tbody>",
+        "<figure class=\"chart\"><figcaption>{}</figcaption><p aria-hidden=\"true\">{most}</p><svg aria-hidden=\"true\" viewBox=\"0 0 100 100\" preserveAspectRatio=\"none\"><path d=\"M0 {nought:.2}H100\"/><polyline points=\"{}\"/></svg><p aria-hidden=\"true\"><span>{}</span><span>{}</span></p><div class=\"first\"><table>{}<tbody>",
         escape_html(&named.chart),
         drawn.join(" "),
         end(points.first()),

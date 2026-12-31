@@ -476,4 +476,5 @@ fn a_board_counts_sorts_and_acts_on_its_cards() {
     }
     let nameless = [("_press".to_string(), "card.start".to_string())];
     assert_eq!(posted(&root, to, &nameless).status, 400);
+    crate::page_quality::hold();
 }

@@ -382,13 +382,15 @@ impl Served {
             address: Some("10.0.0.1".into()),
             ..Request::default()
         };
-        self.runtime.block_on(serve_request(
+        let answered = self.runtime.block_on(serve_request(
             &self.program.app(),
             &self.program,
             &self.host,
             &self.worker,
             &request,
-        ))
+        ));
+        crate::page_quality::drawn(path, &String::from_utf8_lossy(&answered.body));
+        answered
     }
 
     fn sql(&self, sql: &str) {
@@ -411,6 +413,7 @@ fn each_person_reads_the_words_meant_for_them() {
         &|method, path, headers, body| served.send(method, path, headers, body),
         &|sql| served.sql(sql),
     );
+    crate::page_quality::hold();
 }
 
 /// One claim opened by whoever sent it, their manager, finance, a stranger
@@ -706,6 +709,7 @@ fn a_browser_s_session_presses_a_button() {
     served.sql(&format!(
         "DO $$ BEGIN ASSERT (SELECT count(*) FROM claim WHERE claimant_id = '{bo}' AND urgent) = 1; END $$"
     ));
+    crate::page_quality::hold();
 }
 
 /// A component's call is the browser's session's, as a press is: signed
@@ -826,6 +830,7 @@ fn a_browser_s_session_makes_a_component_s_call() {
         "{:?}",
         over.headers
     );
+    crate::page_quality::hold();
 }
 
 /// Anyone signed in opens this page, so policy for the button's route says
@@ -857,6 +862,7 @@ fn a_page_anyone_opens_offers_a_button_to_whom_it_is_for() {
     assert_eq!(offered(&ann_token), "submitted.withdraw");
     assert_eq!(offered(&bo_token), "submitted.approve");
     assert_eq!(offered(&dee_token), "");
+    crate::page_quality::hold();
 }
 
 #[test]
@@ -936,6 +942,7 @@ fn only_keeps_a_page_to_the_people_it_names() {
         opened(send, Some(&ann_token)),
         (403, "You can&#39;t do that.".to_string())
     );
+    crate::page_quality::hold();
 }
 
 /// The claims in the folder `name` below the compiled tests' own, built as
@@ -982,6 +989,7 @@ fn jadpo_dev_draws_a_page_for_each_person() {
         },
         &|sql| changed(&url, sql),
     );
+    crate::page_quality::hold();
 }
 
 /// Runs each of `sql`'s statements on the database at `url`.
@@ -1184,4 +1192,5 @@ fn a_header_knows_who_is_signed_in() {
     assert!(cleared, "{:?}", done.headers);
     // The session itself has ended, not only this browser's copy of it.
     assert_eq!(around(&open("/about", &cookies)), unknown);
+    crate::page_quality::hold();
 }

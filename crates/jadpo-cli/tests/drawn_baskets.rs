@@ -338,6 +338,7 @@ fn a_basket_is_filled_checked_and_sent() {
     many = at(&send(&many, &[], "next"), 200, "Check your order");
     let html = at(&send(&many, &[], "send"), 409, title);
     has(&html, &["Someone else had the last one.", "value=\"12\""]);
+    crate::page_quality::hold();
 }
 
 fn opened(root: &Path) -> jadpo_runtime::http::Response {
