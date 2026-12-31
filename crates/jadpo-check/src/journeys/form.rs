@@ -458,7 +458,7 @@ impl<'a> Reader<'a> {
         let before = self.out.len();
         let mut out: Vec<StepModel> = Vec::new();
         let mut asked: Asked = Vec::new();
-        for (name, step) in tree::members(member.block()) {
+        for (name, step) in self.members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
                 continue;
             };
@@ -1729,7 +1729,7 @@ impl<'a> Reader<'a> {
         let mut out: Vec<(String, String)> = Vec::new();
         let at = given.as_ref().map_or(form, |(_, key)| key.clone());
         let entries = given
-            .map(|(member, _)| tree::members(member.block()))
+            .map(|(member, _)| self.members(member.block()))
             .unwrap_or_default();
         for (name, entry) in entries {
             let Some(written) = tree::name_text(&name) else {

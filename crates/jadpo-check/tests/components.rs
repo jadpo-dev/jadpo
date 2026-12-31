@@ -284,12 +284,82 @@ fn a_setting_is_written_as_it_is_sent() {
 }
 
 #[test]
-fn what_a_component_will_hold_isnt_built_yet() {
-    one(
-        "    takes: [PileView]\n",
-        "    takes: [PileView]\n    supported_platforms: [web]\n",
-        "toolchain.not_built_yet",
-        "`supported_platforms:` in a component isn't built yet",
+fn a_component_differs_by_platform_only_in_what_is_set_about_it() {
+    let differs = |inside: &str| {
+        let to = format!(
+            "    takes: [PileView]
+    platform_overrides: {{
+        android: {inside}
+    }}
+"
+        );
+        of(
+            DECLARED,
+            "    takes: [PileView]
+",
+            &to,
+        )
+    };
+    assert_eq!(
+        differs("{ settings: { piles_on_screen: 1 } }"),
+        Vec::<String>::new()
+    );
+    for (inside, message) in [
+        (
+            "{ settings: { piles_on_screen: \"one\" } }",
+            "component.declaration_invalid: On Android, `piles_on_screen` is a whole number",
+        ),
+        (
+            "{ settings: { wide: 1 } }",
+            "page.platform_invalid: `Piles` has no `settings.wide` to change",
+        ),
+        (
+            "{ settings: { piles_on_screen: none } }",
+            "page.platform_invalid: `settings.piles_on_screen` can't be taken away",
+        ),
+        (
+            "{ takes: PileView }",
+            "page.platform_invalid: `takes` can't differ between platforms",
+        ),
+    ] {
+        assert_eq!(differs(inside), [message], "{inside}");
+    }
+}
+
+#[test]
+fn a_page_uses_only_components_on_its_own_platforms() {
+    let web = "    takes: [PileView]
+    supported_platforms: [Platform.web]
+";
+    assert_eq!(
+        with(&[(
+            DECLARED,
+            "    takes: [PileView]
+",
+            web
+        )]),
+        [format!(
+            "{PAGE} component.use_invalid: On iOS and Android, `Piles` isn't there to use"
+        )]
+    );
+    assert_eq!(
+        with(&[
+            (
+                DECLARED,
+                "    takes: [PileView]
+",
+                web
+            ),
+            (
+                PAGE,
+                "    path: /board
+",
+                "    path: /board
+    supported_platforms: [Platform.web]
+"
+            ),
+        ]),
+        Vec::<String>::new()
     );
 }
 

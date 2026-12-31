@@ -20,6 +20,7 @@ use jadpo_syntax::ast::{self, Decl, Expr, MemberItem};
 use sha2::{Digest, Sha256};
 
 use super::Reader;
+use super::platforms::{self, Platform};
 use crate::case::{is_lower_snake, to_camel, to_snake};
 use crate::emails::{Host, Swap, TemplateHost};
 use crate::lookups::{Lookup, Name};
@@ -28,10 +29,14 @@ use crate::types::{Const, FieldsBase, Prim, Ty, TypeRef, TypeView};
 use parts::Part;
 
 /// What a `component` holds.
-pub const ITEMS: [&str; 4] = ["replaces", "takes", "calls", "settings"];
-
-/// What a component will hold, each a later chunk's.
-const LATER: [&str; 2] = ["supported_platforms", "platform_overrides"];
+pub const ITEMS: [&str; 6] = [
+    "replaces",
+    "takes",
+    "calls",
+    "settings",
+    platforms::SUPPORTED,
+    platforms::OVERRIDES,
+];
 
 /// The largest whole number a script reads exactly, 2^53 - 1.
 const LARGEST: i128 = 9_007_199_254_740_991;
@@ -87,6 +92,10 @@ pub struct ComponentModel {
     /// What can be set about it, each with what it is when a page doesn't
     /// say.
     pub settings: Vec<(String, SettingValue)>,
+    /// The platforms it is on.
+    pub on: Vec<Platform>,
+    /// What it is instead on one of them.
+    pub differs: Vec<(Platform, String, SettingValue)>,
 }
 
 impl ComponentModel {
@@ -145,15 +154,7 @@ pub fn components_in(db: &dyn Db, project: Project, file: File) -> Vec<Component
         let Some(Decl::ComponentDecl(decl)) = tree::decl_at(&source, item.index) else {
             continue;
         };
-        let mut reader = Reader {
-            db,
-            project,
-            lookup: &lookup,
-            path: file.path(db),
-            out: Vec::new(),
-            leads: Vec::new(),
-            pictures: Vec::new(),
-        };
+        let mut reader = Reader::new(db, project, &lookup, file.path(db));
         let mut read = reader.component(&decl, &item.name, domain);
         read.model = read.model.filter(|_| reader.out.is_empty());
         reader.files(&mut read);
@@ -531,8 +532,11 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
                 Ownership::Domain(domain) => domain.as_str(),
                 _ => "",
             };
-            let pages = super::pages_in(db, project, *file).iter();
-            let journeys = super::journeys_in(db, project, *file).iter();
+            let on = || platforms::platforms(db, project).iter();
+            let pages =
+                on().flat_map(|platform| super::general::pages_on(db, project, *file, *platform));
+            let journeys =
+                on().flat_map(|platform| super::journeys_on(db, project, *file, *platform));
             pages
                 .map(|page| &page.uses)
                 .chain(journeys.map(|journey| &journey.uses))
@@ -543,7 +547,8 @@ pub fn component_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         let Ownership::Domain(domain) = &location(db, project, *file).ownership else {
             continue;
         };
-        for read in super::journeys_in(db, project, *file) {
+        let on = platforms::platforms(db, project).iter();
+        for read in on.flat_map(|platform| super::journeys_on(db, project, *file, *platform)) {
             match &read.model {
                 Some(model) => used.extend(
                     model
@@ -680,7 +685,7 @@ impl Reader<'_> {
             pictures: Vec::new(),
             problems: Vec::new(),
         };
-        let items = self.items(decl.member_list(), "a component", &ITEMS, &LATER);
+        let items = self.items(decl.member_list(), "a component", &ITEMS, &[]);
         let get = |item: &str| {
             items
                 .iter()
@@ -707,7 +712,16 @@ impl Reader<'_> {
             }
         }
         let calls = get("calls").map(|(member, key)| self.calls(member, key));
-        let settings = get("settings").map(|(member, key)| self.settings(member, key));
+        let settings = get("settings")
+            .map(|(member, key)| self.settings(member, key))
+            .unwrap_or_default();
+        let said = platforms::said(
+            self.path,
+            name,
+            platforms::Of::Component,
+            decl.member_list(),
+        );
+        let differs = self.settings_on(&settings, &said);
         if let Some(part) = replaces.filter(|part| !part.takes()) {
             if let Some((_, key)) = get("takes") {
                 self.report(
@@ -727,6 +741,8 @@ impl Reader<'_> {
                 replaces,
                 calls: Vec::new(),
                 settings: Vec::new(),
+                on: said.on,
+                differs: Vec::new(),
             }));
             return read;
         }
@@ -768,7 +784,9 @@ impl Reader<'_> {
                 many,
                 replaces,
                 calls: calls.unwrap_or_default(),
-                settings: settings.unwrap_or_default(),
+                settings,
+                on: said.on,
+                differs,
             }));
         }
         read
@@ -892,6 +910,45 @@ impl Reader<'_> {
         for (name, held, span) in self.named(member, key, "settings") {
             if let Some(value) = self.setting(&name, &held, span) {
                 out.push((name, value));
+            }
+        }
+        out
+    }
+
+    /// What is set differently on a platform.
+    fn settings_on(
+        &mut self,
+        settings: &[(String, SettingValue)],
+        said: &platforms::Said,
+    ) -> Vec<(Platform, String, SettingValue)> {
+        let mut out = Vec::new();
+        for platform in Platform::ALL {
+            for change in said.changes_on(platform) {
+                let Some((name, member)) = change.replaced() else {
+                    continue;
+                };
+                let key = self.span(member);
+                let held = settings.iter().find(|(held, _)| held == name);
+                let Some((_, held)) = held else { continue };
+                let Some(value) = self.setting(name, member, key.clone()) else {
+                    continue;
+                };
+                if value.kind() != held.kind() {
+                    let at = member.value().map_or(key, |value| self.span(&value));
+                    self.report(
+                        &rule::COMPONENT_DECLARATION_INVALID,
+                        format!(
+                            "{}, `{name}` is {}",
+                            platforms::on_each(&[platform]),
+                            held.kind()
+                        ),
+                        (at, "another kind of value"),
+                        "The value in `settings:` says what kind of value the script expects.",
+                        format!("Write {}", held.kind()),
+                    );
+                    continue;
+                }
+                out.push((platform, name.to_string(), value));
             }
         }
         out

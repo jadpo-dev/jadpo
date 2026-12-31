@@ -29,6 +29,9 @@ Why [Pages](../22-pages.md) is the way it is: the decisions behind it, how it fi
 | What signing out does to a kept record | Nothing: it is held for the browser, not for whoever is signed in. Agreed (Richard, 2026-12-29). |
 | A press made offline | `keep_offline: true`, off unless written, since a late press can be wrong, as paying is. The page never shows it as done before the server says so. Agreed (Richard, 2026-12-29). |
 | Who may open a page (Richard, 2026-12-28) | It follows from its routes. `only:` narrows it and never widens it. |
+| What `platform_overrides:` may change | What a page shows and asks: a whole part, step, button, refusal or link, never a piece of one. The address, the route, who may open it and the stages are the same everywhere, since a phone's page is the same page. |
+| What a missing page is told to a phone | Nothing. On the web it is a 404, and nothing in the app may lead to one, so a phone app only claims the links it has a page for. (Richard, 2026-12-28) |
+| Problems on one platform | Each check runs once for each platform, and says which it is about only when it isn't about all of the page's. An app that names no platform is checked for the web alone, since the others would be told the same. |
 | Generated admin screens | Still not in the language (area 16). A page does only what its routes and their policy allow, so none can change any record. |
 | `Ending.goal` and `Ending.stopped`, `waits_for:` | From the prototype, and shown to Richard there; not asked about on their own. |
 | A `site { }` with a language | Not needed: `locales { }` (area 10) already says which languages an app supports and which is the default. |

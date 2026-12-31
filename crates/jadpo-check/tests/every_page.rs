@@ -223,3 +223,62 @@ fn a_way_round_leads_to_pages_there_are() {
     let on = with("        breadcrumbs: true\n");
     assert_eq!(problems(&[(site, on.as_str())]), Vec::<String>::new());
 }
+
+/// A link on every page is left out where the page it opens is.
+#[test]
+fn a_link_on_every_page_may_be_missing_on_a_platform() {
+    let none = Vec::<String>::new();
+    let off = (
+        "    path: /about\n",
+        "    path: /about\n    supported_platforms: [Platform.web, Platform.ios]\n",
+    );
+    let differs = |inside: &str| {
+        format!("    site: {{\n        platform_overrides: {{ android: {inside} }}\n")
+    };
+    // Both links there lead to it.
+    let found = problems(&[off]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(
+        found
+            .iter()
+            .all(|line| line.contains("On Android, `About` isn't there to open")),
+        "{found:#?}"
+    );
+    let gone = differs("{ header: { about: none leave: none } }");
+    assert_eq!(problems(&[off, ("    site: {\n", &gone)]), none);
+    let whole = differs("{ header: none }");
+    assert_eq!(problems(&[off, ("    site: {\n", &whole)]), none);
+    for (inside, told) in [
+        (
+            "{ breadcrumbs: true }",
+            "`breadcrumbs` can't differ between platforms",
+        ),
+        (
+            "{ header: { abuot: none } }",
+            "`site` has no `header.abuot` to take away",
+        ),
+    ] {
+        let found = problems(&[("    site: {\n", &differs(inside))]);
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert!(found[0].contains(told), "{found:#?}");
+    }
+}
+
+#[test]
+fn a_link_under_a_heading_differs_alone() {
+    let footer = "        footer: {\n            us: {\n                links: {\n                    about: /about\n                    again: /about\n                }\n            }\n        }\n";
+    let words = "        footer: {\n            us: \"Who we are\" {\n                links: {\n                    about: \"About us\"\n                    again: \"Again\"\n                }\n            }\n        }\n";
+    let one =
+        "        platform_overrides: { ios: { footer: { us: { links: { again: none } } } } }\n";
+    assert_eq!(
+        beside(&format!("{one}{footer}"), words),
+        Vec::<String>::new()
+    );
+    let wrong = one.replace("again: none", "again: /abuot");
+    let found = beside(&format!("{wrong}{footer}"), words);
+    assert_eq!(found.len(), 1, "{found:#?}");
+    assert!(
+        found[0].contains("On iOS, no page of the app is at `/abuot`"),
+        "{found:#?}"
+    );
+}

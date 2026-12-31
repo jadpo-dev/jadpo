@@ -63,9 +63,9 @@ const FILES: [(&str, &str); 13] = [
 
 const ACTION: &str = "domains/cooking/actions/cook.jadpo";
 const ROUTES: &str = "domains/cooking/routes/api_recipes.jadpo";
-const LIST: &str = "domains/cooking/pages/see_recipes.jadpo";
-const RECORD: &str = "domains/cooking/pages/show_recipe.jadpo";
-const WORDS: &str = "domains/cooking/translations/en_gb.jadpo";
+pub(crate) const LIST: &str = "domains/cooking/pages/see_recipes.jadpo";
+pub(crate) const RECORD: &str = "domains/cooking/pages/show_recipe.jadpo";
+pub(crate) const WORDS: &str = "domains/cooking/translations/en_gb.jadpo";
 
 const PAGES: [(&str, &str); 3] = [
     (
@@ -83,7 +83,7 @@ const PAGES: [(&str, &str); 3] = [
 ];
 
 /// The project's problems, once each `(file, from, to)` is changed.
-fn with(changes: &[(&str, &str, &str)]) -> Vec<String> {
+pub(crate) fn with(changes: &[(&str, &str, &str)]) -> Vec<String> {
     let mut files: Vec<(&str, String)> = FILES
         .iter()
         .chain(&PAGES)
