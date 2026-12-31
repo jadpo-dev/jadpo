@@ -9254,15 +9254,15 @@ native's time is the kernel's own, moving the rows through sockets.
 Node's two samples at 1 connection were too far apart to give. Jadpo's
 Wasm build is ahead of TypeScript on workerd on CPU a request and p95 in
 every cell. It starts in about the same time, 2 ms sooner in the table's
-run and 1 ms later in chunk 9.4d's, though a start takes more CPU: 56 ms
-against 33, of which V8's check of all the module's code is about 25. The
+run and level at 35 ms in chunk 9.4d's, though a start takes more CPU: 57
+ms against 35, of which V8's check of all the module's code is about 25. The
 TypeScript side of the workerd rows is partial: 5
 of its 14 runs failed, three for reasons not found, and were run again.
 A start's wait on the database grows with the distance to it: with a 20
-ms round trip added, a fresh Worker's readiness answer takes one trip and
-108 ms, TypeScript's 107 (48 starts each). A signed-in list takes both two
-trips, and Jadpo 151 ms against 144; beside the database it is 88 against
-83, the difference being CPU. The benchmark has one store, so comparing several
+ms round trip added, a fresh Worker's readiness answer takes one trip, and
+65 ms on Jadpo and on TypeScript (100 starts each). A signed-in list as
+the first request takes both two trips, and Jadpo 105 ms against 100;
+beside the database it is 43 against 39. The benchmark has one store, so comparing several
 together isn't measured. Reproduce a row with its harness's commands in
 `benchmarks/README.md`, from a clean checkout with nothing else
 building.

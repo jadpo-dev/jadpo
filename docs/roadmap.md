@@ -152,8 +152,8 @@ Developers won't touch Jadpo if it's slower.
   `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
   more instructions, so it isn't used. Size costs CPU too: V8 checks all of a
   module's code each time a Worker starts, about 3.7 ms of CPU a megabyte on
-  an M6, so the golden todo's 6.7 MB take 25 of the 56 ms a start uses, where
-  TypeScript's whole start takes 33. Done when a program that uses none of
+  an M6, so the golden todo's 6.7 MB take 25 of the 57 ms a start uses, where
+  TypeScript's whole start takes 35. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
 - [ ] **9.9 Many database connections opened at the same moment:**
