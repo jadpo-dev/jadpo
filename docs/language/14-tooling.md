@@ -5073,6 +5073,9 @@ each store's migrations, as a native binary is.
 - **What it links.** The package driver, which every Worker has; PostgreSQL's when the project keeps a
   database, since every deployable's tick reaches each store; SMTP's when the deployable reaches an
   SMTP connection; and no other.
+- **What it leaves out.** The parts of Jadpo the app uses none of, such as pages, passkeys, emails and
+  files, so an app pays in size only for what it uses. The first build after it starts using another
+  part takes about 40 seconds longer.
 - **Services.** It runs none and writes no `compose.yaml`. A connection to a package with `runs:` that
   it calls gives `host:`, where the service is hosted
   ([Services on Workers](11-integrations.md#services-on-workers)).

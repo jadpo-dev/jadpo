@@ -151,17 +151,6 @@ Developers won't touch Jadpo if it's slower.
   plan (14 and 42). Starting `git log` (`has_a_commit` in `jadpo-db`) takes
   about 10 ms of a save's 25. Done when a save that changes none of a part's
   inputs doesn't work it out again, measured, with the same ids and files.
-- [ ] **9.7 Leave out what a program doesn't use:** `opus · xhigh` the todo
-  apps' Worker modules are 8.9 MB, 3.4 MB gzipped, over the 3 MB Cloudflare's
-  free plan takes (the paid one takes 10 MB). About 5.9 MB is code, three
-  fifths of it the runtime, value and standard-type crates, and 3.0 MB data,
-  among it 900 KB of Jadpo's own tables, 300 KB of the regular expressions'
-  Unicode tables, 270 KB of HTML entities and 225 KB of time zone data.
-  `opt-level = "z"` gives 3.0 MB gzipped, but a request then costs 11 to 13%
-  more instructions, so it isn't used. Done when a program that uses none of
-  a feature doesn't carry it, and the todo's module is under 3 MB gzipped
-  with no more CPU a request, measured.
-
 ## Jadpo and TypeScript as an app grows
 
 - [ ] **10.16 A real product, grown large in both languages** `opus · high`,

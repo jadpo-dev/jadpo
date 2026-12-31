@@ -219,3 +219,31 @@ impl Part {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A build without a part its plan names says which, so a Worker built
+    /// wrongly doesn't start. Built with every part here; `--features
+    /// without-pages,without-markup` shows the other side.
+    #[test]
+    fn a_part_left_out_is_missed_only_by_a_plan_that_names_it() {
+        let mut plan = RuntimePlan::default();
+        assert_eq!(Part::missing(&plan), []);
+        plan.schedules.page_answers = Some("main".into());
+        let missing: &[Part] = if PAGES { &[] } else { &[Part::Pages] };
+        assert_eq!(Part::missing(&plan), missing);
+    }
+
+    /// Without the sanitiser, HTML is text and no more.
+    #[test]
+    fn html_is_escaped_whole_without_its_sanitiser() {
+        let shown = crate::standard::markup::sanitise("<b>a</b><script>b</script>");
+        if MARKUP {
+            assert_eq!(shown, "<b>a</b>");
+        } else {
+            assert!(!shown.contains('<'), "{shown}");
+        }
+    }
+}
