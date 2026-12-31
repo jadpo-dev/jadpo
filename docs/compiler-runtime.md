@@ -3928,16 +3928,27 @@ of it HTML. `pages.rs`, `front.rs` and `forms.rs` make those from the plan and
 what the route answered, with `listing.rs`, `board.rs`, `table.rs` and one file
 for each of the smaller parts, and `html.rs` alone writes them as HTML and
 escapes them. An app's own template goes with the part it draws, and `html.rs`
-puts Jadpo's pieces at its marks. What every page has around it is still written
-as HTML in `pages.rs`, and the sign-in page in `sign_in_page.rs`.
+puts Jadpo's pieces at its marks. `frame.rs` does both for what every page has
+around it. The sign-in page alone is written as HTML, in `sign_in_page.rs`.
+
+**A page as data** (area 22, "A page as data"; chunk PG22). `http/data.rs` writes
+the same description as JSON for an app that asks, so neither can say what the
+other doesn't know. `data::asked` reads the `Accept`, `Around::data` carries the
+answer to where a page is finished, and a component's template isn't run. In
+`crates/jadpo-cli/tests/`, `page_quality.rs` asks again as an app for every page a
+test is sent, and `page_quality/check.mjs` holds the words, links and answers of
+the two to each other. `RouteTable::apps` holds the pages as each platform has
+them, when they differ from the web's, and `App::answering` answers an app's
+request from those, so nothing past it knows of platforms.
 
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in
 the file, and the page `Reader` applies them whenever it reads a block, so a
 problem in what differs is where it is written. `pages_on`, `journeys_on` and
 `site_on` read a page as one platform has it, and `merged` says each problem once.
-`pages_in`, `journeys_in` and `site` are the web's, which is all the plan and the
-runtime read.
+`pages_in`, `journeys_in` and `site` are the web's, and `models` and
+`every_journey` are every platform's, for what an app has once, such as its words
+and pictures.
 
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was

@@ -86,7 +86,7 @@ fn an_app_is_told_a_page_as_its_platform_has_it() {
         (status, &refused["error"]["code"]),
         (404, &"route_not_found".into())
     );
-    crate::page_quality::hold();
+    crate::page_quality::hold_the_web();
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn an_app_says_what_it_reads_and_where_it_is() {
         let (status, refused) = told(&root, "/hours", &wrong);
         assert_eq!(
             (status, &refused["error"]["code"]),
-            (406, &"not_acceptable".into()),
+            (406, &"invalid_request".into()),
             "{wrong}: {refused}"
         );
     }
@@ -112,17 +112,14 @@ fn an_app_says_what_it_reads_and_where_it_is() {
             .map(|(_, value)| value.as_str())
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        headers("content-type"),
-        ["application/vnd.jadpo.page+json; version=1"]
-    );
+    assert_eq!(headers("content-type"), ["application/vnd.jadpo.page+json"]);
     assert_eq!(headers("cache-control"), ["no-store"]);
     // A browser never is answered so, whatever else it takes.
     for browser in ["text/html,application/xhtml+xml,*/*;q=0.8", "*/*"] {
         at(
             &get_with(&root, "/hours", &[("accept", browser)]),
             200,
-            "When we're open",
+            "When we&#39;re open",
         );
     }
 }

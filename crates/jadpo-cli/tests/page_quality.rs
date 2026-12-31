@@ -92,6 +92,13 @@ pub(crate) fn hold() {
     assert!(good, "{said}");
 }
 
+/// The same for a test whose pages differ on an app's platform, so that an
+/// app isn't told what a browser is.
+pub(crate) fn hold_the_web() {
+    DRAWN.with_borrow_mut(|held| held.retain(|name, _| name.ends_with(".html")));
+    hold();
+}
+
 /// Whether nothing is wrong with `pages`, and what is said of them.
 fn checked(pages: &BTreeMap<String, String>) -> (bool, String) {
     let dir = tempdir::Dir::new("pages");
@@ -174,7 +181,9 @@ fn every_test_that_draws_pages_holds_them_to_this() {
         }
         let text = std::fs::read_to_string(file.path()).expect("a test");
         assert!(
-            text.contains("page_quality::hold()"),
+            ["hold()", "hold_the_web()"]
+                .iter()
+                .any(|held| text.contains(&format!("page_quality::{held}"))),
             "{name} never calls `page_quality::hold()`"
         );
     }

@@ -13,7 +13,7 @@ use serde_json::{Map, Value as Json, json};
 
 use super::counts;
 use super::forms::{
-    ADD, AGREED, ASKED, BACK, CHANGE, GO, NEXT, REMOVE, SEND, STEP, SWITCH_OFF, SWITCH_ON,
+    ADD, AGREED, ASKED, BACK, CHANGE, GO, NEXT, REMOVE, SEND, STEP, SWITCH_NO, SWITCH_YES,
 };
 use super::frame::{Frame, FrameLink};
 use super::pages::{CSRF, KEY, PRESS, tag};
@@ -34,7 +34,7 @@ const VERSION: &str = "1";
 /// What an app that asks for something else is told.
 pub(super) const NOT_ACCEPTABLE: (u16, &str, &str) = (
     406,
-    "not_acceptable",
+    "invalid_request",
     "A page is data for an app that accepts `application/vnd.jadpo.page+json; version=1; platform=ios`, or `platform=android`.",
 );
 
@@ -381,10 +381,7 @@ fn find(find: &Find) -> Json {
 /// What is said, and the moment it is when it is one, which the app writes
 /// in its reader's own time zone.
 fn said(said: &Said) -> Json {
-    held([
-        ("says", json!(said.text)),
-        ("at", json!(said.at.map(jadpo_std::format_instant))),
-    ])
+    held([("says", json!(said.text)), ("at", json!(said.at))])
 }
 
 fn tone(tone: Option<PageTone>) -> Json {
@@ -747,8 +744,8 @@ fn answered(name: &str, asks: &Asked) -> Json {
                 (
                     "choices",
                     json!([
-                        { "sends": [sent(name, SWITCH_ON)], "picked": on },
-                        { "sends": [sent(name, SWITCH_OFF)], "picked": !on },
+                        { "sends": [sent(name, SWITCH_YES)], "picked": on },
+                        { "sends": [sent(name, SWITCH_NO)], "picked": !on },
                     ]),
                 ),
             ]),

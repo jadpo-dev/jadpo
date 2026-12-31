@@ -255,7 +255,7 @@ fn a_page_is_drawn_as_the_web_has_it() {
     assert_eq!(drawn(&differs("web")), (200, false));
     let phones = "    supported_platforms: [Platform.ios, Platform.android]\n";
     assert_eq!(drawn(phones), (404, false));
-    crate::page_quality::hold();
+    crate::page_quality::hold_the_web();
 }
 
 #[test]

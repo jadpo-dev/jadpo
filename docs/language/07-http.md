@@ -2806,6 +2806,7 @@ The runtime answers these itself, before or around what the route runs:
 | A header's value isn't printable ASCII | 400 `invalid_request` |
 | A field is missing, unknown or breaks a rule (body, query, header or placeholder), or the route reads no query string or body and one came | 422 `invalid_input` |
 | No route matches | 404 `route_not_found` |
+| An app asks for [a page as data](22-pages.md#a-page-as-data) in a version there isn't, or names no platform | 406 `invalid_request` |
 | The path exists but not for this method | 405 `method_not_allowed`, with `Allow` |
 | `If-Match` or `If-Unmodified-Since` is sent ([Conditional headers](#conditional-headers)) | 412 `precondition_failed` |
 | The body is over the limit | 413 `request_too_large` |

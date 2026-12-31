@@ -426,3 +426,15 @@ confirm.
 | How long an offline press is kept | 7 days for someone signed in, and the server knows its key for 8, so it is never done twice. With nobody signed in, 20 hours as before, since nothing tells one person at a device from the next. |
 | Where it is kept | In the tab, as before. Kept past the tab closing, what someone typed would stay on a device others use. |
 | A shared device | Signing out lets go of what is kept, and it is sent only in the session that made it. |
+
+## A page as data (chunk PG22)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where an app asks | At the page's own address, with an `Accept` of its own, `application/vnd.jadpo.page+json`. A second address for each page would need its own policy and its own links. |
+| How it says where it is | `platform=ios` or `platform=android` beside the type. A `User-Agent` is guesswork. |
+| How an old app goes on working | `version=1` beside it. A server that no longer has a version answers 406, so the app can ask its reader to update. |
+| Which code a 406 has | `invalid_request`. A code of its own would refuse an app's own `NotAcceptable` failure. |
+| What of a component an app wrote | Its values, and a mark that it is for a web view. Its HTML means nothing without the app's CSS and script. |
+| What is left out | Whatever is off, empty or unsaid, which is most of it. |
+| How it is kept the same as the HTML | Both are written from one description, and each page a test is sent is asked for as data too and compared. |

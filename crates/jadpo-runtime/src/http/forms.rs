@@ -36,8 +36,8 @@ use crate::{Ctx, Executor};
 /// The step whose answers are being sent; [`CHECK`] where they are checked.
 pub(super) const STEP: &str = "_step";
 /// How a switch says what it is.
-pub(super) const SWITCH_ON: &str = "yes";
-pub(super) const SWITCH_OFF: &str = "no";
+pub(super) const SWITCH_YES: &str = "yes";
+pub(super) const SWITCH_NO: &str = "no";
 /// Which way to go: [`NEXT`], [`BACK`], [`SEND`], or [`CHANGE`] and the
 /// answer to go back to.
 pub(super) const GO: &str = "_go";
@@ -196,7 +196,7 @@ impl Answers {
                     out.extend(ends.map(|(end, held)| (format!("{name}.{end}"), text(held))));
                 }
                 Some(serde_json::Value::Bool(held)) => {
-                    let held = if *held { SWITCH_ON } else { SWITCH_OFF };
+                    let held = if *held { SWITCH_YES } else { SWITCH_NO };
                     out.push((name.clone(), held.to_string()));
                 }
                 Some(held) => out.push((name.clone(), text(held))),
