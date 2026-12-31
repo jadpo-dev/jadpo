@@ -1065,8 +1065,7 @@ pub(crate) fn table(
     // check` writes it to `build/openapi/<api>.json`.
     let served = jadpo_check::routes::served::served(db, project);
     if !served.is_empty() {
-        let title = jadpo_check::routes::openapi::title(db, project);
-        let documents = jadpo_check::routes::openapi::documents(db, project, &title);
+        let documents = jadpo_check::routes::openapi::written(db, project);
         for served in served {
             if !serving(&served.api) {
                 continue;
@@ -1074,7 +1073,7 @@ pub(crate) fn table(
             let Some(api) = out.apis.iter().position(|api| api.name == served.api) else {
                 continue;
             };
-            let Some((_, document)) = documents.iter().find(|(name, _)| *name == served.api) else {
+            let Some(written) = documents.iter().find(|written| written.api == served.api) else {
                 continue;
             };
             out.routes.push(RoutePlan {
@@ -1091,7 +1090,7 @@ pub(crate) fn table(
                 output: None,
                 status: jadpo_std::SuccessStatus::Ok,
                 deadline_ms: jadpo_std::http::DEFAULT_DEADLINE_MS,
-                run: Run::OpenApi(document.to_document()),
+                run: Run::OpenApi(written.text.clone()),
                 settle: None,
                 stream: false,
                 sends: None,

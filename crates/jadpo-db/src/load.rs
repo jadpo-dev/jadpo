@@ -81,6 +81,9 @@ pub struct Loaded {
     /// a new one when its path returns, since the database never frees an
     /// input.
     pub(crate) gone: BTreeMap<String, File>,
+    /// Where git stood when it last said whether the project has a commit
+    /// ([`head`]).
+    pub(crate) head: Option<String>,
 }
 
 /// Reads what `target` names. Inside a project (a folder at or above it
@@ -124,8 +127,12 @@ fn read_into(target: &Path, db: Database, lazily: bool) -> Loaded {
 /// Loads `files`, read from the disk at `root` ([`read`]).
 pub(crate) fn load_read(root: PathBuf, files: &FileSet, db: Database, lazily: bool) -> Loaded {
     let mut loaded = load_files_into(root, files, db, lazily);
-    if loaded.project.layout(&loaded.db) == Layout::Project && has_a_commit(&loaded.root) {
-        loaded.project.set_committed(&mut loaded.db).to(true);
+    if loaded.project.layout(&loaded.db) == Layout::Project {
+        // Read first, so a commit made as git answers is asked about again.
+        loaded.head = head(&loaded.root);
+        if has_a_commit(&loaded.root) {
+            loaded.project.set_committed(&mut loaded.db).to(true);
+        }
     }
     loaded
 }
@@ -142,6 +149,56 @@ pub(crate) fn has_a_commit(root: &Path) -> bool {
         .stderr(std::process::Stdio::null())
         .output()
         .is_ok_and(|output| output.status.success() && !output.stdout.is_empty())
+}
+
+/// Where git stands at `root`: its repository's folder and the commit its
+/// `HEAD` is at, read from git's own files. [`has_a_commit`]'s answer
+/// depends on nothing else, so it needn't be asked again, which takes about
+/// 10 ms, while this stays the same (chunk 9.5b). `None` where the files
+/// don't plainly say, and git must be asked: no commit yet, refs kept
+/// another way, or a repository the environment names.
+pub(crate) fn head(root: &Path) -> Option<String> {
+    let elsewhere = ["GIT_DIR", "GIT_COMMON_DIR", "GIT_NAMESPACE"];
+    if elsewhere
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return None;
+    }
+    let root = std::fs::canonicalize(root).ok()?;
+    let at = root
+        .ancestors()
+        .map(|folder| folder.join(".git"))
+        .find(|git| git.exists())?;
+    // A worktree's or submodule's `.git` is a file naming the folder.
+    let git = if at.is_file() {
+        let text = std::fs::read_to_string(&at).ok()?;
+        at.parent()?.join(text.trim().strip_prefix("gitdir: ")?)
+    } else {
+        at
+    };
+    let read = |path: PathBuf| std::fs::read_to_string(path).ok();
+    let commit = |text: &str| {
+        let text = text.trim();
+        (matches!(text.len(), 40 | 64) && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| text.to_string())
+    };
+    let head = read(git.join("HEAD"))?;
+    let at = match head.trim().strip_prefix("ref: ") {
+        None => commit(&head)?,
+        Some(name) => {
+            // A worktree's branches are the repository's it belongs to.
+            let common = read(git.join("commondir"))
+                .map_or_else(|| git.clone(), |common| git.join(common.trim()));
+            match read(common.join(name)) {
+                Some(text) => commit(&text)?,
+                None => read(common.join("packed-refs"))?
+                    .lines()
+                    .find_map(|line| commit(line.strip_suffix(name)?.strip_suffix(' ')?))?,
+            }
+        }
+    };
+    Some(format!("{} {at}", git.display()))
 }
 
 /// Reads what `target` names from disk, as [`load`] finds it: the folder
@@ -262,6 +319,7 @@ fn load_files_into(root: PathBuf, files: &FileSet, db: Database, lazily: bool) -
         links: assembled.links,
         lazily,
         gone: BTreeMap::new(),
+        head: None,
     };
     loaded.settle();
     loaded
@@ -831,4 +889,106 @@ fn walk(folder: &Path, layout: Layout, files: &mut FileSet) -> Vec<PathBuf> {
     }
     found.sort_by_key(|path| display(folder, path));
     found
+}
+
+#[cfg(test)]
+mod head_tests {
+    use super::*;
+
+    /// A project in a folder of its own, removed when it is dropped.
+    struct Folder(PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let root =
+                std::env::temp_dir().join(format!("jadpo-head-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("app")).expect("its folder");
+            std::fs::write(
+                root.join("app").join(crate::PROJECT_FILE),
+                "application {}\n",
+            )
+            .expect("written");
+            Folder(root)
+        }
+
+        fn app(&self) -> PathBuf {
+            self.0.join("app")
+        }
+
+        fn git(&self, args: &[&str]) {
+            let who = [
+                "-c",
+                "user.name=a",
+                "-c",
+                "user.email=a@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ];
+            let ran = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&self.0)
+                .args(who)
+                .args(args)
+                .output()
+                .expect("git runs");
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+        }
+    }
+
+    /// Where git stands is read from a branch, a packed branch, a detached
+    /// commit and a worktree, and changes with each commit. Without a
+    /// commit there is nothing to read, so git is asked.
+    #[test]
+    fn where_git_stands_is_read_from_its_files() {
+        let folder = Folder::new("files");
+        let at = || head(&folder.app());
+        assert_eq!(at(), None, "no repository");
+        folder.git(&["init", "-q"]);
+        assert_eq!(at(), None, "no commit");
+        folder.git(&["add", "-A"]);
+        folder.git(&["commit", "-qm", "one"]);
+        let one = at();
+        assert!(one.is_some());
+        folder.git(&["pack-refs", "--all"]);
+        assert_eq!(at(), one, "packed");
+        folder.git(&["checkout", "-q", "--detach"]);
+        assert_eq!(at(), one, "detached");
+        folder.git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        assert!(at().is_some() && at() != one, "another commit");
+        folder.git(&["worktree", "add", "-q", "-b", "other", "tree"]);
+        let tree = head(&folder.0.join("tree/app"));
+        assert!(tree.is_some() && tree != at(), "a worktree is its own");
+    }
+
+    /// A kept project says whether git has a commit of it exactly as one
+    /// loaded afresh does: before the first, after it, and back on a branch
+    /// with none.
+    #[test]
+    fn a_kept_project_sees_its_first_commit_and_its_loss() {
+        let folder = Folder::new("kept");
+        let mut kept = load(&folder.app());
+        let mut check = |expected: bool, when: &str| {
+            kept.catch_up(&folder.app());
+            assert_eq!(kept.project.committed(&kept.db), expected, "{when}");
+            let fresh = load(&folder.app());
+            assert_eq!(fresh.project.committed(&fresh.db), expected, "{when}");
+        };
+        check(false, "no repository");
+        folder.git(&["init", "-q"]);
+        folder.git(&["commit", "-q", "--allow-empty", "-m", "nothing of it"]);
+        check(false, "a commit without it");
+        folder.git(&["add", "-A"]);
+        folder.git(&["commit", "-qm", "it"]);
+        check(true, "its first commit");
+        check(true, "nothing changed");
+        folder.git(&["checkout", "-q", "--orphan", "bare"]);
+        check(false, "a branch with no commit");
+    }
 }

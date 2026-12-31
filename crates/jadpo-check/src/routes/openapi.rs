@@ -3608,6 +3608,28 @@ pub fn title(db: &dyn Db, project: Project) -> String {
     }
 }
 
+/// One API's document, and its text as `jadpo check` writes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub api: String,
+    pub document: Value,
+    pub text: String,
+}
+
+/// [`documents`] under the project's own [`title`], each with its text:
+/// kept, since every plan holds them (chunk 9.5b).
+#[salsa::tracked(returns(ref))]
+pub fn written(db: &dyn Db, project: Project) -> Vec<Written> {
+    documents(db, project, &title(db, project))
+        .into_iter()
+        .map(|(api, document)| Written {
+            api,
+            text: document.to_document(),
+            document,
+        })
+        .collect()
+}
+
 /// Every API's document, by API name, each at the version its record
 /// gives, titled `title`.
 pub fn documents(db: &dyn Db, project: Project, title: &str) -> Vec<(String, Value)> {
