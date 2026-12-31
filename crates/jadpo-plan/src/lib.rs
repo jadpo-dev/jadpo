@@ -1428,13 +1428,14 @@ impl Plan {
             routes.pictures.clear();
         }
         routes.form_words = pages::form_words(db, project, &routes);
+        // Its routes are counted whether or not it has a page.
+        routes.analytics = jadpo_check::analytics::store(db, project);
         if !(routes.pages.is_empty() && routes.forms.is_empty()) {
             routes.keeps = pages::keeps(db, project, &routes);
             routes.files = pages::files(db, project);
             routes.enums = pages::enums(db, project, &routes);
             routes.site = pages::site(db, project, &routes, around);
             routes.script = page_script::script(db, project, &routes.pages);
-            routes.analytics = jadpo_check::analytics::store(db, project);
             routes.look = jadpo_check::theme::theme(db, project).look;
             routes.theme = theme::look(
                 jadpo_check::theme::theme(db, project),
