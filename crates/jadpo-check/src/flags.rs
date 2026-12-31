@@ -27,7 +27,7 @@ use crate::types::{Const, Def, Prim, Ty, TypeRef, TypeView};
 pub const FLAGS: &str = "flags";
 
 /// What a flag's block may hold.
-const OPTIONS: [&str; 5] = ["default", "owner", "expires", "client", "by"];
+const OPTIONS: [&str; 6] = ["default", "owner", "expires", "client", "by", "experiment"];
 
 /// One flag, as `flags { }` declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +57,18 @@ pub struct Flag {
     pub by_tenant: bool,
     /// Where `by:`'s value is written, when it is.
     pub by_at: Option<Span>,
+    /// `experiment: { goal: }`: its values are tried out on visitors.
+    pub experiment: Option<Experiment>,
+}
+
+/// A flag's `experiment:`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Experiment {
+    /// The action its `goal:` names, and as it is written there.
+    pub goal: String,
+    pub written: String,
+    /// Where the goal is written.
+    pub at: Span,
 }
 
 impl Flag {
@@ -246,6 +258,7 @@ impl Reader<'_, '_> {
         let mut expires: Option<(String, i32, Span)> = None;
         let mut client = false;
         let mut by: Option<(bool, Span)> = None;
+        let mut experiment: Option<Experiment> = None;
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (key, option) in tree::members(options) {
             let Some(word) = name_text(&key) else {
@@ -335,6 +348,11 @@ impl Reader<'_, '_> {
                         );
                     }
                 },
+                // What its values are tried out for.
+                "experiment" => {
+                    experiment = self.experiment(name, &option, &at);
+                    ok &= experiment.is_some();
+                }
                 // `client: true` puts it in each API's `GET /flags`.
                 _ => match option.value().map(|v| Const::from_expr(&v)) {
                     Some(Const::Bool(on)) => client = on,
@@ -400,6 +418,7 @@ impl Reader<'_, '_> {
             client,
             by_tenant: by.as_ref().is_some_and(|(tenant, _)| *tenant),
             by_at: by.map(|(_, at)| at),
+            experiment,
         };
         let default = match default {
             Some((key_span, option)) => match value_at(
@@ -430,6 +449,63 @@ impl Reader<'_, '_> {
             expires_day,
             expires_at,
             ..shape
+        })
+    }
+
+    /// `experiment: { goal: ordering.place_order }`, written at `at`.
+    fn experiment(&mut self, flag: &str, option: &ast::Member, at: &Span) -> Option<Experiment> {
+        let mut goal = None;
+        let mut other = None;
+        for (key, member) in tree::members(option.block()) {
+            match name_text(&key).as_deref() {
+                Some("goal") if goal.is_none() => goal = member.value(),
+                _ => other = Some((node_span(self.path, key.syntax()), written(key.syntax()))),
+            }
+        }
+        let refused = |message: String, at: Span, label: &str, next: String| {
+            Diagnostic::new(&rule::FLAG_DECLARATION_INVALID, message)
+                .at(at, label)
+                .reason("An experiment gives each version of a flag to a share of visitors, and counts how many of them go on to reach its goal: an action, such as placing an order.")
+                .next(next)
+        };
+        let example = "Write `experiment: { goal: <domain>.<action> }`, naming the action a visitor should reach";
+        if let Some((at, word)) = other {
+            self.problems.push(refused(
+                format!("`experiment:` on `{flag}` holds only one `goal:`"),
+                at,
+                "not needed here",
+                format!("Remove this `{word}:`"),
+            ));
+            return None;
+        }
+        let Some(goal) = goal else {
+            self.problems.push(refused(
+                format!("`experiment:` on `{flag}` names no goal"),
+                at.clone(),
+                "no `goal:`",
+                example.to_string(),
+            ));
+            return None;
+        };
+        let shown = written(goal.syntax());
+        let named = match Const::from_expr(&goal) {
+            Const::Path(names) => names,
+            _ => vec![shown.clone()],
+        };
+        let at = node_span(self.path, goal.syntax());
+        let Some(action) = crate::policy::action_named(self.lookup, &named) else {
+            self.problems.push(refused(
+                format!("`{shown}` isn't an action"),
+                at,
+                "no such action",
+                example.to_string(),
+            ));
+            return None;
+        };
+        Some(Experiment {
+            goal: action,
+            written: shown,
+            at,
         })
     }
 
@@ -466,7 +542,7 @@ impl Reader<'_, '_> {
         )
         .at(span.clone(), "unknown option")
         .reason(format!(
-            "`{flag}` can say `default:`, `owner:`, `expires:`, `client:` and `by:`.{}",
+            "`{flag}` can say `default:`, `owner:`, `expires:`, `client:`, `by:` and `experiment:`.{}",
             near.map_or_else(String::new, |near| format!(" Did you mean `{near}`?"))
         ));
         self.problems.push(match near {
@@ -881,8 +957,68 @@ pub fn problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
             );
         }
     }
+    out.extend(experiment_problems(db, project, model));
     out.extend(expired(db, project).iter().cloned());
     out.extend(untested(db, project).iter().cloned());
+    out
+}
+
+/// What stops an experiment from being counted: visitors are told apart and
+/// goals counted by the app's analytics, and a goal is reached through a
+/// route.
+fn experiment_problems(db: &dyn Db, project: Project, model: &Flags) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for flag in &model.flags {
+        let Some(experiment) = &flag.experiment else {
+            continue;
+        };
+        let name = &flag.name;
+        let mut refused =
+            |message: String, at: &Span, label: &str, reason: String, next: String| {
+                out.push(
+                    Diagnostic::new(&rule::FLAG_DECLARATION_INVALID, message)
+                        .at(at.clone(), label)
+                        .reason(reason)
+                        .next(next),
+                );
+            };
+        if let Some(by) = flag.by_at.as_ref().filter(|_| flag.by_tenant) {
+            refused(
+                format!("`{name}` can't be both an experiment and decided by tenant"),
+                by,
+                "decided by tenant",
+                "An experiment gives each visitor a version, and a flag with `by: FlagKey.tenant` gives everyone in a company the same one.".to_string(),
+                format!("Remove `by:` or `experiment:` from `{name}`"),
+            );
+        }
+        if !crate::analytics::analytics(db, project).on {
+            refused(
+                format!("`{name}` is an experiment, but the app keeps no analytics"),
+                &experiment.at,
+                "nothing would count this",
+                "Which visitors saw each version, and which of them reached the goal, is counted by the app's analytics, which are kept only with `analytics: true`.".to_string(),
+                "Add `analytics: true` to `application { }` in `app.jadpo`, or remove `experiment:`".to_string(),
+            );
+        }
+        let runs = crate::routes::groups(db, project)
+            .routes()
+            .any(|(_, route)| {
+                let run = route.run.as_ref();
+                run.is_some_and(|run| !run.query && run.name == experiment.goal)
+            });
+        if !runs && crate::routes::routes_clean(db, project) {
+            let goal = &experiment.written;
+            refused(
+                format!("No route runs `{goal}`, so no visitor can reach it"),
+                &experiment.at,
+                "run by no route",
+                format!(
+                    "A visitor reaches an experiment's goal by calling a route that runs it, from a page or on its own, and the call working. No route runs `{goal}`."
+                ),
+                format!("Name an action a route runs, or add a route that runs `{goal}`"),
+            );
+        }
+    }
     out
 }
 

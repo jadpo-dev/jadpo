@@ -24,6 +24,7 @@ pub use crate::deliveries::deliveries;
 pub use crate::dev::dev;
 pub use crate::domain::domain;
 pub use crate::email::email;
+pub use crate::experiments::experiments;
 pub use crate::explain::explain;
 pub use crate::files::files;
 pub use crate::fix::fix;

@@ -45,6 +45,7 @@ mod domain;
 mod download;
 mod email;
 mod exchange;
+mod experiments;
 mod explain;
 mod failure_text;
 mod files;

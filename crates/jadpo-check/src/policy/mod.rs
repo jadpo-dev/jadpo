@@ -2101,7 +2101,7 @@ fn bare_action(lookup: &Lookup<'_>, action: &str, span: &Span) -> Option<Diagnos
 
 /// The action `names` names: `domain.action`, or the bare action of a
 /// single-file project.
-fn action_named(lookup: &Lookup<'_>, names: &[String]) -> Option<String> {
+pub(crate) fn action_named(lookup: &Lookup<'_>, names: &[String]) -> Option<String> {
     let (domain, action) = match names {
         [action] => (None, action),
         [domain, action] => (Some(domain), action),

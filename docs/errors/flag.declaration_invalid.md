@@ -132,6 +132,11 @@ flags {
 Each title is now a value a test's `flags:` can give and a change can
 switch to; the words each shows belong in the app's translations.
 
+**If the flag is an [experiment](../language/16-built-in-services.md#trying-versions-on-visitors)**,
+its `experiment:` holds one `goal:`, an action that a route runs, such as
+`ordering.place_order`. The app says `analytics: true`, which counts the visits.
+It is decided by visit, so it doesn't go with `by: FlagKey.tenant`.
+
 ## Related
 
 - [Feature flags](../language/16-built-in-services.md#feature-flags)

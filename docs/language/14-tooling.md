@@ -505,6 +505,7 @@ and a domain's move.
 | `jadpo ai record <prompt> --as <name>` | Records the model's answer to a prompt, for tests |
 | `jadpo ai usage` | Shows the tokens and cost of the app's model calls |
 | `jadpo analytics` | Shows how far people get in the app, what they are refused and what is slow |
+| `jadpo experiments` | Tries a flag's versions on visitors, and says which one to keep |
 
 ### `jadpo explain`
 
@@ -1714,8 +1715,8 @@ sees](12-jobs-and-events.md#what-an-operator-sees)).
 | `jadpo privacy` | Lists a person's data requests |
 
 **A D1 store's database.** For a store on D1, these commands, and
-`jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo ai usage` and
-`jadpo analytics`, read
+`jadpo flags`, `jadpo batches`, `jadpo runs`, `jadpo ai usage`,
+`jadpo analytics` and `jadpo experiments`, read
 and change its database on this machine, workerd's local D1 under
 `.jadpo/d1/`. With `--remote` they use its database on Cloudflare
 instead, reached as [`jadpo migrate apply --remote`](#jadpo-migrate)
@@ -2711,6 +2712,46 @@ back only as far as the events are kept.
 
 The database is the one its connection's setting names, a running `jadpo dev`'s,
 or `--url`'s. One it can't read is `analytics.unavailable`.
+
+### `jadpo experiments`
+
+Starts and stops [trying a flag's versions on
+visitors](16-built-in-services.md#trying-versions-on-visitors), and says which one
+to keep. `experiment` is a synonym, and it takes `--json`.
+
+**`jadpo experiments`, or `list`,** has each flag with `experiment:`. For one that
+is running, a table gives each version's visits and how many met the goal, then
+what to do:
+
+| It says | Means |
+|---|---|
+| `checkout_layout isn't started` | The flag has no shares |
+| `too early to say for checkout_layout` | It gives the day it is looked at next |
+| `switch checkout_layout to single_column` | That version is likely enough to be better |
+| `keep checkout_layout at classic` | No other version is |
+| `too few visits to compare checkout_layout` | A version was seen by nobody |
+
+`likely better` is how likely each version is to be better than the one everyone
+had. It is there only once the experiment has ended.
+
+**`start <flag>`** gives each version an even share. Starting one that is running
+changes nothing. **`stop <flag> [<version>]`** takes the shares away and gives
+everyone that version, or what they had before. Its numbers aren't shown after
+that, so read them first.
+
+`jadpo flags set <flag> --split` gives uneven shares. Changing the shares begins
+the experiment again from the next day.
+
+```text
+$ jadpo experiments
+  checkout_layout  visits  met the goal  share  likely better
+  classic             280            56    20%              –
+  single_column       280           112    40%           >99%
+
+switch checkout_layout to single_column: counted from 2026-12-01 until 2026-12-15
+
+next: jadpo experiments stop checkout_layout single_column  to give it to everyone
+```
 
 ## Commands for services run beside the app
 <!-- topic: commands-for-services-run-beside-the-app -->
@@ -5607,6 +5648,7 @@ other commands replace.
 | `cli.dev_start_failed` | `dev` | The app couldn't start under `jadpo dev`, usually because another program is using its port, it has no database to run on, or a connection would call a provider's live API |
 | `cli.domain_arguments` | `domain` | A `jadpo domain` command names a move it doesn't make, a domain the project doesn't have, a new name that is taken or isn't one, or a split or merge the domains can't take |
 | `cli.email_arguments` | `email` | A `jadpo email` command names an action it doesn't have, or a mail or link the dev inbox doesn't hold |
+| `cli.experiments_arguments` | `experiments` | A `jadpo experiments` command names something that isn't an experiment, or asks for something it doesn't do |
 | `cli.explain_arguments` | `explain` | A `jadpo explain` command is given an argument, which it doesn't take |
 | `cli.fix_arguments` | `fix` | A `jadpo fix` command names a declaration with nothing to fix, or a fix it doesn't have |
 | `cli.flags_arguments` | `flags` | A `jadpo flags` command names an action it doesn't have, a flag the project doesn't declare, or a value, user or share the flag can't take |

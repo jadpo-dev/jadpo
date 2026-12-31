@@ -880,6 +880,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "shows the days `jadpo analytics` counts are for and when a visit's events and a change were, never an app's value (chunk AN4)",
     ),
     (
+        "crates/jadpo-cli/src/experiments.rs",
+        "shows the days an experiment is counted from, looked at next and ended on, never an app's value (area 16, \"Trying versions on visitors\")",
+    ),
+    (
         "crates/jadpo-cli/src/ai_usage.rs",
         "shows the day `jadpo ai usage` counts are for (chunk 5.5v5)",
     ),
