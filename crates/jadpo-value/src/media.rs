@@ -173,11 +173,11 @@ pub fn read_joined(entry: &StandardType, raw: &str, separator: &str) -> Option<V
             }
         }
         part => {
-            part.rules().check_text(head).ok()?;
+            part.check_text(head).ok()?;
             Value::text(head)
         }
     };
-    if tail_part.rules().check_text(tail).is_err() {
+    if tail_part.check_text(tail).is_err() {
         return None;
     }
     Some(Value::record(

@@ -51,6 +51,7 @@ pub mod address;
 mod blank_body;
 mod board;
 pub(crate) mod browser;
+mod cards;
 mod chart;
 mod client_metadata;
 mod component;
@@ -97,6 +98,8 @@ pub(crate) mod sign_in_events;
 pub(crate) mod sign_in_links;
 mod sign_in_page;
 pub mod signed;
+#[cfg(not(target_arch = "wasm32"))]
+mod squeezed;
 mod table;
 pub mod test_passkeys;
 #[cfg(feature = "testing")]
@@ -806,6 +809,8 @@ async fn answer_request(
     response
         .headers
         .push(("x-request-id".to_string(), request_id.to_string()));
+    #[cfg(not(target_arch = "wasm32"))]
+    squeezed::sent(ctx, app.table, request, &mut response);
     if request.method == "HEAD" {
         response.body.clear();
         response.stream = None;
@@ -1262,6 +1267,19 @@ async fn route_request(
     // A fixed segment beats a placeholder: of the routes for this method,
     // the one with fixed text earliest (the trie's walk).
     let Found::Route { route, allow } = found else {
+        // Browsers ask every site for this when its pages name no icon. An
+        // app with none has said nothing wrong, so its reader's console
+        // stays empty.
+        if request.path == "/favicon.ico" && !app.table.pages.is_empty() {
+            return Response {
+                status: 204,
+                headers: vec![(
+                    "cache-control".to_string(),
+                    "public, max-age=86400".to_string(),
+                )],
+                ..Response::default()
+            };
+        }
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
     if request.method == "OPTIONS" {

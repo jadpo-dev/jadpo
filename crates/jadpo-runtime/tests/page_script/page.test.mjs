@@ -516,6 +516,8 @@ test('a dialog asks, stays open while the page is brought up to date and when re
       assert.equal(await tab.see(MODAL), true);
       assert.equal(await tab.see(ACTIVE), 'note');
       assert.equal(await tab.see(value('note')), 'typed');
+      // With no styles here, its words move the button, so wait for them.
+      await tab.sees('!!document.querySelector("[data-notice] p").textContent');
       // What is said can be heard: it is in the dialog.
       await tab.click('#send');
       await tab.sees('!!document.querySelector("dialog:modal > .refused")');
@@ -524,6 +526,7 @@ test('a dialog asks, stays open while the page is brought up to date and when re
       turn = 3;
       await tab.see('jadpo.refresh()');
       assert.equal(await tab.see('!!document.querySelector("dialog:modal > .refused")'), true);
+      await tab.sees('!!document.querySelector("[data-notice] p").textContent');
       refuse = false;
       await tab.click('#send');
       await tab.sees('!document.querySelector(".refused")');

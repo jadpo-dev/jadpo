@@ -123,6 +123,25 @@ fn an_arrow_function_after_a_missing_comma_keeps_its_error() {
     );
 }
 
+/// A bracketed loop with no block after it says so beside its brackets:
+/// fixing the brackets alone leaves a loop that isn't whole (found by the
+/// `parse` fuzz target).
+#[test]
+fn a_bracketed_loop_without_a_block_keeps_its_error() {
+    for text in [
+        "function total(lines: List<Int>) -> Int {\n    for (const line of lines)\n    return 1\n}\n",
+        "function total(lines: List<Int>) -> Int {\n    for (line in lines) return 1\n}\n",
+    ] {
+        check(text);
+        assert!(!parse_file(text).checkable(), "{text}");
+    }
+    let whole = "function total(lines: List<Int>) -> Int {\n    for (const line of lines) {\n        log.info(\"line\")\n    }\n    return 1\n}\n";
+    check(whole);
+    let parse = parse_file(whole);
+    assert!(parse.checkable());
+    assert_eq!(parse.errors().len(), 1, "{:#?}", parse.errors());
+}
+
 #[test]
 fn a_semicolon_after_a_declaration_word_is_not_split() {
     check("package; Postcodes.v3 {\n    jadpo: \"1.0\"\n}\n");

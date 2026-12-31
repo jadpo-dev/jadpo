@@ -15,6 +15,7 @@ use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
 use jadpo_value::json::Path;
 use jadpo_value::{Fault, Value};
 
+use super::cards::Cards;
 use super::component;
 use super::counts::{self, around};
 use super::done;
@@ -64,7 +65,9 @@ pub(super) async fn answer(
         // Nothing here is sent anywhere.
         let mut listed = match sent {
             true => None,
-            false => Some(front::listed(app, executor, ctx, request, request_id, page).await),
+            false => {
+                Some(front::listed(app, executor, ctx, request, request_id, (page, reader)).await)
+            }
         };
         let mut response = plain(app, reader, page, (listed.as_ref(), &sites), request_id);
         if response.fault.is_none() {
@@ -262,8 +265,13 @@ pub(super) async fn answer(
         // The list is there without it, so only whoever runs the app is told.
         response.fault = response.fault.take().or_else(|| counted.fault.take());
     }
+    let cards = match reader.filter(|_| response.status == 200) {
+        Some(reader) => Cards::of(executor, ctx, reader, page, &response.body).await,
+        None => Cards::default(),
+    };
     let shown = Shown {
         page,
+        cards: &cards,
         found: found.as_ref(),
         shared: shared(app, page, request),
         refresh_on: page.refresh_on.as_ref().map(|to| filled(to, page, request)),
@@ -279,6 +287,7 @@ pub(super) async fn answer(
         refused: refused.as_deref(),
     };
     let mut response = drawn(app, locales, &shown, locale, response);
+    response.fault = response.fault.take().or(cards.fault);
     // What was made to press it is kept, whatever the press came to.
     let set = refused.iter().flat_map(|refused| &refused.response.headers);
     response.headers.extend(
@@ -1219,6 +1228,8 @@ const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't f
 /// What a page is drawn with besides its route's answer.
 pub(super) struct Shown<'a> {
     pub page: &'a PagePlan,
+    /// The records the app draws itself.
+    pub cards: &'a Cards,
     /// Its `refresh_on:`, with what its address gives it.
     refresh_on: Option<String>,
     /// How many its list has, as what counts them answered.
