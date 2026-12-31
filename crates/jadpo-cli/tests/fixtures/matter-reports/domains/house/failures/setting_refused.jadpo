@@ -1,0 +1,5 @@
+/// The sensor refused a setting.
+type SettingRefused = Failure {
+    kind: FailureKind.rejected
+    message: "That sensor doesn't take that."
+}

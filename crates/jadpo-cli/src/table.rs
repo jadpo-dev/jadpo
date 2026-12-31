@@ -2359,7 +2359,9 @@ pub static COMMANDS: &[Command] = &[
                       tells a device to forget the fabric, and `--forget` deletes the record of one \
                       that can't be reached, which asks first unless `--yes`; `share <device>` \
                       opens a device's pairing window for 15 minutes, or `--window`, and prints the \
-                      code another app pairs it with; `log` lists the \
+                      code another app pairs it with; `read <device> <endpoint> <cluster>` asks a \
+                      device for every attribute of any of its clusters, or for one named after \
+                      them, and prints each as the device sends it; `log` lists the \
                       commands sent, newest first, the last day's unless `--since`, one device's \
                       with `--device`, one caller's with `--by`, and `--follow` each as it is \
                       written; `simulate <device type>` adds a simulated device to `jadpo dev`'s \
@@ -2367,19 +2369,31 @@ pub static COMMANDS: &[Command] = &[
         arguments: &[
             Argument {
                 name: "command",
-                description: "What to do: fabric, devices, pair, remove, share, log or simulate",
+                description: "What to do: fabric, devices, pair, remove, share, read, log or simulate",
                 required: true,
                 values: Values::Fixed(crate::matter::COMMANDS),
             },
             Argument {
                 name: "action",
-                description: "For fabric: new, rotate or show; for devices: list or show; for remove and share: the device",
+                description: "For fabric: new, rotate or show; for devices: list or show; for remove, share and read: the device",
                 required: false,
                 values: Values::Id,
             },
             Argument {
                 name: "setting",
-                description: "For fabric new and rotate: the Matter.Fabric setting to write; for devices show: the device",
+                description: "For fabric new and rotate: the Matter.Fabric setting to write; for devices show: the device; for read: the endpoint's number",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "cluster",
+                description: "For read: the cluster, by name or number, such as on_off or 0x0006",
+                required: false,
+                values: Values::Id,
+            },
+            Argument {
+                name: "attribute",
+                description: "For read: one attribute, by name or number; every one without it",
                 required: false,
                 values: Values::Id,
             },
@@ -2482,6 +2496,10 @@ pub static COMMANDS: &[Command] = &[
             Example {
                 description: "Let another app pair a device too",
                 command: "jadpo matter share 4c1e77a0",
+            },
+            Example {
+                description: "See what a sensor holds of a cluster, as it sends it",
+                command: "jadpo matter read 9b20d3f1 1 occupancy_sensing",
             },
             Example {
                 description: "Give the fabric a new intermediate key",

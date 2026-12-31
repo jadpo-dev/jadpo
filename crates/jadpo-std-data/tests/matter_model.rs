@@ -114,6 +114,55 @@ mod spec {
             "tolerance",
             Unit::CentiPercent,
         ),
+        ("IlluminanceMeasurement", "measuredValue", Unit::LogLux),
+        ("IlluminanceMeasurement", "minMeasuredValue", Unit::LogLux),
+        ("IlluminanceMeasurement", "maxMeasuredValue", Unit::LogLux),
+        ("OccupancySensing", "holdTime", Unit::Seconds),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeMin",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeMax",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeDefault",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "PIROccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "PIRUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "ultrasonicOccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "ultrasonicUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "physicalContactOccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "physicalContactUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
     ];
 
     /// Items the IDL carries that Matter 1.6 removed, and items Jadpo
@@ -146,7 +195,18 @@ mod spec {
         ("LevelControl", "maxFrequency"),
         ("LevelControl", "MoveToClosestFrequency"),
         ("PowerTopology", "CircuitNodeStruct"),
+        // Provisional: a guess at when a room will be occupied.
+        ("OccupancySensing", "Prediction"),
+        ("OccupancySensing", "PredictedOccupancyStruct"),
     ];
+
+    /// Data types whose names without their kinds are the same: the name
+    /// the second takes.
+    pub const TYPE_NAMES: &[(&str, &str, &str)] = &[(
+        "OccupancySensing",
+        "OccupancySensorTypeBitmap",
+        "OccupancySensorTypes",
+    )];
 
     /// Items Matter 1.6 deprecates: still read from devices built to the
     /// versions before, and marked so.
@@ -213,6 +273,15 @@ mod spec {
         ("Thermostat", 71, "0"),
         ("Thermostat", 82, "null"),
         ("TemperatureMeasurement", 3, "0"),
+        ("OccupancySensing", 16, "0"),
+        ("OccupancySensing", 17, "0"),
+        ("OccupancySensing", 18, "1"),
+        ("OccupancySensing", 32, "0"),
+        ("OccupancySensing", 33, "0"),
+        ("OccupancySensing", 34, "1"),
+        ("OccupancySensing", 48, "0"),
+        ("OccupancySensing", 49, "0"),
+        ("OccupancySensing", 50, "1"),
     ];
 
     /// The values that are types of their own (area 19, "What each value
@@ -283,10 +352,18 @@ mod spec {
         "The state the device had before it lost power.",
     )];
 
-    /// Attributes and fields renamed where the IDL's own name is a typo
-    /// of the specification's.
-    pub const RENAMES: &[(&str, &str, &str)] =
-        &[("Thermostat", "ACCapacityformat", "ac_capacity_format")];
+    /// Attributes, fields and features whose IDL name is a typo of the
+    /// specification's, says the kind of value it holds, or is `other`,
+    /// which a value Jadpo doesn't know takes.
+    pub const RENAMES: &[(&str, &str, &str)] = &[
+        ("Thermostat", "ACCapacityformat", "ac_capacity_format"),
+        (
+            "OccupancySensing",
+            "occupancySensorTypeBitmap",
+            "occupancy_sensor_types",
+        ),
+        ("OccupancySensing", "Other", "other_sensing"),
+    ];
 
     /// The commands that change a value by a step, so act again each time
     /// they arrive (area 11, "Commands that are safe to send again").
@@ -384,6 +461,23 @@ mod spec {
             0x0307,
             3,
             &[("RelativeHumidityMeasurement", true)],
+            &[],
+        ),
+        (
+            "light_sensor",
+            0x0106,
+            4,
+            &[("IlluminanceMeasurement", true)],
+            &[],
+        ),
+        (
+            "occupancy_sensor",
+            0x0107,
+            4,
+            &[
+                ("OccupancySensing", true),
+                ("BooleanStateConfiguration", false),
+            ],
             &[],
         ),
         ("power_source", 0x0011, 1, &[("PowerSource", true)], &[]),
@@ -807,6 +901,25 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         }
         is
     };
+    let renamed = |name: &str| -> Option<String> {
+        let (.., to) = spec::RENAMES
+            .iter()
+            .find(|(cl, idl, _)| *cl == c && *idl == name)?;
+        used.mark(format!("rename {c} {name}"));
+        Some(to.to_string())
+    };
+    let type_name = |name: &str| -> String {
+        match spec::TYPE_NAMES
+            .iter()
+            .find(|(cl, idl, _)| *cl == c && *idl == name)
+        {
+            Some((.., to)) => {
+                used.mark(format!("type {c} {name}"));
+                to.to_string()
+            }
+            None => type_name(name),
+        }
+    };
     let enums: BTreeSet<&str> = cluster.enums.iter().map(|e| e.name.as_str()).collect();
     let bitmaps: BTreeSet<&str> = cluster.bitmaps.iter().map(|e| e.name.as_str()).collect();
     let structs: BTreeSet<&str> = cluster
@@ -918,13 +1031,7 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 return None;
             }
             let ty = ty_of(field, path, named)?;
-            let renamed = spec::RENAMES
-                .iter()
-                .find(|(cl, idl, _)| *cl == c && *idl == field.name);
-            if renamed.is_some() {
-                used.mark(format!("rename {c} {}", field.name));
-            }
-            let name = renamed.map_or_else(|| word(snake(&field.name)), |(.., to)| to.to_string());
+            let name = renamed(&field.name).unwrap_or_else(|| word(snake(&field.name)));
             Some(Item {
                 name,
                 id: field.id,
@@ -1029,7 +1136,9 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 if left_out(name) {
                     continue;
                 }
-                features.push((mask.trailing_zeros(), snake(name), deprecated(name)));
+                let named = renamed(name).unwrap_or_else(|| snake(name));
+                assert!(named != "other", "{c}: a feature named `other`");
+                features.push((mask.trailing_zeros(), named, deprecated(name)));
             }
             continue;
         }
@@ -1609,6 +1718,16 @@ fn generated() -> BTreeMap<PathBuf, String> {
     for (c, item, _) in spec::NAMED {
         if !used.contains(&format!("named {c} {item}")) {
             stale.push(format!("named {c}.{item}"));
+        }
+    }
+    for (c, item, _) in spec::RENAMES {
+        if !used.contains(&format!("rename {c} {item}")) {
+            stale.push(format!("rename {c}.{item}"));
+        }
+    }
+    for (c, item, _) in spec::TYPE_NAMES {
+        if !used.contains(&format!("type {c} {item}")) {
+            stale.push(format!("type {c}.{item}"));
         }
     }
     for (c, item) in spec::STEPPING {

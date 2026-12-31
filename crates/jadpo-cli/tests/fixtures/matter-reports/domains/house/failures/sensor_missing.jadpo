@@ -1,0 +1,5 @@
+/// The sensor isn't paired.
+type SensorMissing = Failure {
+    kind: FailureKind.not_found
+    message: "That sensor isn't paired."
+}
