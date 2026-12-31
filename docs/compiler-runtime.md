@@ -3091,7 +3091,9 @@ asks for the names and digests in one statement first, which answers for
 a store holding exactly the build's migrations, as almost every start
 finds; anything else it finds or is refused is looked at again in one
 transaction, except a store it can't reach, which it would wait for
-twice. A
+twice. An isolate asks the store that holds the erasure log whether
+anyone is in it in that same statement (`Starting::nobody_erased`), so
+only a log with someone in it takes a round trip of its own. A
 snapshot's
 column also records what its field allows beyond the column type
 (`Column::allows`: an enum's variants, the field's bounds, lengths and
@@ -3233,7 +3235,8 @@ logs `runtime.erasures_replayed` when it found anyone. It runs before anything
 is served: in `jadpo_host_native::deployable::start` after `check_stores`,
 waiting for a store that can't be reached and stopping the start on anything
 else, in its `tick`, in `jadpo dev` after its migrations, and on Workers in
-`ready`, each isolate once, answering 503 until it has. `deployables::reach`
+`ready`, each isolate once, answering 503 until it has, unless comparing the
+stores already found nobody in a log kept in PostgreSQL. `deployables::reach`
 counts the log's connection as reached by every deployable (`Via::ErasureLog`),
 so one on `Driver.disk` is refused on Workers.
 `crates/jadpo-cli/tests/erasure_stores.rs` runs a club's erasure across stores
@@ -5069,7 +5072,9 @@ the transport against live PostgreSQL once connections are open
 `COMMIT`); the write's repeat takes 2.
 `/health/ready` is answered from the worker's last check for a second
 (`Host::monotonic_ms`), so probes cost each store at most one statement a
-second per worker. The interpreter's machine gives the thread back each
+second per worker. An isolate's start has just compared every store, so it
+counts as a check made when it began to ask (`Worker::stores_answered`):
+a check within a second of that asks nothing. The interpreter's machine gives the thread back each
 time it checks a request's deadline (`Step::Yield`,
 `jadpo_runtime::yield_now`), so a route that computes without waiting
 doesn't hold the requests its worker serves until its deadline; an inline
