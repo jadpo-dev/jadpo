@@ -27,6 +27,8 @@ locales {
 ```
 
 ```jadpo check project=e-component-unused file=policy.jadpo hidden
+use errands
+
 policy {
     actions: {
         errands.see_piles: [Access.public]
@@ -146,6 +148,8 @@ locales {
 ```
 
 ```jadpo check project=e-component-unused-fixed file=policy.jadpo hidden
+use errands
+
 policy {
     actions: {
         errands.see_piles: [Access.public]

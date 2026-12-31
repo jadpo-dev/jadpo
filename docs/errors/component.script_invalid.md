@@ -30,6 +30,8 @@ locales {
 ```
 
 ```jadpo check project=e-component-script-invalid file=policy.jadpo hidden
+use errands
+
 policy {
     actions: {
         errands.see_piles: [Access.public]
@@ -150,6 +152,8 @@ locales {
 ```
 
 ```jadpo check project=e-component-script-invalid-fixed file=policy.jadpo hidden
+use errands
+
 policy {
     actions: {
         errands.see_piles: [Access.public]
