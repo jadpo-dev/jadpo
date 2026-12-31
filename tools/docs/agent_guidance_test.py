@@ -324,7 +324,7 @@ class InStep(unittest.TestCase):
 
     def test_llms_txt_lists_the_reference_by_group(self):
         text = (guidance.ROOT / 'llms.txt').read_text()
-        for title in ('Language', 'Data', 'APIs', 'Background work', 'Built-in services', 'External services',
+        for title in ('Language', 'Data', 'APIs and live connections', 'Pages', 'Background work', 'Built-in services', 'External services',
                       'Configuration', 'Testing', 'Tools'):
             self.assertIn(f'- [{title}](https://jadpo.dev/docs/', text, title)
         self.assertNotIn('Project layout and modules](', text)

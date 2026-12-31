@@ -226,7 +226,7 @@ Release.
 
 The area pages are the language's order, which is how the people changing it
 read it. A reader looks by subject, so `docs/reference.toml` says how the
-reference is grouped: ten groups, each with its pages and sections, placing
+reference is grouped: eleven groups, each with its pages and sections, placing
 every topic exactly once. Text stays on its area page, and files, area numbers
 and `area` in the index don't change. A topic's title is its heading's, so a
 page has one name wherever it shows.
