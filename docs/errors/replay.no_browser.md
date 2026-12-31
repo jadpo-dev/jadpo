@@ -30,17 +30,27 @@ jadpo replay  page TimeWork · req_80f7bb8a0855bcc7
   rule    replay.no_browser
 ```
 
-`(human)` at the end of the `next:` line means a person has to do it.
+`(human)` at the end of the `next:` line tells your coding agent to stop
+and ask you which fix you want, because the choice is yours to make.
 
 ## How to fix it
 
-**Install Chrome or Chromium**, then run the command again.
+**If the machine has no Chrome or Chromium**, install one, then run the command
+again:
+
+```sh
+jadpo replay production.log
+```
+
+The page is opened in it, and does what it did in someone's browser.
 
 **If one is installed somewhere else**, name its program:
 
 ```sh
 CHROME=/opt/chromium/chrome jadpo replay production.log
 ```
+
+The page is opened in the one you named.
 
 ## Related
 

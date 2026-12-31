@@ -571,6 +571,12 @@ impl Body<'_> {
         {
             return Some(TemplateWrite::Word(local.id));
         }
+        if head == "jadpo"
+            && let Some(local) =
+                self.find(&crate::journeys::components::parts::piece_param(&member))
+        {
+            return Some(TemplateWrite::Word(local.id));
+        }
         match (head.as_str(), member.as_str()) {
             ("app", "display_name") if !self.is_local("app") => {
                 let settings = crate::emails::settings(self.db, self.project);

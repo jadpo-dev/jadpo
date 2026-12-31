@@ -584,6 +584,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "decides which kind of box a page's form shows for an answer, by the built-in type its codec reads, and encodes no value (chunk PG6b)",
     ),
     (
+        "crates/jadpo-runtime/src/http/browser.rs",
+        "puts a stand-in in place of each value a page was sent, by the built-in type its codec reads and in the form the contract wrote, for a report to be replayed with (chunk PG16)",
+    ),
+    (
         "crates/jadpo-runtime/src/http/chart.rs",
         "places the numbers of a page's chart, and writes each through the contract's own `present`, read by people and never read back as data (area 22, \"Showing records\")",
     ),

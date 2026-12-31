@@ -747,3 +747,197 @@ fn a_mistake_in_a_component_isnt_said_of_the_css_too() {
     let broken = changed(&files, &[(TEMPLATE, "<p role", "<p onclick=\"go()\" role")]);
     assert_eq!(of_css(broken), Vec::<String>::new());
 }
+
+const CARD: &str = "domains/errands/components/errand_card.jadpo";
+const CARD_HTML: &str = "domains/errands/components/errand_card.html";
+const ERRANDS: &str = "domains/errands/pages/see_errands.jadpo";
+
+/// A list of errands, each drawn as a card by the app.
+const CARDS: &[(&str, &str)] = &[
+    (
+        "domains/errands/types/errand_row.jadpo",
+        "use errands/entities { Errand }\n\n/// An errand in the list.\ntype ErrandRow = Output {\n    pick: [Errand.id, Errand.title]\n}\n",
+    ),
+    (
+        "domains/errands/queries/see_every_errand.jadpo",
+        "use errands/entities { Errand }\nuse errands/types { ErrandRow }\n\n/// Every errand.\nquery see_every_errand() -> List<ErrandRow> {\n    from: Errand\n    order: [Errand.title asc]\n    limit: 100\n}\n",
+    ),
+    (
+        "domains/errands/routes/api_every_errand.jadpo",
+        "use errands/actions { finish_errand }\nuse errands/entities { Errand }\nuse errands/types { ErrandRow }\nuse errands/queries { see_every_errand }\n\n/// Every errand.\nroutes ApiEveryErrand {\n    prefix: /api/every-errand\n\n    /// All of them.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<ErrandRow>\n        run: see_every_errand()\n    }\n\n    /// Finishes one.\n    POST /{errand_id: Errand.id}/finish {\n        authentication: RouteAuthentication.none\n        status: SuccessStatus.no_content\n        run: finish_errand(errand_id)\n    }\n}\n",
+    ),
+    (
+        "domains/errands/actions/finish_errand.jadpo",
+        "use errands/entities { Errand, ErrandNotFound }\n\n/// Says an errand is done.\naction finish_errand(errand_id: Errand.id) fails ErrandNotFound -> Unit {\n    attempt Errand.update(errand_id) {\n        set: {\n            title: \"Done\"\n        }\n    }\n}\n",
+    ),
+    (
+        ERRANDS,
+        "/// Every errand.\npage SeeErrands {\n    path: /errands\n    load: GET /api/every-errand\n    layout: Layout.grid\n    each: {\n        show: [title]\n    }\n}\n",
+    ),
+    (
+        CARD,
+        "use errands/types { ErrandRow }\n\n/// An errand in the list.\ncomponent ErrandCard {\n    replaces: Part.card\n    takes: ErrandRow\n}\n",
+    ),
+    (
+        CARD_HTML,
+        "<div class=\"top\" data-errand=\"{{ data.id }}\">{{ jadpo.name }}</div>\n<p>{{ words.hint }}</p>\n{{ jadpo.facts }}\n",
+    ),
+];
+
+/// The board and the list, once the list has its words and `changes` are
+/// made.
+fn cards(changes: &[(&str, &str, &str)]) -> Vec<String> {
+    let mut all = vec![(
+        "domains/errands/translations/en_gb.jadpo",
+        "translations {\n",
+        "translations {\n    see_errands: \"Errands\" {\n        each: \"{title}\" {\n            show: {\n                title: \"To do\"\n            }\n        }\n        none: \"Nothing to do.\"\n    }\n    errand_card: {\n        hint: \"Soon, please.\"\n    }\n",
+    )];
+    all.extend_from_slice(changes);
+    changed(&[FILES, CARDS].concat(), &all)
+}
+
+#[test]
+fn a_component_draws_cards_in_place_of_jadpo_s() {
+    assert_eq!(cards(&[]), Vec::<String>::new());
+}
+
+#[track_caller]
+fn card(path: &str, from: &str, to: &str, problem: &str) {
+    let found = cards(&[(path, from, to)]);
+    let problem = format!("{path} {problem}");
+    assert!(found.contains(&problem), "{problem}: {found:?}");
+}
+
+#[test]
+fn a_card_s_component_is_a_template_for_one_record() {
+    let rule = "component.declaration_invalid";
+    let takes = "    takes: ErrandRow\n";
+    card(
+        CARD,
+        "Part.card",
+        "Part.header",
+        &format!("{rule}: `replaces:` is `Part.card`"),
+    );
+    card(
+        CARD,
+        takes,
+        "    takes: [ErrandRow]\n",
+        &format!("{rule}: A card is given one record, not a list"),
+    );
+    for (item, held) in [
+        ("calls", "        move: [errand_id]\n"),
+        ("settings", "        wide: true\n"),
+    ] {
+        card(
+            CARD,
+            takes,
+            &format!("{takes}    {item}: {{\n{held}    }}\n"),
+            &format!("{rule}: A component with `replaces:` has no `{item}:`"),
+        );
+    }
+    let mut files = [FILES, CARDS].concat();
+    files.push((
+        "domains/errands/components/errand_card.js",
+        "function start() {}\n",
+    ));
+    let found = changed(&files, &[]);
+    let problem = format!("{CARD} {rule}: `ErrandCard` has a script, and a card has none");
+    assert!(found.contains(&problem), "{found:?}");
+}
+
+#[test]
+fn a_type_has_one_component_for_its_cards_and_a_page_that_lists_it() {
+    let mut files = [FILES, CARDS].concat();
+    files.push((
+        "domains/errands/components/plain_card.jadpo",
+        "use errands/types { ErrandRow }\n\n/// The same.\ncomponent PlainCard {\n    replaces: Part.card\n    takes: ErrandRow\n}\n",
+    ));
+    files.push((
+        "domains/errands/components/plain_card.html",
+        "{{ jadpo.name }}\n",
+    ));
+    let found = changed(&files, &[]);
+    let both = "domains/errands/components/plain_card.jadpo component.declaration_invalid: `ErrandCard` and `PlainCard` both draw `ErrandRow`";
+    assert!(found.contains(&both.to_string()), "{found:?}");
+
+    let unused = "component.unused: No page lists `ErrandRow` as cards";
+    let found = cards(&[(ERRANDS, "", "")]);
+    assert!(found.contains(&format!("{CARD} {unused}")), "{found:?}");
+}
+
+#[test]
+fn a_page_does_not_name_a_card_s_component() {
+    card(
+        ERRANDS,
+        "    layout: Layout.grid\n    each: {\n        show: [title]\n    }\n",
+        "    component: ErrandCard\n",
+        "component.use_invalid: `ErrandCard` draws cards, not a page",
+    );
+}
+
+#[test]
+fn a_card_puts_each_piece_once_where_it_can_go() {
+    let name = "{{ jadpo.name }}";
+    for (to, message) in [
+        ("{{ jadpo.nam }}", "A card has no piece called `nam`"),
+        (
+            "{{ jadpo.name }}{{ jadpo.name }}",
+            "`jadpo.name` is written more than once",
+        ),
+        (
+            "{{ if (data.title == \"x\") }}{{ jadpo.name }}{{ /if }}",
+            "`jadpo.name` is only sometimes there",
+        ),
+        (
+            "{{ jadpo.name }}<p>{{ jadpo.say }}</p>",
+            "`jadpo.say` can't be in a `<p>`",
+        ),
+        (
+            "<i title=\"{{ jadpo.name }}\"></i>",
+            "`jadpo.name` can't be in an attribute",
+        ),
+    ] {
+        card(
+            CARD_HTML,
+            name,
+            to,
+            &format!("component.template_invalid: {message}"),
+        );
+    }
+    assert_eq!(
+        cards(&[(CARD_HTML, name, "")]),
+        [format!(
+            "{CARD} component.template_invalid: `ErrandCard` leaves out its records' names"
+        )]
+    );
+    // A heading may hold what a record is called.
+    let heading = (CARD_HTML, name, "<h2>{{ jadpo.name }}</h2>");
+    assert_eq!(cards(&[heading]), Vec::<String>::new());
+    // Only what draws a card has Jadpo's pieces.
+    let found = with(&[(
+        TEMPLATE,
+        "<p role=\"status\"></p>",
+        "<div>{{ jadpo.name }}</div>",
+    )]);
+    let problem = format!(
+        "{TEMPLATE} component.template_invalid: `jadpo.name` is for a component with `replaces:`"
+    );
+    assert!(found.contains(&problem), "{found:?}");
+}
+
+#[test]
+fn a_card_has_somewhere_for_its_page_s_buttons() {
+    let buttons = (
+        ERRANDS,
+        "        show: [title]\n",
+        "        show: [title]\n        actions: {\n            finish: {\n                on_press: POST /api/every-errand/{errand_id}/finish\n            }\n        }\n",
+    );
+    let problem = format!(
+        "{CARD} component.template_invalid: `ErrandCard` leaves out the buttons of `SeeErrands`"
+    );
+    let found = cards(&[buttons]);
+    assert!(found.contains(&problem), "{found:?}");
+    let put = (CARD_HTML, "{{ jadpo.facts }}", "{{ jadpo.buttons }}");
+    let found = cards(&[buttons, put]);
+    assert!(!found.contains(&problem), "{found:?}");
+}

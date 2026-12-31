@@ -179,6 +179,16 @@ impl Reader<'_> {
             .filter(|read| own(&read.at.path))
             .collect();
         if let Some(read) = all.iter().find(|read| read.name == name) {
+            if read.model.as_ref().is_some_and(|model| model.replaces_card) {
+                self.report(
+                    &rule::COMPONENT_USE_INVALID,
+                    format!("`{name}` draws cards, not a page"),
+                    (at, "has `replaces:`"),
+                    "A component with `replaces:` is used by itself wherever its type is listed as cards.",
+                    "Remove `component:`, or name a component without `replaces:`",
+                );
+                return None;
+            }
             return read.model.clone();
         }
         let elsewhere = reads(self.db, self.project)

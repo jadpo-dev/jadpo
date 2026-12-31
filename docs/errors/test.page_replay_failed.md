@@ -30,8 +30,14 @@ the fix itself.
 
 ## How to fix it
 
-**If the page goes wrong again**, correct the component the message names. Its
-line is the line of the component's own file.
+**If the page goes wrong again**, correct the component the message names, at the
+line of its own file it gives, then run the test again:
+
+```sh
+jadpo test tests/pages/time_work_4be1c02d.json
+```
+
+The page does what it was asked and nothing goes wrong, so the test passes.
 
 **If the report can't be followed**, the page has changed since: a button that was
 pressed is gone, or the page calls a route the report has no answer of. Open the
@@ -42,8 +48,16 @@ newer report:
 jadpo test new --from-event production.log
 ```
 
-**If the file isn't a report**, it was changed by hand. Write it again from the log
-in the same way, or remove it.
+The new file holds the page as it is now, and what was done to it.
+
+**If the file isn't a report**, it was changed by hand. Remove it, or put it back as
+it was:
+
+```sh
+git checkout tests/pages/time_work_4be1c02d.json
+```
+
+The test then follows the report that was kept.
 
 ## Related
 

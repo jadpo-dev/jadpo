@@ -90,6 +90,7 @@ pub(super) fn drawn(
             row,
             ("span", !list.buttons.is_empty()),
         )?);
+        out.push_str(&listing::say(reader, &list.each, item)?);
         if let Some(price) = &list.price {
             out.push_str(&price::drawn(reader, price, item)?);
         }

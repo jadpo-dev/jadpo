@@ -26,7 +26,7 @@ use jadpo_value::Decimal;
 use serde_json::{Map, Value as Json, json};
 
 use super::reports::{self, Asked};
-use super::script::{SCRIPT, SCRIPT_PATH};
+use super::script::SCRIPT_PATH;
 use super::trie::Found;
 use super::{App, Request, Response, client_address, counted, identity, runtime_failure};
 use crate::observability::standins::{Kind, StandIns};
@@ -608,6 +608,7 @@ impl Walk<'_> {
 #[inline(never)]
 pub(super) async fn answer(
     app: &App<'_>,
+    own: Option<&str>,
     ctx: &mut Ctx<'_>,
     request: &Request,
     request_id: &str,
@@ -637,7 +638,7 @@ pub(super) async fn answer(
     // One that can't be placed is no fault of the page's that sent it, and
     // its reader's console says nothing of it.
     if let Some(report) = Report::read(app, &sent) {
-        report.log(ctx, app, request_id).await;
+        report.log(ctx, app, own, request_id).await;
     }
     taken
 }
@@ -808,7 +809,7 @@ impl<'r> Report<'r> {
         }
     }
 
-    async fn log(&self, ctx: &Ctx<'_>, app: &App<'_>, request_id: &str) {
+    async fn log(&self, ctx: &Ctx<'_>, app: &App<'_>, own: Option<&str>, request_id: &str) {
         let host = ctx.host();
         let fingerprint = self.fingerprint();
         let times = host.reported().times(&fingerprint);
@@ -850,7 +851,7 @@ impl<'r> Report<'r> {
                     })
                 })
                 .collect();
-            json!({ "name": self.error, "message": self.message(app, &walk), "at": at })
+            json!({ "name": self.error, "message": self.message(app, own, &walk), "at": at })
         });
         let size = |name: &str| {
             let held = self.sent.get(name);
@@ -899,12 +900,15 @@ impl<'r> Report<'r> {
 
     /// The error's message with every word hidden but those the scripts
     /// themselves or a browser's own errors are written with.
-    fn message(&self, app: &App<'_>, walk: &Walk<'_>) -> String {
+    ///
+    /// `own` is Jadpo's script, which only a program with such a page holds.
+    fn message(&self, app: &App<'_>, own: Option<&str>, walk: &Walk<'_>) -> String {
         let of = |name: &str| {
             let mut components = app.table.components.iter();
             components.find(|held| held.name == name)
         };
-        let sources: Vec<&str> = std::iter::once(SCRIPT)
+        let sources: Vec<&str> = own
+            .into_iter()
             .chain(
                 self.places
                     .iter()

@@ -13,6 +13,7 @@
 //! type group is a stub and an entry, and at most one validator, never a
 //! new code path. A test holds the stubs and the entries to each other.
 
+use crate::patterns::{self, Anchor, matches_whole};
 use crate::read::SqlType;
 use crate::{Builtin, LOCALE, ZONE};
 
@@ -251,20 +252,37 @@ impl Part {
                 max,
                 ..crate::Rules::default()
             },
-            Part::Line => crate::Rules {
-                pattern: Some(LINE_PATTERN.to_string()),
-                ..crate::Rules::default()
-            },
-            Part::Matching(pattern) => crate::Rules {
-                pattern: Some(pattern.to_string()),
-                ..crate::Rules::default()
-            },
-            Part::Paragraph => crate::Rules {
-                pattern: Some(events::PARAGRAPH_PATTERN.to_string()),
+            Part::Line | Part::Matching(_) | Part::Paragraph => crate::Rules {
+                pattern: self.pattern().map(str::to_string),
                 ..crate::Rules::default()
             },
             Part::Optional(inner) | Part::List(inner) | Part::Set(inner) => inner.rules(),
             Part::Of(_) | Part::Standard(_) | Part::Float => crate::Rules::default(),
+        }
+    }
+
+    /// The pattern a text part matches whole.
+    const fn pattern(self) -> Option<&'static str> {
+        match self {
+            Part::Line => Some(LINE_PATTERN),
+            Part::Matching(pattern) => Some(pattern),
+            Part::Paragraph => Some(events::PARAGRAPH_PATTERN),
+            Part::Optional(inner) | Part::List(inner) | Part::Set(inner) => inner.pattern(),
+            _ => None,
+        }
+    }
+
+    /// `text` against the part's own rules ([`Part::rules`]), its pattern
+    /// compiled once in the process: what a request's text is checked with
+    /// where no validator was made of the part (chunk 9.6).
+    pub fn check_text(self, text: &str) -> Result<(), crate::Broken> {
+        let rules = self.rules();
+        match self.pattern() {
+            Some(pattern) => patterns::with(pattern, Anchor::Whole, |compiled| {
+                rules.check_text_with(text, Some(compiled))
+            })
+            .unwrap_or_else(|| rules.check_text_with(text, None)),
+            None => rules.check_text_with(text, None),
         }
     }
 
@@ -3228,26 +3246,35 @@ impl StandardType {
     }
 }
 
-/// Whether the standard pattern `pattern` matches the whole of `text`,
-/// each pattern compiled once.
-fn matches_whole(pattern: &'static str, text: &str) -> bool {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static COMPILED: OnceLock<Mutex<HashMap<&'static str, Option<crate::Pattern>>>> =
-        OnceLock::new();
-    let Ok(mut compiled) = COMPILED.get_or_init(Mutex::default).lock() else {
-        return false;
-    };
-    compiled
-        .entry(pattern)
-        .or_insert_with(|| crate::compile_pattern(pattern).ok())
-        .as_ref()
-        .is_some_and(|compiled| compiled.is_match(text))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part's cached check refuses what its rules do, compiled afresh,
+    /// for the same reason (chunk 9.6).
+    #[test]
+    fn a_part_checks_text_as_its_rules_do() {
+        let parts = [
+            Part::Line,
+            Part::Paragraph,
+            Part::Matching(documents::VAT_BOUNDS),
+            Part::Optional(&Part::Line),
+        ];
+        for part in parts {
+            for text in [
+                "",
+                "Ada Lovelace",
+                "two\nlines",
+                "a\u{0}b",
+                "GB123456789",
+                &"x".repeat(9000),
+            ] {
+                assert_eq!(part.check_text(text), part.rules().check_text(text));
+            }
+        }
+        assert!(Part::Line.check_text("Ada").is_ok());
+        assert!(Part::Line.check_text("two\nlines").is_err());
+    }
 
     #[test]
     fn entries_are_sorted_and_each_listed_once() {

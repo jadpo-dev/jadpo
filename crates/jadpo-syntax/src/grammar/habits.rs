@@ -874,7 +874,8 @@ fn split_args(text: &str, open: u32) -> Option<(Vec<String>, u32)> {
 /// `(`. One error whose edit writes `for item in items`, and the loop is
 /// read as that. A counting loop, `for (i = 0; i < n; i++)`, has no Jadpo
 /// form to write: one error, and its brackets are skipped.
-pub(super) fn for_brackets(p: &mut Parser<'_>, for_start: u32) {
+/// Whether the loop walks a list.
+pub(super) fn for_brackets(p: &mut Parser<'_>, for_start: u32) -> bool {
     let open = p.range();
     let shape = for_shape(p);
     let Some((name_at, op_at, close_at)) = shape else {
@@ -889,7 +890,7 @@ pub(super) fn for_brackets(p: &mut Parser<'_>, for_start: u32) {
         let e = p.start();
         skip_balanced(p);
         e.complete(p, ERROR);
-        return;
+        return false;
     };
     let item = p.nth_text(name_at).to_string();
     let (list_start, _) = p.nth_range(op_at + 1);
@@ -915,6 +916,7 @@ pub(super) fn for_brackets(p: &mut Parser<'_>, for_start: u32) {
     if p.at(R_PAREN) {
         p.skip_token();
     }
+    true
 }
 
 /// Where the name, the `of`/`in`/`:` and the `)` are in a `for (...)`
