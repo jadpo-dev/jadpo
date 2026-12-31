@@ -225,6 +225,39 @@ fn a_page_is_drawn_from_what_its_route_answers() {
     crate::page_quality::hold();
 }
 
+/// The web has a page as `platform_overrides:` leaves it there, what differs
+/// on a phone changes nothing, and a page that isn't on the web isn't there.
+#[test]
+fn a_page_is_drawn_as_the_web_has_it() {
+    let drawn = |items: &str| {
+        let files: Vec<(&str, String)> = FILES
+            .iter()
+            .map(|&(path, text)| {
+                let text = text.replacen(
+                    "    load: GET /api/orders/{order_id}\n",
+                    &format!("    load: GET /api/orders/{{order_id}}\n{items}"),
+                    1,
+                );
+                (path, text)
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let (_dir, root) = project(&files);
+        let page = get_with(&root, ORDER, &[]);
+        (page.status, text(&page).contains("Hand over to"))
+    };
+    let differs = |platform: &str| {
+        format!(
+            "    platform_overrides: {{ {platform}: {{ stages: {{ placed: {{ actions: none }} }} }} }}\n"
+        )
+    };
+    assert_eq!(drawn(&differs("android")), (200, true));
+    assert_eq!(drawn(&differs("web")), (200, false));
+    let phones = "    supported_platforms: [Platform.ios, Platform.android]\n";
+    assert_eq!(drawn(phones), (404, false));
+    crate::page_quality::hold();
+}
+
 #[test]
 fn a_page_takes_the_apps_own_brand_colour() {
     let files: Vec<(&str, String)> = FILES

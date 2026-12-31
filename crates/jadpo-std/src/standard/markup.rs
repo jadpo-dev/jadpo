@@ -214,6 +214,10 @@ fn clean(html: &str) -> String {
 /// nested deeper than [`NESTING_LIMIT`] is kept as text. The result is
 /// always a fixed point, `sanitise(sanitise(x)) == sanitise(x)`.
 pub fn sanitise(html: &str) -> String {
+    // With no sanitiser nothing is markup: its words are kept as text.
+    if !crate::parts::MARKUP {
+        return escape(html);
+    }
     if nesting(html) > NESTING_LIMIT {
         return as_text(html);
     }
@@ -239,7 +243,7 @@ fn as_text(html: &str) -> String {
 /// Whether `html` is already what the sanitiser keeps: an `Html` literal's
 /// check, and the canonical text `text.parse` gives back unchanged.
 pub fn is_safe(html: &str) -> bool {
-    clean(html) == html
+    crate::parts::MARKUP && clean(html) == html
 }
 
 /// `text` with every character HTML gives a meaning escaped, so it reads
@@ -269,6 +273,9 @@ fn escape(text: &str) -> String {
 /// sanitiser keeps is balanced, and none of its elements changes how the
 /// text after it is tokenised, so the tokens are the tree's in order.
 pub fn plain_text(html: &str) -> String {
+    if !crate::parts::MARKUP {
+        return html.to_string();
+    }
     let mut text = PlainText::default();
     for piece in pieces(&sanitise(html)) {
         match piece {

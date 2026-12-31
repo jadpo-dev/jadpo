@@ -77,7 +77,7 @@ pub(crate) fn start(ctx: &mut Ctx<'_>) {
 #[inline(never)]
 pub(crate) fn finish(ctx: &Ctx<'_>, app: &App<'_>, host: &dyn Host, id: &str, response: &Response) {
     // A page's says what was done on it too (chunk PG12).
-    if ctx.trail().is_some() {
+    if crate::parts::PAGES && ctx.trail().is_some() {
         crate::http::reports::log(ctx, app, host, id, response);
         return;
     }

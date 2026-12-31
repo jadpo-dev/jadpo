@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jadpo_db::{Db, Folder, ItemKind, Ownership, Place, Project, Symbol, symbols};
+use jadpo_db::{Db, File, Folder, ItemKind, Ownership, Place, Project, Symbol, symbols};
 use jadpo_diag::Span;
 use jadpo_std::translation::ParamKind;
 
@@ -29,7 +29,9 @@ use super::language::{LanguageFile, Member};
 use crate::case::to_snake;
 use crate::journeys::{
     Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Price, Shows,
-    Timeline, asked_type, components, components_in, has_site, journeys_in, pages_in, site,
+    Timeline, asked_type, components, components_in, has_site, journeys_on, pages_on,
+    platforms::{Platform, platforms},
+    site_on,
 };
 use crate::lookups::{Lookup, Name, file_at};
 use crate::types::{Def, Ty, TypeView};
@@ -83,8 +85,8 @@ pub const SITE: &str = "site";
 
 /// What `application { site: }` says on every page: the site's name, and
 /// each link's. It is in no declaration, so its words stand at `site:`.
-fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
-    let Some(read) = site(db, project) else {
+fn site_words(db: &dyn Db, project: Project, platform: Platform, out: &mut Vec<Subject>) {
+    let Some(read) = site_on(db, project, platform) else {
         return;
     };
     let symbol = Symbol {
@@ -107,7 +109,7 @@ fn site_words(db: &dyn Db, project: Project, out: &mut Subjects) {
         fields: Vec::new(),
         ..Shown::default()
     };
-    let mut say = sayer(&mut out.list, &symbol, &read.at);
+    let mut say = sayer(out, &symbol, &read.at);
     say(
         SITE.to_string(),
         Kind::PageWords,
@@ -199,7 +201,11 @@ pub(super) fn journey_keys<'db>(
 pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subjects {
     let mut out = subjects(db, project, scope).clone();
     if scope.text(db) == SHARED && out.get(SITE).is_none() {
-        site_words(db, project, &mut out);
+        for platform in platforms(db, project) {
+            let mut said = Vec::new();
+            site_words(db, project, *platform, &mut said);
+            also(&mut out.list, said);
+        }
     }
     for symbol in journeys(db, project, scope.text(db)) {
         let key = to_snake(&symbol.name);
@@ -241,40 +247,62 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             }
             continue;
         }
-        if symbol.kind == ItemKind::Page {
-            let read = file.and_then(|file| {
-                let mut pages = pages_in(db, project, file).iter();
-                pages.find(|read| read.name == symbol.name)
-            });
-            match read.and_then(|read| Some((&read.at, read.model.as_ref()?))) {
-                Some((at, model)) => {
-                    general_words(&lookup, &key, model, &mut sayer(&mut out.list, symbol, at));
-                }
-                None => out.unread.push(key),
+        // Every platform's words, since one language file words them all.
+        for platform in platforms(db, project) {
+            let mut said = Vec::new();
+            let place = (project, file, *platform);
+            match drawn_words(db, place, (&lookup, &key), symbol, &mut said) {
+                Some(()) => also(&mut out.list, said),
+                None if !out.unread.contains(&key) => out.unread.push(key.clone()),
+                None => {}
             }
-            continue;
         }
-        let read = file.and_then(|file| {
-            journeys_in(db, project, file)
-                .iter()
-                .find(|read| read.name == symbol.name)
-        });
-        let Some((read, model)) = read.and_then(|read| Some((read, read.model.as_ref()?))) else {
-            out.unread.push(key);
-            continue;
-        };
-        let mut say = sayer(&mut out.list, symbol, &read.stages_span);
+    }
+    out
+}
+
+/// Adds what isn't in `list` yet, since platforms say most of it alike.
+fn also(list: &mut Vec<Subject>, said: Vec<Subject>) {
+    for subject in said {
+        if !list.iter().any(|held| held.key == subject.key) {
+            list.push(subject);
+        }
+    }
+}
+
+/// What the page or the journey `symbol` says on a platform, which is
+/// nothing where it isn't; `None` when it doesn't read.
+fn drawn_words(
+    db: &dyn Db,
+    (project, file, platform): (Project, Option<File>, Platform),
+    (lookup, key): (&Lookup<'_>, &str),
+    symbol: &Symbol,
+    out: &mut Vec<Subject>,
+) -> Option<()> {
+    let file = file?;
+    if symbol.kind == ItemKind::Page {
+        let mut pages = pages_on(db, project, file, platform).iter();
+        if let Some(read) = pages.find(|read| read.name == symbol.name) {
+            let model = read.model.as_ref()?;
+            general_words(lookup, key, model, &mut sayer(out, symbol, &read.at));
+        }
+        return Some(());
+    }
+    let mut journeys = journeys_on(db, project, file, platform).iter();
+    if let Some(read) = journeys.find(|read| read.name == symbol.name) {
+        let model = read.model.as_ref()?;
+        let mut say = sayer(out, symbol, &read.stages_span);
         if let Some(form) = &model.form {
-            form_words(&lookup, &key, &symbol.name, form, &mut say);
+            form_words(lookup, key, &symbol.name, form, &mut say);
         }
-        fact_words(&key, &symbol.name, &model.facts, &mut say);
-        fact_hints(&key, &symbol.name, &model.facts, &mut say);
-        timeline_words(&key, &symbol.name, model.timeline.as_ref(), &mut say);
-        let shown = written(&lookup, &model.output);
-        link_words(&key, &symbol.name, &model.links, &shown, &mut say);
-        photo_words(&key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
+        fact_words(key, &symbol.name, &model.facts, &mut say);
+        fact_hints(key, &symbol.name, &model.facts, &mut say);
+        timeline_words(key, &symbol.name, model.timeline.as_ref(), &mut say);
+        let shown = written(lookup, &model.output);
+        link_words(key, &symbol.name, &model.links, &shown, &mut say);
+        photo_words(key, &symbol.name, model.photo.as_ref(), &shown, &mut say);
         if let Some(rows) = &model.rows {
-            row_words(&lookup, &key, &symbol.name, rows, &mut say);
+            row_words(lookup, key, &symbol.name, rows, &mut say);
             say(
                 format!("{key}.none"),
                 Kind::PageWords,
@@ -356,11 +384,11 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                     );
                 }
                 dialog_words(&label, &of, button, &shown, &mut say);
-                field_words(&lookup, &label, &symbol.name, &button.fields, &mut say);
+                field_words(lookup, &label, &symbol.name, &button.fields, &mut say);
             }
         }
     }
-    out
+    Some(())
 }
 
 /// What adds each thing `symbol` says to `list`.

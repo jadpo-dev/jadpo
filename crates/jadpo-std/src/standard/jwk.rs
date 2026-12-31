@@ -39,8 +39,8 @@ pub const ES256: &str = "ES256";
 /// §3.3 allows and NIST SP 800-131A still accepts (chosen in chunk 5.5r4).
 pub const RSA_MIN_BITS: usize = 2048;
 
-/// The most bits an RSA key's modulus has: 4,096, the most `rsa` checks by
-/// default, so a key set can't make checking a token cost without bound
+/// The most bits an RSA key's modulus has: 4,096, half the most `rsa`
+/// checks by default, so a key set can't make checking a token cost without bound
 /// (chosen in chunk 5.5r4).
 pub const RSA_MAX_BITS: usize = 4096;
 

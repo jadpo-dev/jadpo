@@ -92,8 +92,10 @@ pub const CHECK: &str = "check";
 
 /// Whether the deployment `host` serves keeps analytics, when its app does.
 pub fn wanted(host: &dyn Host) -> bool {
-    host.variable(VARIABLE)
-        .is_none_or(|said| !said.trim().eq_ignore_ascii_case("false"))
+    crate::parts::ANALYTICS
+        && host
+            .variable(VARIABLE)
+            .is_none_or(|said| !said.trim().eq_ignore_ascii_case("false"))
 }
 
 /// How many days after its own `host`'s deployment keeps an event.
@@ -366,6 +368,9 @@ fn fresh_key(host: &dyn Host) -> Option<String> {
 /// Writes what waits once the answer has gone, a second's requests at a
 /// time: one write at once, whoever's answer began it.
 pub fn write_soon(program: &Rc<dyn Executor>, host: &Rc<dyn Host>) {
+    if !crate::parts::ANALYTICS {
+        return;
+    }
     let Some(started) = program.started() else {
         return;
     };
@@ -591,6 +596,9 @@ pub(crate) struct Calling {
 }
 
 pub(crate) fn calling(ctx: &mut Ctx<'_>, route: Option<u32>) -> Option<Calling> {
+    if !crate::parts::ANALYTICS {
+        return None;
+    }
     ctx.seen_mut()?;
     Some(Calling {
         route: route?,
@@ -606,7 +614,7 @@ pub(crate) fn called(
     calling: Option<Calling>,
     response: &Response,
 ) {
-    let Some(Calling { route, began }) = calling else {
+    let Some(Calling { route, began }) = calling.filter(|_| crate::parts::ANALYTICS) else {
         return;
     };
     let answered = Answered {
@@ -641,6 +649,9 @@ pub(crate) fn note(
     now: i64,
     ms: u32,
 ) {
+    if !crate::parts::ANALYTICS {
+        return;
+    }
     let Some(seen) = ctx.take_seen() else { return };
     // A page's own look at whether it is right is nobody's visit.
     if request.header(crate::http::browser::CHECKS).is_some() {

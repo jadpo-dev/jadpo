@@ -189,6 +189,23 @@ impl Reader<'_> {
                 );
                 return None;
             }
+            if read
+                .model
+                .as_ref()
+                .is_some_and(|model| !model.on.contains(&self.platform))
+            {
+                self.out.push(
+                    Diagnostic::new(
+                        &rule::COMPONENT_USE_INVALID,
+                        format!("`{name}` isn't there to use"),
+                    )
+                    .at(at, "not on every platform the page is on")
+                    .also(read.at.clone(), "see its `supported_platforms:`")
+                    .reason("A page is drawn on each platform it is on, so what draws it has to be there too.")
+                    .next(format!("Take the page off that platform, write another `component:` in its `platform_overrides:`, or add the platform to `{name}`")),
+                );
+                return None;
+            }
             return read.model.clone();
         }
         let elsewhere = reads(self.db, self.project)
@@ -386,6 +403,13 @@ impl Reader<'_> {
         given: Option<&(&'static str, ast::Member, Span)>,
     ) -> Vec<(String, SettingValue)> {
         let mut out = model.settings.clone();
+        for (platform, name, value) in &model.differs {
+            if *platform == self.platform
+                && let Some((_, held)) = out.iter_mut().find(|(held, _)| held == name)
+            {
+                *held = value.clone();
+            }
+        }
         let written = match given {
             Some((_, member, key)) => self.named(member, key.clone(), "settings"),
             None => Vec::new(),

@@ -8,6 +8,7 @@ use jadpo_diag::{Diagnostic, Span, rule};
 use jadpo_std::AuthenticationMethod;
 use jadpo_syntax::ast::{self, AstNode, Expr};
 
+use super::platforms::{self, Platform};
 use super::{Link, Opens, Reader};
 use crate::emails::application;
 use crate::lookups::Lookup;
@@ -19,7 +20,7 @@ use crate::types::{Prim, TypeView};
 pub const PLACES: [&str; 4] = ["header", "sidebar", "footer", "notices"];
 
 /// The rest of what `site:` holds.
-const ITEMS: [&str; 7] = [
+const ITEMS: [&str; 8] = [
     "origin",
     "header",
     "sidebar",
@@ -27,6 +28,7 @@ const ITEMS: [&str; 7] = [
     "breadcrumbs",
     "search",
     "notices",
+    platforms::OVERRIDES,
 ];
 
 /// `site:` as read.
@@ -85,23 +87,42 @@ pub fn has_site(db: &dyn Db, project: Project) -> bool {
         .any(|(_, key, _)| name_text(key).as_deref() == Some("site"))
 }
 
-/// What the app's pages all have, when it says.
+/// What the app's pages all have, when it says, as the web has it.
+pub fn site(db: &dyn Db, project: Project) -> &Option<Site> {
+    site_on(db, project, Platform::Web)
+}
+
+/// What is wrong with `site:`.
+pub fn site_problems(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
+    let mut out = platforms::merged(db, project, |platform| {
+        let site = site_on(db, project, platform).iter();
+        site.flat_map(|site| site.problems.iter().cloned())
+            .collect()
+    });
+    let sections = application(db, project);
+    let site = sections
+        .iter()
+        .find(|(_, key, _)| name_text(key).as_deref() == Some("site"));
+    if let Some((path, _, member)) = site {
+        out.extend(platforms::said(path, "site", platforms::Of::Site, member.block()).problems);
+    }
+    out
+}
+
+/// What the app's pages all have, when it says, as `platform` has it.
 #[salsa::tracked(returns(ref))]
-pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
+pub fn site_on(db: &dyn Db, project: Project, platform: Platform) -> Option<Site> {
     let lookup = Lookup::new(db, project);
     let sections = application(db, project);
     // One given twice is the sections' own problem.
     let (path, key, member) = sections
         .iter()
         .find(|(_, key, _)| name_text(key).as_deref() == Some("site"))?;
+    let said = platforms::said(path, "site", platforms::Of::Site, member.block());
     let mut reader = Reader {
-        db,
-        project,
-        lookup: &lookup,
-        path,
-        out: Vec::new(),
-        leads: Vec::new(),
-        pictures: Vec::new(),
+        platform,
+        changes: said.changes_on(platform),
+        ..Reader::new(db, project, &lookup, path)
     };
     let at = node_span(path, key.syntax());
     let (mut header, mut sidebar, mut footer) = (Vec::new(), Vec::new(), Vec::new());
@@ -121,12 +142,13 @@ pub fn site(db: &dyn Db, project: Project) -> Option<Site> {
                 search = reader.leads_to("search", &entry, span);
                 continue;
             }
+            platforms::OVERRIDES => continue,
             _ => {}
         }
         let links = match place {
             "footer" => reader.footer(&entry, &mut groups),
             _ => {
-                for (name, link) in crate::tree::members(entry.block()) {
+                for (name, link) in reader.members(entry.block()) {
                     if held(&link).is_some() {
                         reader.report(
                             &rule::PAGE_LINK_INVALID,
@@ -187,7 +209,7 @@ impl Reader<'_> {
     fn footer(&mut self, member: &ast::Member, groups: &mut Vec<String>) -> Vec<Link> {
         let (mut under, mut loose) = (Vec::new(), Vec::new());
         loose.append(&mut self.links(member, true, None));
-        for (name, entry) in crate::tree::members(member.block()) {
+        for (name, entry) in self.members(member.block()) {
             let key = node_span(self.path, name.syntax());
             let (Some(name), Some(held)) = (name_text(&name), held(&entry)) else {
                 continue;
@@ -336,12 +358,21 @@ pub(super) fn held(entry: &ast::Member) -> Option<ast::Member> {
 /// The answer that is typed on the page at `address`: the one text its
 /// `find_by:` asks for. `None` when it isn't clear which that is.
 pub fn searched_by(db: &dyn Db, project: Project, address: &[Segment]) -> Option<String> {
+    searched_on(db, project, address, Platform::Web)
+}
+
+fn searched_on(
+    db: &dyn Db,
+    project: Project,
+    address: &[Segment],
+    platform: Platform,
+) -> Option<String> {
     let lookup = Lookup::new(db, project);
     let at = path_text(address);
     let mut pages = project
         .files(db)
         .iter()
-        .flat_map(|file| super::pages_in(db, project, *file))
+        .flat_map(|file| super::general::pages_on(db, project, *file, platform))
         .filter_map(|read| read.model.as_ref());
     let page = pages.find(|page| path_text(&page.segments) == at)?;
     let fields = lookup.fields(page.input.as_ref()?)?;
@@ -358,9 +389,13 @@ pub fn searched_by(db: &dyn Db, project: Project, address: &[Segment]) -> Option
 }
 
 /// What is wrong with the page `search:` leads to.
-pub(super) fn search_problem(db: &dyn Db, project: Project) -> Option<Diagnostic> {
-    let (address, span) = site(db, project).as_ref()?.search.as_ref()?;
-    if searched_by(db, project, address).is_some() {
+pub(super) fn search_problem(
+    db: &dyn Db,
+    project: Project,
+    platform: Platform,
+) -> Option<Diagnostic> {
+    let (address, span) = site_on(db, project, platform).as_ref()?.search.as_ref()?;
+    if searched_on(db, project, address, platform).is_some() {
         return None;
     }
     Some(
