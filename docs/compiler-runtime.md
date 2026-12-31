@@ -3884,7 +3884,7 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 `crates/jadpo-runtime/tests/page_script/page.test.mjs` and
 `crates/jadpo-cli/tests/page_reports.rs`.
 
-**A result shown at once** (area 22, "Showing the result at once"; chunk PG19).
+**A result shown at once** (area 22, "Showing the result at once"; chunk PG20).
 `journeys/at_once.rs` holds `show_at_once:` to the fields of the page's output.
 `http/pages.rs` (`after`, `record_after`) changes those fields in the route's
 answer and draws the row, card or record from it once more, in a

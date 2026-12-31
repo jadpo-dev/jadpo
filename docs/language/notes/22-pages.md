@@ -393,7 +393,7 @@ script on every page and helps people who already know the app.
 | Which are left to `app.css` or a script | A circle that opens a page, a title letter by letter, a marker sliding down a sidebar, a picture flying to its place, a line drawing itself, and a card lifted when it is pointed at, which is one line of CSS. |
 | How movement is asked for | `theme: { motion: { pages: lists: sections: } }` for what Jadpo draws, and `data-motion` in a component. Nothing moves unasked. |
 
-## Showing a result at once, and longer offline (chunk PG19)
+## Showing a result at once, and longer offline (chunk PG20)
 
 Richard asked for a way to say whether a press has to be confirmed first, and
 agreed to build it (2026-12-31). The rest is chosen by Claude, for Richard to

@@ -1,5 +1,5 @@
 //! `show_at_once:` (area 22, "Showing the result straight away"; chunk
-//! PG19): what a row, a card or a page's record holds once a button has
+//! PG20): what a row, a card or a page's record holds once a button has
 //! worked, shown as it is pressed and put back if the server refuses. The
 //! compiler holds it to the fields the page's route returns, and to the
 //! stage the button's own action moves the record to.
