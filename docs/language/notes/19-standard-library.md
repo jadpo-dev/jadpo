@@ -465,14 +465,13 @@ cryptography" and "Signed tokens" topics.
 ### Signed tokens
 
 - `crypto.verify_jwt` and `crypto.read_certificate` are in
-  `jadpo-value`'s `jwt` module. RS256 and ES256 are on `rsa` 0.9.10 and
+  `jadpo-value`'s `jwt` module. RS256 and ES256 are on `rsa` 0.10.0 and
   `p256` 0.14.0 with its `ecdsa` feature, pinned exactly, both without
   `std`, so neither reads randomness and both build for wasm32.
 - HS256 under a shared secret is `crypto`'s HMAC-SHA-256, compared in
   constant time, so it adds no crate.
-- Both only verify: RUSTSEC-2023-0071 (Marvin), open against every `rsa`
-  release, leaks a private key through the timing of decryption and
-  signing, which nothing here does with RSA.
+- Both only verify, with public keys: nothing here decrypts, signs or
+  holds a private key with RSA.
 
 ## Secrets, randomness, encodings and data formats
 
