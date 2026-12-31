@@ -686,6 +686,31 @@ fn devices_that_dont_answer_are_passed_over() {
     meant.fabrics_until(has_node(13), Duration::from_secs(10));
 }
 
+/// The passcode is wrong whatever another device that shares the
+/// discriminator, found afterwards, does.
+#[test]
+fn a_wrong_code_is_the_reason_though_another_device_then_doesnt_answer() {
+    let controller = controller(true);
+    let device = Device::start("plug", &[]);
+    assert!(controller.pair(request(2, device.wrong_code())));
+    // The other starts only once the device is asked, so that they aren't
+    // found together.
+    let asked = device.said("asked", Duration::from_secs(60));
+    assert!(asked.is_some(), "the device was never asked");
+    let _silent = Device::start_at("plug", device.discriminator(), &["--silent"]);
+    match ended(&controller, Duration::from_secs(120)) {
+        (
+            _,
+            Happening::Failed {
+                refusal, detail, ..
+            },
+        ) => {
+            assert_eq!(refusal, Refusal::WrongCode, "{detail}");
+        }
+        (_, other) => panic!("expected wrong_code, got {other:?}"),
+    }
+}
+
 /// With no other to find, that it didn't answer is the reason given.
 #[test]
 fn a_device_that_doesnt_answer_fails_timed_out() {
