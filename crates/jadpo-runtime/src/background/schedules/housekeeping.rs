@@ -259,11 +259,11 @@ pub(super) async fn run(
                 }
             }
         }
-        if plan.analytics.as_ref() == Some(&store) {
+        if crate::parts::ANALYTICS && plan.analytics.as_ref() == Some(&store) {
             if budget.spent() {
                 complete = false;
             } else {
-                match crate::analytics::hourly(host, database, now).await {
+                match crate::boxed(|| crate::analytics::hourly(host, database, now)).await {
                     Ok(cleared) => {
                         ticked.deleted.analytics += cleared.events + cleared.totals;
                         complete &= cleared.done;

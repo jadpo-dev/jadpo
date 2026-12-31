@@ -635,6 +635,23 @@ pub fn start(
             format!("The program's plan can't be read: {error}."),
         )]
     })?;
+    // A Worker is built without the parts its plan has no use for, so one
+    // missing a part it names was built wrongly.
+    let missing = jadpo_std::parts::Part::missing(program.runtime());
+    if !missing.is_empty() {
+        return Err(missing
+            .iter()
+            .map(|part| {
+                problem(
+                    "part_missing",
+                    format!(
+                        "The program was built `{}`, which it uses: this is Jadpo's own mistake.",
+                        part.without()
+                    ),
+                )
+            })
+            .collect());
+    }
     let values = config::load(
         &program.runtime().config,
         program.validators(),
@@ -697,6 +714,9 @@ pub fn telemetry(
     transport: std::rc::Rc<dyn crate::telemetry::Transport>,
     unsent: Option<std::rc::Rc<dyn crate::telemetry::unsent::Unsent>>,
 ) -> Option<crate::telemetry::Telemetry> {
+    if !crate::parts::TELEMETRY {
+        return None;
+    }
     let plan = program.plan();
     let section = plan.telemetry?;
     let (endpoint, headers) =
@@ -1035,7 +1055,12 @@ pub async fn replay_erasures(
     let Some(events) = plan.events() else {
         return Ok(());
     };
-    let replayed = crate::erasure::replay(host, &events.plan.erasure, &events.plan.files).await?;
+    if !crate::parts::ERASURE {
+        return Ok(());
+    }
+    let replayed =
+        crate::boxed(|| crate::erasure::replay(host, &events.plan.erasure, &events.plan.files))
+            .await?;
     if replayed.erased > 0 {
         log.event(
             "runtime.erasures_replayed",

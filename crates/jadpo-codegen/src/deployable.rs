@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use jadpo_plan::Plan;
+use jadpo_std::parts::Part;
 use proc_macro2::Literal;
 use quote::quote;
 
@@ -237,6 +238,10 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
                 .iter()
                 .map(|feature| format!("\"{feature}\""))
                 .collect();
+            let without: Vec<String> = left_out(plan, &files)
+                .iter()
+                .map(|part| format!("\"{}\"", part.without()))
+                .collect();
             files.insert(
                 "deployable/Cargo.toml".to_string(),
                 format!(
@@ -253,10 +258,13 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
                      \n\
                      [dependencies]\n\
                      {PROGRAM} = {{ path = \"../program\", package = \"{program}\" }}\n\
-                     jadpo-host-workers = {{ path = \"{runtime}/jadpo-host-workers\", features = [{features}] }}\n",
+                     jadpo-host-workers = {{ path = \"{runtime}/jadpo-host-workers\", features = [{features}] }}\n\
+                     # What the app uses none of, left out of the module.\n\
+                     jadpo-std = {{ path = \"{runtime}/jadpo-std\", features = [{without}] }}\n",
                     name = deployable.name,
                     package = worker_package(deployable.name),
                     features = features.join(", "),
+                    without = without.join(", "),
                 )
                 .into_bytes(),
             );
@@ -275,6 +283,38 @@ pub fn workspace(plan: &Plan, deployable: &Deployable<'_>) -> Result<Generated, 
         }
     }
     Ok(Generated { files })
+}
+
+/// The parts of the runtime a Worker's module is built without
+/// ([`jadpo_std::parts`]): each its plan names no use of and nothing
+/// written in `files`, the program's Rust, calls. A name found where it
+/// means something else only keeps a part that could have gone.
+fn left_out(plan: &Plan, files: &BTreeMap<String, Vec<u8>>) -> Vec<Part> {
+    let runtime = plan.runtime();
+    // The plan as JSON names each type and operation it holds.
+    let mut said = serde_json::to_string(runtime).unwrap_or_default();
+    // One that can't be read as text keeps everything.
+    if said.is_empty() {
+        return Vec::new();
+    }
+    for (path, bytes) in files {
+        if path.ends_with(".rs") {
+            said.push_str(&String::from_utf8_lossy(bytes));
+        }
+    }
+    let names = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    Part::ALL
+        .iter()
+        .copied()
+        .filter(|part| {
+            !part.named_by(runtime)
+                && match part {
+                    Part::Geo => !names(&["Geo"]),
+                    Part::Markup => !names(&["Html", "Markdown", "Markup", "RichText"]),
+                    _ => true,
+                }
+        })
+        .collect()
 }
 
 /// The build script that links a WebAssembly module with

@@ -15,6 +15,7 @@ use jadpo_codegen::workers;
 use jadpo_db::{Database, File, Layout, Project};
 use jadpo_plan::Plan;
 use jadpo_std::RuntimePlan;
+use jadpo_std::parts::Part;
 
 fn plan() -> Plan {
     plan_of(&[("app.jadpo", "application {}\n")])
@@ -344,6 +345,202 @@ fn a_worker_is_its_program_and_a_cdylib_exporting_fetch() {
     });
     let counted = workspace(&plan, &worker).expect("written");
     assert!(text(&counted.files, "deployable/Cargo.toml").contains("features = [\"redis\"]"));
+}
+
+/// A Worker's module leaves out each part of Jadpo its app uses none of
+/// (roadmap chunk 9.7), and a native deployable carries every part.
+#[test]
+fn a_worker_leaves_out_what_its_app_uses_none_of() {
+    let stores = BTreeMap::new();
+    let mut worker = deployable(&stores);
+    worker.host = Host::Workers(Drivers::default());
+    let manifest = |files: &[(&str, &str)]| {
+        let generated = workspace(&plan_of(files), &worker).expect("written");
+        text(&generated.files, "deployable/Cargo.toml")
+    };
+    let plain = manifest(&[("app.jadpo", "application {}\n")]);
+    for part in Part::ALL {
+        assert!(
+            plain.contains(&format!("\"{}\"", part.without())),
+            "{part:?}: {plain}"
+        );
+    }
+    let native = workspace(&plan(), &deployable(&stores)).expect("written");
+    let native = text(&native.files, "deployable/Cargo.toml");
+    assert!(!native.contains("without-"), "{native}");
+}
+
+/// Every way a plan names a part keeps it: a part left out by mistake
+/// answers nothing, so each is written into a plan that names none.
+#[test]
+fn a_worker_keeps_each_part_its_plan_names() {
+    use jadpo_std::caches::RouteCache;
+    use jadpo_std::http::{GrantStep, MagicLinkStep, PasskeyStep, PrivacyStep, ProviderStep, Run};
+    use jadpo_std::subscriber::{SubscriberPlan, Target, TenantFrom};
+    let route = |run: Run| {
+        let mut plan = RuntimePlan::default();
+        plan.routes.routes = vec![jadpo_std::http::RoutePlan {
+            key: "a".into(),
+            method: jadpo_std::HttpMethod::Post,
+            segments: Vec::new(),
+            api: 0,
+            input: None,
+            output: None,
+            status: jadpo_std::SuccessStatus::Ok,
+            deadline_ms: 1,
+            run,
+            settle: None,
+            stream: false,
+            sends: None,
+            links: false,
+            immutable: false,
+            socket: false,
+            opened: None,
+            closed: None,
+            cache: None,
+            keys: None,
+            args: Vec::new(),
+            authentication: jadpo_std::http::Authentication::Public,
+            caller: None,
+            confirm: false,
+            bot_check: false,
+            rate_limit: None,
+            file: "a.jadpo".into(),
+            line: 1,
+        }];
+        plan
+    };
+    let delivers = |target: Target| {
+        let mut plan = RuntimePlan::default();
+        plan.events.subscribers.push(SubscriberPlan {
+            key: "a".into(),
+            name: "a".into(),
+            event: "a".into(),
+            target,
+            attempts: 1,
+            within_ms: 1,
+            tenant: TenantFrom::Untenanted,
+            store: None,
+            connections: Vec::new(),
+            through: None,
+            file: "a.jadpo".into(),
+            line: 1,
+        });
+        plan
+    };
+    let with = |set: fn(&mut RuntimePlan)| {
+        let mut plan = RuntimePlan::default();
+        set(&mut plan);
+        plan
+    };
+    let connection = || "files".to_string();
+    let mut confirmed = route(Run::Listens);
+    confirmed.routes.routes[0].confirm = true;
+    let mut cached = route(Run::Listens);
+    cached.routes.routes[0].cache = Some(RouteCache {
+        store: "cache".into(),
+        keep_ms: 1,
+        tags: Vec::new(),
+        key: "k".into(),
+        records: None,
+        apart: None,
+    });
+    for (part, plan) in [
+        (
+            Part::Passkeys,
+            route(Run::Passkey(PasskeyStep::SignInOptions)),
+        ),
+        (Part::Passkeys, route(Run::Confirmation(0))),
+        (Part::Passkeys, confirmed),
+        (
+            Part::MagicLinks,
+            route(Run::MagicLink(MagicLinkStep::Request)),
+        ),
+        (
+            Part::SignInProviders,
+            route(Run::Provider(0, ProviderStep::Start)),
+        ),
+        (Part::Grants, route(Run::Grant(0, GrantStep::Start))),
+        (Part::Privacy, route(Run::Privacy(PrivacyStep::Request))),
+        (
+            Part::Privacy,
+            delivers(Target::PrivacySteps { exports: None }),
+        ),
+        (
+            Part::OAuthProvider,
+            route(Run::OAuth(jadpo_std::oauth::OAuthStep::Authorize)),
+        ),
+        (
+            Part::Emails,
+            route(Run::Unsubscribe {
+                store: "main".into(),
+                key: None,
+            }),
+        ),
+        (
+            Part::Emails,
+            delivers(Target::Email {
+                connection: connection(),
+            }),
+        ),
+        (
+            Part::Mcp,
+            with(|plan| plan.routes.mcp.push(Default::default())),
+        ),
+        (Part::Caches, cached),
+        (
+            Part::Files,
+            delivers(Target::Files {
+                connection: connection(),
+            }),
+        ),
+        (
+            Part::Erasure,
+            delivers(Target::ErasureIn {
+                store: "main".into(),
+            }),
+        ),
+        (
+            Part::Search,
+            delivers(Target::Search {
+                entity: "Product".into(),
+                connection: connection(),
+            }),
+        ),
+        (
+            Part::Receiving,
+            with(|plan| plan.schedules.received = Some("main".into())),
+        ),
+        (
+            Part::Receiving,
+            with(|plan| plan.schedules.parked = Some("main".into())),
+        ),
+        (
+            Part::Batches,
+            with(|plan| plan.schedules.cleanup_batches = vec!["main".into()]),
+        ),
+        (
+            Part::Analytics,
+            with(|plan| plan.schedules.analytics = Some("main".into())),
+        ),
+        (
+            Part::Analytics,
+            with(|plan| plan.routes.analytics = Some("main".into())),
+        ),
+        (
+            Part::Pages,
+            with(|plan| plan.schedules.page_answers = Some("main".into())),
+        ),
+    ] {
+        assert!(part.named_by(&plan), "{part:?}");
+        for other in Part::ALL {
+            if *other != part {
+                assert!(!other.named_by(&plan), "{other:?} beside {part:?}");
+            }
+        }
+        // Built with every part, as this test is, none is missing.
+        assert_eq!(Part::missing(&plan), []);
+    }
 }
 
 /// A Worker serving a `WEBSOCKET` route holds its sockets in a Durable

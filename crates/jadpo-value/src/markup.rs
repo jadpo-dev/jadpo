@@ -14,6 +14,9 @@ use crate::{Fault, Value};
 /// rendered as CommonMark says and kept only where the sanitiser keeps it;
 /// an image, which `Html` doesn't keep, is shown as its description.
 pub fn render(markdown: &str) -> String {
+    if !jadpo_std::parts::MARKUP {
+        return jadpo_std::standard::markup::sanitise(markdown);
+    }
     // An image's description is the text between its start and end, so
     // leaving out the two keeps the words and drops the image.
     let events = Parser::new_ext(markdown, Options::empty()).filter(|event| {

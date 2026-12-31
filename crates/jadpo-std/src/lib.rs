@@ -100,6 +100,7 @@ pub mod other_names;
 pub mod outgoing;
 pub mod page_script;
 pub mod pages;
+pub mod parts;
 pub mod path_ids;
 mod patterns;
 pub mod percentage;

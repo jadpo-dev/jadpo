@@ -115,6 +115,8 @@ pub mod runner;
 pub mod socket;
 mod testing;
 
+use jadpo_std::parts;
+
 pub use access::bot_check;
 pub use access::grant_calls;
 use access::policy;
