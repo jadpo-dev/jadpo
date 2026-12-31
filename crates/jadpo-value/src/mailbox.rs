@@ -73,10 +73,7 @@ pub fn read_mailbox(entry: &StandardType, raw: &str) -> Option<Value> {
         return None;
     }
     if let Some(name) = &name
-        && jadpo_std::standard::Part::Line
-            .rules()
-            .check_text(name)
-            .is_err()
+        && jadpo_std::standard::Part::Line.check_text(name).is_err()
     {
         return None;
     }

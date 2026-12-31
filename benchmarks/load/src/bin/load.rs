@@ -4,6 +4,8 @@
 //! for `--warmup` seconds unmeasured and then `--duration` seconds
 //! measured. `{ip}` in a header is replaced by an address of its own for
 //! every request, so an app's per-address rate limit never refuses one.
+//! `--rate` holds the requests of all the connections together to that many
+//! a second, to compare two servers' CPU at the same load.
 //! It prints one JSON line: requests a second, latency percentiles in
 //! microseconds, and the statuses seen.
 
@@ -31,6 +33,8 @@ struct Options {
     connections: usize,
     warmup: f64,
     duration: f64,
+    /// Requests a second across the connections; 0 for as many as are answered.
+    rate: f64,
     expect: Vec<u16>,
     threads: usize,
     expected_json: Option<serde_json::Value>,
@@ -53,6 +57,7 @@ fn options() -> Options {
         connections: 1,
         warmup: 2.0,
         duration: 10.0,
+        rate: 0.0,
         expect: vec![200],
         threads: 2,
         expected_json: None,
@@ -80,6 +85,7 @@ fn options() -> Options {
             "--connections" => o.connections = value().parse().expect("a count"),
             "--warmup" => o.warmup = value().parse().expect("seconds"),
             "--duration" => o.duration = value().parse().expect("seconds"),
+            "--rate" => o.rate = value().parse().expect("requests a second"),
             "--expect-json-file" => {
                 o.expected_json = Some(
                     serde_json::from_str(&std::fs::read_to_string(value()).expect("a JSON file"))
@@ -135,6 +141,7 @@ fn options() -> Options {
         o.duration.is_finite() && o.duration > 0.0 && o.warmup.is_finite() && o.warmup >= 0.0,
         "finite positive duration and nonnegative warmup"
     );
+    assert!(o.rate.is_finite() && o.rate >= 0.0, "a nonnegative rate");
     validate_case_mapping(
         &o.cases,
         o.connections,
@@ -142,6 +149,29 @@ fn options() -> Options {
         o.partition_cases,
     );
     o
+}
+
+/// When each of a connection's requests is due under `--rate`: the
+/// connections take turns, and one that falls behind sends at once without
+/// making up what it missed.
+struct Pace {
+    interval: Duration,
+    due: Instant,
+}
+
+impl Pace {
+    fn new(rate: f64, connections: usize, connection: usize, started: Instant) -> Option<Pace> {
+        (rate > 0.0).then(|| Pace {
+            interval: Duration::from_secs_f64(connections as f64 / rate),
+            due: started + Duration::from_secs_f64(connection as f64 / rate),
+        })
+    }
+
+    fn next(&mut self, now: Instant) -> Instant {
+        let due = self.due;
+        self.due = (due + self.interval).max(now);
+        due
+    }
 }
 
 fn validate_case_mapping(cases: &[Case], connections: usize, fixed: bool, partitioned: bool) {
@@ -391,7 +421,14 @@ fn main() {
                 let mut buf = Vec::with_capacity(16 * 1024);
                 let mut stream: Option<TcpStream> = None;
                 let mut case_sequence = 0;
+                let mut pace = Pace::new(o.rate, o.connections, connection, started);
                 while Instant::now() < until {
+                    if let Some(pace) = &mut pace {
+                        tokio::time::sleep_until(pace.next(Instant::now()).into()).await;
+                        if Instant::now() >= until {
+                            break;
+                        }
+                    }
                     if stream.is_none() {
                         match tokio::time::timeout(
                             Duration::from_secs(10),
@@ -604,6 +641,21 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paced_connections_take_turns_and_never_make_up_what_they_missed() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut second = Pace::new(1000.0, 4, 1, start).expect("a rate");
+        assert_eq!(second.next(start), at(1));
+        assert_eq!(second.next(at(2)), at(5));
+        // Held up until 30 ms: the due one goes at once, and the next is
+        // from then, not one for each missed turn.
+        assert_eq!(second.next(at(30)), at(9));
+        assert_eq!(second.next(at(30)), at(30));
+        assert_eq!(second.next(at(30)), at(34));
+        assert!(Pace::new(0.0, 4, 1, start).is_none());
+    }
     #[test]
     fn partitions_cycle_all_cases_without_sharing_rows() {
         for connections in [1, 8] {

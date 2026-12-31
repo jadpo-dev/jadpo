@@ -101,6 +101,7 @@ pub mod outgoing;
 pub mod page_script;
 pub mod pages;
 pub mod path_ids;
+mod patterns;
 pub mod percentage;
 pub mod policy;
 pub mod privacy;
