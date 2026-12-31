@@ -161,18 +161,6 @@ Developers won't touch Jadpo if it's slower.
   more instructions, so it isn't used. Done when a program that uses none of
   a feature doesn't carry it, and the todo's module is under 3 MB gzipped
   with no more CPU a request, measured.
-- [ ] **9.9 Many database connections opened at the same moment:**
-  `opus · high` PostgreSQL's machine queues new connections, and resets those
-  that come while the queue is full; a request that needed one answers 503
-  `unavailable`. macOS queues at most 128 (`kern.ipc.somaxconn`). Measured
-  there against a local PostgreSQL, a server opening 107 at once had none
-  reset, and opening 117 to 120 had some reset every time. A server's total
-  of 80 keeps it below that, but one set higher doesn't, nor do several
-  servers that start together. Recommended: each worker opens only a few at a
-  time and the rest wait their turn, but never work that already has a
-  connection and needs another. Measure Linux first, where the queue is
-  usually longer. Done when a server with a total of 200, started cold under
-  load, has no connection reset, measured.
 
 ## Jadpo and TypeScript as an app grows
 

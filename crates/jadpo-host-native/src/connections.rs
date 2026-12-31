@@ -23,6 +23,13 @@ pub const VARIABLE: &str = "JADPO_DATABASE_CONNECTIONS";
 /// kept for superusers and 17 for migrations, tools and people.
 pub const DEFAULT_TOTAL: usize = 80;
 
+/// The most a server's workers open between them at the same moment, each
+/// always at least one. The system PostgreSQL runs on queues new
+/// connections until it accepts them, at most 128 of them on macOS and on
+/// Linux before 5.4, and resets or drops those past that (chunk 9.9). Half
+/// of that lets two servers start together.
+pub const OPENING: usize = 64;
+
 /// The most the variable may ask for. A server answers at most 1,024 HTTP
 /// connections at once ([`crate::http`]), so more would stand idle.
 pub const MOST: usize = 1_000;
@@ -148,6 +155,11 @@ impl Shares {
         }
     }
 
+    /// How many connections each worker opens at the same moment.
+    fn opening(&self) -> usize {
+        OPENING.checked_div(self.workers).unwrap_or(OPENING).max(1)
+    }
+
     /// Worker `index`'s share, for its stores to draw on.
     pub fn share(&self, index: usize) -> Share {
         let standing = self.needs.standing;
@@ -158,6 +170,7 @@ impl Shares {
             self.needs.at_once,
             standing.each_worker + first,
         )
+        .opening_at_once(self.opening())
     }
 }
 
@@ -236,6 +249,18 @@ mod tests {
         // A total that is set is all there to use.
         let shares = Shares::new(Some(60), 2, needs(1, 0, 0)).expect("enough");
         assert_eq!((shares.each(0), shares.each(1)), (30, 30));
+    }
+
+    #[test]
+    fn the_workers_open_no_more_than_64_between_them_at_the_same_moment() {
+        let opening = |given, cores| {
+            let shares = Shares::new(given, cores, needs(1, 0, 0)).expect("enough");
+            shares.opening()
+        };
+        assert_eq!(opening(None, 1), 64);
+        assert_eq!(opening(None, 8), 8);
+        assert_eq!(opening(Some(200), 12), 5);
+        assert_eq!(opening(Some(1_000), 200), 1);
     }
 
     /// What area 14's table says an app has with nothing set, in each of a
