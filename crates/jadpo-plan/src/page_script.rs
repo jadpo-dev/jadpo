@@ -47,7 +47,11 @@ pub(crate) fn script(db: &dyn Db, project: Project, served: &[PagePlan]) -> Opti
             }
         }
     }
-    Some(PageScript { journeys, words })
+    Some(PageScript {
+        journeys,
+        words,
+        store: jadpo_check::page_script::store(db, project),
+    })
 }
 
 /// The script on the pages of `journeys`, in the words Jadpo ships: what
@@ -65,6 +69,7 @@ pub(crate) fn in_english<J: ToString>(journeys: &[J]) -> PageScript {
             .iter()
             .filter_map(|locale| Some((jadpo_std::locale_ordinal(locale)?, words.clone())))
             .collect(),
+        store: None,
     }
 }
 

@@ -137,6 +137,7 @@ pub fn json(run: &Run) -> Json {
                     }),
             ),
         ),
+        ("pagesNotOpened", Json::from(run.unopened)),
         (
             "alerts",
             Json::array(run.alerts.iter().map(|alert| {
@@ -243,7 +244,7 @@ fn test(order: usize, result: &TestResult, repeat: Option<(usize, &FaultInfo)>) 
             Detail::Assertion(assertion) => (assertion_json(assertion), Json::Null, Json::Null),
             Detail::Failure(info) => (Json::Null, failure_json(info), Json::Null),
             Detail::Fault(info) => (Json::Null, Json::Null, fault_json(info, repeat)),
-            Detail::Fake(_) | Detail::Recording(_) | Detail::Generated(_) => {
+            Detail::Fake(_) | Detail::Recording(_) | Detail::Generated(_) | Detail::Page(_) => {
                 (Json::Null, Json::Null, Json::Null)
             }
         };
@@ -303,6 +304,14 @@ fn test(order: usize, result: &TestResult, repeat: Option<(usize, &FaultInfo)>) 
             ]),
             _ => Json::Null,
         };
+        let page = match &failure.detail {
+            Detail::Page(info) => Json::object([
+                ("name", Json::from(&info.page)),
+                ("outcome", Json::from(info.outcome)),
+                ("message", Json::from(&info.subject)),
+            ]),
+            _ => Json::Null,
+        };
         entries.push((
             "failure".to_string(),
             Json::object([
@@ -322,6 +331,7 @@ fn test(order: usize, result: &TestResult, repeat: Option<(usize, &FaultInfo)>) 
                 ("fake", fake),
                 ("recording", recording),
                 ("generated", generated),
+                ("page", page),
                 (
                     "delivery",
                     failure.delivery.as_ref().map_or(Json::Null, |delivery| {
@@ -596,6 +606,10 @@ pub fn schema() -> Json {
                     "Each test that failed, in the order it ran; with --full, every test that ran",
                 ),
                 (
+                    "pagesNotOpened",
+                    "How many tests of a page's report weren't run, as this machine has no Chrome to open a page in",
+                ),
+                (
                     "alerts",
                     "What passed but should change: each recording of a prompt's answer the run read that was made from another version of the prompt, { kind: recording_stale, file, prompt, name, recorded (the version it was made from), now (the prompt's version now), next (the command that records it again) }",
                 ),
@@ -722,6 +736,10 @@ pub fn schema() -> Json {
                 (
                     "generated",
                     "For a generated test that failed: the route it tests, the request whose answer broke the route's API document (its first line), what it does, what the document says it is answered with and what it was answered with",
+                ),
+                (
+                    "page",
+                    "For the test of a page's report that failed: { name (the page), outcome (went_wrong, not_followed when the report no longer fits the page, or unreadable), message }",
                 ),
                 (
                     "delivery",

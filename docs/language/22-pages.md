@@ -736,6 +736,9 @@ those it can't work without: who is signed in, what a browser
 None follows anyone from one site to another. If a component of yours keeps
 something else on someone's device, you may have to ask them first.
 
+[Analytics](16-built-in-services.md#analytics) keeps nothing on anyone's device
+either, and a browser that asks not to be tracked is only counted.
+
 ## Leaving for another site
 <!-- topic: leaving-for-another-site -->
 
@@ -2523,7 +2526,7 @@ action show_voyage(voyage_id: Voyage.id) -> VoyageView {
 }
 ```
 
-```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden migrate=initial
+```jadpo check project=ferry file=domains/sailings/routes/api_voyages.jadpo hidden
 use sailings/entities { Voyage }
 use sailings/types { VoyageRow, VoyageView }
 use sailings/actions { list_voyages, show_voyage }
@@ -2657,7 +2660,7 @@ The initials come from the fields that the photo's own words write, so
 `timeline:` shows the stages a record has been through, each with when it was.
 A journey can have one, and so can a page about one record:
 
-```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo
+```jadpo check project=ferry file=domains/sailings/journeys/sail_across.jadpo migrate=initial
 use sailings/entities { Voyage }
 use sailings/types { VoyageView }
 
@@ -6026,6 +6029,22 @@ hidden](17-debugging-and-review.md#a-pages-report) says which. The same fault is
 reported once, not once a visitor. A refusal the app meant, such as "that time
 is taken", isn't reported.
 
+[A page with a script](#pages-with-a-script) also reports what goes wrong in the
+browser: that script or a component's stopping with an error, and an answer
+arriving that is older than the one on the page. The report has two halves. The
+browser says what was pressed, which answers arrived and in what order, and its
+time zone, language and size. The server adds [what it had sent the
+page](17-debugging-and-review.md#what-the-browser-saw). An error of a browser
+extension's isn't reported.
+
+It also reports a page that is wrong though every answer succeeded: a component
+that still shows what it did before, a box that lost what was saved, or an answer
+that was out of date ([how it
+tells](17-debugging-and-review.md#a-page-that-is-wrong-though-nothing-failed)).
+`jadpo replay` opens the page in Chrome on your machine and does it again, and
+`jadpo test new --from-event` [keeps it as a
+test](17-debugging-and-review.md#keeping-a-browsers-report-as-a-test).
+
 Set `JADPO_RECORD_FAILING_REQUESTS=false` to turn reports off, or `true` to
 record refusals too. [A page's report](17-debugging-and-review.md#a-pages-report)
 says what is in one and how to replay it.
@@ -6057,11 +6076,13 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 10 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 16 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | The component's script, `/_jadpo/<domain>-<name>-<hash>.js` | Kept the same way. Its comments are sent too. |
 | `script-src` in its policy, with each file's hash | Those files run and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |
 | `jadpo-page`, a header with the release's hash | The script takes in only a page Jadpo drew, and loads one from a newer release whole. |
+| `jadpo-sent`, a header with an id, a time, a digest of the data and how often the page checks itself, also on the script's element | If something goes wrong in the browser, [its report](#when-a-page-goes-wrong) says which answers the page had. The page sends the first id back as `jadpo-seen`. |
+| `jadpo-check`, a header the script sends | It marks a request for another copy, made only to compare with the page. |
 | `jadpo-unsettled`, a header on some refusals | What was pressed may still be done, so pressing again sends the same key. |
 
 **When the page brings itself up to date,** the person keeps their place, the

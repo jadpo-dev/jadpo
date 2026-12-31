@@ -45,6 +45,7 @@ mod ai_providers;
 mod ai_record;
 mod ai_steps;
 mod ai_stream;
+mod analytics;
 mod any_object;
 mod app_changes;
 mod app_packages;

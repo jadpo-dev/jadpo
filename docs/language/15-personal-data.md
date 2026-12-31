@@ -336,6 +336,9 @@ public type ChargeRequest = Input {
 - **An installed package published before labels** keeps working: a
   field it left unlabelled counts as one that may hold personal data.
 
+[Analytics](16-built-in-services.md#analytics) never records what a field was
+given, marked or not: only that it was filled in.
+
 ## The person
 <!-- topic: person-entities (was the-person) -->
 

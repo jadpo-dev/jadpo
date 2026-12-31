@@ -187,6 +187,24 @@ fn cleanup_union_includes_ai_only_and_schedule_only_stores_without_prompt_trigge
     assert!(!calls.iter().any(|sql| sql == EXPIRED_KEYS));
 }
 
+/// What pages with a script were sent is deleted in its store an hour on
+/// (chunk PG16).
+#[test]
+fn what_pages_were_sent_is_deleted_where_it_is_kept() {
+    let executor = OnlyState {
+        places: crate::Places::default(),
+        plan: SchedulesPlan {
+            page_answers: Some("main".into()),
+            ..SchedulesPlan::default()
+        },
+    };
+    let host = Deleting::new(false, false);
+    let ticked = crate::block_on(tick(&executor, &host, 0)).unwrap();
+    assert!(ticked.problems.is_empty(), "{ticked:?}");
+    let calls = host.calls.borrow();
+    assert!(calls.iter().any(|sql| sql == crate::http::browser::OLD));
+}
+
 /// The calls `ai: { keep_content: }` keeps are deleted in their store once
 /// `keep:` has passed (chunk K6), and no store without them is asked.
 #[test]

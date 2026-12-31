@@ -974,7 +974,7 @@ fn collate(nodes: &mut [Node]) {
 /// `json_each(a) AS "key"`, its items `"key"."value"`. An `unnest` of
 /// several arrays reads them side by side, each after the first joined to
 /// it by position: `unnest(a, b) AS "o"("id", "event")` is `json_each(a)
-/// AS "o" JOIN json_each(b) AS "o_2" ON "o_2"."key" = "o"."key"`, its
+/// AS "o" CROSS JOIN json_each(b) AS "o_2" ON "o_2"."key" = "o"."key"`, its
 /// `"o"."event"` read as `"o_2"."value"`. A cast of a parameter to an
 /// array is left out, as every cast to a type a column holds is.
 fn unnest(
@@ -1075,6 +1075,11 @@ fn unnest(
         each.push((alias.clone(), first_param));
         for (place, (param, column)) in params.iter().zip(&columns).enumerate().skip(1) {
             let other = format!("{alias}_{}", place + 1);
+            // `CROSS` keeps them in this order. Left to choose, SQLite may
+            // read every other array before the first, which is all that
+            // pairs them, and so look at every item of each with every
+            // item of all the others.
+            replacement.push(Node::word("CROSS"));
             replacement.push(Node::word("JOIN"));
             replacement.extend(each_of(*param, " "));
             replacement.extend([
@@ -2400,7 +2405,7 @@ mod tests {
         .expect("translated");
         assert_eq!(
             insert.sql,
-            "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\") SELECT \"o\".\"value\", \"o_2\".\"value\", \"o_3\".\"value\", ?4 FROM json_each(?1) AS \"o\" JOIN json_each(?2) AS \"o_2\" ON \"o_2\".\"key\" = \"o\".\"key\" JOIN json_each(?3) AS \"o_3\" ON \"o_3\".\"key\" = \"o\".\"key\""
+            "INSERT INTO \"jadpo_outbox\" (\"id\", \"event\", \"payload\", \"emitted_at\") SELECT \"o\".\"value\", \"o_2\".\"value\", \"o_3\".\"value\", ?4 FROM json_each(?1) AS \"o\" CROSS JOIN json_each(?2) AS \"o_2\" ON \"o_2\".\"key\" = \"o\".\"key\" CROSS JOIN json_each(?3) AS \"o_3\" ON \"o_3\".\"key\" = \"o\".\"key\""
         );
     }
 

@@ -53,6 +53,8 @@ fn stores(plan: &SchedulesPlan) -> Vec<String> {
     stores.extend(plan.parked.iter().cloned());
     stores.extend(plan.ai_usage.iter().cloned());
     stores.extend(plan.ai_content.iter().map(|(store, _)| store.clone()));
+    stores.extend(plan.page_answers.iter().cloned());
+    stores.extend(plan.analytics.iter().cloned());
     stores.extend(plan.steps.iter().cloned());
     stores.sort();
     stores.dedup();
@@ -163,6 +165,7 @@ pub(super) async fn run(
             parked,
             ai_usage,
             ai_content,
+            page_answers,
             answers,
             step_records,
             ..
@@ -211,6 +214,13 @@ pub(super) async fn run(
                 ai_content,
             ));
         }
+        if plan.page_answers.as_ref() == Some(&store) {
+            tasks.push((
+                crate::http::browser::OLD,
+                now.saturating_sub(crate::http::browser::KEPT_MS),
+                page_answers,
+            ));
+        }
         if plan.steps.contains(&store) {
             let before = now.saturating_sub(crate::unfinished::ANSWERS_KEPT_MS);
             tasks.push((crate::unfinished::OLD_ANSWERS, before, answers));
@@ -246,6 +256,22 @@ pub(super) async fn run(
                 Err(error) => {
                     complete = false;
                     ticked.problems.push((store.clone(), error));
+                }
+            }
+        }
+        if plan.analytics.as_ref() == Some(&store) {
+            if budget.spent() {
+                complete = false;
+            } else {
+                match crate::analytics::hourly(host, database, now).await {
+                    Ok(cleared) => {
+                        ticked.deleted.analytics += cleared.events + cleared.totals;
+                        complete &= cleared.done;
+                    }
+                    Err(error) => {
+                        complete = false;
+                        ticked.problems.push((store.clone(), error));
+                    }
                 }
             }
         }

@@ -376,6 +376,7 @@ mod tests {
                 })
                 .collect(),
             alerts: Vec::new(),
+            unopened: 0,
             elapsed: Duration::ZERO,
         }
     }

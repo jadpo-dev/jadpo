@@ -1307,6 +1307,92 @@ pub static COMMANDS: &[Command] = &[
         run: commands::ai,
     },
     Command {
+        name: "analytics",
+        synonyms: &["stats"],
+        group: "Production",
+        summary: "Show what people do",
+        description: "Shows what the app answered (Built-in services, \"Analytics\"): how far people got \
+                      in each journey, what they were refused and how often, which routes are slow, \
+                      and which numbers really changed. It names the days, and says when visits are \
+                      not exact. `--by release` holds one release against another, and `--by \
+                      client` one kind of client. `visits` lists the latest visits, each thing in \
+                      order, or with `--code` those that met one refusal. It only reads, and \
+                      nothing it reads holds a name, an address or an answer. The database is \
+                      the one the store's connection's setting gives, a running jadpo dev's, or \
+                      the one --url names. Times are in UTC. A D1 store's database is the local \
+                      D1 under .jadpo/d1/, or with --remote its database on Cloudflare.",
+        arguments: &[Argument {
+            name: "what",
+            description: "visits, for the latest visits",
+            required: false,
+            values: Values::Fixed(&[Value {
+                name: "visits",
+                description: "The latest visits, each thing in order",
+            }]),
+        }],
+        flags: &[
+            Flag {
+                name: "--days",
+                value: Some("days"),
+                description: "How many days, today the last (7)",
+                values: &[],
+            },
+            Flag {
+                name: "--by",
+                value: Some("what"),
+                description: "Split by release or by client",
+                values: &[
+                    Value {
+                        name: "release",
+                        description: "Each release beside the others",
+                    },
+                    Value {
+                        name: "client",
+                        description: "Each kind of client",
+                    },
+                ],
+            },
+            Flag {
+                name: "--code",
+                value: Some("code"),
+                description: "For visits: those that met this refusal",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database they are in",
+                values: &[],
+            },
+            Flag {
+                name: "--remote",
+                value: None,
+                description: "A D1 store's database on Cloudflare",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "See the last 7 days",
+                command: "jadpo analytics",
+            },
+            Example {
+                description: "Hold a release against the one before",
+                command: "jadpo analytics --by release",
+            },
+            Example {
+                description: "Follow the visits that met a refusal",
+                command: "jadpo analytics visits --code rate_limited",
+            },
+        ],
+        arguments_rule: &rule::CLI_ANALYTICS_ARGUMENTS,
+        raises: &[
+            &rule::ANALYTICS_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::analytics,
+    },
+    Command {
         name: "api",
         synonyms: &[],
         group: "Change safely",

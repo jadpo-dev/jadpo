@@ -1935,6 +1935,7 @@ async fn stepped(
                 ]);
                 answered.status = 303;
                 answered.body = Vec::new();
+                crate::analytics::reached(ctx, crate::analytics::FINISHED);
                 return answered;
             }
             // What was refused is over, and sending it again is a new try.
@@ -2071,6 +2072,11 @@ async fn stepped(
     let Some(body) = drawing.draw(reader, &choices) else {
         return refused(cant(request_id));
     };
+    let step = match drawing.at {
+        At::Check => Some(crate::analytics::CHECK),
+        At::Step(at) => form.steps.get(at).map(|step| step.name.as_str()),
+    };
+    crate::analytics::reached(ctx, step.unwrap_or_default());
     let response = Response {
         status: drawing.status,
         code: drawing.code,

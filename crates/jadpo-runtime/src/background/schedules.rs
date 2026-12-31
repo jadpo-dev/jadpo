@@ -429,6 +429,10 @@ pub struct Deleted {
     /// Calls `ai: { keep_content: }` kept, once `keep:` had passed (chunk
     /// K6).
     pub ai_content: u64,
+    /// What pages with a script were sent, an hour on (chunk PG16).
+    pub page_answers: u64,
+    /// The app's analytics, past the time each is kept (chunk AN3).
+    pub analytics: u64,
 }
 
 /// How many queue messages one tick kept as events, dropped as repeats,

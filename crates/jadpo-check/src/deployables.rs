@@ -855,6 +855,12 @@ pub enum Via {
     /// It checks the requests it answers for bots through it, the
     /// connection `bot_check:` names (area 16, "Bot protection"; chunk C5).
     BotChecks,
+    /// It keeps what its pages with a script are sent there for an hour, for
+    /// a report of what goes wrong in a browser (area 22, "When a page goes
+    /// wrong"; chunk PG16).
+    PageAnswers,
+    /// It keeps its analytics there (area 16, "Analytics"; chunk AN1).
+    Analytics,
 }
 
 impl Via {
@@ -882,6 +888,8 @@ impl Via {
                 "by keeping its queries' results there and clearing them as it writes".to_string()
             }
             Via::BotChecks => "by checking the requests it answers for bots".to_string(),
+            Via::PageAnswers => "by keeping what its pages are sent there for an hour".to_string(),
+            Via::Analytics => "by keeping its analytics there".to_string(),
         }
     }
 }
@@ -1100,6 +1108,23 @@ fn reach(
         && let Some(checking) = &crate::bot_check::settings(db, project).connection
     {
         connection(&mut out, checking, Via::BotChecks);
+    }
+    // What it sends a page with a script is kept for an hour (chunk PG16).
+    if let Some(store) = crate::page_script::store(db, project)
+        && crate::page_script::sent(db, project, |route| {
+            let groups = crate::routes::groups(db, project);
+            groups
+                .routes()
+                .any(|(group, held)| held.label() == route && deployable.serves(&group.api))
+        })
+    {
+        connection(&mut out, &store, Via::PageAnswers);
+    }
+    // What it answers is counted, in the app's own database (chunk AN1).
+    if !deployable.serves.is_empty()
+        && let Some(store) = crate::analytics::store(db, project)
+    {
+        connection(&mut out, &store, Via::Analytics);
     }
     let packages = &crate::connections::package_connections(db, project).connections;
     if deployable.runs.subscribers {

@@ -58,6 +58,17 @@ pub struct SchedulesPlan {
     /// the tick deletes it (area 21, "Prompts and answers in logs"; chunk
     /// K6); `None` when nothing is kept.
     pub ai_content: Option<(String, u64)>,
+    /// The store what pages with a script were sent is kept in
+    /// (`jadpo_page_answers`), whose rows the tick deletes after an hour
+    /// (area 22, "When a page goes wrong"; chunk PG16); `None` when the app
+    /// has no such page.
+    #[serde(default)]
+    pub page_answers: Option<String>,
+    /// The store an app with `analytics: true` keeps its analytics in
+    /// (`jadpo_analytics_totals`), which the tick adds up and clears (area
+    /// 16, "Analytics"; chunk AN3); `None` for one without.
+    #[serde(default)]
+    pub analytics: Option<String>,
     /// What ticks a native deployable, `schedules: { trigger: }` (area 12,
     /// question 16; chunk 8.2g): the server's own timer, or another
     /// scheduler running its `tick` command. `jadpo dev` ticks on its
@@ -106,6 +117,8 @@ impl SchedulesPlan {
             || !self.steps.is_empty()
             || self.parked.is_some()
             || self.ai_usage.is_some()
+            || self.page_answers.is_some()
+            || self.analytics.is_some()
     }
 
     /// The shortest `every:`, in milliseconds: how often a host's own

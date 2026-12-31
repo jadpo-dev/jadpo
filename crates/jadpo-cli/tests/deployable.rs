@@ -2032,6 +2032,53 @@ fn a_deployable_reports_each_fault_on_a_page_once() {
     super::page_reports::replays_each(&root, &reports, &text);
 }
 
+/// Analytics compiled (area 16, "Analytics"; chunk AN1): with nothing written
+/// but the line, a deployable keeps what it answered, after it answered.
+#[test]
+fn a_deployable_keeps_what_it_answered() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/deployable/analytics");
+    super::sockets::write_at(&root, &super::analytics::deployed_files("native"));
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("analytics").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    super::drawn_people::changed(&url, &super::page_reports::repairs());
+    let (mut child, lines) = start(
+        &root.join("build/target/workshop/workshop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    for (method, path) in super::analytics::asked() {
+        let mut headers = vec![("Host", address)];
+        headers.extend(super::analytics::ASKED_WITH);
+        let (status, _, text) = exchanged_with(address, method, &path, &headers, "");
+        assert_eq!(status, 200, "{method} {path}: {text}");
+    }
+    super::analytics::kept_by_a_deployable(&url);
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+}
+
 /// A button that leaves for a payment site (area 22, "Leaving for another
 /// site"; chunk PG11), compiled: as on `jadpo dev` (`drawn_payments.rs`).
 #[test]
