@@ -3894,6 +3894,20 @@ test's end (`hold`); one of its tests plants a fault of each kind. In a
 component's template, `journeys/components/read_aloud.rs` finds what has no words
 among the elements `template.rs` reads.
 
+**A result shown at once** (area 22, "Showing the result at once"; chunk PG20).
+`journeys/at_once.rs` holds `show_at_once:` to the fields of the page's output.
+`http/pages.rs` (`after`, `record_after`) changes those fields in the route's
+answer and draws the row, card or record from it once more, in a
+`<template data-then="<button>">` beside it. `page.js` puts that in place as the
+button is pressed (`foretell`), over `latest`, the page as the server last drew
+it, so every answer starts again from what the server says and puts back only
+the presses still on their way. These share the queue of presses kept offline.
+A press of a `keep_offline:` button has its key kept for 8 days (`Guard::keep_ms`),
+chosen from the plan and never by what a client sends. Proved by
+`crates/jadpo-runtime/tests/page_script/page.test.mjs`, and in
+`crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
+`drawn_lists.rs`.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each

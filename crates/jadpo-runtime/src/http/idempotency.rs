@@ -16,10 +16,10 @@
 //!   when the request's digest matches, 422 `idempotency_key_reused` when
 //!   it doesn't.
 //! - After the action, its response is written over the claim, kept for 24
-//!   hours: a success in the action's own transaction, before it commits;
-//!   a failure the action returned (whose writes were rolled back) in one
-//!   statement of its own. `unavailable`, a fault or a passed deadline
-//!   stores nothing and drops the claim, in one statement of its own, so a
+//!   hours, or 8 days for a press a page may keep for later: a success in
+//!   the action's own transaction, before it commits; a failure the action
+//!   returned (whose writes were rolled back) in one statement of its own.
+//!   `unavailable`, a fault or a passed deadline stores nothing and drops the claim, in one statement of its own, so a
 //!   retry runs again.
 //! - A lookup ignores a row past its `kept_until`; deleting such rows comes
 //!   with the runtime's minute tick (area 12, roadmap chunk 6.2).
@@ -57,6 +57,21 @@ pub struct Guard {
     /// When the request started, in milliseconds since the epoch: the
     /// claim's `stored_at`, which names this request's claim.
     pub at: i64,
+    /// How long its response is kept, in milliseconds.
+    pub keep_ms: i64,
+}
+
+/// How long the response to a press the page may keep for later is kept
+/// (area 22, "Pressing with no connection"): a day longer than the page
+/// keeps the press, so none is ever done twice.
+const LATE_PRESS_KEEP_MS: i64 = 8 * IDEMPOTENCY_KEEP_MS;
+
+/// How long a response is kept for its key; `late` for such a press.
+pub(crate) fn keep_ms(late: bool) -> i64 {
+    match late {
+        true => LATE_PRESS_KEEP_MS,
+        false => IDEMPOTENCY_KEEP_MS,
+    }
 }
 
 /// The key a request sends: `Ok(None)` without one, `Err(())` when it
@@ -432,7 +447,7 @@ pub fn store_params(guard: &Guard, response: &Response) -> Vec<SqlValue> {
         micros(guard.at),
         SqlValue::Int2(i16::try_from(response.status).unwrap_or(i16::MAX)),
         SqlValue::Json(serde_json::Value::Object(kept).to_string()),
-        micros(guard.at.saturating_add(IDEMPOTENCY_KEEP_MS)),
+        micros(guard.at.saturating_add(guard.keep_ms)),
     ]
 }
 
@@ -453,7 +468,7 @@ pub fn answer_params(guard: &Guard, status: u16, args: String) -> Vec<SqlValue> 
         micros(guard.at),
         SqlValue::Int2(i16::try_from(status).unwrap_or(i16::MAX)),
         SqlValue::Json(serde_json::Value::Object(kept).to_string()),
-        micros(guard.at.saturating_add(IDEMPOTENCY_KEEP_MS)),
+        micros(guard.at.saturating_add(guard.keep_ms)),
     ]
 }
 

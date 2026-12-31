@@ -2805,6 +2805,7 @@ async fn run_with_caller(
                         secrets.as_ref(),
                     ),
                     at: ctx.now(),
+                    keep_ms: idempotency::keep_ms(ctx.late_press()),
                 });
             }
             (Some(key), None) => client_key = Some((scope, key)),

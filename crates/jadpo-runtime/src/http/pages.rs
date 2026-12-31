@@ -7,8 +7,9 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, ButtonLook, PageButton, PageCard, PageField, PageLayout, PageLeave,
-    PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage, SITE_ICONS, page_class,
+    AppPicture, BESIDE, ButtonLook, PageAtOnce, PageBecomes, PageButton, PageCard, PageField,
+    PageLayout, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage,
+    SITE_ICONS, page_class,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_std::{HttpMethod, LocalePlan, email::escape_html};
@@ -280,6 +281,7 @@ pub(super) async fn answer(
         listed: &listed,
         sites: &sites,
         offered: offered.as_ref(),
+        foretold: false,
         people: &people,
         user: user.as_ref(),
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),
@@ -388,9 +390,9 @@ pub(super) async fn shared_photo(
 /// makes pressing it twice do it once, and the session's CSRF token.
 pub(super) const PRESS: &str = "_press";
 /// Where a button of a list's row says it is, in place of a stage.
-const EACH: &str = "each";
+pub(super) const EACH: &str = "each";
 /// Where a button of a board's card says it is.
-const CARD: &str = "card";
+pub(super) const CARD: &str = "card";
 /// What a row's button is about: each placeholder the row fills, after its
 /// name.
 const ROW: &str = "_row.";
@@ -599,6 +601,7 @@ async fn pressed(
         body: input.map(|_| body),
         key: field(KEY),
         csrf: field(CSRF),
+        late: button.keep_offline,
     };
     let (mut answered, cookies) =
         match called_with_kept(app, executor, ctx, request, request_id, &calling).await {
@@ -766,6 +769,8 @@ pub(super) struct Calling<'a> {
     pub body: Option<Vec<u8>>,
     pub key: Option<&'a str>,
     pub csrf: Option<&'a str>,
+    /// Whether it is of a press the page may have kept, to send later.
+    pub late: bool,
 }
 
 /// What the route answers, given what the browser keeps, and the cookies
@@ -812,8 +817,10 @@ pub(super) async fn called_with_kept(
             call.headers
                 .extend(value.map(|value| (name.to_string(), value.to_string())));
         }
+        ctx.set_late_press(calling.late);
         let answered =
             crate::boxed(|| limited_request(app, executor, ctx, &call, request_id, found)).await;
+        ctx.set_late_press(false);
         let over = kept::over(
             app.table,
             calling.address,
@@ -1226,6 +1233,7 @@ pub(super) async fn read_by(
 const NOT_FOR_YOU: (u16, &str, &str) = (403, "not_permitted", "This page isn't for your account.");
 
 /// What a page is drawn with besides its route's answer.
+#[derive(Clone)]
 pub(super) struct Shown<'a> {
     pub page: &'a PagePlan,
     /// The records the app draws itself.
@@ -1256,6 +1264,20 @@ pub(super) struct Shown<'a> {
     /// The same for the button just pressed, when some of its answers depend
     /// on others.
     offered: Option<&'a Listed>,
+    /// Whether this is what a press will do, drawn before anyone presses it.
+    foretold: bool,
+}
+
+impl Shown<'_> {
+    /// The same page, drawn as a press will leave it.
+    fn ahead(&self) -> Self {
+        Shown {
+            foretold: true,
+            refused: None,
+            offered: None,
+            ..self.clone()
+        }
+    }
 }
 
 /// `response`, the page's route's answer, drawn. The headers the
@@ -1272,6 +1294,9 @@ fn drawn(
         let drawn = locales.and_then(|plan| body(app, shown, &response.body, locale, plan));
         match drawn {
             Some(mut drawn) => {
+                let after =
+                    locales.and_then(|plan| record_after(app, shown, &response.body, locale, plan));
+                drawn.inside.push_str(&after.unwrap_or_default());
                 // Nothing was refused when there is only more to ask.
                 if let Some(refused) = shown.refused.filter(|refused| refused.sent()) {
                     let sent = &refused.response;
@@ -1821,13 +1846,14 @@ fn press(
         (false, Some(_)) => " data-leaves",
         (false, None) => "",
     };
+    let now = button.at_once.as_ref().map_or("", |_| " data-now");
     // The answer the page's address holds, once someone chooses another.
     let mut opens = button.fields.iter().filter(|_| about.is_empty());
     let opens = opens.find(|asked| forms::starts_first(asked));
     let opens = opens.map_or(String::new(), |asked| {
         format!(" data-opens=\"{}\"", escape_html(&asked.name))
     });
-    let how = format!("{how}{opens}");
+    let how = format!("{how}{now}{opens}");
     let mut out = String::new();
     let mut again = false;
     let mut held = String::new();
@@ -2012,6 +2038,99 @@ pub(super) fn row_buttons(
         true => beside,
         false => format!("<div class=\"buttons\">{beside}{dialogs}</div>"),
     })
+}
+
+/// What each of `buttons` that shows its result straight away will make of
+/// the row or the card `row`, `drawn` with what that changes: the page's
+/// script puts one in place of the row as its button is pressed, until the
+/// server has answered. Nothing in one is drawn ahead again.
+pub(super) fn after(
+    shown: &Shown<'_>,
+    buttons: &[PageButton],
+    stage: &str,
+    row: Row<'_>,
+    holds: Row<'_>,
+    drawn: &dyn Fn(&Shown<'_>, &serde_json::Value) -> Option<String>,
+) -> Option<String> {
+    let mut out = String::new();
+    if shown.foretold {
+        return Some(out);
+    }
+    for button in buttons {
+        let offered = match &button.at {
+            Some((held, stages)) => match field(holds.item, held)? {
+                Value::Variant(at) => stages.iter().any(|stage| **stage == *at.name),
+                _ => return None,
+            },
+            None => true,
+        };
+        let blocked = match &button.needs {
+            Some(needs) => !met(needs, row.item)?,
+            None => false,
+        };
+        let Some(at_once) = button.at_once.as_ref().filter(|_| offered && !blocked) else {
+            continue;
+        };
+        let html = match becomes(at_once, row.sent) {
+            Some(sent) => drawn(&shown.ahead(), &sent)?,
+            None => String::new(),
+        };
+        out.push_str(&then(stage, button, &html));
+    }
+    Some(out)
+}
+
+/// The same for the page's own record, whose heading may change too.
+fn record_after(
+    app: &App<'_>,
+    shown: &Shown<'_>,
+    answered: &[u8],
+    locale: u32,
+    plan: &LocalePlan,
+) -> Option<String> {
+    let (_, stage) = stage(app, shown.page, answered)?;
+    let mut out = String::new();
+    let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
+    for button in &stage.buttons {
+        if let Some(sent) = button
+            .at_once
+            .as_ref()
+            .filter(|_| button.shown_to(shown.people))
+            .and_then(|at_once| becomes(at_once, &sent))
+        {
+            let sent = sent.to_string();
+            let held = body(app, &shown.ahead(), sent.as_bytes(), locale, plan)?;
+            let html = format!("<h1>{}</h1>{}", held.title, held.inside);
+            out.push_str(&then(&stage.name, button, &html));
+        }
+    }
+    Some(out)
+}
+
+/// What the page's script finds by the button it is for.
+fn then(stage: &str, button: &PageButton, html: &str) -> String {
+    format!(
+        "<template data-then=\"{stage}.{}\">{html}</template>",
+        button.name
+    )
+}
+
+/// `sent` with what `at_once` changes of it; `None` once it is gone.
+fn becomes(at_once: &PageAtOnce, sent: &serde_json::Value) -> Option<serde_json::Value> {
+    let PageAtOnce::Fields(fields) = at_once else {
+        return None;
+    };
+    let mut sent = sent.clone();
+    let held = sent.as_object_mut()?;
+    for (field, becomes) in fields {
+        let value = match becomes {
+            PageBecomes::Nothing => serde_json::Value::Null,
+            PageBecomes::Bool(yes) => (*yes).into(),
+            PageBecomes::Variant(name) => name.as_str().into(),
+        };
+        held.insert(field.clone(), value);
+    }
+    Some(sent)
 }
 
 /// Whether what a button waits for is so, of the record or of every row of

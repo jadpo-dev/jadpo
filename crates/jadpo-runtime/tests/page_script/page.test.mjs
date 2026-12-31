@@ -1095,6 +1095,176 @@ test('kept presses are tidied away when the session they were made in has gone',
   }
 });
 
+// A list whose buttons show what they do at once: pressing one packs its row,
+// or takes it away when it is `gone`. `keep` keeps a press for later too.
+function packing({ keep = false, gone = false, csrf = '', hold = 0 } = {}) {
+  const held = { away: false, refuses: [], packed: [], keys: [], hold, turn: 0 };
+  const row = (id, at, packed, then) => `<li><span id="row-${at}">${id} ${packed ? 'packed' : 'to pack'}</span><form method="post" data-now${keep ? ' data-keep' : ''}><input type="hidden" name="_key" value="${id}-${held.turn}">${csrf && `<input type="hidden" name="_csrf" value="${csrf}">`}<input type="hidden" name="_row.id" value="${id}"><button type="submit" name="_press" value="each.pack" aria-describedby="row-${at}">Pack ${id}</button></form>${then}</li>`;
+  held.rows = () => ['a', 'b', 'c'].filter((id) => !gone || !held.packed.includes(id)).map((id, at) => row(id, at, held.packed.includes(id), `<template data-then="each.pack">${gone ? '' : row(id, at, true, '')}</template>`)).join('');
+  held.draws = ({ method, body }, response) => {
+    if (held.away) { response.destroy(); return; }
+    const live = ` data-press${csrf && ` data-csrf="${csrf}"`}`;
+    const list = () => `<input id="note" name="note"><ul>${held.rows()}</ul>`;
+    if (method !== 'POST') { drawn(response, list(), { live }); return; }
+    const sent = new URLSearchParams(body);
+    const id = sent.get('_row.id');
+    setTimeout(() => {
+      held.turn += 1;
+      held.keys.push(sent.get('_key'));
+      if (held.refuses.includes(id)) { drawn(response, list(), { status: 409, above: refused('No room'), live }); return; }
+      if (!held.packed.includes(id)) held.packed.push(id);
+      drawn(response, list(), { live });
+    }, held.hold);
+  };
+  return held;
+}
+const ROWS = '[...document.querySelectorAll("li>span")].map((el) => el.textContent).join()';
+const pack = (id) => `[...document.querySelectorAll('button[name=_press]')].find((el) => el.textContent === 'Pack ${id}').click()`;
+
+test('what a press does is shown before the server has answered, and stays once it has', async () => {
+  const held = packing({ hold: 400 });
+  await on(held.draws, async (tab) => {
+    await tab.click('#note');
+    await tab.type('mine');
+    await tab.see(pack('a'));
+    assert.equal(await tab.see(ROWS), 'a packed,b to pack,c to pack');
+    await tab.see(pack('b'));
+    assert.equal(await tab.see(ROWS), 'a packed,b packed,c to pack');
+    assert.deepEqual(held.packed, []);
+    // Pressed again before the answer, it isn't sent again.
+    await tab.see(pack('a'));
+    // The first answer says nothing of the second press, which is still shown.
+    await until(() => held.packed.length === 1, 'the first');
+    await wait(100);
+    assert.equal(await tab.see(ROWS), 'a packed,b packed,c to pack');
+    await until(() => held.packed.length === 2, 'the second');
+    await tab.sees("!document.querySelector('[data-foretold]')");
+    assert.equal(await tab.see(ROWS), 'a packed,b packed,c to pack');
+    assert.equal(held.keys.length, 2);
+    assert.equal(await tab.see(value('note')), 'mine');
+    assert.equal(await tab.see('sessionStorage.length'), 0);
+    assert.equal(tab.loads(), 1);
+  });
+});
+
+test('a press the server refuses is put back, and each says what was refused', async () => {
+  const held = packing({ hold: 100 });
+  held.refuses = ['a', 'b'];
+  await on(held.draws, async (tab) => {
+    for (const id of ['a', 'b', 'c']) await tab.see(pack(id));
+    assert.equal(await tab.see(ROWS), 'a packed,b packed,c packed');
+    await until(() => held.packed.length === 1, 'the last');
+    await tab.sees("!document.querySelector('[data-foretold]')");
+    assert.equal(await tab.see(ROWS), 'a to pack,b to pack,c packed');
+    const why = "[...document.querySelectorAll('.refused')].map((el) => el.innerText).join('|')";
+    assert.equal(await tab.see(why), 'Pack b\nNo room|Pack a\nNo room');
+    // They are gone once something else is pressed.
+    held.refuses = [];
+    await tab.see(pack('a'));
+    await tab.sees("!document.querySelector('.refused')");
+    await until(() => held.packed.length === 2, 'the press');
+  });
+});
+
+test('a press that is not kept is taken back when nothing answers, and is the same press again', async () => {
+  const held = packing();
+  await on(held.draws, async (tab) => {
+    held.away = true;
+    await tab.see(pack('a'));
+    await tab.sees(`${SAID} === '${WORDS.lost}'`);
+    assert.equal(await tab.see(ROWS), 'a to pack,b to pack,c to pack');
+    held.away = false;
+    await tab.see(pack('a'));
+    await until(() => held.packed.length === 1, 'the press');
+    assert.deepEqual(held.keys, ['a-0']);
+  });
+});
+
+test('one that is kept stays shown with no connection, through the page being loaded again', async () => {
+  const held = packing({ keep: true });
+  await on(held.draws, async (tab) => {
+    held.away = true;
+    await tab.see(pack('b'));
+    await tab.sees(`${SAID} === '${WORDS.waiting}'`);
+    assert.equal(await tab.see(ROWS), 'a to pack,b packed,c to pack');
+    assert.equal(await tab.see("document.querySelectorAll('[data-unsure]').length"), 1);
+    held.away = false;
+    held.hold = 500;
+    await tab.loaded(async () => {
+      tab.see('location.reload()').catch(() => {});
+      await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
+    });
+    assert.equal(await tab.see(ROWS), 'a to pack,b packed,c to pack');
+    await until(() => held.packed.length === 1, 'the press');
+    await tab.sees("!document.querySelector('[data-foretold]') && !sessionStorage.length");
+    assert.deepEqual([...new Set(held.keys)], ['b-0']);
+  }, { before: QUICK });
+});
+
+test('a row that goes leaves whoever pressed it on the one that takes its place', async () => {
+  const held = packing({ gone: true, hold: 200 });
+  await on(held.draws, async (tab) => {
+    await tab.see("document.querySelector('[aria-describedby=row-1]').focus()");
+    await tab.see(pack('b'));
+    assert.equal(await tab.see(ROWS), 'a to pack,c to pack');
+    assert.equal(await tab.see('document.activeElement.textContent'), 'c to pack');
+    await until(() => held.packed.length === 1, 'the press');
+    await tab.sees("!document.querySelector('[data-foretold]')");
+    await wait(100);
+    assert.equal(await tab.see('document.activeElement.textContent'), 'c to pack');
+  });
+});
+
+test('a page shows what its own button does at once', async () => {
+  let on_ = false;
+  const lamp = (lit) => `<p>${lit ? 'Lit' : 'Dark'}</p><form method="post" data-now><input type="hidden" name="_key" value="k-${lit}"><button type="submit" name="_press" value="actions.flip" id="flip">Flip</button></form>`;
+  await on(({ method }, response) => {
+    const answers = () => drawn(response, `${lamp(on_)}<template data-then="actions.flip"><h1>Lamp ${on_ ? 'off' : 'on'}</h1>${lamp(!on_)}</template>`, { title: `Lamp ${on_ ? 'on' : 'off'}`, live: ' data-press' });
+    if (method !== 'POST') { answers(); return; }
+    setTimeout(() => { on_ = !on_; answers(); }, 300);
+  }, async (tab) => {
+    await tab.click('#flip');
+    assert.equal(await tab.see("document.querySelector('main').innerText.replace(/\\s+/g, ' ')"), 'Lamp on Lit Flip');
+    assert.equal(on_, false);
+    await tab.sees("!document.querySelector('[data-foretold]')");
+    assert.equal(await tab.see("document.querySelector('main').innerText.replace(/\\s+/g, ' ')"), 'Lamp on Lit Flip');
+  });
+});
+
+test('a press is kept for 7 days for someone signed in, and for 20 hours with nobody', async () => {
+  const hour = 3600000;
+  for (const [csrf, hours, kept] of [['ada', 167, true], ['ada', 169, false], ['', 19, true], ['', 21, false]]) {
+    const held = packing({ keep: true, csrf, hold: 300 });
+    await on(held.draws, async (tab) => {
+      const body = new URLSearchParams({ _key: 'k', ...(csrf && { _csrf: csrf }), '_row.id': 'a', _press: 'each.pack' });
+      const press = { which: '_press each.pack _row.id=a', to: `${site}/orders/1`, at: Date.now() - hours * hour, body: String(body), tries: 0, now: true };
+      await tab.see(`sessionStorage.setItem('jadpo-kept /orders/1', ${JSON.stringify(JSON.stringify([press]))})`);
+      await tab.loaded(() => { tab.see('location.reload()').catch(() => {}); });
+      if (kept) await until(() => held.packed.length === 1, 'the press');
+      else await tab.sees(`${SAID} === '${WORDS.lost}'`);
+      assert.equal(held.packed.length, kept ? 1 : 0, `${csrf} ${hours}`);
+      await tab.sees('!sessionStorage.length');
+      assert.equal(await tab.see(ROWS), `a ${kept ? 'packed' : 'to pack'},b to pack,c to pack`);
+    });
+  }
+});
+
+test('signing out leaves nothing of what was kept on the device', async () => {
+  const held = packing({ keep: true, csrf: 'ada' });
+  const top = '<header class="site"><form method="post" action="/_jadpo/press"><button type="submit" name="_press" value="header.sign_out" id="out">Sign out</button></form></header>';
+  await on((request, response) => {
+    if (request.url === '/_jadpo/press') { response.writeHead(204).end(); return; }
+    held.draws(request, { ...response, destroy: () => response.destroy(), writeHead: (...sent) => response.writeHead(...sent), end: (html) => response.end(html.replace('<body>', `<body>${top}`)) });
+  }, async (tab) => {
+    held.away = true;
+    await tab.see(pack('a'));
+    await tab.sees(`${SAID} === '${WORDS.waiting}' && sessionStorage.length === 1`);
+    tab.see("document.getElementById('out').click()").catch(() => {});
+    await until(() => tab.call('Page.handleJavaScriptDialog', { accept: true }).then(() => true, () => false), 'being asked');
+    await tab.sees('sessionStorage.length === 0');
+  });
+});
+
 test('a lost press of one row never gives its key to another row', async () => {
   let away = true;
   const rows = () => ['a', 'b'].map((row) => keeps(row, `${row}-${asked.length}`).replace(' data-keep', '')).join('');

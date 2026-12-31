@@ -8,6 +8,7 @@
 //! lifecycle: a stage the app gains later is an error here until the page
 //! covers it.
 
+mod at_once;
 mod board;
 mod button;
 pub mod components;
@@ -54,6 +55,7 @@ pub const ITEMS: [&str; 14] = [
 ];
 
 pub use self::kept::{KeptModel, kept_records};
+pub use at_once::{AtOnce, Becomes};
 pub use board::{Board, SortModel};
 pub use button::{ButtonModel, DialogPlace, Look, Moves, moves};
 pub use components::{ComponentModel, ComponentRead, SettingValue, components_in};

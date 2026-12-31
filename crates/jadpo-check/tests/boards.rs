@@ -616,3 +616,60 @@ fn a_press_is_kept_only_where_it_stays_on_its_page() {
         "`start` is kept for later, and `goes_to:` leaves the page",
     );
 }
+
+/// `show_at_once:` says which fields change and what each becomes, or that the
+/// row goes.
+#[test]
+fn what_is_shown_at_once_is_what_the_route_returns() {
+    const RULE: &str = "journey.button_invalid";
+    let start = "start\n            at: RepairStage.waiting\n";
+    let card = |more: &str| format!("{start}            show_at_once: {more}\n");
+    let fit = "button: Button.secondary\n";
+    let row = |more: &str| format!("{fit}                show_at_once: {more}\n");
+    for good in [
+        "{ stage: RepairStage.fixing }",
+        "{ stage: RepairStage.fixing\ndue: none\ntested: true }",
+        "{ tested: false }\n            keep_offline: true",
+        "Row.gone",
+    ] {
+        assert_eq!(with(&[(BOARD, start, &card(good))]), Vec::<String>::new());
+    }
+    for good in ["{ fitted: true }", "Row.gone"] {
+        assert_eq!(with(&[(BOARD, fit, &row(good))]), Vec::<String>::new());
+    }
+    for (bad, message) in [
+        ("{ stag: RepairStage.fixing }", "`RepairRow` has no `stag`"),
+        (
+            "{ stage: RepairStage.fixing\nstage: RepairStage.fixing }",
+            "`stage` is given twice",
+        ),
+        (
+            "{ stage: RepairStage.lost }",
+            "`stage` can't become this at once",
+        ),
+        ("{ stage: none }", "`stage` can't become this at once"),
+        ("{ tested: none }", "`tested` can't become this at once"),
+        ("{ owner: \"Bo\" }", "`owner` can't become this at once"),
+        ("{ due: true }", "`due` can't become this at once"),
+        // Starting one never finishes it.
+        (
+            "{ stage: RepairStage.done }",
+            "`start` never makes it `done`",
+        ),
+        ("true", "`show_at_once:` doesn't say what changes"),
+        ("{}", "`show_at_once:` doesn't say what changes"),
+        (
+            "{ tested: true }\n            goes_to: /workshop",
+            "`start` shows its result at once, and has `goes_to:`",
+        ),
+    ] {
+        one(start, &card(bad), RULE, message);
+    }
+    // A part's own fields, not its card's.
+    one(
+        fit,
+        &row("{ stage: RepairStage.done }"),
+        RULE,
+        "`PartRow` has no `stage`",
+    );
+}

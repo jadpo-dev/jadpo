@@ -9,7 +9,7 @@ use jadpo_value::Value;
 
 use super::forms::Reader;
 use super::listing;
-use super::pages::{Row, Shown, called, field, row_buttons};
+use super::pages::{CARD, Row, Shown, after, called, field, row_buttons};
 use super::photo;
 
 /// The cards of `board`, whose route `answered`.
@@ -39,53 +39,7 @@ pub(super) fn drawn(
         out.push_str("<ul class=\"board\">");
         for (place, (item, sent)) in every.iter().enumerate() {
             let place = place.to_string();
-            let card = Row {
-                at: &place,
-                item,
-                sent,
-            };
-            let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
-            // A template writes its own heading around what it is called.
-            let heading = match drawn {
-                Some((card, cards)) if cards.has(card, sent) => "span",
-                _ => "h2",
-            };
-            let pieces = [
-                (
-                    "photo",
-                    match &board.photo {
-                        Some(photo) => photo::drawn(reader, photo, item, true)?,
-                        None => String::new(),
-                    },
-                ),
-                (
-                    "name",
-                    listing::name(
-                        reader,
-                        &board.card,
-                        board.opens.as_ref(),
-                        card,
-                        (heading, !board.buttons.is_empty()),
-                    )?,
-                ),
-                ("say", listing::say(reader, &board.card, item)?),
-                (
-                    "facts",
-                    listing::facts(reader, &board.facts, item, Some(shown.cards))?,
-                ),
-                (
-                    "rows",
-                    match &board.rows {
-                        Some(rows) => listing::rows(reader, shown, rows, sent, Some(card))?,
-                        None => String::new(),
-                    },
-                ),
-                (
-                    "buttons",
-                    row_buttons(reader, shown, &board.buttons, card, None)?,
-                ),
-            ];
-            out.push_str(&listing::one(drawn, sent, false, &pieces));
+            out.push_str(&card(reader, shown, board, (&place, item, sent))?);
         }
         out.push_str("</ul>");
     }
@@ -96,6 +50,66 @@ pub(super) fn drawn(
         answered,
     )?);
     Some(out)
+}
+
+/// One card, at `place`.
+fn card(
+    reader: Reader<'_>,
+    shown: &Shown<'_>,
+    board: &PageBoard,
+    (place, item, sent): (&str, &Value, &serde_json::Value),
+) -> Option<String> {
+    let row = Row {
+        at: place,
+        item,
+        sent,
+    };
+    let drawn = board.card_drawn.as_ref().map(|card| (card, shown.cards));
+    // A template writes its own heading around what it is called.
+    let heading = match drawn {
+        Some((card, cards)) if cards.has(card, sent) => "span",
+        _ => "h2",
+    };
+    let pieces = [
+        (
+            "photo",
+            match &board.photo {
+                Some(photo) => photo::drawn(reader, photo, item, true)?,
+                None => String::new(),
+            },
+        ),
+        (
+            "name",
+            listing::name(
+                reader,
+                &board.card,
+                board.opens.as_ref(),
+                row,
+                (heading, !board.buttons.is_empty()),
+            )?,
+        ),
+        ("say", listing::say(reader, &board.card, item)?),
+        (
+            "facts",
+            listing::facts(reader, &board.facts, item, Some(shown.cards))?,
+        ),
+        (
+            "rows",
+            match &board.rows {
+                Some(rows) => listing::rows(reader, shown, rows, sent, Some(row))?,
+                None => String::new(),
+            },
+        ),
+        (
+            "buttons",
+            row_buttons(reader, shown, &board.buttons, row, None)?,
+        ),
+    ];
+    let ahead = after(shown, &board.buttons, CARD, row, row, &|shown, sent| {
+        let item = listing::item(reader, board.item, sent)?;
+        card(reader, shown, board, (place, &item, sent))
+    })?;
+    Some(listing::one(drawn, sent, false, &pieces, &ahead))
 }
 
 /// The value of the enum `card` holds in `name`.

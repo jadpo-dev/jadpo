@@ -5409,6 +5409,62 @@ route makes of any caller, then opens the page again at its new stage.
 - **What depends on an answer** is asked for [once that is
   given](#choosing-before-a-press).
 
+## Showing the result at once
+<!-- topic: showing-the-result-at-once -->
+
+A press usually shows its result once the server has answered. For something
+small that nearly always works, such as ticking an item off, say what it
+changes, and the page shows that as the button is pressed:
+
+```jadpo fragment
+page PackForOuting {
+    path: /outings/{outing_id}
+    load: GET /api/outings/{outing_id}
+    rows: OutingView.belongings
+    each: {
+        actions: {
+            pack: {
+                on_press: POST /api/outings/{outing_id}/belongings/{belonging_id}/pack
+                show_at_once: {
+                    packed: true
+                }
+            }
+            leave_behind: {
+                on_press: DELETE /api/outings/{outing_id}/belongings/{belonging_id}
+                show_at_once: Row.gone
+            }
+        }
+    }
+}
+```
+
+| Written | What is shown |
+|---|---|
+| `packed: true` | The row with that field changed. It takes a `Bool`, a value of an enum, or `none` for a field that may be `none`. |
+| `show_at_once: Row.gone` | The list without that row, or the board without that card. |
+
+- **The server still decides.** Its answer replaces what was shown, whatever it
+  says.
+- **If it refuses,** the row goes back to how it was. The page says which
+  button it was and why, in the failure's own words. Several refused in a row
+  each say so.
+- **If nothing answers,** the row goes back and the page says so. With
+  [`keep_offline: true`](#pressing-with-no-connection) it stays, with a dashed
+  outline, until it can be sent.
+- **What is shown early can't be pressed** until the server has answered. Other
+  rows can be.
+- **It is right with no JavaScript,** when a press loads the page again.
+
+A button on a row, on a card or on a page of one record can have it. A
+[journey's](#journeys) can't, since its page says only what has happened. Nor
+can a button with `dialog:`, `fields:`, `goes_to:` or `leaves_for:`. The
+compiler checks each field and its value, and that the button's action can move
+the record to the stage shown.
+
+The server draws each row a second time for every such button, so a long list
+with several is a larger page. Leave it off for a payment, or for anything the
+server often refuses.
+
 ## Pressing with no connection
 <!-- topic: pressing-offline -->
 
@@ -5438,12 +5494,17 @@ journey SeeOverhaul {
   again, and the page says that it is waiting. Other buttons still can be, and
   what is kept is sent in the order it was pressed.
 - **It is done once,** however many times it had to be sent.
-- **The page never says it is done before it is.** If the server refuses it, the
+- **The page doesn't say it is done before it is,** unless the button also has
+  [`show_at_once:`](#showing-the-result-at-once). If the server refuses it, the
   page shows why, as for any press.
 - **It is kept in that tab,** with whatever the button asked for, through
   loading the page again. The browser asks before the tab is closed, though a
-  phone's may not. It is kept for 20 hours at most, then the page says it may
-  not have been sent.
+  phone's may not.
+- **It is kept for 7 days** for someone signed in, and for 20 hours when nobody
+  is. After that the page says it may not have been sent.
+- **It belongs to whoever pressed it.** Signing out lets go of what is kept, and
+  so does a session that ends or someone else signing in. The next person at
+  the same device never sees it or sends it.
 - **Leave it off** where a late press would be wrong or surprising: paying,
   or anything with a deadline.
 
@@ -6197,7 +6258,8 @@ Most pages are sent no JavaScript at all. A page is sent Jadpo's script only
 when something on it can stay up to date, or be sent, without loading the page
 again: a page with [a component](#an-apps-own-components),
 with [`refresh_on:`](#pages-that-update-by-themselves), with a
-button that has [`keep_offline: true`](#pressing-with-no-connection), with a
+button that has [`keep_offline: true`](#pressing-with-no-connection) or
+[`show_at_once:`](#showing-the-result-at-once), with a
 [photo that follows a choice](#choosing-before-a-press), with a button that [asks
 in a dialog](#asking-first), with [a map](#a-map-on-a-page), or with a [time to write in its reader's
 zone](#drawing-pages).
@@ -6582,7 +6644,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | `goes_to:` on a general page's button | Built, and drawn. |
 | Boards: cards, counts, orders and what can be done at each stage | Built, and drawn. |
 | Pages that update by themselves, `refresh_on:` | Built, in `jadpo dev`, native deployables and Workers. |
+| A button's result shown at once, `show_at_once:` | Built, in `jadpo dev`, native deployables and Workers. |
 | A press made offline, `keep_offline:` | Built, in `jadpo dev`, native deployables and Workers. |
+| An offline press that outlives its tab | Not built yet. |
 | A report of what went wrong on a page | Built, in native deployables and Workers. `jadpo dev` keeps every request, and shows a fault as it happens. |
 | Choices that depend on an earlier answer, in a form or a button, and a price that changes before paying | Built, and drawn. |
 | Jadpo's own look | Built. |
