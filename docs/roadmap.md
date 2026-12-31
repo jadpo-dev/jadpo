@@ -132,17 +132,6 @@ Developers won't touch Jadpo if it's slower.
   TypeScript app and Node; results published with the method. Include the
   10,000-delivery backlog and the runtime improvements' before/after results.
   Real edge measurement is required before Phase 9 finishes.
-- [ ] **9.5b What a save does besides the check:** `opus · high` a comment
-  added in the golden todo costs `jadpo dev` 34 million instructions to
-  check and 150 million on work it does afresh each time, and in helpdesk 89
-  and 390. In helpdesk the largest part is the build ids, which generate each
-  deployable's code only to digest it (`stamp::program` in `jadpo-cli`): 153
-  million, and 41 in the golden todo. The rest, golden todo then helpdesk:
-  reading the project and Jadpo's own files again (44 and 70), writing
-  `build/` (23 and 41), the database and query reports (16 and 48) and the
-  plan (14 and 42). Starting `git log` (`has_a_commit` in `jadpo-db`) takes
-  about 10 ms of a save's 25. Done when a save that changes none of a part's
-  inputs doesn't work it out again, measured, with the same ids and files.
 - [ ] **9.7 Leave out what a program doesn't use:** `opus · xhigh` the todo
   apps' Worker modules are 8.9 MB, 3.4 MB gzipped, over the 3 MB Cloudflare's
   free plan takes (the paid one takes 10 MB). About 5.9 MB is code, three

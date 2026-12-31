@@ -1454,10 +1454,23 @@ The check after a one-file edit, in millions of instructions (chunk 9.5):
 | A type's field | 42 | 144 |
 | A declaration added or removed | 84 | 177 |
 
-The rest of a save (reading the project, the build ids, the reports and
-the plan) is worked out afresh each time. Git is asked for the manifest's
-commit while the project is read and checked (`stamp::Asked`), since
-starting its processes takes longer than the check.
+The rest of a save costs more than the check does. The API documents, the
+database report and the comparison of the last two migrations are queries,
+so a save that changes nothing they read keeps them. The query report reads
+the same plan the app runs, and a deployable's plan is built a second time,
+without the settings nothing it holds asks for, only when there are any.
+The files, the plan and the build ids are worked out on each save: a plan
+holds each file's text, which its reports quote, and each callable's lines,
+so almost any edit changes it. A save of the kind above, over all of them,
+takes 146 million instructions in the golden todo and 364 in helpdesk, 18%
+fewer than before those were kept (chunk 9.5b).
+
+Git is asked for the manifest's commit while the project is read and
+checked (`stamp::Asked`), since starting its processes takes longer than
+the check. Whether the project has a commit, which decides how a name's
+change is read, is asked again only when `HEAD` is at another commit, which
+is read from git's own files (`head`, `jadpo_db::load`); where they don't
+plainly say, git is asked.
 
 **Checking behind the editor.** `jadpo lsp` checks on a thread of its own,
 on a second handle of the database, and goes on answering

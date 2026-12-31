@@ -650,11 +650,7 @@ fn checked_with(
     if layout == Layout::Project && loaded.unreadable.is_empty() {
         let errors = diagnostics.len();
         let graph = jadpo_check::graph::graph(db, loaded.project);
-        let openapi = derived::openapi(
-            db,
-            loaded.project,
-            &jadpo_check::routes::openapi::title(db, loaded.project),
-        );
+        let openapi = derived::openapi(db, loaded.project);
         let permissions = jadpo_check::policy::policy_clean(db, loaded.project)
             .then(|| jadpo_check::policy::report::report(db, loaded.project));
         let mut surfaces = derived::surfaces(db, loaded.project);
@@ -670,7 +666,13 @@ fn checked_with(
         let errors = diagnostics.len();
         if errors == 0 {
             surfaces.extend(derived::personal_data(db, loaded.project));
-            surfaces.extend(derived::database_and_queries(db, loaded.project, graph));
+            let plan = jadpo_plan::Plan::build(db, loaded.project);
+            surfaces.extend(derived::database_and_queries(
+                db,
+                loaded.project,
+                graph,
+                &plan,
+            ));
         } else {
             derived::remove_personal_data(&loaded.root);
             derived::remove_database_and_queries(&loaded.root);

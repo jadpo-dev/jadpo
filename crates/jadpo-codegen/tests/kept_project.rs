@@ -79,6 +79,8 @@ struct Given {
     manifest: String,
     /// The plan's debug text by line, in line order: it holds a hash map.
     plan: Vec<String>,
+    /// The database report, which the database keeps (chunk 9.5b).
+    report: Option<jadpo_check::data::report::Report>,
     code: Option<BTreeMap<String, Vec<u8>>>,
 }
 
@@ -101,12 +103,14 @@ fn given(loaded: &Loaded) -> Given {
         })
         .collect();
     lines.sort();
+    let errors_free = errors.is_empty();
     Given {
         inputs: inputs(loaded),
         errors,
         graph,
         manifest,
         plan: lines,
+        report: errors_free.then(|| jadpo_check::data::report::database(db, project).clone()),
         code: plan.and_then(|plan| Some(jadpo_codegen::unprinted(&plan).ok()?.files)),
     }
 }
@@ -145,6 +149,9 @@ fn differences(kept: &Given, fresh: &Given) -> Vec<String> {
     }
     if kept.plan != fresh.plan {
         out.push("the plan".to_string());
+    }
+    if kept.report != fresh.report {
+        out.push("the database report".to_string());
     }
     if kept.code != fresh.code {
         out.push("the generated code".to_string());

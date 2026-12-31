@@ -1926,17 +1926,30 @@ fn prepare_loaded(
     let diagnostics = jadpo_check::check(db, project);
     let errors = diagnostics.len();
     let graph = jadpo_check::graph::graph(db, project);
-    let openapi = crate::derived::openapi(
-        db,
-        project,
-        &jadpo_check::routes::openapi::title(db, project),
-    );
+    let openapi = crate::derived::openapi(db, project);
     let permissions = jadpo_check::policy::policy_clean(db, project)
         .then(|| jadpo_check::policy::report::report(db, project));
     let mut surfaces = crate::derived::surfaces(db, project);
     surfaces.extend(crate::derived::network(db, project));
+    // The program the app runs, with the latest migration's backfills
+    // worked out in Jadpo, which applying its migrations runs (chunk
+    // 5.6b2). The query report reads the same plan (chunk 9.5b).
+    let prepare = || {
+        if calls {
+            Prepared::checked_for_calls(db, project)
+        } else {
+            Prepared::checked_with_backfills(db, project)
+        }
+    };
+    let mut prepared = None;
     if errors == 0 {
-        surfaces.extend(crate::derived::database_and_queries(db, project, graph));
+        let program = prepared.insert(prepare());
+        surfaces.extend(crate::derived::database_and_queries(
+            db,
+            project,
+            graph,
+            program.plan(),
+        ));
     } else {
         crate::derived::remove_database_and_queries(root);
     }
@@ -1976,13 +1989,7 @@ fn prepare_loaded(
     stores.extend(steps.keys().cloned());
     stores.sort();
     stores.dedup();
-    // With the latest migration's backfills worked out in Jadpo, which
-    // applying its migrations runs (chunk 5.6b2).
-    let prepared = if calls {
-        Prepared::checked_for_calls(db, project)
-    } else {
-        Prepared::checked_with_backfills(db, project)
-    };
+    let prepared = prepared.unwrap_or_else(prepare);
     let known = Arc::new(crate::trace::Known::of(db, project));
     let routes = prepared.plan().routes().routes.len();
     // A D1 store needs no address: it runs on the local D1 (chunk Q20).

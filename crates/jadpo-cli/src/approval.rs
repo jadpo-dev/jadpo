@@ -129,7 +129,8 @@ pub fn approval(call: &Call) -> Reply {
     // The queries each route sends now, as the query report counts them
     // (chunk E1c).
     let graph = jadpo_check::graph::graph(db, project);
-    let queries_now = crate::query_report::report(db, project, graph).json;
+    let plan = jadpo_plan::Plan::build(db, project);
+    let queries_now = crate::query_report::report(db, project, graph, &plan).json;
     let report = approval::report(
         db,
         project,
@@ -279,9 +280,10 @@ fn base_build(root: &Path, commit: &str, day: i32) -> Result<BaseBuild, Box<Diag
     // sends, which a plan is built for: only from a before side that
     // checks (chunk E1c).
     let (tables, queries) = if errors == 0 {
+        let plan = jadpo_plan::Plan::build(&loaded.db, loaded.project);
         (
             Some(crate::production::tables(&loaded.db, loaded.project)),
-            Some(crate::query_report::report(&loaded.db, loaded.project, graph).json),
+            Some(crate::query_report::report(&loaded.db, loaded.project, graph, &plan).json),
         )
     } else {
         (None, None)

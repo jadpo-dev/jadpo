@@ -65,9 +65,15 @@ struct Runs {
     limit: Option<(u64, String)>,
 }
 
-/// The project's query report; the plan is the project's, which checked.
-pub fn report(db: &dyn jadpo_db::Db, project: jadpo_db::Project, graph: &Graph) -> Report {
-    let plan = Plan::build(db, project);
+/// The project's query report. `plan` is the project's, which checked: with
+/// its backfills or without, since those are functions no action, route,
+/// schedule or subscriber calls.
+pub fn report(
+    db: &dyn jadpo_db::Db,
+    project: jadpo_db::Project,
+    graph: &Graph,
+    plan: &Plan,
+) -> Report {
     let statements = reads(db, project);
     // How many statements each query sends: its own and its includes'.
     let mut sends: BTreeMap<&str, u64> = BTreeMap::new();
@@ -210,7 +216,7 @@ pub fn report(db: &dyn jadpo_db::Db, project: jadpo_db::Project, graph: &Graph) 
                     }
                     Kind::Action => {
                         if let Some(at) = plan.id(&target.key) {
-                            queries += count(&plan, at, &query_sends, &mut counted, 0);
+                            queries += count(plan, at, &query_sends, &mut counted, 0);
                         }
                     }
                     _ => {}
@@ -234,12 +240,12 @@ pub fn report(db: &dyn jadpo_db::Db, project: jadpo_db::Project, graph: &Graph) 
         runs.push(Runs {
             label: format!("action {}", action.key.name()),
             place: place(&action.file, action.line),
-            queries: count(&plan, at as u32, &query_sends, &mut counted, 0),
+            queries: count(plan, at as u32, &query_sends, &mut counted, 0),
             limit: limits.get(&action.key).cloned(),
         });
     }
     calls.sort_by(|a, b| (&a.query, &a.caller, &a.place).cmp(&(&b.query, &b.caller, &b.place)));
-    let cached = cached(db, project, &plan);
+    let cached = cached(db, project, plan);
     render(&statements, &calls, &cached, &runs)
 }
 
