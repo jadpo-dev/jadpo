@@ -331,12 +331,22 @@ fn a_mail_the_app_sends_in_dev_is_caught_listed_shown_opened_and_cleared() {
         .iter()
         .map(|arg| arg.to_string())
         .collect();
-    let open = run(
-        &args,
-        &Environment::empty()
-            .with_var("BROWSER", &browser.display().to_string())
-            .with_cwd(&root),
-    );
+    let environment = Environment::empty()
+        .with_var("BROWSER", &browser.display().to_string())
+        .with_cwd(&root);
+    // Another test's fork can briefly hold a script's write handle, so
+    // running one just written can fail with ETXTBSY on Linux.
+    let until = Instant::now() + Duration::from_secs(10);
+    let open = loop {
+        let open = run(&args, &environment);
+        let busy = [&open.stdout, &open.stderr]
+            .iter()
+            .any(|said| said.contains("Text file busy"));
+        if !busy || Instant::now() > until {
+            break open;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert_eq!(open.code, 0, "{}{}", open.stdout, open.stderr);
     eventually("the browser is started", || {
         std::fs::read_to_string(&opened).is_ok_and(|text| text == "http://localhost:5173")
