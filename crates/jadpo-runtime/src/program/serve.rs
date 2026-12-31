@@ -28,6 +28,36 @@ use crate::http::{Request, Response, Worker};
 use crate::schedules::{self, Ticked};
 use crate::{Executor, Host, LocalFuture, runner};
 
+/// The connections to a store that a native server keeps open outside any
+/// transaction, which count towards its total (chunk 9.8).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// Each worker's: one for each store it listens on
+    /// ([`Serving::channel_stores`]).
+    pub each_worker: usize,
+    /// The first worker's besides: one for each lock it holds or waits for
+    /// ([`Serving::holding`]).
+    pub first_worker: usize,
+}
+
+/// What a server of `plan` keeps open.
+pub fn standing(plan: crate::Plan<'_>) -> Standing {
+    let table = plan.connections;
+    Standing {
+        each_worker: channel_stores(plan).len(),
+        first_worker: jadpo_std::connections::sockets(table).count()
+            + jadpo_std::connections::brokers(table).count()
+            + usize::from(jadpo_std::connections::matter(table).is_some()),
+    }
+}
+
+/// The stores an action of `plan` sends channel messages from.
+fn channel_stores(plan: crate::Plan<'_>) -> Vec<String> {
+    plan.events
+        .map(|events| events.channels.stores.clone())
+        .unwrap_or_default()
+}
+
 /// The most database connections one piece of `plan`'s work has open at
 /// once, in all its PostgreSQL stores (chunk 9.8a). Each store keeps enough
 /// free for work that has one already to finish.
@@ -400,11 +430,7 @@ impl Serving {
     /// The stores an action sends channel messages from, which a server
     /// with sockets listens on (chunk WS2).
     pub fn channel_stores(&self) -> Vec<String> {
-        self.program()
-            .plan()
-            .events
-            .map(|events| events.channels.stores.clone())
-            .unwrap_or_default()
+        channel_stores(self.program().plan())
     }
 
     pub fn tick_every_ms(&self) -> u64 {

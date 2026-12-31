@@ -1257,6 +1257,33 @@ fn refused(response: &Response, status: u16, wanted: &str) {
     );
 }
 
+/// Whether `found` shows a sign-in code. Ids and digests are left out: six
+/// digits can stand in their random hexadecimal by chance.
+fn shows_code(found: &str, code: &str) -> bool {
+    found
+        .split(|c: char| !matches!(c, '0'..='9' | 'a'..='f' | '-'))
+        .filter(|run| run.len() < 20)
+        .any(|run| run.contains(code))
+}
+
+#[test]
+fn a_code_is_found_in_a_row_but_not_inside_a_digest() {
+    let digest = "8f189f980041e881d4c753f97498f70d9983d5420e0693899eb4876d55718bbb";
+    let id = "01a15889-fa80-75bf-af36-924f98069389";
+    let row = |code: &str| {
+        format!("{{\"id\":\"{id}\",\"token\":\"{digest}\",\"code\":{code},\"sends\":1}}")
+    };
+    assert!(!shows_code(&row("null"), "069389"));
+    for shown in [
+        "\"069389\"",
+        "\"code 069389.\"",
+        "\"code069389\"",
+        "[\"069389\"]",
+    ] {
+        assert!(shows_code(&row(shown), "069389"), "{shown}");
+    }
+}
+
 /// A code that isn't `code`.
 fn other_code(code: &str) -> String {
     if code == "000000" {
@@ -1299,12 +1326,15 @@ fn a_link_signs_a_new_person_in_once_and_ends_its_code() {
     // Neither the outbox nor the table holds the link or the code.
     for row in live.rows("SELECT \"payload\"::text FROM \"jadpo_outbox\"") {
         let found = format!("{row:?}");
-        assert!(!found.contains(&token) && !found.contains(&six), "{found}");
+        assert!(
+            !found.contains(&token) && !shows_code(&found, &six),
+            "{found}"
+        );
     }
     for row in live.rows("SELECT row_to_json(r)::text FROM \"jadpo_sign_in_requests\" AS r") {
         let found = format!("{row:?}");
         assert!(
-            !found.contains(&token) && !found.contains(&six) && !found.contains("ada@example"),
+            !found.contains(&token) && !shows_code(&found, &six) && !found.contains("ada@example"),
             "{found}"
         );
     }
@@ -1347,7 +1377,7 @@ fn a_link_signs_a_new_person_in_once_and_ends_its_code() {
     for row in kept {
         let found = format!("{row:?}");
         assert!(
-            !found.contains('@') && !found.contains(&token) && !found.contains(&six),
+            !found.contains('@') && !found.contains(&token) && !shows_code(&found, &six),
             "{found}"
         );
     }
@@ -1741,7 +1771,10 @@ fn the_apps_own_email_carries_the_link_and_the_code() {
     // Neither the outbox nor the table holds the link or the code.
     for row in live.rows("SELECT \"payload\"::text FROM \"jadpo_outbox\"") {
         let found = format!("{row:?}");
-        assert!(!found.contains(&token) && !found.contains(&six), "{found}");
+        assert!(
+            !found.contains(&token) && !shows_code(&found, &six),
+            "{found}"
+        );
     }
     // The code signs Ada in, once, and ends the link.
     let confirmed = live.confirm(
@@ -1833,7 +1866,7 @@ fn the_apps_own_sending_is_given_a_fresh_link_and_code_each_attempt() {
     for row in live.rows("SELECT \"payload\"::text FROM \"jadpo_outbox\"") {
         let found = format!("{row:?}");
         assert!(
-            !found.contains(&token) && !found.contains(&code) && !found.contains(&first_token),
+            !found.contains(&token) && !shows_code(&found, &code) && !found.contains(&first_token),
             "{found}"
         );
     }
@@ -1950,7 +1983,10 @@ fn the_apps_own_routes_sign_in_with_a_link_once_in_the_browser_that_asked() {
     // Neither the outbox nor the table holds the link or the code.
     for row in live.rows("SELECT \"payload\"::text FROM \"jadpo_outbox\"") {
         let found = format!("{row:?}");
-        assert!(!found.contains(&token) && !found.contains(&six), "{found}");
+        assert!(
+            !found.contains(&token) && !shows_code(&found, &six),
+            "{found}"
+        );
     }
     let link = format!("{{\"token\":\"{token}\"}}");
     // Another browser is refused, and the link is left as it was.
@@ -1975,7 +2011,7 @@ fn the_apps_own_routes_sign_in_with_a_link_once_in_the_browser_that_asked() {
     );
     refused(&code, 401, "sign_in_code_invalid");
     // The failure's text never holds the token or the code.
-    assert!(!text(&again).contains(&token) && !text(&code).contains(&six));
+    assert!(!text(&again).contains(&token) && !shows_code(&text(&code), &six));
     // The events and the log are the generated routes' own.
     assert_eq!(
         Live::reason(&elsewhere).as_deref(),
