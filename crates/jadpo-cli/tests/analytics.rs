@@ -573,3 +573,64 @@ fn measure() {
         println!("{args:?} {:?}", began.elapsed());
     }
 }
+
+/// The workshop a deployable is built from, with nothing said but the line.
+pub(crate) fn deployed_files(target: &str) -> Vec<(&'static str, String)> {
+    let mut files = super::page_reports::deployed_files(target);
+    for (_, text) in &mut files {
+        *text = text.replace("application {\n", "application {\n    analytics: true\n");
+    }
+    files
+}
+
+/// What every deployable is asked: a form opened, and a route it calls.
+pub(crate) fn asked() -> [(&'static str, String); 2] {
+    [
+        ("GET", "/repairs".to_string()),
+        ("GET", format!("/api/repairs/{REPAIR}")),
+    ]
+}
+
+/// The headers a phone sends with them.
+pub(crate) const ASKED_WITH: [(&str, &str); 1] = [("User-Agent", PHONE)];
+
+/// Holds that a deployable kept what [`asked`] did in `database`, as one
+/// visit under one release: it writes within a second or so of answering.
+pub(crate) fn kept_by_a_deployable(url: &str) {
+    let runtime = Runtime::new().expect("a runtime");
+    let store = Harness::postgres(url);
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let events: Vec<Value> = loop {
+        let rows = runtime
+            .block_on(store.store().query_once(
+                "SELECT coalesce(json_agg(e ORDER BY at), '[]')::text FROM jadpo_analytics_events e",
+                &[],
+            ))
+            .expect("it ran");
+        let Some(SqlValue::Text(text)) = rows.first().and_then(|row| row.first()) else {
+            panic!("{rows:?}");
+        };
+        let events: Vec<Value> = serde_json::from_str(text).expect("events");
+        if events.len() >= 2 {
+            break events;
+        }
+        assert!(Instant::now() < until, "only {events:#?}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let said: Vec<Value> = events.iter().map(told).collect();
+    assert!(
+        said.contains(&json!(["step", "FollowRepair", "bicycle", 200, "", ""])),
+        "{said:#?}"
+    );
+    assert!(
+        said.contains(&json!(["route", "GET /api/repairs/{repair_id}", "", 200, "", ""])),
+        "{said:#?}"
+    );
+    for event in &events {
+        assert_eq!(event["visit"], events[0]["visit"]);
+        assert_eq!(event["visit"].as_str().map(str::len), Some(16));
+        assert_eq!(event["client"], "phone");
+        assert_ne!(event["release"], "dev");
+        assert_ne!(event["release"], "");
+    }
+}

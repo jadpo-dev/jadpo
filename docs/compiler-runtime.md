@@ -3878,6 +3878,20 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 `crates/jadpo-runtime/tests/page_script/page.test.mjs` and
 `crates/jadpo-cli/tests/page_reports.rs`.
 
+**Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
+`observability/analytics/` holds all of it. A request's `Ctx` carries what was
+seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each
+step it draws and `http/reports.rs` each page and press, all by the plan's own
+names, so a name nobody declared can't be written. `served` hands them to the
+host's buffer (`Started::analytics`) once the response has gone, and
+`write_soon` writes a second's worth together through `Store`, the one interface
+to the four `jadpo_analytics_*` tables. `InDatabase` is PostgreSQL and D1,
+`InMemory` the tests' second store, and `conformance::holds` what every store
+must do. The housekeeping schedule calls `hourly`, which clears, thins a day past
+its part of the events and looks for changes (`changes.rs`). Proved by
+`observability/analytics/tests.rs`, `crates/jadpo-cli/tests/analytics.rs`, and in
+`deployable.rs` and `workers/pages.rs` from both kinds of deployable.
+
 **Webhook paths, per-path metrics and production counts** (area 16,
 "Path IDs"; area 17, "Coverage by path", "Production in review" and
 "Query cost of a change"; chunk E1c). A path's first digit is a place in

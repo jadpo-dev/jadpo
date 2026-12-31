@@ -379,6 +379,44 @@ fn a_worker_reports_each_fault_on_a_page_once() {
     page_reports::says_nothing_private(&worker.log());
 }
 
+/// Analytics on Workers (area 16, "Analytics"; chunk AN1): with nothing
+/// written but the line, an isolate keeps what it answered.
+#[test]
+fn a_worker_keeps_what_it_answered() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let root = target
+        .parent()
+        .unwrap_or(target)
+        .join("jadpo-compiled/workers/analytics");
+    crate::sockets::write_at(&root, &crate::analytics::deployed_files("wasm"));
+    crate::deployable::migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let out = root.join("build/target/workshop");
+    let wrangler: Value = serde_json::from_str(
+        &std::fs::read_to_string(out.join("wrangler.json")).expect("the Wrangler file"),
+    )
+    .expect("JSON");
+    let database = Database::on_tcp();
+    apply(&database.native, &migrations(&root));
+    changed(&database.native, &page_reports::repairs());
+    let worker = Workerd::start(
+        &out,
+        &wrangler,
+        &[("DATABASE_URL", database.worker.as_str())],
+    );
+    for (method, path) in crate::analytics::asked() {
+        let mut headers = vec![("CF-Connecting-IP", "203.0.113.9")];
+        headers.extend(crate::analytics::ASKED_WITH);
+        let (status, _, _) = worker.exchange(method, &path, &headers, "");
+        assert_eq!(status, 200, "{method} {path}\n{}", worker.log());
+    }
+    crate::analytics::kept_by_a_deployable(&database.native);
+}
+
 /// A button that leaves for a payment site (area 22, "Leaving for another
 /// site"; chunk PG11) on Workers: as on `jadpo dev` (`drawn_payments.rs`).
 #[test]
