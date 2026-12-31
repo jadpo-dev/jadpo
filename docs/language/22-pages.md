@@ -1264,9 +1264,53 @@ Each can have a `say:` of its own.
 ## General pages
 <!-- topic: general-pages -->
 
-A `page` shows something that has no stages: a list to search, or one record.
-It is in its domain's `pages/` folder. Here a recipe box has a page that lists
-its recipes and one for each of them. This is the list, in
+A `page` shows something that has no stages: a list to search, one record, or
+words alone. It is in its domain's `pages/` folder.
+
+The smallest one shows only words. This is a bakery's opening hours, in
+`domains/bakery/pages/when_we_open.jadpo`:
+
+```jadpo check project=opening-hours file=domains/bakery/pages/when_we_open.jadpo
+/// When the bakery is open.
+page WhenWeOpen {
+    path: /hours
+    sections: [weekdays, weekends]
+}
+```
+
+What it says is in the language file, `domains/bakery/translations/en_gb.jadpo`,
+under the page's name in lower_snake_case:
+
+```jadpo check project=opening-hours file=domains/bakery/translations/en_gb.jadpo
+translations {
+    when_we_open: "Opening hours" {
+        sections: {
+            weekdays: "Monday to Friday" {
+                say: "7am to 4pm."
+            }
+            weekends: "Saturday and Sunday" {
+                say: "8am to 2pm."
+            }
+        }
+    }
+}
+```
+
+`app.jadpo` lists the languages the app is read in:
+
+```jadpo check project=opening-hours file=app.jadpo
+application {}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+[Pages of words](#pages-of-words) has the rest of what such a page can do.
+
+Most pages show records. Here a recipe box has a page that lists its recipes and
+one for each of them. This is the list, in
 `domains/cooking/pages/see_recipes.jadpo`:
 
 ```jadpo check project=recipe-box file=app.jadpo hidden
@@ -5195,6 +5239,101 @@ are `links` and `languages`:
 A page is served at its `path:` by whatever serves the app's routes:
 `jadpo dev`, a native deployable or a Worker. A deployable that serves the
 API holding the page's `load:` route serves the page too.
+
+Here is a whole app with one page, which says how long the queue is. The page is
+in `domains/bakery/pages/queue_now.jadpo`:
+
+```jadpo check project=queue-now file=domains/bakery/pages/queue_now.jadpo
+/// How long the queue is.
+page QueueNow {
+    path: /queue
+    load: GET /api/queue
+    show: [people]
+}
+```
+
+Its route is in `domains/bakery/routes/api_queue.jadpo`:
+
+```jadpo check project=queue-now file=domains/bakery/routes/api_queue.jadpo
+use bakery/types { QueueLength }
+use bakery/actions { count_queue }
+
+/// The queue.
+routes ApiQueue {
+    prefix: /api/queue
+
+    /// How long it is now.
+    GET / {
+        authentication: RouteAuthentication.none
+        output: QueueLength
+        run: count_queue()
+    }
+}
+```
+
+What the route returns is in `domains/bakery/types/queue_length.jadpo`:
+
+```jadpo check project=queue-now file=domains/bakery/types/queue_length.jadpo
+/// How many people are waiting.
+type QueueLength = Output {
+    people: Int
+}
+```
+
+To keep the example small, the number is always 3. This is
+`domains/bakery/actions/count_queue.jadpo`:
+
+```jadpo check project=queue-now file=domains/bakery/actions/count_queue.jadpo
+use bakery/types { QueueLength }
+
+/// Counts the queue.
+action count_queue() -> QueueLength {
+    return QueueLength {
+        people: 3
+    }
+}
+```
+
+`policy.jadpo` says who may do that, here anyone:
+
+```jadpo check project=queue-now file=policy.jadpo
+use bakery
+
+policy {
+    actions: {
+        bakery.count_queue: [Access.public]
+    }
+}
+```
+
+The page's words are in `domains/bakery/translations/en_gb.jadpo`:
+
+```jadpo check project=queue-now file=domains/bakery/translations/en_gb.jadpo
+translations {
+    queue_now: "The queue now" {
+        show: {
+            people: "People waiting"
+        }
+    }
+}
+```
+
+And `app.jadpo` puts the API under `/api` and lists the languages:
+
+```jadpo check project=queue-now file=app.jadpo
+application {
+    apis: {
+        main: {
+            prefix: /api
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
 
 When someone opens a page, Jadpo:
 
