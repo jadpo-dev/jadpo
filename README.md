@@ -11,29 +11,30 @@ questions: what can this app do, who can do it, and what can it reach?
 
 ## What the compiler catches
 
-You ask your agent to show partners their details, and it sends back their
-API key too. In Jadpo that doesn't compile:
+You ask your agent to show customers their account details, and it sends
+back their password too. In Jadpo that doesn't compile:
 
 ```jadpo check project=readme-error file=main.jadpo expect=type.secret_exposed
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-/// What the partners page shows of a partner.
-type PartnerProfile = Output {
-    name: PartnerName
-    partner_key: ApiKey
+/// What someone sees on their account page.
+type AccountPage = Output {
+    name: CustomerName
+    email: Email
+    password: Password
 }
 ```
 
 ```text output
-error: `PartnerProfile.partner_key` holds an `ApiKey`
- --> main.jadpo:8:18
+error: `AccountPage.password` holds a `Password`
+ --> main.jadpo:9:15
   |
-8 |     partner_key: ApiKey
-  |                  ^^^^^^ sent to a client
-  reason: An `ApiKey` is a secret value: it is never sent, logged, stored or shown. A response is written out, logged by proxies and kept by browsers, and a client never needs a secret back.
-  next: Remove `partner_key`, and send what the client needs instead, such as whether one is set (agent)
+9 |     password: Password
+  |               ^^^^^^^^ sent to a client
+  reason: A `Password` is a secret value: it is never sent, logged, stored or shown. A response is written out, logged by proxies and kept by browsers, and a client never needs a secret back.
+  next: Remove `password`, and send what the client needs instead, such as whether one is set (agent)
   rule: type.secret_exposed
   help: https://jadpo.dev/docs/errors/type.secret_exposed
 

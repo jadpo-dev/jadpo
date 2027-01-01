@@ -29,25 +29,26 @@ the secret.
 main.jadpo:
 
 ```jadpo check project=e-secret-exposed expect=type.secret_exposed
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-/// What the partners page shows of a partner.
-type PartnerProfile = Output {
-    name: PartnerName
-    partner_key: ApiKey
+/// What someone sees on their account page.
+type AccountPage = Output {
+    name: CustomerName
+    email: Email
+    password: Password
 }
 ```
 
 ```text output
-error: `PartnerProfile.partner_key` holds an `ApiKey`
- --> main.jadpo:8:18
+error: `AccountPage.password` holds a `Password`
+ --> main.jadpo:9:15
   |
-8 |     partner_key: ApiKey
-  |                  ^^^^^^ sent to a client
-  reason: An `ApiKey` is a secret value: it is never sent, logged, stored or shown. A response is written out, logged by proxies and kept by browsers, and a client never needs a secret back.
-  next: Remove `partner_key`, and send what the client needs instead, such as whether one is set (agent)
+9 |     password: Password
+  |               ^^^^^^^^ sent to a client
+  reason: A `Password` is a secret value: it is never sent, logged, stored or shown. A response is written out, logged by proxies and kept by browsers, and a client never needs a secret back.
+  next: Remove `password`, and send what the client needs instead, such as whether one is set (agent)
   rule: type.secret_exposed
   help: https://jadpo.dev/docs/errors/type.secret_exposed
 
@@ -57,17 +58,18 @@ check failed: 1 error, 1 file
 `(agent)` at the end of the `next:` line means your coding agent can make
 the fix itself.
 
-An entity that keeps a secret is the same error:
+An entity that keeps a secret is the same error. Here each customer has an
+API key, which their own programs send to call the app:
 
 ```jadpo check project=e-secret-exposed-stored expect=type.secret_exposed
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-entity Partner {
+entity Customer {
     id: Uuid
-    name: PartnerName
-    partner_key: ApiKey
+    name: CustomerName
+    api_key: ApiKey
 
     policy: {
         create: [Access.authenticated]
@@ -77,13 +79,13 @@ entity Partner {
 ```
 
 ```text output
-error: `Partner.partner_key` keeps an `ApiKey`
- --> main.jadpo:8:18
+error: `Customer.api_key` keeps an `ApiKey`
+ --> main.jadpo:8:14
   |
-8 |     partner_key: ApiKey
-  |                  ^^^^^^ a secret, stored
+8 |     api_key: ApiKey
+  |              ^^^^^^ a secret, stored
   reason: An `ApiKey` is never stored as itself, so a copy of the database holds none. A key or a token is checked against its hash, `hash.sha256` of it, which is what is kept.
-  next: Store `Hash(hash.sha256(...))` of it in a `Hash` field in `partner_key`'s place, and look it up by that (agent)
+  next: Store `Hash(hash.sha256(...))` of it in a `Hash` field in `api_key`'s place, and look it up by that (agent)
   rule: type.secret_exposed
   help: https://jadpo.dev/docs/errors/type.secret_exposed
 
@@ -92,51 +94,53 @@ check failed: 1 error, 1 file
 
 ## How to fix it
 
-**If the page needs to know whether a partner has a key**, send that
-instead of the key. In `main.jadpo`:
+**If the page needs to know whether a customer has a password**, send that
+instead of the password. In `main.jadpo`:
 
 ```jadpo fragment
-type PartnerProfile = Output {
-    name: PartnerName
-    has_partner_key: Bool
+type AccountPage = Output {
+    name: CustomerName
+    email: Email
+    has_password: Bool
 }
 ```
 
 ```jadpo check project=e-secret-exposed-fix-1 hidden
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-/// What the partners page shows of a partner.
-type PartnerProfile = Output {
-    name: PartnerName
-    has_partner_key: Bool
+/// What someone sees on their account page.
+type AccountPage = Output {
+    name: CustomerName
+    email: Email
+    has_password: Bool
 }
 ```
 
-The partners page can now say whether a key is set, and no response
-ever carries the key.
+The account page can now say whether a password is set, and no response
+ever carries the password.
 
 **If the app must recognise the key later**, keep its hash, and compare
-the hash of the key a partner sends with it. In `main.jadpo`:
+the hash of the key a customer sends with it. In `main.jadpo`:
 
 ```jadpo fragment
-entity Partner {
+entity Customer {
     ...
-    partner_key_hash: Hash
+    api_key_hash: Hash
     ...
 }
 ```
 
 ```jadpo check project=e-secret-exposed-fix-2 hidden
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-entity Partner {
+entity Customer {
     id: Uuid
-    name: PartnerName
-    partner_key_hash: Hash
+    name: CustomerName
+    api_key_hash: Hash
 
     policy: {
         create: [Access.authenticated]
@@ -144,14 +148,14 @@ entity Partner {
     }
 }
 
-/// What is kept of a partner's key: its SHA-256, which signs no one in.
-function key_hash(partner_key: ApiKey) -> Hash {
-    return Hash(hash.sha256(partner_key))
+/// What is kept of a customer's key: its SHA-256, which signs no one in.
+function key_hash(api_key: ApiKey) -> Hash {
+    return Hash(hash.sha256(api_key))
 }
 ```
 
 The database now holds only `key_hash(...)` of each key, so a copy of it
-lets no one call the app as a partner. When a partner sends a key, the
+lets no one call the app as a customer. When a customer sends a key, the
 app recognises it because its hash matches the one kept.
 
 ## Related
