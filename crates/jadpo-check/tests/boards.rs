@@ -503,6 +503,35 @@ fn cards_are_counted_and_ordered_by_what_the_route_returns() {
 }
 
 #[test]
+fn a_board_says_where_each_card_is() {
+    const ROW: &str = "domains/workshop/types/repair_row.jadpo";
+    let placed = (
+        ROW,
+        "    tested: Bool\n",
+        "    tested: Bool\n    bench: Point?\n",
+    );
+    let map = |of: &str| format!("    map: {of}\n    rows: RepairRow.parts\n");
+    let mapped = map("RepairRow.bench");
+    let mut found = with(&[placed, (BOARD, "    rows: RepairRow.parts\n", &mapped)]);
+    // Its action doesn't say where yet, which isn't what this is about.
+    found.retain(|problem| problem.starts_with(BOARD));
+    assert_eq!(found, Vec::<String>::new());
+    one(
+        "    rows: RepairRow.parts\n",
+        &map("RepairRow.tested"),
+        "page.part_invalid",
+        "`map:` isn't a place the page is given",
+    );
+    // A card's own rows have no room for one.
+    one(
+        "    each: {\n",
+        "    each: {\n        map: PartRow.name\n",
+        "journey.item_invalid",
+        "A list's `each:` doesn't take `map`",
+    );
+}
+
+#[test]
 fn a_board_needs_a_list_and_says_what_it_does_not_take() {
     one(
         "    show: [stage, due]\n",

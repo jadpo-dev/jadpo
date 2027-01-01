@@ -1665,7 +1665,8 @@ fn of<'p>(
             },
         });
     }
-    if let Some(held) = &page.map {
+    // A stage's own is in place of the page's.
+    if let Some(held) = stage.map.as_ref().or(page.map.as_ref()) {
         inside.extend(map::of_record(reader, held, &record)?.map(Part::Map));
     }
     if let Some(find) = &page.find {
@@ -1683,7 +1684,7 @@ fn of<'p>(
     }
     if let Some(list) = &page.list {
         if let Some(held) = &list.map {
-            inside.extend(map::of_rows(reader, held, list, &sent)?.map(Part::Map));
+            inside.extend(map::of_list(reader, held, list, &sent)?.map(Part::Map));
         }
         inside.extend(listing::rows(reader, shown, list, &sent)?);
     }

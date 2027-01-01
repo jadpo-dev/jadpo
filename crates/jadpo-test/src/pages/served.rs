@@ -265,14 +265,14 @@ fn given(report: &Report) -> Order {
     }
 }
 
-enum Reading {
+pub(super) enum Reading {
     More,
     Closed,
     Whole(Box<Request>),
 }
 
 /// Reads what has come of a request.
-fn read(stream: &mut TcpStream, held: &mut Vec<u8>) -> Reading {
+pub(super) fn read(stream: &mut TcpStream, held: &mut Vec<u8>) -> Reading {
     let mut bytes = [0u8; 16 * 1024];
     loop {
         match stream.read(&mut bytes) {
@@ -321,7 +321,7 @@ fn read(stream: &mut TcpStream, held: &mut Vec<u8>) -> Reading {
     }))
 }
 
-fn write(mut stream: TcpStream, response: &Response) {
+pub(super) fn write(mut stream: TcpStream, response: &Response) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
     let mut head = format!("HTTP/1.1 {} -\r\n", response.status);

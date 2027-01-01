@@ -296,6 +296,8 @@ rules! {
         "A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document";
     CLI_PACKAGE_UNREADABLE: "cli.package_unreadable", area 14, Error, Agent,
         "A file given to `jadpo package import` isn't there, can't be read, or isn't JSON";
+    CLI_PAGES_ARGUMENTS: "cli.pages_arguments", area 14, Error, Agent,
+        "A `jadpo pages` command names something other than `check`, an address that isn't one of the app's pages, or a user `--as` can't sign in as";
     CLI_PATH_ARGUMENTS: "cli.path_arguments", area 14, Error, Agent,
         "A `jadpo path` command isn't given a build and a path, or the build isn't this source's, or the path isn't one of the build's";
     CLI_PRESENTATION_ARGUMENTS: "cli.presentation_arguments", area 14, Error, Agent,
@@ -1000,12 +1002,24 @@ rules! {
         "What `keeps:` has each browser hold between visits can't be made, kept or used as written";
     PAGE_LINK_INVALID: "page.link_invalid", area 22, Error, Agent,
         "A page leads to an address no page of the app has, or to one whose placeholders nothing fills";
+    PAGE_MAPS_INVALID: "page.maps_invalid", area 22, Error, Agent,
+        "The map service an app names isn't one its pages can draw a map from";
     PAGE_ORIGIN_INVALID: "page.origin_invalid", area 22, Error, Agent,
         "A site's `origin:` doesn't read a `Url` setting, or `browser_session:` says the app's address too";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
         "A page shows, searches by or does something the route it loads doesn't give or take";
     PAGE_PLATFORM_INVALID: "page.platform_invalid", area 22, Error, Agent,
         "A page names a platform Jadpo doesn't have, or changes on one what can't differ between them";
+    PAGES_AXE_UNAVAILABLE: "pages.axe_unavailable", area 14, Error, Human,
+        "The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read";
+    PAGES_CHECK_FAILED: "pages.check_failed", area 14, Error, Agent,
+        "One of the app's pages is slow to load, or can't be used by everyone";
+    PAGES_NO_BROWSER: "pages.no_browser", area 14, Error, Human,
+        "The app's pages couldn't be checked, because this machine has no Chrome to open them in";
+    PAGES_PRODUCTION_REFUSED: "pages.production_refused", area 14, Error, Human,
+        "The app's pages were to be checked with a database that isn't on this machine, which may be production";
+    PAGES_UNAVAILABLE: "pages.unavailable", area 14, Error, Human,
+        "The database the app's pages are checked with couldn't be reached or has migrations not yet applied, or the browser stopped";
     POLICY_BATCH_TENANT_MISSING: "policy.batch_tenant_missing", area 9, Error, Agent,
         "A batch reaches a tenant's records but saves no value naming which tenant, so every run would find none of them";
     POLICY_BINDING_INVALID: "policy.binding_invalid", area 9, Error, Agent,

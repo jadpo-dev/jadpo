@@ -1653,7 +1653,7 @@ impl<'a> Reader<'a> {
     }
 
     /// `map: ShopView.place`: where it is.
-    fn map(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
+    pub(super) fn map(&mut self, member: &ast::Member, key: Span, of: &str) -> Option<String> {
         let value = member.value();
         let span = value.as_ref().map_or(key, |value| self.span(value));
         let named = self.field_of(value.as_ref(), of);

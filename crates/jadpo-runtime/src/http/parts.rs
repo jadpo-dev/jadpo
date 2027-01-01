@@ -167,6 +167,9 @@ pub(super) struct Map {
     /// What the places are called together, when they are listed.
     pub called: Option<String>,
     pub places: Vec<Place>,
+    /// Who made the maps, each with what its link says and where it leads;
+    /// `None` for the service Jadpo starts with.
+    pub credit: Option<Vec<(String, String)>>,
 }
 
 pub(super) struct Place {
@@ -324,6 +327,8 @@ pub(super) struct File {
 pub(super) struct Section<'p> {
     pub title: String,
     pub say: Option<String>,
+    /// Where its rows are.
+    pub map: Option<Map>,
     pub rows: Option<Rows<'p>>,
     pub picture: Option<Picture<'p>>,
     pub buttons: Vec<Link>,

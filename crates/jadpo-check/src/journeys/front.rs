@@ -555,14 +555,14 @@ impl<'a> Reader<'a> {
             self.items(
                 member.block(),
                 "a list's `each:` in a section",
-                &["goes_to", "chosen", "photo", "price", "show"],
+                &["goes_to", "chosen", "photo", "price", "map", "show"],
                 &[],
             );
         }
         if self.out.len() > before {
             return None;
         }
-        Some((label, self.each(each, None, item, (&[], None, false))))
+        Some((label, self.each(each, None, item, (&[], None, true))))
     }
 }
 

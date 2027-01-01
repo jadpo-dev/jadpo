@@ -202,6 +202,8 @@ pub use testing::crashes;
 #[cfg(feature = "testing")]
 pub use testing::fakes;
 #[cfg(feature = "testing")]
+pub use testing::looking;
+#[cfg(feature = "testing")]
 pub use testing::prompt_recordings;
 #[cfg(feature = "testing")]
 pub use testing::record;

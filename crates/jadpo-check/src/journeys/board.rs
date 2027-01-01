@@ -15,7 +15,7 @@ use crate::tree;
 use crate::types::{Def, Ty, TypeView, transition_key};
 
 /// What a `board` holds.
-pub(super) const ITEMS: [&str; 15] = [
+pub(super) const ITEMS: [&str; 16] = [
     "path",
     "load",
     "refresh_on",
@@ -23,6 +23,7 @@ pub(super) const ITEMS: [&str; 15] = [
     "count",
     "sort",
     "photo",
+    "map",
     "show",
     "rows",
     "each",
@@ -45,6 +46,8 @@ pub struct Board {
     pub opens: Option<Opens>,
     /// The field each has a picture in.
     pub photo: Option<String>,
+    /// The field that says where each is, on one map of them all.
+    pub map: Option<String>,
     /// The fields each shows beside their names.
     pub facts: Vec<String>,
     pub buttons: Vec<ButtonModel>,
@@ -105,6 +108,7 @@ impl Reader<'_> {
             opens: get("goes_to")
                 .and_then(|(member, key)| self.opened("goes_to", member, key, item)),
             photo: get("photo").and_then(|(member, key)| self.photo(member, key, item)),
+            map: get("map").and_then(|(member, key)| self.map(member, key, item)),
             facts: get("show")
                 .map(|(member, _)| self.facts(member, item))
                 .unwrap_or_default(),

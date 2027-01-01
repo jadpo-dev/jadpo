@@ -20,7 +20,8 @@ use jadpo_term::Environment;
 
 use super::http::{Dev, jadpo, tempdir, write};
 
-const FILES: &[(&str, &str)] = &[
+/// An app whose one route signs someone up and welcomes them by email.
+pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r#"application {

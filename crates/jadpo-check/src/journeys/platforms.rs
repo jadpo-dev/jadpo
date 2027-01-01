@@ -58,7 +58,7 @@ pub(super) const OVERRIDES: &str = "platform_overrides";
 /// What of a journey, a page or a board may differ, `*` being any name: what
 /// it shows and asks. Never where it is, what it loads or who may open it,
 /// since those are the same page's wherever it is opened.
-const PAGE: [&str; 31] = [
+const PAGE: [&str; 32] = [
     "actions",
     "actions.*",
     "chart",
@@ -89,6 +89,7 @@ const PAGE: [&str; 31] = [
     "show",
     "stages.*.actions",
     "stages.*.actions.*",
+    "stages.*.map",
     "timeline",
 ];
 

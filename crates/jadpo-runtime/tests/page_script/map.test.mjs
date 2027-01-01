@@ -17,7 +17,7 @@ const [MAP, PAGE, LOOK] = ['map.min.js', 'page.min.js', 'look.css'].map(read);
 
 // It says what it was asked for, and does what `window.goes` says.
 const LIBRARY = `
-class Bounds { all = []; extend(at) { this.all.push(at); } contains() { return false; } }
+class Bounds { all = []; extend(at) { this.all.push(at); } contains() { return !!window.inView; } }
 class Drawn {
   heard = {};
   touchZoomRotate = { disableRotation() {} };
@@ -25,10 +25,13 @@ class Drawn {
   constructor(options) {
     if (window.goes === 'no drawing') throw new Error('No WebGL');
     window.map = this;
+    window.maps = (window.maps ?? 0) + 1;
     this.options = options;
     this.canvas = document.createElement('canvas');
     this.canvas.tabIndex = 0;
-    options.container.append(this.canvas);
+    this.holder = document.createElement('div');
+    this.holder.append(this.canvas);
+    options.container.append(this.holder);
     setTimeout(() => {
       if (window.goes === 'no style') return this.tell('error', { error: new Error('No answer') });
       this.tell('style.load');
@@ -41,21 +44,30 @@ class Drawn {
   tell(name, about) { for (const work of this.heard[name] ?? []) work(about); }
   getZoom() { return 11.4; }
   getBounds() { return new Bounds(); }
+  getCanvas() { return this.canvas; }
   easeTo(to) { window.eased = to; }
+  fitBounds(bounds) { (window.fitted ??= []).push(bounds.all); }
   panTo(to) { window.panned = to; }
   setStyle(style) { window.styled = style; }
   remove() { window.removed = true; }
 }
 class Marker {
   constructor({ element }) { this.element = element; element.classList.add('maplibregl-marker'); }
-  setLngLat(at) { this.element.dataset.put = at.join(); return this; }
-  addTo(map) { map.options.container.append(this.element); return this; }
+  setLngLat(at) {
+    [this.at, this.element.dataset.put] = [at, at.join()];
+    ((window.went ??= {})[this.element.textContent] ??= []).push(at);
+    return this;
+  }
+  getLngLat() { return { lng: this.at[0], lat: this.at[1] }; }
+  addTo(map) { map.holder.append(this.element); return this; }
+  remove() { this.element.remove(); return this; }
 }
 globalThis.jadpoMapLibrary = { Map: Drawn, Marker, LngLatBounds: Bounds, setWorkerUrl(url) { window.worker = url; } };
 `;
 
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-const given = (library) => escape(JSON.stringify({
+const given = (library, more) => escape(JSON.stringify({
+  ...more,
   library,
   hash: hash(LIBRARY),
   worker: '/worker.js',
@@ -63,12 +75,21 @@ const given = (library) => escape(JSON.stringify({
   dark: 'https://maps.test/dark',
   words: { shown: 'Map', in: 'Zoom in', out: 'Zoom out' },
 }));
-const drawn = (library) => `<div class="map" data-start="map" data-given="${given(library)}"><p>Open a map</p><ul><li><a href="https://elsewhere.test/1" rel="noreferrer" data-at="-3.19,55.94" data-to="/shops/1">Old Town</a></li><li><a href="https://elsewhere.test/2" rel="noreferrer" data-at="-3.16,55.97">Leith &amp; Shore</a></li></ul><small lang="en" hidden><a href="https://maps.test">Who made it</a></small></div>`;
+const SHOPS = [['Old Town', '-3.19,55.94', '/shops/1'], ['Leith &amp; Shore', '-3.16,55.97']];
+// The map of `places`, each a name, where it is and the page it opens, and the
+// rows under it.
+const drawn = (library, places, more) => {
+  if (!places.length) return '<p>No shops.</p>';
+  const link = ([name, at, to], nth) => `<li><a href="https://elsewhere.test/${nth + 1}" rel="noreferrer" data-at="${at}"${to ? ` data-to="${to}"` : ''}>${name}</a></li>`;
+  const row = ([name, , to]) => (to ? `<li><a href="${to}">${name}</a></li>` : '');
+  return `<div class="map" data-start="map" data-given="${given(library, more)}"><p>Open a map</p><ul>${places.map(link).join('')}</ul><small lang="en" hidden><a href="https://maps.test">Who made it</a></small></div><ul class="rows">${places.map(row).join('')}</ul>`;
+};
 
 let chrome;
 let server;
 let site;
 let asked;
+let shops; // What the page shows when it is next asked for.
 before(async () => {
   server = createServer((request, response) => {
     asked.push(request.url);
@@ -91,7 +112,7 @@ before(async () => {
     const words = ['sending', 'lost', 'waiting', 'stale', 'changed', 'updated'].map((word) => ` data-${word}="${word}"`).join('');
     const above = request.url === '/far' ? '<p>Down.</p>'.repeat(200) : '';
     const library = request.url === '/lost' ? '/missing.js' : '/library.js';
-    response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Shops</title><style>${LOOK}</style></head><body><main><h1>Shops</h1>${above}${drawn(library)}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/page.js" integrity="${hash(PAGE)}" data-page="one" defer></script><script src="/map.js" integrity="${hash(MAP)}" defer></script></body></html>`);
+    response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Shops</title><style>${LOOK}</style></head><body><main><h1>Shops</h1>${above}${drawn(library, shops, request.url === '/own' ? { as_it_is: true } : {})}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/page.js" integrity="${hash(PAGE)}" data-page="one" defer></script><script src="/map.js" integrity="${hash(MAP)}" defer></script></body></html>`);
   });
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
   site = `http://127.0.0.1:${server.address().port}`;
@@ -103,8 +124,9 @@ after(async () => {
   await new Promise((done) => { server.close(done); });
 });
 
-async function on(work, path = '/', goes = '') {
+async function on(work, path = '/', goes = '', first = SHOPS) {
   asked = [];
+  shops = first;
   const tab = await chrome.tab({ before: `window.goes = ${JSON.stringify(goes)}` });
   try {
     await tab.open(site + path);
@@ -175,3 +197,132 @@ test('it changes with the light, and stays while the page brings itself up to da
   await tab.see(`window.box.remove(); jadpo.refresh()`);
   await tab.sees('window.removed === true');
 }));
+
+// Only Jadpo's own choice of map is made lighter on a dark page.
+for (const [path, filter] of [['/', 'brightness(1.9)'], ['/own', 'none']]) {
+  test(`on a dark page ${path} has its canvas with the filter ${filter}`, () => on(async (tab) => {
+    await tab.sees(DRAWN);
+    const seen = async (value) => {
+      await tab.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+      return tab.see(`getComputedStyle(document.querySelector('.map canvas')).filter`);
+    };
+    assert.deepEqual([await seen('dark'), await seen('light')], [filter, 'none']);
+  }, path));
+}
+
+// A page that is brought up to date keeps its map, where its reader has moved
+// it, and only its pins change.
+const PINS = `[...document.querySelectorAll('.maplibregl-marker')].map((pin) => [pin.textContent, pin.getAttribute('href'), pin.dataset.put])`;
+const AT = `document.activeElement.textContent || document.activeElement.localName`;
+const van = (at, name = 'Van 1') => [name, at, '/vans/1'];
+const bike = (at) => ['Bike', at, '/vans/2'];
+const motion = (tab, value) => tab.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+async function newer(tab, places) {
+  shops = places;
+  await tab.see('jadpo.refresh()');
+}
+
+test('a pin slides to where its row is now, on the map that is there', () => on(async (tab) => {
+  await motion(tab, 'no-preference');
+  await tab.sees(DRAWN);
+  await tab.see(`window.inView = true; window.box = document.querySelector('.map'); window.pin = document.querySelector('.maplibregl-marker')`);
+  await tab.see('window.pin.focus()');
+  // The rows are in another order, and one has another name.
+  await newer(tab, [bike('-3.1,55.9'), van('-3.3,55.8', 'Van 1, late')]);
+  await tab.sees(`window.pin.dataset.put === '-3.3,55.8'`);
+  assert.deepEqual(await tab.see(PINS), [['Van 1, late', '/vans/1', '-3.3,55.8'], ['Bike', '/vans/2', '-3.1,55.9']]);
+  const went = await tab.see(`window.went['Van 1, late']`);
+  assert.ok(went.length > 3, `it went straight there: ${JSON.stringify(went)}`);
+  assert.ok(went.every(([x, y], nth) => !nth || (x <= went[nth - 1][0] && y <= went[nth - 1][1])), JSON.stringify(went));
+  // The other stayed where it is, and so did the map.
+  assert.equal(await tab.see(`window.went.Bike.length`), 1);
+  assert.equal(await tab.see(`window.maps === 1 && !window.removed && window.box.isConnected && window.box.hasAttribute('data-drawn')`), true);
+  assert.equal(await tab.see(`[window.eased, window.panned, window.fitted].every((one) => one === undefined)`), true);
+  // The keyboard is where it was, and the links without the map are new too.
+  assert.equal(await tab.see(`document.activeElement === window.pin`), true);
+  assert.deepEqual(await tab.see(`[...document.querySelectorAll('.map li a')].map((link) => [link.textContent, link.dataset.at, link.checkVisibility()])`), [['Bike', '-3.1,55.9', false], ['Van 1, late', '-3.3,55.8', false]]);
+  assert.equal(await tab.see(`document.querySelector('.map small').checkVisibility()`), true);
+}, '/', '', [van('-3.2,55.9'), bike('-3.1,55.9')]));
+
+test('a pin doesn\'t slide for someone who asks for less motion, and crosses the date line the short way', () => on(async (tab) => {
+  await motion(tab, 'reduce');
+  await tab.sees(DRAWN);
+  await tab.see('window.inView = true');
+  await newer(tab, [van('-179.9,1')]);
+  assert.deepEqual(await tab.see(`window.went['Van 1']`), [[179.9, 0], [-179.9, 1]]);
+  await motion(tab, 'no-preference');
+  await newer(tab, [van('179.9,0')]);
+  await tab.sees(`document.querySelector('.maplibregl-marker').dataset.put === '179.9,0'`);
+  const went = await tab.see(`window.went['Van 1'].slice(2, -1)`);
+  assert.ok(went.length > 1 && went.every(([x]) => x <= -179.9 && x >= -180.1), JSON.stringify(went));
+}, '/', '', [van('179.9,0')]));
+
+test('rows that come and go gain and lose pins, and the keyboard is never lost', () => on(async (tab) => {
+  await motion(tab, 'reduce');
+  await tab.sees(DRAWN);
+  await tab.see(`window.inView = true; document.querySelectorAll('.maplibregl-marker')[1].focus()`);
+  assert.equal(await tab.see(AT), 'Bike');
+  await newer(tab, [van('-3.2,55.9'), bike('-3.1,55.9'), ['Van 3', '-3,56', '/vans/3']]);
+  assert.deepEqual((await tab.see(PINS)).map(([name]) => name), ['Van 1', 'Bike', 'Van 3']);
+  assert.equal(await tab.see(AT), 'Bike');
+  await newer(tab, [van('-3.2,55.9'), ['Van 3', '-3,56', '/vans/3']]);
+  assert.deepEqual((await tab.see(PINS)).map(([name]) => name), ['Van 1', 'Van 3']);
+  assert.equal(await tab.see(AT), 'canvas');
+  assert.equal(await tab.see(`window.maps === 1 && !window.removed`), true);
+  // With none there is no map, and with some again there is one.
+  await newer(tab, []);
+  await tab.sees(`window.removed && !document.querySelector('.map')`);
+  await newer(tab, [van('-3.2,55.9')]);
+  await tab.sees(DRAWN);
+  assert.equal(await tab.see('window.maps'), 2);
+}, '/', '', [van('-3.2,55.9'), bike('-3.1,55.9')]));
+
+test('the keyboard stays on a row\'s own link, which its pin leads to as well', () => on(async (tab) => {
+  await tab.sees(DRAWN);
+  await tab.see(`document.querySelector('.rows a').focus()`);
+  await newer(tab, [van('-3.3,55.8'), bike('-3.1,55.9')]);
+  assert.equal(await tab.see(`document.activeElement === document.querySelector('.rows a')`), true);
+}, '/', '', [van('-3.2,55.9'), bike('-3.1,55.9')]));
+
+test('a map its reader has left alone follows a pin out of it, and one they moved stays', () => on(async (tab) => {
+  await motion(tab, 'reduce');
+  await tab.sees(DRAWN);
+  await newer(tab, [van('-3.3,55.8')]);
+  assert.deepEqual(await tab.see('window.fitted'), [[[-3.3, 55.8]]]);
+  // The map's own moves have no event of the browser's behind them.
+  await tab.see(`window.map.tell('movestart', {})`);
+  await newer(tab, [van('-3.4,55.8')]);
+  assert.equal(await tab.see('window.fitted.length'), 2);
+  await tab.see(`window.map.tell('movestart', { originalEvent: {} })`);
+  await newer(tab, [van('-3.5,55.8')]);
+  assert.equal(await tab.see('window.fitted.length'), 2);
+  // Nor is it moved when the keyboard is put back on a pin out of sight.
+  await tab.see(`document.querySelector('.map canvas').focus()`);
+  await tab.tab();
+  assert.deepEqual(await tab.see('window.panned'), [-3.5, 55.8]);
+  await tab.see(`window.panned = 'not since'`);
+  await newer(tab, [van('-3.6,55.8')]);
+  assert.equal(await tab.see(AT), 'Van 1');
+  assert.equal(await tab.see('window.panned'), 'not since');
+}, '/', '', [van('-3.2,55.9')]));
+
+test('a map nobody has scrolled to has the newer links, and is drawn from them', () => on(async (tab) => {
+  await tab.see(`window.box = document.querySelector('.map'); window.inView = true; document.querySelector('.map li a').focus({ preventScroll: true })`);
+  await newer(tab, [bike('-3.1,55.9'), van('-3.3,55.8')]);
+  assert.deepEqual(await tab.see(`[...document.querySelectorAll('.map li a')].map((link) => [link.textContent, link.dataset.at, link.checkVisibility()])`), [['Bike', '-3.1,55.9', true], ['Van 1', '-3.3,55.8', true]]);
+  assert.equal(await tab.see('window.box.isConnected'), true);
+  assert.equal(await tab.see(AT), 'Van 1');
+  assert.equal(asked.includes('/library.js'), false);
+  await tab.see('window.box.scrollIntoView()');
+  await tab.sees(DRAWN);
+  assert.deepEqual(await tab.see(PINS), [['Bike', '/vans/2', '-3.1,55.9'], ['Van 1', '/vans/1', '-3.3,55.8']]);
+}, '/far', '', [van('-3.2,55.9'), bike('-3.1,55.9')]));
+
+test('a map that could not be drawn is tried again when a row moves', () => on(async (tab) => {
+  await wait(150);
+  assert.equal(await tab.see(DRAWN), false);
+  await tab.see(`window.goes = ''`);
+  await newer(tab, [van('-3.4,55.8')]);
+  await tab.sees(DRAWN);
+  assert.deepEqual(await tab.see(PINS), [['Van 1', '/vans/1', '-3.4,55.8']]);
+}, '/', 'no drawing', [van('-3.2,55.9')]));

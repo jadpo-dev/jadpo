@@ -1766,7 +1766,7 @@ fn exported(args: &DevArgs, first: &Ready) -> Result<Option<Exporting>, Box<Diag
     }
 }
 
-fn upper_first(text: &str) -> String {
+pub(crate) fn upper_first(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()

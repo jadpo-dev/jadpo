@@ -3922,7 +3922,17 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 **Speed and accessibility of pages** (area 22, "Made for everyone"; chunk
 PG19). `crates/jadpo-cli/tests/page_quality.rs` keeps each page a test is sent
 (`drawn`) and has `page_quality/check.mjs` open them all in Chrome at the
-test's end (`hold`); one of its tests plants a fault of each kind. In a
+test's end (`hold`); one of its tests plants a fault of each kind. What a page is
+held to is in `crates/jadpo-test/src/pages/quality.js`, which runs in the page, for
+those tests and for `jadpo pages check` alike. That command is `jadpo-cli`'s
+`pages.rs`, and `axe.rs` fetches axe-core. `jadpo_test::pages::check` serves the
+project's pages to Chrome from the local database and finds the addresses to open.
+Its host gives a `Looking` (`Host::looking`, in a build with `testing` alone, so in
+no deployable, whose symbols `tools/checks/deployable.py` reads for it): who the
+pages are opened as, with no session kept, and stores that roll back every
+transaction. `seed::dev_host` with `Runs::Pages` gives no driver a way to connect, and stores of
+files that are only read. The server answers only the browser the check opened.
+Proved by `crates/jadpo-cli/tests/pages_check.rs`. In a
 component's template, `journeys/components/read_aloud.rs` finds what has no words
 among the elements `template.rs` reads.
 
@@ -3939,6 +3949,21 @@ chosen from the plan and never by what a client sends. Proved by
 `crates/jadpo-runtime/tests/page_script/page.test.mjs`, and in
 `crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
 `drawn_lists.rs`.
+
+**Maps** (area 22, "A map on a page"; chunk PG15). `http/map.rs` turns each
+`Point` a page maps into a `parts::Map`, which `html.rs` writes as links and
+`data.rs` as places. `map.js` puts those links on a map, drawn by MapLibre, which a
+program holds only when one of its pages `has_map`. A feature's `begin` in
+`page.js` may return `renew` beside `stop`: a live page then keeps that element,
+and hands it the newer one, as long as its `data-given` is the same. The map uses
+it to move its pins. `jadpo_check::maps` reads `application { maps: }` and takes an
+address only when it is made of characters that can end no directive, tag or
+attribute; `RouteTable::maps` carries it, and with none the policies name
+OpenFreeMap. A browser keeps the library's worker, with the worker's own policy,
+for a year, so the address of the worker for a named service holds a hash of that
+policy. Proved by `crates/jadpo-runtime/tests/page_script/map.test.mjs`, with a
+stand-in for the library, and by `drawn_maps.rs` and `drawn_own_maps.rs` in
+`crates/jadpo-cli/tests/`. None asks a map service for anything.
 
 **Drawing a page** (area 22, "Drawing pages"). A page is described before it is
 drawn. `http/parts.rs` holds what one can say and ask: its words in the reader's

@@ -38,7 +38,7 @@ use crate::tree::{self, node_span};
 use crate::types::{Const, Def, Ty, TypeView};
 
 /// What a `journey` holds.
-pub const ITEMS: [&str; 16] = [
+pub const ITEMS: [&str; 17] = [
     "path",
     "load",
     "refresh_on",
@@ -47,6 +47,7 @@ pub const ITEMS: [&str; 16] = [
     "form",
     "component",
     "photo",
+    "map",
     "show",
     "timeline",
     "rows",
@@ -76,7 +77,7 @@ use platforms::{Change, merged};
 pub use records::{Chart, Timeline};
 
 /// What a stage holds.
-const STAGE_ITEMS: [&str; 3] = ["waits_for", "ends", "actions"];
+const STAGE_ITEMS: [&str; 4] = ["waits_for", "ends", "map", "actions"];
 
 /// What happens at one stage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -91,17 +92,19 @@ pub enum Next {
 pub struct StageModel {
     pub name: String,
     pub next: Next,
+    /// The field that says where its record is there, in place of the
+    /// journey's own.
+    pub map: Option<String>,
     /// What can be done there, in the order written.
     pub buttons: Vec<ButtonModel>,
 }
 
-/// The entity a journey follows, its stage field, each stage with what
-/// happens at it, and the `actions:` of those that have some.
+/// The entity a journey follows, its stage field, and each stage with what
+/// happens at it.
 struct Followed {
     entity: String,
     field: String,
     stages: Vec<(String, Next)>,
-    actions: Vec<(String, ast::Member)>,
     /// Each stage as written.
     written: Vec<(String, ast::Member)>,
     lifecycle: LifecycleModel,
@@ -126,6 +129,9 @@ pub struct JourneyModel {
     pub component: Option<components::uses::UseModel>,
     /// The field its record has a picture in, shown at every stage.
     pub photo: Option<String>,
+    /// The field that says where its record is, on a map at every stage with
+    /// none of its own.
+    pub map: Option<String>,
     /// The fields it shows at every stage, each beside its name.
     pub facts: Vec<String>,
     /// The stages its record has been through, shown at every stage.
@@ -248,6 +254,13 @@ pub fn journey_problems(db: &dyn Db, project: Project, file: File) -> Vec<Diagno
 }
 
 impl JourneyModel {
+    /// Whether it has a map, of its record at any stage or of its rows.
+    pub fn has_map(&self) -> bool {
+        self.map.is_some()
+            || self.stages.iter().any(|stage| stage.map.is_some())
+            || self.rows.as_ref().is_some_and(|rows| rows.map.is_some())
+    }
+
     /// Every answer it asks for: the route's input that takes it, and the
     /// field.
     fn asked<'m>(&'m self, db: &'m dyn Db, project: Project) -> Vec<(&'m str, &'m FieldModel)> {
@@ -286,9 +299,18 @@ impl PageModel {
             || matches!(&self.shows, Shows::Words { sections } if sections.iter().any(|held| held.row))
     }
 
-    /// Whether it has a map, of its record or of its rows.
+    /// Whether it has a map: of its record, of its rows or its cards, or of
+    /// what one of its sections lists.
     pub fn has_map(&self) -> bool {
-        let own = matches!(&self.shows, Shows::Record { map: Some(_), .. });
+        let own = match &self.shows {
+            Shows::Record { map, .. } => map.is_some(),
+            Shows::Board(board) => board.map.is_some(),
+            Shows::Words { sections } => sections
+                .iter()
+                .filter_map(|section| section.list.as_ref())
+                .any(|(_, rows)| rows.map.is_some()),
+            Shows::List { .. } | Shows::Drawn { .. } => false,
+        };
         own || self.rows().is_some_and(|rows| rows.map.is_some())
     }
 
@@ -397,9 +419,10 @@ pub fn every_journey(db: &dyn Db, project: Project) -> impl Iterator<Item = &Jou
     .filter_map(|read| read.model.as_deref())
 }
 
-/// Whether any page has a map.
+/// Whether any page or journey has a map.
 pub fn any_map(db: &dyn Db, project: Project) -> bool {
     models(db, project).any(|page| page.has_map())
+        || every_journey(db, project).any(JourneyModel::has_map)
 }
 
 /// Whether any page asks for something, or answers yes or no, which Jadpo
@@ -929,7 +952,7 @@ impl<'a> Reader<'a> {
         };
         let (field, item) = self.rows(member, key.clone(), output)?;
         let given = each.map(|(_, member, span)| (member, span.clone()));
-        let listing = self.each(given, Some(field), &item, (segments, None, false));
+        let listing = self.each(given, Some(field), &item, (segments, None, true));
         if let Some((_, _, span)) = each.filter(|_| !listing.buttons.is_empty()) {
             self.report(
                 &rule::JOURNEY_ITEM_INVALID,
@@ -1041,13 +1064,21 @@ impl<'a> Reader<'a> {
                     .map(|(name, next)| StageModel {
                         name: name.clone(),
                         next: next.clone(),
+                        map: None,
                         buttons: Vec::new(),
                     })
                     .collect();
-                for (stage, actions) in &followed.actions {
-                    let buttons = self.buttons(stage, actions, &page);
+                for (stage, member) in &followed.written {
+                    let (mut map, mut buttons) = (None, Vec::new());
+                    for (key, member) in self.members(member.block()) {
+                        match tree::name_text(&key).as_deref() {
+                            Some("map") => map = self.map(&member, self.span(&key), &output),
+                            Some("actions") => buttons = self.buttons(stage, &member, &page),
+                            _ => {}
+                        }
+                    }
                     if let Some(held) = stages.iter_mut().find(|held| held.name == *stage) {
-                        held.buttons = buttons;
+                        (held.map, held.buttons) = (map, buttons);
                     }
                 }
                 let shown = items.iter().find(|(held, _, _)| *held == "show");
@@ -1057,6 +1088,8 @@ impl<'a> Reader<'a> {
                 };
                 let photo = item("photo")
                     .and_then(|(_, member, key)| self.photo(member, key.clone(), &output));
+                let map =
+                    item("map").and_then(|(_, member, key)| self.map(member, key.clone(), &output));
                 let timeline = item("timeline")
                     .and_then(|(_, member, key)| self.timeline(member, key.clone(), &output));
                 let rows = self.record_rows(item("rows"), item("each"), &output, segments);
@@ -1079,6 +1112,7 @@ impl<'a> Reader<'a> {
                     form,
                     component,
                     photo,
+                    map,
                     facts,
                     timeline,
                     links,
@@ -1471,7 +1505,6 @@ impl<'a> Reader<'a> {
         };
 
         let mut given: Vec<(String, Next)> = Vec::new();
-        let mut actions: Vec<(String, ast::Member)> = Vec::new();
         let mut written_stages: Vec<(String, ast::Member)> = Vec::new();
         let mut seen: Vec<(String, Span)> = Vec::new();
         for (name, stage) in self.members(record.member_list()) {
@@ -1514,12 +1547,6 @@ impl<'a> Reader<'a> {
                 continue;
             }
             written_stages.push((text.clone(), stage.clone()));
-            actions.extend(
-                self.members(stage.block())
-                    .into_iter()
-                    .find(|(key, _)| tree::name_text(key).as_deref() == Some("actions"))
-                    .map(|(_, member)| (text.clone(), member)),
-            );
             if let Some(next) = self.stage(&text, &stage, span, |stage| {
                 leaves(lifecycle, &field, stage, &all).map(|t| t.name.clone())
             }) {
@@ -1546,7 +1573,6 @@ impl<'a> Reader<'a> {
             entity,
             field,
             stages: given,
-            actions,
             written: written_stages,
             lifecycle: lifecycle.clone(),
         })
