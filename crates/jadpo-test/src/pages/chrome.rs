@@ -5,6 +5,7 @@
 //! so it opens no port.
 
 use std::io::{Read as _, Write as _};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -32,7 +33,13 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// The browser there is on this machine: the one `CHROME` names, or else
 /// one in a place it is installed.
 pub fn installed() -> Option<PathBuf> {
-    match std::env::var_os(VARIABLE).filter(|named| !named.is_empty()) {
+    browser(std::env::var_os(VARIABLE).as_deref())
+}
+
+/// The browser `named`, what `CHROME` holds, or else one in a place it is
+/// installed.
+pub fn browser(named: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    match named.filter(|named| !named.is_empty()) {
         Some(named) => Some(PathBuf::from(named)).filter(|path| path.is_file()),
         None => PLACES.iter().map(PathBuf::from).find(|path| path.is_file()),
     }
@@ -50,12 +57,18 @@ pub(super) struct Tab {
 }
 
 impl Tab {
-    pub fn open(program: &std::path::Path) -> Result<Tab, String> {
+    /// Opens one that can reach this machine alone, and of it only `only`
+    /// when one is given.
+    pub fn open(program: &std::path::Path, only: Option<SocketAddr>) -> Result<Tab, String> {
         static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let profile =
             std::env::temp_dir().join(format!("jadpo-page-{}-{number}", std::process::id()));
         std::fs::create_dir_all(&profile).map_err(|error| error.to_string())?;
+        let reaches = match only {
+            Some(only) => format!("MAP {only} {only} , MAP * ~NOTFOUND"),
+            None => "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1".to_string(),
+        };
         // It reads its messages from descriptor 3 and writes them to 4,
         // which the shell gives it as its own input and output.
         let child = Command::new("/bin/sh")
@@ -73,8 +86,9 @@ impl Tab {
                 "--disable-sync",
                 "--use-mock-keychain",
                 "--password-store=basic",
-                "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+                "--no-proxy-server",
             ])
+            .arg(format!("--host-resolver-rules={reaches}"))
             .arg(format!("--user-data-dir={}", profile.display()))
             // A container's root can't have Chrome's sandbox. What it opens
             // is this project's own page.

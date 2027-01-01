@@ -413,6 +413,18 @@ pub(crate) async fn authenticate(
         if identity.cookie.is_none() {
             return Err(invalid);
         }
+        // `jadpo pages check --as` signs someone in with no session kept.
+        #[cfg(feature = "testing")]
+        if let Some(caller) = ctx
+            .host()
+            .looking()
+            .and_then(|looking| looking.admits(token))
+        {
+            return Ok(Admitted {
+                browser: true,
+                ..Admitted::new(caller.clone())
+            });
+        }
         let Some((secret, signed)) = secret_and_signed(token) else {
             return Err(invalid);
         };

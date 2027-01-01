@@ -1795,6 +1795,70 @@ pub static COMMANDS: &[Command] = &[
         run: commands::package,
     },
     Command {
+        name: "pages",
+        synonyms: &["page"],
+        group: "Build and check",
+        summary: "Check pages in a browser",
+        description: "`check` opens the app's own pages in a headless Chrome and says what is slow \
+                      to load, scrolls sideways or can't be used by everyone (Pages, \"Checking \
+                      your own pages\"), naming the page and the element. It starts at every page \
+                      whose address has no blank and follows their links, at most three addresses \
+                      of each page; with addresses, it checks those. Each is opened at a phone's \
+                      width in light and a desktop's in dark. --as <user id> opens them as that \
+                      user, and keeps no session. The pages are drawn with the database on this \
+                      machine, found as `jadpo seed` finds it, and a check changes nothing: no \
+                      button is pressed and no form sent. axe-core, which checks accessibility, is \
+                      fetched from npm once; AXE names a copy to use instead, and CHROME a browser.",
+        arguments: &[
+            Argument {
+                name: "action",
+                description: "What to do: check",
+                required: false,
+                values: Values::Fixed(crate::pages::ACTIONS),
+            },
+            Argument {
+                name: "address",
+                description: "A page's own address, such as /orders; any number",
+                required: false,
+                values: Values::Id,
+            },
+        ],
+        flags: &[
+            Flag {
+                name: "--as",
+                value: Some("user-id"),
+                description: "Open them as this user, by their id",
+                values: &[],
+            },
+            Flag {
+                name: "--url",
+                value: Some("url"),
+                description: "The database to draw from, on this machine",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Check every page that can be found",
+                command: "jadpo pages check",
+            },
+            Example {
+                description: "Check one page as someone signed in",
+                command: "jadpo pages check /orders --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
+            },
+        ],
+        arguments_rule: &rule::CLI_PAGES_ARGUMENTS,
+        raises: &[
+            &rule::PAGES_AXE_UNAVAILABLE,
+            &rule::PAGES_CHECK_FAILED,
+            &rule::PAGES_NO_BROWSER,
+            &rule::PAGES_PRODUCTION_REFUSED,
+            &rule::PAGES_UNAVAILABLE,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::pages,
+    },
+    Command {
         name: "records",
         synonyms: &[],
         group: "Change safely",

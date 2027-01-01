@@ -7,7 +7,7 @@
 use crate::drawn_pages::text;
 use crate::served_openapi::{get_with, project};
 
-const FILES: &[(&str, &str)] = &[
+pub(crate) const FILES: &[(&str, &str)] = &[
     (
         "app.jadpo",
         r##"application {

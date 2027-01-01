@@ -407,6 +407,37 @@ impl Capability for Catcher {
     }
 }
 
+/// A mail connection whose mail is taken and kept nowhere, for a command
+/// that leaves nothing behind (`jadpo pages check`; chunk PG19). Any other
+/// call goes to `other`, the package's fake.
+pub(crate) struct Unkept {
+    pub other: Rc<dyn Capability>,
+}
+
+impl Capability for Unkept {
+    fn call<'a>(&'a self, call: &'a Call) -> LocalFuture<'a, Answer> {
+        if call.operation == jadpo_std::email::SEND {
+            return Box::pin(async { Answer::Value(Value::Unit) });
+        }
+        self.other.call(call)
+    }
+
+    fn source(&self) -> Source {
+        Source::Fake
+    }
+
+    fn source_of(&self, call: &Call) -> Source {
+        if call.operation == jadpo_std::email::SEND {
+            return Source::Fake;
+        }
+        self.other.source_of(call)
+    }
+
+    fn catches_mail(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

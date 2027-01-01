@@ -581,7 +581,7 @@ fn copy_data(reader: &mut impl Read, size: u64, out: &mut impl Write) -> Result<
 
 /// A gzip file read as what it unpacks to, through the runtime's reader
 /// (RFC 1952, every member's CRC-32 and size checked).
-struct Gunzip<R: Read> {
+pub(crate) struct Gunzip<R: Read> {
     inner: R,
     unpacker: jadpo_runtime::rows::gzip::Unpacker,
     input: Vec<u8>,
@@ -594,7 +594,7 @@ struct Gunzip<R: Read> {
 }
 
 impl<R: Read> Gunzip<R> {
-    fn new(inner: R) -> Gunzip<R> {
+    pub(crate) fn new(inner: R) -> Gunzip<R> {
         Gunzip {
             inner,
             unpacker: jadpo_runtime::rows::gzip::Unpacker::new(),

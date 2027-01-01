@@ -405,9 +405,23 @@ script on every page and helps people who already know the app.
 | How large a page may be | 60 KB compressed, and 20 KB for its style. The largest a test draws is well under both, and either number is one line to change. |
 | What finds the faults | axe-core, at one version, kept by its hash. By its makers' own count such checks find a little over half of what is wrong, so a person still tries a page. |
 | What is refused in an app's component | Only what is never right: a picture, a question or something to press with no words, and a `tabindex` above 0. An error, not a warning, since the fix is a few words. |
-| What isn't, yet | What an app's CSS and scripts do, which only a browser can tell. |
+| What an app's CSS and scripts do | Only a browser can tell, so a command of its own opens one: `jadpo pages check`. `jadpo check` and every other command need none. |
 | How much a component may load at once | 1,000 KB of the app's own pictures, as much as one may be. `loading="lazy"` leaves one out. |
 | A photo someone sent | It has room kept in a shape of 4 by 3 until it arrives, since Jadpo doesn't keep a file's width and height. One of another shape still moves what is under it a little. |
+| What `jadpo pages check` holds a page to | What Jadpo's own pages are held to, by one script both run, `quality.js`, so the two can't drift. |
+| Which pages it opens | Every page whose address has no blank, then those they link to. A list of a thousand records leads to a thousand pages drawn alike, so three addresses of a page are enough, and 100 in all. 300 are asked for at most, since a page can send on to another address every time. |
+| Which links it never follows | One that saves a file, signs someone in or out, or leads to anything but a page of the app. |
+| A page no address was found for | Listed with how to name one, and not a fault: most likely the database is empty or someone has to be signed in. |
+| How it keeps from changing anything | Only a `GET` reaches the app, and every transaction is rolled back where it would commit, the runtime's own among them. Work left for after a response, such as events, visits and mail, is never run. Files are read and never written, and mail is kept nowhere. |
+| How it keeps from sending anything | No connection is given a way to connect. Providers and `ai` are answered by their fakes, sandbox or not, and no answer scripted for `jadpo dev` is used up. Redis is this process's memory, empty at first. |
+| How `--as` signs someone in | A value made for the run stands in for the session's cookie, and the process answering the pages knows whose it is. No session is kept, and the browser never has the value, so a page's script can't read it. |
+| Who its server answers | Only the browser the check opened, which can reach nothing else. |
+| Which language | The app's default one. A page is laid out alike in the others, and each would take as long again. |
+| Which screens | A phone's width in light and a desktop's in dark, with movement turned down. Each colour scheme is then seen once, at half the time of all four. |
+| How faults are grouped | One fault for the same element on several pages, and one for every element of the same name and classes with the same two colours, since one line of CSS puts them right. |
+| Where axe-core comes from | npm, the first time it is needed, at one version and only with the SHA-512 Jadpo names. It is MPL-2.0, so `jadpo` doesn't carry it. |
+| Whether `jadpo ci` runs it | No. It needs a browser and a database with something in it, and a CI job may have neither. |
+| An app that keeps records in D1 | Refused, as the command draws pages only from PostgreSQL. |
 
 ## Showing a result at once, and longer offline (chunk PG20)
 

@@ -935,6 +935,8 @@ pub struct DiskFiles {
     floors: Rc<dyn Fn(&str) -> u32>,
     /// Each store's link key, once read.
     keys: RefCell<HashMap<String, [u8; 32]>>,
+    /// Whether nothing is written ([`DiskFiles::only_read`]).
+    only_read: bool,
 }
 
 impl std::fmt::Debug for DiskFiles {
@@ -952,7 +954,16 @@ impl DiskFiles {
             root: root.into(),
             floors: Rc::new(|_| 0),
             keys: RefCell::new(HashMap::new()),
+            only_read: false,
         }
+    }
+
+    /// Reads the files there are and writes none: a store with no link key
+    /// signs with one kept in memory. What `jadpo pages check` draws an app's
+    /// pages with (area 22, "Checking your own pages"; chunk PG19).
+    pub fn only_read(mut self) -> DiskFiles {
+        self.only_read = true;
+        self
     }
 
     /// Each store keeping free the share of the disk `floors` gives for
@@ -975,6 +986,10 @@ impl DiskFiles {
 
 impl Capability for DiskFiles {
     fn call<'a>(&'a self, call: &'a Call) -> LocalFuture<'a, Answer> {
+        let reads = [READ, STAT, jadpo_std::files::LIST, jadpo_std::files::KEYS];
+        if self.only_read && !reads.contains(&call.operation.as_str()) {
+            return Box::pin(async { Answer::Unavailable });
+        }
         let answer = match self.store(&call.connection) {
             Some(store) => store.answer(call),
             None => Answer::Failed(NOT_FOUND.into()),
@@ -988,7 +1003,7 @@ impl Capability for DiskFiles {
         key: &str,
         expected: u64,
     ) -> Result<Box<dyn Receiving + '_>, Refused> {
-        match self.store(connection) {
+        match self.store(connection).filter(|_| !self.only_read) {
             Some(store) => store.receive(key, expected),
             None => Err(Refused::Unavailable),
         }
@@ -1001,7 +1016,7 @@ impl Capability for DiskFiles {
         part: u64,
         expected: u64,
     ) -> Result<Box<dyn Receiving + '_>, Refused> {
-        match self.store(connection) {
+        match self.store(connection).filter(|_| !self.only_read) {
             Some(store) => store.receive_part(key, part, expected),
             None => Err(Refused::Unavailable),
         }
@@ -1011,7 +1026,15 @@ impl Capability for DiskFiles {
         if let Some(key) = self.keys.borrow().get(connection) {
             return Some(*key);
         }
-        let key = self.store(connection)?.link_key(make)?;
+        let store = self.store(connection)?;
+        let key = match store.link_key(make && !self.only_read) {
+            None if make && self.only_read => {
+                let mut key = [0u8; 32];
+                getrandom::fill(&mut key).ok()?;
+                key
+            }
+            key => key?,
+        };
         self.keys.borrow_mut().insert(connection.to_string(), key);
         Some(key)
     }
@@ -1535,6 +1558,54 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Stores that are only read give what they hold, refuse every write, and
+    /// sign links with no key left behind.
+    #[test]
+    fn stores_only_read_write_nothing() {
+        let dir = root("only-read");
+        let answered = |files: &DiskFiles, call: &Call| {
+            jadpo_runtime::block_on(files.call(call)).expect("nothing waits")
+        };
+        let files = DiskFiles::under(&dir);
+        let key = jadpo_std::files::key_for(&[7; 16]);
+        assert!(matches!(
+            answered(&files, &put(&key, b"flour")),
+            Answer::Value(Value::Unit)
+        ));
+        let before = walk(&dir);
+        let reading = DiskFiles::under(&dir).only_read();
+        let wanted = Value::record(
+            "FileRead",
+            vec![
+                (Rc::from("key"), Value::text(key.as_str())),
+                (Rc::from("from"), Value::Int(0)),
+                (Rc::from("length"), Value::Int(5)),
+            ],
+        );
+        let read = Call::new("imports", READ, wanted, Repeat::Safe);
+        assert!(matches!(
+            answered(&reading, &read),
+            Answer::Value(Value::Bytes(bytes)) if *bytes == *b"flour"
+        ));
+        let other = jadpo_std::files::key_for(&[8; 16]);
+        assert!(matches!(
+            answered(&reading, &put(&other, b"rye")),
+            Answer::Unavailable
+        ));
+        assert!(reading.receive("imports", &other, 3).is_err());
+        assert!(reading.receive_part("imports", &other, 1, 3).is_err());
+        assert_eq!(reading.link_key("imports", false), None);
+        let signed = reading.link_key("imports", true).expect("one in memory");
+        assert_eq!(reading.link_key("imports", false), Some(signed));
+        assert!(reading.link_key("never_used", true).is_some());
+        assert_eq!(walk(&dir), before);
+        // A store's own key is the one it signs with.
+        let kept = files.link_key("imports", true).expect("made");
+        let reading = DiskFiles::under(&dir).only_read();
+        assert_eq!(reading.link_key("imports", true), Some(kept));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// A store's link key is made once, kept, and can be neither read

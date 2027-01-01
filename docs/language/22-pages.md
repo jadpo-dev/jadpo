@@ -6840,10 +6840,83 @@ Two more are refused as
   `loading="lazy"` to those lower down the page, and a browser fetches each as
   someone nears it.
 
+### Checking your own pages
+
+Your `app.css`, your components and your scripts change what Jadpo draws, and only
+a browser can tell what they did. This opens your pages in one, and holds them to
+[the same list](#what-jadpo-draws) as Jadpo's own:
+
+```sh
+jadpo pages check
+```
+
+It needs Chrome or Chromium on your machine, and the database `jadpo dev` runs
+with. Here an app's CSS has made the names in a list too pale:
+
+```text
+Checked
+  About                    /about
+  SeeHuts                  /huts
+  ShowHutPage              /huts/corrie  /huts/glen  /huts/loch
+
+✗ failed  Text is too close in colour to what is behind it
+  page      SeeHuts at /huts
+  element   <a href="/huts/corrie">corrie</a>, and 3 more like it
+  colours   #cccccc on #ffffff, 1.6 to 1, and 4.5 to 1 is needed
+  screen    a phone in light
+  next      Change one of the two colours, in `app.css` or in `theme:` in
+            `app.jadpo`
+  check     color-contrast
+
+Not checked
+  ShowPlan  /plans/{slug}  no page that was checked links to one
+
+✗ pages check failed  1 fault · 3 pages at 5 addresses · 1 not checked · 3.3 s
+
+→ jadpo pages check /plans/{slug}  checks it, with a real value for each blank
+```
+
+- **It names the page, the element and the screen.** For two colours, it gives
+  both, and how far apart they have to be. What one change would put right is told
+  once, with the first three pages it is on.
+- **It finds your pages itself.** It starts at every page whose address has no
+  blank in it, and follows their links to the rest. At most three addresses of one
+  page are checked, and 100 in all. It asks for 300 at most, those with nothing to
+  check among them, and says when it stopped.
+- **Name a page it can't find.** One that nothing links to, or whose list is empty,
+  is under "Not checked". Give it an address: `jadpo pages check /orders/ORD-1042`.
+  Only the addresses you give are checked then.
+- **`--as <user id>` opens them as that user,** for pages that need someone signed
+  in. No session is made, so none is left behind.
+- **The pages are in the app's default language,** so the words of any other aren't
+  checked.
+- **It changes nothing.** No button is pressed and no form is sent. What a script
+  sends is refused, so a component may show its own message for that. Nothing the
+  app writes as a page opens is kept, and no email is, not even in the inbox of
+  `jadpo dev`.
+- **It sends nothing from your machine.** A provider's answer and a model's are made
+  up, also for the calls `development: { sandbox: }` lets through in `jadpo dev`. What
+  the app keeps in Redis starts empty. Files come from your machine's disk, as in
+  `jadpo dev`.
+- **The database is one on your machine,** as it is now. So fill it first, for
+  example with [`jadpo seed`](14-tooling.md#jadpo-seed): an empty list has no rows
+  to check. One anywhere else is refused, and so is an app that keeps records in
+  D1.
+- **Only the browser it opened is answered,** and that browser can reach nothing but
+  your pages. So a map's own pictures are missing from it.
+- **No other command opens a browser.** Nothing runs this for you, and `jadpo ci`
+  leaves it out.
+
+The accessibility rules are axe-core's. Jadpo fetches it from npm the first time and
+keeps it in its cache folder. `AXE` names a copy to use instead, for a machine with
+no network, and `CHROME` names a browser.
+
 ### What isn't checked
 
-- **What `app.css` and your scripts do** to colours, sizes and the keyboard. Only
-  [your brand colour](#your-brand-colour) is adjusted to stay readable.
+- **What `app.css` and your scripts do,** by `jadpo check`. Only
+  [your brand colour](#your-brand-colour) is adjusted to stay readable, and
+  [`jadpo pages check`](#checking-your-own-pages) looks at the rest.
+- **What comes after a press or a form is sent,** such as a later step of a form.
 - **Whether words make sense.** `alt="picture"` passes.
 - **How long a page takes,** which depends on your data and where the app runs.
 
@@ -6927,7 +7000,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Signing in to an app with a provider or a passkey | Not built yet. |
 | Phone apps drawn from an app's pages | Not built yet. |
 | Words that differ on a platform | Not built yet. |
-| Checking an app's own pages in a browser | Not built yet. |
+| Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
 
 ### Errors

@@ -824,6 +824,9 @@ pub struct Faked<H> {
     /// The Matter fabric a test runs, by its connection (chunk MT5). Never
     /// the wrapped host's, as for sockets.
     fabrics: Vec<(String, Rc<dyn crate::fabric::Controller>)>,
+    /// Who the app's pages are opened for, where they are only looked at
+    /// (chunk PG19).
+    looking: Option<crate::looking::Looking>,
 }
 
 #[cfg(feature = "testing")]
@@ -855,7 +858,17 @@ impl<H: Host> Faked<H> {
             sockets: Vec::new(),
             brokers: Vec::new(),
             fabrics: Vec::new(),
+            looking: None,
         }
+    }
+
+    /// Only looks at the app's pages, as `looking` says: every store is one
+    /// of its own, which keeps nothing, work left for later never runs,
+    /// nothing counts towards a limit, and no address is asked for anything
+    /// ([`Host::outbound`]).
+    pub fn looking_as(mut self, looking: crate::looking::Looking) -> Faked<H> {
+        self.looking = Some(looking);
+        self
     }
 
     /// Holds the MQTT connection `connection`'s session through `broker`
@@ -1020,6 +1033,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn outbound(&self) -> Option<&dyn crate::Outbound> {
+        if self.looking.is_some() {
+            return None;
+        }
         self.host.outbound()
     }
 
@@ -1047,7 +1063,10 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn database(&self, store: &str) -> Option<&dyn Database> {
-        self.host.database(store)
+        match &self.looking {
+            Some(looking) => looking.store(store),
+            None => self.host.database(store),
+        }
     }
 
     fn at_once(&self) -> usize {
@@ -1055,6 +1074,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn defer(&self, work: LocalFuture<'static, ()>) {
+        if self.looking.is_some() {
+            return;
+        }
         self.host.defer(work);
     }
 
@@ -1083,6 +1105,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn hand_on(&self, work: crate::runner::HandOn) {
+        if self.looking.is_some() {
+            return;
+        }
         self.host.hand_on(work);
     }
 
@@ -1124,7 +1149,14 @@ impl<H: Host> Host for Faked<H> {
         limit: jadpo_std::http::RateLimit,
         now: i64,
     ) -> LocalFuture<'a, crate::Allowed> {
+        if self.looking.is_some() {
+            return Box::pin(async { crate::Allowed::Yes });
+        }
         self.host.rate_limit(key, limit, now)
+    }
+
+    fn looking(&self) -> Option<&crate::looking::Looking> {
+        self.looking.as_ref()
     }
 
     fn slots(&self) -> &crate::slots::Slots {
