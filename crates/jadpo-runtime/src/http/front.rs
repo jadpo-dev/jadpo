@@ -107,7 +107,7 @@ pub(super) fn of<'p>(
     Some(Page {
         about,
         card: match &page.picture {
-            Some(held) => Some(card(reader, held)?),
+            Some(held) => card(reader, held)?,
             None => None,
         },
         script: Script::default(),
@@ -168,18 +168,19 @@ fn section<'p>(
     }))
 }
 
-/// The app's own picture, for a card of the page.
-pub(super) fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
+/// The app's own picture, for a card of the page; `Some(None)` for one no
+/// card can show, whose page is drawn all the same.
+pub(super) fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Option<Card>> {
     let own = reader.app.table.pictures.get(held.file as usize)?;
     // Nothing that shows a card draws an SVG.
     if own.media == "image/svg+xml" {
-        return None;
+        return Some(None);
     }
-    Some(Card {
+    Some(Some(Card {
         address: own.path.clone(),
         shows: escape_html(&reader.says(&held.words)?),
         size: Some((own.width, own.height)),
-    })
+    }))
 }
 
 /// One of the app's own pictures, the `first` on its page or not.

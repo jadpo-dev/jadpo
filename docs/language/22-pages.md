@@ -1770,6 +1770,8 @@ show_recipe: "{name}" {
 - **The card has the page's picture:** its [`photo:`](#photos), or the
   [`picture:`](#a-front-page) of a page of words or a list. There is nothing to
   write.
+- **An SVG isn't on a card,** since nothing that shows one draws it. The page is the
+  same, and its card has the title and the words alone.
 
 A card needs the picture's whole address, so your app has to say where it is.
 An app that signs people in has said so already, in the `origin:` of its
