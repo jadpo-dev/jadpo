@@ -10,6 +10,7 @@ use jadpo_value::Value;
 use jadpo_value::json::Path;
 
 use super::cards::Cards;
+use super::data::{self, Platform};
 use super::forms::{Reader, call};
 use super::identity::{self, Admitted};
 use super::kept::{Reads, reads};
@@ -49,6 +50,8 @@ pub(super) struct Around {
     pub told: Option<(String, String)>,
     /// The header and the footer, when the app draws them itself.
     pub drawn: Cards,
+    /// The app that asks for the page as data, when one does.
+    pub data: Option<Platform>,
 }
 
 impl Around {
@@ -85,6 +88,7 @@ pub(super) async fn around(
         Some(query) => format!("{}?{query}", request.path),
         None => request.path.clone(),
     };
+    let data = data::asked(request).unwrap_or_default();
     let mut drawn = Cards::default();
     if let Some(site) = &app.table.site
         && let Some(plan) = executor.plan().locales
@@ -100,6 +104,7 @@ pub(super) async fn around(
     if !differs(app.table.site.as_ref()) {
         return Around {
             drawn,
+            data,
             here,
             done,
             told,
@@ -113,6 +118,7 @@ pub(super) async fn around(
     });
     Around {
         drawn,
+        data,
         counts: counted(app, executor, ctx, request, request_id, locale).await,
         signed_in: admitted.is_some(),
         key: ctx.new_id().map(|id| crate::uuid_text(&id)),

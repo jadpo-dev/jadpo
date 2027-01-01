@@ -113,6 +113,7 @@ impl Part {
             Part::Pages => {
                 !routes.pages.is_empty()
                     || !routes.forms.is_empty()
+                    || !routes.apps.is_empty()
                     || !routes.components.is_empty()
                     || !routes.keeps.is_empty()
                     || !routes.pictures.is_empty()

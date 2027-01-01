@@ -60,6 +60,10 @@ pub(super) fn instead(
     if !query.is_empty() {
         back = format!("{back}?{query}");
     }
+    // An app opens it itself.
+    if super::data::asked(request).is_ok_and(|asks| asks.is_some()) {
+        return Some(super::data::sign_in(refused, &address(&back, error)));
+    }
     // The session's cookie is `SameSite=Strict`, so a browser leaves it out
     // when a link on another site, or a provider, opens the page. Opened
     // again from here, the page is sent it.
@@ -99,14 +103,7 @@ pub(super) fn instead(
         response.headers.extend(more);
         return Some(response);
     }
-    let mut to = format!("/{SIGN_IN}");
-    if site_path(&back) {
-        to.push_str(&format!("?{RETURN_TO}={}", percent_encode(&back)));
-    }
-    if let Some(error) = error {
-        to.push(if to.contains('?') { '&' } else { '?' });
-        to.push_str(&format!("{ERROR}={error}"));
-    }
+    let to = address(&back, error);
     let headers = [
         ("cache-control", "no-store".to_string()),
         ("referrer-policy", "same-origin".to_string()),
@@ -121,6 +118,19 @@ pub(super) fn instead(
     })
 }
 
+/// Where to sign in, and then be taken `back`.
+fn address(back: &str, error: Option<&str>) -> String {
+    let mut to = format!("/{SIGN_IN}");
+    if site_path(back) {
+        to.push_str(&format!("?{RETURN_TO}={}", percent_encode(back)));
+    }
+    if let Some(error) = error {
+        to.push(if to.contains('?') { '&' } else { '?' });
+        to.push_str(&format!("{ERROR}={error}"));
+    }
+    to
+}
+
 /// A page that only leads to `address`, for a browser that doesn't go there
 /// by itself.
 fn leading(address: &str, words: &str) -> Body {
@@ -129,6 +139,7 @@ fn leading(address: &str, words: &str) -> Body {
         about: String::new(),
         card: None,
         main: String::new(),
+        data: None,
         above: String::new(),
         inside: format!(
             "<p><a class=\"link\" href=\"{}\">{words}</a></p>",
@@ -191,7 +202,7 @@ pub(super) async fn answer(
                 response.route = Some(Arc::from(label));
                 return *response;
             }
-            Sent::Draw(response, body) => (*response, body),
+            Sent::Draw(drawn) => *drawn,
         }
     } else {
         (
@@ -224,7 +235,7 @@ enum Sent {
     /// Someone is on their way.
     Done(Box<Response>),
     /// A page to draw, with the status and headers given.
-    Draw(Box<Response>, Option<Body>),
+    Draw(Box<(Response, Option<Body>)>),
 }
 
 struct At<'a> {
@@ -259,7 +270,7 @@ impl At<'_> {
         let refused = |failure: (u16, &str, &str)| {
             let refused = runtime_failure(failure, self.request_id, None);
             let body = message(&self.why(&read(&refused)));
-            Sent::Draw(Box::new(refused), Some(body))
+            Sent::Draw(Box::new((refused, Some(body))))
         };
         if request.too_large || request.body.len() > BODY_LIMIT {
             return refused(REQUEST_TOO_LARGE);
@@ -286,7 +297,7 @@ impl At<'_> {
                 return Sent::Done(Box::new(signed_in(answered)));
             }
             let body = self.of_link(token, Some(&self.why(&read(&answered))));
-            return Sent::Draw(Box::new(answered), body);
+            return Sent::Draw(Box::new((answered, body)));
         }
         if let Some(at) = field(WITH) {
             let provider = at
@@ -305,7 +316,7 @@ impl At<'_> {
                 .filter(|_| answered.status < 400)
             else {
                 let body = self.ask(back, "", Some(&self.why(&read)), None);
-                return Sent::Draw(Box::new(answered), body);
+                return Sent::Draw(Box::new((answered, body)));
             };
             // The page's policy lets a form lead only to this site, so the
             // browser is sent on from an answer to it, not by a redirect.
@@ -316,12 +327,12 @@ impl At<'_> {
                 .reader
                 .own("page_sign_in_with", &[("provider", name)])
                 .map(|with| leading(address, &with));
-            return Sent::Draw(Box::new(answered), body);
+            return Sent::Draw(Box::new((answered, body)));
         }
         let (Some(email), Some(address)) = (&self.page.email, field(ADDRESS)) else {
             // Back to give another address, or nothing was sent.
             let body = self.ask(back, "", None, None);
-            return Sent::Draw(Box::new(ok()), body);
+            return Sent::Draw(Box::new((ok(), body)));
         };
         if let Some(code) = field(CODE) {
             let sent = json!({ ADDRESS: address, CODE: code });
@@ -330,14 +341,14 @@ impl At<'_> {
                 return Sent::Done(Box::new(signed_in(answered)));
             }
             let body = self.by_code(back, address, Some(&self.why(&read(&answered))));
-            return Sent::Draw(Box::new(answered), body);
+            return Sent::Draw(Box::new((answered, body)));
         }
         let sent = json!({ ADDRESS: address, RETURN_TO: back });
         let mut answered = self.ran(executor, ctx, request, email.ask, &sent).await;
         if answered.status < 400 {
             answered.status = 200;
             let body = self.by_code(back, address, None);
-            return Sent::Draw(Box::new(answered), body);
+            return Sent::Draw(Box::new((answered, body)));
         }
         // Where to go back to was checked above, so what the route can't
         // read is the address.
@@ -347,7 +358,7 @@ impl At<'_> {
         } else {
             self.ask(back, address, Some(&self.why(&read(&answered))), None)
         };
-        Sent::Draw(Box::new(answered), body)
+        Sent::Draw(Box::new((answered, body)))
     }
 
     /// Route `number`'s answer to `body`, asked as this browser.
@@ -421,6 +432,7 @@ impl At<'_> {
             about: String::new(),
             card: None,
             main: String::new(),
+            data: None,
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in")?,
             inside,
@@ -444,6 +456,7 @@ impl At<'_> {
             about: String::new(),
             card: None,
             main: String::new(),
+            data: None,
             above: refused.map_or_else(String::new, alert),
             title: self.own("page_sign_in_sent")?,
             inside: format!(
@@ -464,6 +477,7 @@ impl At<'_> {
             about: String::new(),
             card: None,
             main: String::new(),
+            data: None,
             above: refused.map_or_else(String::new, alert),
             inside: format!(
                 "<form method=\"post\">{}{BUTTONS}<button type=\"submit\" class=\"primary\">{title}</button></div></form>",

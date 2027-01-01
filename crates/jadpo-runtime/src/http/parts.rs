@@ -17,12 +17,34 @@ pub(super) struct Page<'p> {
     /// What it is about, on one line; empty for one only its reader opens.
     pub about: String,
     pub card: Option<Card>,
-    /// What its script is told, as attributes.
-    pub main: String,
+    pub script: Script,
     pub title: String,
     /// What is above its title.
     pub above: Vec<Part<'p>>,
     pub inside: Vec<Part<'p>>,
+    /// What each button that shows its result straight away makes of its
+    /// title and what is under that.
+    pub after: Vec<(String, Page<'p>)>,
+}
+
+/// What a page has something to do for once it is open.
+#[derive(Default)]
+pub(super) struct Script {
+    /// Where it hears that its record has changed.
+    pub live: Option<String>,
+    /// Whether its buttons are sent without leaving it.
+    pub presses: bool,
+    /// What tells one session's kept presses from another's.
+    pub csrf: Option<String>,
+}
+
+/// What the app's own component is: its class, what it drew for a browser,
+/// and for an app, which draws nothing here, what it was given.
+#[derive(Default)]
+pub(super) struct Element {
+    pub class: String,
+    pub html: String,
+    pub given: Option<serde_json::Value>,
 }
 
 /// One thing on a page, under the one before it.
@@ -71,8 +93,8 @@ pub(super) enum Part<'p> {
         to: String,
         words: String,
     },
-    /// What the app's own component drew.
-    Own(&'p str),
+    /// The app's own component.
+    Own(&'p Element),
     Facts(Vec<Fact<'p>>),
     /// Parts of the page that open, or are side by side. `headed` ones have
     /// their title as a heading.
@@ -387,8 +409,8 @@ pub(super) struct Question {
     pub low: bool,
     pub high: bool,
     pub asks: Asked,
-    /// What the app's own component drew beside its choices.
-    pub element: Option<String>,
+    /// The app's own component beside its choices.
+    pub element: Option<Element>,
 }
 
 /// What a question is answered with.

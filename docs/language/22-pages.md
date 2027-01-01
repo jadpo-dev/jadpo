@@ -5376,7 +5376,7 @@ way it names the zone. These stay as they were sent:
 |---|---|
 | `Cache-Control: no-store` | No cache keeps a page, which may show one person's record. |
 | `Content-Security-Policy` | No script runs but [Jadpo's own](#pages-with-a-script), on a page that has it, no style but Jadpo's is used, nothing loads from another site, a button leads only to this site or the one its [`only:`](#leaving-for-another-site) names, and no other site can put the page in a frame. |
-| `X-Content-Type-Options: nosniff` | A browser reads the page only as HTML. |
+| `X-Content-Type-Options: nosniff` | A browser reads the page only as what it says it is. |
 | `Referrer-Policy: same-origin` | Another site isn't told the page's address. |
 
 Text from a record is always shown as text, never read as HTML.
@@ -6537,8 +6537,9 @@ For a part of a page Jadpo can't draw, write
 <!-- topic: page-platforms -->
 
 A page is described once for the web, iOS and Android. **Only the web is drawn so
-far**: Jadpo makes no phone app yet, and what you write about phones is read and
-checked, so that the pages are ready for one.
+far**: Jadpo makes no phone app yet. What you write about phones is checked, and
+an app you make yourself is told it when it asks for
+[a page as data](#a-page-as-data).
 
 A page is on every platform until it says otherwise. `supported_platforms:` lists
 those it is on, and is always a list:
@@ -6588,8 +6589,7 @@ page PressOffice {
 }
 ```
 
-On a platform a page isn't on, there is no such page. On the web its address
-answers 404.
+On a platform a page isn't on, there is no such page: its address answers 404.
 
 `platform_overrides:` says what differs on one platform. `none` takes a part away,
 and anything else replaces the whole part or adds it. Here the phones have no link
@@ -6645,6 +6645,82 @@ Android, `Hours` isn't there to open".
 One language file has the words for every platform, so a button only one of them
 has needs its words too. A mistake in the two items themselves is
 [`page.platform_invalid`](../errors/page.platform_invalid.md).
+
+## A page as data
+<!-- topic: page-as-data -->
+
+The address of a page answers an app with what the page says, as JSON, in place of
+HTML. The app draws it with its phone's own buttons and lists. Nothing is written
+in your project for it.
+
+**This is the first part of phone apps, and an early one.** Jadpo makes no app that
+reads it yet, and until it does, version 1 may still change.
+
+### Asking for one
+
+An app sends a `GET` to the page's own address, with this `Accept`:
+
+```text
+Accept: application/vnd.jadpo.page+json; version=1; platform=ios
+```
+
+`platform` is `ios` or `android`. The page is then as that platform has it, with
+its [`platform_overrides:`](#on-phones-and-the-web) applied. The welcome page
+above answers an iPhone with this:
+
+```json
+{
+  "version": 1,
+  "page": "Welcome",
+  "language": "en-GB",
+  "title": "Welcome",
+  "parts": [
+    {
+      "kind": "links",
+      "links": [{ "to": "/hours", "words": "When we're open" }]
+    }
+  ]
+}
+```
+
+It is the same request in every other way. The page's route is called as the same
+person, with the same policy, limits and refusals, and the words are in the
+language [the reader's phone asks for](10-configuration-and-time.md).
+
+| Answer | When |
+|---|---|
+| The page's own status, as JSON | The page, or why its route refused, in its own words |
+| 401 with `sign_in` | Someone has to sign in first. `sign_in` is the address of the page that does it, which is always HTML. |
+| 404 | There is no such page on that platform |
+| 406 `invalid_request` | The `Accept` names a version there isn't, or no platform |
+
+The version is there so that a newer server can go on answering an older app.
+
+### What is in it
+
+What says nothing is left out, so a name that isn't there means no, none or empty.
+
+| Name | What it holds |
+|---|---|
+| `title`, `parts` | The page itself. Each part has a `kind`, such as `say`, `facts`, `rows`, `buttons` or `form`, in the order the web shows them. |
+| `sends` | On a button, a choice or a form: the names and values that go when it is pressed |
+| `asks` | What a button, a form or a search asks. Each has a `name` to answer by, a `label`, and what kind of answer it is. |
+| `after` | What a button that [shows its result at once](#showing-the-result-at-once) makes of the page |
+| `site` | [What every page has around it](#a-header-and-footer): its links, search and languages |
+| `done`, `about` | What the last press said, and what the page is about |
+| `at` | Beside a time: the moment itself, for the app to write in the reader's own time zone |
+
+**A component of your own isn't words or buttons,** so an app can't draw it. It is
+marked `"web_view": true`, with its name and the data it is `given`, for the app to
+show in a web view. A card, a row or a price you draw yourself is sent as its
+values, with `drawn_by` and the component's name, and an app may draw those as it
+draws any other.
+
+### What an app can't do yet
+
+- **Sign in.** The cookie a browser keeps is the only session a page takes.
+- **Send a press or a form.** Everything to send is there, but no app has been made
+  to send it, and nothing tests that it works.
 
 ## Made for everyone
 <!-- topic: made-for-everyone -->
@@ -6772,7 +6848,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Fades between pages, and lists and sections that move into place (`motion:`) | Built. |
 | Icons on the links of every page, an app's own pictures in a component, and bars and numbers sized and moved with no script | Built. |
 | Pictures, questions and buttons in a component that have no words, refused | Built. |
-| Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, and drawn on the web. |
+| Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, drawn on the web, and sent to an app as data. |
+| A page as data, for an app that asks | Built. |
 | Phone apps drawn from an app's pages | Not built yet. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser | Not built yet. |

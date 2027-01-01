@@ -425,6 +425,11 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
     assert_eq!(away.status, 303, "{away:?}");
     let page = away.header("location").expect("to sign in").to_string();
     assert_eq!(page, "/sign-in?return_to=%2Floans");
+    // An app is told where that is, and opens it itself.
+    let told = dev.send("GET", "/loans", &[crate::page_quality::AS_DATA], "");
+    let says: serde_json::Value = serde_json::from_str(told.body()).expect("JSON");
+    let to = serde_json::json!({ "version": 1, "sign_in": page });
+    assert_eq!((told.status, says), (401, to));
     let page = dev.send("GET", &page, &[], "");
     assert!(
         page.body()

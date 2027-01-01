@@ -421,14 +421,12 @@ them to be built without waiting for a look at each (2026-12-28).
   offline is sent after the browser has been closed and opened again, and one
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
-- [ ] **PG22 A page as data** `opus · high`, the first part of phone apps: a
-  page's address also answers with its values, words, choices and buttons as
-  data, for an app that asks, after the same sign-in, policy and refusals as its
-  HTML. It is what `platform_overrides:` leaves on the platform that asks. Done
-  when every page the tests draw says the same as data as it does as HTML.
-  After it: signing in and sending from an app, then an app for each phone.
-  Rows: area 22, "Phone apps drawn from an app's pages", "Words that differ on a
-  platform".
+- [ ] **PG23 Signing in and sending from an app** `opus · high`, the second part
+  of phone apps: an app that was told a page as data signs someone in, then sends
+  its presses and forms, with the session kept as a phone keeps a secret. Done
+  when a test does all a shop's customer does with no browser. After it: an app
+  for each phone. Rows: area 22, "Phone apps drawn from an app's pages", "Words
+  that differ on a platform".
 
 ## Analytics
 

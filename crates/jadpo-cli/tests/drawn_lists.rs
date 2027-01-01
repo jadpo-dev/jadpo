@@ -686,7 +686,7 @@ fn jadpo_dev_draws_a_list_and_the_pages_it_opens() {
     drop(dev);
     let dev = crate::http::Dev::start_on(&root, &url);
     let opens = |_| {
-        let page = dev.send("GET", "/", &[], "");
+        let page = dev.send("GET", "/", &[("accept", "text/html")], "");
         (page.status, page.body().contains("class=\"found\""))
     };
     let most = jadpo_std::http::ADDRESS_LIMIT.requests;

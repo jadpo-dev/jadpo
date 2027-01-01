@@ -12,7 +12,7 @@ use super::forms::{Reader, call};
 use super::kept::{Reads, reads};
 use super::listing;
 use super::pages::Card;
-use super::parts::{Image, Page, Part, Picture, Section};
+use super::parts::{Image, Page, Part, Picture, Script, Section};
 use super::{App, Request, Response, limited_request};
 use crate::ctx::Ctx;
 use crate::executor::Executor;
@@ -110,7 +110,8 @@ pub(super) fn of<'p>(
             Some(held) => Some(card(reader, held)?),
             None => None,
         },
-        main: String::new(),
+        script: Script::default(),
+        after: Vec::new(),
         above: Vec::new(),
         title: reader.says(&words.title)?,
         inside,

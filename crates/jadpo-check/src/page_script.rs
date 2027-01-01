@@ -4,7 +4,7 @@
 use jadpo_db::{Db, Project};
 
 use crate::journeys::components::{self, uses::UseModel};
-use crate::journeys::{ButtonModel, FieldModel, Listing, Shows};
+use crate::journeys::{ButtonModel, FieldModel, Listing, Platform, Shows};
 use crate::lookups::Lookup;
 use crate::types::{Prim, TypeView};
 
@@ -13,7 +13,12 @@ use crate::types::{Prim, TypeView};
 /// pages are sent the script, whether a deployable holds it, and whether the
 /// app is asked for its words.
 pub fn journeys(db: &dyn Db, project: Project) -> Vec<String> {
-    let mut names: Vec<String> = helped(db, project);
+    journeys_on(db, project, Platform::Web)
+}
+
+/// The same, as `platform` has the pages.
+pub fn journeys_on(db: &dyn Db, project: Project, platform: Platform) -> Vec<String> {
+    let mut names: Vec<String> = helped(db, project, platform);
     names.sort();
     names.dedup();
     names
@@ -51,7 +56,7 @@ pub fn records_store(db: &dyn Db, project: Project) -> Option<String> {
 /// Whether any of those pages is one whose own route is `served`.
 pub fn sent(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> bool {
     let names = journeys(db, project);
-    let pages = crate::journeys::models(db, project);
+    let pages = crate::journeys::models_on(db, project, Platform::Web);
     let mut pages = pages.filter(|page| names.contains(&page.name));
     let files = project.files(db).iter();
     let mut read = files
@@ -73,7 +78,7 @@ pub fn sent(db: &dyn Db, project: Project, served: impl Fn(&str) -> bool) -> boo
 /// those with a map, to draw it, and
 /// those with a row that slides, for its arrows, and those that show a time
 /// or a timeline, to write it in its reader's own time zone.
-fn helped(db: &dyn Db, project: Project) -> Vec<String> {
+fn helped(db: &dyn Db, project: Project, platform: Platform) -> Vec<String> {
     let lookup = Lookup::new(db, project);
     let timed = |(item, shown): (&str, &str)| {
         let mut fields = lookup.fields(item).unwrap_or_default().iter();
@@ -87,7 +92,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
         used.as_ref()
             .is_some_and(|used| components::has_script(db, project, used))
     };
-    let pages = crate::journeys::models(db, project)
+    let pages = crate::journeys::models_on(db, project, platform)
         .filter(|page| {
             begun(&page.component)
                 || matches!(
@@ -119,7 +124,7 @@ fn helped(db: &dyn Db, project: Project) -> Vec<String> {
     let journeys = project
         .files(db)
         .iter()
-        .flat_map(|file| crate::journeys::journeys_in(db, project, *file))
+        .flat_map(|file| crate::journeys::journeys_on(db, project, *file, platform))
         .filter_map(|read| read.model.as_ref())
         .filter(|journey| {
             let mut buttons = journey.stages.iter().flat_map(|stage| &stage.buttons);

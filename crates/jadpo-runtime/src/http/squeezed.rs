@@ -1,7 +1,7 @@
 //! What Jadpo draws, sent gzipped to a browser that reads it so (area 22,
-//! "How big a page is"): its pages and its scripts. A page is mostly words
-//! it repeats, so it is sent in about a fifth of the bytes. Cloudflare does
-//! the same for a Worker, so one never does it itself.
+//! "How big a page is"): its pages, as HTML and as data, and its scripts. A
+//! page is mostly words it repeats, so it is sent in about a fifth of the
+//! bytes. Cloudflare does the same for a Worker, so one never does it itself.
 //!
 //! How long a compressed page is depends on what it holds. So that nobody
 //! who can count its bytes learns anything of a page drawn for someone
@@ -33,10 +33,12 @@ pub(super) fn sent(
             .map(|(_, value)| value.as_str())
     };
     let page = has("content-type").is_some_and(|kind| kind.starts_with("text/html"));
+    let data = has("content-type").is_some_and(|kind| kind == super::data::TYPE);
     let script = has("content-type").is_some_and(|kind| kind.starts_with("text/javascript"));
     // Only Jadpo's own pages and scripts say what may run in them, or that
     // they never change.
-    let own = (page && has("content-security-policy").is_some())
+    let own = data
+        || (page && has("content-security-policy").is_some())
         || (script && has("cache-control").is_some_and(|held| held.contains("immutable")));
     if !own
         || response.body.len() < WORTH
@@ -46,7 +48,7 @@ pub(super) fn sent(
         return;
     }
     let by_address = request.method != "POST" && request.query.is_none();
-    if page && !by_address && identity::csrf_token(table, request).is_some() {
+    if !script && !by_address && identity::csrf_token(table, request).is_some() {
         return;
     }
     response
@@ -56,7 +58,7 @@ pub(super) fn sent(
         return;
     }
     let mut random = [0; 100];
-    let length = match page {
+    let length = match !script {
         true if !ctx.secret_random_bytes(&mut random) => return,
         true => usize::from(random[0]) % random.len(),
         false => 0,

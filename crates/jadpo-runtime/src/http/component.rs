@@ -21,6 +21,7 @@ use serde_json::{Map, Value as Json, json};
 use super::forms::Reader;
 use super::look::{Sites, policy};
 use super::pages::{CSRF, ELSEWHERE, KEY, asked, field, form, translated, why};
+use super::parts::Element;
 use super::script::added;
 use super::trie::segments;
 use super::{
@@ -34,6 +35,14 @@ use crate::{Ctx, Executor, Outcome};
 pub(super) const CALL: &str = "_call";
 const SENT: &str = "_sent";
 
+/// What `page`'s component is made for.
+pub(super) enum Given<'a> {
+    /// A page, with what keeps its calls to whoever opened that.
+    Page(Option<&'a str>),
+    /// An app, which is told what the component is given.
+    App,
+}
+
 /// The element `page`'s component is drawn in, with what its script is
 /// given; `Err` holds the answer when it can't be drawn, which the compiler
 /// proves it always can.
@@ -44,8 +53,8 @@ pub(super) async fn element(
     page: &PagePlan,
     answered: &[u8],
     reader: Reader<'_>,
-    csrf: Option<&str>,
-) -> Result<String, Option<Box<crate::Fault>>> {
+    given: Given<'_>,
+) -> Result<Element, Option<Box<crate::Fault>>> {
     let component = page.component.as_ref().ok_or(None)?;
     let mut data: Json = serde_json::from_slice(answered).map_err(|_| None)?;
     let output = app
@@ -63,6 +72,12 @@ pub(super) async fn element(
         value = field(&value, "items").ok_or(None)?.clone();
         data = data.get_mut("items").ok_or(None)?.take();
     }
+    let Given::Page(csrf) = given else {
+        return Ok(Element {
+            given: Some(data),
+            ..of(component, String::new())
+        });
+    };
     drawn(
         app,
         executor,
@@ -73,6 +88,7 @@ pub(super) async fn element(
         Place::Page(csrf),
     )
     .await
+    .map(|html| of(component, html))
 }
 
 /// The element of the component a form's question is drawn with (area 22,
@@ -86,7 +102,11 @@ pub(super) async fn question(
     component: &PageComponent,
     choices: (Vec<Value>, Vec<Json>),
     reader: Reader<'_>,
-) -> Result<String, Option<Box<crate::Fault>>> {
+    as_data: bool,
+) -> Result<Element, Option<Box<crate::Fault>>> {
+    if as_data {
+        return Ok(of(component, String::new()));
+    }
     let given = (Value::list(choices.0), Json::Array(choices.1));
     drawn(
         app,
@@ -98,6 +118,15 @@ pub(super) async fn question(
         Place::Question,
     )
     .await
+    .map(|html| of(component, html))
+}
+
+fn of(component: &PageComponent, html: String) -> Element {
+    Element {
+        class: component.class.clone(),
+        html,
+        given: None,
+    }
 }
 
 /// Where a component is drawn.
