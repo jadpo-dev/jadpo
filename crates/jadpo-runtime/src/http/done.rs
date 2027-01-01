@@ -35,7 +35,24 @@ pub(super) fn tell(response: &mut Response, page: &str, stage: &str, button: &Pa
 
 /// What the button whose press led to `request` says.
 pub(super) fn said(reader: Reader<'_>, request: &Request) -> Option<String> {
-    let which = super::magic_links::cookie_value(request, COOKIE)?;
+    says(reader, super::magic_links::cookie_value(request, COOKIE)?)
+}
+
+/// What the button whose press `response` answers says, for an app, which is
+/// told there and then and keeps nothing.
+pub(super) fn now(reader: Option<Reader<'_>>, response: &mut Response) -> Option<String> {
+    let at = response.headers.iter().position(|(name, value)| {
+        name == "set-cookie"
+            && value
+                .split_once('=')
+                .is_some_and(|(held, _)| held == COOKIE)
+    })?;
+    let (_, held) = response.headers.remove(at);
+    let (_, which) = held.split_once('=')?;
+    says(reader?, which.split(';').next()?)
+}
+
+fn says(reader: Reader<'_>, which: &str) -> Option<String> {
     let mut parts = which.splitn(3, '.');
     let (page, stage, name) = (parts.next()?, parts.next()?, parts.next()?);
     let mut pages = reader.app.table.pages.iter();

@@ -1359,9 +1359,39 @@ fn origin_holds(request: &Request, settings: &AuthSettings, listed: &[String]) -
 
 /// Whether a form came from a page of this site, which a browser says in
 /// its `Origin`: what another site's page posts is refused (area 22,
-/// "Buttons").
+/// "Buttons"). An app of its own has no site, and says nothing of one; every
+/// browser does whenever it posts, so what says nothing came from none
+/// (area 22, "Sending from an app").
 pub(super) fn sent_from_here(request: &Request, settings: &AuthSettings) -> bool {
-    origin_holds(request, settings, &[])
+    let says = |name: &str| request.header(name).is_some();
+    let by_app = super::data::asked(request).is_ok_and(|asks| asks.is_some())
+        && !says("origin")
+        && !says("sec-fetch-site");
+    by_app || origin_holds(request, settings, &[])
+}
+
+/// `headers` without what has a browser keep a session or let go of one,
+/// and whether any let go: an app keeps a token in place of the cookies.
+pub(super) fn without_session(
+    plan: Option<&IdentityPlan>,
+    headers: &mut Vec<(String, String)>,
+) -> bool {
+    let Some(plan) = plan else {
+        return false;
+    };
+    let (Some(cookie), Some(csrf)) = (plan.cookie.as_deref(), plan.csrf_cookie()) else {
+        return false;
+    };
+    let mut ended = false;
+    headers.retain(|(name, value)| {
+        if !name.eq_ignore_ascii_case("set-cookie") {
+            return true;
+        }
+        let (held, rest) = value.split_once('=').unwrap_or((value, ""));
+        ended |= held == cookie && rest.starts_with(';');
+        held != cookie && held != csrf
+    });
+    ended
 }
 
 /// The session's CSRF token as the browser keeps it, for a page to send

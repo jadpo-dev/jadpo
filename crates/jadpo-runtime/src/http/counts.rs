@@ -130,8 +130,8 @@ pub(super) async fn around(
     }
 }
 
-/// Whoever is signed in with the browser session `request` carries, told as
-/// a route that only reads would tell. No page is lost for want of it: when
+/// Whoever is signed in with the browser session or the API token `request`
+/// carries, told as a route that only reads would tell. No page is lost for want of it: when
 /// it can't be told, they are shown what someone signed out is, and what the
 /// page itself holds is its route's to refuse.
 async fn session(
@@ -151,11 +151,15 @@ async fn session(
         ..app.table.routes.get(number as usize)?.clone()
     };
     let told = crate::boxed(|| identity::authenticate(app, executor, ctx, request, &route)).await;
-    told.ok().filter(|admitted| admitted.browser)
+    told.ok()
+        .filter(|admitted| admitted.browser || admitted.caller.key.starts_with("user "))
 }
 
 fn holds_session(table: &RouteTable, request: &Request) -> bool {
     let plan = table.identity.as_ref();
+    if request.header("authorization").is_some() {
+        return plan.is_some_and(|plan| plan.api_tokens);
+    }
     plan.and_then(|plan| plan.cookie.as_deref())
         .is_some_and(|cookie| !identity::cookie_values(request, cookie).is_empty())
 }

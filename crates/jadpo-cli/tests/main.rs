@@ -239,6 +239,7 @@ mod path_coverage;
 mod path_ids;
 mod personal_data_export;
 mod personal_data_report;
+mod phone_apps;
 mod policy;
 mod pooled_statements;
 mod privacy_requests;

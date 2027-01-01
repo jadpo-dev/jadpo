@@ -74,7 +74,7 @@ pub(crate) type Exchange<'a> =
     &'a dyn Fn(&str, &str, &[(&str, &str)], &str) -> (u16, String, String);
 
 /// The value of each header `name`.
-fn headers<'h>(head: &'h str, name: &str) -> Vec<&'h str> {
+pub(crate) fn headers<'h>(head: &'h str, name: &str) -> Vec<&'h str> {
     head.lines()
         .filter_map(|line| line.split_once(':'))
         .filter(|(held, _)| held.trim().eq_ignore_ascii_case(name))
@@ -137,7 +137,7 @@ impl Browser<'_> {
 }
 
 /// The text of the `count`th email, once it has arrived.
-fn mail(server: &FakeSmtp, count: usize) -> String {
+pub(crate) fn mail(server: &FakeSmtp, count: usize) -> String {
     let started = Instant::now();
     loop {
         if let Some(mail) = server.received().get(count - 1) {
@@ -157,7 +157,7 @@ fn mail(server: &FakeSmtp, count: usize) -> String {
     }
 }
 
-fn after<'t>(text: &'t str, mark: &str, length: usize) -> &'t str {
+pub(crate) fn after<'t>(text: &'t str, mark: &str, length: usize) -> &'t str {
     let (_, rest) = text
         .split_once(mark)
         .unwrap_or_else(|| panic!("no `{mark}`: {text}"));
@@ -214,23 +214,25 @@ pub(crate) fn a_claim_reaches_its_end(exchange: Exchange<'_>, server: &FakeSmtp,
     let to = headers(&head, "location").concat().to_lowercase();
     assert!(to.starts_with("/sign-in?return_to=%2fclaims%2f"), "{to}");
 
-    // Bo and Cy open the email's link, and each presses what is theirs.
-    for (count, who, shown, press) in [
-        (2, "bo", "Can you approve this?", "submitted.approve"),
-        (3, "cy", "Ready to pay", "approved.pay"),
-    ] {
-        let mut browser = signed_out();
-        browser.asks(&page, &format!("{who}%40claims.example"));
-        let token = after(&mail(server, count), "/sign-in/confirm?token=", 64).to_string();
-        let (status, _, html) = browser.get(&format!("/sign-in/confirm?token={token}"));
-        assert_eq!((status, heading(&html)), (200, "Sign in"), "{html}");
-        assert_eq!(values(&html, "token"), [token.as_str()]);
-        browser.signs_in("/sign-in/confirm", &format!("token={token}"), &page);
-        let (status, _, html) = browser.get(&page);
-        assert_eq!((status, heading(&html)), (200, shown), "{html}");
-        let (status, _, html) = browser.post(&page, &sent(&html, press));
-        assert_eq!(status, 303, "{html}");
-    }
+    // Bo opens the email's link, and presses what is his.
+    let mut his = signed_out();
+    his.asks(&page, "bo%40claims.example");
+    let token = after(&mail(server, 2), "/sign-in/confirm?token=", 64).to_string();
+    let (status, _, html) = his.get(&format!("/sign-in/confirm?token={token}"));
+    assert_eq!((status, heading(&html)), (200, "Sign in"), "{html}");
+    assert_eq!(values(&html, "token"), [token.as_str()]);
+    his.signs_in("/sign-in/confirm", &format!("token={token}"), &page);
+    let (status, _, html) = his.get(&page);
+    assert_eq!(
+        (status, heading(&html)),
+        (200, "Can you approve this?"),
+        "{html}"
+    );
+    let (status, _, html) = his.post(&page, &sent(&html, "submitted.approve"));
+    assert_eq!(status, 303, "{html}");
+
+    // Cy has an app of her own, and no browser.
+    crate::phone_apps::pays(exchange, &page, "cy@claims.example", server, 3);
     let (_, _, html) = browser.get(&page);
     assert_eq!(heading(&html), "Paid", "{html}");
 }
