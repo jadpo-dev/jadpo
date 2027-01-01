@@ -122,6 +122,10 @@ pub(crate) fn launch_with(
     match words.as_slice() {
         [first, ..] if first == crate::completion::CALLBACK => return Launch::Here,
         [toolchain] if toolchain == "toolchain" => return Launch::Here,
+        // `jadpo review` chooses the release that writes its report itself,
+        // the base branch's ([`reporting`]), which may be one from before
+        // the command.
+        [review, ..] if review == "review" => return Launch::Here,
         [toolchain, action, ..]
             if toolchain == "toolchain" && matches!(action.as_str(), "list" | "remove") =>
         {
@@ -135,27 +139,17 @@ pub(crate) fn launch_with(
     let Ok(app) = std::fs::read_to_string(root.join(jadpo_db::PROJECT_FILE)) else {
         return Launch::Here;
     };
-    let Some(declared) = jadpo_version::declared(&app) else {
-        return Launch::Here;
-    };
-    // A `jadpo:` that isn't a line is the checker's to report.
-    let Some(line) = declared.line() else {
-        return Launch::Here;
-    };
     let lock = std::fs::read_to_string(root.join(jadpo_db::LOCK)).ok();
-    let pin = lock
-        .as_deref()
-        .and_then(jadpo_db::locked_jadpo)
-        .and_then(|(version, at)| Some((Release::parse(&version)?, at)))
-        // A pin on another line is out of date: the checker says so.
-        .filter(|(release, _)| release.line() == line);
-    let running = Release::running();
-    let wanted = match pin {
-        Some((release, _)) if release == running => return Launch::Here,
-        Some((release, _)) => Wanted::Pinned(release),
-        None if line == running.line() => return Launch::Here,
-        None => Wanted::Line(line),
+    let Some(Asks {
+        wanted,
+        declared,
+        line,
+        pin,
+    }) = asks(&app, lock.as_deref())
+    else {
+        return Launch::Here;
     };
+    let running = Release::running();
     let refuse = |(kind, why): (Unfetched, String)| {
         let (text, later, at, sources) = match (wanted, pin, &lock) {
             (Wanted::Pinned(release), Some((_, at)), Some(lock)) => {
@@ -185,29 +179,6 @@ pub(crate) fn launch_with(
         let sources = BTreeMap::from([(sources.0.to_string(), sources.1)]);
         Launch::Refused(refused(args, env, &words, &diagnostic, &sources))
     };
-    let Some(home) = crate::package_cache::home(env) else {
-        return refuse((
-            Unfetched::Uncached,
-            "there is no cache folder to keep it in, since none of `XDG_CACHE_HOME`, `HOME` and `LOCALAPPDATA` is set.".to_string(),
-        ));
-    };
-    let cache = Cache::new(&std::path::absolute(&home).unwrap_or(home), target);
-    let release = match wanted {
-        Wanted::Pinned(release) => release,
-        Wanted::Line(line) => match cache.newest_of(line) {
-            Some(release) => release,
-            None => match releases::newest(network, line) {
-                Ok(Some(release)) => release,
-                Ok(None) => {
-                    return refuse((
-                        Unfetched::Unreleased,
-                        format!("no release of line {}.{} is published.", line.0, line.1),
-                    ));
-                }
-                Err(failure) => return refuse(failure),
-            },
-        },
-    };
     let (json, choice) = presentation(args);
     let report = Fetching {
         style: Style::detect(env, json, choice, Stream::Stderr),
@@ -217,15 +188,127 @@ pub(crate) fn launch_with(
         bytes: std::cell::Cell::new(0),
         started: std::time::Instant::now(),
     };
-    let installed = cache.install(release, network, attest, &report);
-    report.finish(release, installed.is_ok());
-    match installed {
-        Ok(binary) => Launch::Run {
+    let obtained = obtain(wanted, env, network, attest, target, &report);
+    report.finish(obtained.as_ref().ok().map(|(release, _)| *release));
+    match obtained {
+        Ok((release, binary)) => Launch::Run {
             binary,
             version: release.to_string(),
         },
         Err(failure) => refuse(failure),
     }
+}
+
+/// What a project asks for when that isn't this `jadpo`.
+struct Asks {
+    wanted: Wanted,
+    declared: jadpo_version::Declared,
+    /// The line `declared` names.
+    line: (u64, u64),
+    /// The lock's pin on that line, and the line of the lock it is on.
+    pin: Option<(Release, usize)>,
+}
+
+/// What the project with this `app.jadpo` and `jadpo.lock` asks for;
+/// `None` when this `jadpo` runs it.
+fn asks(app: &str, lock: Option<&str>) -> Option<Asks> {
+    let declared = jadpo_version::declared(app)?;
+    // A `jadpo:` that isn't a line is the checker's to report.
+    let line = declared.line()?;
+    let pin = lock
+        .and_then(jadpo_db::locked_jadpo)
+        .and_then(|(version, at)| Some((Release::parse(&version)?, at)))
+        // A pin on another line is out of date: the checker says so.
+        .filter(|(release, _)| release.line() == line);
+    let running = Release::running();
+    let wanted = match pin {
+        Some((release, _)) if release == running => return None,
+        Some((release, _)) => Wanted::Pinned(release),
+        None if line == running.line() => return None,
+        None => Wanted::Line(line),
+    };
+    Some(Asks {
+        wanted,
+        declared,
+        line,
+        pin,
+    })
+}
+
+/// The release `wanted` names and where it is kept, fetched and checked
+/// first when it isn't.
+fn obtain(
+    wanted: Wanted,
+    env: &Environment,
+    network: &dyn Network,
+    attest: &dyn Attest,
+    target: &str,
+    report: &dyn releases::Report,
+) -> Result<(Release, PathBuf), releases::Failure> {
+    let Some(home) = crate::package_cache::home(env) else {
+        return Err((
+            Unfetched::Uncached,
+            "there is no cache folder to keep it in, since none of `XDG_CACHE_HOME`, `HOME` and `LOCALAPPDATA` is set.".to_string(),
+        ));
+    };
+    let cache = Cache::new(&std::path::absolute(&home).unwrap_or(home), target);
+    let release = match wanted {
+        Wanted::Pinned(release) => release,
+        Wanted::Line(line) => match cache.newest_of(line) {
+            Some(release) => release,
+            None => releases::newest(network, line)?.ok_or_else(|| {
+                (
+                    Unfetched::Unreleased,
+                    format!("no release of line {}.{} is published.", line.0, line.1),
+                )
+            })?,
+        },
+    };
+    Ok((release, cache.install(release, network, attest, report)?))
+}
+
+/// The release that reports on a change to the project whose before side
+/// holds this `app.jadpo` and `jadpo.lock` (area 17, "Reviewing a pull
+/// request"; chunk U2), and where it is kept: the one that side runs with,
+/// fetched and checked as [`launch`] would; `None` for this `jadpo`.
+pub(crate) fn reporting(
+    app: &str,
+    lock: Option<&str>,
+    env: &Environment,
+) -> Result<Option<(Release, PathBuf)>, Box<jadpo_diag::Diagnostic>> {
+    if env.var(FORCE) == Some("local") {
+        return Ok(None);
+    }
+    let Some(Asks { wanted, line, .. }) = asks(app, lock) else {
+        return Ok(None);
+    };
+    obtain(
+        wanted,
+        env,
+        &releases::Https,
+        &attestation::Sigstore::JADPO,
+        crate::toolchain::HOST,
+        &OnTheLiveLine,
+    )
+    .map(Some)
+    .map_err(|(kind, why)| {
+        let running = Release::running();
+        let (text, later, pinned) = match wanted {
+            Wanted::Pinned(release) => (release.to_string(), release > running, true),
+            Wanted::Line(_) => (
+                format!("{}.{}", line.0, line.1),
+                line > running.line(),
+                false,
+            ),
+        };
+        Box::new(jadpo_version::refusal(
+            &text,
+            later,
+            pinned,
+            None,
+            Some((kind, &why)),
+        ))
+    })
 }
 
 /// How a fetch shows on stderr (the CLI design language): a live line with
@@ -248,14 +331,14 @@ impl Fetching {
     }
 
     /// Ends the live line and, when the fetch got the release, says so.
-    fn finish(&self, release: Release, got: bool) {
+    fn finish(&self, got: Option<Release>) {
         let Some(spinner) = self.spinner.borrow_mut().take() else {
             return;
         };
         spinner.finish();
-        if !got || self.json {
+        let Some(release) = got.filter(|_| !self.json) else {
             return;
-        }
+        };
         let size = crate::build::size(self.bytes.get() as usize);
         let seconds = self.started.elapsed().as_secs_f64();
         let time = if seconds >= 0.1 {
@@ -292,6 +375,24 @@ impl releases::Report for Fetching {
         {
             *far = Some((done, total));
         }
+    }
+}
+
+/// A fetch shown on the running command's own live line, for a command
+/// that fetches a release itself ([`reporting`]).
+struct OnTheLiveLine;
+
+impl releases::Report for OnTheLiveLine {
+    fn fetching(&self, release: Release) {
+        crate::run::announce(&format!("Fetching Jadpo {release}"));
+    }
+
+    fn progress(&self, done: u64, total: Option<u64>) {
+        crate::run::progress(
+            total
+                .filter(|total| done < *total)
+                .map(|total| (done, total)),
+        );
     }
 }
 

@@ -600,9 +600,12 @@ fn open(mail: &Mail, wanted: &str, environment: &jadpo_term::Environment) -> Rep
     )
 }
 
-/// Starts the browser on `link`: `$BROWSER` when set, else the system's
-/// opener. It isn't waited for.
-fn start_browser(link: &str, environment: &jadpo_term::Environment) -> std::io::Result<()> {
+/// Starts the browser on `link`, or on a page's file: `$BROWSER` when set,
+/// else the system's opener. It isn't waited for.
+pub(crate) fn start_browser(
+    link: &str,
+    environment: &jadpo_term::Environment,
+) -> std::io::Result<()> {
     let (program, args) = opener(link, browser_var(environment), System::current());
     std::process::Command::new(program)
         .args(args)
