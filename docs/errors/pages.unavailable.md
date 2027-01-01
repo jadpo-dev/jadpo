@@ -83,11 +83,26 @@ The pages are drawn from the database `jadpo dev` started, which has every migra
 
 ```sh
 jadpo migrate apply --url postgresql://localhost/notes_dev
+jadpo pages check --url postgresql://localhost/notes_dev
 ```
 
-**If the browser stopped**, run the command again, or name another with the variable `CHROME`.
+The pages are drawn from the same database, now up to date.
 
-**If the app keeps records in D1**, try its pages by hand under `jadpo dev`.
+**If the browser stopped**, run the command again, or name another:
+
+```sh
+CHROME=/usr/local/bin/chromium jadpo pages check
+```
+
+The pages are opened in the one you named.
+
+**If the app keeps records in D1**, try its pages by hand:
+
+```sh
+jadpo dev
+```
+
+Each page is at the address it prints, for you to open yourself.
 
 ## Related
 

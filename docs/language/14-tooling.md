@@ -5534,8 +5534,6 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
 | `recording.refused` | `package record`, `ai record` | A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with |
-| `pages.axe_unavailable` | `pages check` | The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read |
-| `pages.no_browser` | `pages check` | The app's pages couldn't be checked, because this machine has no Chrome to open them in |
 | `replay.no_browser` | `replay` | What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in |
 | `configuration.local_changed` | `config` | Something else saved `.env.local` while `jadpo config set` was saving a value in it |
 | `configuration.local_invalid_encoding` | `config` | The `.env.local` file holds bytes that aren't UTF-8 text |
@@ -5794,6 +5792,9 @@ against one.
 | `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create |
 | `migration.extension_outdated` | `migrate apply`, `seed`, `dev`, `test` | The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need |
 | `migration.store_diverged` | `migrate apply`, `seed`, `dev` | The migrations a database has applied don't match the project's: one has changed since it ran, the project doesn't have one, or one comes out of order |
+| `pages.axe_unavailable` | `pages check` | The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read |
+| `pages.check_failed` | `pages check` | One of the app's pages is slow to load, or can't be used by everyone |
+| `pages.no_browser` | `pages check` | The app's pages couldn't be checked, because this machine has no Chrome to open them in |
 | `pages.production_refused` | `pages check` | The app's pages were to be checked with a database that isn't on this machine, which may be production |
 | `pages.unavailable` | `pages check` | The database the app's pages are checked with couldn't be reached or has migrations not yet applied, or the browser stopped |
 | `privacy.unavailable` | `privacy` | The app's data requests couldn't be read from their database, because it can't be reached or has no table for them yet |

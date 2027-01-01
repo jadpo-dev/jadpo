@@ -1008,7 +1008,7 @@ rules! {
         "A page names a platform Jadpo doesn't have, or changes on one what can't differ between them";
     PAGES_AXE_UNAVAILABLE: "pages.axe_unavailable", area 14, Error, Human,
         "The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read";
-    PAGES_CHECK_FAILED: "pages.check_failed", area 22, Error, Agent,
+    PAGES_CHECK_FAILED: "pages.check_failed", area 14, Error, Agent,
         "One of the app's pages is slow to load, or can't be used by everyone";
     PAGES_NO_BROWSER: "pages.no_browser", area 14, Error, Human,
         "The app's pages couldn't be checked, because this machine has no Chrome to open them in";

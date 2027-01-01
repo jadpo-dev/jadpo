@@ -10,13 +10,15 @@ No other command that works on your source needs a browser, so nothing else stop
 
 ## What it looks like
 
+`CHROME` names a browser that was moved:
+
 ```text
 ✗ error  The pages weren't checked: this machine has no Chrome
-  reason  The pages are opened in Chrome or Chromium on this machine, and
-          none is in a place it is installed.
-  next    Install Chrome or Chromium, or name one with the variable
-          `CHROME`, then run the command again (human)
-  rule    pages.no_browser
+  reason    `CHROME` names `/opt/chromium/chrome`, and there is no such file.
+  next      Install Chrome or Chromium, or name one with the variable `CHROME`,
+            then run the command again (human)
+  rule      pages.no_browser
+  help      https://jadpo.dev/docs/errors/pages.no_browser
 ```
 
 `(human)` at the end of the `next:` line tells your coding agent to stop and ask you which fix you want, because the choice is yours to make: it decides what is installed on your machine.
@@ -29,10 +31,12 @@ No other command that works on your source needs a browser, so nothing else stop
 jadpo pages check
 ```
 
+The pages are opened in it.
+
 **If one is installed somewhere else**, name its program:
 
 ```sh
-CHROME=/opt/chromium/chrome jadpo pages check
+CHROME=/usr/local/bin/chromium jadpo pages check
 ```
 
 The pages are opened in the one you named.

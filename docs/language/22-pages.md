@@ -6781,7 +6781,26 @@ It needs Chrome or Chromium on your machine, and the database `jadpo dev` runs
 with. Here an app's CSS has made the names in a list too pale:
 
 ```text
-SAMPLE
+Checked
+  About                    /about
+  SeeHuts                  /huts
+  ShowHutPage              /huts/corrie  /huts/glen  /huts/loch
+
+✗ failed  Text is too close in colour to what is behind it
+  page      SeeHuts at /huts
+  element   <a href="/huts/corrie">corrie</a>, and 3 more like it
+  colours   #cccccc on #ffffff, 1.6 to 1, and 4.5 to 1 is needed
+  screen    a phone in light
+  next      Change one of the two colours, in `app.css` or in `theme:` in
+            `app.jadpo`
+  check     color-contrast
+
+Not checked
+  ShowPlan  /plans/{slug}  no page that was checked links to one
+
+✗ pages check failed  1 fault · 3 pages at 5 addresses · 1 not checked · 3.3 s
+
+→ jadpo pages check /plans/{slug}  checks it, with a real value for each blank
 ```
 
 - **It names the page, the element and the screen.** For two colours, it gives
@@ -6942,7 +6961,6 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`page.link_invalid`](../errors/page.link_invalid.md)
 - [`page.part_invalid`](../errors/page.part_invalid.md)
 - [`page.platform_invalid`](../errors/page.platform_invalid.md)
-- [`pages.check_failed`](../errors/pages.check_failed.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)
 - [`theme.settings_invalid`](../errors/theme.settings_invalid.md)
 - [`theme.value_raw`](../errors/theme.value_raw.md)

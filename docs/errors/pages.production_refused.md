@@ -77,6 +77,8 @@ error: The database `main` at db.example.com isn't on this machine
 jadpo pages check
 ```
 
+The pages hold what the app does under `jadpo dev`.
+
 **If you keep a development database of your own**, name it:
 
 ```sh

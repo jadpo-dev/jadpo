@@ -73,7 +73,13 @@ jadpo pages check
 
 Jadpo starts at every page whose address has no blank in it and follows their links.
 
-**If `--as` was refused**, give it the `id` of a user in the database. An app whose `authentication { }` has no `browser_session:` signs nobody in to a page, so leave `--as` out.
+**If `--as` was refused**, give it the `id` of a user in the database:
+
+```sh
+jadpo pages check /hours --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7
+```
+
+The pages are opened as that user. An app whose `authentication { }` has no `browser_session:` signs nobody in to a page, so leave `--as` out there.
 
 ## Related
 

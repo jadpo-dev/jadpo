@@ -12,13 +12,14 @@ The machine has no network, and axe-core was never fetched:
 
 ```text
 ✗ error  axe-core couldn't be fetched
-  reason  `jadpo pages check` checks accessibility with axe-core 4.14.1,
-          which it fetches once and keeps. Fetching
-          https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz failed:
-          `registry.npmjs.org` can't be reached.
-  next    Connect to the internet and run it again, or name a copy of
-          `axe.min.js` with the variable `AXE` (human)
-  rule    pages.axe_unavailable
+  reason    `jadpo pages check` checks accessibility with axe-core 4.14.1, which
+            it fetches once and keeps. Fetching
+            https://registry.npmjs.org/axe-core/-/axe-core-4.14.1.tgz failed:
+            `registry.npmjs.org` couldn't be found.
+  next      Connect to the internet and run it again, or name a copy of
+            `axe.min.js` with the variable `AXE` (human)
+  rule      pages.axe_unavailable
+  help      https://jadpo.dev/docs/errors/pages.axe_unavailable
 ```
 
 `(human)` at the end of the `next:` line tells your coding agent to stop and ask you which fix you want, because the choice is yours to make: it decides where the copy comes from.
@@ -30,6 +31,8 @@ The machine has no network, and axe-core was never fetched:
 ```sh
 jadpo pages check
 ```
+
+The copy is kept, so no later run needs the network.
 
 **If it can't**, copy `axe.min.js` from the `axe-core` package, and name it:
 
