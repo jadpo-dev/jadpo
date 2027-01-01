@@ -100,7 +100,6 @@ radios.
   thermostat's setpoint, hear the reports, and remove one. Done when the
   devices pair with production attestation, answer commands, report, and
   stay in the other app's control.
-  Rows: area 11, "Matter device attestation".
 - [ ] **MT8 Bluetooth pairing with a real device on a Mac** `opus · high`,
   **needs a maintainer**: area 11, "Pairing a new device". On a Mac with
   Apple's "Bluetooth Central Matter Client Developer Mode" profile

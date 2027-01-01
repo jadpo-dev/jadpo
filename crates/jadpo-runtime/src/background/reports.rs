@@ -37,7 +37,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use jadpo_std::matter::{Element, data as model};
+use jadpo_std::matter::{Element, data as model, positions};
 use jadpo_value::Value;
 use serde_json::{Map, Value as Json, json};
 
@@ -92,6 +92,11 @@ pub(crate) fn watch(held: &Held<'_>, node: i64, record: &Json) {
             .map(|(id, _)| *id)
             .filter(|id| !endpoints_with(record, *id).is_empty())
             .collect(),
+        positions: if held.plan.events.positions.is_some() {
+            unknown_clusters(record)
+        } else {
+            Vec::new()
+        },
         min_interval_ms: held.plan.min_interval_ms,
         max_interval_ms: held.plan.max_interval_ms,
     });
@@ -113,6 +118,21 @@ fn endpoints_with(record: &Json, id: u32) -> Vec<u16> {
                 .is_some_and(|clusters| clusters.iter().any(|known| known == cluster.snake))
         })
         .filter_map(number)
+        .collect()
+}
+
+/// Each endpoint of the device `record` describes with each of its clusters
+/// Jadpo has no types for, as a maker's own is.
+fn unknown_clusters(record: &Json) -> Vec<(u16, u32)> {
+    let endpoints = record["endpoints"].as_array().into_iter().flatten();
+    endpoints
+        .filter_map(|endpoint| Some((number(endpoint)?, endpoint["clusters"].as_array()?)))
+        .flat_map(|(number, clusters)| {
+            clusters.iter().filter_map(move |cluster| {
+                let id = u32::try_from(cluster["value"].as_u64()?).ok()?;
+                (cluster["tag"] == "other").then_some((number, id))
+            })
+        })
         .collect()
 }
 
@@ -239,6 +259,27 @@ pub(crate) async fn reported(
                 .await?
         };
         for report in clusters {
+            if report.cluster == positions::POSITIONS {
+                let before = kept_state(&kept, report);
+                let Some(people) = people(report) else {
+                    continue;
+                };
+                if before.get("people") == Some(&people) {
+                    continue;
+                }
+                let state = json!({ "people": people });
+                transaction
+                    .execute(KEEP_STATE, &state_row(&fabric, node, report, &state, &at))
+                    .await?;
+                events.extend(positions_event(
+                    executor,
+                    held,
+                    (&device.device, report.endpoint),
+                    &people,
+                    received_at,
+                ));
+                continue;
+            }
             let (Some(key), Some(cluster)) = (
                 held.plan.events.report(report.cluster),
                 model::model::CLUSTERS
@@ -252,15 +293,7 @@ pub(crate) async fn reported(
             if !endpoints_with(&device.record, report.cluster).contains(&report.endpoint) {
                 continue;
             }
-            let before = kept
-                .iter()
-                .find(|row| {
-                    int(row.first()) == Some(i64::from(report.endpoint))
-                        && int(row.get(1)) == Some(i64::from(report.cluster))
-                })
-                .and_then(|row| json_text(row.get(2)))
-                .and_then(|state| serde_json::from_str(&state).ok())
-                .unwrap_or_default();
+            let before = kept_state(&kept, report);
             let Merged {
                 state,
                 changed,
@@ -280,19 +313,7 @@ pub(crate) async fn reported(
             transaction
                 .execute(
                     KEEP_STATE,
-                    &[
-                        fabric.clone(),
-                        SqlValue::Int8(node),
-                        SqlValue::Int4(i32::from(report.endpoint)),
-                        SqlValue::Int8(i64::from(report.cluster)),
-                        SqlValue::Json(Json::Object(state.clone()).to_string()),
-                        report
-                            .version
-                            .map_or(SqlValue::Null(SqlType::Int8), |version| {
-                                SqlValue::Int8(i64::from(version))
-                            }),
-                        at.clone(),
-                    ],
+                    &state_row(&fabric, node, report, &Json::Object(state.clone()), &at),
                 )
                 .await?;
             let event = changed_event(
@@ -521,6 +542,93 @@ pub(crate) async fn simulated(
     reported(ctx, executor, held, node, now, &clusters)
         .await
         .map(|_| ())
+}
+
+/// What is kept of the cluster `report` is of, on its endpoint.
+fn kept_state(kept: &[Vec<SqlValue>], report: &Reported) -> Map<String, Json> {
+    kept.iter()
+        .find(|row| {
+            int(row.first()) == Some(i64::from(report.endpoint))
+                && int(row.get(1)) == Some(i64::from(report.cluster))
+        })
+        .and_then(|row| json_text(row.get(2)))
+        .and_then(|state| serde_json::from_str(&state).ok())
+        .unwrap_or_default()
+}
+
+/// [`KEEP_STATE`]'s values: `state`, as `report` left it.
+fn state_row(
+    fabric: &SqlValue,
+    node: i64,
+    report: &Reported,
+    state: &Json,
+    at: &SqlValue,
+) -> [SqlValue; 7] {
+    [
+        fabric.clone(),
+        SqlValue::Int8(node),
+        SqlValue::Int4(i32::from(report.endpoint)),
+        SqlValue::Int8(i64::from(report.cluster)),
+        SqlValue::Json(state.to_string()),
+        report
+            .version
+            .map_or(SqlValue::Null(SqlType::Int8), |version| {
+                SqlValue::Int8(i64::from(version))
+            }),
+        at.clone(),
+    ]
+}
+
+/// The people a report of positions lists, each as the event's
+/// `Matter.Position` is written.
+fn people(report: &Reported) -> Option<Json> {
+    let (_, Element::List(listed)) = report
+        .attributes
+        .iter()
+        .find(|(id, _)| *id == positions::PEOPLE)?
+    else {
+        return None;
+    };
+    listed
+        .iter()
+        .map(|person| {
+            let person = as_json(person);
+            let field = |id: u8| person.get(id.to_string())?.as_i64();
+            Some(json!({
+                "number": field(positions::NUMBER)?,
+                "across": metres(field(positions::ACROSS)?),
+                "away": metres(field(positions::AWAY)?),
+            }))
+        })
+        .collect::<Option<Vec<Json>>>()
+        .map(Json::Array)
+}
+
+/// A number of centimetres as a `Length` is written: exact, in metres.
+fn metres(centimetres: i64) -> Json {
+    let sign = if centimetres < 0 { "-" } else { "" };
+    let size = centimetres.unsigned_abs();
+    let text = format!("{sign}{}.{:02}", size / 100, size % 100);
+    let value = text.trim_end_matches('0').trim_end_matches('.');
+    json!({ "value": value, "unit": "metre" })
+}
+
+fn positions_event(
+    executor: &dyn Executor,
+    held: &Held<'_>,
+    (device, endpoint): (&[u8; 16], u16),
+    people: &Json,
+    received_at: i64,
+) -> Option<Emitted> {
+    emitted(
+        executor,
+        held.plan.events.positions.as_ref(),
+        &json!({
+            "endpoint": { "device_id": crate::uuid_text(device), "number": endpoint },
+            "people": people,
+            "received_at": jadpo_std::format_instant(received_at),
+        }),
+    )
 }
 
 fn reachability_event(
@@ -1004,5 +1112,50 @@ mod tests {
         assert_eq!(endpoints_with(&record, 0x0006), [1, 2]);
         assert_eq!(endpoints_with(&record, 0x0008), [2]);
         assert!(endpoints_with(&record, 0x0201).is_empty());
+    }
+
+    #[test]
+    fn a_report_of_positions_lists_people_as_the_event_writes_them() {
+        let person = |number: u64, across: i64, away: i64| {
+            Element::Struct(vec![
+                (positions::NUMBER, Element::Unsigned(number)),
+                (positions::ACROSS, Element::Signed(across)),
+                (positions::AWAY, Element::Signed(away)),
+            ])
+        };
+        let report = |value: Element| Reported {
+            endpoint: 1,
+            cluster: positions::POSITIONS,
+            version: None,
+            attributes: vec![(positions::PEOPLE, value)],
+        };
+        let metres = |value: &str| json!({ "value": value, "unit": "metre" });
+        assert_eq!(
+            people(&report(Element::List(vec![
+                person(0, 141, 100),
+                person(4, -231, 7),
+                person(5, 0, -50),
+            ]))),
+            Some(json!([
+                { "number": 0, "across": metres("1.41"), "away": metres("1") },
+                { "number": 4, "across": metres("-2.31"), "away": metres("0.07") },
+                { "number": 5, "across": metres("0"), "away": metres("-0.5") },
+            ]))
+        );
+        assert_eq!(people(&report(Element::List(Vec::new()))), Some(json!([])));
+        // One whose place is missing says nothing of anyone.
+        let part = Element::Struct(vec![(positions::NUMBER, Element::Unsigned(1))]);
+        assert_eq!(people(&report(Element::List(vec![part]))), None);
+        assert_eq!(people(&report(Element::Null)), None);
+    }
+
+    #[test]
+    fn a_device_is_asked_for_positions_by_the_clusters_jadpo_has_no_types_for() {
+        let record = json!({ "endpoints": [
+            { "endpoint": { "number": 0 }, "clusters": [{ "tag": "other", "value": 29 }] },
+            { "endpoint": { "number": 1 }, "clusters": ["occupancy_sensing", { "tag": "other", "value": 0x115F_FC0C_u32 }] },
+        ]});
+        assert_eq!(unknown_clusters(&record), [(0, 29), (1, 0x115F_FC0C)]);
+        assert!(unknown_clusters(&json!({})).is_empty());
     }
 }

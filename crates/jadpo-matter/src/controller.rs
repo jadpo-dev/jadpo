@@ -111,6 +111,7 @@ pub(crate) mod answers;
 mod happenings;
 mod joining;
 mod pase;
+pub mod positions;
 mod sharing;
 pub(crate) mod subscriptions;
 mod tries;

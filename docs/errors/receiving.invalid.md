@@ -229,7 +229,7 @@ error: `LampMoved` isn't an event a Matter connection receives
    |
 18 |             events: [Matter.OnOff.Changed, LampMoved]
    |                                            ^^^^^^^^^ not one of its events
-  reason: A Matter connection's entry in `receiving:` gives `events:`, the connection's own events the app takes: `Matter.<Cluster>.Changed` for each cluster whose reports it wants, which Jadpo subscribes to on every device that has it, and the device events, `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged`, `Matter.DeviceRemoved` and `Matter.ReachabilityChanged`. `min_interval:`, 1 second without it, is the least time between a device's reports, and `max_interval:`, 1 minute without it, the longest it goes without one: each a duration written out, at most an hour, the longest no shorter than the least.
+  reason: A Matter connection's entry in `receiving:` gives `events:`, the connection's own events the app takes: `Matter.<Cluster>.Changed` for each cluster whose reports it wants, which Jadpo subscribes to on every device that has it, and the device events, `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged`, `Matter.DeviceRemoved`, `Matter.ReachabilityChanged` and `Matter.PositionsChanged`. `min_interval:`, 1 second without it, is the least time between a device's reports, and `max_interval:`, 1 minute without it, the longest it goes without one: each a duration written out, at most an hour, the longest no shorter than the least.
   next: List `Matter.<Cluster>.Changed` for a cluster whose reports the app takes, or a device event, such as `Matter.DeviceAdded` (agent)
   rule: receiving.invalid
   help: https://jadpo.dev/docs/errors/receiving.invalid

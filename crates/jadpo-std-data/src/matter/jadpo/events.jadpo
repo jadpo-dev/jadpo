@@ -39,6 +39,16 @@ public type ReachabilityChanged = Event {
     reachable: Bool
 }
 
+/// The people a sensor can place moved, came or went.
+public type PositionsChanged = Event {
+    /// The endpoint that reported.
+    endpoint: Matter.Endpoint
+    /// Everyone it now places, in their numbers' order: empty when it places no one.
+    people: List<Matter.Position>
+    /// When Jadpo had the report.
+    received_at: Instant
+}
+
 /// A command or write the app sent a device, once it ended: an entry of the connection's command log.
 public type CommandRecorded = Event {
     /// When it was sent.

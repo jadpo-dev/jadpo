@@ -14,7 +14,8 @@
 //! cooling, on mains), `radiator_valve` (a heating-only thermostat on a
 //! battery), `sensor` (a temperature sensor and a humidity sensor, an
 //! endpoint each) or `presence_sensor` (an occupancy sensor and a light
-//! sensor, an endpoint each, its hold time and sensitivity writable).
+//! sensor, an endpoint each, its hold time and sensitivity writable), which
+//! also says where people are as Aqara's sensors do, once it is asked.
 //!
 //! It prints one JSON line on stdout as it starts, with its port and its
 //! codes, and one each time its fabric table changes, so a test can see
@@ -40,6 +41,7 @@
 //! | `temperature <n>` | Its room or its sensor is now at `n` hundredths of a degree. | `{"temperature":n}` |
 //! | `humidity <n>` | Its sensor now measures `n` hundredths of a percent. | `{"humidity":n}` |
 //! | `occupied <n>` | Its sensor finds someone, `1`, or no one, `0`. | `{"occupied":n}` |
+//! | `people [<number>,<across>,<away> …]` | Its sensor now places these people, in centimetres, and no others. It says so only while it has been asked to. | `{"people":n,"asked":true}` |
 //! | `light <n>` | Its light sensor now measures `n`, as Matter counts light; `-1` is no value. | `{"light":n}` |
 //! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
 //! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
@@ -191,9 +193,10 @@ use rs_matter::dm::networks::wireless::{
 };
 use rs_matter::dm::networks::{NetChangeNotif, SysNetifs};
 use rs_matter::dm::{
-    Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Dataver,
-    EVENT_DATA_TAG, Endpoint, HandlerContext, InvokeContext, InvokeReply, LifecycleOp,
-    MatchContext, Metadata, Node, ReadContext, ReadReply, Reply, WriteContext,
+    Access, Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Command,
+    Dataver, EVENT_DATA_TAG, Endpoint, Event, EventEmitter as _, HandlerContext, InvokeContext,
+    InvokeReply, LifecycleOp, MatchContext, Metadata, Node, NonBlockingHandler, ReadContext,
+    ReadReply, Reply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::im::{EventPriority, InteractionModel, InteractionModelState};
@@ -214,7 +217,9 @@ use rs_matter::utils::futures::{Coalesce, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
-use rs_matter::{BasicCommData, Matter, clusters, devices, root_endpoint, with};
+use rs_matter::{
+    BasicCommData, Matter, attributes, clusters, commands, devices, events, root_endpoint, with,
+};
 
 use static_cell::StaticCell;
 
@@ -257,6 +262,9 @@ static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
 enum Told {
     /// An attribute changed, by its endpoint, cluster and id.
     Changed(u16, u32, u32),
+    /// The people it now places: each one's number, and how far across and
+    /// away.
+    People(Vec<(u8, i16, i16)>),
     /// To open its pairing window again.
     Window,
 }
@@ -964,7 +972,8 @@ fn run(mut args: Args) -> Result<(), Error> {
                         clusters!(
                             desc::DescHandler::CLUSTER,
                             <Presence as occupancy_cluster::ClusterHandler>::CLUSTER,
-                            <Sensitivity as sensitivity_cluster::ClusterHandler>::CLUSTER
+                            <Sensitivity as sensitivity_cluster::ClusterHandler>::CLUSTER,
+                            LOCATOR
                         ),
                     ),
                     Endpoint::new(
@@ -999,6 +1008,12 @@ fn run(mut args: Args) -> Result<(), Error> {
                             dataver: Dataver::new_rand(&mut rand),
                             level: AtomicU8::new(SENSITIVITY),
                         })),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == LOCATOR.id,
+                        AsyncHandler(Locator {
+                            dataver: Dataver::new_rand(&mut rand),
+                        }),
                     )
                     .chain(
                         |e, c| e == SECOND_PART && c == desc::DescHandler::CLUSTER.id,
@@ -1098,6 +1113,18 @@ impl<C: Crypto> Device<'_, C> {
                 match TOLD.1.recv().await {
                     Ok(Told::Changed(endpoint, cluster, attribute)) => {
                         im.notify_attr_changed(endpoint, cluster, attribute);
+                    }
+                    Ok(Told::People(people)) => {
+                        let asked = ASKED.load(Ordering::SeqCst);
+                        if asked {
+                            im.emit_event(PART, LOCATOR.id, LOCATED, EventPriority::Info, |tw| {
+                                located(tw, &people)
+                            })?;
+                        }
+                        println!(
+                            "{}",
+                            serde_json::json!({ "people": people.len(), "asked": asked })
+                        );
                     }
                     Ok(Told::Window) => {
                         im.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS)?;
@@ -1964,6 +1991,15 @@ fn obey(kind: Kind, line: &str) -> Option<()> {
                 ),
             );
         }
+        "people" => {
+            let mut people = Vec::new();
+            for person in value.into_iter().chain(words) {
+                let mut said = person.split(',').map(str::parse::<i16>);
+                let (number, across, away) = (said.next()?, said.next()?, said.next()?);
+                people.push((u8::try_from(number.ok()?).ok()?, across.ok()?, away.ok()?));
+            }
+            let _ = TOLD.0.try_send(Told::People(people));
+        }
         "light" => {
             let value: i32 = value?.parse().ok()?;
             LIGHT.store(value, Ordering::SeqCst);
@@ -2797,6 +2833,86 @@ impl sensitivity_cluster::ClusterHandler for Sensitivity {
     ) -> Result<(), Error> {
         Err(ErrorCode::CommandNotFound.into())
     }
+}
+
+/// A presence sensor's way of saying where people are: Aqara's
+/// OccupantLocation cluster, of which it has the command that asks for them
+/// and the event that lists them.
+const LOCATOR: Cluster<'static> = Cluster {
+    id: 0x115F_FC0C,
+    revision: 1,
+    feature_map: 0,
+    attributes: attributes!(),
+    commands: commands!(Command::new(SUBSCRIBE_LOCATION, None, Access::WO)),
+    events: events!(Event::new(LOCATED, Access::RV)),
+    with_attrs: with!(all),
+    with_cmds: with!(all),
+    with_events: with!(all),
+};
+const SUBSCRIBE_LOCATION: u32 = 0;
+const LOCATED: u32 = 0;
+
+/// Whether it has been asked where people are.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+struct Locator {
+    dataver: Dataver,
+}
+
+impl rs_matter::dm::Handler for Locator {
+    fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+        let Some(writer) = reply.with_dataver(self.dataver.get())? else {
+            return Ok(());
+        };
+        let attribute = ctx.attr();
+        if attribute.is_system() {
+            LOCATOR.read(attribute, writer)
+        } else {
+            Err(ErrorCode::AttributeNotFound.into())
+        }
+    }
+
+    fn invoke(&self, ctx: impl InvokeContext, _reply: impl InvokeReply) -> Result<(), Error> {
+        if ctx.cmd().cmd_id != SUBSCRIBE_LOCATION {
+            return Err(ErrorCode::CommandNotFound.into());
+        }
+        let seconds = ctx.data().structure()?.ctx(0)?.u16()?;
+        if seconds > 3_600 {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        ASKED.store(seconds > 0, Ordering::SeqCst);
+        println!("{}", serde_json::json!({ "locating": seconds }));
+        Ok(())
+    }
+
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        if ctx.cluster().is_none_or(|cluster| cluster == LOCATOR.id) {
+            self.dataver.changed();
+        }
+    }
+}
+
+impl NonBlockingHandler for Locator {}
+
+/// The event's fields: its list of people, each with what else the cluster
+/// says of them.
+fn located(mut tw: impl TLVWrite, people: &[(u8, i16, i16)]) -> Result<(), Error> {
+    tw.start_struct(&EVENT_DATA_TAG)?;
+    tw.start_array(&TLVTag::Context(0))?;
+    for (number, across, away) in people {
+        tw.start_struct(&TLVTag::Anonymous)?;
+        tw.u8(&TLVTag::Context(0), *number)?;
+        tw.i16(&TLVTag::Context(1), *across)?;
+        tw.i16(&TLVTag::Context(2), *away)?;
+        tw.u16(&TLVTag::Context(3), 0)?;
+        tw.u8(&TLVTag::Context(4), 1)?;
+        tw.bool(&TLVTag::Context(5), false)?;
+        tw.u8(&TLVTag::Context(6), 0)?;
+        tw.u8(&TLVTag::Context(7), 255)?;
+        tw.end_container()?;
+    }
+    tw.end_container()?;
+    Ok(tw.end_container()?)
 }
 
 /// A presence sensor's light meter.
