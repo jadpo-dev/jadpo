@@ -689,6 +689,7 @@ fn build_one(
                 .map(Built::Capability)
                 .map_err(Why::Invalid)
         }
+        ConnectionDriver::S3(_) if !jadpo_std::parts::FILES => Err(Why::NotInThisBuild),
         ConnectionDriver::S3(bucket) => s3_store(bucket, started, supplies),
         ConnectionDriver::Smtp(server) => {
             let host = match &server.host {

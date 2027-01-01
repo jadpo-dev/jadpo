@@ -21,13 +21,17 @@ application {
                 Matter.DeviceChanged,
                 Matter.DeviceRemoved,
                 Matter.ReachabilityChanged,
+                Matter.PositionsChanged,
                 Matter.OnOff.Changed,
                 Matter.ElectricalPowerMeasurement.Changed,
                 Matter.ElectricalEnergyMeasurement.Changed,
                 Matter.Thermostat.Changed,
                 Matter.TemperatureMeasurement.Changed,
                 Matter.RelativeHumidityMeasurement.Changed,
-                Matter.PowerSource.Changed
+                Matter.PowerSource.Changed,
+                Matter.OccupancySensing.Changed,
+                Matter.IlluminanceMeasurement.Changed,
+                Matter.BooleanStateConfiguration.Changed
             ]
             min_interval: 1s
             max_interval: 3s

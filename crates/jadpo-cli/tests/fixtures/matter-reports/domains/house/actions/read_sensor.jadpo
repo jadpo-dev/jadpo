@@ -1,0 +1,13 @@
+use app { home }
+use house/types { SensorView }
+use house/failures { SensorMissing }
+
+/// A sensor as its record has it, the device not asked.
+action read_sensor(device_id: Matter.DeviceId) fails SensorMissing -> SensorView {
+    var device: Matter.Device = attempt home.devices.get(device_id) {
+        device_gone: SensorMissing
+    }
+    return SensorView {
+        parts: list.count(device.endpoints)
+    }
+}

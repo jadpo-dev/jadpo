@@ -88,6 +88,10 @@ async fn consume(
     let Some(now) = host.now_ms() else {
         return retried(&messages, &pushed, Some(&isolate.log), &name, NOT_STARTED);
     };
+    // Never acknowledged by a build made without receiving any.
+    if !jadpo_std::parts::RECEIVING {
+        return retried(&messages, &pushed, Some(&isolate.log), &name, NOT_RECEIVED);
+    }
     let program = Rc::clone(&isolate.program);
     let received = program.plan().receiving().is_some_and(|receiving| {
         receiving.queues.iter().any(|queue| {
@@ -98,7 +102,9 @@ async fn consume(
             )
         })
     });
-    let consumed = receiving::consume(program.as_ref(), &host, &name, &pushed, now).await;
+    let consumed =
+        jadpo_runtime::boxed(|| receiving::consume(program.as_ref(), &host, &name, &pushed, now))
+            .await;
     let retries = consumed
         .answers
         .iter()

@@ -242,7 +242,7 @@ fn object(part: &str) -> Result<serde_json::Map<String, Json>, Fault> {
 enum Public<'a> {
     /// An Ed25519 key's `x`, checked by `crypto`'s strict verifier.
     Ed25519(&'a str),
-    Rsa(rsa::RsaPublicKey),
+    Rsa(rsa::PublicKey),
     P256(p256::ecdsa::VerifyingKey),
 }
 

@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears where each sensor says people are.
+subscriber hear_positions {
+    on: Matter.PositionsChanged
+    run: note_part(event.endpoint)
+}

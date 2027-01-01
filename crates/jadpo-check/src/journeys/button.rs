@@ -239,7 +239,7 @@ impl Reader<'_> {
         page: &Page<'_>,
     ) -> Vec<ButtonModel> {
         let mut out: Vec<ButtonModel> = Vec::new();
-        for (name, entry) in tree::members(member.block()) {
+        for (name, entry) in self.members(member.block()) {
             let Some(text) = tree::name_text(&name) else {
                 continue;
             };

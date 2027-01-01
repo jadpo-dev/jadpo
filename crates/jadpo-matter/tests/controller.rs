@@ -453,6 +453,7 @@ fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
         "thermostat",
         "radiator_valve",
         "sensor",
+        "presence_sensor",
     ] {
         let device = Device::start(kind, &[]);
         node_id += 1;
@@ -508,6 +509,14 @@ fn each_virtual_device_pairs_from_its_code_with_its_endpoints() {
                     [0x0307],
                     "humidity_sensor"
                 );
+            }
+            "presence_sensor" => {
+                assert_eq!(first.device_types, [0x0107], "occupancy_sensor");
+                assert_eq!(feature(first, 0x0406), 0x20, "by radar");
+                assert_eq!(feature(first, 0x0080), 0x08, "sensitivity levels");
+                let light = endpoint(&report, 2);
+                assert_eq!(light.device_types, [0x0106], "light_sensor");
+                assert!(light.clusters.contains(&0x0400));
             }
             _ => unreachable!(),
         }

@@ -134,6 +134,7 @@ mod personal_labels;
 mod personal_reach;
 mod personal_unread;
 mod persons;
+mod platforms;
 mod policy;
 mod postal;
 mod privacy_requests;

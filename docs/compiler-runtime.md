@@ -3921,6 +3921,14 @@ chosen from the plan and never by what a client sends. Proved by
 `crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
 `drawn_lists.rs`.
 
+**Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
+`journeys/platforms.rs` reads both items into changes to blocks, each a place in
+the file, and the page `Reader` applies them whenever it reads a block, so a
+problem in what differs is where it is written. `pages_on`, `journeys_on` and
+`site_on` read a page as one platform has it, and `merged` says each problem once.
+`pages_in`, `journeys_in` and `site` are the web's, which is all the plan and the
+runtime read.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each
@@ -6269,11 +6277,39 @@ Logs keeps nothing for a Worker without it. The pinned Wrangler's
 `deploy --dry-run`, network refused, accepts example 23's kiosk file
 given a Hyperdrive id without a warning.
 
+**What a Worker leaves out** (chunk 9.7). A module carries only the parts
+of Jadpo its app uses. `jadpo_std::parts` lists the parts that can go:
+pages, each way of signing in, grants, data requests, an app's own OAuth
+provider, MCP, emails, batches, receiving, files, erasure, search, caches,
+Redis, telemetry, analytics, `geo` and rich text. Each is a constant, true
+unless `jadpo-std` is built with the part's `without-…` feature. Only a
+Worker's own `deployable/Cargo.toml` turns those on, so everything else,
+tests and native deployables among it, carries every part.
+`Part::named_by` says whether a plan uses a part. The generator
+(`left_out`) adds what only a body or a type's name says, by looking for
+the name in the plan and the program's Rust, so a chance match keeps a part
+and never loses one.
+
+A gate is `if parts::X` around one `crate::boxed(|| …)`. The future is then
+behind a pointer made inside the branch, and goes with it. A plain
+`.await` of the part's own future stays in the caller's state whatever the
+constant says, and keeps the part. A part left out never lets a check pass:
+a route wanting a passkey's confirmation answers a fault, `Html` is escaped
+whole, and a queue's messages are retried. A Worker whose plan names a part
+it was built without refuses to start (`part_missing`).
+
+The todo app's module went from 9.8 MB, 3.7 MB gzipped, to 6.6 MB, 2.4 MB
+gzipped, and a start takes 19% less CPU, which is why it matters:
+Cloudflare's own limit has been 64 MiB uncompressed since September 2026.
+*Cost:* apps that use different parts compile the runtime's crates
+apart, about 40 seconds the first time for each set, and so does an app
+that starts using another part. *Rejected:* features that add a part, since
+a crate forgetting one would lose it; and leaving parts out of a native
+binary, which no isolate has to load before it answers.
+
 *Why this profile:* fat link-time optimisation in one codegen unit makes
 the Workers module about 40% smaller and a native binary about 30%
-smaller, bringing a typical Workers upload to about the 3 MB Cloudflare
-documents for a Free plan's compressed Worker, and costs a booking no
-CPU. Thin link-time optimisation in 16 units gives a larger binary and
+smaller, and costs a booking no CPU. Thin link-time optimisation in 16 units gives a larger binary and
 module. The cost is the rebuild, a minute natively and half a minute for
 Workers where it took seconds, which `jadpo dev` never pays, since it
 interprets. The gate

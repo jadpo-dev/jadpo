@@ -425,6 +425,66 @@ pub static CLUSTERS: &[Cluster] = &[
         ],
     },
     Cluster {
+        name: "BooleanStateConfiguration",
+        snake: "boolean_state_configuration",
+        id: 128,
+        revision: 2,
+        summary: "This cluster is used to configure a boolean sensor.",
+        features: &[
+            Feature { bit: 0, name: "visual", deprecated: false },
+            Feature { bit: 1, name: "audible", deprecated: false },
+            Feature { bit: 2, name: "alarm_suppress", deprecated: false },
+            Feature { bit: 3, name: "sensitivity_level", deprecated: false },
+            Feature { bit: 4, name: "fault_events", deprecated: false },
+        ],
+        attributes: &[
+            Attribute { id: 0, name: "current_sensitivity_level", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: true, deprecated: false, default: None, summary: "Current sensitivity level, attribute 0x0000 of BooleanStateConfiguration." },
+            Attribute { id: 1, name: "supported_sensitivity_levels", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Supported sensitivity levels, attribute 0x0001 of BooleanStateConfiguration." },
+            Attribute { id: 2, name: "default_sensitivity_level", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Default sensitivity level, attribute 0x0002 of BooleanStateConfiguration." },
+            Attribute { id: 3, name: "alarms_active", value: Value::Bits("AlarmMode"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Alarms active, attribute 0x0003 of BooleanStateConfiguration." },
+            Attribute { id: 4, name: "alarms_suppressed", value: Value::Bits("AlarmMode"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Alarms suppressed, attribute 0x0004 of BooleanStateConfiguration." },
+            Attribute { id: 5, name: "alarms_enabled", value: Value::Bits("AlarmMode"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Alarms enabled, attribute 0x0005 of BooleanStateConfiguration." },
+            Attribute { id: 6, name: "alarms_supported", value: Value::Bits("AlarmMode"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Alarms supported, attribute 0x0006 of BooleanStateConfiguration." },
+            Attribute { id: 7, name: "sensor_fault", value: Value::Bits("SensorFault"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Sensor fault, attribute 0x0007 of BooleanStateConfiguration." },
+        ],
+        commands: &[
+            Command {
+                id: 0,
+                name: "SuppressAlarm",
+                snake: "suppress_alarm",
+                fields: &[
+                    Field { id: 0, name: "alarms_to_suppress", value: Value::Bits("AlarmMode"), nullable: false, optional: false },
+                ],
+                repeatable: true,
+                summary: "This command will suppress the alarm modes specified.",
+            },
+            Command {
+                id: 1,
+                name: "EnableDisableAlarm",
+                snake: "enable_disable_alarm",
+                fields: &[
+                    Field { id: 0, name: "alarms_to_enable_disable", value: Value::Bits("AlarmMode"), nullable: false, optional: false },
+                ],
+                repeatable: true,
+                summary: "This command allows setting the enable or disable value for the specified alarm modes.",
+            },
+        ],
+        types: &[
+            DataType {
+                name: "AlarmMode",
+                kind: DataKind::Bitmap {
+                    bits: &[(1, "visual"), (2, "audible"), ],
+                },
+            },
+            DataType {
+                name: "SensorFault",
+                kind: DataKind::Bitmap {
+                    bits: &[(1, "general_fault"), ],
+                },
+            },
+        ],
+    },
+    Cluster {
         name: "ElectricalPowerMeasurement",
         snake: "electrical_power_measurement",
         id: 144,
@@ -989,6 +1049,33 @@ pub static CLUSTERS: &[Cluster] = &[
         ],
     },
     Cluster {
+        name: "IlluminanceMeasurement",
+        snake: "illuminance_measurement",
+        id: 1024,
+        revision: 3,
+        summary: "Attributes and commands for configuring the measurement of illuminance, and reporting illuminance measurements.",
+        features: &[
+        ],
+        attributes: &[
+            Attribute { id: 0, name: "measured_value", value: Value::Unit { unit: Unit::LogLux, min: 0, max: 65535 }, nullable: true, optional: false, writable: false, deprecated: false, default: None, summary: "Measured value, attribute 0x0000 of IlluminanceMeasurement. Matter sends it in logarithmic steps. `none` when the device has no value for it." },
+            Attribute { id: 1, name: "min_measured_value", value: Value::Unit { unit: Unit::LogLux, min: 0, max: 65535 }, nullable: true, optional: false, writable: false, deprecated: false, default: None, summary: "Min measured value, attribute 0x0001 of IlluminanceMeasurement. Matter sends it in logarithmic steps. `none` when the device has no value for it." },
+            Attribute { id: 2, name: "max_measured_value", value: Value::Unit { unit: Unit::LogLux, min: 0, max: 65535 }, nullable: true, optional: false, writable: false, deprecated: false, default: None, summary: "Max measured value, attribute 0x0002 of IlluminanceMeasurement. Matter sends it in logarithmic steps. `none` when the device has no value for it." },
+            Attribute { id: 3, name: "tolerance", value: Value::Int { min: 0, max: 65535 }, nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Tolerance, attribute 0x0003 of IlluminanceMeasurement." },
+            Attribute { id: 4, name: "light_sensor_type", value: Value::Data("LightSensorType"), nullable: true, optional: true, writable: false, deprecated: false, default: None, summary: "Light sensor type, attribute 0x0004 of IlluminanceMeasurement. `none` when the device has no value for it." },
+        ],
+        commands: &[
+        ],
+        types: &[
+            DataType {
+                name: "LightSensorType",
+                kind: DataKind::Enum {
+                    values: &[(0, "photodiode"), (1, "cmos"), ],
+                    null: None,
+                },
+            },
+        ],
+    },
+    Cluster {
         name: "TemperatureMeasurement",
         snake: "temperature_measurement",
         id: 1026,
@@ -1026,6 +1113,73 @@ pub static CLUSTERS: &[Cluster] = &[
         types: &[
         ],
     },
+    Cluster {
+        name: "OccupancySensing",
+        snake: "occupancy_sensing",
+        id: 1030,
+        revision: 7,
+        summary: "The server cluster provides an interface to occupancy sensing functionality based on one or more sensing modalities, including configuration and provision of notifications of occupancy status.",
+        features: &[
+            Feature { bit: 0, name: "other_sensing", deprecated: false },
+            Feature { bit: 1, name: "passive_infrared", deprecated: false },
+            Feature { bit: 2, name: "ultrasonic", deprecated: false },
+            Feature { bit: 3, name: "physical_contact", deprecated: false },
+            Feature { bit: 4, name: "active_infrared", deprecated: false },
+            Feature { bit: 5, name: "radar", deprecated: false },
+            Feature { bit: 6, name: "rf_sensing", deprecated: false },
+            Feature { bit: 7, name: "vision", deprecated: false },
+            Feature { bit: 9, name: "occupancy_event", deprecated: false },
+        ],
+        attributes: &[
+            Attribute { id: 0, name: "occupancy", value: Value::Bits("Occupancy"), nullable: false, optional: false, writable: false, deprecated: false, default: None, summary: "Occupancy, attribute 0x0000 of OccupancySensing." },
+            Attribute { id: 1, name: "occupancy_sensor_type", value: Value::Data("OccupancySensorType"), nullable: false, optional: false, writable: false, deprecated: false, default: None, summary: "Occupancy sensor type, attribute 0x0001 of OccupancySensing." },
+            Attribute { id: 2, name: "occupancy_sensor_types", value: Value::Bits("OccupancySensorTypes"), nullable: false, optional: false, writable: false, deprecated: false, default: None, summary: "Occupancy sensor types, attribute 0x0002 of OccupancySensing." },
+            Attribute { id: 3, name: "hold_time", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: None, summary: "Hold time, attribute 0x0003 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 4, name: "hold_time_limits", value: Value::Data("HoldTimeLimits"), nullable: false, optional: true, writable: false, deprecated: false, default: None, summary: "Hold time limits, attribute 0x0004 of OccupancySensing." },
+            Attribute { id: 16, name: "pir_occupied_to_unoccupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Pir occupied to unoccupied delay, attribute 0x0010 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 17, name: "pir_unoccupied_to_occupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Pir unoccupied to occupied delay, attribute 0x0011 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 18, name: "pir_unoccupied_to_occupied_threshold", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(1)), summary: "Pir unoccupied to occupied threshold, attribute 0x0012 of OccupancySensing." },
+            Attribute { id: 32, name: "ultrasonic_occupied_to_unoccupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Ultrasonic occupied to unoccupied delay, attribute 0x0020 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 33, name: "ultrasonic_unoccupied_to_occupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Ultrasonic unoccupied to occupied delay, attribute 0x0021 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 34, name: "ultrasonic_unoccupied_to_occupied_threshold", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(1)), summary: "Ultrasonic unoccupied to occupied threshold, attribute 0x0022 of OccupancySensing." },
+            Attribute { id: 48, name: "physical_contact_occupied_to_unoccupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Physical contact occupied to unoccupied delay, attribute 0x0030 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 49, name: "physical_contact_unoccupied_to_occupied_delay", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(0)), summary: "Physical contact unoccupied to occupied delay, attribute 0x0031 of OccupancySensing. Matter sends it in seconds." },
+            Attribute { id: 50, name: "physical_contact_unoccupied_to_occupied_threshold", value: Value::Int { min: 0, max: 255 }, nullable: false, optional: true, writable: true, deprecated: false, default: Some(Raw::Int(1)), summary: "Physical contact unoccupied to occupied threshold, attribute 0x0032 of OccupancySensing." },
+        ],
+        commands: &[
+        ],
+        types: &[
+            DataType {
+                name: "HoldTimeLimits",
+                kind: DataKind::Struct {
+                    fields: &[
+                        Field { id: 0, name: "hold_time_min", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: false },
+                        Field { id: 1, name: "hold_time_max", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: false },
+                        Field { id: 2, name: "hold_time_default", value: Value::Unit { unit: Unit::Seconds, min: 0, max: 65535 }, nullable: false, optional: false },
+                    ],
+                },
+            },
+            DataType {
+                name: "Occupancy",
+                kind: DataKind::Bitmap {
+                    bits: &[(1, "occupied"), ],
+                },
+            },
+            DataType {
+                name: "OccupancySensorType",
+                kind: DataKind::Enum {
+                    values: &[(0, "pir"), (1, "ultrasonic"), (2, "pir_and_ultrasonic"), (3, "physical_contact"), ],
+                    null: None,
+                },
+            },
+            DataType {
+                name: "OccupancySensorTypes",
+                kind: DataKind::Bitmap {
+                    bits: &[(1, "pir"), (2, "ultrasonic"), (4, "physical_contact"), ],
+                },
+            },
+        ],
+    },
 ];
 
 /// The device types of area 19's "The devices".
@@ -1038,6 +1192,8 @@ pub static DEVICE_TYPES: &[DeviceType] = &[
     DeviceType { name: "thermostat", id: 769, revision: 6, clusters: &[("Thermostat", true), ("ThermostatUserInterfaceConfiguration", false)], features: &[] },
     DeviceType { name: "temperature_sensor", id: 770, revision: 3, clusters: &[("TemperatureMeasurement", true), ("ThermostatUserInterfaceConfiguration", false)], features: &[] },
     DeviceType { name: "humidity_sensor", id: 775, revision: 3, clusters: &[("RelativeHumidityMeasurement", true)], features: &[] },
+    DeviceType { name: "light_sensor", id: 262, revision: 4, clusters: &[("IlluminanceMeasurement", true)], features: &[] },
+    DeviceType { name: "occupancy_sensor", id: 263, revision: 4, clusters: &[("OccupancySensing", true), ("BooleanStateConfiguration", false)], features: &[] },
     DeviceType { name: "power_source", id: 17, revision: 1, clusters: &[("PowerSource", true)], features: &[] },
 ];
 
@@ -1053,6 +1209,8 @@ pub static SOURCES: &[(&str, &str)] = &[
     ("level_control/types.jadpo", include_str!("jadpo/level_control/types.jadpo")),
     ("power_source/events.jadpo", include_str!("jadpo/power_source/events.jadpo")),
     ("power_source/types.jadpo", include_str!("jadpo/power_source/types.jadpo")),
+    ("boolean_state_configuration/events.jadpo", include_str!("jadpo/boolean_state_configuration/events.jadpo")),
+    ("boolean_state_configuration/types.jadpo", include_str!("jadpo/boolean_state_configuration/types.jadpo")),
     ("electrical_power_measurement/events.jadpo", include_str!("jadpo/electrical_power_measurement/events.jadpo")),
     ("electrical_power_measurement/types.jadpo", include_str!("jadpo/electrical_power_measurement/types.jadpo")),
     ("electrical_energy_measurement/events.jadpo", include_str!("jadpo/electrical_energy_measurement/events.jadpo")),
@@ -1063,8 +1221,12 @@ pub static SOURCES: &[(&str, &str)] = &[
     ("thermostat/types.jadpo", include_str!("jadpo/thermostat/types.jadpo")),
     ("thermostat_user_interface_configuration/events.jadpo", include_str!("jadpo/thermostat_user_interface_configuration/events.jadpo")),
     ("thermostat_user_interface_configuration/types.jadpo", include_str!("jadpo/thermostat_user_interface_configuration/types.jadpo")),
+    ("illuminance_measurement/events.jadpo", include_str!("jadpo/illuminance_measurement/events.jadpo")),
+    ("illuminance_measurement/types.jadpo", include_str!("jadpo/illuminance_measurement/types.jadpo")),
     ("temperature_measurement/events.jadpo", include_str!("jadpo/temperature_measurement/events.jadpo")),
     ("temperature_measurement/types.jadpo", include_str!("jadpo/temperature_measurement/types.jadpo")),
     ("relative_humidity_measurement/events.jadpo", include_str!("jadpo/relative_humidity_measurement/events.jadpo")),
     ("relative_humidity_measurement/types.jadpo", include_str!("jadpo/relative_humidity_measurement/types.jadpo")),
+    ("occupancy_sensing/events.jadpo", include_str!("jadpo/occupancy_sensing/events.jadpo")),
+    ("occupancy_sensing/types.jadpo", include_str!("jadpo/occupancy_sensing/types.jadpo")),
 ];

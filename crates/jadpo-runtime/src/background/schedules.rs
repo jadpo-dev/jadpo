@@ -128,7 +128,11 @@ pub type Hook = for<'a, 'h> fn(
 /// What the tick runs after its sweeps: batch runs whose runner's lease
 /// lapsed are picked up from where they committed (chunk 6.4). Ended
 /// runs are deleted later by hourly housekeeping.
-pub const HOOKS: &[Hook] = &[resume_batches];
+pub const HOOKS: &[Hook] = if crate::parts::BATCHES {
+    &[resume_batches]
+} else {
+    &[]
+};
 
 /// [`crate::batches::resume`] as a [`Hook`], within the tick's budget:
 /// what the runs it picked up left for after.
@@ -519,8 +523,8 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     }
     // Each queue's messages, kept as events and delivered within what is
     // left of the budget (chunk 7.7c).
-    if !budget.spent() && runs.subscribers {
-        let received = crate::receiving::receive(executor, &budget, now).await;
+    if crate::parts::RECEIVING && !budget.spent() && runs.subscribers {
+        let received = crate::boxed(|| crate::receiving::receive(executor, &budget, now)).await;
         ticked.problems.extend(received.problems);
         ticked
             .deliveries
@@ -535,8 +539,8 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     }
     // Each poll that is due, its changes kept as events and delivered
     // within what is left of the budget (chunk 7.6c).
-    if !budget.spent() && runs.schedules {
-        let polled = crate::polls::poll(executor, &budget, now).await;
+    if crate::parts::RECEIVING && !budget.spent() && runs.schedules {
+        let polled = crate::boxed(|| crate::polls::poll(executor, &budget, now)).await;
         ticked.problems.extend(polled.problems);
         ticked
             .deliveries
@@ -546,8 +550,8 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     // Stored files held by no record for a day, and any a commit left
     // without the event deleting their bytes, set out to be deleted and
     // delivered within what is left of the budget (chunk B3).
-    if !budget.spent() && runs.subscribers {
-        let sweeping = crate::files::sweep(executor, &budget, now).await;
+    if crate::parts::FILES && !budget.spent() && runs.subscribers {
+        let sweeping = crate::boxed(|| crate::files::sweep(executor, &budget, now)).await;
         ticked.problems.extend(sweeping.problems);
         ticked.files += sweeping.due;
         ticked
@@ -557,8 +561,8 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     // Records searched in an engine that a statement outside an action
     // changed, kept there within what is left of the budget (area 16;
     // chunk C4).
-    if !budget.spent() && runs.subscribers {
-        let sweeping = crate::search::sweep(executor, &budget, now).await;
+    if crate::parts::SEARCH && !budget.spent() && runs.subscribers {
+        let sweeping = crate::boxed(|| crate::search::sweep(executor, &budget, now)).await;
         ticked.problems.extend(sweeping.problems);
         ticked
             .deliveries
@@ -566,7 +570,8 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
     }
     // Grants deleted by a disconnection or an erasure, revoked at their
     // provider until it takes them (area 11, "Disconnecting"; chunk K12).
-    if !budget.spent()
+    if crate::parts::GRANTS
+        && !budget.spent()
         && runs.subscribers
         && let Some(grants) = executor
             .plan()
@@ -575,7 +580,7 @@ pub async fn tick(executor: &dyn Executor, host: &dyn Host, now: i64) -> Ticked 
             .and_then(|identity| identity.grants.as_ref())
         && let Some(started) = executor.started()
     {
-        match crate::http::grants::revoke_due(host, grants, &started, now).await {
+        match crate::boxed(|| crate::http::grants::revoke_due(host, grants, &started, now)).await {
             Ok(revoked) => {
                 ticked.revoked = Some(revoked).filter(|revoked| *revoked != Default::default())
             }

@@ -83,15 +83,7 @@ pub fn kept_records(db: &dyn Db, project: Project) -> Kept {
         if name_text(key).as_deref() != Some("keeps") {
             continue;
         }
-        let mut reader = Reader {
-            db,
-            project,
-            lookup: &lookup,
-            path,
-            out: Vec::new(),
-            leads: Vec::new(),
-            pictures: Vec::new(),
-        };
+        let mut reader = Reader::new(db, project, &lookup, path);
         let entries = tree::members(member.block());
         if entries.is_empty() {
             let span = reader.span(key);

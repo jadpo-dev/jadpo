@@ -15,6 +15,7 @@
 //! - **An RS256 signature** is exactly as long as the modulus, its
 //!   padding and digest compared whole.
 
+use jadpo_std::standard::jwk::RSA_MAX_BITS;
 use p256::ecdsa::signature::hazmat::PrehashVerifier;
 
 /// The DER of SHA-256's `DigestInfo` up to the digest itself, which
@@ -55,11 +56,17 @@ pub fn es256_der(x: &[u8], y: &[u8], signed: &[u8], signature: &[u8]) -> bool {
     })
 }
 
-/// The RSA key with modulus `n` and exponent `e`, both big-endian.
-pub(crate) fn rsa_key(n: &[u8], e: &[u8]) -> Option<rsa::RsaPublicKey> {
-    rsa::RsaPublicKey::new(
-        rsa::BigUint::from_bytes_be(n),
-        rsa::BigUint::from_bytes_be(e),
+/// The RSA key with modulus `n` and exponent `e`, both big-endian: an odd
+/// modulus of at most [`RSA_MAX_BITS`] bits, where `rsa` alone allows 8,192,
+/// and at least 1,024, `rsa`'s own least; every caller asks for 2,048.
+pub(crate) fn rsa_key(n: &[u8], e: &[u8]) -> Option<rsa::PublicKey> {
+    if n.is_empty() || e.is_empty() {
+        return None;
+    }
+    rsa::PublicKey::new_with_size_limits(
+        rsa::BoxedUint::from_be_slice_vartime(n),
+        rsa::BoxedUint::from_be_slice_vartime(e),
+        rsa::PublicKey::MIN_SIZE..=RSA_MAX_BITS,
     )
     .ok()
 }
@@ -70,7 +77,7 @@ pub fn is_rsa_key(n: &[u8], e: &[u8]) -> bool {
 }
 
 /// Whether `signature` is `key`'s RS256 signature of `signed`.
-pub(crate) fn rs256_with(key: &rsa::RsaPublicKey, signed: &[u8], signature: &[u8]) -> bool {
+pub(crate) fn rs256_with(key: &rsa::PublicKey, signed: &[u8], signature: &[u8]) -> bool {
     let scheme = rsa::Pkcs1v15Sign {
         hash_len: Some(32),
         prefix: Box::from(&SHA256_DIGEST_INFO[..]),
@@ -228,5 +235,19 @@ mod tests {
         assert!(rs256(&n, &e, input, &signature));
         assert!(!rs256(&n, &e, b"another", &signature));
         assert!(!rs256(&n, &e, input, &signature[1..]));
+        // As long as the modulus, but not below it.
+        assert!(!rs256(&n, &e, input, &[0xff; 256]));
+    }
+
+    #[test]
+    fn an_rsa_key_has_its_limits() {
+        let e = [1, 0, 1];
+        assert!(is_rsa_key(&[0xff; RSA_MAX_BITS / 8], &e));
+        assert!(!is_rsa_key(&[0xff; RSA_MAX_BITS / 8 + 1], &e));
+        assert!(!is_rsa_key(&[], &e));
+        assert!(!is_rsa_key(&[0xff; 256], &[]));
+        let mut even = [0xff; 256];
+        even[255] = 0xfe;
+        assert!(!is_rsa_key(&even, &e));
     }
 }

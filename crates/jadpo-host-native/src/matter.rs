@@ -638,6 +638,11 @@ impl Controller for Shared {
             handle.watch(jadpo_matter::Watch {
                 node_id,
                 clusters: watch.clusters,
+                positions: watch
+                    .positions
+                    .into_iter()
+                    .filter(|(_, cluster)| jadpo_matter::positions::is_source(*cluster))
+                    .collect(),
                 min_interval_ms: watch.min_interval_ms,
                 max_interval_ms: watch.max_interval_ms,
             });
@@ -1075,6 +1080,7 @@ pub fn socket(folder: &Path, network: &str) -> PathBuf {
 /// | `{"do": "device", "device": "..."}` | `{"device": {...}, "route": true \| false \| null}` |
 /// | `{"do": "remove", "device": "...", "forget": false}` | `{"removed": {"device", "reason"}}`, or `{"refused": "unreachable"}` |
 /// | `{"do": "share", "device": "...", "window": 15}` | `{"shared": {"device", "code", "qr_code", "window_minutes", "replaced"}}`, the one line with the code, wiped once sent, or `{"refused": "window_open" \| "device_busy" \| "device_refused" \| "share_unreachable" \| "not_paired" \| "simulated"}` |
+/// | `{"do": "read", "device": "...", "endpoint": 1, "cluster": 1030}` | `{"read": {"device", "endpoint", "cluster", "attributes": [{"id", "value"}]}}`, each as the device sends it, or `{"refused": "read_refused" \| "read_unanswered" \| "not_paired" \| "revoked" \| "simulated"}` |
 ///
 /// Anything else is `{"refused": "request_unknown", "message": "..."}`; a
 /// request to a server that doesn't hold the fabric `{"refused":
@@ -1238,6 +1244,24 @@ fn answer(stream: std::os::unix::net::UnixStream, fabric: &MatterFabric) {
                 minutes,
             }
         }
+        Some("read") => {
+            let number = |name: &str| request.get(name).and_then(Value::as_u64);
+            let (Some(device), Some(endpoint), Some(cluster)) = (
+                request.get("device").and_then(Value::as_str),
+                number("endpoint").and_then(|number| u16::try_from(number).ok()),
+                number("cluster").and_then(|number| u32::try_from(number).ok()),
+            ) else {
+                return say(json!({
+                    "refused": "request_unknown",
+                    "message": "The request names no device, endpoint or cluster",
+                }));
+            };
+            Asked::Read {
+                device: device.to_string(),
+                endpoint,
+                cluster,
+            }
+        }
         _ => {
             return say(json!({
                 "refused": "request_unknown",
@@ -1398,6 +1422,17 @@ fn element(tlv: jadpo_matter::Tlv) -> jadpo_std::matter::Element {
         Tlv::List(items) => Element::List(items.into_iter().map(element).collect()),
     }
 }
+
+// The controller and the runtime name a report of positions alike.
+const _: () = {
+    use jadpo_matter::positions as controller;
+    use jadpo_std::matter::positions as runtime;
+    assert!(controller::POSITIONS == runtime::POSITIONS);
+    assert!(controller::PEOPLE == runtime::PEOPLE);
+    assert!(controller::NUMBER == runtime::NUMBER);
+    assert!(controller::ACROSS == runtime::ACROSS);
+    assert!(controller::AWAY == runtime::AWAY);
+};
 
 fn answered(answered: jadpo_matter::Answered) -> jadpo_std::matter::Answered {
     use jadpo_std::matter::Answered as Ended;

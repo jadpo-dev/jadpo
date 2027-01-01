@@ -74,6 +74,41 @@ fn humidity_of_4550_is_45_5_percent() {
 }
 
 #[test]
+fn a_light_level_is_the_lux_its_logarithm_stands_for() {
+    let lux = |mantissa| Typed::Quantity {
+        kind: "Illuminance",
+        mantissa,
+        scale: 3,
+    };
+    // 0 is too dark to measure, 1 is 1 lux, and each 10,000 more is ten
+    // times as bright.
+    both_ways(Unit::LogLux, 0, lux(0));
+    both_ways(Unit::LogLux, 1, lux(1_000));
+    both_ways(Unit::LogLux, 10_001, lux(10_000));
+    both_ways(Unit::LogLux, 40_001, lux(10_000_000));
+    // What a room's sensor sends for 11 lux, to 3 places.
+    both_ways(Unit::LogLux, 10_414, lux(10_998));
+    // No step is 1.5 millilux from its neighbours.
+    assert_eq!(Unit::LogLux.encode(lux(10_999)), None);
+    assert_eq!(Unit::LogLux.encode(lux(500)), None);
+    assert_eq!(Unit::LogLux.decode(65_536), None);
+}
+
+/// Every machine reads a light level the same: none falls so near the
+/// middle of two thousandths that the last bit of its power decides.
+#[test]
+fn no_light_level_is_rounded_by_a_machines_last_bit() {
+    for steps in 1..=65_535i32 {
+        let level = 10f64.powf(f64::from(steps - 1) / 10_000.0) * 1_000.0;
+        let from_middle = (level.fract() - 0.5).abs();
+        assert!(
+            from_middle > level * 8.0 * f64::EPSILON,
+            "{steps}: {level} is {from_middle} from the middle"
+        );
+    }
+}
+
+#[test]
 fn a_value_between_steps_doesnt_encode() {
     // 21.505 °C is between two hundredths of a degree.
     let between = Typed::Quantity {

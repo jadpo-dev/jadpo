@@ -756,7 +756,9 @@ fn hand_on_timeline(
 ) {
     if let Some(mut timeline) = ctx.timeline() {
         timeline.path = path.cloned();
-        timeline.page = reports::shown(ctx, app).map(Box::new);
+        if crate::parts::PAGES {
+            timeline.page = reports::shown(ctx, app).map(Box::new);
+        }
         host.timeline_kept(id, timeline);
     }
 }
@@ -797,6 +799,7 @@ async fn answer_request(
         app.table
             .identity
             .as_ref()
+            .filter(|_| crate::parts::MAGIC_LINKS)
             .filter(|plan| plan.magic_links.as_ref().is_some_and(|m| m.same_browser))
             .and_then(magic_links::binding_cookie)
             .and_then(|cookie| magic_links::cookie_value(request, &cookie))
@@ -809,6 +812,7 @@ async fn answer_request(
         app.table
             .identity
             .as_ref()
+            .filter(|_| crate::parts::OAUTH_PROVIDER)
             .and_then(oauth_provider::binding_cookie)
             .and_then(|cookie| magic_links::cookie_value(request, &cookie))
             .map(str::to_string),
@@ -827,7 +831,7 @@ async fn answer_request(
         crate::boxed(|| respond(app, executor, ctx, request, request_id, ready)).await;
     trace_answered(ctx, &mut response, trace);
     path_answered(ctx, &mut response);
-    if ctx.trail().is_some() {
+    if crate::parts::PAGES && ctx.trail().is_some() {
         reports::keep(ctx, app, request, &mut response);
         reports::settle(ctx, app, request, &mut response);
         // Only for a report about to be written, and never on the answer.
@@ -973,13 +977,15 @@ async fn respond(
     // A file's signed link (area 16, "Downloading"), or an upload's
     // address ("Uploading"), when the path's store is one that keeps
     // files; `/files/...` is any other route's otherwise.
-    if let Some((store, link)) = downloads::path(request)
+    if crate::parts::FILES
+        && let Some((store, link)) = downloads::path(request)
         && let Some(response) =
             crate::boxed(|| downloads::answer(ctx, request, request_id, store, link)).await
     {
         return response;
     }
-    if let Some(address) = uploads::path(request)
+    if crate::parts::FILES
+        && let Some(address) = uploads::path(request)
         && let Some(response) =
             crate::boxed(|| uploads::answer(ctx, request, request_id, address)).await
     {
@@ -994,113 +1000,147 @@ async fn respond(
         return response;
     }
     // What its pages are drawn with (area 22).
-    if let Some(font) = look::font(request, executor.plan().font) {
-        return font;
-    }
-    if let Some(picture) = front::file(request, &app.table.pictures) {
-        return picture;
-    }
-    let own = executor.plan().script;
-    if let Some(script) = script::file(request, app.table, own) {
-        return script;
-    }
-    // What a page says went wrong in its browser (chunk PG16).
-    if browser::is_report(request, app) {
-        return crate::boxed(|| browser::answer(app, own, ctx, request, request_id)).await;
-    }
-    if let Some(held) = map::file(request, app.table, executor.plan().map) {
-        return held;
-    }
-    // A button that is on every page belongs to none of them.
-    if counts::is_press(request, app.table) {
-        return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
-    }
-    if language::is_pick(request, app.table) {
-        return language::pick(app, ctx, request, request_id);
-    }
-    if let Some(path) = pages::is_photo(request) {
-        return crate::boxed(|| pages::shared_photo(app, executor, ctx, request, request_id, path))
+    if crate::parts::PAGES {
+        if let Some(font) = look::font(request, executor.plan().font) {
+            return font;
+        }
+        if let Some(picture) = front::file(request, &app.table.pictures) {
+            return picture;
+        }
+        let own = executor.plan().script;
+        if let Some(script) = script::file(request, app.table, own) {
+            return script;
+        }
+        // What a page says went wrong in its browser (chunk PG16).
+        if browser::is_report(request, app) {
+            return crate::boxed(|| browser::answer(app, own, ctx, request, request_id)).await;
+        }
+        if let Some(held) = map::file(request, app.table, executor.plan().map) {
+            return held;
+        }
+        // A button that is on every page belongs to none of them.
+        if counts::is_press(request, app.table) {
+            return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
+        }
+        if language::is_pick(request, app.table) {
+            return language::pick(app, ctx, request, request_id);
+        }
+        if let Some(path) = pages::is_photo(request) {
+            return crate::boxed(|| {
+                pages::shared_photo(app, executor, ctx, request, request_id, path)
+            })
             .await;
+        }
     }
     // A webhook's route is the runtime's own (area 11, "Receiving from
     // outside"; chunk 7.7), counted against its address before anything
     // in it is read, whatever credential it carries.
-    if let Found::Webhook(at) = found {
-        let started = ctx.started();
-        let webhooks = executor.plan().webhooks(&started);
-        if let Some(webhooks) = &webhooks
-            && let Some(plan) = webhooks.plan.get(at as usize)
-        {
-            if let Some(response) = by_address(ctx, request_id).await {
-                return response;
-            }
-            // Its path names the webhook from here on, as a route's
-            // names its route once found (chunk E1c).
-            record_webhook_path(ctx, app, webhooks.plan, at as usize);
-            if !headers_readable(request) {
-                return runtime_failure(HEADER_UNREADABLE, request_id, None);
-            }
-            let mut response = crate::boxed(|| {
-                crate::webhooks::answer(
-                    app,
-                    executor,
-                    webhooks,
-                    (at as usize, plan),
-                    ctx,
-                    request,
-                    request_id,
-                )
-            })
-            .await;
-            response.route = app.routes.webhook_label(at);
-            return response;
-        }
+    if crate::parts::RECEIVING
+        && let Found::Webhook(at) = found
+        && let Some(response) =
+            crate::boxed(|| webhook(app, executor, ctx, request, request_id, at)).await
+    {
+        return response;
     }
     // The erasure log, for a backup service's own key (area 15, "What a
     // backup service reads"; chunk O5), counted against its address before
     // the key is read, as a webhook's credential is.
-    if found == Found::ErasureLog {
-        if let Some(response) = by_address(ctx, request_id).await {
-            return response;
-        }
-        if !headers_readable(request) {
-            return runtime_failure(HEADER_UNREADABLE, request_id, None);
-        }
-        // Boxed, so what it holds never adds to the stack a request's
-        // deepest work runs on.
-        let mut response = crate::boxed(|| erasure_log::answer(ctx, request, request_id)).await;
-        response.route = app.routes.erasure_log_label();
-        return response;
+    if crate::parts::ERASURE && found == Found::ErasureLog {
+        return crate::boxed(|| erasures_logged(app, ctx, request, request_id)).await;
     }
     // A page is what its route answers this request, drawn, and what is
     // sent to it goes to one of its buttons' routes (area 22).
-    if matches!(
-        found,
-        Found::Page(_) | Found::Form(_) | Found::SignIn { .. }
-    ) {
-        ctx.counts_once();
-    }
-    if let Found::Page(number) = found {
-        if ready.is_some() {
-            reports::start(ctx, app, request, reports::Drawn::Page(number));
+    if crate::parts::PAGES {
+        if matches!(
+            found,
+            Found::Page(_) | Found::Form(_) | Found::SignIn { .. }
+        ) {
+            ctx.counts_once();
         }
-        return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
-            .await;
-    }
-    if let Found::Form(number) = found {
-        if ready.is_some() {
-            reports::start(ctx, app, request, reports::Drawn::Form(number));
+        if let Found::Page(number) = found {
+            if ready.is_some() {
+                reports::start(ctx, app, request, reports::Drawn::Page(number));
+            }
+            return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
+                .await;
         }
-        return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
+        if let Found::Form(number) = found {
+            if ready.is_some() {
+                reports::start(ctx, app, request, reports::Drawn::Form(number));
+            }
+            return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
+                .await;
+        }
+        if let Found::SignIn { link } = found {
+            return crate::boxed(|| {
+                sign_in_page::answer(app, executor, ctx, request, request_id, link)
+            })
             .await;
-    }
-    if let Found::SignIn { link } = found {
-        return crate::boxed(|| {
-            sign_in_page::answer(app, executor, ctx, request, request_id, link)
-        })
-        .await;
+        }
     }
     limited_request(app, executor, ctx, request, request_id, found).await
+}
+
+/// What webhook `at` answers, counted against its address before anything
+/// in it is read; `None` when the program receives none. A future of its
+/// own, so a build without receiving carries none of it
+/// ([`jadpo_std::parts`]), as [`erasures_logged`] is.
+async fn webhook(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+    at: u32,
+) -> Option<Response> {
+    let started = ctx.started();
+    let webhooks = executor.plan().webhooks(&started);
+    let webhooks = webhooks.as_ref()?;
+    let plan = webhooks.plan.get(at as usize)?;
+    if let Some(response) = by_address(ctx, request_id).await {
+        return Some(response);
+    }
+    // Its path names the webhook from here on, as a route's names its
+    // route once found (chunk E1c).
+    record_webhook_path(ctx, app, webhooks.plan, at as usize);
+    if !headers_readable(request) {
+        return Some(runtime_failure(HEADER_UNREADABLE, request_id, None));
+    }
+    let mut response = crate::boxed(|| {
+        crate::webhooks::answer(
+            app,
+            executor,
+            webhooks,
+            (at as usize, plan),
+            ctx,
+            request,
+            request_id,
+        )
+    })
+    .await;
+    response.route = app.routes.webhook_label(at);
+    Some(response)
+}
+
+/// What the erasure log answers its reader, counted against its address
+/// before the key is read.
+async fn erasures_logged(
+    app: &App<'_>,
+    ctx: &mut Ctx<'_>,
+    request: &Request,
+    request_id: &str,
+) -> Response {
+    if let Some(response) = by_address(ctx, request_id).await {
+        return response;
+    }
+    if !headers_readable(request) {
+        return runtime_failure(HEADER_UNREADABLE, request_id, None);
+    }
+    // Boxed, so what it holds never adds to the stack a request's deepest
+    // work runs on.
+    let mut response = crate::boxed(|| erasure_log::answer(ctx, request, request_id)).await;
+    response.route = app.routes.erasure_log_label();
+    response
 }
 
 /// What one of the app's routes answered a page, given again where a
@@ -1131,7 +1171,7 @@ async fn limited_request(
     };
     // Which route a page's request calls, for its report (chunk PG12).
     let called = match found {
-        Found::Route { route, .. } if ctx.trail().is_some() => route,
+        Found::Route { route, .. } if crate::parts::PAGES && ctx.trail().is_some() => route,
         _ => None,
     };
     if called.is_some() {
@@ -1355,13 +1395,13 @@ async fn route_request(
     // An API's MCP endpoint and its metadata (area 7, "Actions as tools
     // for agents"), which sign in and count their requests themselves.
     match route.run {
-        Run::Mcp(at) => {
+        Run::Mcp(at) if crate::parts::MCP => {
             let mut response =
                 crate::boxed(|| mcp::answer(app, executor, ctx, request, request_id, at)).await;
             response.route = app.routes.label(number);
             return response;
         }
-        Run::McpMetadata(at) => {
+        Run::McpMetadata(at) if crate::parts::MCP => {
             let mut response = mcp::metadata(app, ctx, request_id, at);
             response.route = app.routes.label(number);
             return response;
@@ -1860,7 +1900,7 @@ async fn run_route(
         // The runtime answers the passkey routes itself (area 8,
         // "Passkeys"), with no idempotency key: a replayed answer is never
         // answered from a stored response.
-        (None, Run::Passkey(step)) => {
+        (None, Run::Passkey(step)) if crate::parts::PASSKEYS => {
             let answered = crate::boxed(|| {
                 passkeys::answer(
                     app,
@@ -1880,7 +1920,7 @@ async fn run_route(
         // The runtime answers each sign-in provider's routes itself (area
         // 8, "Providers"; chunk A7b), with no idempotency key: a sign-in
         // is used once.
-        (None, Run::Provider(at, step)) => {
+        (None, Run::Provider(at, step)) if crate::parts::SIGN_IN_PROVIDERS => {
             let answered = crate::boxed(|| {
                 provider_sign_in::answer(app, executor, ctx, request, request_id, *at, *step)
             });
@@ -1892,7 +1932,7 @@ async fn run_route(
         // The runtime answers an OAuth provider's endpoints itself (area
         // 8, "Acting as an OAuth provider"), with no idempotency key: a code
         // is used once.
-        (None, Run::OAuth(step)) => {
+        (None, Run::OAuth(step)) if crate::parts::OAUTH_PROVIDER => {
             let answered =
                 crate::boxed(|| oauth_provider::answer(app, ctx, request, request_id, *step));
             match race(answered, &mut deadline).await {
@@ -1903,7 +1943,7 @@ async fn run_route(
         // The runtime answers each grant connection's routes itself (area
         // 11, "Connecting"; chunk K12), with no idempotency key: a consent
         // is used once, and disconnecting twice leaves none.
-        (None, Run::Grant(at, step)) => {
+        (None, Run::Grant(at, step)) if crate::parts::GRANTS => {
             let answered = crate::boxed(|| {
                 grants::answer(
                     app,
@@ -1921,7 +1961,7 @@ async fn run_route(
         }
         // The runtime answers the magic-link routes itself (area 8, "Magic
         // links"), with no idempotency key: a link or a code is used once.
-        (None, Run::MagicLink(step)) => {
+        (None, Run::MagicLink(step)) if crate::parts::MAGIC_LINKS => {
             let answered = crate::boxed(|| {
                 magic_links::answer(app, executor, ctx, request, request_id, *step)
             });
@@ -1933,7 +1973,7 @@ async fn run_route(
         // The runtime answers the data-request routes itself (area 15), with
         // no idempotency key: a link is used once, and asking twice gives
         // the same request.
-        (None, Run::Privacy(step)) => {
+        (None, Run::Privacy(step)) if crate::parts::PRIVACY => {
             let answered = crate::boxed(|| {
                 privacy::answer(
                     app,
@@ -1952,7 +1992,7 @@ async fn run_route(
         }
         // A bulk email's one-click unsubscribe (area 16, "Bulk mail"; chunk
         // L2e), with no idempotency key: asking twice keeps one row.
-        (None, Run::Unsubscribe { store, key }) => {
+        (None, Run::Unsubscribe { store, key }) if crate::parts::EMAILS => {
             let answered =
                 crate::boxed(|| unsubscribe::answer(ctx, request, request_id, store, *key));
             match race(answered, &mut deadline).await {
@@ -1965,7 +2005,7 @@ async fn run_route(
         // A confirmed route's options (area 8, "Confirm one request with a
         // passkey"), with no idempotency key: each request is a new
         // challenge.
-        (None, Run::Confirmation(confirmed)) => {
+        (None, Run::Confirmation(confirmed)) if crate::parts::PASSKEYS => {
             let answered = crate::boxed(|| {
                 confirmation::options(
                     app,
@@ -2722,6 +2762,11 @@ async fn run_with_caller(
     // (area 8, "Confirm one request with a passkey"); taken as given for
     // a generated test's request answered with what it forces.
     if route.confirm && !ctx.forcing() {
+        // Never let through unasked: a build without passkeys has no such
+        // route.
+        if !crate::parts::PASSKEYS {
+            return runtime_failure(INTERNAL_FAULT, request_id, None);
+        }
         let person = confirmation::person(ctx.caller());
         let checked = crate::boxed(|| {
             confirmation::check(
@@ -2961,7 +3006,9 @@ async fn run_with_caller(
                     // from"; chunks Q9 and Q9b). An answer sent as raw bytes or
                     // holding a file's signed link is never kept.
                     Run::Query(plan) => match &route.cache {
-                        Some(cache) if route.sends.is_none() && !route.links => {
+                        Some(cache)
+                            if crate::parts::CACHES && route.sends.is_none() && !route.links =>
+                        {
                             match &cache.records {
                                 // Boxed so this frame stays small: a Worker's stack
                                 // holds every route's.
@@ -3731,36 +3778,48 @@ pub async fn session(
         // Magic links' operations, for the application's own routes (area
         // 8, "Writing the routes yourself"; chunk 7.3b3), through the code
         // the generated routes use.
-        (SessionOp::MagicLinkRequest, _) => {
-            magic_links::request(executor, ctx, plan, args, at).await
+        (SessionOp::MagicLinkRequest, _) if crate::parts::MAGIC_LINKS => {
+            crate::boxed(|| magic_links::request(executor, ctx, plan, args, at)).await
         }
         // `privacy`'s operations (area 15), boxed so this frame stays small.
-        (SessionOp::PrivacyRequest, _) => {
-            Box::pin(privacy::request_op(executor, ctx, plan, args, at)).await
+        (SessionOp::PrivacyRequest, _) if crate::parts::PRIVACY => {
+            crate::boxed(|| privacy::request_op(executor, ctx, plan, args, at)).await
         }
-        (SessionOp::PrivacyConfirm, _) => {
-            Box::pin(privacy::confirm_op(executor, ctx, plan, args, at)).await
+        (SessionOp::PrivacyConfirm, _) if crate::parts::PRIVACY => {
+            crate::boxed(|| privacy::confirm_op(executor, ctx, plan, args, at)).await
         }
-        (SessionOp::PrivacyCancel, _) => Box::pin(privacy::cancel_op(ctx, plan, args, at)).await,
-        (SessionOp::PrivacyDownload, _) => {
-            Box::pin(privacy::download_op(executor, ctx, args, at)).await
+        (SessionOp::PrivacyCancel, _) if crate::parts::PRIVACY => {
+            crate::boxed(|| privacy::cancel_op(ctx, plan, args, at)).await
         }
-        (SessionOp::PrivacyCreateRequest, _) => {
-            Box::pin(privacy::create_request_op(executor, ctx, plan, args, at)).await
+        (SessionOp::PrivacyDownload, _) if crate::parts::PRIVACY => {
+            crate::boxed(|| privacy::download_op(executor, ctx, args, at)).await
         }
-        (SessionOp::MagicLinkRedeem, _) => magic_links::redeem(executor, ctx, plan, args, at).await,
-        (SessionOp::MagicLinkRedeemCode, _) => {
-            magic_links::redeem_code(executor, ctx, plan, args, at).await
+        (SessionOp::PrivacyCreateRequest, _) if crate::parts::PRIVACY => {
+            crate::boxed(|| privacy::create_request_op(executor, ctx, plan, args, at)).await
+        }
+        (SessionOp::MagicLinkRedeem, _) if crate::parts::MAGIC_LINKS => {
+            crate::boxed(|| magic_links::redeem(executor, ctx, plan, args, at)).await
+        }
+        (SessionOp::MagicLinkRedeemCode, _) if crate::parts::MAGIC_LINKS => {
+            crate::boxed(|| magic_links::redeem_code(executor, ctx, plan, args, at)).await
         }
         // `test_passkeys`, which only a route test calls (chunk 5.5z2),
         // through the generated passkey routes.
-        (SessionOp::TestPasskeyRegister, _) => {
-            test_passkeys::register(&executor.app(), executor, ctx, args, at).await
+        (SessionOp::TestPasskeyRegister, _) if crate::parts::PASSKEYS => {
+            crate::boxed(|| async {
+                test_passkeys::register(&executor.app(), executor, ctx, args, at).await
+            })
+            .await
         }
-        (SessionOp::TestPasskeySignIn, _) => {
-            test_passkeys::sign_in(&executor.app(), executor, ctx, args, at).await
+        (SessionOp::TestPasskeySignIn, _) if crate::parts::PASSKEYS => {
+            crate::boxed(|| async {
+                test_passkeys::sign_in(&executor.app(), executor, ctx, args, at).await
+            })
+            .await
         }
-        (SessionOp::TestPasskeyConfirm, _) => test_passkeys::confirm(ctx, args, at),
+        (SessionOp::TestPasskeyConfirm, _) if crate::parts::PASSKEYS => {
+            test_passkeys::confirm(ctx, args, at)
+        }
         // `test_providers`, which only a route test calls (chunk A7b),
         // through a provider's routes with the local issuer as the
         // provider.
@@ -3778,18 +3837,26 @@ pub async fn session(
         )),
         // Acting as an OAuth provider (area 8, "Acting as an OAuth
         // provider"), boxed so this frame stays small.
-        (SessionOp::OAuthRequest, _) => {
-            Box::pin(oauth_provider::request_op(ctx, plan, args, at)).await
+        (SessionOp::OAuthRequest, _) if crate::parts::OAUTH_PROVIDER => {
+            crate::boxed(|| oauth_provider::request_op(ctx, plan, args, at)).await
         }
-        (SessionOp::OAuthApprove, _) => {
-            Box::pin(oauth_provider::approve(ctx, plan, args, at)).await
+        (SessionOp::OAuthApprove, _) if crate::parts::OAUTH_PROVIDER => {
+            crate::boxed(|| oauth_provider::approve(ctx, plan, args, at)).await
         }
-        (SessionOp::OAuthDeny, _) => Box::pin(oauth_provider::deny(ctx, plan, args, at)).await,
-        (SessionOp::RegisterClient | SessionOp::RegisterServiceClient, _) => {
-            Box::pin(oauth_provider::register(ctx, plan, args, at)).await
+        (SessionOp::OAuthDeny, _) if crate::parts::OAUTH_PROVIDER => {
+            crate::boxed(|| oauth_provider::deny(ctx, plan, args, at)).await
         }
-        (SessionOp::Clients, []) => Box::pin(oauth_provider::clients(ctx, plan, at)).await,
-        (SessionOp::RevokeClient, _) => Box::pin(oauth_provider::revoke(ctx, plan, args, at)).await,
+        (SessionOp::RegisterClient | SessionOp::RegisterServiceClient, _)
+            if crate::parts::OAUTH_PROVIDER =>
+        {
+            crate::boxed(|| oauth_provider::register(ctx, plan, args, at)).await
+        }
+        (SessionOp::Clients, []) if crate::parts::OAUTH_PROVIDER => {
+            crate::boxed(|| oauth_provider::clients(ctx, plan, at)).await
+        }
+        (SessionOp::RevokeClient, _) if crate::parts::OAUTH_PROVIDER => {
+            crate::boxed(|| oauth_provider::revoke(ctx, plan, args, at)).await
+        }
         (SessionOp::Start, [user]) => identity::start(ctx, plan, user, at).await,
         (SessionOp::End, []) => identity::end(ctx, plan, at).await,
         (SessionOp::IssueToken, [user]) => identity::issue_token(ctx, plan, user, None, at).await,

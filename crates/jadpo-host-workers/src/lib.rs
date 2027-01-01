@@ -560,7 +560,9 @@ impl Host for WorkersHost {
     }
 
     fn log(&self, event: &str, fields: serde_json::Map<String, serde_json::Value>) {
-        if let Some(telemetry) = &self.telemetry {
+        if jadpo_std::parts::TELEMETRY
+            && let Some(telemetry) = &self.telemetry
+        {
             telemetry.log(Host::now_ms(self), event, &fields);
         }
         if let Some(log) = &self.log {
@@ -569,7 +571,11 @@ impl Host for WorkersHost {
     }
 
     fn telemetry(&self) -> Option<&jadpo_runtime::telemetry::Telemetry> {
-        self.telemetry.as_deref()
+        if jadpo_std::parts::TELEMETRY {
+            self.telemetry.as_deref()
+        } else {
+            None
+        }
     }
 
     /// Web Crypto's `getRandomValues` ([`web_crypto_random`]).
@@ -580,7 +586,11 @@ impl Host for WorkersHost {
     /// The runtime's ceremonies ([`WebAuthn`]), their challenges from Web
     /// Crypto.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
-        Some(&PASSKEYS)
+        if jadpo_std::parts::PASSKEYS {
+            Some(&PASSKEYS)
+        } else {
+            None
+        }
     }
 
     fn sleep(&self, millis: u64) -> LocalFuture<'_, ()> {

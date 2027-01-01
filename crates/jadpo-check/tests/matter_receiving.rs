@@ -60,7 +60,7 @@ fn problems(entry: &str) -> Vec<String> {
 fn an_entry_lists_each_clusters_report_and_the_device_events() {
     for entry in [
         "{\n            events: [Matter.OnOff.Changed]\n        }",
-        "{\n            events: [Matter.DeviceAdded, Matter.PairingFailed, Matter.DeviceChanged, Matter.DeviceRemoved, Matter.ReachabilityChanged, Matter.OnOff.Changed, Matter.Thermostat.Changed]\n            min_interval: 10s\n            max_interval: 5m\n        }",
+        "{\n            events: [Matter.DeviceAdded, Matter.PairingFailed, Matter.DeviceChanged, Matter.DeviceRemoved, Matter.ReachabilityChanged, Matter.PositionsChanged, Matter.OnOff.Changed, Matter.Thermostat.Changed]\n            min_interval: 10s\n            max_interval: 5m\n        }",
         // At once, and an hour, the longest either may be.
         "{\n            events: [Matter.OnOff.Changed]\n            min_interval: 0s\n            max_interval: 1h\n        }",
         // A least past the longest's default takes it along.

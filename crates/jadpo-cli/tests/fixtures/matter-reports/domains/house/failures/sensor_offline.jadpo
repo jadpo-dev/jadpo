@@ -1,0 +1,5 @@
+/// The sensor didn't answer.
+type SensorOffline = Failure {
+    kind: FailureKind.unavailable
+    message: "That sensor didn't answer."
+}
