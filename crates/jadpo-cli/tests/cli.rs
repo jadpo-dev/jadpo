@@ -410,6 +410,7 @@ fn help_json_is_the_whole_command_reference() {
             "records",
             "acceptance",
             "approval",
+            "review",
             "declines",
             "domain",
             "fix",

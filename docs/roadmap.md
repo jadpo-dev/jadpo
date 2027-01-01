@@ -221,21 +221,13 @@ what is left on either side. R13 to R15 are **parked**.
 This shows a developer why Jadpo is worth trying, so it comes ahead of the
 work below.
 
-- [ ] **U2 `jadpo review <pr>`** `opus · high`: area 17, "The web
-  view". Fetches a pull request into a worktree of its own, never touching
-  the developer's checkout or uncommitted work, runs the report and opens the
-  page. The base branch's `jadpo` release produces the report, since a pull
-  request can change its project's `jadpo:` line and `jadpo.lock`, and the
-  page says when it does. First check that a pull request's `jadpo.lock`
-  live-checkout link can't read outside the worktree.
-  Rows: area 17, "jadpo review <pr>".
 - [ ] **U3 Watching a change, and what changed between revisions** **needs a
   maintainer** to decide whether the view stays a file or gains a small local
-  server, after U2: area 17, "The web view". The page follows the worktree
+  server: area 17, "The web view". The page follows the worktree
   while an agent edits it: the report re-run when edits go quiet, the last
   good report kept with "source has errors" over it, and what changed since
   you last looked between an agent's successive revisions.
-  Rows: area 17, "jadpo review <pr>".
+  Rows: area 17, "A review page that follows".
 - [ ] **U4 Handing a question to a coding agent** **needs a maintainer** to
   decide whether Jadpo launches agents at all, after U3: an agent adapter per
   tool, carrying node keys and the reviewer's words only, and copy-only for a

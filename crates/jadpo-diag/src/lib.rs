@@ -310,6 +310,8 @@ rules! {
         "A `jadpo rename` command names a declaration or field the project doesn't have, one it doesn't rename, or a new name that is taken or isn't one";
     CLI_REPLAY_ARGUMENTS: "cli.replay_arguments", area 14, Error, Agent,
         "A `jadpo replay` command is given no file of a production log, one that can't be read or holds no recording, or a request the file doesn't hold";
+    CLI_REVIEW_ARGUMENTS: "cli.review_arguments", area 14, Error, Agent,
+        "A `jadpo review` command names no pull request, or one no remote of this repository has an address for";
     CLI_ROUTES_ARGUMENTS: "cli.routes_arguments", area 14, Error, Agent,
         "A `jadpo routes` command is given an argument, which it doesn't take";
     CLI_RUNS_ARGUMENTS: "cli.runs_arguments", area 14, Error, Agent,
@@ -1220,6 +1222,14 @@ rules! {
         "A request `jadpo replay` replayed was answered with another status or code, or took another path, than its recording kept";
     REPLAY_NO_BROWSER: "replay.no_browser", area 14, Error, Human,
         "What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in";
+    REVIEW_FETCH_FAILED: "review.fetch_failed", area 14, Error, Agent,
+        "git couldn't fetch the pull request `jadpo review` names, or its remote has none of that number";
+    REVIEW_LINK_OUTSIDE: "review.link_outside", area 14, Error, Human,
+        "A pull request's `jadpo.lock` links a package to a folder outside the pull request, which its review would read";
+    REVIEW_NOT_WRITTEN: "review.not_written", area 14, Error, Human,
+        "No report could be written for a pull request: its source has errors, it removes the project, or its base's release writes no review page";
+    REVIEW_WORKTREE_CHANGED: "review.worktree_changed", area 14, Error, Human,
+        "The worktree an earlier `jadpo review` of this pull request made holds edits or commits made since";
     ROUTE_API_UNKNOWN: "route.api_unknown", area 7, Error, Agent,
         "A route group names an API the application doesn't declare";
     ROUTE_ARGUMENT_INVALID: "route.argument_invalid", area 7, Error, Agent,

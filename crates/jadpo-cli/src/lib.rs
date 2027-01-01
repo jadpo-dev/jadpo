@@ -100,6 +100,7 @@ mod registry;
 mod releases;
 mod rename;
 mod replay;
+mod review;
 mod review_page;
 mod routes;
 mod run;

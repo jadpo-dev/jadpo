@@ -61,6 +61,25 @@ pub(crate) fn page(data: &Value) -> String {
     )
 }
 
+/// A page a release wrote, drawn again by this `jadpo` with what
+/// `jadpo review` says `about` the pull request, and the data it carries
+/// (area 17, "Reviewing a pull request"; chunk U2): the report is the
+/// release's own, and only a page that knows `pull_request` can show what
+/// the pull request changes of that release. `None` for a page whose data
+/// isn't in the form this one reads.
+pub(crate) fn reviewing(written: &str, about: &Value) -> Option<(String, Value)> {
+    // Everything before the data is the page's own, so nothing the change
+    // wrote can stand in front of it, and the data holds no `<`.
+    let (_, rest) = written.split_once(DATA_OPEN)?;
+    let (text, _) = rest.split_once("</script>")?;
+    let mut data = jadpo_graph::json::parse(text).ok()?;
+    if data.get("schema") != Some(&Value::Int(1)) {
+        return None;
+    }
+    data.set("pull_request", about.clone());
+    Some((page(&data), data))
+}
+
 /// `text` pinned for the policy: `'sha256-<base64>'`.
 fn pin(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());

@@ -1120,6 +1120,25 @@ the page's script starts with both, which the Rust tests check. A source with
 errors writes the page from its diagnostics instead and removes the
 report an earlier run left.
 
+**`jadpo review <pr>`** (chunk U2, area 17, "Reviewing a pull request") is
+`jadpo-cli`'s `review`. It runs in the installed `jadpo`, whatever the
+checkout names, as `jadpo toolchain` does. git fetches
+`refs/pull/<number>/head`, and `merge` beside it, whose first parent is the
+tip of the branch the host merges into, so no host's API and no token of
+Jadpo's is needed. `launcher::reporting` then finds the release the merge
+base's `app.jadpo` and `jadpo.lock` ask for, by the same rules as any
+command, and that binary runs `jadpo approval --before
+jadpo/review/<number>/base` in the worktree. Since a release refuses a
+project naming another line, the worktree's `jadpo:` and pin name the
+release's while it runs and are put back after. `review_page::reviewing`
+takes the data out of the page that release wrote, adds `pull_request`, and
+draws it with this `jadpo`'s own page, so a later page must go on reading
+data of `schema` 1. Every git it runs, and every one the release runs, has
+`core.hooksPath`, `core.symlinks`, `core.fsmonitor` and each `filter.*`
+overridden, through `GIT_CONFIG_COUNT`. The lock's links are read by words
+as well as by `parse_lock`, since the release that reads the lock may accept
+a line this one refuses.
+
 Records are never judged against the base (area 18, "Checking a
 record"): a view Jadpo could have written that disagrees with the source
 is out of date, whatever the base says, so `jadpo check` builds no base

@@ -33,6 +33,7 @@ These are the tools:
 | Run a query or action | `jadpo call <name> --as <user>` |
 | Developer console | A local web page over the same evidence |
 | Reviewing a change | A report with behaviour first, and a static web view of it |
+| Reviewing a pull request | `jadpo review <pr>` opens that view for somebody else's change, without touching your checkout |
 | JSON for agents | Every command and view ([Tools for agents](14-tooling.md#tools-for-agents)) |
 | Coverage by path | Tests and production compared path by path |
 | Production in review | The approval report shows traffic and failures on the paths a change touches |
@@ -1152,10 +1153,67 @@ check` needs:
     path: build/review/
 ```
 
-`jadpo review <pr>` fetches a pull request into a worktree of its own, runs
-the report and opens this page. The base branch's `jadpo` release produces
-the report, because a pull request can change which release its project
-names, and the page says when it does.
+### Reviewing a pull request
+
+`jadpo review <pr>` opens this page for a pull request, in one command from
+your clone of its repository:
+
+```text
+$ jadpo review 41
+2 decisions need a person
+  anyone can now call `GET /books`, without signing in (acceptance missing)
+  clients no longer get `main.BookView.title` (acceptance missing)
+
+  before: main at a6d1add
+  report: Jadpo 0.12.0, which the base runs with
+
+Opened pull request 41 at e24a9e0
+    page      /home/ada/.cache/jadpo/reviews/4ad6645a212e/41/library/build/review/approval.html
+    worktree  /home/ada/.cache/jadpo/reviews/4ad6645a212e/41/library
+```
+
+`<pr>` is a number, looked for on `origin`, or the pull request's address,
+looked for on whichever of your remotes it names.
+
+**Your work stays as it is.** The pull request is checked out in a git
+worktree of its own, in your cache folder. Your branch, your staged and
+unstaged changes and your files aren't touched. Your repository gains that
+worktree and the refs `refs/jadpo/review/<number>/`, and nothing else.
+Reviewing the same pull request again replaces its worktree, unless you
+changed something in it, which is
+[`review.worktree_changed`](../errors/review.worktree_changed.md). To be rid of
+one, run `git worktree remove --force <worktree>`.
+
+**What it compares.** The pull request with the commit it left its base branch
+at. The branch is the one the git host would merge it into. When the host
+doesn't say, as when the two conflict, it is the default branch, and the page
+and the terminal say so; `--base <branch>` names another.
+
+**The base's Jadpo writes the report.** A pull request can change which release
+its project names, in `jadpo:` or the pin in `jadpo.lock`, and it shouldn't
+choose what judges it. So the release that the base runs with writes the
+report, fetched first if you don't have it. Where the pull request names
+another, that release reads the project as if it still named the base's, and the
+page opens by saying what changed. Your own `jadpo` then draws the page. The
+base's release has to be 0.10.0 or later, the first that writes one.
+
+**A pull request is read, never run.** It may come from someone you don't know,
+so:
+
+- None of your git hooks or filters runs on it, including hooks your
+  repository keeps in a folder of its own, which a pull request could rewrite.
+- A symbolic link in it is written as a plain file, so it leads nowhere.
+- A `jadpo.lock` that links a package to a folder outside the pull request is
+  refused before anything is read, as
+  [`review.link_outside`](../errors/review.link_outside.md). The report would
+  otherwise show what that folder on your machine holds.
+- A `build/` folder it commits is removed first, so it can't supply a report of
+  its own.
+
+The page opens in your browser when you run the command in a terminal, with
+`BROWSER` naming another. `--no-open` only writes it, as `--json` and CI do. A
+pull request whose source has errors has a page that lists them, and the command
+fails with [`review.not_written`](../errors/review.not_written.md).
 
 ## What the graph and production evidence add
 <!-- topic: what-the-graph-and-production-evidence-add -->
@@ -1705,6 +1763,7 @@ A personal value in a report follows the rules for
 | `jadpo watch`; production counts in review and query cost | Built. |
 | `jadpo why <schedule>` | Built: it answers why a schedule didn't run ([Watching schedules](12-jobs-and-events.md#watching-schedules)). |
 | `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |
-| `jadpo review <pr>`, a page that follows an agent's edits, and what changed between its revisions | Not built yet. |
+| `jadpo review <pr>` ([Reviewing a pull request](#reviewing-a-pull-request)) | Built, for git hosts that keep pull requests as GitHub does, under `refs/pull/`. |
+| A review page that follows an agent's edits, and what changed between its revisions | Not built yet. |
 | The developer console | Not built yet. |
 | `jadpo incidents` | Not built yet ([A deployment's recent failures](#a-deployments-recent-failures-jadpo-incidents)). |

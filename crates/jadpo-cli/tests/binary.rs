@@ -138,6 +138,7 @@ fn bash_completes_commands_and_values() {
             "records",
             "acceptance",
             "approval",
+            "review",
             "declines",
             "domain",
             "fix",

@@ -1494,6 +1494,7 @@ leaves for a person or an agent to settle.
 | `jadpo records` | Lists every committed record and flags any out of date |
 | `jadpo acceptance new` | Drafts a person's acceptance of the changes that need one |
 | `jadpo approval` | Writes the report a reviewer reads: what a change does, decisions first |
+| `jadpo review <pr>` | Opens that report for a pull request, without touching your checkout |
 | `jadpo declines list` / `clear` | Lists or removes your declines |
 | `jadpo fix` | Applies every automatic fix, or the one you pick for a finding |
 | `jadpo suggest` | Hints where code could use a standard type or operation |
@@ -1617,6 +1618,37 @@ says, in order, and what it prints.
   (`approval not written`, each error shown), `cli.approval_arguments` for an
   argument, a `--before` git doesn't know or nothing to compare with, and
   `acceptance.base_missing` for a base the clone doesn't hold.
+
+### `jadpo review`
+
+`jadpo review <pr>` fetches a pull request, writes `jadpo approval`'s report of
+it and opens the page. `<pr>` is its number or its address.
+[Reviewing a pull request](17-debugging-and-review.md#reviewing-a-pull-request)
+says what it compares, which release writes the report and what a pull request
+can't do to you.
+
+- **Where.** In a git worktree of its own in the user's cache folder,
+  `jadpo/reviews/<repository>/<number>/`. Your checkout is never changed.
+- **`--base <branch>`** names the branch the pull request merges into, for when
+  the git host doesn't say.
+- **`--no-open`** writes the page without opening it. It opens only from a
+  terminal, never with `--json` or in CI.
+- **`--json`** gives the pull request's `number`, `head`, `base` and `onto`, the
+  `release` that wrote the report, `release_changes` when the pull request
+  changes that, the `page`, the `worktree`, and the `report` itself.
+- **It fails when there is no report to show:**
+
+| Error | When |
+|---|---|
+| [`cli.review_arguments`](../errors/cli.review_arguments.md) | What was given isn't a pull request, or is on no remote of this repository |
+| [`review.fetch_failed`](../errors/review.fetch_failed.md) | git couldn't fetch it, or the remote has none of that number |
+| [`review.link_outside`](../errors/review.link_outside.md) | Its `jadpo.lock` links a package to a folder outside it |
+| [`review.not_written`](../errors/review.not_written.md) | Its source has errors, or the base's release writes no page |
+| [`review.worktree_changed`](../errors/review.worktree_changed.md) | You changed something in the worktree of an earlier review |
+
+A clone without the commit it left its base at is `acceptance.base_missing`, and
+a base whose release can't be fetched is
+[`toolchain.version_newer` or `toolchain.version_older`](#when-the-release-cant-be-run).
 
 ### `jadpo declines list` and `clear`
 
@@ -3344,7 +3376,8 @@ a newer patch of the line is used once you install it, or pin it.
 
 Outside a project there is no line to read, so `jadpo new`,
 `jadpo --version`, `jadpo help` and every other command run with the
-installed version. The VS Code extension runs `jadpo lsp` from the
+installed version. `jadpo review` does too, wherever it runs: it has the
+pull request's base's release write the report. The VS Code extension runs `jadpo lsp` from the
 project's folder, so it gets the project's release with no setting.
 
 ### Fetching a release
@@ -5503,6 +5536,10 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
 | `recording.refused` | `package record`, `ai record` | A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with |
 | `replay.no_browser` | `replay` | What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in |
+| `review.fetch_failed` | `review` | git couldn't fetch the pull request `jadpo review` names, or its remote has none of that number |
+| `review.link_outside` | `review` | A pull request's `jadpo.lock` links a package to a folder outside the pull request, which its review would read |
+| `review.not_written` | `review` | No report could be written for a pull request: its source has errors, it removes the project, or its base's release writes no review page |
+| `review.worktree_changed` | `review` | The worktree an earlier `jadpo review` of this pull request made holds edits or commits made since |
 | `configuration.local_changed` | `config` | Something else saved `.env.local` while `jadpo config set` was saving a value in it |
 | `configuration.local_invalid_encoding` | `config` | The `.env.local` file holds bytes that aren't UTF-8 text |
 | `configuration.local_read_failed` | `config` | The `.env.local` file is there, but it couldn't be read: it is a folder, or you aren't allowed to read it |
@@ -5702,6 +5739,7 @@ other commands replace.
 | `cli.project_required` | any command | Command requires a project path |
 | `cli.records_arguments` | `records` | A `jadpo records` command names an action other than `update` |
 | `cli.rename_arguments` | `rename` | A `jadpo rename` command names a declaration or field the project doesn't have, one it doesn't rename, or a new name that is taken or isn't one |
+| `cli.review_arguments` | `review` | A `jadpo review` command names no pull request, or one no remote of this repository has an address for |
 | `cli.routes_arguments` | `routes` | A `jadpo routes` command is given an argument, which it doesn't take |
 | `cli.runs_arguments` | `runs` | A `jadpo runs` command names an action other than `unfinished`, or leaves out its `--build` |
 | `cli.schedules_arguments` | `schedules` | A `jadpo schedules` command names an action it doesn't have, or a schedule the project doesn't declare |
@@ -5791,7 +5829,7 @@ Each row says what is built and what is specified but not built yet.
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |
 | Agent tools | Built: the catalogues and the similar-helper check, a declinable error; `migrate`; the agent skill, with every part [Tools for agents](#tools-for-agents) lists; `jadpo inspect`, `impact`, `rename` and `domain`; and generated CI, `jadpo ci` and `jadpo ci init`, with GitHub's weekly contract run for an app whose contract run sends through a connection, its settings named as repository secrets ([Generated CI](#generated-ci)). GitLab's file has no scheduled contract run. |
 | Suggestions | Partly built: `jadpo suggest` with its eight signal kinds and taught signals, `published` asking the registry by fingerprint prefix and `function` reading the operation table, the catalogue, accepted findings, `ignore`, `found`, `share`, `suggestions { }` and the committed taught record, `share` against a fake of Jadpo HQ. Not built yet: HQ itself, so a real `share` has nowhere to go; the public registry's `POST fingerprints/query`, so until jadpo.dev serves it a scan says `registry not reached`. |
-| Review and sign-off | Built: `jadpo check` judging acceptances against the default branch at its merge base, `--before`, `jadpo acceptance new` ([Acceptances](18-records-and-manifest.md#acceptances)) and [`jadpo approval`](#jadpo-approval). |
+| Review and sign-off | Built: `jadpo check` judging acceptances against the default branch at its merge base, `--before`, `jadpo acceptance new` ([Acceptances](18-records-and-manifest.md#acceptances)) [`jadpo approval`](#jadpo-approval), and [`jadpo review`](#jadpo-review) for a pull request. |
 | Build-only errors | Built: `jadpo build` for the one deployable an app that declares none has and for declared deployables, what a target can't run reported by `jadpo check` as `deployable.target_unsupported`; its `settings` line, and a Worker's `secrets: { required: [ ] }`, name every setting a deployable reads, its connections' included. |
 
 ## Errors
