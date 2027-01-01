@@ -431,7 +431,10 @@ fn nothing_written_while_pages_are_looked_at_is_kept() {
         assert!(database.write_all(&[(one_more, Vec::new())]).await.is_ok());
     });
     assert!(host.database("other").is_none());
-    assert!(host.outbound().is_none(), "no address is asked for anything");
+    assert!(
+        host.outbound().is_none(),
+        "no address is asked for anything"
+    );
     assert_eq!(rows(&url, "SELECT visits::text FROM counter"), [["0"]]);
 }
 
@@ -454,16 +457,16 @@ const BOOKED: &[(&str, &str)] = &[
         "use app { couriers }\nuse shipping/types { Booked }\nuse shared/providers/acme_couriers\n\n/// The last collection booked, as the courier has it.\naction last_booked() -> Booked {\n    var booking: AcmeCouriers.Booking = couriers.bookings.retrieve(AcmeCouriers.BookingLookup {\n        id: \"last\"\n    })\n    return Booked {\n        id: booking.id\n    }\n}\n",
     ),
     (
-        "domains/shipping/routes/last_booked.jadpo",
-        "use shipping/actions { last_booked }\nuse shipping/types { Booked }\n\n/// What was booked.\nroutes LastBooked {\n    prefix: /last-booked\n\n    /// The last one.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: Booked\n        run: last_booked()\n    }\n}\n",
+        "domains/shipping/routes/newest_booking.jadpo",
+        "use shipping/actions { last_booked }\nuse shipping/types { Booked }\n\n/// What was booked.\nroutes NewestBooking {\n    prefix: /newest-booking\n\n    /// The last one.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: Booked\n        run: last_booked()\n    }\n}\n",
     ),
     (
         "domains/shipping/pages/show_booked.jadpo",
-        "/// The last collection booked.\npage ShowBooked {\n    path: /booked\n    load: GET /last-booked\n    show: [id]\n}\n",
+        "/// The last collection booked.\npage ShowBooked {\n    path: /booked\n    load: GET /newest-booking\n    show: [id]\n}\n",
     ),
     (
         "domains/shipping/translations/en_gb.jadpo",
-        "translations {\n    show_booked: \"The last booked\" {\n        show: {\n            id: \"Reference\"\n        }\n    }\n}\n",
+        "translations {\n    slot_gone: \"That slot has gone.\"\n    show_booked: \"The last booked\" {\n        show: {\n            id: \"Reference\"\n        }\n    }\n}\n",
     ),
 ];
 
@@ -539,7 +542,19 @@ fn a_run_stops_after_asking_for_so_many_addresses() {
     let list = format!(
         "use trails/types {{ HutView }}\n\n/// Every hut there was.\naction list_huts() -> List<HutView> {{\n    return [\n{gone}    ]\n}}\n"
     );
+    let words = HUTS
+        .iter()
+        .find(|(path, _)| path.ends_with("en_gb.jadpo"))
+        .map(|(_, text)| {
+            text.replacen(
+                "translations {\n",
+                "translations {\n    hut_not_found: \"No hut has this name.\"\n",
+                1,
+            )
+        })
+        .expect("its words");
     let changed: &[(&str, &str)] = &[
+        ("domains/trails/translations/en_gb.jadpo", &words),
         ("domains/trails/actions/list_huts.jadpo", &list),
         (
             "domains/trails/failures/hut_not_found.jadpo",
@@ -692,7 +707,7 @@ fn a_page_with_a_file_on_it_writes_no_file() {
         ),
         (
             "domains/bakery/translations/en_gb.jadpo",
-            "translations {\n    see_sheets: \"Price sheets\" {\n        each: \"{supplier}\" {\n            show: {\n                sheet: \"Sheet\"\n            }\n        }\n        none: \"No sheets.\"\n    }\n}\n",
+            "translations {\n    sheet_not_kept: \"There was no room to keep the sheet.\"\n    see_sheets: \"Price sheets\" {\n        each: \"{supplier}\" {\n            show: {\n                sheet: \"Sheet\"\n            }\n        }\n        none: \"No sheets.\"\n    }\n}\n",
         ),
     ];
     let files: Vec<(&str, &str)> = files
@@ -718,4 +733,14 @@ fn a_page_with_a_file_on_it_writes_no_file() {
     assert_eq!(done.code, 0, "{out}");
     assert!(out.contains("SeeSheets"), "{out}");
     assert_eq!(held(&stores), before);
+}
+
+/// A map's own pictures, which a check can't reach, are no fault of the page.
+#[test]
+fn a_page_with_a_map_on_it_passes() {
+    let (_dir, root) = project(crate::drawn_maps::FILES, PLAIN);
+    let done = jadpo(&root, &["pages", "check"]);
+    let out = said(&done);
+    assert_eq!(done.code, 0, "{out}");
+    assert!(out.contains("FindShops"), "{out}");
 }

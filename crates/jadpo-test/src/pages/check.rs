@@ -65,7 +65,7 @@ pub struct Asked<'a> {
 impl std::fmt::Debug for Asked<'_> {
     /// Never what the cookie or a request holds.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Asked")
+        f.debug_struct(stringify!(Asked))
             .field("addresses", &self.addresses)
             .field("browser", &self.browser)
             .finish_non_exhaustive()
@@ -259,11 +259,19 @@ pub fn check(
             let _over = Over(&between.over);
             drive(table, routes, asked, at, between, &tell)
         });
-        let served = serve(program, host, runtime, asked, (&listener, at), between, &|| {
-            for address in told.try_iter() {
-                says(&address);
-            }
-        });
+        let served = serve(
+            program,
+            host,
+            runtime,
+            asked,
+            (&listener, at),
+            between,
+            &|| {
+                for address in told.try_iter() {
+                    says(&address);
+                }
+            },
+        );
         between.over.store(true, Ordering::SeqCst);
         let looked = looked
             .join()
@@ -459,6 +467,9 @@ struct Round<'a> {
     queue: VecDeque<Place>,
     seen: BTreeSet<String>,
     of_each: BTreeMap<String, usize>,
+    /// Each page's other addresses, for when one of those has nothing to
+    /// check.
+    waiting: BTreeMap<String, VecDeque<Place>>,
     /// Why a page's address wasn't checked, for one none of whose is.
     why: BTreeMap<String, Why>,
     out: Checked,
@@ -470,21 +481,32 @@ impl Round<'_> {
         let Some(page) = page_at(self.table, self.routes, address) else {
             return;
         };
-        let met = self.of_each.entry(page.clone()).or_default();
-        if *met >= MOST_OF_A_PAGE || !self.seen.insert(address.to_string()) {
+        if !self.seen.insert(address.to_string()) {
             return;
         }
-        *met += 1;
-        self.queue.push_back(Place {
+        let place = Place {
             page,
             address: address.to_string(),
-        });
+        };
+        let met = self.of_each.entry(place.page.clone()).or_default();
+        if *met < MOST_OF_A_PAGE {
+            *met += 1;
+            self.queue.push_back(place);
+        } else {
+            self.waiting
+                .entry(place.page.clone())
+                .or_default()
+                .push_back(place);
+        }
     }
 
     /// `place` turned out to have nothing to check, so another of its page's
-    /// addresses may have.
+    /// addresses is asked for in its place.
     fn leave(&mut self, place: &Place, why: Why) {
-        if let Some(met) = self.of_each.get_mut(&place.page) {
+        let next = self.waiting.get_mut(&place.page);
+        if let Some(next) = next.and_then(VecDeque::pop_front) {
+            self.queue.push_back(next);
+        } else if let Some(met) = self.of_each.get_mut(&place.page) {
             *met = met.saturating_sub(1);
         }
         self.why.entry(place.page.clone()).or_insert(why);
@@ -522,6 +544,7 @@ fn drive(
         queue: VecDeque::new(),
         seen: BTreeSet::new(),
         of_each: BTreeMap::new(),
+        waiting: BTreeMap::new(),
         why: BTreeMap::new(),
         out: Checked::default(),
     };
@@ -843,6 +866,23 @@ mod tests {
         }
     }
 
+    /// Nothing but a plain `GET` reaches the app.
+    #[test]
+    fn what_a_page_sends_is_refused() {
+        let sent = |method: &str, headers: &[(&str, &str)]| {
+            let request = Request {
+                method: method.to_string(),
+                ..request(headers)
+            };
+            refused(&request).map(|response| response.status)
+        };
+        for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"] {
+            assert_eq!(sent(method, &[]), Some(405), "{method}");
+        }
+        assert_eq!(sent("GET", &[("upgrade", "websocket")]), Some(404));
+        assert_eq!(sent("GET", &[]), None);
+    }
+
     /// What let a request in never reaches the app, nor does a cookie it
     /// came with.
     #[test]
@@ -876,7 +916,10 @@ mod tests {
         };
         let mut tab = opened(&asked, at).expect("a tab");
         let went = tab
-            .call("Page.navigate", json!({ "url": format!("http://{other}/") }))
+            .call(
+                "Page.navigate",
+                json!({ "url": format!("http://{other}/") }),
+            )
             .expect("an answer");
         assert!(went["errorText"].is_string(), "{went}");
         assert!(others.accept().is_err(), "the other was reached");

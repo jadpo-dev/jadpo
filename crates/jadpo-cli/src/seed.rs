@@ -703,7 +703,8 @@ pub(crate) fn dev_host(
     // Every `ai` call but a seed's answered by the `ai` fake, ahead of a
     // package's, as in a test (area 21, "The fake"; chunk E0d).
     if runs != Runs::Seed
-        && let Some(ai) = plan.ai() {
+        && let Some(ai) = plan.ai()
+    {
         host = host.with(&ai.connection, Rc::new(jadpo_runtime::ai::AiFake::new()));
     }
     for mail in &mail {

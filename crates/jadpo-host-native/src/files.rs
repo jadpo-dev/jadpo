@@ -986,12 +986,7 @@ impl DiskFiles {
 
 impl Capability for DiskFiles {
     fn call<'a>(&'a self, call: &'a Call) -> LocalFuture<'a, Answer> {
-        let reads = [
-            READ,
-            STAT,
-            jadpo_std::files::LIST,
-            jadpo_std::files::KEYS,
-        ];
+        let reads = [READ, STAT, jadpo_std::files::LIST, jadpo_std::files::KEYS];
         if self.only_read && !reads.contains(&call.operation.as_str()) {
             return Box::pin(async { Answer::Unavailable });
         }
