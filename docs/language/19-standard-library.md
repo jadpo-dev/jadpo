@@ -8022,24 +8022,24 @@ type CustomerName = Text {
 
 type CustomerLogin = Object {
     name: CustomerName
-    password: Password
+    chosen_password: Password
 }
 
 /// A customer, signing in with the password they typed.
-function login(name: CustomerName, typed: Password) -> CustomerLogin {
+function login(name: CustomerName, typed_password: Password) -> CustomerLogin {
     return CustomerLogin {
         name: name
-        password: typed
+        chosen_password: typed_password
     }
 }
 ```
 
 ```jadpo check project=secret-redacted file=main.test.jadpo expect=test.assertion_failed
 test "a login holds the password the customer typed" {
-    var typed: Password = "made up for this test"
-    assert login("Sam", typed) == CustomerLogin {
+    var typed_password: Password = "made up for this test"
+    assert login("Sam", typed_password) == CustomerLogin {
         name: "Sam"
-        password: "another made up one"
+        chosen_password: "another made up one"
     }
 }
 ```
@@ -8048,15 +8048,15 @@ test "a login holds the password the customer typed" {
 FAIL  a login holds the password the customer typed
  --> main.test.jadpo:3
 
-  assert login("Sam", typed) == CustomerLogin { ...
-         |            |         |
-         |            |         CustomerLogin { name: "Sam", password: <redacted Password> }
+  assert login("Sam", typed_password) == CustomerLogin { ...
+         |            |                  |
+         |            |                  CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
          |            <redacted Password>
-         CustomerLogin { name: "Sam", password: <redacted Password> }
+         CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
 
-  expected: CustomerLogin { name: "Sam", password: <redacted Password> }
-  actual: CustomerLogin { name: "Sam", password: <redacted Password> }
-  diff: ~ password: expected <redacted Password>, actual <redacted Password>
+  expected: CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
+  actual: CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
+  diff: ~ chosen_password: expected <redacted Password>, actual <redacted Password>
 
   rule: test.assertion_failed
   rerun: jadpo test main.test.jadpo:3 --seed 1
