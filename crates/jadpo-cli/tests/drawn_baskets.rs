@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use crate::drawn_forms::{at, has, sent_to};
+use crate::drawn_forms::{at, filled, has, posted, sent_to};
 use crate::served_openapi::{get_with, project};
 
 const FILES: &[(&str, &str)] = &[
@@ -338,6 +338,203 @@ fn a_basket_is_filled_checked_and_sent() {
     many = at(&send(&many, &[], "next"), 200, "Check your order");
     let html = at(&send(&many, &[], "send"), 409, title);
     has(&html, &["Someone else had the last one.", "value=\"12\""]);
+    crate::page_quality::hold();
+}
+
+/// A page whose buttons each ask with a basket, one of them in a dialog.
+const TILL: &str = r"use bakery/types { BreadView }
+
+/// Where more bread is added to an order.
+page Till {
+    path: /tills/{order_id}
+    load: GET /api/orders/{order_id}
+    actions: {
+        more: {
+            on_press: POST /api/orders
+            fields: {
+                lines: {
+                    from: GET /api/orders/breads
+                    name: BreadView.name
+                    price: BreadView.price
+                    left: BreadView.left
+                }
+                extras: {}
+            }
+            if_refused: {
+                SoldOut: {
+                    back_to: lines
+                }
+            }
+        }
+        gift: {
+            on_press: POST /api/orders
+            button: Button.secondary
+            dialog: Dialog.side
+            fields: {
+                lines: {
+                    from: GET /api/orders/breads
+                    name: BreadView.name
+                }
+                extras: {}
+            }
+            if_refused: {
+                SoldOut: {
+                    back_to: lines
+                }
+            }
+        }
+    }
+}
+";
+
+const TILL_WORDS: &str = r#"    till: "The till" {
+        actions: {
+            more: "Order these" {
+                fields: {
+                    lines: "More bread" {
+                        none: "Nothing in your basket yet."
+                        add: "Add {name}"
+                        count: "How many"
+                        remove: "Remove"
+                        total: "Total"
+                        left: {
+                            some: "{left} left"
+                            none: "Sold out"
+                            short: "Only {left} left"
+                        }
+                    }
+                    extras: "Extras"
+                }
+            }
+            gift: "Send a gift" {
+                dialog: "What shall we send?"
+                fields: {
+                    lines: "Their bread" {
+                        none: "Nothing chosen yet."
+                        add: "Add {name}"
+                        count: "How many"
+                        remove: "Remove"
+                    }
+                    extras: "Extras"
+                }
+            }
+        }
+    }
+"#;
+
+const AT_THE_TILL: &str = "/tills/00000000-0000-4000-8000-0000000000b1";
+
+/// The form of `html` that the button `name` is in.
+fn form_of<'h>(html: &'h str, name: &str) -> &'h str {
+    let press = format!("\" name=\"_press\" value=\"{name}\"");
+    html.split("<form ")
+        .skip(1)
+        .filter_map(|form| form.split_once("</form>"))
+        .map(|(form, _)| form)
+        .find(|form| form.contains(&press))
+        .unwrap_or_else(|| panic!("no button {name}: {html}"))
+}
+
+#[test]
+fn a_page_s_button_asks_with_a_basket() {
+    let words = FILES
+        .iter()
+        .find(|(path, _)| path.ends_with("en_gb.jadpo"))
+        .expect("the words")
+        .1
+        .replacen("    extra: {\n", &format!("{TILL_WORDS}    extra: {{\n"), 1);
+    let mut files: Vec<(&str, &str)> = FILES.to_vec();
+    files.retain(|(path, _)| !path.ends_with("en_gb.jadpo"));
+    files.push(("domains/bakery/translations/en_gb.jadpo", &words));
+    files.push(("domains/bakery/pages/till.jadpo", TILL));
+    let (_dir, root) = project(&files);
+    // A press of `go` in the basket, or of the button itself.
+    let press = |html: &str, name: &str, answers: &[(&str, &str)], go: Option<&str>| {
+        let form = form_of(html, name);
+        let mut fields = filled(form);
+        for (name, value) in answers {
+            fields.retain(|(held, _)| held != name);
+            fields.push(((*name).to_string(), (*value).to_string()));
+        }
+        // A browser sends only the button that was pressed.
+        match go {
+            Some(go) => {
+                assert!(
+                    form.contains(&format!("name=\"_go\" value=\"{go}\"")),
+                    "{form}"
+                );
+                fields.push(("_go".to_string(), go.to_string()));
+            }
+            None => fields.push(("_press".to_string(), name.to_string())),
+        }
+        posted(&root, AT_THE_TILL, &fields)
+    };
+    let title = "The till";
+    let more = {
+        let drawn = get_with(&root, AT_THE_TILL, &[("host", "spokes.test")]);
+        at(&drawn, 200, title)
+    };
+    let names = more.split("name=\"_press\" value=\"").skip(1);
+    let mut names = names.filter_map(|rest| rest.split('"').next());
+    let gift = names.clone().find(|name| name.ends_with(".gift"));
+    let gift = gift.expect("the gift").to_string();
+    let name = names.find(|name| name.ends_with(".more"));
+    let name = name.expect("the button").to_string();
+    // Adding, counting and taking away only draw the basket again.
+    let add = |bread: &str| format!("add:{bread}");
+    let html = at(&press(&more, &name, &[], Some(&add(RYE))), 200, title);
+    has(
+        form_of(&html, &name),
+        &[&format!("name=\"{RYE}\""), "value=\"1\"", "£3.25</output>"],
+    );
+    assert!(!form_of(&html, &gift).contains("How many"), "{html}");
+    let html = at(
+        &press(&html, &name, &[(RYE, "2")], Some(&add(BUN))),
+        200,
+        title,
+    );
+    has(form_of(&html, &name), &["value=\"2\"", "£7.40</output>"]);
+    let html = at(
+        &press(&html, &name, &[], Some(&format!("remove:{BUN}"))),
+        200,
+        title,
+    );
+    has(
+        form_of(&html, &name),
+        &["£6.50</output>", &format!("add:{BUN}")],
+    );
+
+    // Nothing in it isn't an order, and no more than are left goes on.
+    let none = at(&press(&more, &name, &[], None), 422, title);
+    has(form_of(&none, &name), &["Choose one of these."]);
+    let short = at(&press(&html, &name, &[(RYE, "4")], None), 422, title);
+    has(form_of(&short, &name), &["Only 3 left", "value=\"4\""]);
+
+    // The button itself sends it, and what the route refuses is said there.
+    assert_eq!(press(&html, &name, &[], None).status, 303);
+    let html = at(&press(&html, &name, &[], Some(&add(BUN))), 200, title);
+    let many = at(&press(&html, &name, &[(BUN, "12")], None), 409, title);
+    has(
+        form_of(&many, &name),
+        &["Someone else had the last one.", "value=\"12\""],
+    );
+
+    // In a dialog, which stays open.
+    let html = at(&press(&more, &gift, &[], Some(&add(BUN))), 200, title);
+    has(form_of(&html, &gift), &[&format!("name=\"{BUN}\"")]);
+    let (before, _) = html.split_once(form_of(&html, &gift)).expect("the form");
+    let dialog = before.rsplit("<dialog ").next().expect("a dialog");
+    assert!(dialog.contains(" open>"), "{dialog}");
+    assert_eq!(press(&html, &gift, &[], None).status, 303);
+
+    // Return presses the button itself; it never adds what is first.
+    let first = form_of(&more, &name).split("<button ").nth(1);
+    assert!(!first.expect("a button").contains("_go"), "{more}");
+
+    // Only what is in a basket is added to one.
+    let odd = [("_go", "add:extras.sliced")];
+    let html = at(&press(&more, &name, &odd, None), 422, title);
+    assert!(!html.contains(" checked"), "{html}");
     crate::page_quality::hold();
 }
 

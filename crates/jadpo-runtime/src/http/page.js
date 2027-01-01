@@ -498,6 +498,14 @@
     const kept = same(old, next);
     // A row's button is found by the row it is for, wherever that is now.
     const again = (el) => el.name === '_press' && el.form && [...next.querySelectorAll('button[name="_press"]')].find((held) => held.form && pressed(held) === pressed(el));
+    // Something added to a basket has a count in its place, and something taken
+    // out can be added again.
+    const moved = (el) => {
+      const [, does, id] = (el.name === '_go' && el.form && el.value.match(/^(add|remove):(.+)$/)) || [];
+      const button = id && Element.prototype.querySelector.call(el.form, 'button[name="_press"]');
+      const form = button && again(button)?.form;
+      return form && [...Element.prototype.querySelectorAll.call(form, 'input,button')].find((held) => (does === 'add' ? held.name === id : held.value === `add:${id}`));
+    };
     const holding = (el) => kept.some(([mine]) => holds(mine, el));
 
     for (const field of fields(old)) {
@@ -582,7 +590,7 @@
       // Where it was, or as near to that as there still is.
       const quiet = { preventScroll: true };
       let near = active;
-      while (near && !focus(next.contains(near) ? near : pair(near) || again(near), quiet)) near = near.parentElement;
+      while (near && !focus(next.contains(near) ? near : pair(near) || again(near) || moved(near), quiet)) near = near.parentElement;
       if (!near) focus(row(active, rows, next) || h1, quiet);
       else if (near === active && caret) document.activeElement.setSelectionRange(...caret);
     }

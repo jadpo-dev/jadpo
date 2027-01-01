@@ -8009,54 +8009,54 @@ secret by its text.
 
 ### Reports show a secret redacted
 
-Wherever Jadpo shows a value, a secret appears as `<redacted ApiKey>`, naming
+Wherever Jadpo shows a value, a secret appears as `<redacted Password>`, naming
 its type. That covers failed tests, `jadpo test --json`, failures, faults and
 `jadpo watch`.
 
 A failed test still says which field differs:
 
 ```jadpo check project=secret-redacted
-type PartnerName = Text {
+type CustomerName = Text {
     max_length: 100
 }
 
-type PartnerLogin = Object {
-    name: PartnerName
-    partner_key: ApiKey
+type CustomerLogin = Object {
+    name: CustomerName
+    chosen_password: Password
 }
 
-/// A partner, signed in with the key it sent.
-function signed_in(name: PartnerName, offered_key: ApiKey) -> PartnerLogin {
-    return PartnerLogin {
+/// A customer, signing in with the password they typed.
+function login(name: CustomerName, typed_password: Password) -> CustomerLogin {
+    return CustomerLogin {
         name: name
-        partner_key: offered_key
+        chosen_password: typed_password
     }
 }
 ```
 
 ```jadpo check project=secret-redacted file=main.test.jadpo expect=test.assertion_failed
-test "a partner keeps the key it signed in with" {
-    var issued_key: ApiKey = "example_key_0123456789abcdef"
-    assert signed_in("Northwind", issued_key) == PartnerLogin {
-        name: "Northwind"
-        partner_key: "example_key_9876543210fedcba"
+test "a login holds the password the customer typed" {
+    var typed_password: Password = "made up for this test"
+    assert login("Sam", typed_password) == CustomerLogin {
+        name: "Sam"
+        chosen_password: "another made up one"
     }
 }
 ```
 
 ```text output
-FAIL  a partner keeps the key it signed in with
+FAIL  a login holds the password the customer typed
  --> main.test.jadpo:3
 
-  assert signed_in("Northwind", issued_key) == PartnerLogin { ...
-         |                      |              |
-         |                      |              PartnerLogin { name: "Northwind", partner_key: <redacted ApiKey> }
-         |                      <redacted ApiKey>
-         PartnerLogin { name: "Northwind", partner_key: <redacted ApiKey> }
+  assert login("Sam", typed_password) == CustomerLogin { ...
+         |            |                  |
+         |            |                  CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
+         |            <redacted Password>
+         CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
 
-  expected: PartnerLogin { name: "Northwind", partner_key: <redacted ApiKey> }
-  actual: PartnerLogin { name: "Northwind", partner_key: <redacted ApiKey> }
-  diff: ~ partner_key: expected <redacted ApiKey>, actual <redacted ApiKey>
+  expected: CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
+  actual: CustomerLogin { name: "Sam", chosen_password: <redacted Password> }
+  diff: ~ chosen_password: expected <redacted Password>, actual <redacted Password>
 
   rule: test.assertion_failed
   rerun: jadpo test main.test.jadpo:3 --seed 1
