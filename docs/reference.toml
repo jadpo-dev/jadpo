@@ -1069,7 +1069,7 @@ commands = ["new", "check", "fmt", "test"]
 [[group.page.section]]
 id = "building-running-and-ci"
 title = "Building, running and CI"
-commands = ["build", "dev", "ci"]
+commands = ["build", "dev", "ci", "pages"]
 
 [[group.page.section]]
 id = "commands-for-looking-into-and-changing-code"

@@ -3903,7 +3903,15 @@ and reads a report against the plan, so nothing the app doesn't have is logged.
 **Speed and accessibility of pages** (area 22, "Made for everyone"; chunk
 PG19). `crates/jadpo-cli/tests/page_quality.rs` keeps each page a test is sent
 (`drawn`) and has `page_quality/check.mjs` open them all in Chrome at the
-test's end (`hold`); one of its tests plants a fault of each kind. In a
+test's end (`hold`); one of its tests plants a fault of each kind. What a page is
+held to is in `crates/jadpo-test/src/pages/quality.js`, which runs in the page, for
+those tests and for `jadpo pages check` alike. That command is `jadpo-cli`'s
+`pages.rs`, and `axe.rs` fetches axe-core. `jadpo_test::pages::check` serves the
+project's pages to Chrome from the local database and finds the addresses to open.
+Its host gives a `Looking` (`Host::looking`, in a build with `testing` alone, so in
+no deployable): who the pages are opened as, with no session kept, actions rolled
+back, and no visit or limit counted. Proved by
+`crates/jadpo-cli/tests/pages_check.rs`. In a
 component's template, `journeys/components/read_aloud.rs` finds what has no words
 among the elements `template.rs` reads.
 

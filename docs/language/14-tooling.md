@@ -310,7 +310,8 @@ marked `(human)` ([The test database](13-testing.md#the-test-database)).
 
 Three everyday commands go past checking the code: `jadpo build` writes
 the programs you deploy, `jadpo dev` runs the app on your machine, and
-`jadpo ci` runs everything a change must pass before it merges.
+`jadpo ci` runs everything a change must pass before it merges. A fourth,
+`jadpo pages check`, opens your pages in a browser.
 
 ### `jadpo build`
 
@@ -482,6 +483,36 @@ With `--json`, `data.steps` holds each step in order: its `step`,
 step that ran its `durationMs` and its own `data`. `data.failed` names
 the step that failed, and the document's `diagnostics` are that step's.
 It exits as the failing step does.
+
+### `jadpo pages check`
+
+Opens the app's own pages in Chrome, and says what is slow to load, scrolls
+sideways or can't be used by everyone
+([Checking your own pages](22-pages.md#checking-your-own-pages)).
+
+- `jadpo pages check` finds the pages itself, and `jadpo pages check /orders
+  /about` checks the addresses you give.
+- `--as <user id>` opens them as that user, and keeps no session.
+- `--url` names the database to draw them from, which is otherwise found as
+  `jadpo seed` finds it.
+
+It exits 1 when something is wrong, and 0 when nothing is, whatever it lists as
+not checked.
+
+| Error | When |
+|---|---|
+| [`pages.check_failed`](../errors/pages.check_failed.md) | Something is wrong with a page |
+| [`pages.no_browser`](../errors/pages.no_browser.md) | This machine has no Chrome, and `CHROME` names none |
+| [`pages.axe_unavailable`](../errors/pages.axe_unavailable.md) | axe-core can't be fetched, and `AXE` names no copy |
+| [`pages.production_refused`](../errors/pages.production_refused.md) | A database isn't on this machine |
+| [`pages.unavailable`](../errors/pages.unavailable.md) | A database can't be reached or is behind, or the browser stopped |
+| [`cli.pages_arguments`](../errors/cli.pages_arguments.md) | An address isn't one of the app's pages, or `--as` names nobody |
+
+With `--json`, `data.faults` holds each fault: its `check`, `what` is wrong in
+words, the `elements`, the `screens` and the `pages`, each with its `address`. One
+about colours has `colours`, with the `text`, what is `behind` it, their `ratio`
+and the one `needed`. `data.pages` holds every address checked, and
+`data.notChecked` each page that wasn't, with its `path` and the `reason`.
 
 ## Commands for looking into and changing code
 <!-- topic: commands-for-looking-into-and-changing-code -->
@@ -5502,6 +5533,8 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `protocol.unreadable` | `package protocol` | The document given to `jadpo package protocol` couldn't be read as OpenAPI's JSON |
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
 | `recording.refused` | `package record`, `ai record` | A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with |
+| `pages.axe_unavailable` | `pages check` | The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read |
+| `pages.no_browser` | `pages check` | The app's pages couldn't be checked, because this machine has no Chrome to open them in |
 | `replay.no_browser` | `replay` | What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in |
 | `configuration.local_changed` | `config` | Something else saved `.env.local` while `jadpo config set` was saving a value in it |
 | `configuration.local_invalid_encoding` | `config` | The `.env.local` file holds bytes that aren't UTF-8 text |
@@ -5697,6 +5730,7 @@ other commands replace.
 | `cli.package_arguments` | `package` | A `jadpo package` command names no action, one it doesn't have, or a package the project doesn't hold |
 | `cli.package_not_openapi` | `package import` | A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document |
 | `cli.package_unreadable` | `package import` | A file given to `jadpo package import` isn't there, can't be read, or isn't JSON |
+| `cli.pages_arguments` | `pages` | A `jadpo pages` command names something other than `check`, an address that isn't one of the app's pages, or a user `--as` can't sign in as |
 | `cli.presentation_arguments` | any command | A `--color` flag holds something other than `auto`, `always` or `never`, or nothing |
 | `cli.privacy_arguments` | `privacy` | A `jadpo privacy` command names an action it doesn't have, or a state or page `requests` doesn't list |
 | `cli.project_required` | any command | Command requires a project path |
@@ -5759,6 +5793,8 @@ against one.
 | `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create |
 | `migration.extension_outdated` | `migrate apply`, `seed`, `dev`, `test` | The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need |
 | `migration.store_diverged` | `migrate apply`, `seed`, `dev` | The migrations a database has applied don't match the project's: one has changed since it ran, the project doesn't have one, or one comes out of order |
+| `pages.production_refused` | `pages check` | The app's pages were to be checked with a database that isn't on this machine, which may be production |
+| `pages.unavailable` | `pages check` | The database the app's pages are checked with couldn't be reached or has migrations not yet applied, or the browser stopped |
 | `privacy.unavailable` | `privacy` | The app's data requests couldn't be read from their database, because it can't be reached or has no table for them yet |
 | `runs.unavailable` | `runs unfinished` | The app's unfinished runs couldn't be read from their database, because it can't be reached or has no table for them yet |
 | `schedules.lease_held` | `schedules run`, `deliveries retry` | A schedule was run by hand while another run of it still holds its lease, so it wasn't run again |
