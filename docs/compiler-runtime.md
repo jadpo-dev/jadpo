@@ -3909,9 +3909,10 @@ those tests and for `jadpo pages check` alike. That command is `jadpo-cli`'s
 `pages.rs`, and `axe.rs` fetches axe-core. `jadpo_test::pages::check` serves the
 project's pages to Chrome from the local database and finds the addresses to open.
 Its host gives a `Looking` (`Host::looking`, in a build with `testing` alone, so in
-no deployable): who the pages are opened as, with no session kept, actions rolled
-back, and no visit or limit counted. Proved by
-`crates/jadpo-cli/tests/pages_check.rs`. In a
+no deployable, whose symbols `tools/checks/deployable.py` reads for it): who the
+pages are opened as, with no session kept, and stores that roll back every
+transaction. `seed::dev_host` with `Runs::Pages` gives no driver a way to connect.
+Proved by `crates/jadpo-cli/tests/pages_check.rs`. In a
 component's template, `journeys/components/read_aloud.rs` finds what has no words
 among the elements `template.rs` reads.
 

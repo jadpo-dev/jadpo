@@ -372,26 +372,6 @@ pub(crate) enum Reissued {
     Token(String),
 }
 
-/// Who an app's pages are opened for, where a command on a developer's
-/// machine only looks at them (area 22, "Checking your own pages"; chunk
-/// PG19): no session is kept for them. Nothing it is given is printed.
-#[cfg(feature = "testing")]
-#[derive(Clone)]
-pub struct Looking {
-    /// What the session's cookie holds in place of a session's own value,
-    /// made anew for each run.
-    pub token: String,
-    /// Whom a request with that cookie is from; `None` for nobody.
-    pub caller: Option<Caller>,
-}
-
-#[cfg(feature = "testing")]
-impl std::fmt::Debug for Looking {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Looking").finish_non_exhaustive()
-    }
-}
-
 /// Who is calling `route`: the signed-in caller, or why the request is
 /// refused.
 pub(crate) async fn authenticate(
@@ -435,9 +415,10 @@ pub(crate) async fn authenticate(
         }
         // `jadpo pages check --as` signs someone in with no session kept.
         #[cfg(feature = "testing")]
-        if let Some(looking) = ctx.host().looking()
-            && looking.token == token
-            && let Some(caller) = &looking.caller
+        if let Some(caller) = ctx
+            .host()
+            .looking()
+            .and_then(|looking| looking.admits(token))
         {
             return Ok(Admitted {
                 browser: true,

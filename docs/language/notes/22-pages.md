@@ -412,7 +412,8 @@ script on every page and helps people who already know the app.
 | Which pages it opens | Every page whose address has no blank, then those they link to. A list of a thousand records leads to a thousand pages drawn alike, so three addresses of a page are enough, and 100 in all. |
 | Which links it never follows | One that saves a file, signs someone in or out, or leads to anything but a page of the app. |
 | A page no address was found for | Listed with how to name one, and not a fault: most likely the database is empty or someone has to be signed in. |
-| How it keeps from changing anything | Only a `GET` reaches the app, and an action a page runs as it opens is rolled back. No visit is counted and no limit used up. |
+| How it keeps from changing anything | Only a `GET` reaches the app, and every transaction is rolled back where it would commit, the runtime's own among them. Work left for after a response, such as events, visits and mail, is never run. |
+| How it keeps from sending anything | No connection is given a way to connect. Providers and `ai` are answered by their fakes, sandbox or not, and no answer scripted for `jadpo dev` is used up. Redis is this process's memory, empty at first. |
 | How `--as` signs someone in | A value made for the run stands in for the session's cookie, and the process answering the pages knows whose it is. No session is kept, and the browser never has the value, so a page's script can't read it. |
 | Which screens | A phone's width in light and a desktop's in dark, with movement turned down. Each colour scheme is then seen once, at half the time of all four. |
 | How faults are grouped | One fault for the same element on several pages, and one for every element of the same name and classes with the same two colours, since one line of CSS puts them right. |

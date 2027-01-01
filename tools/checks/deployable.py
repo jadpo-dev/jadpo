@@ -7,7 +7,8 @@ native host, on its own, so nothing turns on the runtime's `testing` feature,
 then reads the binary's symbols: none may name the fakes, the recordings,
 the crash points, the outcome-and-effect record, the delivery between a
 test's steps, the test authenticator, the local issuer, `jadpo dev`'s
-account-chooser page or the Redis double, nor OpenSSL or `webauthn-rs` (area 8,
+account-chooser page, what `jadpo pages check` looks at pages with or the
+Redis double, nor OpenSSL or `webauthn-rs` (area 8,
 "Passkeys"), nor Matter's controller, which only a deployable reaching
 Matter is built with (area 11, "Where it runs"), while the runtime's HTTP component, its passkey ceremonies and
 the driver factory must be there, so the check reads a real deployable.
@@ -32,6 +33,7 @@ ABSENT = {
     'the fakes': path('jadpo_runtime', 'testing', 'fakes'),
     'the `ai` fake': path('ai', 'fake'),
     'the host with fakes in front': path('capability', 'Faked'),
+    'what signs someone in with no session for `jadpo pages check`': path('jadpo_runtime', 'testing', 'looking'),
     'the recordings': path('jadpo_runtime', 'testing', 'recorded'),
     'the prompt recordings': path('jadpo_runtime', 'testing', 'prompt_recordings'),
     'the crash points': path('jadpo_runtime', 'testing', 'crashes'),

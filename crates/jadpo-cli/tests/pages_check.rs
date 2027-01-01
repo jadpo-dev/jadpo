@@ -9,10 +9,14 @@
 use std::path::{Path, PathBuf};
 
 use jadpo_cli::Output;
-use jadpo_runtime::{Database, SqlValue};
+use jadpo_runtime::capability::Faked;
+use jadpo_runtime::looking::Looking;
+use jadpo_runtime::{Database, Host, SqlValue};
 
+use crate::dev_provider_calls::desk;
 use crate::http::tempdir;
 use crate::support::cli::Jadpo;
+use crate::support::fake_provider::FakeProvider;
 
 const HUTS: &[(&str, &str)] = &[
     (
@@ -25,7 +29,7 @@ const HUTS: &[(&str, &str)] = &[
     ),
     (
         "domains/trails/types/hut_view.jadpo",
-        "/// A hut to sleep in.\ntype HutView = Output {\n    slug: Text\n    title: Text\n    beds: Int\n}\n",
+        "/// A hut to sleep in.\ntype HutView = Output {\n    slug: Slug\n    title: Slug\n    beds: Int\n}\n",
     ),
     (
         "domains/trails/actions/list_huts.jadpo",
@@ -33,11 +37,11 @@ const HUTS: &[(&str, &str)] = &[
     ),
     (
         "domains/trails/actions/show_hut.jadpo",
-        "use trails/types { HutView }\n\n/// One of them.\naction show_hut(slug: Text) -> HutView {\n    return HutView {\n        slug: slug\n        title: slug\n        beds: 8\n    }\n}\n",
+        "use trails/types { HutView }\n\n/// One of them.\naction show_hut(slug: Slug) -> HutView {\n    return HutView {\n        slug: slug\n        title: slug\n        beds: 8\n    }\n}\n",
     ),
     (
         "domains/trails/routes/api_huts.jadpo",
-        "use trails/actions { list_huts, show_hut }\nuse trails/types { HutView }\n\n/// Huts.\nroutes ApiHuts {\n    prefix: /api/huts\n\n    /// Every one.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<HutView>\n        run: list_huts()\n    }\n\n    /// One of them.\n    GET /{slug: Text} {\n        authentication: RouteAuthentication.none\n        output: HutView\n        run: show_hut(slug)\n    }\n}\n",
+        "use trails/actions { list_huts, show_hut }\nuse trails/types { HutView }\n\n/// Huts.\nroutes ApiHuts {\n    prefix: /api/huts\n\n    /// Every one.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: List<HutView>\n        run: list_huts()\n    }\n\n    /// One of them.\n    GET /{slug: Slug} {\n        authentication: RouteAuthentication.none\n        output: HutView\n        run: show_hut(slug)\n    }\n}\n",
     ),
     (
         "domains/trails/pages/see_huts.jadpo",
@@ -65,15 +69,18 @@ fn said(output: &Output) -> String {
     format!("{}{}", output.stdout, output.stderr)
 }
 
-/// Runs `jadpo`, with the cache this repository's tests share, so axe-core
-/// is fetched once.
-fn jadpo(root: &Path, args: &[&str]) -> Output {
+/// `jadpo` with the cache this repository's tests share, so axe-core is
+/// fetched once.
+fn cached() -> Jadpo {
     let held = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cache");
     Jadpo::default()
         .dated()
         .var("XDG_CACHE_HOME", &held.to_string_lossy())
         .forwarding("AXE")
-        .run(root, args)
+}
+
+fn jadpo(root: &Path, args: &[&str]) -> Output {
+    cached().run(root, args)
 }
 
 /// `files` with `css` as its own look.
@@ -119,22 +126,21 @@ fn a_clean_app_passes_and_pages_only_linked_to_are_checked() {
     assert_eq!(done.code, 0, "{}", said(&done));
     let told: serde_json::Value = serde_json::from_str(&done.stdout).expect("JSON");
     let data = &told["data"];
-    // The short form of `--json` leaves out what is empty.
-    assert!(data["faults"].is_null(), "{told}");
+    assert_eq!(data["faults"], serde_json::json!([]), "{told}");
     assert_eq!(data["pages"].as_array().map(Vec::len), Some(5), "{told}");
     assert_eq!(data["notChecked"][0]["page"], "ShowPlan", "{told}");
 }
 
 #[test]
 fn text_too_pale_names_its_page_its_element_and_both_colours() {
-    let (_dir, root) = project(HUTS, ".rows span {\n    color: var(--faint);\n}\n");
+    let (_dir, root) = project(HUTS, ".rows a {\n    color: var(--faint);\n}\n");
     let done = jadpo(&root, &["pages", "check"]);
     let out = said(&done);
     assert_eq!(done.code, 1, "{out}");
     for told in [
         "SeeHuts",
         "/huts",
-        "<span>corrie</span>",
+        ">corrie</a>",
         "#cccccc",
         "#ffffff",
         "4.5",
@@ -143,7 +149,7 @@ fn text_too_pale_names_its_page_its_element_and_both_colours() {
         assert!(out.contains(told), "{told}: {out}");
     }
     // It is pale in the light alone, and on the one page with a list.
-    assert!(!out.contains("About"), "{out}");
+    assert!(!out.contains("page: About"), "{out}");
     let done = jadpo(&root, &["pages", "check", "/huts", "--json"]);
     assert_eq!(done.code, 1, "{}", said(&done));
     let told: serde_json::Value = serde_json::from_str(&done.stdout).expect("JSON");
@@ -171,7 +177,7 @@ fn a_page_that_scrolls_sideways_names_what_is_too_wide() {
     ] {
         assert!(out.contains(told), "{told}: {out}");
     }
-    assert!(!out.contains("SeeHuts"), "{out}");
+    assert!(!out.contains("page: SeeHuts"), "{out}");
 }
 
 #[test]
@@ -229,7 +235,7 @@ const ANN: &str = "0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7";
 const NOTES: &[(&str, &str)] = &[
     (
         "app.jadpo",
-        "use notes/entities { Person }\n\napplication {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nprincipal {\n    user: {\n        subject: Person.handle\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+        "use notes/entities { Person }\n\napplication {\n    theme: {\n        colours: {\n            faint: {\n                light: \"#cccccc\"\n                dark: \"#eeeeee\"\n            }\n        }\n    }\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n}\n\nprincipal {\n    user: {\n        subject: Person.handle\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
     ),
     (
         "authentication.jadpo",
@@ -325,7 +331,7 @@ fn rows(url: &str, sql: &str) -> Vec<Vec<String>> {
 /// The notes' app with a database of its own, migrated, with Ann, her note
 /// and a counter; or `None` when live PostgreSQL is skipped.
 fn notes(name: &str) -> Option<(tempdir::Dir, PathBuf, String)> {
-    let (dir, root) = project(NOTES, ".rows span {\n    color: var(--page);\n}\n");
+    let (dir, root) = project(NOTES, ".rows span {\n    color: var(--faint);\n}\n");
     if !jadpo_test::live() {
         return None;
     }
@@ -356,7 +362,7 @@ fn a_page_for_someone_signed_in_is_checked_as_them_and_no_session_is_left() {
     assert_eq!(done.code, 0, "{out}");
     assert!(out.contains("SeeNotes"), "{out}");
     assert!(out.contains("--as <user id>"), "{out}");
-    // Ann's note is as pale as the page, which only Ann's own page shows.
+    // Ann's note is too pale, which only Ann's own page shows.
     let done = jadpo(&root, &["pages", "check", "--url", &url, "--as", ANN]);
     let out = said(&done);
     assert_eq!(done.code, 1, "{out}");
@@ -401,4 +407,89 @@ fn a_database_that_is_elsewhere_or_behind_is_refused() {
     assert_eq!(done.code, 1, "{out}");
     assert!(out.contains("pages.unavailable"), "{out}");
     assert!(out.contains("1 migration"), "{out}");
+}
+
+/// What opens a page writes nothing, whichever way a store is asked to
+/// write: in a transaction, in one statement alone or in several at once.
+#[test]
+fn nothing_written_while_pages_are_looked_at_is_kept() {
+    let Some((_dir, _root, url)) = notes("undone") else {
+        return;
+    };
+    let store = jadpo_host_native::postgres(&url).expect("store");
+    let host = Faked::new(jadpo_host_native::NativeHost::new())
+        .looking_as(Looking::new("made-up".to_string(), None).with_store("main", Box::new(store)));
+    let runtime = jadpo_host_native::Runtime::new().expect("runtime");
+    let one_more = "UPDATE counter SET visits = visits + 1 RETURNING visits::text";
+    runtime.block_on(async {
+        let database = host.database("main").expect("the store");
+        let mut transaction = database.begin().await.expect("begin");
+        let rows = transaction.query(one_more, &[]).await.expect("written");
+        assert_eq!(rows.len(), 1);
+        transaction.commit().await.expect("as though it were kept");
+        database.query_once(one_more, &[]).await.expect("written");
+        assert!(database.write_all(&[(one_more, Vec::new())]).await.is_ok());
+    });
+    assert!(host.database("other").is_none());
+    assert!(host.outbound().is_none(), "no address is asked for anything");
+    assert_eq!(rows(&url, "SELECT visits::text FROM counter"), [["0"]]);
+}
+
+/// A page of the courier desk's that reads a booking from the courier.
+const BOOKED: &[(&str, &str)] = &[
+    (
+        "policy.jadpo",
+        "use shipping\n\npolicy {\n    actions: {\n        shipping.book: [Access.public]\n        shipping.last_booked: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_couriers/v1/types/booking_lookup.jadpo",
+        "/// Which booking to read.\npublic type BookingLookup = Object {\n    id: BookingId {\n        personal: none\n    }\n}\n",
+    ),
+    (
+        "shared/providers/acme_couriers/v1/resources/bookings.jadpo",
+        "public resource bookings {\n    create: {\n        method: HttpMethod.post\n        path: \"/v1/bookings\"\n        input: CreateBooking\n        output: Booking\n        output_at: \"data\"\n        changes: true\n        idempotent: true\n        failures: [SlotTaken]\n        source: PackageSource.written\n        docs: \"https://docs.acme-couriers.example/bookings\"\n    }\n    retrieve: {\n        method: HttpMethod.get\n        path: \"/v1/bookings/{id}\"\n        input: BookingLookup\n        output: Booking\n        output_at: \"data\"\n        changes: false\n        source: PackageSource.written\n        docs: \"https://docs.acme-couriers.example/bookings\"\n    }\n}\n",
+    ),
+    (
+        "domains/shipping/actions/last_booked.jadpo",
+        "use app { couriers }\nuse shipping/types { Booked }\nuse shared/providers/acme_couriers\n\n/// The last collection booked, as the courier has it.\naction last_booked() -> Booked {\n    var booking: AcmeCouriers.Booking = couriers.bookings.retrieve(AcmeCouriers.BookingLookup {\n        id: \"last\"\n    })\n    return Booked {\n        id: booking.id\n    }\n}\n",
+    ),
+    (
+        "domains/shipping/routes/last_booked.jadpo",
+        "use shipping/actions { last_booked }\nuse shipping/types { Booked }\n\n/// What was booked.\nroutes LastBooked {\n    prefix: /last-booked\n\n    /// The last one.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: Booked\n        run: last_booked()\n    }\n}\n",
+    ),
+    (
+        "domains/shipping/pages/show_booked.jadpo",
+        "/// The last collection booked.\npage ShowBooked {\n    path: /booked\n    load: GET /last-booked\n    show: [id]\n}\n",
+    ),
+    (
+        "domains/shipping/translations/en_gb.jadpo",
+        "translations {\n    show_booked: \"The last booked\" {\n        show: {\n            id: \"Reference\"\n        }\n    }\n}\n",
+    ),
+];
+
+/// A page that asks a provider for something is answered by its fake, also
+/// where the app lets that call through to the provider's sandbox.
+#[test]
+fn a_page_asks_nothing_of_a_provider() {
+    let provider = FakeProvider::start();
+    let root = desk(
+        "pages-check",
+        &provider.url,
+        "            development: {\n                sandbox: [bookings]\n            }\n",
+    );
+    for (path, text) in BOOKED {
+        crate::http::write(&root, path, text);
+    }
+    let app = std::fs::read_to_string(root.join("app.jadpo")).expect("read");
+    let locales = "\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n";
+    crate::http::write(&root, "app.jadpo", &format!("{app}{locales}"));
+    let updated = jadpo(&root, &["records", "update"]);
+    assert_eq!(updated.code, 0, "{}", said(&updated));
+    let done = cached()
+        .var("COURIERS_API_KEY", "sandbox-key")
+        .run(&root, &["pages", "check", "/booked"]);
+    let out = said(&done);
+    assert_eq!(done.code, 0, "{out}");
+    assert!(out.contains("ShowBooked"), "{out}");
+    assert!(provider.requests().is_empty(), "{out}");
 }

@@ -1231,7 +1231,7 @@ pub trait Host {
     /// them (area 22, "Checking your own pages"; chunk PG19). Only that
     /// command's host gives any.
     #[cfg(feature = "testing")]
-    fn looking(&self) -> Option<&crate::http::Looking> {
+    fn looking(&self) -> Option<&crate::looking::Looking> {
         None
     }
 

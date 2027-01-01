@@ -6796,8 +6796,12 @@ SAMPLE
 - **`--as <user id>` opens them as that user,** for pages that need someone signed
   in. No session is made, so none is left behind.
 - **It changes nothing.** No button is pressed and no form is sent. What a script
-  sends is refused, so a component may show its own message for that. An action a
-  page runs as it opens is rolled back.
+  sends is refused, so a component may show its own message for that. Nothing the
+  app writes to the database as a page opens is kept.
+- **It sends nothing from your machine.** A provider's answer and a model's are made
+  up, also for the calls `development: { sandbox: }` lets through in `jadpo dev`. What
+  the app keeps in Redis starts empty. Files come from your machine's disk, as in
+  `jadpo dev`.
 - **The database is one on your machine,** as it is now. So fill it first, for
   example with [`jadpo seed`](14-tooling.md#jadpo-seed): an empty list has no rows
   to check. One anywhere else is refused, and so is an app that keeps records in

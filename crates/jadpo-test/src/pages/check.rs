@@ -4,9 +4,9 @@
 //! The project's pages are served here to a headless Chrome, as the app
 //! draws them from the database it is given, and each is looked at by
 //! [`QUALITY`], the script Jadpo's own pages are held to. Only a `GET`
-//! reaches the app, and what an action does as a page opens is rolled back
-//! by the host it is given ([`jadpo_runtime::http::Looking`]), so a check
-//! changes nothing.
+//! reaches the app, the host it is given keeps nothing that is written
+//! ([`jadpo_runtime::looking::Looking`]), and the work a request leaves for
+//! after its response is never run, so a check changes nothing.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read as _, Write as _};

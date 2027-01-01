@@ -7,8 +7,8 @@
 //! them, every one on this machine with every migration applied. The pages
 //! are then drawn in this process and opened in a headless Chrome
 //! ([`jadpo_test::pages::check`]). Nothing is written: only a `GET` reaches
-//! the app, an action a page runs as it opens is rolled back, and `--as`
-//! signs someone in with no session kept.
+//! the app, every transaction is rolled back, and `--as` signs someone in
+//! with no session kept. Nothing leaves this machine ([`Runs::Pages`]).
 //!
 //! What a page says is anybody's text, so a screen shows it as
 //! [`jadpo_term`] shows all text, with nothing in it that could move a
@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use jadpo_diag::{Diagnostic, rule};
-use jadpo_runtime::http::Looking;
+use jadpo_runtime::looking::Looking;
 use jadpo_runtime::{Clock, Env, Host};
 use jadpo_term::{Block, Fact, Json, Outcome, Row, Screen};
 use jadpo_test::pages::check::{self, Checked, Fault, Left, Place, Why};
@@ -28,6 +28,7 @@ use crate::call::{NOBODY, Who};
 use crate::database::Address;
 use crate::run::{Call, Reply};
 use crate::schedules::plural;
+use crate::seed::Runs;
 use crate::table::Value;
 
 /// What `jadpo pages` does.
@@ -267,15 +268,19 @@ fn run(
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
         let host = crate::seed::dev_host(
-            root, &program, &prepared, &config, &unset, addresses, true, false,
+            root,
+            &program,
+            &prepared,
+            &config,
+            &unset,
+            addresses,
+            Runs::Pages,
         )?;
         let now = host
             .now_ms()
             .ok_or_else(|| "the system clock can't be read".to_string())?;
-        let mut looking = Looking {
-            token: token()?,
-            caller: None,
-        };
+        let token = token()?;
+        let mut opened_by = None;
         let mut cookie = None;
         if let Some(id) = &asked.user {
             let env = Env {
@@ -286,7 +291,7 @@ fn run(
                 Ok(Err(Box::new(arguments(message, reason, next))))
             };
             match crate::call::who(&program, &host, &runtime, env, id)? {
-                Who::Found(caller) => looking.caller = Some(*caller),
+                Who::Found(caller) => opened_by = Some(*caller),
                 Who::NoUsers => {
                     return refused(
                         "This app signs no user in".to_string(),
@@ -310,7 +315,14 @@ fn run(
                     "Leave out `--as`, so the pages are opened by someone who isn't signed in",
                 );
             };
-            cookie = Some((name, looking.token.clone()));
+            cookie = Some((name, token.clone()));
+        }
+        let mut looking = Looking::new(token, opened_by);
+        for (store, address) in addresses {
+            let database = address
+                .open()
+                .map_err(|error| crate::schedules::store_error(&error))?;
+            looking = looking.with_store(store, Box::new(database));
         }
         let host = host.looking_as(looking);
         let asked = check::Asked {

@@ -327,6 +327,20 @@ impl DevProviders {
         }
     }
 
+    /// Every call answered by a fake, whatever `setup` lets through, and no
+    /// answer scripted for `jadpo dev` taken: what `jadpo pages check` opens
+    /// pages with, which reaches nothing outside this machine.
+    pub(crate) fn alone(mut setup: Setup) -> DevProviders {
+        for connection in &mut setup.connections {
+            connection.sandbox.clear();
+        }
+        setup.services.clear();
+        DevProviders {
+            script: PathBuf::new(),
+            ..DevProviders::new(Path::new(""), Arc::new(Mutex::new(setup)))
+        }
+    }
+
     fn lets_through(&self, call: &Call) -> bool {
         match self.setup.lock() {
             Ok(setup) => setup.lets_through(call),

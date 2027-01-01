@@ -1008,6 +1008,7 @@ fn a_teaching_example_is_built_refuses_to_start_out_of_date_serves_and_drains_th
         path(&["jadpo_runtime", "testing", "fakes"]),
         path(&["ai", "fake"]),
         path(&["capability", "Faked"]),
+        path(&["jadpo_runtime", "testing", "looking"]),
         path(&["jadpo_runtime", "testing", "recorded"]),
         path(&["jadpo_runtime", "testing", "prompt_recordings"]),
         path(&["jadpo_runtime", "testing", "crashes"]),

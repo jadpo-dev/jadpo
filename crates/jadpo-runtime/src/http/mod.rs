@@ -136,8 +136,6 @@ use crate::socket::{Socket, Socketed};
 use crate::{Clock, Ctx, Env, Executor, Failure, Fault, Frame, Host, Outcome, StoreOp, Stored};
 pub use fields::FIELDS;
 use idempotency::{Claim, Guard};
-#[cfg(feature = "testing")]
-pub use identity::Looking;
 pub use look::FONT;
 pub use map::{MAP, MapLibrary};
 pub use script::SCRIPT;
@@ -544,10 +542,6 @@ impl Worker {
 
     /// Whether the deployment `host` serves keeps `app`'s analytics.
     fn analytics(&self, app: &App<'_>, host: &dyn Host) -> bool {
-        #[cfg(feature = "testing")]
-        if host.looking().is_some() {
-            return false;
-        }
         app.table.analytics.is_some()
             && self.analytics.get().unwrap_or_else(|| {
                 let wanted = crate::analytics::wanted(host);
@@ -672,11 +666,6 @@ async fn served(
     };
     let mut ctx = Ctx::of(executor, host, env);
     hooked(&mut ctx, request, admitted);
-    // A page that is only looked at changes nothing by being opened.
-    #[cfg(feature = "testing")]
-    if host.looking().is_some() {
-        ctx.roll_back_actions();
-    }
     // What replaying it needs, kept when the deployment records its
     // failing requests (chunk E1b).
     if worker.records(host) {

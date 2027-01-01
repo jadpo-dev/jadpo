@@ -826,7 +826,7 @@ pub struct Faked<H> {
     fabrics: Vec<(String, Rc<dyn crate::fabric::Controller>)>,
     /// Who the app's pages are opened for, where they are only looked at
     /// (chunk PG19).
-    looking: Option<crate::http::Looking>,
+    looking: Option<crate::looking::Looking>,
 }
 
 #[cfg(feature = "testing")]
@@ -862,10 +862,10 @@ impl<H: Host> Faked<H> {
         }
     }
 
-    /// Only looks at the app's pages, as `looking` says: an action a page
-    /// runs as it opens is rolled back, nothing counts towards a limit, and
-    /// no visit is counted.
-    pub fn looking_as(mut self, looking: crate::http::Looking) -> Faked<H> {
+    /// Only looks at the app's pages, as `looking` says: every store is one
+    /// of its own, which keeps nothing, nothing counts towards a limit, and
+    /// no address is asked for anything ([`Host::outbound`]).
+    pub fn looking_as(mut self, looking: crate::looking::Looking) -> Faked<H> {
         self.looking = Some(looking);
         self
     }
@@ -1032,6 +1032,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn outbound(&self) -> Option<&dyn crate::Outbound> {
+        if self.looking.is_some() {
+            return None;
+        }
         self.host.outbound()
     }
 
@@ -1059,7 +1062,10 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn database(&self, store: &str) -> Option<&dyn Database> {
-        self.host.database(store)
+        match &self.looking {
+            Some(looking) => looking.store(store),
+            None => self.host.database(store),
+        }
     }
 
     fn at_once(&self) -> usize {
@@ -1142,7 +1148,7 @@ impl<H: Host> Host for Faked<H> {
         self.host.rate_limit(key, limit, now)
     }
 
-    fn looking(&self) -> Option<&crate::http::Looking> {
+    fn looking(&self) -> Option<&crate::looking::Looking> {
         self.looking.as_ref()
     }
 

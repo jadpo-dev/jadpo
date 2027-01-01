@@ -375,7 +375,13 @@ fn run(
         let program = jadpo_interp::Program::new(Arc::clone(&prepared)).with_config(&config);
         let runtime = jadpo_host_native::Runtime::new().map_err(|error| error.to_string())?;
         let host = crate::seed::dev_host(
-            &root, &program, &prepared, &config, &unset, &addresses, true, true,
+            &root,
+            &program,
+            &prepared,
+            &config,
+            &unset,
+            &addresses,
+            crate::seed::Runs::Call,
         )?;
         let now = host
             .now_ms()
