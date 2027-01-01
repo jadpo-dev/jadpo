@@ -1833,7 +1833,7 @@ pub static COMMANDS: &[Command] = &[
             Flag {
                 name: "--url",
                 value: Some("url"),
-                description: "The database to draw them from, on this machine",
+                description: "The database to draw from, on this machine",
                 values: &[],
             },
         ],
