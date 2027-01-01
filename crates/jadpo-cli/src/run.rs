@@ -912,11 +912,14 @@ fn dispatch(parsed: Parsed, env: &Environment, json: bool) -> (Option<&'static s
         return (Some("help"), help::command(target));
     }
     // `jadpo package search <words>` takes as many words as it is given,
-    // and `jadpo domain split` as many declarations.
+    // `jadpo domain split` as many declarations, and `jadpo pages check` as
+    // many addresses.
     let any_words = (command.name == "package"
         && parsed.arguments.first().map(String::as_str) == Some("search"))
         || (command.name == "domain"
             && parsed.arguments.first().map(String::as_str) == Some("split"))
+        || (command.name == "pages"
+            && parsed.arguments.first().map(String::as_str) == Some("check"))
         // `jadpo help topic <id>`: a topic, by its ID.
         || (command.name == "help"
             && parsed.arguments.first().map(String::as_str) == Some("topic")

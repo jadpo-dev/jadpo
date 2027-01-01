@@ -11,6 +11,7 @@
 //! when the report says it arrived. The fault has happened again when the
 //! page itself says so, by a report with the same fingerprint.
 
+pub mod check;
 mod chrome;
 mod served;
 
@@ -21,7 +22,7 @@ use std::time::{Duration, Instant};
 use jadpo_interp::Prepared;
 use serde_json::{Value, json};
 
-pub use chrome::{VARIABLE, installed};
+pub use chrome::{VARIABLE, browser, installed};
 
 /// Where the reports kept as tests are, in a project.
 pub const FOLDER: &str = "tests/pages";

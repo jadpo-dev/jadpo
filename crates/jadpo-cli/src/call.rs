@@ -199,11 +199,18 @@ pub fn call(call: &Call) -> Reply {
     for (store, address) in &addresses {
         match crate::seed::elsewhere(store, address, unavailable) {
             Ok(None) => {}
-            Ok(Some(host)) => return Reply::failed(production_refused(store, &host)),
+            Ok(Some(host)) => {
+                return Reply::failed(production_refused(
+                    &rule::CALL_PRODUCTION_REFUSED,
+                    ("call", "runs a query or action on your machine only"),
+                    store,
+                    &host,
+                ));
+            }
             Err(reply) => return reply,
         }
     }
-    if let Err(reply) = migrated(&addresses, &ready) {
+    if let Err(reply) = migrated(&addresses, &ready, "call", unavailable) {
         return reply;
     }
     let started = std::time::Instant::now();
@@ -224,24 +231,36 @@ pub fn call(call: &Call) -> Reply {
     answered(&asked, &target, ran, ms)
 }
 
-/// `jadpo call` refusing a database that isn't on this machine.
-fn production_refused(store: &str, host: &str) -> Diagnostic {
+/// `jadpo call`, or the command named with what it does, refusing a
+/// database that isn't on this machine.
+pub(crate) fn production_refused(
+    rule: &'static jadpo_diag::Rule,
+    (command, does): (&str, &str),
+    store: &str,
+    host: &str,
+) -> Diagnostic {
     Diagnostic::new(
-        &rule::CALL_PRODUCTION_REFUSED,
+        rule,
         format!("The database `{store}` at {host} isn't on this machine"),
     )
-    .reason(
-        "`jadpo call` runs a query or action on your machine only, so it reaches only a database on this machine: a Unix socket, `localhost`, `127.0.0.1` or `::1`. One anywhere else may be production. Nothing was run.",
-    )
+    .reason(format!(
+        "`jadpo {command}` {does}, so it reaches only a database on this machine: a Unix socket, `localhost`, `127.0.0.1` or `::1`. One anywhere else may be production. Nothing was run.",
+    ))
     .next_for(
         "Give the connection's setting a database on this machine with `jadpo config set`, or start `jadpo dev`, which starts one",
         jadpo_diag::Decider::Human,
     )
 }
 
-/// Refuses a database with migrations not yet applied: a call changes
-/// nothing it wasn't asked to, so it never migrates one.
-fn migrated(addresses: &BTreeMap<String, Address>, ready: &crate::dev::Ready) -> Result<(), Reply> {
+/// Refuses, by what `unavailable` makes, a database with migrations not yet
+/// applied: `jadpo <command>` changes nothing it wasn't asked to, so it
+/// never migrates one.
+pub(crate) fn migrated(
+    addresses: &BTreeMap<String, Address>,
+    ready: &crate::dev::Ready,
+    command: &str,
+    unavailable: fn(String, String) -> Diagnostic,
+) -> Result<(), Reply> {
     let runtime = jadpo_host_native::Runtime::new().map_err(|error| {
         Reply::failed(unavailable(
             "The runtime couldn't start".to_string(),
@@ -270,26 +289,55 @@ fn migrated(addresses: &BTreeMap<String, Address>, ready: &crate::dev::Ready) ->
                 ))
             })?;
         if let Some(first) = standing.pending.first() {
-            return Err(Reply::failed(
-                Diagnostic::new(
-                    &rule::CALL_UNAVAILABLE,
-                    format!(
-                        "The database `{store}` hasn't had {} applied",
-                        crate::schedules::plural(
-                            standing.pending.len() as u64,
-                            "migration",
-                            "migrations"
-                        )
-                    ),
-                )
-                .reason(format!(
-                    "`{first}` is waiting, and `jadpo call` changes nothing it wasn't asked to, so it never migrates a database. Nothing was run."
-                ))
-                .next("Run `jadpo migrate apply`, or start `jadpo dev`, which applies them"),
-            ));
+            let message = format!(
+                "The database `{store}` hasn't had {} applied",
+                crate::schedules::plural(standing.pending.len() as u64, "migration", "migrations")
+            );
+            let reason = format!(
+                "`{first}` is waiting, and `jadpo {command}` changes nothing it wasn't asked to, so it never migrates a database. Nothing was run."
+            );
+            return Err(Reply::failed(unavailable(message, reason).next(
+                "Run `jadpo migrate apply`, or start `jadpo dev`, which applies them",
+            )));
         }
     }
     Ok(())
+}
+
+/// Why an id signs nobody in.
+pub(crate) const NOBODY: &str = "No record of the user entity has that id, or its lifecycle no longer shows it, so no route could sign them in.";
+
+/// Whom `--as <user id>` names.
+pub(crate) enum Who {
+    Found(Box<jadpo_runtime::Caller>),
+    /// No user has the id.
+    Nobody,
+    /// The app signs no user in.
+    NoUsers,
+}
+
+/// The user of `program` whose id is `id`, signed in through the principal a
+/// route builds, in a context of their own so looking them up isn't part of
+/// what is run as them.
+pub(crate) fn who(
+    program: &jadpo_interp::Program,
+    host: &dyn Host,
+    runtime: &jadpo_host_native::Runtime,
+    env: Env,
+    id: &str,
+) -> Result<Who, String> {
+    let plan = program.plan();
+    let user = plan.routes().identity.as_ref();
+    let get = user
+        .and_then(|identity| identity.user.as_ref())
+        .and_then(|user| plan.entities().iter().find(|e| e.name == user.entity))
+        .map(|entity| &entity.get);
+    let Some(get) = get else {
+        return Ok(Who::NoUsers);
+    };
+    let mut look = Ctx::of(program, host, env);
+    let found = runtime.block_on(jadpo_runtime::call::signed_in(program, &mut look, get, id))?;
+    Ok(found.map_or(Who::Nobody, |caller| Who::Found(Box::new(caller))))
 }
 
 /// What running the call gave.
@@ -341,38 +389,23 @@ fn run(
         // looking them up isn't part of what the call ran.
         let caller = match &user {
             None => None,
-            Some(id) => {
-                let entity = plan
-                    .routes()
-                    .identity
-                    .as_ref()
-                    .and_then(|identity| identity.user.as_ref())
-                    .map(|user| user.entity.clone());
-                let get = entity.as_deref().and_then(|entity| {
-                    plan.entities()
-                        .iter()
-                        .find(|e| e.name == entity)
-                        .map(|e| &e.get)
-                });
-                let Some(get) = get else {
+            Some(id) => match who(&program, &host, &runtime, env(), id)? {
+                Who::Found(caller) => Some(*caller),
+                Who::NoUsers => {
                     return Ok(Err(Reply::failed(arguments(
                         "This app signs no user in".to_string(),
                         "`--as` signs in as a user, and `principal { }` declares no `user:`.",
                         "Leave out `--as`, so the call runs as someone who isn't signed in",
                     ))));
-                };
-                let mut look = Ctx::of(&program, &host, env());
-                let found = runtime
-                    .block_on(jadpo_runtime::call::signed_in(&program, &mut look, get, id))?;
-                let Some(found) = found else {
+                }
+                Who::Nobody => {
                     return Ok(Err(Reply::failed(arguments(
                         format!("No user has the id `{id}`"),
-                        "No record of the user entity has that id, or its lifecycle no longer shows it, so no route could sign them in.",
+                        NOBODY,
                         "Give `--as` the `id` of a user in the database",
                     ))));
-                };
-                Some(found)
-            }
+                }
+            },
         };
         let mut ctx = Ctx::of(&program, &host, env());
         ctx.keep_timeline();

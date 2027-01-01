@@ -1227,6 +1227,14 @@ pub trait Host {
         None
     }
 
+    /// Who the app's pages are opened for where `jadpo pages check` looks at
+    /// them (area 22, "Checking your own pages"; chunk PG19). Only that
+    /// command's host gives any.
+    #[cfg(feature = "testing")]
+    fn looking(&self) -> Option<&crate::http::Looking> {
+        None
+    }
+
     /// The page faults reported so far, each saved once (area 17, "A
     /// page's report"; chunk PG12): the app instance's own, as its slots
     /// are; a test's host keeps its own.

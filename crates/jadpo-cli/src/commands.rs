@@ -38,6 +38,7 @@ pub use crate::matter::matter;
 pub use crate::migrate::migrate;
 pub use crate::new::new;
 pub use crate::package::package;
+pub use crate::pages::pages;
 pub use crate::path::path;
 pub use crate::privacy::privacy;
 pub use crate::records::records;

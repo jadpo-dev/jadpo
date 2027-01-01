@@ -32,7 +32,13 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// The browser there is on this machine: the one `CHROME` names, or else
 /// one in a place it is installed.
 pub fn installed() -> Option<PathBuf> {
-    match std::env::var_os(VARIABLE).filter(|named| !named.is_empty()) {
+    browser(std::env::var_os(VARIABLE).as_deref())
+}
+
+/// The browser `named`, what `CHROME` holds, or else one in a place it is
+/// installed.
+pub fn browser(named: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    match named.filter(|named| !named.is_empty()) {
         Some(named) => Some(PathBuf::from(named)).filter(|path| path.is_file()),
         None => PLACES.iter().map(PathBuf::from).find(|path| path.is_file()),
     }
