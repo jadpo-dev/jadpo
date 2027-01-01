@@ -1061,6 +1061,31 @@ test('a button that asks a bit at a time leads to what it asks for next', async 
   });
 });
 
+test('filling a basket leaves whoever pressed on what they added, or took out', async () => {
+  let held = [];
+  const line = (id) => (held.includes(id)
+    ? `<input name="lines.${id}" value="1" aria-label="How many of ${id}"><button type="submit" name="_go" value="remove:lines.${id}">Remove ${id}</button>`
+    : `<button type="submit" name="_go" value="add:lines.${id}">Add ${id}</button>`);
+  const basket = (button, ids) => `<div data-press><form method="post"><input type="hidden" name="_press" value="placed.${button}"><button type="submit" class="first"></button>${ids.map((id) => line(id)).join('')}<button type="submit" name="_press" value="placed.${button}">Order</button></form></div>`;
+  await on(({ method, body }, response) => {
+    if (method === 'POST') {
+      const [does, name] = new URLSearchParams(body).get('_go').split(':');
+      const id = name.slice('lines.'.length);
+      held = does === 'add' ? [...held, id] : held.filter((other) => other !== id);
+    }
+    // Both ask for the same bread: only the second is being filled.
+    drawn(response, `<div data-press><form method="post"><button type="submit" name="_go" value="add:lines.rye">Add rye</button><button type="submit" name="_press" value="placed.gift">Send</button></form></div>${basket('more', ['rye', 'bun'])}`);
+  }, async (tab) => {
+    const press = (value) => tab.see(`(() => { const el = [...document.querySelectorAll('button[value="${value}"]')].pop(); el.focus(); el.click(); })()`);
+    await press('add:lines.rye');
+    await tab.sees("document.activeElement.name === 'lines.rye'");
+    assert.deepEqual(new URLSearchParams(asked.at(-1).body).getAll('_press'), ['placed.more']);
+    await press('remove:lines.rye');
+    await tab.sees("document.activeElement.value === 'add:lines.rye'");
+    assert.equal(await tab.see("document.activeElement.form === document.forms[1]"), true);
+  });
+});
+
 test('kept presses are tidied away when the session they were made in has gone', async () => {
   for (const next of ['bo', '']) {
     let who = 'ada';
