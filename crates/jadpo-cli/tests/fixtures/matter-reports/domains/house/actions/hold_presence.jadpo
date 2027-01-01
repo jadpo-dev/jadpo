@@ -1,0 +1,14 @@
+use app { home }
+use house/failures { SensorMissing, SensorOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Has a presence sensor say someone is there for half a minute more.
+action hold_presence(
+    device_id: Matter.DeviceId
+) fails SensorMissing, SensorOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    attempt home.occupancy_sensing.write_hold_time(endpoint, 30s) {
+        unreachable: SensorOffline
+        refused: SettingRefused
+    }
+}

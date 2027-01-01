@@ -1,0 +1,28 @@
+use house/types { SensorView }
+use house/actions { hold_presence, read_sensor, sense_most }
+
+/// The house's presence sensors.
+routes Sensors {
+    prefix: /sensors
+
+    /// One, as its record has it.
+    GET /{device_id: Matter.DeviceId} {
+        authentication: RouteAuthentication.none
+        output: SensorView
+        run: read_sensor(device_id)
+    }
+
+    /// Has one hold for longer.
+    POST /{device_id: Matter.DeviceId}/hold {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: hold_presence(device_id)
+    }
+
+    /// Has one sense the most it can.
+    POST /{device_id: Matter.DeviceId}/sense {
+        authentication: RouteAuthentication.none
+        status: SuccessStatus.no_content
+        run: sense_most(device_id)
+    }
+}

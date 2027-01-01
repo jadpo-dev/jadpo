@@ -11889,6 +11889,7 @@ application {
         home: {
             events: [
                 Matter.TemperatureMeasurement.Changed,
+                Matter.OccupancySensing.Changed,
                 Matter.ElectricalPowerMeasurement.Changed
             ]
             min_interval: 10s
@@ -12004,7 +12005,68 @@ subscriber keep_readings {
 `measured_value` is optional, since a sensor may have no reading, so `match`
 handles both.
 
-A metering plug's power is a `Power`, and is kept in the same way:
+#### Presence and light
+
+A presence sensor reports `Matter.OccupancySensing.Changed`. Its `occupancy` is
+a set, which holds `occupied` while someone is there:
+
+`domains/climate/actions/keep_sighting.jadpo`:
+
+```jadpo check project=matter-readings file=domains/climate/actions/keep_sighting.jadpo
+use climate/entities { Sighting }
+
+/// Keeps whether someone is in view of a sensor.
+action keep_sighting(report: Matter.OccupancySensing.Changed) -> Unit {
+    Sighting.create {
+        set: {
+            endpoint: report.endpoint
+            seen_at: report.received_at
+            occupied: set.contains(
+                report.state.occupancy,
+                Matter.OccupancySensing.Occupancy.occupied
+            )
+        }
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/entities/sighting.jadpo hidden
+/// Whether someone was in view of a sensor when it reported.
+entity Sighting {
+    id: Uuid
+    endpoint: Matter.Endpoint
+    seen_at: Instant
+    occupied: Bool
+    policy: {
+        create: [Access.system]
+        read: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/subscribers/keep_sightings.jadpo hidden
+use climate/actions { keep_sighting }
+
+/// Keeps what each presence sensor reports.
+subscriber keep_sightings {
+    on: Matter.OccupancySensing.Changed
+    run: keep_sighting(event)
+}
+```
+
+- **The sensor waits before it says no one is there,** for its `hold_time`.
+  Change it with `home.occupancy_sensing.write_hold_time(endpoint, 30s)`,
+  within its `hold_time_limits`.
+- **How sensitive it is** is `BooleanStateConfiguration`'s
+  `current_sensitivity_level`, on sensors that let you choose.
+- **A light sensor** reports `Matter.IlluminanceMeasurement.Changed`, its
+  `measured_value` an `Illuminance`. `0lx` means it is too dark for the sensor
+  to measure, and `none` that it has no reading.
+
+#### Keeping a plug's power
+
+A metering plug's power is a `Power`, and is kept in the same way as a
+temperature:
 
 `domains/energy/entities/power_reading.jadpo`:
 
@@ -13115,7 +13177,7 @@ Inside a package, its own names have nothing in front.
 | The WebSocket driver | Built ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Built ([The MQTT driver](#the-mqtt-driver)). |
 | The Matter connection and its fabric | Built ([Matter devices](#matter-devices)). |
-| Pairing and removing a Matter device on the network | Built, and tested with virtual devices: a light, a plug, a metering plug, a thermostat, a radiator valve, and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
+| Pairing and removing a Matter device on the network | Built, and tested with virtual devices: a light, a plug, a metering plug, a thermostat, a radiator valve, a temperature and humidity sensor, and a presence and light sensor ([Pairing Matter devices](#pairing-matter-devices)). |
 | Matter device attestation | Partly built. All the checks are built, with the warning when a revocation list couldn't be read ([Attestation](#attestation)). Not done yet: trying them on a real certified device. |
 | Pairing a new Matter device over Bluetooth | Partly built. It works with a virtual device ([Pairing a new device](#pairing-a-new-device)). Not done yet: trying it with a real one, on a Mac with Apple's profile. |
 | Sharing a Matter device, and a fabric's new intermediate key | Built ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |

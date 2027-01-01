@@ -835,8 +835,35 @@ fn read_record(executor: &dyn Executor, held: &Held<'_>, record: &str) -> Result
     executor
         .plan()
         .json
-        .read(number, record)
+        .read(number, &with_every_cluster(record))
         .map_err(Stop::Defect)
+}
+
+/// `record` with a set of features for each cluster this release knows: one
+/// kept by an earlier release has none for the clusters added since, until
+/// the device answers and is read afresh.
+fn with_every_cluster(record: &str) -> std::borrow::Cow<'_, str> {
+    let Ok(mut read) = serde_json::from_str::<Json>(record) else {
+        return record.into();
+    };
+    let mut added = false;
+    let endpoints = read.get_mut("endpoints").and_then(Json::as_array_mut);
+    for endpoint in endpoints.into_iter().flatten() {
+        let Some(features) = endpoint.get_mut("features").and_then(Json::as_object_mut) else {
+            continue;
+        };
+        for cluster in model::CLUSTERS {
+            if !features.contains_key(cluster.snake) {
+                features.insert(cluster.snake.to_string(), json!([]));
+                added = true;
+            }
+        }
+    }
+    if added {
+        read.to_string().into()
+    } else {
+        record.into()
+    }
 }
 
 /// How a removal ended.
@@ -1873,31 +1900,10 @@ impl<'p> Work<'p> {
     /// else, or why there is none.
     async fn shared(&self, held: &Held<'_>, found: &Json, minutes: u16) -> String {
         let refused = |code: &str| json!({ "refused": code, "device": found }).to_string();
-        let Some(device) = found["device_id"]
-            .as_str()
-            .and_then(crate::http::magic_links::parse_uuid)
-        else {
-            return refused("device_unknown");
+        let paired = match self.paired(held, found).await {
+            Ok(paired) => paired,
+            Err(refusal) => return refusal.to_string(),
         };
-        let ctx = self.ctx();
-        let paired = match super::commands::find(&ctx, held, &device).await {
-            Ok(Some(paired)) => paired,
-            // One still pairing, or being removed.
-            Ok(None) => return refused("not_paired"),
-            Err(error) => {
-                return json!({
-                    "refused": "store",
-                    "message": crate::deployable::store_error(&error),
-                })
-                .to_string();
-            }
-        };
-        if paired.simulated {
-            return refused("simulated");
-        }
-        if paired.revoked || held.controller.is_revoked(paired.node) {
-            return refused("revoked");
-        }
         let id = |name: &str| {
             paired
                 .record
@@ -1918,6 +1924,70 @@ impl<'p> Work<'p> {
             }
             Shared::Unreachable => refused("share_unreachable"),
         }
+    }
+
+    /// What the device `found` lists holds of cluster `cluster` on endpoint
+    /// `endpoint` now, asked of the device itself: each attribute it gives,
+    /// as it sends it, or why there are none. Any cluster, one Jadpo has no
+    /// type for among them, so a maker's own can be looked at.
+    async fn read(&self, held: &Held<'_>, found: &Json, endpoint: u16, cluster: u32) -> Json {
+        let refused = |code: &str| json!({ "refused": code, "device": found });
+        let paired = match self.paired(held, found).await {
+            Ok(paired) => paired,
+            Err(refusal) => return refusal,
+        };
+        let ask = matter::Ask::Read { endpoint, cluster };
+        match held.controller.ask(paired.node, ask, READ_WITHIN_MS).await {
+            matter::Answered::Attributes(attributes) => {
+                let attributes: Vec<Json> = attributes
+                    .iter()
+                    .map(|(id, value)| json!({ "id": id, "value": sent(value) }))
+                    .collect();
+                json!({ "read": {
+                    "device": found,
+                    "endpoint": endpoint,
+                    "cluster": cluster,
+                    "attributes": attributes,
+                }})
+            }
+            matter::Answered::Status(status) => {
+                json!({ "refused": "read_refused", "device": found, "status": status })
+            }
+            matter::Answered::Done | matter::Answered::Unreachable | matter::Answered::Lost => {
+                refused("read_unanswered")
+            }
+        }
+    }
+
+    /// The paired device `found` lists, one that may be asked something, or
+    /// the refusal that answers its operator.
+    async fn paired(&self, held: &Held<'_>, found: &Json) -> Result<super::commands::Found, Json> {
+        let refused = |code: &str| json!({ "refused": code, "device": found });
+        let Some(device) = found["device_id"]
+            .as_str()
+            .and_then(crate::http::magic_links::parse_uuid)
+        else {
+            return Err(refused("device_unknown"));
+        };
+        let ctx = self.ctx();
+        let paired = match super::commands::find(&ctx, held, &device).await {
+            Ok(Some(paired)) => paired,
+            // One still pairing, or being removed.
+            Ok(None) => return Err(refused("not_paired")),
+            Err(error) => {
+                return Err(json!({
+                    "refused": "store",
+                    "message": crate::deployable::store_error(&error),
+                }));
+            }
+        };
+        if paired.simulated {
+            return Err(refused("simulated"));
+        }
+        if paired.revoked || held.controller.is_revoked(paired.node) {
+            return Err(refused("revoked"));
+        }
+        Ok(paired)
     }
 
     /// Every device on the fabric, as an operator is told of it.
@@ -2047,6 +2117,19 @@ impl<'p> Work<'p> {
                 // `say` wipes the line once it is sent.
                 let _ = (request.say)(answer);
             }
+            Asked::Read {
+                ref device,
+                endpoint,
+                cluster,
+            } => {
+                let devices = self.every(&held).await;
+                let answer = match named(&devices, device) {
+                    Named::One(found) => self.read(&held, found, endpoint, cluster).await,
+                    Named::None => json!({ "refused": "device_unknown" }),
+                    Named::Several => json!({ "refused": "device_ambiguous" }),
+                };
+                let _ = (request.say)(answer.to_string());
+            }
             Asked::Log {
                 since,
                 ref device,
@@ -2112,6 +2195,37 @@ impl<'p> Work<'p> {
                 let _ = (request.say)(answer.to_string());
             }
         }
+    }
+}
+
+/// How long `jadpo matter read` waits for a device: one asleep on a battery
+/// answers only as it next wakes.
+const READ_WITHIN_MS: u64 = 30_000;
+
+/// `value` as a device sent it, in JSON: a structure's fields by their tags,
+/// and bytes in hexadecimal after `0x`.
+fn sent(value: &matter::Element) -> Json {
+    use matter::Element;
+    match value {
+        Element::Null => Json::Null,
+        Element::Bool(flag) => json!(flag),
+        Element::Signed(number) => json!(number),
+        Element::Unsigned(number) => json!(number),
+        Element::Float(number) => json!(number),
+        Element::Text(text) => json!(text),
+        Element::Bytes(bytes) => {
+            let mut text = String::from("0x");
+            for byte in bytes {
+                text.push_str(&format!("{byte:02X}"));
+            }
+            json!(text)
+        }
+        Element::Struct(fields) => fields
+            .iter()
+            .map(|(tag, value)| (tag.to_string(), sent(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Element::List(items) => items.iter().map(sent).collect(),
     }
 }
 

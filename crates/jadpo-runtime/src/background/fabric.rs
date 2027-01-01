@@ -292,6 +292,13 @@ pub enum Asked {
     /// `jadpo matter share <device>`: open its pairing window for this
     /// many minutes.
     Share { device: String, minutes: u16 },
+    /// `jadpo matter read <device> <endpoint> <cluster>`: what the device
+    /// holds of any cluster now, by Matter's numbers.
+    Read {
+        device: String,
+        endpoint: u16,
+        cluster: u32,
+    },
     /// `jadpo matter log`: the entries sent from `since`, in milliseconds
     /// since 1970, newest first, of one device or one principal's.
     Log {

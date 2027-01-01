@@ -73,7 +73,7 @@ jadpo matter fabrics
 
 ```text output
 error: `fabrics` isn't something `jadpo matter` does
-  reason: It does `fabric`, `devices`, `pair`, `remove`, `share`, `log` or `simulate`.
+  reason: It does `fabric`, `devices`, `pair`, `remove`, `share`, `read`, `log` or `simulate`.
   next: Use `jadpo matter fabric` (agent)
   rule: cli.matter_arguments
   help: https://jadpo.dev/docs/errors/cli.matter_arguments

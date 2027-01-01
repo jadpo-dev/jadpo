@@ -102,6 +102,10 @@ pub const COMMANDS: &[crate::table::Value] = &[
         description: "Open a device's pairing window for another app",
     },
     crate::table::Value {
+        name: "read",
+        description: "Read a cluster of a device, as the device sends it",
+    },
+    crate::table::Value {
         name: "log",
         description: "Show the command log",
     },
@@ -125,6 +129,7 @@ pub fn matter(call: &Call) -> Reply {
         Some("devices") => crate::matter_devices::devices(call),
         Some("pair") => crate::matter_devices::pair(call),
         Some("remove") => crate::matter_devices::remove(call),
+        Some("read") => crate::matter_read::read(call),
         Some("log") => crate::matter_log::log(call),
         Some("simulate") => crate::matter_log::simulate(call),
         Some("share") => crate::matter_devices::share(call),
