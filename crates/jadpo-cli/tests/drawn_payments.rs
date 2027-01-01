@@ -776,17 +776,37 @@ impl Buyer<'_> {
         assert_eq!(heading(&self.page(order)), words);
     }
 
-    /// Waits for a message's work, which a host does after it answers.
-    fn soon_sees(&self, order: &str, words: &str) {
+    /// Waits for a message's work, which a host does after it answers. It may
+    /// be done between any two requests, so what an app is told meanwhile is
+    /// what the page said just before or says just after.
+    fn soon_sees(&self, order: &str, sees: &str) {
+        let asked = |accept: &str| {
+            let path = format!("/orders/{order}");
+            let answered = (self.send)("GET", &path, &[("accept", accept)], "");
+            assert_eq!(answered.status, 200, "{}", answered.body);
+            answered.body
+        };
+        let drawn = || heading(&asked("text/html")).replace("&#39;", "'");
+        let words = sees.replace("&#39;", "'");
         let from = Instant::now();
-        while heading(&self.page(order)) != words {
+        let mut before = drawn();
+        while before != words {
+            let told = asked(crate::page_quality::AS_DATA.1);
+            let told: serde_json::Value = serde_json::from_str(&told).expect("JSON");
+            let after = drawn();
+            assert!(
+                told["title"] == before.as_str() || told["title"] == after.as_str(),
+                "`{before}`, then {told}, then `{after}`"
+            );
             assert!(
                 from.elapsed() < Duration::from_secs(30),
-                "never `{words}`: {}",
-                self.page(order)
+                "never `{words}`: `{after}`"
             );
+            before = after;
             std::thread::sleep(Duration::from_millis(50));
         }
+        // Now that nothing moves it on, both say all of the same.
+        self.sees(order, sees);
     }
 
     /// Presses the only button on `html`, the order's page.
