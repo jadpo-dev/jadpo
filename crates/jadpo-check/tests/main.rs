@@ -104,6 +104,7 @@ mod lookups;
 mod magic_links;
 mod mail_packages;
 mod map_literals;
+mod maps;
 mod maths;
 mod matter;
 mod matter_calls;

@@ -152,6 +152,7 @@ fn the_list_is_every_section_the_area_pages_give() {
             "grants",
             "jadpo",
             "keeps",
+            "maps",
             "packages",
             "privacy",
             "publishing",
