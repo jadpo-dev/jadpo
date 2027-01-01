@@ -67,7 +67,7 @@ pub use bluetooth::Bluetooth;
 pub use controller::{
     Answered, Asking, Code, Config, Controller, Discriminator, Handle, Happening, Happenings,
     OnRadio, PairRequest, Removal, Reported, ShareRequest, Shared, SharingCode, Step, WINDOW_SECS,
-    Watch,
+    Watch, positions,
 };
 pub use device::{Description, DeviceReport, EndpointReport, Network};
 pub use fabric::{Fabric, FabricError, FabricSummary, RootKey, RootKeyError, new_fabric};

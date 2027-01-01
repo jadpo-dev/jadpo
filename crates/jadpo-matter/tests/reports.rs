@@ -8,12 +8,16 @@
 
 use std::time::{Duration, Instant};
 
-use jadpo_matter::{Controller, Happening, Reported, Watch};
+use jadpo_matter::positions::{ACROSS, AWAY, NUMBER, PEOPLE, POSITIONS};
+use jadpo_matter::{Controller, Happening, Reported, Tlv, Watch};
 
 use crate::controller::{Device, controller, has_node, paired};
 
 const PLUG: u64 = 0x21;
 const ON_OFF: u32 = 0x0006;
+
+/// How long a device is given to be asked something.
+const SOON: Duration = Duration::from_secs(60);
 
 /// The longest the devices here go without a report.
 const LONGEST: &str = "2";
@@ -22,6 +26,7 @@ fn watch(clusters: &[u32]) -> Watch {
     Watch {
         node_id: PLUG,
         clusters: clusters.to_vec(),
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 2_000,
     }
@@ -272,4 +277,75 @@ pub(crate) fn tempfile() -> std::path::PathBuf {
     ));
     std::fs::create_dir_all(&folder).expect("a folder for the device");
     folder
+}
+
+/// The people a report of positions lists.
+fn people(clusters: &[Reported]) -> Vec<(u64, i64, i64)> {
+    let [reported] = clusters else {
+        panic!("expected positions alone, got {clusters:?}")
+    };
+    assert_eq!((reported.endpoint, reported.cluster), (1, POSITIONS));
+    let [(PEOPLE, Tlv::List(people))] = reported.attributes.as_slice() else {
+        panic!("expected a list of people, got {reported:?}")
+    };
+    people
+        .iter()
+        .map(
+            |person| match [NUMBER, ACROSS, AWAY].map(|field| person.field(field)) {
+                [
+                    Some(Tlv::Unsigned(number)),
+                    Some(Tlv::Signed(across)),
+                    Some(Tlv::Signed(away)),
+                ] => (*number, *across, *away),
+                other => panic!("expected a person, got {other:?}"),
+            },
+        )
+        .collect()
+}
+
+/// A sensor watched for where people are is asked to say it, and says it
+/// again once it has been started again; what it said before it was asked
+/// this time isn't news.
+#[test]
+fn a_sensor_watched_for_positions_is_asked_for_them_and_says_who_is_where() {
+    let folder = tempfile();
+    let kept = folder.join("device");
+    let kept = kept.to_str().expect("a path that is text");
+    let flags = ["--max-interval", LONGEST, "--keep", kept];
+    let mut sensor = Device::start("presence_sensor", &flags);
+    let ours = controller(true);
+    let said = paired(&ours, &sensor, PLUG).description;
+    let positions: Vec<(u16, u32)> = said
+        .endpoints
+        .iter()
+        .flat_map(|endpoint| endpoint.clusters.iter().map(|id| (endpoint.number, *id)))
+        .filter(|(_, id)| jadpo_matter::positions::is_source(*id))
+        .collect();
+    assert_eq!(positions.len(), 1, "{said:?}");
+    assert!(ours.watch(Watch {
+        positions: positions.clone(),
+        ..watch(&[])
+    }));
+    let (clusters, _) = report(&ours);
+    assert_eq!(clusters, Vec::new(), "nobody has been placed yet");
+    assert!(sensor.said("locating", SOON).is_some(), "it is asked");
+
+    sensor.tell("people 4,-231,667 0,141,108", "people");
+    let (clusters, _) = report(&ours);
+    assert_eq!(people(&clusters), [(0, 141, 108), (4, -231, 667)]);
+    sensor.tell("people", "people");
+    let (clusters, _) = report(&ours);
+    assert_eq!(people(&clusters), []);
+
+    drop(sensor);
+    assert_eq!(
+        next(&ours, Duration::from_secs(120)),
+        Some(Happening::Unreachable { node_id: PLUG })
+    );
+    let mut sensor = Device::start("presence_sensor", &flags);
+    report(&ours);
+    assert!(sensor.said("locating", SOON).is_some(), "it is asked");
+    sensor.tell("people 1,5,-6", "people");
+    let (clusters, _) = report(&ours);
+    assert_eq!(people(&clusters), [(1, 5, -6)]);
 }

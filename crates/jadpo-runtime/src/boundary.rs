@@ -1033,11 +1033,14 @@ pub(crate) fn confirm_erased(ctx: &mut Ctx<'_>, erased: Vec<Erased>) {
 /// (area 5, "The running app keeps caches current"; chunk Q9), before its
 /// response goes.
 pub(crate) async fn cleared(ctx: &Ctx<'_>, clears: &[jadpo_std::caches::Clear]) {
-    if clears.is_empty() {
+    if !crate::parts::CACHES || clears.is_empty() {
         return;
     }
     let now = crate::steps::wall(ctx);
-    crate::caches::clear(ctx.host(), &crate::caches::merged(clears), now).await;
+    crate::boxed(|| async {
+        crate::caches::clear(ctx.host(), &crate::caches::merged(clears), now).await;
+    })
+    .await;
 }
 
 /// Leaves the deliveries of what a committed action emitted for the

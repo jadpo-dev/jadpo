@@ -556,6 +556,149 @@ fn the_rigs_devices_report_as_events() {
     drop(dev);
 }
 
+/// A presence and light sensor: someone coming and going is an event each,
+/// and so is the light, a dark room told from no reading; its hold time and
+/// sensitivity are written and read back. One paired by a release that knew
+/// none of its clusters is known by them once it answers, not paired again,
+/// and its record reads before that.
+#[test]
+fn a_presence_sensor_reports_and_one_an_earlier_release_paired_does_too() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let Some(url) = timescale_database("matter-presence") else {
+        return;
+    };
+    let root = project("presence");
+    let kept = root.join("sensor.device");
+    let kept = kept.to_str().expect("a path that is text").to_string();
+    let dev = holding(&root, &url);
+    let flags = ["--max-interval", LONGEST, "--keep", &kept];
+    let mut device = Device::start("presence_sensor", &flags);
+    let sensor = pair(&root, &url, &device, "hall");
+    let any = |_: &Value| true;
+    let presence = |after: usize| change(&dev, &url, ("OccupancySensing", &sensor, after), any);
+    let light = |after: usize| change(&dev, &url, ("IlluminanceMeasurement", &sensor, after), any);
+
+    let asked = device.said("locating");
+    let first = presence(0);
+    assert_eq!(first["state"]["occupancy"], json!([]), "{first}");
+    assert_eq!(first["state"]["hold_time_limits"]["hold_time_max"], "PT5M");
+    let first = light(0);
+    assert_eq!(quantity(&first["state"]["measured_value"], "lx"), 100.0);
+    assert_eq!(first["endpoint"]["number"], 2, "{first}");
+
+    device.tell("occupied 1", "occupied");
+    let there = presence(1);
+    assert_eq!(there["state"]["occupancy"], json!(["occupied"]), "{there}");
+    assert_eq!(changed(&there), ["occupancy"]);
+    device.tell("occupied 0", "occupied");
+    assert_eq!(presence(2)["state"]["occupancy"], json!([]));
+
+    // Where people are, from the sensor's own way of saying it.
+    let place = |person: &Value| {
+        assert_eq!(person["across"]["unit"], "metre", "{person}");
+        (
+            person["number"].as_i64().expect("a number"),
+            quantity(&person["across"], "metre"),
+            quantity(&person["away"], "metre"),
+        )
+    };
+    assert_eq!(asked, 3_600, "it is asked for as long as it may be");
+    device.tell("people 4,-231,667 0,141,100", "people");
+    let placed = events(&url, "PositionsChanged", 1, SOON);
+    assert_eq!(placed[0]["endpoint"]["device_id"], sensor.as_str());
+    assert_eq!(placed[0]["endpoint"]["number"], 1);
+    let people = placed[0]["people"].as_array().expect("people");
+    let people: Vec<_> = people.iter().map(place).collect();
+    assert_eq!(people, [(0, 1.41, 1.0), (4, -2.31, 6.67)]);
+    // The same again isn't news, and no one is an empty list.
+    device.tell("people 0,141,100 4,-231,667", "people");
+    std::thread::sleep(Duration::from_secs(2));
+    device.tell("people", "people");
+    let placed = events(&url, "PositionsChanged", 2, SOON);
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    assert_eq!(placed[1]["people"], json!([]));
+
+    // Too dark to measure is 0 lux, and no reading is none.
+    device.tell("light 0", "light");
+    let dark = light(1);
+    assert_eq!(quantity(&dark["state"]["measured_value"], "lx"), 0.0);
+    device.tell("light -1", "light");
+    assert!(light(2)["state"]["measured_value"].is_null());
+
+    for setting in ["hold", "sense"] {
+        let set = dev.send("POST", &format!("/sensors/{sensor}/{setting}"), &[], "");
+        assert_eq!(set.status, 204, "{}\n{}", set.text(), dev.log());
+    }
+    let read = |cluster: &str, attribute: &str| -> Value {
+        let read: Value = serde_json::from_str(&ran(
+            &root,
+            &["matter", "read", "hall", "1", cluster, attribute, "--json"],
+        ))
+        .expect("JSON");
+        read["data"]["attributes"][0]["value"].clone()
+    };
+    assert_eq!(read("occupancy_sensing", "hold_time"), 30);
+    assert_eq!(read("0x0080", "0"), 2);
+    let shown = ran(&root, &["matter", "read", "hall", "1", "occupancy_sensing"]);
+    assert!(shown.contains("hold_time_limits"), "{shown}");
+    assert!(shown.contains("feature_map"), "{shown}");
+    let none = jadpo(&root, &["matter", "read", "hall", "1", "on_off"], false);
+    assert_eq!(none.code, 1, "{}", none.stdout);
+    assert!(none.stderr.contains("no such cluster"), "{}", none.stderr);
+
+    // As an earlier release kept it: its clusters by number alone.
+    drop(dev);
+    drop(device);
+    let known = "SELECT record::text FROM jadpo_matter_devices";
+    let mut record: Value =
+        serde_json::from_str(&crate::deployable::rows(&url, known)[0][0]).expect("its record");
+    for endpoint in record["endpoints"].as_array_mut().expect("its endpoints") {
+        for cluster in endpoint["clusters"].as_array_mut().expect("its clusters") {
+            let number = match cluster.as_str() {
+                Some("occupancy_sensing") => 0x0406,
+                Some("illuminance_measurement") => 0x0400,
+                Some("boolean_state_configuration") => 0x0080,
+                _ => continue,
+            };
+            *cluster = json!({"tag": "other", "value": number});
+        }
+        let features = endpoint["features"].as_object_mut().expect("its features");
+        for name in [
+            "occupancy_sensing",
+            "illuminance_measurement",
+            "boolean_state_configuration",
+        ] {
+            assert!(features.remove(name).is_some(), "{name}");
+        }
+    }
+    crate::deployable::rows(
+        &url,
+        &format!(
+            "WITH kept AS (UPDATE jadpo_matter_devices SET record = '{record}' RETURNING 1), gone AS (DELETE FROM jadpo_matter_state RETURNING 1) SELECT count(*)::text FROM kept"
+        ),
+    );
+    let before = changes(&url, "OccupancySensing", &sensor).len();
+    let dev = holding(&root, &url);
+    let seen = dev.send("GET", &format!("/sensors/{sensor}"), &[], "");
+    assert_eq!(seen.status, 200, "{}\n{}", seen.text(), dev.log());
+    assert_eq!(seen.json(), json!({"parts": 2}));
+    let mut device = Device::start("presence_sensor", &flags);
+    device.said("locating");
+    let known = events(&url, "DeviceChanged", 1, SOON);
+    let endpoint = &known[0]["device"]["endpoints"][0];
+    assert_eq!(endpoint["features"]["occupancy_sensing"], json!(["radar"]));
+    change(&dev, &url, ("OccupancySensing", &sensor, before), any);
+    device.tell("occupied 1", "occupied");
+    let there = change(&dev, &url, ("OccupancySensing", &sensor, before + 1), any);
+    assert_eq!(there["state"]["occupancy"], json!(["occupied"]), "{there}");
+    device.tell("people 1,-5,70", "people");
+    let placed = events(&url, "PositionsChanged", 3, SOON);
+    let one = placed[2]["people"].as_array().expect("people");
+    assert_eq!(one.iter().map(place).collect::<Vec<_>>(), [(1, -0.05, 0.7)]);
+}
+
 /// A simulated device reports as one on the network does: what it is as
 /// it joins, then each change a command makes, and nothing for a command
 /// that changes nothing.

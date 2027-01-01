@@ -86,6 +86,7 @@ fn a_device_disowned_by_an_unsigned_answer_is_unreachable_and_never_left() {
     let watch = Watch {
         node_id: 0x21,
         clusters: vec![0x0006],
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 2_000,
     };
@@ -137,6 +138,7 @@ fn a_device_reporting_without_end_is_dropped_and_holds_no_other_up() {
     let watch = |node_id, cluster| Watch {
         node_id,
         clusters: vec![cluster],
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 2_000,
     };

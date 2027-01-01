@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each light sensor.
+subscriber hear_light_levels {
+    on: Matter.IlluminanceMeasurement.Changed
+    run: note_part(event.endpoint)
+}

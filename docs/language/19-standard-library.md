@@ -13836,7 +13836,8 @@ The connection's call groups are the clusters' names in snake case,
 | A percentage, whole, in halves or in hundredths, as a battery's charge or a relative humidity | `Percentage` |
 | A time in tenths of a second, seconds, minutes or milliseconds | `Duration` |
 | A time since the epoch | `Instant` |
-| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in hertz or millihertz, a pressure or an illuminance | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A power in milliwatts, an energy in milliwatt-hours, a voltage in millivolts, a current in milliamperes, a frequency in hertz or millihertz, or a pressure | `Power`, `Energy`, `Voltage`, `Current`, `Frequency`, `Pressure`, `Illuminance`, converted from the unit the specification gives |
+| A light level, sent as 10,000 times the base-10 logarithm of its lux, plus 1 | `Illuminance`, in lux to the nearest thousandth. `0lx` is a light too low for the sensor to measure, and `none` no reading |
 | A reactive or apparent power or energy, in millivolt-amperes (reactive) or their hours | `Int`, in the specification's unit, which Jadpo has no quantity for |
 | An endpoint's number | `Matter.EndpointNumber`, an `Int` from 0 to 65534 |
 | A character string | `Text`, with its maximum length |
@@ -13866,6 +13867,8 @@ radiator valves most homes have:
 | A plug that meters what it powers | `electrical_sensor`, beside the plug's own | `ElectricalPowerMeasurement`, `ElectricalEnergyMeasurement` or both, and `PowerTopology` |
 | A thermostat, or a radiator valve | `thermostat` | `Thermostat`, and often `ThermostatUserInterfaceConfiguration` |
 | A temperature or humidity sensor | `temperature_sensor`, `humidity_sensor` | `TemperatureMeasurement`, `RelativeHumidityMeasurement` |
+| A presence sensor, whether by radar, passive infrared or another way | `occupancy_sensor` | `OccupancySensing`, and often `BooleanStateConfiguration` for its sensitivity |
+| A light sensor | `light_sensor` | `IlluminanceMeasurement` |
 | Anything on batteries | `power_source` | `PowerSource` |
 
 A device can have several types, each on its own endpoint, a numbered part of
@@ -13899,6 +13902,9 @@ batteries, so it has `PowerSource` too, and on Thread.
 | `Matter.ThermostatUserInterfaceConfiguration` | `temperature_display_mode`, `keypad_lockout`, `schedule_programming_visibility` | Writes each |
 | `Matter.TemperatureMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as a `Temperature`, `tolerance` as a `TemperatureDifference` | None |
 | `Matter.RelativeHumidityMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` and `tolerance` as a `Percentage` | None |
+| `Matter.IlluminanceMeasurement` | `measured_value`, `min_measured_value`, `max_measured_value` as an `Illuminance`, `tolerance`, `light_sensor_type` | None |
+| `Matter.OccupancySensing` | `occupancy`, a `Set` that holds `occupied` while someone is there; `occupancy_sensor_type` and `occupancy_sensor_types`; `hold_time` as a `Duration`, how long the sensor waits after it last senses someone before it says no one is there, and `hold_time_limits`; and the older `pir_`, `ultrasonic_` and `physical_contact_` delays and thresholds | Writes `hold_time`, the delays and the thresholds |
+| `Matter.BooleanStateConfiguration` | `current_sensitivity_level`, from 0, the least sensitive, `supported_sensitivity_levels`, how many there are, and `default_sensitivity_level`; `alarms_active`, `alarms_suppressed`, `alarms_enabled`, `alarms_supported`, `sensor_fault` | `suppress_alarm`, `enable_disable_alarm`; writes `current_sensitivity_level` |
 | `Matter.PowerSource` | `status`, `order`, `description`, `endpoint_list`; when wired, `wired_present`, the `wired_` voltages, frequency and currents, `wired_current_type` and `active_wired_faults`; on batteries, `bat_percent_remaining` as a `Percentage`, `bat_voltage` as a `Voltage`, `bat_time_remaining`, `bat_charge_level`, `bat_present`, the replacement attributes, the designations and chemistry, `bat_capacity`, `bat_quantity`, the charging attributes and the faults | None |
 
 **A thermostat's presets and schedules** can be read, and you make one active
@@ -13913,7 +13919,9 @@ entity](05-data.md#time-series-entities-on-timescaledb).
 **Every type has a page in `jadpo help`,** with its attributes' units, limits
 and defaults. `jadpo help Matter.Thermostat.State` lists every attribute above,
 and `jadpo help Matter.Thermostat.SystemMode` each mode with its number.
-Attributes a maker defines outside the specification can't be read.
+An app can't read attributes a maker defines outside the specification.
+[`jadpo matter read`](14-tooling.md#jadpo-matter) shows you what a device holds
+of them.
 
 ### When the specification grows
 

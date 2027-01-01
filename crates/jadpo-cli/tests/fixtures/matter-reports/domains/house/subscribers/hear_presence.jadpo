@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears each presence sensor.
+subscriber hear_presence {
+    on: Matter.OccupancySensing.Changed
+    run: note_part(event.endpoint)
+}

@@ -48,7 +48,7 @@ tooling = [
 native_only = ["jadpo-host-native", "jadpo-matter", "jadpo-thread"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -234,14 +234,11 @@ x509-parser = { version = "=0.16.0", default-features = false }
 # passkey ceremonies (area 8): RustCrypto's `rsa`, its latest stable
 # release, and `p256`, in jadpo-value to verify. Neither hashes for us: the
 # signed input is hashed once with the `sha2` above and checked as a
-# prehash, so `rsa`'s older `digest` isn't used. No default features: no
+# prehash. `pkcs1v15` is the padding RS256 uses. No default features: no
 # `std`, so no `getrandom`, and both build for wasm32. jadpo-runtime's
 # `testing` signs with `p256` for the test authenticator, its nonces
-# RFC 6979's, so it needs no generator either. RUSTSEC-2023-0071 (Marvin), open
-# against every `rsa` release, leaks a private key through the timing of
-# decryption and signing; verifying holds no private key, so it is not
-# reached.
-rsa = { version = "=0.9.10", default-features = false }
+# RFC 6979's, so it needs no generator either.
+rsa = { version = "=0.10.0", default-features = false, features = ["pkcs1v15"] }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }
 # gzip for the file helpers' reads given `max_unpacked_size:` (area 12,
 # "Batches: work over many items"; jadpo-runtime, and jadpo-cli for a
@@ -376,7 +373,7 @@ rs-matter = { version = "=0.5.1", default-features = false, features = ["os", "r
 # Rust, where `bluer` links the C libdbus, which a static build and a
 # machine without BlueZ would then need. Its version is the one rs-matter
 # takes, named here for the adapter Jadpo picks itself.
-zbus = { version = "=5.19.2", default-features = false, features = ["async-io"] }
+zbus = { version = "=5.19.3", default-features = false, features = ["async-io"] }
 # On a Mac it is CoreBluetooth through btleplug (MIT, Apache-2.0 or
 # BSD-3-Clause), as rs-matter has no central there and Jadpo's own crates
 # hold no `unsafe`, which every call to CoreBluetooth needs. It runs on

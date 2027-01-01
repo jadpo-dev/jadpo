@@ -3,5 +3,8 @@ use house
 policy {
     actions: {
         house.switch_on: [Access.public]
+        house.read_sensor: [Access.public]
+        house.hold_presence: [Access.public]
+        house.sense_most: [Access.public]
     }
 }

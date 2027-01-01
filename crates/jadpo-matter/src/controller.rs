@@ -111,6 +111,7 @@ pub(crate) mod answers;
 mod happenings;
 mod joining;
 mod pase;
+pub mod positions;
 mod sharing;
 pub(crate) mod subscriptions;
 mod tries;
@@ -184,9 +185,13 @@ const ROOT: u16 = 0;
 
 /// The clusters whose feature maps a record keeps: those `Matter.Cluster`
 /// names (area 19, "Matter types").
-pub const KNOWN_CLUSTERS: [u32; 10] = [
-    0x0006, 0x0008, 0x002F, 0x0090, 0x0091, 0x009C, 0x0201, 0x0204, 0x0402, 0x0405,
+pub const KNOWN_CLUSTERS: [u32; 13] = [
+    0x0006, 0x0008, 0x002F, 0x0080, 0x0090, 0x0091, 0x009C, 0x0201, 0x0204, 0x0400, 0x0402, 0x0405,
+    0x0406,
 ];
+
+/// The attribute every cluster gives its optional features in.
+const FEATURE_MAP: u32 = 0xFFFC;
 
 // ---------------------------------------------------------------------------
 // What the controller is given and says.
@@ -2283,56 +2288,44 @@ impl<C: Crypto> Node<'_, C> {
         number: u16,
         cluster: u32,
     ) -> Result<Option<u32>, Error> {
-        use rs_matter::dm::clusters::decl::{
-            electrical_energy_measurement::ElectricalEnergyMeasurementClient as _,
-            electrical_power_measurement::ElectricalPowerMeasurementClient as _,
-            level_control::LevelControlClient as _, on_off::OnOffClient as _,
-            power_source::PowerSourceClient as _, power_topology::PowerTopologyClient as _,
-            relative_humidity_measurement::RelativeHumidityMeasurementClient as _,
-            temperature_measurement::TemperatureMeasurementClient as _,
-            thermostat::ThermostatClient as _,
-            thermostat_user_interface_configuration::ThermostatUserInterfaceConfigurationClient as _,
+        let asked = self
+            .exchange(session)?
+            .read_with(|request| {
+                request
+                    .attr_requests()?
+                    .push()?
+                    .endpoint(number)?
+                    .cluster(cluster)?
+                    .attr(FEATURE_MAP)?
+                    .end()?
+                    .end()?
+                    .fabric_filtered(true)?
+                    .end()
+            })
+            .await;
+        let Ok(mut chunk) = asked else {
+            return Ok(None);
         };
-        let exchange = self.exchange(session)?;
-        let read = match cluster {
-            0x0006 => exchange.on_off().feature_map_read(number).await,
-            0x0008 => exchange.level_control().feature_map_read(number).await,
-            0x002F => exchange.power_source().feature_map_read(number).await,
-            0x0090 => {
-                exchange
-                    .electrical_power_measurement()
-                    .feature_map_read(number)
-                    .await
+        let mut read = Read::default();
+        loop {
+            match chunk.response() {
+                Ok(response) if read.add(&response).is_ok() => {}
+                _ => return Ok(None),
             }
-            0x0091 => {
-                exchange
-                    .electrical_energy_measurement()
-                    .feature_map_read(number)
-                    .await
+            match chunk.complete().await {
+                Ok(Some(next)) => chunk = next,
+                Ok(None) | Err(_) => break,
             }
-            0x009C => exchange.power_topology().feature_map_read(number).await,
-            0x0201 => exchange.thermostat().feature_map_read(number).await,
-            0x0204 => {
-                exchange
-                    .thermostat_user_interface_configuration()
-                    .feature_map_read(number)
-                    .await
-            }
-            0x0402 => {
-                exchange
-                    .temperature_measurement()
-                    .feature_map_read(number)
-                    .await
-            }
-            0x0405 => {
-                exchange
-                    .relative_humidity_measurement()
-                    .feature_map_read(number)
-                    .await
-            }
-            _ => return Ok(None),
+        }
+        let Answered::Attributes(attributes) = read.answered() else {
+            return Ok(None);
         };
-        Ok(read.ok())
+        Ok(attributes
+            .into_iter()
+            .find_map(|(id, value)| match (id, value) {
+                (FEATURE_MAP, Tlv::Unsigned(map)) => u32::try_from(map).ok(),
+                _ => None,
+            }))
     }
 
     /// Step 8: CASE with the device's new certificate, and

@@ -12,8 +12,10 @@
 //! on/off plug-in unit), `metering_plug` (a plug that is also an electrical
 //! sensor, its power and energy measured), `thermostat` (heating and
 //! cooling, on mains), `radiator_valve` (a heating-only thermostat on a
-//! battery) or `sensor` (a temperature sensor and a humidity sensor, an
-//! endpoint each).
+//! battery), `sensor` (a temperature sensor and a humidity sensor, an
+//! endpoint each) or `presence_sensor` (an occupancy sensor and a light
+//! sensor, an endpoint each, its hold time and sensitivity writable), which
+//! also says where people are as Aqara's sensors do, once it is asked.
 //!
 //! It prints one JSON line on stdout as it starts, with its port and its
 //! codes, and one each time its fabric table changes, so a test can see
@@ -38,6 +40,9 @@
 //! | `on`, `off` | Its switch is pressed: a light's or a plug's. | `{"on":true}` |
 //! | `temperature <n>` | Its room or its sensor is now at `n` hundredths of a degree. | `{"temperature":n}` |
 //! | `humidity <n>` | Its sensor now measures `n` hundredths of a percent. | `{"humidity":n}` |
+//! | `occupied <n>` | Its sensor finds someone, `1`, or no one, `0`. | `{"occupied":n}` |
+//! | `people [<number>,<across>,<away> …]` | Its sensor now places these people, in centimetres, and no others. It says so only while it has been asked to. | `{"people":n,"asked":true}` |
+//! | `light <n>` | Its light sensor now measures `n`, as Matter counts light; `-1` is no value. | `{"light":n}` |
 //! | `battery <n>` | Its battery is now at `n` half percents. | `{"battery":n}` |
 //! | `window` | Its pairing window opens again, for another controller. | `{"window":true}` |
 //! | `advertise` | It starts to advertise on the Bluetooth adapter it was given. | `{"advertising":true}` |
@@ -127,7 +132,9 @@ use core::pin::pin;
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicBool, AtomicI16, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{
+    AtomicBool, AtomicI16, AtomicI32, AtomicU8, AtomicU16, AtomicU32, Ordering,
+};
 
 use async_io::Async;
 use futures_lite::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -149,7 +156,12 @@ use rs_matter::dm::clusters::app::thermostat::{
     ThermostatHooks,
 };
 use rs_matter::dm::clusters::decl::basic_information as basic_cluster;
+use rs_matter::dm::clusters::decl::boolean_state_configuration as sensitivity_cluster;
 use rs_matter::dm::clusters::decl::globals::MeasurementTypeEnum;
+use rs_matter::dm::clusters::decl::illuminance_measurement as light_cluster;
+use rs_matter::dm::clusters::decl::occupancy_sensing::{
+    self as occupancy_cluster, OccupancyBitmap, OccupancySensorTypeBitmap, OccupancySensorTypeEnum,
+};
 use rs_matter::dm::clusters::decl::on_off as on_off_cluster;
 use rs_matter::dm::clusters::decl::operational_credentials as credentials_cluster;
 use rs_matter::dm::clusters::decl::power_source::{
@@ -172,8 +184,8 @@ use rs_matter::dm::clusters::wifi_diag::{WifiDiag, WirelessDiag};
 use rs_matter::dm::devices::test::{DAC_PRIVKEY, TEST_DEV_ATT, TEST_DEV_DET};
 use rs_matter::dm::devices::{
     DEV_TYPE_DIMMABLE_LIGHT, DEV_TYPE_ELECTRICAL_SENSOR, DEV_TYPE_HUMIDITY_SENSOR,
-    DEV_TYPE_ON_OFF_PLUG_IN_UNIT, DEV_TYPE_POWER_SOURCE, DEV_TYPE_TEMPERATURE_SENSOR,
-    DEV_TYPE_THERMOSTAT,
+    DEV_TYPE_LIGHT_SENSOR, DEV_TYPE_OCCUPANCY_SENSOR, DEV_TYPE_ON_OFF_PLUG_IN_UNIT,
+    DEV_TYPE_POWER_SOURCE, DEV_TYPE_TEMPERATURE_SENSOR, DEV_TYPE_THERMOSTAT,
 };
 use rs_matter::dm::endpoints;
 use rs_matter::dm::networks::wireless::{
@@ -181,9 +193,10 @@ use rs_matter::dm::networks::wireless::{
 };
 use rs_matter::dm::networks::{NetChangeNotif, SysNetifs};
 use rs_matter::dm::{
-    Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Dataver,
-    EVENT_DATA_TAG, Endpoint, HandlerContext, InvokeContext, InvokeReply, LifecycleOp,
-    MatchContext, Metadata, Node, ReadContext, ReadReply, Reply, WriteContext,
+    Access, Async as AsyncHandler, AsyncHandler as Handles, AttrChangeNotifier, Cluster, Command,
+    Dataver, EVENT_DATA_TAG, Endpoint, Event, EventEmitter as _, HandlerContext, InvokeContext,
+    InvokeReply, LifecycleOp, MatchContext, Metadata, Node, NonBlockingHandler, ReadContext,
+    ReadReply, Reply, WriteContext,
 };
 use rs_matter::error::{Error, ErrorCode};
 use rs_matter::im::{EventPriority, InteractionModel, InteractionModelState};
@@ -204,7 +217,9 @@ use rs_matter::utils::futures::{Coalesce, select4};
 use rs_matter::utils::init::InitMaybeUninit;
 use rs_matter::utils::sync::blocking::Mutex;
 use rs_matter::utils::timers::{Duration, Instant, Timer};
-use rs_matter::{BasicCommData, Matter, clusters, devices, root_endpoint, with};
+use rs_matter::{
+    BasicCommData, Matter, attributes, clusters, commands, devices, events, root_endpoint, with,
+};
 
 use static_cell::StaticCell;
 
@@ -220,6 +235,11 @@ static LOSE: AtomicU32 = AtomicU32::new(0);
 static TEMPERATURE: AtomicI16 = AtomicI16::new(0);
 static HUMIDITY: AtomicU16 = AtomicU16::new(4500);
 static BATTERY: AtomicU8 = AtomicU8::new(160);
+
+/// Whether its sensor finds someone, and the light it measures as Matter
+/// counts it, 100 lux until it is told another; -1 is no value.
+static OCCUPIED: AtomicBool = AtomicBool::new(false);
+static LIGHT: AtomicI32 = AtomicI32::new(20_001);
 
 /// A channel from the thread reading stdin to the device's own.
 type Line<T> = LazyLock<(async_channel::Sender<T>, async_channel::Receiver<T>)>;
@@ -242,6 +262,9 @@ static TOLD: Line<Told> = LazyLock::new(async_channel::unbounded);
 enum Told {
     /// An attribute changed, by its endpoint, cluster and id.
     Changed(u16, u32, u32),
+    /// The people it now places: each one's number, and how far across and
+    /// away.
+    People(Vec<(u8, i16, i16)>),
     /// To open its pairing window again.
     Window,
 }
@@ -265,6 +288,7 @@ enum Kind {
     Thermostat,
     RadiatorValve,
     Sensor,
+    PresenceSensor,
 }
 
 impl Kind {
@@ -276,6 +300,7 @@ impl Kind {
             "thermostat" => Kind::Thermostat,
             "radiator_valve" => Kind::RadiatorValve,
             "sensor" => Kind::Sensor,
+            "presence_sensor" => Kind::PresenceSensor,
             _ => return None,
         })
     }
@@ -288,6 +313,7 @@ impl Kind {
             Kind::Thermostat => "Virtual thermostat",
             Kind::RadiatorValve => "Virtual radiator valve",
             Kind::Sensor => "Virtual sensor",
+            Kind::PresenceSensor => "Virtual presence sensor",
         }
     }
 
@@ -298,6 +324,7 @@ impl Kind {
             Kind::Plug | Kind::MeteringPlug => DEV_TYPE_ON_OFF_PLUG_IN_UNIT.dtype,
             Kind::Thermostat | Kind::RadiatorValve => DEV_TYPE_THERMOSTAT.dtype,
             Kind::Sensor => DEV_TYPE_TEMPERATURE_SENSOR.dtype,
+            Kind::PresenceSensor => DEV_TYPE_OCCUPANCY_SENSOR.dtype,
         }
     }
 }
@@ -935,6 +962,72 @@ fn run(mut args: Args) -> Result<(), Error> {
             );
             device.serve(model, &ready)
         }
+        Kind::PresenceSensor => {
+            let node = Node {
+                endpoints: &[
+                    root_endpoint!(eth),
+                    Endpoint::new(
+                        PART,
+                        devices!(DEV_TYPE_OCCUPANCY_SENSOR),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            <Presence as occupancy_cluster::ClusterHandler>::CLUSTER,
+                            <Sensitivity as sensitivity_cluster::ClusterHandler>::CLUSTER,
+                            LOCATOR
+                        ),
+                    ),
+                    Endpoint::new(
+                        SECOND_PART,
+                        devices!(DEV_TYPE_LIGHT_SENSOR),
+                        clusters!(
+                            desc::DescHandler::CLUSTER,
+                            <LightMeter as light_cluster::ClusterHandler>::CLUSTER
+                        ),
+                    ),
+                ],
+            };
+            let model = (
+                node,
+                endpoints::EthSysHandlerBuilder::new()
+                    .netif_diag(&SysNetifs)
+                    .build(matter, rand)
+                    .chain(
+                        |e, c| e == PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == occupancy_cluster::FULL_CLUSTER.id,
+                        AsyncHandler(occupancy_cluster::HandlerAdaptor(Presence {
+                            dataver: Dataver::new_rand(&mut rand),
+                            hold_time: AtomicU16::new(HOLD_TIME),
+                        })),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == sensitivity_cluster::FULL_CLUSTER.id,
+                        AsyncHandler(sensitivity_cluster::HandlerAdaptor(Sensitivity {
+                            dataver: Dataver::new_rand(&mut rand),
+                            level: AtomicU8::new(SENSITIVITY),
+                        })),
+                    )
+                    .chain(
+                        |e, c| e == PART && c == LOCATOR.id,
+                        AsyncHandler(Locator {
+                            dataver: Dataver::new_rand(&mut rand),
+                        }),
+                    )
+                    .chain(
+                        |e, c| e == SECOND_PART && c == desc::DescHandler::CLUSTER.id,
+                        AsyncHandler(desc::DescHandler::new(Dataver::new_rand(&mut rand)).adapt()),
+                    )
+                    .chain(
+                        |e, c| e == SECOND_PART && c == light_cluster::FULL_CLUSTER.id,
+                        AsyncHandler(light_cluster::HandlerAdaptor(LightMeter {
+                            dataver: Dataver::new_rand(&mut rand),
+                        })),
+                    ),
+            );
+            device.serve(model, &ready)
+        }
     }
 }
 
@@ -1020,6 +1113,18 @@ impl<C: Crypto> Device<'_, C> {
                 match TOLD.1.recv().await {
                     Ok(Told::Changed(endpoint, cluster, attribute)) => {
                         im.notify_attr_changed(endpoint, cluster, attribute);
+                    }
+                    Ok(Told::People(people)) => {
+                        let asked = ASKED.load(Ordering::SeqCst);
+                        if asked {
+                            im.emit_event(PART, LOCATOR.id, LOCATED, EventPriority::Info, |tw| {
+                                located(tw, &people)
+                            })?;
+                        }
+                        println!(
+                            "{}",
+                            serde_json::json!({ "people": people.len(), "asked": asked })
+                        );
                     }
                     Ok(Told::Window) => {
                         im.open_basic_comm_window(MAX_COMM_WINDOW_TIMEOUT_SECS)?;
@@ -1873,6 +1978,41 @@ fn obey(kind: Kind, line: &str) -> Option<()> {
                 ),
             );
         }
+        "occupied" => {
+            let value: u8 = value?.parse().ok().filter(|value| *value <= 1)?;
+            OCCUPIED.store(value == 1, Ordering::SeqCst);
+            measured(
+                "occupied",
+                i64::from(value),
+                (
+                    PART,
+                    occupancy_cluster::FULL_CLUSTER.id,
+                    occupancy_cluster::AttributeId::Occupancy as u32,
+                ),
+            );
+        }
+        "people" => {
+            let mut people = Vec::new();
+            for person in value.into_iter().chain(words) {
+                let mut said = person.split(',').map(str::parse::<i16>);
+                let (number, across, away) = (said.next()?, said.next()?, said.next()?);
+                people.push((u8::try_from(number.ok()?).ok()?, across.ok()?, away.ok()?));
+            }
+            let _ = TOLD.0.try_send(Told::People(people));
+        }
+        "light" => {
+            let value: i32 = value?.parse().ok()?;
+            LIGHT.store(value, Ordering::SeqCst);
+            measured(
+                "light",
+                i64::from(value),
+                (
+                    SECOND_PART,
+                    light_cluster::FULL_CLUSTER.id,
+                    light_cluster::AttributeId::MeasuredValue as u32,
+                ),
+            );
+        }
         "battery" => {
             let value: u8 = value?.parse().ok()?;
             BATTERY.store(value, Ordering::SeqCst);
@@ -2540,6 +2680,272 @@ impl humidity_cluster::ClusterHandler for Hygrometer {
 
     fn max_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
         Ok(Nullable::some(10000))
+    }
+}
+
+/// How many seconds a presence sensor goes on saying someone is there once
+/// it finds no one, until it is written, and the least and most it takes.
+const HOLD_TIME: u16 = 10;
+const HOLD_TIMES: std::ops::RangeInclusive<u16> = 10..=300;
+
+/// A presence sensor's sensitivity until it is written, counted from 0, and
+/// how many levels it has.
+const SENSITIVITY: u8 = 1;
+const SENSITIVITIES: u8 = 3;
+
+/// A presence sensor's radar: no one there until it is told.
+struct Presence {
+    dataver: Dataver,
+    hold_time: AtomicU16,
+}
+
+impl occupancy_cluster::ClusterHandler for Presence {
+    const CLUSTER: Cluster<'static> = occupancy_cluster::FULL_CLUSTER
+        .with_revision(5)
+        .with_features(occupancy_cluster::Feature::RADAR.bits())
+        .with_attrs(with!(
+            required;
+            occupancy_cluster::AttributeId::HoldTime
+                | occupancy_cluster::AttributeId::HoldTimeLimits
+        ))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn occupancy(&self, _ctx: impl ReadContext) -> Result<OccupancyBitmap, Error> {
+        Ok(if OCCUPIED.load(Ordering::SeqCst) {
+            OccupancyBitmap::OCCUPIED
+        } else {
+            OccupancyBitmap::empty()
+        })
+    }
+
+    fn occupancy_sensor_type(
+        &self,
+        _ctx: impl ReadContext,
+    ) -> Result<OccupancySensorTypeEnum, Error> {
+        Ok(OccupancySensorTypeEnum::PIR)
+    }
+
+    fn occupancy_sensor_type_bitmap(
+        &self,
+        _ctx: impl ReadContext,
+    ) -> Result<OccupancySensorTypeBitmap, Error> {
+        Ok(OccupancySensorTypeBitmap::PIR)
+    }
+
+    fn hold_time(&self, _ctx: impl ReadContext) -> Result<u16, Error> {
+        Ok(self.hold_time.load(Ordering::SeqCst))
+    }
+
+    fn hold_time_limits<P: TLVBuilderParent>(
+        &self,
+        _ctx: impl ReadContext,
+        out: occupancy_cluster::HoldTimeLimitsStructBuilder<P>,
+    ) -> Result<P, Error> {
+        out.hold_time_min(*HOLD_TIMES.start())?
+            .hold_time_max(*HOLD_TIMES.end())?
+            .hold_time_default(HOLD_TIME)?
+            .end()
+    }
+
+    fn set_hold_time(&self, ctx: impl WriteContext, value: u16) -> Result<(), Error> {
+        if !HOLD_TIMES.contains(&value) {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        self.hold_time.store(value, Ordering::SeqCst);
+        ctx.notify_changed();
+        Ok(())
+    }
+}
+
+/// A presence sensor's sensitivity, writable.
+struct Sensitivity {
+    dataver: Dataver,
+    level: AtomicU8,
+}
+
+impl sensitivity_cluster::ClusterHandler for Sensitivity {
+    const CLUSTER: Cluster<'static> = sensitivity_cluster::FULL_CLUSTER
+        .with_revision(1)
+        .with_features(sensitivity_cluster::Feature::SENSITIVITY_LEVEL.bits())
+        .with_attrs(with!(
+            required;
+            sensitivity_cluster::AttributeId::CurrentSensitivityLevel
+                | sensitivity_cluster::AttributeId::SupportedSensitivityLevels
+                | sensitivity_cluster::AttributeId::DefaultSensitivityLevel
+        ))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn current_sensitivity_level(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(self.level.load(Ordering::SeqCst))
+    }
+
+    fn supported_sensitivity_levels(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(SENSITIVITIES)
+    }
+
+    fn default_sensitivity_level(&self, _ctx: impl ReadContext) -> Result<u8, Error> {
+        Ok(SENSITIVITY)
+    }
+
+    fn set_current_sensitivity_level(
+        &self,
+        ctx: impl WriteContext,
+        value: u8,
+    ) -> Result<(), Error> {
+        if value >= SENSITIVITIES {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        self.level.store(value, Ordering::SeqCst);
+        ctx.notify_changed();
+        Ok(())
+    }
+
+    fn handle_suppress_alarm(
+        &self,
+        _ctx: impl InvokeContext,
+        _request: sensitivity_cluster::SuppressAlarmRequest<'_>,
+    ) -> Result<(), Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+
+    fn handle_enable_disable_alarm(
+        &self,
+        _ctx: impl InvokeContext,
+        _request: sensitivity_cluster::EnableDisableAlarmRequest<'_>,
+    ) -> Result<(), Error> {
+        Err(ErrorCode::CommandNotFound.into())
+    }
+}
+
+/// A presence sensor's way of saying where people are: Aqara's
+/// OccupantLocation cluster, of which it has the command that asks for them
+/// and the event that lists them.
+const LOCATOR: Cluster<'static> = Cluster {
+    id: 0x115F_FC0C,
+    revision: 1,
+    feature_map: 0,
+    attributes: attributes!(),
+    commands: commands!(Command::new(SUBSCRIBE_LOCATION, None, Access::WO)),
+    events: events!(Event::new(LOCATED, Access::RV)),
+    with_attrs: with!(all),
+    with_cmds: with!(all),
+    with_events: with!(all),
+};
+const SUBSCRIBE_LOCATION: u32 = 0;
+const LOCATED: u32 = 0;
+
+/// Whether it has been asked where people are.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+struct Locator {
+    dataver: Dataver,
+}
+
+impl rs_matter::dm::Handler for Locator {
+    fn read(&self, ctx: impl ReadContext, reply: impl ReadReply) -> Result<(), Error> {
+        let Some(writer) = reply.with_dataver(self.dataver.get())? else {
+            return Ok(());
+        };
+        let attribute = ctx.attr();
+        if attribute.is_system() {
+            LOCATOR.read(attribute, writer)
+        } else {
+            Err(ErrorCode::AttributeNotFound.into())
+        }
+    }
+
+    fn invoke(&self, ctx: impl InvokeContext, _reply: impl InvokeReply) -> Result<(), Error> {
+        if ctx.cmd().cmd_id != SUBSCRIBE_LOCATION {
+            return Err(ErrorCode::CommandNotFound.into());
+        }
+        let seconds = ctx.data().structure()?.ctx(0)?.u16()?;
+        if seconds > 3_600 {
+            return Err(ErrorCode::ConstraintError.into());
+        }
+        ASKED.store(seconds > 0, Ordering::SeqCst);
+        println!("{}", serde_json::json!({ "locating": seconds }));
+        Ok(())
+    }
+
+    fn bump_dataver(&self, ctx: impl MatchContext) {
+        if ctx.cluster().is_none_or(|cluster| cluster == LOCATOR.id) {
+            self.dataver.changed();
+        }
+    }
+}
+
+impl NonBlockingHandler for Locator {}
+
+/// The event's fields: its list of people, each with what else the cluster
+/// says of them.
+fn located(mut tw: impl TLVWrite, people: &[(u8, i16, i16)]) -> Result<(), Error> {
+    tw.start_struct(&EVENT_DATA_TAG)?;
+    tw.start_array(&TLVTag::Context(0))?;
+    for (number, across, away) in people {
+        tw.start_struct(&TLVTag::Anonymous)?;
+        tw.u8(&TLVTag::Context(0), *number)?;
+        tw.i16(&TLVTag::Context(1), *across)?;
+        tw.i16(&TLVTag::Context(2), *away)?;
+        tw.u16(&TLVTag::Context(3), 0)?;
+        tw.u8(&TLVTag::Context(4), 1)?;
+        tw.bool(&TLVTag::Context(5), false)?;
+        tw.u8(&TLVTag::Context(6), 0)?;
+        tw.u8(&TLVTag::Context(7), 255)?;
+        tw.end_container()?;
+    }
+    tw.end_container()?;
+    Ok(tw.end_container()?)
+}
+
+/// A presence sensor's light meter.
+struct LightMeter {
+    dataver: Dataver,
+}
+
+impl light_cluster::ClusterHandler for LightMeter {
+    const CLUSTER: Cluster<'static> = light_cluster::FULL_CLUSTER
+        .with_revision(3)
+        .with_attrs(with!(required))
+        .with_cmds(with!())
+        .with_events(with!());
+
+    fn dataver(&self) -> u32 {
+        self.dataver.get()
+    }
+
+    fn dataver_changed(&self) {
+        self.dataver.changed();
+    }
+
+    fn measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(u16::try_from(LIGHT.load(Ordering::SeqCst))
+            .map_or_else(|_| Nullable::none(), Nullable::some))
+    }
+
+    fn min_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(Nullable::some(1))
+    }
+
+    fn max_measured_value(&self, _ctx: impl ReadContext) -> Result<Nullable<u16>, Error> {
+        Ok(Nullable::some(40_001))
     }
 }
 

@@ -1,0 +1,7 @@
+use house/actions { note_part }
+
+/// Hears how sensitive each sensor is.
+subscriber hear_sensitivity {
+    on: Matter.BooleanStateConfiguration.Changed
+    run: note_part(event.endpoint)
+}

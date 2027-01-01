@@ -482,22 +482,8 @@ pub fn run(
             _,
         ) => Err(Fault::Shape),
         // SHA-256 of bytes, or of text's UTF-8 (area 19, "A digest is `Bytes`").
-        // The geospatial measures (area 20, "Operations").
-        (Op::GeoDistance, [from, to]) => geo::distance(from, to),
-        (Op::GeoBearing, [from, to]) => geo::bearing(from, to),
-        (Op::GeoLength, [line]) => geo::length(line),
-        (Op::GeoArea, [shape]) => geo::area(shape),
-        (Op::GeoIntersects, [a, b]) => geo::intersects(a, b),
-        (Op::GeoContains, [a, b]) => geo::contains(a, b),
-        (Op::GeoWithin, [a, b, distance]) => geo::within(a, b, distance),
-        (Op::GeoWithin, [a, b]) => geo::within(a, b, &Value::None),
-        (Op::GeoCentroid, [shape]) => geo::centroid(shape),
-        (Op::GeoBoundingBox, [shape]) => geo::bounding_box(shape),
-        (Op::GeoFromGeojson, [text]) => geo::from_geojson(text),
-        (Op::GeoFromLatLng, [numbers]) => geo::from_lat_lng(numbers),
-        (Op::GeoFromLngLat, [numbers]) => geo::from_lng_lat(numbers),
-        (Op::GeoFromWkt, [text]) => geo::from_wkt(text),
-        (Op::GeoToWkt, [shape]) => geo::to_wkt(shape),
+        // The geospatial measures (area 20, "Operations"), which a Worker
+        // using none leaves out.
         (
             Op::GeoDistance
             | Op::GeoBearing
@@ -513,8 +499,14 @@ pub fn run(
             | Op::GeoFromLngLat
             | Op::GeoFromWkt
             | Op::GeoToWkt,
-            _,
-        ) => Err(Fault::Shape),
+            args,
+        ) => {
+            if jadpo_std::parts::GEO {
+                run_geo(op, args)
+            } else {
+                Err(Fault::Shape)
+            }
+        }
         (Op::HashSha256, [Value::Bytes(bytes)]) => Ok(bytes_value(&hash::sha256(bytes))),
         (Op::HashSha256, [Value::Text(text)]) => Ok(bytes_value(&hash::sha256(text.as_bytes()))),
         // An API key's or a bearer token's verifier, which is what is
@@ -607,6 +599,28 @@ fn written_in(locale: &Value, locales: Option<&LocalePlan>) -> Value {
             locale::value(locale::written_in(variant.ordinal, plan))
         }
         _ => locale.clone(),
+    }
+}
+
+/// `geo`'s operations.
+fn run_geo(op: Op, args: &[Value]) -> Result<Value, Fault> {
+    match (op, args) {
+        (Op::GeoDistance, [from, to]) => geo::distance(from, to),
+        (Op::GeoBearing, [from, to]) => geo::bearing(from, to),
+        (Op::GeoLength, [line]) => geo::length(line),
+        (Op::GeoArea, [shape]) => geo::area(shape),
+        (Op::GeoIntersects, [a, b]) => geo::intersects(a, b),
+        (Op::GeoContains, [a, b]) => geo::contains(a, b),
+        (Op::GeoWithin, [a, b, distance]) => geo::within(a, b, distance),
+        (Op::GeoWithin, [a, b]) => geo::within(a, b, &Value::None),
+        (Op::GeoCentroid, [shape]) => geo::centroid(shape),
+        (Op::GeoBoundingBox, [shape]) => geo::bounding_box(shape),
+        (Op::GeoFromGeojson, [text]) => geo::from_geojson(text),
+        (Op::GeoFromLatLng, [numbers]) => geo::from_lat_lng(numbers),
+        (Op::GeoFromLngLat, [numbers]) => geo::from_lng_lat(numbers),
+        (Op::GeoFromWkt, [text]) => geo::from_wkt(text),
+        (Op::GeoToWkt, [shape]) => geo::to_wkt(shape),
+        _ => Err(Fault::Shape),
     }
 }
 

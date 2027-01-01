@@ -381,26 +381,26 @@ impl Events<'_> {
         crate::read::kept_encoding(encoding)?;
         // Jadpo's own magic-link email, whose payload is the runtime's
         // (chunk 7.3b).
-        if event == jadpo_std::email::MAGIC_LINK_EMAIL {
+        if crate::parts::MAGIC_LINKS && event == jadpo_std::email::MAGIC_LINK_EMAIL {
             return crate::http::magic_links::read_payload(payload);
         }
         // Jadpo's own address-check email (area 15), the same.
-        if event == jadpo_std::email::PRIVACY_ADDRESS_CHECK_EMAIL {
+        if crate::parts::PRIVACY && event == jadpo_std::email::PRIVACY_ADDRESS_CHECK_EMAIL {
             return crate::http::privacy::read_payload(payload);
         }
         // A data request's step, whose payload is the runtime's too (area
         // 15, "Data requests").
-        if event == jadpo_std::privacy::STEP_EVENT {
+        if crate::parts::PRIVACY && event == jadpo_std::privacy::STEP_EVENT {
             return crate::http::privacy_steps::read_step(payload);
         }
         // A file held by no record, whose payload is the runtime's too
         // (chunk B3).
-        if event == jadpo_std::files::FILE_RELEASED {
+        if crate::parts::FILES && event == jadpo_std::files::FILE_RELEASED {
             return crate::files::read_released(payload);
         }
         // A record searched in an engine that changed, whose payload is the
         // runtime's too (area 16; chunk C4).
-        if event == jadpo_std::search::CHANGED {
+        if crate::parts::SEARCH && event == jadpo_std::search::CHANGED {
             return crate::search::read_payload(payload);
         }
         // An event sign-in publishes, whose payload is the runtime's too
@@ -415,7 +415,7 @@ impl Events<'_> {
         }
         // An erasure's event, whose payload is the runtime's too (area 15;
         // chunk P4c).
-        if event == jadpo_std::erasure::PERSON_ERASED_KEY {
+        if crate::parts::ERASURE && event == jadpo_std::erasure::PERSON_ERASED_KEY {
             return crate::erasure::read_payload(payload);
         }
         // A later run's arguments (area 12, "Running an action later";

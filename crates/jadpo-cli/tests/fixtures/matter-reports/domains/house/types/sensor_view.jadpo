@@ -1,0 +1,5 @@
+/// A sensor, as its record has it.
+type SensorView = Output {
+    /// How many parts it has.
+    parts: Int
+}

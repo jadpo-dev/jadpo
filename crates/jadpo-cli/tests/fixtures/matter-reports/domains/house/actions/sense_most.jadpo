@@ -1,0 +1,14 @@
+use app { home }
+use house/failures { SensorMissing, SensorOffline, SettingRefused }
+use house/actions { first_endpoint }
+
+/// Has a presence sensor be as sensitive as it goes.
+action sense_most(
+    device_id: Matter.DeviceId
+) fails SensorMissing, SensorOffline, SettingRefused -> Unit {
+    var endpoint: Matter.Endpoint = attempt first_endpoint(device_id)
+    attempt home.boolean_state_configuration.write_current_sensitivity_level(endpoint, 2) {
+        unreachable: SensorOffline
+        refused: SettingRefused
+    }
+}

@@ -11889,6 +11889,8 @@ application {
         home: {
             events: [
                 Matter.TemperatureMeasurement.Changed,
+                Matter.OccupancySensing.Changed,
+                Matter.PositionsChanged,
                 Matter.ElectricalPowerMeasurement.Changed
             ]
             min_interval: 10s
@@ -11936,6 +11938,7 @@ These events are about the devices themselves:
 | `Matter.DeviceChanged` | `device: Matter.Device` | A device's endpoints, names or software changed, as after an update |
 | `Matter.DeviceRemoved` | `device_id: Matter.DeviceId`, `reason: Matter.RemovalReason` | A device left the fabric ([Removing a device](#removing-a-device)) |
 | `Matter.ReachabilityChanged` | `device_id: Matter.DeviceId`, `reachable: Bool` | A device stopped answering, or answered again |
+| `Matter.PositionsChanged` | `endpoint: Matter.Endpoint`, `people: List<Matter.Position>`, `received_at: Instant` | The people a sensor can place moved, came or went ([Where people are](#where-people-are)) |
 
 A device is unreachable when its `max_interval` passes with no report and Jadpo
 can't reach it. Jadpo keeps trying, waiting one second at first and then up to
@@ -12004,7 +12007,149 @@ subscriber keep_readings {
 `measured_value` is optional, since a sensor may have no reading, so `match`
 handles both.
 
-A metering plug's power is a `Power`, and is kept in the same way:
+#### Presence and light
+
+A presence sensor reports `Matter.OccupancySensing.Changed`. Its `occupancy` is
+a set, which holds `occupied` while someone is there:
+
+`domains/climate/actions/keep_sighting.jadpo`:
+
+```jadpo check project=matter-readings file=domains/climate/actions/keep_sighting.jadpo
+use climate/entities { Sighting }
+
+/// Keeps whether someone is in view of a sensor.
+action keep_sighting(report: Matter.OccupancySensing.Changed) -> Unit {
+    Sighting.create {
+        set: {
+            endpoint: report.endpoint
+            seen_at: report.received_at
+            occupied: set.contains(
+                report.state.occupancy,
+                Matter.OccupancySensing.Occupancy.occupied
+            )
+        }
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/entities/sighting.jadpo hidden
+/// Whether someone was in view of a sensor when it reported.
+entity Sighting {
+    id: Uuid
+    endpoint: Matter.Endpoint
+    seen_at: Instant
+    occupied: Bool
+    policy: {
+        create: [Access.system]
+        read: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/subscribers/keep_sightings.jadpo hidden
+use climate/actions { keep_sighting }
+
+/// Keeps what each presence sensor reports.
+subscriber keep_sightings {
+    on: Matter.OccupancySensing.Changed
+    run: keep_sighting(event)
+}
+```
+
+- **The sensor waits before it says no one is there,** for its `hold_time`.
+  Change it with `home.occupancy_sensing.write_hold_time(endpoint, 30s)`,
+  within its `hold_time_limits`.
+- **How sensitive it is** is `BooleanStateConfiguration`'s
+  `current_sensitivity_level`, on sensors that let you choose.
+- **A light sensor** reports `Matter.IlluminanceMeasurement.Changed`, its
+  `measured_value` an `Illuminance`. `0lx` means it is too dark for the sensor
+  to measure, and `none` that it has no reading.
+
+#### Where people are
+
+Some presence sensors also say where in the room each person is. List
+`Matter.PositionsChanged` in `events:`, and Jadpo asks every sensor on the
+connection that can say it. Matter 1.6 has no standard way to, so each maker's
+sensors use their own, which Jadpo turns into the same event:
+
+| `Matter.Position` field | Type | Holds |
+|---|---|---|
+| `number` | `Int` | The sensor's number for the person while it follows them |
+| `across` | `Length` | How far they are to one side of the sensor, or to the other when it is negative |
+| `away` | `Length` | How far they are out in front of it |
+
+`people` lists everyone the sensor places now, so its length is how many there
+are, and it is empty when there is no one. Jadpo has no areas of its own: your
+app decides what a position means. Here one keeps whether anyone is by the
+counter:
+
+`domains/climate/actions/keep_whereabouts.jadpo`:
+
+```jadpo check project=matter-readings file=domains/climate/actions/keep_whereabouts.jadpo
+use climate/entities { Whereabouts }
+
+/// Keeps how many people a sensor places, and whether any is by the counter:
+/// within a metre to either side of the sensor, and two to three and a half
+/// metres in front of it.
+action keep_whereabouts(report: Matter.PositionsChanged) -> Unit {
+    Whereabouts.create {
+        set: {
+            endpoint: report.endpoint
+            seen_at: report.received_at
+            head_count: list.count(report.people)
+            by_counter: list.any(
+                report.people,
+                person -> person.across >= -100cm and person.across <= 100cm and person.away >= 200cm and person.away <= 350cm
+            )
+        }
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/entities/whereabouts.jadpo hidden
+/// How many people a sensor placed, and whether any was by the counter.
+entity Whereabouts {
+    id: Uuid
+    endpoint: Matter.Endpoint
+    seen_at: Instant
+    head_count: Int
+    by_counter: Bool
+    policy: {
+        create: [Access.system]
+        read: [Access.authenticated]
+    }
+}
+```
+
+```jadpo check project=matter-readings file=domains/climate/subscribers/keep_all_whereabouts.jadpo hidden
+use climate/actions { keep_whereabouts }
+
+/// Keeps where each sensor says people are.
+subscriber keep_all_whereabouts {
+    on: Matter.PositionsChanged
+    run: keep_whereabouts(event)
+}
+```
+
+- **A number isn't an identity.** A sensor may give someone a new number, or
+  give theirs to someone else. Never decide who a person is by it.
+- **Expect people who aren't there.** Walls, glass and metal reflect a radar
+  sensor's signal, so it can place a second person where there is none. Don't
+  rely on one report for anything that matters.
+- **Placement decides how good positions are.** Mount the sensor at the height
+  and angle its maker gives, then walk the room and compare what you get with
+  where you were, which side is positive included.
+- **Each event is the latest,** at most one every `min_interval:`. Shorten it
+  to follow someone more closely.
+
+Jadpo knows the location cluster of Aqara's sensors, `0x115FFC0C`, as on the
+FP400. It was tried with one that wasn't mounted as its settings expect, and
+areas worked out from its positions haven't been tried on a real sensor.
+
+#### Keeping a plug's power
+
+A metering plug's power is a `Power`, and is kept in the same way as a
+temperature:
 
 `domains/energy/entities/power_reading.jadpo`:
 
@@ -13115,12 +13260,13 @@ Inside a package, its own names have nothing in front.
 | The WebSocket driver | Built ([The WebSocket driver](#the-websocket-driver)). |
 | The MQTT driver | Built ([The MQTT driver](#the-mqtt-driver)). |
 | The Matter connection and its fabric | Built ([Matter devices](#matter-devices)). |
-| Pairing and removing a Matter device on the network | Built, and tested with virtual devices: a light, a plug, a metering plug, a thermostat, a radiator valve, and a temperature and humidity sensor ([Pairing Matter devices](#pairing-matter-devices)). |
-| Matter device attestation | Partly built. All the checks are built, with the warning when a revocation list couldn't be read ([Attestation](#attestation)). Not done yet: trying them on a real certified device. |
+| Pairing and removing a Matter device on the network | Built, and tested with virtual devices: a light, a plug, a metering plug, a thermostat, a radiator valve, a temperature and humidity sensor, and a presence and light sensor ([Pairing Matter devices](#pairing-matter-devices)). |
+| Matter device attestation | Built. All the checks are built, with the warning when a revocation list couldn't be read, and tried on three real certified devices ([Attestation](#attestation)). |
 | Pairing a new Matter device over Bluetooth | Partly built. It works with a virtual device ([Pairing a new device](#pairing-a-new-device)). Not done yet: trying it with a real one, on a Mac with Apple's profile. |
 | Sharing a Matter device, and a fabric's new intermediate key | Built ([Sharing a device, and its access](#sharing-a-device-and-its-access)). |
 | Matter commands, reads and writes | Built ([Controlling Matter devices](#controlling-matter-devices)). |
 | Matter device reports | Built ([What devices report](#what-devices-report)). |
+| Where people are | Built, and tested with a virtual sensor ([Where people are](#where-people-are)). A real one's requests and answers were tried, but not areas worked out from its positions. |
 | Thread through a border router on the network | Built, and tested with OpenThread's border router and a simulated radio ([Through a border router on your network](#through-a-border-router-on-your-network)). |
 | A Thread radio of Jadpo's own | Built, and tested with OpenThread's simulated radio ([Through a radio of Jadpo's own](#through-a-radio-of-jadpos-own)). |
 | Jadpo as a Thread border router | Partly built ([Jadpo as a border router](#jadpo-as-a-border-router)). Not done yet: its security review, and a trial with a real radio and devices. |

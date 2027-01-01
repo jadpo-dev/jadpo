@@ -8,9 +8,11 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use jadpo_codegen::deployable::{Deployable, Drivers, Host, Stamp, workspace};
 use jadpo_codegen::{Error, Options, generate};
 use jadpo_db::{Database, File, Layout, Project};
 use jadpo_plan::Plan;
+use jadpo_std::parts::Part;
 
 use crate::syntax_examples as examples;
 
@@ -18,7 +20,8 @@ use crate::syntax_examples as examples;
 enum Went {
     /// It has errors, so nothing runs it.
     Unchecked,
-    Compiled,
+    /// Compiled, with the parts its Worker is built without.
+    Compiled(Vec<Part>),
     /// Refused: each form refused, with where.
     Refused(Vec<jadpo_codegen::Refusal>),
     Problem(String),
@@ -54,10 +57,69 @@ fn generated(files: &[(String, String)], options: &Options) -> Went {
     }
     let plan = Plan::build(&db, project);
     match std::panic::catch_unwind(|| generate(&plan, options)) {
-        Ok(Ok(_)) => Went::Compiled,
+        Ok(Ok(_)) => Went::Compiled(left_out(&plan)),
         Ok(Err(Error::Refused(refusals))) => Went::Refused(refusals),
         Ok(Err(error)) => Went::Problem(error.to_string()),
         Err(_) => Went::Problem("the generator panicked".into()),
+    }
+}
+
+/// The parts a Worker of `plan` is built without, as its manifest says.
+fn left_out(plan: &Plan) -> Vec<Part> {
+    let stores = BTreeMap::new();
+    let written = workspace(
+        plan,
+        &Deployable {
+            name: "api",
+            app: "corpus",
+            host: Host::Workers(Drivers::default()),
+            stamp: Stamp {
+                build: "b_000000000000",
+                commit: None,
+                modified: false,
+                compiler: "0.0.0",
+                target: "wasm",
+            },
+            stores: &stores,
+            runtime: "../crates",
+            toolchain: "",
+            lock: b"",
+        },
+    )
+    .expect("a Worker");
+    let manifest = String::from_utf8_lossy(&written.files["deployable/Cargo.toml"]).into_owned();
+    Part::ALL
+        .iter()
+        .copied()
+        .filter(|part| manifest.contains(&format!("\"{}\"", part.without())))
+        .collect()
+}
+
+/// What a project writes only where it uses `part`: found in its own
+/// source, so a use the plan and the compiler's search both miss is still
+/// caught.
+fn says(part: Part) -> &'static [&'static str] {
+    match part {
+        Part::Pages => &["\npage ", "\ncomponent "],
+        Part::Passkeys => &["passkey: {"],
+        Part::MagicLinks => &["magic_link: {"],
+        Part::SignInProviders => &["providers: ["],
+        Part::Grants => &["grants: {"],
+        Part::Privacy => &["\n    privacy: {"],
+        Part::OAuthProvider => &["oauth_provider: {", "oauth: {"],
+        Part::Mcp => &["mcp: {"],
+        Part::Emails => &["\nemail "],
+        Part::Batches => &["\nbatch "],
+        Part::Receiving => &["\nwebhook ", "\nqueue ", "receive: {"],
+        Part::Files => &["Driver.s3", "Driver.disk"],
+        Part::Erasure => &["erasure: {"],
+        Part::Search => &["Driver.typesense", "Driver.meilisearch"],
+        Part::Caches => &["\n        cache: {"],
+        Part::Redis => &["store: redis"],
+        Part::Telemetry => &["telemetry: {"],
+        Part::Analytics => &["analytics: true"],
+        Part::Geo => &["geo."],
+        Part::Markup => &[": Html", ": Markdown", ": RichText"],
     }
 }
 
@@ -100,12 +162,40 @@ fn every_corpus_project_is_compiled_or_refused_by_name() {
     // Each project refused, with the forms it is refused for.
     let mut refused_projects = Vec::new();
     let mut problems = Vec::new();
-    for (_, name, went) in went {
+    // How many projects leave each part out, and how many keep it.
+    let mut tallies: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    let mut wrongly = Vec::new();
+    for (at, name, went) in went {
         match went {
             Went::Unchecked => {}
-            Went::Compiled => {
+            Went::Compiled(without) => {
                 checked += 1;
                 compiled += 1;
+                let written: String = projects[at]
+                    .1
+                    .iter()
+                    .filter(|(path, _)| path.ends_with(".jadpo"))
+                    .map(|(_, text)| text.as_str())
+                    .collect();
+                for part in Part::ALL {
+                    let left = without.contains(part);
+                    let tally = tallies.entry(part.without()).or_insert((0, 0));
+                    if left {
+                        tally.0 += 1;
+                    } else {
+                        tally.1 += 1;
+                    }
+                    // A project that writes what only this part does; one with
+                    // no routes has nobody to sign in and nothing to count.
+                    let uses: Vec<&str> = says(*part)
+                        .iter()
+                        .copied()
+                        .filter(|word| written.contains(word))
+                        .collect();
+                    if left && !uses.is_empty() && written.contains("\nroutes ") {
+                        wrongly.push(format!("{name}: {} but writes {uses:?}", part.without()));
+                    }
+                }
             }
             Went::Refused(refusals) => {
                 checked += 1;
@@ -145,6 +235,20 @@ fn every_corpus_project_is_compiled_or_refused_by_name() {
         println!("  {project}");
     }
     assert!(compiled > 200, "no project compiled");
+    println!("parts, left out and kept: {tallies:#?}");
+    assert!(wrongly.is_empty(), "{}", wrongly.join("\n"));
+    // Most projects use few of them. The parts no project here uses are
+    // `deployable::a_worker_keeps_each_part_its_plan_names`'.
+    for (part, (left, _)) in &tallies {
+        assert!(*left > 0, "{part}: every project keeps it");
+    }
+    for part in [Part::Geo, Part::Markup] {
+        assert!(
+            tallies[part.without()].1 > 0,
+            "{part:?}: no project keeps it"
+        );
+    }
+    assert!(tallies.values().filter(|(_, kept)| *kept > 0).count() >= 10);
     assert!(
         refused_projects.is_empty(),
         "refused: {}",

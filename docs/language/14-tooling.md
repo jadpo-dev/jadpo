@@ -2828,6 +2828,7 @@ its devices, read its command log, and show the Thread network
 | `jadpo matter pair` | Pairs a device from its pairing code, asked at a hidden prompt |
 | `jadpo matter remove <device>` | Takes a device off the fabric; `--forget` for one that can't be reached |
 | `jadpo matter share <device>` | Opens a device's pairing window and prints a code, for another app |
+| `jadpo matter read <device> <endpoint> <cluster>` | What a device holds of any of its clusters now, as the device sends it |
 | `jadpo matter log` | The command log, newest first |
 | `jadpo matter simulate <device type>` | Adds a simulated device to `jadpo dev`'s fabric |
 | `jadpo thread` | The Thread radio and network; `dataset fetch <setting>` reads a border router's dataset |
@@ -2894,6 +2895,13 @@ command sends nothing.
   text, the one time either is shown
   ([Sharing a device, and its access](11-integrations.md#sharing-a-device-and-its-access)).
   A simulated device can't be shared, nor can a revoked one.
+- `read <device> <endpoint> <cluster>` asks the device for every attribute it
+  has of a cluster, or for one named after them, and changes nothing. A cluster
+  or attribute is given by its name, `occupancy_sensing`, or its number in
+  Matter, `0x0406` or `1030`, so it reads one Jadpo doesn't know too, such as
+  a maker's own. Each value is as the device sends it, a number in the
+  specification's own unit. A battery device may be asleep, so it waits up to
+  30 seconds. It can't read a simulated device or a revoked one.
 - `log` lists the command log's entries, newest first, the last day's by
   default: `--since` a while ago or a time in UTC, `--device` one
   device's, `--by` one person's id, `--follow` each entry once it has
@@ -2935,10 +2943,28 @@ $ jadpo matter log --device 4c1e77a0
 ✓ 3 commands  Desk lamp · since 24 h ago
 ```
 
+```text
+$ jadpo matter read 9b20d3f1 1 occupancy_sensing
+  attribute  name                    value
+  0x0000     occupancy               1
+  0x0001     occupancy_sensor_type   0
+  0x0002     occupancy_sensor_types  1
+  0x0003     hold_time               10
+  0x0004     hold_time_limits        {"0":10,"1":300,"2":10}
+  0xFFF8     generated_command_list  []
+  0xFFF9     accepted_command_list   []
+  0xFFFB     attribute_list          [0,1,2,3,4,65528,65529,65531,65532,65533]
+  0xFFFC     feature_map             32
+  0xFFFD     cluster_revision        5
+
+✓ Hall sensor  endpoint 1 · occupancy_sensing 0x0406 · 10 attributes
+```
+
 With `--json`:
 
 | Action | Gives |
 |---|---|
+| `read` | The `device`'s record, the `endpoint` and `cluster` by number, and `attributes`, each with its `id`, its `name`, `null` when it has none, and its `value`. A structure is an object by its fields' numbers, and bytes are in hexadecimal after `0x` |
 | `share` | The `code`, `qr_code`, `window_minutes` and whether it `replaced` an earlier code |
 | `devices` | Each device's record as `Matter.Device` gives it in JSON, with `reachable`, `last_report_at`, `disowned`, whether it says it no longer holds the fabric, `revocation`, `clear`, `unknown` or `revoked`, or `null` for one with no certificates, and `revoked_at` |
 | `log` | Each entry's `id`, `sent_at`, `principal`, `action`, `request_id`, `device_id`, `endpoint`, `cluster`, `command`, `fields` and `outcome`, with `more` when there are older ones |
@@ -5114,6 +5140,9 @@ each store's migrations, as a native binary is.
 - **What it links.** The package driver, which every Worker has; PostgreSQL's when the project keeps a
   database, since every deployable's tick reaches each store; SMTP's when the deployable reaches an
   SMTP connection; and no other.
+- **What it leaves out.** The parts of Jadpo the app uses none of, such as pages, passkeys, emails and
+  files, so an app pays in size only for what it uses. The first build after it starts using another
+  part takes about 40 seconds longer.
 - **Services.** It runs none and writes no `compose.yaml`. A connection to a package with `runs:` that
   it calls gives `host:`, where the service is hosted
   ([Services on Workers](11-integrations.md#services-on-workers)).
@@ -5313,7 +5342,8 @@ The `--json` data gives `wrangler`; the module's `path`, `bytes` and
 null; and every deployable's `per_instance`, each `connection` and its
 `max_concurrent`, empty except on a Worker that reaches a cap.
 
-Cloudflare's limits are 10 MB compressed on its paid plan and 1 second to start. These were measured
+Cloudflare's limits are 64 MiB uncompressed, on its free and paid plans alike, and 1 second to
+start. These were measured
 once, from one location, on 2026-11-04:
 
 | Worker | Upload | Gzipped | Start |

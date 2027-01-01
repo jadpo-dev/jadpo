@@ -120,6 +120,10 @@ pub struct Watch {
     /// The clusters whose reports are wanted, by id: none keeps only what
     /// the device says of itself, and whether it answers.
     pub clusters: Vec<u32>,
+    /// The endpoints that say where people are, each with the cluster it
+    /// says it by, one [`super::positions::is_source`] takes: none where
+    /// the app doesn't want it.
+    pub positions: Vec<(u16, u32)>,
     /// The least time between two reports, and the longest without one,
     /// which Matter counts in whole seconds: part of one counts as one.
     pub min_interval_ms: u64,
@@ -156,16 +160,22 @@ struct Gathered<'w> {
     /// The fabrics the device says it is leaving, by its own index of
     /// them.
     leaving: BTreeSet<u8>,
+    /// Whether where people are is wanted, and the last each endpoint said
+    /// of it.
+    positions: bool,
+    located: Vec<Reported>,
     taken: Taken,
 }
 
 impl<'w> Gathered<'w> {
-    fn new(wanted: &'w [u32]) -> Self {
+    fn new(wanted: &'w [u32], positions: bool) -> Self {
         Gathered {
             wanted,
             clusters: Vec::new(),
             places: BTreeMap::new(),
             leaving: BTreeSet::new(),
+            positions,
+            located: Vec::new(),
             taken: Taken::default(),
         }
     }
@@ -176,7 +186,7 @@ impl<'w> Gathered<'w> {
     fn add(&mut self, report: &ReportDataResp<'_>) -> Result<(), TooLong> {
         self.taken.piece()?;
         for event in report.event_reports.iter().flat_map(|events| events.iter()) {
-            if let Ok(EventResp::Data(event)) = event
+            if let Ok(EventResp::Data(event)) = &event
                 && event.path.cluster == Some(BASIC_INFORMATION)
                 && event.path.event == Some(LEAVE)
                 && let Ok(Tlv::Struct(fields)) = Tlv::read(&event.data)
@@ -185,6 +195,17 @@ impl<'w> Gathered<'w> {
                 && let Ok(index) = u8::try_from(*index)
             {
                 self.leaving.insert(index);
+            }
+            if self.positions
+                && let Ok(EventResp::Data(event)) = &event
+                && let (Some(endpoint), Some(cluster), Some(id)) =
+                    (event.path.endpoint, event.path.cluster, event.path.event)
+                && let Ok(data) = Tlv::read(&event.data)
+            {
+                self.taken.value(&data)?;
+                if let Some(located) = positions::report(endpoint, cluster, id, &data) {
+                    merge(&mut self.located, vec![located]);
+                }
             }
         }
         for report in report
@@ -252,8 +273,10 @@ impl<'w> Gathered<'w> {
     }
 
     fn whole(self) -> Whole {
+        let mut clusters = self.clusters;
+        clusters.extend(self.located);
         Whole {
-            clusters: self.clusters,
+            clusters,
             leaving: self.leaving,
         }
     }
@@ -272,7 +295,7 @@ pub(crate) fn fuzzed(
     wanted: &[u32],
     each: impl FnOnce(&mut dyn FnMut(&ReportDataResp<'_>) -> Option<()>) -> Option<()>,
 ) -> Option<(Vec<Reported>, Vec<u8>, Option<Description>)> {
-    let mut gathered = Gathered::new(wanted);
+    let mut gathered = Gathered::new(wanted, true);
     each(&mut |report| gathered.add(report).ok())?;
     let mut whole = gathered.whole();
     let mut identity = Identity::default();
@@ -415,6 +438,8 @@ impl Identity {
 struct Route {
     /// The clusters it is watched for.
     clusters: Vec<u32>,
+    /// Whether it is watched for where people are.
+    positions: bool,
     /// The subscription the device's task follows.
     current: Cell<Option<u32>>,
     /// Whether its task is subscribing now, so a report may name a
@@ -430,9 +455,10 @@ struct Route {
 }
 
 impl Route {
-    fn new(clusters: Vec<u32>) -> Route {
+    fn new(clusters: Vec<u32>, positions: bool) -> Route {
         Route {
             clusters,
+            positions,
             current: Cell::new(None),
             subscribing: Cell::new(false),
             turn: Cell::new(0),
@@ -619,7 +645,10 @@ impl<C: Crypto> Node<'_, C> {
                     self.ways.borrow_mut().forget(node_id);
                 }
                 if let Watching::Start(watch) = watching {
-                    let route = Rc::new(Route::new(watch.clusters.clone()));
+                    let route = Rc::new(Route::new(
+                        watch.clusters.clone(),
+                        !watch.positions.is_empty(),
+                    ));
                     routes.borrow_mut().insert(node_id, Rc::clone(&route));
                     let task: Task<'_> = Box::pin(self.watch(watch, route, &opening));
                     tasks.borrow_mut().push((node_id, task));
@@ -683,16 +712,18 @@ impl<C: Crypto> Node<'_, C> {
                     if index.is_none() {
                         index = self.index(node_id).await;
                     }
-                    if self
-                        .follow(
+                    let followed = select(
+                        pin!(self.follow(
                             (&watch, index),
                             &route,
                             &subscribed,
                             &mut identity,
                             &mut heard,
-                        )
-                        .await
-                    {
+                        )),
+                        pin!(self.ask_positions(&watch)),
+                    )
+                    .await;
+                    if matches!(followed, Either::First(true)) {
                         // A new session says whether it has.
                         leaving = true;
                         self.close(node_id).await;
@@ -833,6 +864,38 @@ impl<C: Crypto> Node<'_, C> {
             self.told(watch, untold);
         }
         leaving
+    }
+
+    /// Has the device say where people are, and go on saying it, for as
+    /// long as it is watched for that. One that refuses is asked again only
+    /// as often as one that doesn't.
+    async fn ask_positions(&self, watch: &Watch) {
+        if watch.positions.is_empty() {
+            return core::future::pending().await;
+        }
+        let node_id = watch.node_id;
+        loop {
+            let mut wait = positions::AGAIN;
+            for (endpoint, cluster) in &watch.positions {
+                let Some(asking) = positions::asking(*endpoint, *cluster) else {
+                    continue;
+                };
+                self.unless_removing(node_id).await;
+                let asked = self
+                    .bounded(STEP_SECS, async {
+                        send(self.reach(node_id).await?, node_id, &asking).await
+                    })
+                    .await;
+                match asked {
+                    Ok(Answered::Done) => {}
+                    Ok(Answered::Status(status)) => log::warn!(
+                        "matter: node {node_id:016X} refused to say where people are: status {status:#04x}"
+                    ),
+                    _ => wait = positions::RETRY,
+                }
+            }
+            Timer::after(embassy(wait)).await;
+        }
     }
 
     /// The index of this fabric among those the device holds.
@@ -1006,7 +1069,8 @@ impl<C: Crypto> Node<'_, C> {
                         .is_some_and(|current| Rc::ptr_eq(current, route))
             })
         };
-        let mut gathered = Gathered::new(&clusters);
+        let positions = route.as_ref().is_some_and(|route| route.positions);
+        let mut gathered = Gathered::new(&clusters, positions);
         let ends = Instant::now() + StdDuration::from_secs(REPORT_SECS);
         loop {
             let (id, more, quiet, fits) = {
@@ -1058,7 +1122,8 @@ impl<C: Crypto> Node<'_, C> {
                 }
                 (Some(route), Some(id)) => {
                     if !more {
-                        let whole = core::mem::replace(&mut gathered, Gathered::new(&clusters));
+                        let whole =
+                            core::mem::replace(&mut gathered, Gathered::new(&clusters, positions));
                         route.hand(id, whole.whole());
                     }
                     IMStatusCode::Success
@@ -1090,14 +1155,28 @@ async fn subscribe_on(
     everything: bool,
 ) -> Result<Option<(u32, StdDuration, Whole)>, Error> {
     let paths = paths(&watch.clusters, everything);
-    let leave = [EventPath {
+    let urgent = |path| EventPath {
         is_urgent: Some(true),
-        ..EventPath::from_gp(&GenericPath::new(
-            Some(ROOT),
-            Some(BASIC_INFORMATION),
-            Some(LEAVE),
-        ))
-    }];
+        ..EventPath::from_gp(&path)
+    };
+    let mut events = vec![urgent(GenericPath::new(
+        Some(ROOT),
+        Some(BASIC_INFORMATION),
+        Some(LEAVE),
+    ))];
+    for (endpoint, cluster) in &watch.positions {
+        events.extend(
+            positions::events()
+                .filter(|(source, _)| source == cluster)
+                .map(|(_, event)| {
+                    urgent(GenericPath::new(
+                        Some(*endpoint),
+                        Some(*cluster),
+                        Some(event),
+                    ))
+                }),
+        );
+    }
     let least = seconds(watch.min_interval_ms);
     let longest = seconds(watch.max_interval_ms).max(least).max(1);
     let mut chunk = exchange
@@ -1107,12 +1186,13 @@ async fn subscribe_on(
                 .min_int_floor(least)?
                 .max_int_ceil(longest)?
                 .attr_requests_from(&paths)?
-                .event_requests_from(&leave)?
+                .event_requests_from(&events)?
                 .fabric_filtered(true)?
                 .end()
         })
         .await?;
-    let mut gathered = Gathered::new(&watch.clusters);
+    // The events a first report gives are of the past.
+    let mut gathered = Gathered::new(&watch.clusters, false);
     loop {
         if gathered.add(&chunk.response()?).is_err() {
             return Ok(None);

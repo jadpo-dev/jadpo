@@ -267,6 +267,11 @@ fn refused(app: &App, command: &str, code: &str, answer: &Value) -> Diagnostic {
                 &short(device),
             )
         }
+        "read_refused" | "read_unanswered" | "not_paired" | "simulated" | "revoked"
+            if command == "read" =>
+        {
+            crate::matter_read::not_read(code, answer)
+        }
         "window_open" | "device_busy" | "device_refused" | "share_unreachable" | "not_paired"
         | "simulated" | "revoked" => not_shared(code, answer),
         "device_ambiguous" => arguments(
@@ -474,7 +479,7 @@ fn state_cell(state: &str) -> Cell {
 }
 
 /// A device's short id: the first eight characters of its id.
-fn short(device: &Value) -> String {
+pub(crate) fn short(device: &Value) -> String {
     device["device_id"]
         .as_str()
         .or_else(|| device["id"].as_str())

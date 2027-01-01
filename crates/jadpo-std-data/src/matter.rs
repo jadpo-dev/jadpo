@@ -195,6 +195,9 @@ pub enum Unit {
     Millihertz,
     /// Hertz: a `Frequency`.
     Hertz,
+    /// Ten thousand times the base-10 logarithm of the lux, and one more; 0
+    /// is too dark to measure: an `Illuminance`.
+    LogLux,
 }
 
 /// A value as a device sends it, before it is typed.
@@ -284,6 +287,7 @@ impl Unit {
             Unit::Millivolts => "Voltage",
             Unit::Milliamperes => "Current",
             Unit::Millihertz | Unit::Hertz => "Frequency",
+            Unit::LogLux => "Illuminance",
         }
     }
 
@@ -307,6 +311,7 @@ impl Unit {
             Unit::Milliamperes => "milliamperes",
             Unit::Millihertz => "millihertz",
             Unit::Hertz => "hertz",
+            Unit::LogLux => "logarithmic steps",
         }
     }
 
@@ -353,6 +358,7 @@ impl Unit {
             Unit::Milliamperes => quantity("Current", raw.checked_mul(1_000), 6),
             Unit::Millihertz => quantity("Frequency", Some(raw), 3),
             Unit::Hertz => quantity("Frequency", raw.checked_mul(1_000), 3),
+            Unit::LogLux => quantity("Illuminance", millilux(raw), 3),
         }
     }
 
@@ -457,9 +463,46 @@ impl Unit {
                     scale,
                 },
             ) => exact(at(mantissa, scale, 3)?, 1_000),
+            (
+                Unit::LogLux,
+                Typed::Quantity {
+                    kind: "Illuminance",
+                    mantissa,
+                    scale,
+                },
+            ) => log_lux(at(mantissa, scale, 3)?),
             _ => None,
         }
     }
+}
+
+/// The greatest number of logarithmic steps a device sends.
+const LOG_LUX_MAX: i128 = 65_535;
+
+/// A light level's thousandths of a lux from its logarithmic steps: 1 is
+/// 1 lux, 10,001 is 10 lux, and 0, too dark to measure, is 0 lux.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn millilux(steps: i128) -> Option<i128> {
+    match steps {
+        0 => Some(0),
+        1..=LOG_LUX_MAX => {
+            Some((10f64.powf((steps - 1) as f64 / 10_000.0) * 1_000.0).round() as i128)
+        }
+        _ => None,
+    }
+}
+
+/// The logarithmic steps of `millilux`, when one of them is that level.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn log_lux(level: i128) -> Option<i128> {
+    if level == 0 {
+        return Some(0);
+    }
+    if !(1_000..=i128::from(u32::MAX)).contains(&level) {
+        return None;
+    }
+    let steps = ((level as f64 / 1_000.0).log10() * 10_000.0).round() as i128 + 1;
+    (millilux(steps) == Some(level)).then_some(steps)
 }
 
 /// An enum's value as Jadpo holds it.
@@ -641,7 +684,8 @@ impl Unit {
             | Unit::DeciKelvin
             | Unit::EpochSeconds
             | Unit::MilliwattHours
-            | Unit::Millihertz => return None,
+            | Unit::Millihertz
+            | Unit::LogLux => return None,
         })
     }
 }

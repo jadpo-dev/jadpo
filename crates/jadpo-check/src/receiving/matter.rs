@@ -5,7 +5,7 @@
 //!
 //! Each event is one of the connection's own: `Matter.<Cluster>.Changed`,
 //! whose cluster Jadpo subscribes to on every endpoint that has it, or one
-//! of the five device events. Any other is `receiving.invalid`, and so are
+//! of the six device events. Any other is `receiving.invalid`, and so are
 //! a key the entry doesn't have and an interval that isn't a duration
 //! written out, is longer than an hour, or is a longest shorter than the
 //! least.
@@ -22,15 +22,16 @@ use crate::types::Const;
 pub const MATTER_KEYS: [&str; 3] = ["events", "min_interval", "max_interval"];
 
 /// What happens to devices, in the order the page lists them.
-pub const DEVICE_EVENTS: [&str; 5] = [
+pub const DEVICE_EVENTS: [&str; 6] = [
     jadpo_std::matter::DEVICE_ADDED,
     jadpo_std::matter::PAIRING_FAILED,
     jadpo_std::matter::DEVICE_CHANGED,
     jadpo_std::matter::DEVICE_REMOVED,
     jadpo_std::matter::REACHABILITY_CHANGED,
+    jadpo_std::matter::POSITIONS_CHANGED,
 ];
 
-const REASON: &str = "A Matter connection's entry in `receiving:` gives `events:`, the connection's own events the app takes: `Matter.<Cluster>.Changed` for each cluster whose reports it wants, which Jadpo subscribes to on every device that has it, and the device events, `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged`, `Matter.DeviceRemoved` and `Matter.ReachabilityChanged`. `min_interval:`, 1 second without it, is the least time between a device's reports, and `max_interval:`, 1 minute without it, the longest it goes without one: each a duration written out, at most an hour, the longest no shorter than the least.";
+const REASON: &str = "A Matter connection's entry in `receiving:` gives `events:`, the connection's own events the app takes: `Matter.<Cluster>.Changed` for each cluster whose reports it wants, which Jadpo subscribes to on every device that has it, and the device events, `Matter.DeviceAdded`, `Matter.PairingFailed`, `Matter.DeviceChanged`, `Matter.DeviceRemoved`, `Matter.ReachabilityChanged` and `Matter.PositionsChanged`. `min_interval:`, 1 second without it, is the least time between a device's reports, and `max_interval:`, 1 minute without it, the longest it goes without one: each a duration written out, at most an hour, the longest no shorter than the least.";
 
 /// A Matter connection's entry, read and checked.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

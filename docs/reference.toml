@@ -1257,7 +1257,7 @@ pairing-matter-devices = [
   "11-integrations: Pairing a new Matter device over Bluetooth",
   "11-integrations: Sharing a Matter device",
 ]
-controlling-matter-devices = ["11-integrations: Matter commands, reads and writes", "11-integrations: Matter device reports"]
+controlling-matter-devices = ["11-integrations: Matter commands, reads and writes", "11-integrations: Matter device reports", "11-integrations: Where people are"]
 thread-networks = [
   "11-integrations: Thread through a border router on the network",
   "11-integrations: A Thread radio of Jadpo's own",
@@ -1269,6 +1269,7 @@ how-the-matter-controller-works = [
   "11-integrations: Matter device attestation",
   "11-integrations: Matter commands, reads and writes",
   "11-integrations: Matter device reports",
+  "11-integrations: Where people are",
 ]
 matter-types = ["19-standard-library: Matter types"]
 commands-for-matter-devices-and-thread = ["14-tooling: `jadpo matter` and `jadpo thread`"]

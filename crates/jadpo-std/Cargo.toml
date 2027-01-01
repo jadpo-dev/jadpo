@@ -40,6 +40,28 @@ blake3.workspace = true
 getrandom.workspace = true
 
 [features]
+# What a Worker leaves out (`src/parts.rs`): each takes a part away, so none is
+# a default, and only a Worker's own crate turns them on.
+without-pages = []
+without-passkeys = []
+without-magic-links = []
+without-sign-in-providers = []
+without-grants = []
+without-privacy = []
+without-oauth-provider = []
+without-mcp = []
+without-emails = []
+without-batches = []
+without-receiving = []
+without-files = []
+without-erasure = []
+without-search = []
+without-caches = []
+without-redis = []
+without-telemetry = []
+without-analytics = []
+without-geo = []
+without-markup = []
 # The runtime plan's dev and test section (chunk 8.1e), which `jadpo test`
 # and `jadpo dev` read: a deployable built without it holds none.
 testing = []

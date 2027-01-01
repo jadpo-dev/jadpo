@@ -114,6 +114,55 @@ mod spec {
             "tolerance",
             Unit::CentiPercent,
         ),
+        ("IlluminanceMeasurement", "measuredValue", Unit::LogLux),
+        ("IlluminanceMeasurement", "minMeasuredValue", Unit::LogLux),
+        ("IlluminanceMeasurement", "maxMeasuredValue", Unit::LogLux),
+        ("OccupancySensing", "holdTime", Unit::Seconds),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeMin",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeMax",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "HoldTimeLimitsStruct.holdTimeDefault",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "PIROccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "PIRUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "ultrasonicOccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "ultrasonicUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "physicalContactOccupiedToUnoccupiedDelay",
+            Unit::Seconds,
+        ),
+        (
+            "OccupancySensing",
+            "physicalContactUnoccupiedToOccupiedDelay",
+            Unit::Seconds,
+        ),
     ];
 
     /// Items the IDL carries that Matter 1.6 removed, and items Jadpo
@@ -146,7 +195,18 @@ mod spec {
         ("LevelControl", "maxFrequency"),
         ("LevelControl", "MoveToClosestFrequency"),
         ("PowerTopology", "CircuitNodeStruct"),
+        // Provisional: a guess at when a room will be occupied.
+        ("OccupancySensing", "Prediction"),
+        ("OccupancySensing", "PredictedOccupancyStruct"),
     ];
+
+    /// Data types whose names without their kinds are the same: the name
+    /// the second takes.
+    pub const TYPE_NAMES: &[(&str, &str, &str)] = &[(
+        "OccupancySensing",
+        "OccupancySensorTypeBitmap",
+        "OccupancySensorTypes",
+    )];
 
     /// Items Matter 1.6 deprecates: still read from devices built to the
     /// versions before, and marked so.
@@ -213,6 +273,15 @@ mod spec {
         ("Thermostat", 71, "0"),
         ("Thermostat", 82, "null"),
         ("TemperatureMeasurement", 3, "0"),
+        ("OccupancySensing", 16, "0"),
+        ("OccupancySensing", 17, "0"),
+        ("OccupancySensing", 18, "1"),
+        ("OccupancySensing", 32, "0"),
+        ("OccupancySensing", 33, "0"),
+        ("OccupancySensing", 34, "1"),
+        ("OccupancySensing", 48, "0"),
+        ("OccupancySensing", 49, "0"),
+        ("OccupancySensing", 50, "1"),
     ];
 
     /// The values that are types of their own (area 19, "What each value
@@ -283,10 +352,18 @@ mod spec {
         "The state the device had before it lost power.",
     )];
 
-    /// Attributes and fields renamed where the IDL's own name is a typo
-    /// of the specification's.
-    pub const RENAMES: &[(&str, &str, &str)] =
-        &[("Thermostat", "ACCapacityformat", "ac_capacity_format")];
+    /// Attributes, fields and features whose IDL name is a typo of the
+    /// specification's, says the kind of value it holds, or is `other`,
+    /// which a value Jadpo doesn't know takes.
+    pub const RENAMES: &[(&str, &str, &str)] = &[
+        ("Thermostat", "ACCapacityformat", "ac_capacity_format"),
+        (
+            "OccupancySensing",
+            "occupancySensorTypeBitmap",
+            "occupancy_sensor_types",
+        ),
+        ("OccupancySensing", "Other", "other_sensing"),
+    ];
 
     /// The commands that change a value by a step, so act again each time
     /// they arrive (area 11, "Commands that are safe to send again").
@@ -384,6 +461,23 @@ mod spec {
             0x0307,
             3,
             &[("RelativeHumidityMeasurement", true)],
+            &[],
+        ),
+        (
+            "light_sensor",
+            0x0106,
+            4,
+            &[("IlluminanceMeasurement", true)],
+            &[],
+        ),
+        (
+            "occupancy_sensor",
+            0x0107,
+            4,
+            &[
+                ("OccupancySensing", true),
+                ("BooleanStateConfiguration", false),
+            ],
             &[],
         ),
         ("power_source", 0x0011, 1, &[("PowerSource", true)], &[]),
@@ -807,6 +901,25 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
         }
         is
     };
+    let renamed = |name: &str| -> Option<String> {
+        let (.., to) = spec::RENAMES
+            .iter()
+            .find(|(cl, idl, _)| *cl == c && *idl == name)?;
+        used.mark(format!("rename {c} {name}"));
+        Some(to.to_string())
+    };
+    let type_name = |name: &str| -> String {
+        match spec::TYPE_NAMES
+            .iter()
+            .find(|(cl, idl, _)| *cl == c && *idl == name)
+        {
+            Some((.., to)) => {
+                used.mark(format!("type {c} {name}"));
+                to.to_string()
+            }
+            None => type_name(name),
+        }
+    };
     let enums: BTreeSet<&str> = cluster.enums.iter().map(|e| e.name.as_str()).collect();
     let bitmaps: BTreeSet<&str> = cluster.bitmaps.iter().map(|e| e.name.as_str()).collect();
     let structs: BTreeSet<&str> = cluster
@@ -918,13 +1031,7 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 return None;
             }
             let ty = ty_of(field, path, named)?;
-            let renamed = spec::RENAMES
-                .iter()
-                .find(|(cl, idl, _)| *cl == c && *idl == field.name);
-            if renamed.is_some() {
-                used.mark(format!("rename {c} {}", field.name));
-            }
-            let name = renamed.map_or_else(|| word(snake(&field.name)), |(.., to)| to.to_string());
+            let name = renamed(&field.name).unwrap_or_else(|| word(snake(&field.name)));
             Some(Item {
                 name,
                 id: field.id,
@@ -1029,7 +1136,9 @@ fn build(cluster: &IdlCluster, used: &Used) -> Model {
                 if left_out(name) {
                     continue;
                 }
-                features.push((mask.trailing_zeros(), snake(name), deprecated(name)));
+                let named = renamed(name).unwrap_or_else(|| snake(name));
+                assert!(named != "other", "{c}: a feature named `other`");
+                features.push((mask.trailing_zeros(), named, deprecated(name)));
             }
             continue;
         }
@@ -1549,6 +1658,7 @@ fn write_controller(models: &[Model]) -> String {
     out.push_str(
         "/// One part of a device, as its record lists it.\npublic type DeviceEndpoint = Object {\n    /// The address a command to it goes to.\n    endpoint: Endpoint\n    /// What it is, as the device says.\n    device_types: List<DeviceType>\n    /// The groups of features it has.\n    clusters: List<Cluster>\n    /// The optional features of each.\n    features: Features\n}\n\n\
          /// A device on the fabric, as Jadpo keeps its record (area 11, \"Devices and endpoints\").\npublic type Device = Object {\n    /// Jadpo's id for it, never reused.\n    id: DeviceId\n    /// Its node id on the fabric.\n    node_id: NodeId\n    /// The name it was paired with.\n    label: DeviceLabel?\n    /// Its maker, as the device says.\n    vendor_id: VendorId\n    /// Its maker's name, as the device says.\n    vendor_name: Text?\n    /// Its product, as the device says.\n    product_id: ProductId\n    /// Its product's name, as the device says.\n    product_name: Text?\n    /// Its serial number, when it gives one.\n    serial_number: Text?\n    /// Its unique id, when it gives one.\n    unique_id: Text?\n    /// The version its software reports.\n    software_version: Text?\n    /// Its parts.\n    endpoints: List<DeviceEndpoint>\n    /// How it is reached.\n    network: Network\n    /// Whose certificate it proved it is with.\n    attestation: Attestation\n    /// When it joined the fabric.\n    paired_at: Instant\n}\n\n\
+         /// Where a sensor says a person is, on the floor in front of it.\npublic type Position = Object {\n    /// The sensor's number for them while it follows them. It may give them another, or give theirs to someone else.\n    number: Int\n    /// How far they are to one side of the sensor, or to the other when it is negative.\n    across: Length\n    /// How far they are out in front of it.\n    away: Length\n}\n\n\
          /// A pairing's id, given as `home.devices.pair` starts it.\npublic type PairingId = Uuid {}\n\n\
          /// Why a pairing didn't finish.\npublic type PairingRefusal = Enum {\n    /// No device with the code's discriminator answered.\n    not_found\n    /// A device answered, and the passcode didn't open a session.\n    wrong_code\n    /// It failed a check of its attestation.\n    attestation\n    /// Its certificates are a test authority's, and the connection doesn't allow test devices.\n    test_device\n    /// Its certificate is on the CSA's list of revoked ones.\n    revoked\n    /// It needs Wi-Fi or Thread credentials the connection doesn't have.\n    no_network\n    /// The device refused a step, as its status said.\n    refused\n    /// It stopped answering.\n    timed_out\n    /// The server stopped while pairing.\n    interrupted\n}\n\n\
          /// Why a device left the fabric.\npublic type RemovalReason = Enum {\n    /// It forgot the fabric when told to.\n    removed\n    /// It couldn't be reached, and Jadpo forgot it: it holds the fabric until it is reset.\n    forgotten\n    /// It no longer held the fabric: it was reset, or another app removed this one.\n    left\n}\n",
@@ -1567,6 +1677,7 @@ fn write_controller_events() -> String {
          /// A device's endpoints, names or software changed.\npublic type DeviceChanged = Event {\n    /// Its record, as it now is.\n    device: Matter.Device\n}\n\n\
          /// A device left the fabric.\npublic type DeviceRemoved = Event {\n    /// Jadpo's id for it.\n    device_id: Matter.DeviceId\n    /// Why.\n    reason: Matter.RemovalReason\n}\n\n\
          /// A device stopped answering, or answered again.\npublic type ReachabilityChanged = Event {\n    /// Jadpo's id for it.\n    device_id: Matter.DeviceId\n    /// Whether it answers now.\n    reachable: Bool\n}\n\n\
+         /// The people a sensor can place moved, came or went.\npublic type PositionsChanged = Event {\n    /// The endpoint that reported.\n    endpoint: Matter.Endpoint\n    /// Everyone it now places, in their numbers' order: empty when it places no one.\n    people: List<Matter.Position>\n    /// When Jadpo had the report.\n    received_at: Instant\n}\n\n\
          /// A command or write the app sent a device, once it ended: an entry of the connection's command log.\npublic type CommandRecorded = Event {\n    /// When it was sent.\n    sent_at: Instant\n    /// Who sent it: `user` or `service` and their id, `system` for one no caller made, or `<erased>`.\n    principal: Text\n    /// The action that sent it, by its domain and name.\n    action: Text?\n    /// The request that led to it.\n    request_id: Text?\n    /// The device it went to.\n    device_id: Matter.DeviceId\n    /// The endpoint it went to.\n    endpoint: Matter.Endpoint\n    /// The cluster, in snake case.\n    cluster: Text\n    /// The command, or `write_` and the attribute.\n    command: Text\n    /// Its fields, as canonical text.\n    fields: Text?\n    /// How it ended: `done`, the device's status, `unreachable`, `rate_limited` or `outcome_unknown`.\n    outcome: Text\n}\n",
     )
 }
@@ -1609,6 +1720,16 @@ fn generated() -> BTreeMap<PathBuf, String> {
     for (c, item, _) in spec::NAMED {
         if !used.contains(&format!("named {c} {item}")) {
             stale.push(format!("named {c}.{item}"));
+        }
+    }
+    for (c, item, _) in spec::RENAMES {
+        if !used.contains(&format!("rename {c} {item}")) {
+            stale.push(format!("rename {c}.{item}"));
+        }
+    }
+    for (c, item, _) in spec::TYPE_NAMES {
+        if !used.contains(&format!("type {c} {item}")) {
+            stale.push(format!("type {c}.{item}"));
         }
     }
     for (c, item) in spec::STEPPING {

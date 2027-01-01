@@ -65,6 +65,8 @@ public type DeviceType = Enum {
     thermostat
     temperature_sensor
     humidity_sensor
+    light_sensor
+    occupancy_sensor
     power_source
     /// A device type Jadpo doesn't know, by its id.
     other: {
@@ -77,13 +79,16 @@ public type Cluster = Enum {
     on_off
     level_control
     power_source
+    boolean_state_configuration
     electrical_power_measurement
     electrical_energy_measurement
     power_topology
     thermostat
     thermostat_user_interface_configuration
+    illuminance_measurement
     temperature_measurement
     relative_humidity_measurement
+    occupancy_sensing
     /// A cluster Jadpo doesn't know, by its id.
     other: {
         value: Int
@@ -140,6 +145,8 @@ public type Features = Object {
     level_control: Set<Matter.LevelControl.Feature>
     /// PowerSource's.
     power_source: Set<Matter.PowerSource.Feature>
+    /// BooleanStateConfiguration's.
+    boolean_state_configuration: Set<Matter.BooleanStateConfiguration.Feature>
     /// ElectricalPowerMeasurement's.
     electrical_power_measurement: Set<Matter.ElectricalPowerMeasurement.Feature>
     /// ElectricalEnergyMeasurement's.
@@ -150,10 +157,14 @@ public type Features = Object {
     thermostat: Set<Matter.Thermostat.Feature>
     /// ThermostatUserInterfaceConfiguration's.
     thermostat_user_interface_configuration: Set<Matter.ThermostatUserInterfaceConfiguration.Feature>
+    /// IlluminanceMeasurement's.
+    illuminance_measurement: Set<Matter.IlluminanceMeasurement.Feature>
     /// TemperatureMeasurement's.
     temperature_measurement: Set<Matter.TemperatureMeasurement.Feature>
     /// RelativeHumidityMeasurement's.
     relative_humidity_measurement: Set<Matter.RelativeHumidityMeasurement.Feature>
+    /// OccupancySensing's.
+    occupancy_sensing: Set<Matter.OccupancySensing.Feature>
 }
 
 /// One part of a device, as its record lists it.
@@ -198,6 +209,16 @@ public type Device = Object {
     attestation: Attestation
     /// When it joined the fabric.
     paired_at: Instant
+}
+
+/// Where a sensor says a person is, on the floor in front of it.
+public type Position = Object {
+    /// The sensor's number for them while it follows them. It may give them another, or give theirs to someone else.
+    number: Int
+    /// How far they are to one side of the sensor, or to the other when it is negative.
+    across: Length
+    /// How far they are out in front of it.
+    away: Length
 }
 
 /// A pairing's id, given as `home.devices.pair` starts it.

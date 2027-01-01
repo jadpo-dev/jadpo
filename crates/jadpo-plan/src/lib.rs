@@ -2141,6 +2141,7 @@ fn matter_codecs(
     plan.events.changed = listed(jadpo_std::matter::DEVICE_CHANGED);
     plan.events.removed = listed(jadpo_std::matter::DEVICE_REMOVED);
     plan.events.reachability = listed(jadpo_std::matter::REACHABILITY_CHANGED);
+    plan.events.positions = listed(jadpo_std::matter::POSITIONS_CHANGED);
     plan.events.reports = receiving
         .reports
         .iter()

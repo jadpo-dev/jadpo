@@ -447,6 +447,7 @@ async fn drive(
             // once the budget is spent (chunk 6.7). Its future is boxed,
             // so a runner, and the tick that runs one, never holds it
             // inline.
+            Piece::Batch(_) if !crate::parts::BATCHES => None,
             Piece::Batch(start) => {
                 let (ran, more) =
                     crate::boxed(|| crate::batches::run_within(executor, host, budget, &start))
@@ -1031,7 +1032,7 @@ async fn attempt(
         // after the main commit (area 15; chunk P4c): each safe to repeat,
         // and each settled as any delivery is, so a store that can't do it
         // yet is tried again, and at last left for an operator.
-        Target::ErasureIn { store } => {
+        Target::ErasureIn { store } if crate::parts::ERASURE => {
             let applying = cut_short(
                 || crate::erasure::apply_delivery(ctx, store, &delivery),
                 budget,
@@ -1039,7 +1040,7 @@ async fn attempt(
             );
             applying.await
         }
-        Target::ErasureLog(log) => {
+        Target::ErasureLog(log) if crate::parts::ERASURE => {
             match crate::erasure::log_write(ctx, log, &delivery.value) {
                 Ok(crate::erasure::LogWrite::Statement(store, params)) => {
                     let database = ctx.beside(&store);
@@ -1071,7 +1072,7 @@ async fn attempt(
         // A record searched in an engine, kept there as it now is or
         // taken out once gone (area 16; chunk C4), settled as any delivery
         // is.
-        Target::Search { entity, .. } => {
+        Target::Search { entity, .. } if crate::parts::SEARCH => {
             let keeping = cut_short(
                 || searched(executor, ctx, entity, &delivery.value),
                 budget,
@@ -1081,7 +1082,7 @@ async fn attempt(
         }
         // A person's erasure asked of a provider, after the main commit
         // (area 15, "Erasure at providers"), settled as any delivery is.
-        Target::ErasureAt { connection } => {
+        Target::ErasureAt { connection } if crate::parts::ERASURE => {
             let asking = cut_short(
                 || crate::erasure::at_provider(executor, ctx, connection, &delivery),
                 budget,
@@ -1091,7 +1092,7 @@ async fn attempt(
         }
         // One step of a data request (area 15, "Data requests"), settled
         // as any delivery is.
-        Target::PrivacySteps { .. } => {
+        Target::PrivacySteps { .. } if crate::parts::PRIVACY => {
             let stepping = cut_short(
                 || crate::http::privacy_steps::deliver(executor, ctx, &delivery),
                 budget,
@@ -1105,51 +1106,57 @@ async fn attempt(
         // Where several databases count the store's files, each is asked
         // first, and the bytes stay while any of their records holds them
         // (chunk B14).
-        Target::Files { connection } => match crate::files::released_parts(&delivery.value) {
-            Some((store, key)) if store == *connection => {
-                let now = crate::steps::wall(ctx);
-                match crate::boxed(|| crate::files::decide(ctx, connection, &key, now)).await {
-                    // Another database's records hold it: it stays.
-                    Ok(crate::files::Decided::Held) => Ok(Outcome::Value(Value::Unit)),
-                    Err(_) => Ok(Outcome::Failed(Box::new(crate::unavailable()))),
-                    Ok(crate::files::Decided::Delete) => {
-                        let call = crate::files::delete_call(connection, &key);
-                        let sent = send(ctx, call, budget, within).await;
-                        if matches!(sent, Ok(Outcome::Value(_))) {
-                            let gone = if ctx.started().files().counting(connection).len() > 1 {
-                                crate::boxed(|| crate::files::record_gone(ctx, connection, &key))
+        Target::Files { connection } if crate::parts::FILES => {
+            match crate::files::released_parts(&delivery.value) {
+                Some((store, key)) if store == *connection => {
+                    let now = crate::steps::wall(ctx);
+                    match crate::boxed(|| crate::files::decide(ctx, connection, &key, now)).await {
+                        // Another database's records hold it: it stays.
+                        Ok(crate::files::Decided::Held) => Ok(Outcome::Value(Value::Unit)),
+                        Err(_) => Ok(Outcome::Failed(Box::new(crate::unavailable()))),
+                        Ok(crate::files::Decided::Delete) => {
+                            let call = crate::files::delete_call(connection, &key);
+                            let sent = send(ctx, call, budget, within).await;
+                            if matches!(sent, Ok(Outcome::Value(_))) {
+                                let gone = if ctx.started().files().counting(connection).len() > 1 {
+                                    crate::boxed(|| {
+                                        crate::files::record_gone(ctx, connection, &key)
+                                    })
                                     .await
-                            } else {
-                                database
-                                    .query_once(
-                                        crate::files::GONE,
-                                        &[SqlValue::Text(store), SqlValue::Text(key)],
-                                    )
-                                    .await
-                                    .map(|_| ())
-                            };
-                            // Its bytes are gone either way; a record that
-                            // didn't keep that is swept again after a day.
-                            if gone.is_err() {
-                                Ok(Outcome::Failed(Box::new(crate::unavailable())))
+                                } else {
+                                    database
+                                        .query_once(
+                                            crate::files::GONE,
+                                            &[SqlValue::Text(store), SqlValue::Text(key)],
+                                        )
+                                        .await
+                                        .map(|_| ())
+                                };
+                                // Its bytes are gone either way; a record that
+                                // didn't keep that is swept again after a day.
+                                if gone.is_err() {
+                                    Ok(Outcome::Failed(Box::new(crate::unavailable())))
+                                } else {
+                                    sent
+                                }
                             } else {
                                 sent
                             }
-                        } else {
-                            sent
                         }
                     }
                 }
+                _ => Ok(Outcome::Fault(ctx.fault(
+                    FaultKind::Defect(
+                        "a released file's event that names no file of its store".into(),
+                    ),
+                    Frame::ENTRY,
+                ))),
             }
-            _ => Ok(Outcome::Fault(ctx.fault(
-                FaultKind::Defect("a released file's event that names no file of its store".into()),
-                Frame::ENTRY,
-            ))),
-        },
+        }
         // An email, rendered whole and sent with no key (area 16; chunk
         // 7.3): what can't be rendered is settled as a subscriber's
         // outcome is, before anything goes out.
-        Target::Email { connection } => {
+        Target::Email { connection } if crate::parts::EMAILS => {
             let emails = &events.plan.emails;
             let rendered = match emails.email(&subscriber.event) {
                 Some(email) => {
@@ -1182,7 +1189,7 @@ async fn attempt(
                     // Each kind of mail through its own connection's
                     // package (chunk L2e).
                     match (emails.package_of(connection), caught) {
-                        (Some(package), false) => {
+                        (Some(package), false) if crate::parts::EMAILS => {
                             let sending = cut_short(
                                 || {
                                     crate::email::send_package(
@@ -1234,7 +1241,8 @@ async fn attempt(
         // before had, or nothing runs when the request was used or
         // replaced since.
         Target::Action { callable, .. }
-            if subscriber.event == jadpo_std::email::MAGIC_LINK_EMAIL =>
+            if crate::parts::MAGIC_LINKS
+                && subscriber.event == jadpo_std::email::MAGIC_LINK_EMAIL =>
         {
             let plan = events
                 .plan
@@ -1246,7 +1254,10 @@ async fn attempt(
                 });
             let made = match &plan {
                 Some(plan) => {
-                    crate::http::magic_links::request_value(ctx, plan, &delivery.value).await
+                    crate::boxed(|| {
+                        crate::http::magic_links::request_value(ctx, plan, &delivery.value)
+                    })
+                    .await
                 }
                 None => Err("a sign-in email this build doesn't have"),
             };
@@ -1285,7 +1296,8 @@ async fn attempt(
         // emails", level 5): its action is given the request made now, or
         // nothing runs when the person can't be reached any more.
         Target::Action { callable, .. }
-            if subscriber.key.starts_with("email ")
+            if crate::parts::PRIVACY
+                && subscriber.key.starts_with("email ")
                 && (jadpo_std::email::PrivacyNotice::with_key(&subscriber.event).is_some()
                     || subscriber.event == jadpo_std::email::PRIVACY_ADDRESS_CHECK_EMAIL) =>
         {
@@ -1319,6 +1331,18 @@ async fn attempt(
                 }
             }
         }
+        // One whose part this build was made without, which its plan never
+        // subscribes: left for an operator, never taken as done.
+        Target::ErasureIn { .. }
+        | Target::ErasureLog(_)
+        | Target::ErasureAt { .. }
+        | Target::PrivacySteps { .. }
+        | Target::Search { .. }
+        | Target::Files { .. }
+        | Target::Email { .. } => Ok(Outcome::Fault(ctx.fault(
+            FaultKind::Defect("a delivery of a part this build was made without".into()),
+            Frame::ENTRY,
+        ))),
         Target::Action { callable, args } => {
             let Some(args) = outbox::arguments(args, &delivery.value) else {
                 settle(FAILED, None, Some(failure_json("internal_fault", None))).await;
@@ -1371,11 +1395,15 @@ async fn attempt(
         .is_some_and(|claimed| claimed.marked);
     // The address the completion email went to is gone once it has gone
     // (area 15, "Erasures").
-    if matches!(&ran, Ok(Outcome::Value(_)))
+    if crate::parts::PRIVACY
+        && matches!(&ran, Ok(Outcome::Value(_)))
         && subscriber.event == jadpo_std::email::PrivacyNotice::ErasureCompleted.key()
         && subscriber.key.starts_with("email ")
     {
-        crate::http::privacy_steps::forget_address(ctx, &delivery.store, delivery.outbox).await;
+        crate::boxed(|| {
+            crate::http::privacy_steps::forget_address(ctx, &delivery.store, delivery.outbox)
+        })
+        .await;
     }
     // Whether a call the run made may have acted outside in a way sending
     // it again would repeat: then the delivery is never given back nor
