@@ -6407,7 +6407,7 @@ is](#drawing-pages):
 
 | What | Why |
 |---|---|
-| One file, `/_jadpo/page-<hash>.js`, about 16 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
+| One file, `/_jadpo/page-<hash>.js`, about 13 KB compressed | Your app serves it, and a browser keeps it until a release changes it. |
 | The component's script, `/_jadpo/<domain>-<name>-<hash>.js` | Kept the same way. Its comments are sent too. |
 | `script-src` in its policy, with each file's hash | Those files run and nothing else does, whatever else your app serves. |
 | `connect-src 'self'` in its policy | The script can ask your app for a page, and no other site. |

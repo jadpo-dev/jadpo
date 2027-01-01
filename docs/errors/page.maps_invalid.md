@@ -61,9 +61,9 @@ the fix itself.
 
 ## How to fix it
 
-**If an address isn't a plain `https://` one**, write the whole address the service
-gives you. It can't read a setting, have a name and password in it, or end in a
-`#`:
+**If an address isn't a plain `https://` one, or `light:` is missing**, write the
+whole address the service gives you. It can't read a setting, have a name and
+password in it, or end in a `#`:
 
 ```jadpo check project=e-page-maps-invalid-fixed file=shared/translations/en_gb.jadpo hidden
 translations {
@@ -76,6 +76,37 @@ translations {
 ```
 
 ```jadpo check project=e-page-maps-invalid-fixed file=app.jadpo
+application {
+    maps: {
+        light: "https://maps.example.com/styles/light"
+        credit: {
+            maker: "https://maps.example.com/about"
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+The app's maps are now drawn in that style.
+
+**If `sites:` holds something that isn't a site**, leave only `https://` and the
+host. It takes no path and no `*`, so name each host:
+
+```jadpo check project=e-page-maps-invalid-sites file=shared/translations/en_gb.jadpo hidden
+translations {
+    maps: {
+        credit: {
+            maker: "© Example Maps"
+        }
+    }
+}
+```
+
+```jadpo check project=e-page-maps-invalid-sites file=app.jadpo
 application {
     maps: {
         light: "https://maps.example.com/styles/light"
@@ -92,13 +123,12 @@ locales {
 }
 ```
 
-**If `sites:` holds something that isn't a site**, leave only `https://` and the
-host, as above. It takes no path and no `*`, so name each host.
+A page with a map may now fetch from that site too.
 
-**If there is no `credit:`**, add a link for whoever made the maps, and what it says
-in `shared/translations/`:
+**If there is no `credit:`**, add a link for whoever made the maps, as above. What
+it says goes in `shared/translations/en_gb.jadpo`:
 
-```jadpo check project=e-page-maps-invalid-fixed-words file=app.jadpo hidden
+```jadpo check project=e-page-maps-invalid-credit file=app.jadpo hidden
 application {
     maps: {
         light: "https://maps.example.com/styles/light"
@@ -114,7 +144,7 @@ locales {
 }
 ```
 
-```jadpo check project=e-page-maps-invalid-fixed-words file=shared/translations/en_gb.jadpo
+```jadpo check project=e-page-maps-invalid-credit file=shared/translations/en_gb.jadpo
 translations {
     maps: {
         credit: {
@@ -124,8 +154,7 @@ translations {
 }
 ```
 
-**If `light:` is missing**, add the address of the service's style. `dark:` and
-`sites:` may be left out.
+Each map now names them.
 
 ## Related
 
