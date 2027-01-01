@@ -296,6 +296,10 @@ type LineInput = Input {
 At least one thing has to be added, unless the field is optional. With `left:`,
 nobody goes on with more than there are.
 
+A button's `fields:` can have a basket too. Adding to it, or taking something
+out, only draws the page again. The route is called once the button itself is
+pressed.
+
 ### Choices that depend on an earlier answer
 
 What someone can choose may depend on what they chose before, as the sizes of
