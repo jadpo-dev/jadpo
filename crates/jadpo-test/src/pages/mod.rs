@@ -418,7 +418,7 @@ fn followed(
     site: &str,
     between: &Between,
 ) -> Result<Option<String>, String> {
-    let mut tab = chrome::Tab::open(program)?;
+    let mut tab = chrome::Tab::open(program, None)?;
     let browser = &report.document["browser"];
     let opening = report
         .answers

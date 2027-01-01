@@ -863,8 +863,9 @@ impl<H: Host> Faked<H> {
     }
 
     /// Only looks at the app's pages, as `looking` says: every store is one
-    /// of its own, which keeps nothing, nothing counts towards a limit, and
-    /// no address is asked for anything ([`Host::outbound`]).
+    /// of its own, which keeps nothing, work left for later never runs,
+    /// nothing counts towards a limit, and no address is asked for anything
+    /// ([`Host::outbound`]).
     pub fn looking_as(mut self, looking: crate::looking::Looking) -> Faked<H> {
         self.looking = Some(looking);
         self
@@ -1073,6 +1074,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn defer(&self, work: LocalFuture<'static, ()>) {
+        if self.looking.is_some() {
+            return;
+        }
         self.host.defer(work);
     }
 
@@ -1101,6 +1105,9 @@ impl<H: Host> Host for Faked<H> {
     }
 
     fn hand_on(&self, work: crate::runner::HandOn) {
+        if self.looking.is_some() {
+            return;
+        }
         self.host.hand_on(work);
     }
 

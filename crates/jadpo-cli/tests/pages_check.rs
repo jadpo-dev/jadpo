@@ -493,3 +493,229 @@ fn a_page_asks_nothing_of_a_provider() {
     assert!(out.contains("ShowBooked"), "{out}");
     assert!(provider.requests().is_empty(), "{out}");
 }
+
+/// Another program on this machine that finds the check's server is told
+/// nothing, whoever the pages are opened as. It is asked from the browser the
+/// check starts, which knows where the server is.
+#[cfg(unix)]
+#[test]
+fn nothing_but_the_checks_own_browser_is_answered() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Some((dir, root, url)) = notes("others") else {
+        return;
+    };
+    let browser = jadpo_test::pages::installed().expect("Chrome, which `CHROME` can name");
+    let asks = dir.path().join("asks.sh");
+    let told = dir.path().join("told");
+    let script = format!(
+        "#!/bin/sh\nat=$(printf '%s\\n' \"$@\" | sed -n 's/.*MAP \\(127[0-9.:]*\\) .*/\\1/p')\ncurl -s -i --cookie notes_session=guessed \"http://$at/notes\" </dev/null >'{told}'\ncurl -s -i -H 'Host: localhost' \"http://$at/counters\" </dev/null >>'{told}'\nexec '{browser}' \"$@\"\n",
+        told = told.display(),
+        browser = browser.display(),
+    );
+    std::fs::write(&asks, script).expect("write");
+    std::fs::set_permissions(&asks, std::fs::Permissions::from_mode(0o700)).expect("runs");
+    let done = cached().var("CHROME", &asks.to_string_lossy()).run(
+        &root,
+        &["pages", "check", "/notes", "--url", &url, "--as", ANN],
+    );
+    let out = said(&done);
+    // The check itself opened Ann's page.
+    assert!(out.contains("Buy milk"), "{out}");
+    let told = std::fs::read_to_string(&told).expect("it asked");
+    assert_eq!(told.matches("HTTP/1.1 403").count(), 2, "{told}");
+    assert!(!told.contains("Buy milk"), "{told}");
+    assert!(!told.contains("Who came"), "{told}");
+}
+
+/// A list that leads to more addresses with nothing to check than one run
+/// asks for is given up on, which is said.
+#[test]
+fn a_run_stops_after_asking_for_so_many_addresses() {
+    let gone: String = (0..400)
+        .map(|at| {
+            format!("        HutView {{\n            slug: \"gone-{at}\"\n            title: \"gone-{at}\"\n            beds: 8\n        }},\n")
+        })
+        .collect();
+    let list = format!(
+        "use trails/types {{ HutView }}\n\n/// Every hut there was.\naction list_huts() -> List<HutView> {{\n    return [\n{gone}    ]\n}}\n"
+    );
+    let changed: &[(&str, &str)] = &[
+        ("domains/trails/actions/list_huts.jadpo", &list),
+        (
+            "domains/trails/failures/hut_not_found.jadpo",
+            "/// No hut has this name.\ntype HutNotFound = Failure {\n    kind: FailureKind.not_found\n    message: \"No hut has this name.\"\n}\n",
+        ),
+        (
+            "domains/trails/actions/show_hut.jadpo",
+            "use trails/failures { HutNotFound }\nuse trails/types { HutView }\n\n/// One of them.\naction show_hut(slug: Slug) fails HutNotFound -> HutView {\n    if (slug != \"corrie\") {\n        reject HutNotFound {}\n    }\n    return HutView {\n        slug: slug\n        title: slug\n        beds: 8\n    }\n}\n",
+        ),
+    ];
+    let kept = HUTS
+        .iter()
+        .filter(|(path, _)| !changed.iter().any(|(other, _)| other == path));
+    let files: Vec<(&str, &str)> = kept.chain(changed).copied().collect();
+    let (_dir, root) = project(&files, PLAIN);
+    let done = jadpo(&root, &["pages", "check"]);
+    let out = said(&done);
+    assert!(
+        out.contains("stopped after asking for 300 addresses"),
+        "{out}"
+    );
+    assert!(out.contains("ShowHutPage"), "{out}");
+    let done = jadpo(&root, &["pages", "check", "--json"]);
+    let told: serde_json::Value = serde_json::from_str(&done.stdout).expect("JSON");
+    assert_eq!(
+        told["data"]["stopped"], "stopped after asking for 300 addresses",
+        "{told}"
+    );
+}
+
+/// Every file under `at`, with what it holds.
+fn held(at: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(at).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(held(&path));
+        } else {
+            out.push((path.clone(), std::fs::read(&path).expect("read")));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A project of its own with a database of its own, migrated.
+fn migrated(name: &str, files: &[(&str, &str)]) -> Option<(tempdir::Dir, PathBuf, String)> {
+    let (dir, root) = project(files, PLAIN);
+    if !jadpo_test::live() {
+        return None;
+    }
+    let url = jadpo_test::database::server()
+        .expect("a PostgreSQL server")
+        .create_database(&format!("pages_check_{name}"))
+        .expect("a database");
+    let applied = jadpo(&root, &["migrate", "apply", "--url", &url]);
+    assert_eq!(applied.code, 0, "{}", said(&applied));
+    Some((dir, root, url))
+}
+
+/// A page whose route emits an event, for which a subscriber sends an email.
+const GREETED: &[(&str, &str)] = &[
+    (
+        "policy.jadpo",
+        "use members\n\npolicy {\n    actions: {\n        members.join: [Access.public]\n        members.show_greeting: [Access.public]\n    }\n}\n",
+    ),
+    (
+        "domains/members/events/greeting_shown.jadpo",
+        "use members/types { MemberName }\n\n/// Someone was greeted.\ntype GreetingShown = Event {\n    name: MemberName\n}\n",
+    ),
+    (
+        "domains/members/actions/show_greeting.jadpo",
+        "use members/events { GreetingShown }\nuse members/types { Joined }\n\n/// Greets Ada, and says so.\naction show_greeting() -> Joined {\n    emit GreetingShown {\n        name: \"Ada\"\n    }\n    return Joined {\n        name: \"Ada\"\n    }\n}\n",
+    ),
+    (
+        "domains/members/actions/send_greeting.jadpo",
+        "use members/emails { WelcomeEmail }\nuse members/types { MemberName }\n\n/// Writes to whoever was greeted.\naction send_greeting(name: MemberName) -> Unit {\n    emit WelcomeEmail {\n        to: \"ada@notes.example\"\n        locale: Locale.en_gb\n        name: name\n        start_link: config.app_url\n    }\n}\n",
+    ),
+    (
+        "domains/members/subscribers/write_after_greeting.jadpo",
+        "use members/actions { send_greeting }\nuse members/events { GreetingShown }\n\n/// Writes after each greeting.\nsubscriber write_after_greeting {\n    on: GreetingShown\n    run: send_greeting(event.name)\n}\n",
+    ),
+    (
+        "domains/members/routes/greeting.jadpo",
+        "use members/actions { show_greeting }\nuse members/types { Joined }\n\nroutes Greeting {\n    prefix: /greeting\n\n    /// Greets whoever comes.\n    GET / {\n        authentication: RouteAuthentication.none\n        output: Joined\n        run: show_greeting()\n    }\n}\n",
+    ),
+    (
+        "domains/members/pages/show_welcome.jadpo",
+        "/// A greeting.\npage ShowWelcome {\n    path: /welcome\n    load: GET /greeting\n    show: [name]\n}\n",
+    ),
+    (
+        "domains/members/translations/en_gb.jadpo",
+        "translations {\n    welcome_email: \"Welcome, {name}\"\n    show_welcome: \"Welcome\" {\n        show: {\n            name: \"Name\"\n        }\n    }\n}\n",
+    ),
+];
+
+/// What opening a page sets off, an event and the email it leads to, leaves
+/// nothing in the database or the inbox.
+#[test]
+fn a_page_that_leads_to_an_email_sends_and_keeps_none() {
+    let kept = crate::dev_inbox::FILES
+        .iter()
+        .filter(|(path, _)| !GREETED.iter().any(|(other, _)| other == path));
+    let files: Vec<(&str, &str)> = kept.chain(GREETED).copied().collect();
+    let Some((_dir, root, url)) = migrated("mail", &files) else {
+        return;
+    };
+    let done = jadpo(&root, &["pages", "check", "/welcome", "--url", &url]);
+    let out = said(&done);
+    assert_eq!(done.code, 0, "{out}");
+    assert!(out.contains("ShowWelcome"), "{out}");
+    for table in ["jadpo_outbox", "jadpo_deliveries"] {
+        let count = rows(&url, &format!("SELECT count(*)::text FROM {table}"));
+        assert_eq!(count, [["0"]], "{table}");
+    }
+    assert!(!root.join("build/dev/inbox").exists());
+}
+
+/// A page with a link to a file leaves the files as they were: what signs the
+/// link isn't made and kept for it.
+#[test]
+fn a_page_with_a_file_on_it_writes_no_file() {
+    let mut files = crate::file_downloads::files("/var/lib/bakery/sheets");
+    for (path, text) in &mut files {
+        if path == "app.jadpo" {
+            text.push_str(
+                "\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}\n",
+            );
+        }
+        if path == "domains/bakery/routes/sheets.jadpo" {
+            *text = text
+                .replace(
+                    "use bakery/types { NewSheet, SheetView }\n",
+                    "use bakery/queries { all_sheets }\nuse bakery/types { NewSheet, SheetView }\n",
+                )
+                .replace(
+                    "    POST / {",
+                    "    GET / {\n        authentication: RouteAuthentication.none\n        output: List<SheetView>\n        run: all_sheets()\n    }\n\n    POST / {",
+                );
+        }
+    }
+    let more = [
+        (
+            "domains/bakery/queries/all_sheets.jadpo",
+            "use bakery/entities { PriceSheet }\nuse bakery/types { SheetView }\n\n/// Every sheet.\nquery all_sheets() -> List<SheetView> {\n    from: PriceSheet\n    order: [PriceSheet.supplier asc]\n    limit: 20\n}\n",
+        ),
+        (
+            "domains/bakery/pages/see_sheets.jadpo",
+            "/// The price sheets.\npage SeeSheets {\n    path: /price-sheets\n    load: GET /sheets\n    each: {\n        show: [sheet]\n    }\n}\n",
+        ),
+        (
+            "domains/bakery/translations/en_gb.jadpo",
+            "translations {\n    see_sheets: \"Price sheets\" {\n        each: \"{supplier}\" {\n            show: {\n                sheet: \"Sheet\"\n            }\n        }\n        none: \"No sheets.\"\n    }\n}\n",
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .chain(more)
+        .collect();
+    let Some((_dir, root, url)) = migrated("files", &files) else {
+        return;
+    };
+    let input = r#"{"input":{"supplier":"Millers","sheet_text":"flour,1.20\n"}}"#;
+    let kept = jadpo(
+        &root,
+        &["call", "keep_sheet", "--input", input, "--url", &url],
+    );
+    assert_eq!(kept.code, 0, "{}", said(&kept));
+    let stores = root.join(".jadpo/files");
+    let _ = std::fs::remove_file(stores.join("sheets/link-key"));
+    let before = held(&stores);
+    assert!(!before.is_empty(), "a sheet was kept");
+    let done = jadpo(&root, &["pages", "check", "--url", &url]);
+    let out = said(&done);
+    assert_eq!(done.code, 0, "{out}");
+    assert!(out.contains("SeeSheets"), "{out}");
+    assert_eq!(held(&stores), before);
+}

@@ -513,6 +513,7 @@ words, the `elements`, the `screens` and the `pages`, each with its `address`. O
 about colours has `colours`, with the `text`, what is `behind` it, their `ratio`
 and the one `needed`. `data.pages` holds every address checked, and
 `data.notChecked` each page that wasn't, with its `path` and the `reason`.
+`data.stopped` says which limit stopped it, when one did.
 
 ## Commands for looking into and changing code
 <!-- topic: commands-for-looking-into-and-changing-code -->

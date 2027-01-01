@@ -603,10 +603,11 @@ pub(crate) enum Runs {
     /// them, so `jadpo trace` lists what a call set off (chunk E2).
     Call,
     /// The app's pages for `jadpo pages check` (chunk PG19), which reach
-    /// nothing outside this machine, whatever the app lets through in
-    /// development: every `ai` call and every provider's faked, its sandbox
-    /// named or not; caches and records in Redis in this process's memory,
-    /// as `jadpo dev` keeps them; and no driver given a way to connect.
+    /// nothing outside this machine and write nothing on it, whatever the app
+    /// lets through in development: every `ai` call and every provider's
+    /// faked, its sandbox named or not; mail kept nowhere and files only
+    /// read; caches and records in Redis in this process's memory, as `jadpo
+    /// dev` keeps them; and no driver given a way to connect.
     Pages,
 }
 
@@ -639,12 +640,15 @@ pub(crate) fn dev_host(
     let file_stores: Vec<String> = jadpo_std::connections::files(prepared.plan().connections())
         .map(|(name, _, _)| name.to_string())
         .collect();
+    let mut files = DiskFiles::under(root.join(crate::dev::DEV_FILES));
+    if runs == Runs::Pages {
+        files = files.only_read();
+    }
     let mut native = jadpo_host_native::NativeHost::new()
         .with_drivers(drivers)
-        .with_files(
-            DiskFiles::under(root.join(crate::dev::DEV_FILES)),
-            move |connection| file_stores.iter().any(|name| name == connection),
-        );
+        .with_files(files, move |connection| {
+            file_stores.iter().any(|name| name == connection)
+        });
     for (store, address) in addresses {
         let database = address
             .open()
@@ -675,14 +679,19 @@ pub(crate) fn dev_host(
     } else {
         crate::dev_calls::DevProviders::new(root, Arc::new(Mutex::new(setup)))
     });
-    let catcher: Rc<dyn jadpo_runtime::capability::Capability> =
+    let catcher: Rc<dyn jadpo_runtime::capability::Capability> = if runs == Runs::Pages {
+        Rc::new(crate::dev_inbox::Unkept {
+            other: Rc::clone(&fakes),
+        })
+    } else {
         Rc::new(crate::dev_inbox::Catcher {
             root: root.to_path_buf(),
             lock: Arc::new(Mutex::new(())),
             caught: Arc::new(|_: &crate::dev_inbox::Mail| {}),
             other: Some(Rc::clone(&fakes)),
             spam: Rc::new(crate::spam::SystemSpamAssassin),
-        });
+        })
+    };
     let plan = prepared.plan();
     let mail: Vec<String> = plan
         .events()

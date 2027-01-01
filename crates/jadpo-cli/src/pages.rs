@@ -22,7 +22,7 @@ use jadpo_diag::{Diagnostic, rule};
 use jadpo_runtime::looking::Looking;
 use jadpo_runtime::{Clock, Env, Host};
 use jadpo_term::{Block, Fact, Json, Outcome, Row, Screen};
-use jadpo_test::pages::check::{self, Checked, Fault, Left, Place, Why};
+use jadpo_test::pages::check::{self, Checked, Fault, Left, Limit, Place, Why};
 
 use crate::call::{NOBODY, Who};
 use crate::database::Address;
@@ -328,6 +328,7 @@ fn run(
         let asked = check::Asked {
             addresses: &asked.addresses,
             cookie,
+            pass: self::token()?,
             browser,
             axe,
         };
@@ -339,7 +340,8 @@ fn run(
     ran.map_err(|error| error.to_string())?
 }
 
-/// What the session's cookie holds in this run alone.
+/// A value of this run alone: what the session's cookie holds, and what each
+/// request of its own does.
 fn token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     if !crate::config::random(&mut bytes) {
@@ -609,6 +611,14 @@ fn thousands(n: u64) -> String {
     out
 }
 
+/// Where a run stopped with addresses still to open.
+fn stopped(limit: Limit) -> String {
+    match limit {
+        Limit::Checked => format!("stopped after checking {} addresses", check::MOST),
+        Limit::Asked => format!("stopped after asking for {} addresses", check::MOST_ASKED),
+    }
+}
+
 /// Why a page wasn't checked.
 fn because(why: Why) -> String {
     match why {
@@ -616,7 +626,7 @@ fn because(why: Why) -> String {
         Why::SignedOut => "asks for someone signed in".to_string(),
         Why::Answered(status) => format!("answers {status}"),
         Why::Elsewhere => "sends whoever opens it to another page".to_string(),
-        Why::TooMany => format!("{} addresses were checked before it", check::MOST),
+        Why::TooMany => "the check stopped before it".to_string(),
     }
 }
 
@@ -683,6 +693,9 @@ fn reply(asked: &Asked, checked: &Checked, fetched: bool, took: std::time::Durat
     )));
     if !checked.left.is_empty() {
         counts.push(Fact::plain(format!("{} not checked", checked.left.len())));
+    }
+    if let Some(limit) = checked.stopped {
+        counts.push(Fact::plain(stopped(limit)));
     }
     counts.push(Fact::plain(format!("{:.1} s", took.as_secs_f64())));
     screen.push(if found.is_empty() {
@@ -815,6 +828,11 @@ fn data(checked: &Checked, found: &[Found<'_>]) -> Json {
         ("faults", Json::array(faults)),
         ("pages", Json::array(checked.pages.iter().map(place))),
         ("notChecked", Json::array(left)),
-        ("more", Json::Bool(checked.more)),
+        (
+            "stopped",
+            checked
+                .stopped
+                .map_or(Json::Null, |limit| Json::from(stopped(limit))),
+        ),
     ])
 }

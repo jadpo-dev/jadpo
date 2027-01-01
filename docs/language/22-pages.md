@@ -6789,15 +6789,19 @@ SAMPLE
   once, with the first three pages it is on.
 - **It finds your pages itself.** It starts at every page whose address has no
   blank in it, and follows their links to the rest. At most three addresses of one
-  page are checked, and 100 in all.
+  page are checked, and 100 in all. It asks for 300 at most, those with nothing to
+  check among them, and says when it stopped.
 - **Name a page it can't find.** One that nothing links to, or whose list is empty,
   is under "Not checked". Give it an address: `jadpo pages check /orders/ORD-1042`.
   Only the addresses you give are checked then.
 - **`--as <user id>` opens them as that user,** for pages that need someone signed
   in. No session is made, so none is left behind.
+- **The pages are in the app's default language,** so the words of any other aren't
+  checked.
 - **It changes nothing.** No button is pressed and no form is sent. What a script
   sends is refused, so a component may show its own message for that. Nothing the
-  app writes to the database as a page opens is kept.
+  app writes as a page opens is kept, and no email is, not even in the inbox of
+  `jadpo dev`.
 - **It sends nothing from your machine.** A provider's answer and a model's are made
   up, also for the calls `development: { sandbox: }` lets through in `jadpo dev`. What
   the app keeps in Redis starts empty. Files come from your machine's disk, as in
@@ -6806,6 +6810,8 @@ SAMPLE
   example with [`jadpo seed`](14-tooling.md#jadpo-seed): an empty list has no rows
   to check. One anywhere else is refused, and so is an app that keeps records in
   D1.
+- **Only the browser it opened is answered,** and that browser can reach nothing but
+  your pages. So a map's own pictures are missing from it.
 - **No other command opens a browser.** Nothing runs this for you, and `jadpo ci`
   leaves it out.
 

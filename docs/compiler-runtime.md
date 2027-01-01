@@ -3911,7 +3911,8 @@ project's pages to Chrome from the local database and finds the addresses to ope
 Its host gives a `Looking` (`Host::looking`, in a build with `testing` alone, so in
 no deployable, whose symbols `tools/checks/deployable.py` reads for it): who the
 pages are opened as, with no session kept, and stores that roll back every
-transaction. `seed::dev_host` with `Runs::Pages` gives no driver a way to connect.
+transaction. `seed::dev_host` with `Runs::Pages` gives no driver a way to connect, and stores of
+files that are only read. The server answers only the browser the check opened.
 Proved by `crates/jadpo-cli/tests/pages_check.rs`. In a
 component's template, `journeys/components/read_aloud.rs` finds what has no words
 among the elements `template.rs` reads.

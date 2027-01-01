@@ -34,6 +34,12 @@ const QUALITY: &str = include_str!("quality.js");
 pub const MOST_OF_A_PAGE: usize = 3;
 /// The most addresses one run checks.
 pub const MOST: usize = 100;
+/// The most it asks for, those that turn out to have nothing to check among
+/// them: a page may send whoever opens it on to another address every time.
+pub const MOST_ASKED: usize = 300;
+
+/// The header that says a request is this run's own ([`Asked::pass`]).
+const PASS: &str = "jadpo-pages-check";
 
 /// How long the server has nothing to answer before a page is taken to have
 /// finished drawing, and the longest that is waited for.
@@ -42,16 +48,28 @@ const QUIET_AT_MOST: Duration = Duration::from_secs(3);
 const PATIENCE: Duration = Duration::from_secs(20);
 
 /// What one run is asked to do.
-#[derive(Debug)]
 pub struct Asked<'a> {
     /// The addresses to check; with none, every page that can be found.
     pub addresses: &'a [String],
     /// The session cookie's name and what it holds for whom the pages are
     /// opened as.
     pub cookie: Option<(String, String)>,
+    /// What each request of this run's own holds, made anew for it: nothing
+    /// else is answered.
+    pub pass: String,
     /// The browser, and axe-core's script.
     pub browser: &'a Path,
     pub axe: &'a str,
+}
+
+impl std::fmt::Debug for Asked<'_> {
+    /// Never what the cookie or a request holds.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Asked")
+            .field("addresses", &self.addresses)
+            .field("browser", &self.browser)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What one run found.
@@ -61,8 +79,17 @@ pub struct Checked {
     pub pages: Vec<Place>,
     pub faults: Vec<Fault>,
     pub left: Vec<Left>,
-    /// Whether it stopped at [`MOST`].
-    pub more: bool,
+    /// The limit it stopped at with addresses still to open.
+    pub stopped: Option<Limit>,
+}
+
+/// Which limit stopped a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Limit {
+    /// It checked [`MOST`] addresses.
+    Checked,
+    /// It asked for [`MOST_ASKED`].
+    Asked,
 }
 
 /// A page, by its name, at one of its addresses.
@@ -232,7 +259,7 @@ pub fn check(
             let _over = Over(&between.over);
             drive(table, routes, asked, at, between, &tell)
         });
-        let served = serve(program, host, runtime, asked, &listener, between, &|| {
+        let served = serve(program, host, runtime, asked, (&listener, at), between, &|| {
             for address in told.try_iter() {
                 says(&address);
             }
@@ -260,7 +287,7 @@ fn serve(
     host: &dyn Host,
     runtime: &jadpo_host_native::Runtime,
     asked: &Asked<'_>,
-    listener: &TcpListener,
+    (listener, at): (&TcpListener, SocketAddr),
     between: &Between,
     each: &dyn Fn(),
 ) -> Result<(), String> {
@@ -287,7 +314,12 @@ fn serve(
                 Reading::Whole(request) => request,
             };
             idle = false;
-            let response = if let Some(shape) = shape(&request.path) {
+            let response = if !own(&request, at, &asked.pass) {
+                Response {
+                    status: 403,
+                    ..Response::default()
+                }
+            } else if let Some(shape) = shape(&request.path) {
                 shape
             } else if let Some(refused) = refused(&request) {
                 refused
@@ -313,6 +345,16 @@ fn serve(
     Ok(())
 }
 
+/// Whether `request`, which came to `at`, is this run's own: its browser's
+/// or [`ask`]'s, each of which holds `pass`.
+fn own(request: &Request, at: SocketAddr, pass: &str) -> bool {
+    let holds = |wanted: &str, value: &str| {
+        let mut held = request.headers.iter().filter(|(name, _)| name == wanted);
+        held.next().is_some_and(|(_, held)| held == value) && held.next().is_none()
+    };
+    holds("host", &at.to_string()) && holds(PASS, pass)
+}
+
 /// Why `request` never reaches the app: it isn't a `GET`, or asks for a
 /// socket, whose messages could change something.
 fn refused(request: &Request) -> Option<Response> {
@@ -330,10 +372,11 @@ fn refused(request: &Request) -> Option<Response> {
 }
 
 /// `request` from whom the pages are opened as, in the app's own language:
-/// the browser holds no cookie, so none of its scripts can read one.
+/// the browser holds no cookie, so none of its scripts can read one. What let
+/// it in goes no further, so no page can show it.
 fn as_asked(request: &mut Request, cookie: Option<&(String, String)>) {
     request.headers.retain(|(name, _)| {
-        !["cookie", "accept-language", "authorization"]
+        !["cookie", "accept-language", "authorization", PASS]
             .iter()
             .any(|left| name.eq_ignore_ascii_case(left))
     });
@@ -371,7 +414,7 @@ struct Answered {
     body: String,
 }
 
-fn ask(at: SocketAddr, address: &str) -> Result<Answered, String> {
+fn ask(at: SocketAddr, address: &str, pass: &str) -> Result<Answered, String> {
     let failed = |error: std::io::Error| error.to_string();
     let mut stream = TcpStream::connect(at).map_err(failed)?;
     stream
@@ -379,7 +422,10 @@ fn ask(at: SocketAddr, address: &str) -> Result<Answered, String> {
         .map_err(failed)?;
     stream
         .write_all(
-            format!("GET {address} HTTP/1.1\r\nhost: {at}\r\naccept: text/html\r\n\r\n").as_bytes(),
+            format!(
+                "GET {address} HTTP/1.1\r\nhost: {at}\r\n{PASS}: {pass}\r\naccept: text/html\r\n\r\n"
+            )
+            .as_bytes(),
         )
         .map_err(failed)?;
     let mut held = Vec::new();
@@ -496,14 +542,24 @@ fn drive(
         }
     }
     let mut tab = None;
+    let mut count = 0;
     while let Some(place) = round.queue.pop_front() {
-        if round.out.pages.len() >= MOST && !given {
-            round.out.more = true;
+        if !given && round.out.stopped.is_none() {
+            round.out.stopped = if round.out.pages.len() >= MOST {
+                Some(Limit::Checked)
+            } else if count >= MOST_ASKED {
+                Some(Limit::Asked)
+            } else {
+                None
+            };
+        }
+        if round.out.stopped.is_some() {
             round.leave(&place, Why::TooMany);
             continue;
         }
+        count += 1;
         let _ = tell.send(place.address.clone());
-        let answered = ask(at, &place.address)?;
+        let answered = ask(at, &place.address, &asked.pass)?;
         match answered.status {
             200 if answered.page => {}
             300..=399 => {
@@ -547,7 +603,7 @@ fn drive(
         }
         let mut open = match tab.take() {
             Some(open) => open,
-            None => opened(asked.browser)?,
+            None => opened(asked, at)?,
         };
         match look(&mut open, asked.axe, at, &place, &answered.body, between) {
             Ok((faults, links)) => {
@@ -586,8 +642,17 @@ fn drive(
 }
 
 /// A tab that answers every question a page asks, so none waits for one.
-fn opened(browser: &Path) -> Result<Tab, String> {
-    let mut tab = Tab::open(browser)?;
+/// It reaches nothing but `at`, so what each of its requests holds goes
+/// nowhere else, and a page's script is given no way to see it: a service
+/// worker would.
+fn opened(asked: &Asked<'_>, at: SocketAddr) -> Result<Tab, String> {
+    let mut tab = Tab::open(asked.browser, Some(at))?;
+    tab.call("Network.enable", json!({}))?;
+    tab.call("Network.setBypassServiceWorker", json!({ "bypass": true }))?;
+    tab.call(
+        "Network.setExtraHTTPHeaders",
+        json!({ "headers": { PASS: asked.pass } }),
+    )?;
     let quiet = "window.alert = () => {}; window.confirm = () => false; window.prompt = () => null; window.print = () => {};";
     tab.call(
         "Page.addScriptToEvaluateOnNewDocument",
@@ -734,5 +799,117 @@ fn note(faults: &mut Vec<Fault>, place: &Place, found: &Value, screens: &[Screen
             Some(held) => held.screens.extend_from_slice(screens),
             None => faults.push(fault),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(headers: &[(&str, &str)]) -> Request {
+        Request {
+            method: "GET".to_string(),
+            path: "/".to_string(),
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            ..Request::default()
+        }
+    }
+
+    /// Only what holds the run's own value, once, and names the address it
+    /// came to is answered.
+    #[test]
+    fn only_a_runs_own_requests_are_answered() {
+        let at: SocketAddr = "127.0.0.1:4000".parse().expect("an address");
+        let answered = |headers: &[(&str, &str)]| own(&request(headers), at, "made-up");
+        assert!(answered(&[("host", "127.0.0.1:4000"), (PASS, "made-up")]));
+        for refused in [
+            &[("host", "127.0.0.1:4000")][..],
+            &[("host", "127.0.0.1:4000"), (PASS, "")],
+            &[("host", "127.0.0.1:4000"), (PASS, "another")],
+            &[
+                ("host", "127.0.0.1:4000"),
+                (PASS, "another"),
+                (PASS, "made-up"),
+            ],
+            &[(PASS, "made-up")],
+            &[("host", "localhost:4000"), (PASS, "made-up")],
+            &[("host", "127.0.0.1"), (PASS, "made-up")],
+            &[("host", "shop.example:4000"), (PASS, "made-up")],
+        ] {
+            assert!(!answered(refused), "{refused:?}");
+        }
+    }
+
+    /// What let a request in never reaches the app, nor does a cookie it
+    /// came with.
+    #[test]
+    fn the_app_is_never_given_what_let_a_request_in() {
+        let mut asked = request(&[("host", "a"), (PASS, "made-up"), ("cookie", "b=c")]);
+        as_asked(&mut asked, Some(&("s".to_string(), "t".to_string())));
+        let held = [("host", "a"), ("cookie", "s=t")];
+        assert_eq!(asked.headers, request(&held).headers);
+    }
+
+    /// The browser of a check reaches the check's own server, and no other on
+    /// this machine.
+    #[test]
+    fn the_browser_reaches_nothing_else() {
+        let Some(browser) = super::super::installed() else {
+            return;
+        };
+        let listen = || {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+            listener.set_nonblocking(true).expect("nonblocking");
+            let at = listener.local_addr().expect("its address");
+            (listener, at)
+        };
+        let ((checks, at), (others, other)) = (listen(), listen());
+        let asked = Asked {
+            addresses: &[],
+            cookie: None,
+            pass: "made-up".to_string(),
+            browser: &browser,
+            axe: "",
+        };
+        let mut tab = opened(&asked, at).expect("a tab");
+        let went = tab
+            .call("Page.navigate", json!({ "url": format!("http://{other}/") }))
+            .expect("an answer");
+        assert!(went["errorText"].is_string(), "{went}");
+        assert!(others.accept().is_err(), "the other was reached");
+        let server = std::thread::spawn(move || {
+            let end = Instant::now() + PATIENCE;
+            let (mut stream, mut held) = (None, Vec::new());
+            while Instant::now() < end {
+                if stream.is_none()
+                    && let Ok((come, _)) = checks.accept()
+                {
+                    come.set_nonblocking(true).expect("nonblocking");
+                    stream = Some(come);
+                }
+                if let Some(mut come) = stream.take() {
+                    match read(&mut come, &mut held) {
+                        Reading::Whole(request) => {
+                            let answer = Response {
+                                status: 200,
+                                ..Response::default()
+                            };
+                            write(come, &answer);
+                            return Some(own(&request, at, "made-up"));
+                        }
+                        Reading::More => stream = Some(come),
+                        Reading::Closed => held.clear(),
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            None
+        });
+        tab.call("Page.navigate", json!({ "url": format!("http://{at}/") }))
+            .expect("an answer");
+        assert_eq!(server.join().expect("served"), Some(true));
     }
 }
