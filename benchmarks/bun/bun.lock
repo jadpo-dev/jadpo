@@ -5,11 +5,11 @@
     "": {
       "name": "jadpo-bench-bun",
       "dependencies": {
-        "postgres": "4.1.1",
+        "postgres": "4.4.0",
       },
     },
   },
   "packages": {
-    "postgres": ["postgres@4.1.1", "", {}, "sha512-1kJDojqNZC+iTHHXh6eif0J98LUtyLAePe/qkW1GK35eh2JixlsAiIKq3FGI+xqI+SUGTNodzf7TScVeIIyUug=="],
+    "postgres": ["postgres@4.4.0", "", {}, "sha512-OR7jbRWqjJO0XIKDPkNF7la2bG0ANYGYsrdOsU/CuaPmU+ACp8KsUrlrRlXA6BghcImnLswCI3NZABcdguKs6w=="],
   }
 }
