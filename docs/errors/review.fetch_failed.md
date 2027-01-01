@@ -1,6 +1,6 @@
 # `review.fetch_failed`
 
-git couldn't fetch the pull request `jadpo review` names, or its remote has none of that number.
+The pull request `jadpo review` names couldn't be fetched, or its remote has none of that number.
 
 ## Why Jadpo refuses it
 

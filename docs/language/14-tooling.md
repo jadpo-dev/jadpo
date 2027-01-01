@@ -5536,10 +5536,6 @@ commands replace (`schema`, `artifacts`, `watch`).
 | `recording.failed` | `package record`, `ai record` | A recording by `jadpo package record` or `jadpo ai record` got no answer worth keeping from the sandbox or the model, or its call couldn't be made |
 | `recording.refused` | `package record`, `ai record` | A recording was refused before anything was sent, because its connection would call a live API or has nothing set for its sandbox, its package is installed, or there is nothing to ask its prompt with |
 | `replay.no_browser` | `replay` | What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in |
-| `review.fetch_failed` | `review` | git couldn't fetch the pull request `jadpo review` names, or its remote has none of that number |
-| `review.link_outside` | `review` | A pull request's `jadpo.lock` links a package to a folder outside the pull request, which its review would read |
-| `review.not_written` | `review` | No report could be written for a pull request: its source has errors, it removes the project, or its base's release writes no review page |
-| `review.worktree_changed` | `review` | The worktree an earlier `jadpo review` of this pull request made holds edits or commits made since |
 | `configuration.local_changed` | `config` | Something else saved `.env.local` while `jadpo config set` was saving a value in it |
 | `configuration.local_invalid_encoding` | `config` | The `.env.local` file holds bytes that aren't UTF-8 text |
 | `configuration.local_read_failed` | `config` | The `.env.local` file is there, but it couldn't be read: it is a folder, or you aren't allowed to read it |
@@ -5772,6 +5768,10 @@ other commands replace.
 | `cli.watch_timed_out` | `watch` | A `jadpo watch` command's `--timeout` passed before `jadpo dev` ran what it watches as often as it waited for |
 | `cli.verifier_start_failed` | `package verify` | The verifier won't start, for want of its credential or a sandbox to run packages in, or because it can't listen |
 | `cli.why_arguments` | `why` | A `jadpo why` command names nothing to explain, an id nothing kept, an entity or schedule the project doesn't declare, a production log that doesn't hold the request, or more than one thing |
+| `review.fetch_failed` | `review` | The pull request `jadpo review` names couldn't be fetched, or its remote has none of that number |
+| `review.link_outside` | `review` | A pull request's `jadpo.lock` links a package to a folder outside the pull request, which its review would read |
+| `review.not_written` | `review` | No report could be written for a pull request: its source has errors, it removes the project, or its base's release writes no review page |
+| `review.worktree_changed` | `review` | The worktree an earlier `jadpo review` of this pull request made holds edits or commits made since |
 
 ## Database command errors
 <!-- topic: database-command-errors -->

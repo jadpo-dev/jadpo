@@ -95,6 +95,7 @@ Change safely
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
+  review        Open a pull request's review page
   declines      List or clear declines        list, clear
   domain        Rename or reshape a domain    rename, split, merge
   fix           Fix a standard type's finding
@@ -203,6 +204,7 @@ Change safely
   records       List and update the records   update
   acceptance    Draft a person's acceptance   new
   approval      Explain a change, decisions first
+  review        Open a pull request's review page
   declines      List or clear declines        list · clear
   domain        Rename or reshape a domain    rename · split · merge
   fix           Fix a standard type's finding
@@ -918,6 +920,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "records\tList and update the records",
             "acceptance\tDraft a person's acceptance",
             "approval\tExplain a change, decisions first",
+            "review\tOpen a pull request's review page",
             "declines\tList or clear declines",
             "domain\tRename or reshape a domain",
             "fix\tFix a standard type's finding",
