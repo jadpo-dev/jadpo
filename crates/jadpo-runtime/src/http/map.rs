@@ -271,8 +271,8 @@ fn given(reader: Reader<'_>) -> Option<String> {
     });
     // Jadpo's own choice is too dark to read as it is. A style an app names is
     // shown as whoever made it drew it.
-    if table.maps.is_some() {
-        given["as_it_is"] = true.into();
+    if let Some(given) = given.as_object_mut().filter(|_| table.maps.is_some()) {
+        given.insert("as_it_is".into(), true.into());
     }
     Some(given.to_string())
 }
