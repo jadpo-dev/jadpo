@@ -23,15 +23,13 @@ and ask you which fix you want, because the choice is yours to make.
 
 ## How to fix it
 
-**If the author left a link in by mistake**, which is the usual reason, ask them to remove it and push the lock:
+**If the link was left in by mistake**, which is the usual reason, ask whoever opened the pull request to remove it and push the lock:
 
 ```sh
 jadpo package unlink secret
 ```
 
-Then run `jadpo review` again.
-
-**If you don't know the author**, read the pull request on the git host before running anything of it.
+The lock then names a release of the package, and `jadpo review` writes the report. If you don't know who opened it, read the change on the git host before running anything of it.
 
 ## Related
 

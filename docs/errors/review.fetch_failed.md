@@ -22,11 +22,13 @@ When git itself failed, the reason is what git said.
 
 ## How to fix it
 
-**If the remote has no pull request of that number**, check the number. An issue has a number too, and isn't a pull request. A pull request on another remote is named by its address:
+**If the pull request is on another remote**, name it by its address. Check the number too: an issue has one as well, and isn't a pull request.
 
 ```sh
 jadpo review https://github.com/acme/library/pull/41
 ```
+
+It is fetched from the remote of yours with that address.
 
 **If git couldn't read the remote**, see whether git can without Jadpo:
 
@@ -36,7 +38,14 @@ git fetch origin
 
 `jadpo review` signs in as git does, so once that works, so does the review.
 
-**If your git host isn't GitHub**, it may not keep pull requests under `refs/pull/`. GitLab, for one, keeps merge requests elsewhere. Check out the branch yourself and run `jadpo approval`, which writes the same page.
+**If your git host isn't GitHub**, it may not keep pull requests under `refs/pull/`. GitLab, for one, keeps merge requests elsewhere. Check out the branch yourself and write the report there:
+
+```sh
+git switch their-branch
+jadpo approval
+```
+
+It writes the same page, `build/review/approval.html`.
 
 ## Related
 

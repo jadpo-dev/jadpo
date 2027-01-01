@@ -21,17 +21,27 @@ and ask you which fix you want, because the choice is yours to make.
 
 ## How to fix it
 
-**If the pull request's source has errors**, its author fixes them. The page lists each one, with its file and line, and so does this on their branch:
+**If the pull request's source has errors**, they are fixed on its branch. The page lists each one with its file and line, and so does this:
 
 ```sh
 jadpo check
 ```
 
-**If the pull request moves the project to another Jadpo line**, the errors may come from that: the base's release reads the source, and may not know what a later one added. Ask for the move in a pull request of its own, and review the rest once that is merged.
+Once it passes and is pushed, `jadpo review` writes the report. Where the pull request also moves the project to another Jadpo line, the errors may come from that, since the base's release reads the source. Ask for the move in a pull request of its own.
 
-**If the base's release writes no review page**, move the base branch to a later line first, or read the change on the git host.
+**If the base's release writes no review page**, move the base branch to a later line first, in its `app.jadpo`:
 
-**If the pull request removes the project**, there is nothing to report on. Read it on the git host.
+```jadpo fragment
+    jadpo: "X.Y"
+```
+
+```jadpo check project=e-review-not-written-fix file=app.jadpo hidden
+application {
+    jadpo: "X.Y"
+}
+```
+
+Pull requests that leave the base after that have a page. Until then, and for a pull request that removes the project, read the change on the git host.
 
 ## Related
 
