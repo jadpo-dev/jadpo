@@ -1734,7 +1734,7 @@ fn of<'p>(
         card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
             Some((held, address)) => photo::card(reader, held, &record, address)?,
             None => match &page.picture {
-                Some(held) => Some(front::card(reader, held)?),
+                Some(held) => front::card(reader, held)?,
                 None => None,
             },
         },
