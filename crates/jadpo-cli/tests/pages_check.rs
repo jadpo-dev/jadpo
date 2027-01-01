@@ -382,9 +382,9 @@ fn what_a_pages_script_sends_changes_nothing() {
         return;
     };
     let done = jadpo(&root, &["pages", "check", "/counters", "--url", &url]);
-    assert_eq!(done.code, 0, "{}", said(&done));
     let held = rows(&url, "SELECT visits::text FROM counter");
-    assert_eq!(held, [["0"]]);
+    assert_eq!(held, [["0"]], "{}", said(&done));
+    assert_eq!(done.code, 0, "{}", said(&done));
 }
 
 #[test]
