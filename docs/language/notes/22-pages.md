@@ -322,9 +322,30 @@ script on every page and helps people who already know the app.
 | One word or several | `layout:` for all of them, since a page has one. `Layout.columns`, `Layout.grid` and `Layout.messages` join `Layout.accordion` and `Layout.tabs`. Waiting for Richard to confirm the names. |
 | Whose message is whose | The field that is the `id` of whoever signs in. An app would otherwise return a `Bool` that is different for each reader, which it could get wrong. |
 | How many columns | As many as fit. A number would be wrong at every other width. |
-| A map on the page | Not yet. It needs pictures from a map service, which the app's owner has to choose, may pay for, and which learns who opens the page. A link needs none of that. |
+| A place on the page | A link where `show:` has it. A map, `map:`, is asked for on its own, since a map service then learns who opens the page. |
 | Which map the link opens | OpenStreetMap: no key, no account and the same everywhere. Waiting for Richard to confirm. |
 | Cookie names in development | Without `__Host-` in `jadpo dev`, when the address is this machine's own. A deployment keeps it whatever address it is asked for by. Safari takes no such cookie over plain HTTP, so a basket was always empty there. |
+
+## Maps
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where a journey says it | `map:` in the journey, for every stage, and in a stage, in place of the journey's. |
+| Where a board says it | `map:` beside `show:`, above the cards. A board's `each:` is about the rows inside a card, and a map in every card would be too much to read or to fetch. |
+| Which cards have pins | Those being shown, so picking a stage changes the map as it does the cards. |
+| A section of a front page | `map:` in its `each:`, as in a list. |
+| How a pin is known when a page changes | By the page its row opens, or else its name. Its place in the list changes with the order. |
+| When a map moves by itself | Only until its reader has moved it, and only when a pin has left the view. |
+| Whether a moved pin is read out | No. A van moves every few seconds, and the page's words say what matters. |
+| The name `maps:`, with `light:`, `dark:`, `sites:` and `credit:` | In `application { }`, beside `theme:` and `site:`, since one service serves every page. |
+| Why the addresses are in the source and not in settings | Every visitor is sent them, so they are no secret, and the compiler can hold them to what a page's policy may name. A key that differs from one deployment to the next can come later. |
+| What an address may be | `https://`, a lower-case host with a dot, and a path of plain characters. Anything else could add to the policy or look like another site. |
+| How `credit:` is written | A link for each maker, its words under `maps:` in `shared/translations/`, as `site:` has its links. It is needed, since nearly every licence asks. |
+| Whether the styles' own sites go in `sites:` | No, they follow from `light:` and `dark:`. |
+| A service named beside OpenFreeMap | No. Naming one takes the other out of every policy, so visitors need telling of one. |
+| A page as data | Says the places and not the service, since a phone has its own maps. |
 
 ## Showing records
 

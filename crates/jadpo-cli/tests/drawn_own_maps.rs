@@ -115,7 +115,7 @@ use bakery/types { StopView, VanStage, VanView }
 /// One van: the first is still loading, the third is home and isn't
 /// anywhere to see.
 action show_van(van_id: Van.id) -> VanView {
-    if (van_id == Uuid("00000000-0000-4000-8000-000000000001")) {
+    if (van_id == Van.id(Uuid("00000000-0000-4000-8000-000000000001"))) {
         return VanView {
             id: van_id
             stage: VanStage.loading
@@ -133,7 +133,7 @@ action show_van(van_id: Van.id) -> VanView {
             stops: []
         }
     }
-    if (van_id == Uuid("00000000-0000-4000-8000-000000000002")) {
+    if (van_id == Van.id(Uuid("00000000-0000-4000-8000-000000000002"))) {
         return VanView {
             id: van_id
             stage: VanStage.out
@@ -177,15 +177,16 @@ action show_van(van_id: Van.id) -> VanView {
     ),
     (
         "domains/bakery/actions/list_vans.jadpo",
-        r##"use bakery/types { VanView }
-use bakery/actions { show_van }
+        r##"use bakery/actions { show_van }
+use bakery/entities { Van }
+use bakery/types { VanView }
 
 /// Every van.
 action list_vans() -> List<VanView> {
     return [
-        show_van(Uuid("00000000-0000-4000-8000-000000000001")),
-        show_van(Uuid("00000000-0000-4000-8000-000000000002")),
-        show_van(Uuid("00000000-0000-4000-8000-000000000003")),
+        show_van(Van.id(Uuid("00000000-0000-4000-8000-000000000001"))),
+        show_van(Van.id(Uuid("00000000-0000-4000-8000-000000000002"))),
+        show_van(Van.id(Uuid("00000000-0000-4000-8000-000000000003"))),
     ]
 }
 "##,

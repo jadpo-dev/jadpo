@@ -3931,6 +3931,21 @@ chosen from the plan and never by what a client sends. Proved by
 `crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
 `drawn_lists.rs`.
 
+**Maps** (area 22, "A map on a page"; chunk PG15). `http/map.rs` turns each
+`Point` a page maps into a `parts::Map`, which `html.rs` writes as links and
+`data.rs` as places. `map.js` puts those links on a map, drawn by MapLibre, which a
+program holds only when one of its pages `has_map`. A feature's `begin` in
+`page.js` may return `renew` beside `stop`: a live page then keeps that element,
+and hands it the newer one, as long as its `data-given` is the same. The map uses
+it to move its pins. `jadpo_check::maps` reads `application { maps: }` and takes an
+address only when it is made of characters that can end no directive, tag or
+attribute; `RouteTable::maps` carries it, and with none the policies name
+OpenFreeMap. A browser keeps the library's worker, with the worker's own policy,
+for a year, so the address of the worker for a named service holds a hash of that
+policy. Proved by `crates/jadpo-runtime/tests/page_script/map.test.mjs`, with a
+stand-in for the library, and by `drawn_maps.rs` and `drawn_own_maps.rs` in
+`crates/jadpo-cli/tests/`. None asks a map service for anything.
+
 **Drawing a page** (area 22, "Drawing pages"). A page is described before it is
 drawn. `http/parts.rs` holds what one can say and ask: its words in the reader's
 language, its records as they are shown, its questions, buttons and links, none

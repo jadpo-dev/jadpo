@@ -2131,7 +2131,7 @@ page Home {
 | `phone: "stove_tall.webp"` | Another shown in its place on a narrow screen, such as a taller one. Without it, write `picture: "stove.webp"`. |
 | `sections: {` | Its parts, in order. A block says what else each has besides words. |
 | `load: GET /api/recipes` | Shows the records this route lists, as many as it returns. |
-| `each: {` | What each one opens, and its `photo:`, `price:` and `show:`, as on [a page that lists records](#general-pages). |
+| `each: {` | What each one opens, and its `photo:`, `price:`, `map:` and `show:`, as on [a page that lists records](#general-pages). |
 | `picture: "onions.webp"` | Puts a picture beside the section's words. |
 
 What a picture shows is said with the other words, for people who can't see it:
@@ -2389,28 +2389,145 @@ page FindShops {
 - **The places are links until the map is drawn,** and stay links when there is
   no JavaScript, the browser can't draw a map, or the map service doesn't answer.
 
-`map:` works on general pages. A journey, a board and a section of a front page
-have none yet. `Open a map` in their [`show:`](#files-and-places) is a link to
-one.
+### On a journey, a board or a front page
+
+A [journey](#journeys) has a map of where its record is, at every stage or at the
+stages that need one. Here the customer sees the bakery until the van sets off,
+then the van:
+
+```jadpo fragment
+/// A customer watches their bread come.
+journey FollowBread {
+    path: /rounds/{round_id}
+    load: GET /api/rounds/{round_id}
+    map: RoundView.van
+
+    stages: Round.stage {
+        baking: {
+            waits_for: {
+                bakery: 2h
+            }
+            map: RoundView.bakery
+        }
+        on_its_way: {
+            waits_for: {
+                driver: 1h
+            }
+        }
+        delivered: {
+            ends: Ending.goal
+        }
+    }
+}
+```
+
+| Where | What it maps |
+|---|---|
+| `map:` in a `journey` | Where its record is, at every stage |
+| `map:` in one of its stages | The same, at that stage, in place of the journey's |
+| `map:` in a `board` | A pin for each card, on one map above them |
+| `map:` in `each:` of a section of [a front page](#a-front-page) | A pin for each record the section lists |
+| `map:` in `each:` beside `rows:`, on a journey or a page about one record | A pin for each of those rows |
+
+- **To show no map at a stage,** put `map:` in the other stages and not in the
+  journey, or have the route return `none` for the field then.
+- **A board's map goes beside `show:`,** not in `each:`, which is about the rows
+  inside a card. It has pins for the cards being shown, so picking a stage in
+  `count:` changes the map too.
+
+Anything else in `map:` is
+[`page.part_invalid`](../errors/page.part_invalid.md).
+
+### A pin that moves
+
+On a [page that updates by itself](#pages-that-update-by-themselves), the map
+stays as it is and only its pins change:
+
+- **A pin slides to where its record is now.** It is known by the page it opens,
+  so the rows may change order. For someone whose device asks for less movement,
+  it goes there at once.
+- **A new row gains a pin,** and a row that has gone loses its own.
+- **The map stays where the reader has moved it.** Until they move it, it changes
+  to keep every pin in view.
+- **The keyboard stays on the pin it was on,** or goes to the map when that pin has
+  gone.
+- **A map appears** when there is first a place to show.
+
+A screen reader isn't told of each move. Say what matters in words too, such as
+when the van is due.
+
+### Your own map service
+
+Maps come from OpenFreeMap unless `app.jadpo` names another service:
+
+```jadpo fragment
+application {
+    maps: {
+        light: "https://maps.example.com/styles/light"
+        dark: "https://maps.example.com/styles/dark"
+        sites: ["https://tiles.example.com"]
+        credit: {
+            maker: "https://maps.example.com/about"
+        }
+    }
+}
+```
+
+| Line | What it does |
+|---|---|
+| `light:` | The address of a map style, which the service gives you. It has to be one [MapLibre](https://maplibre.org) can draw. |
+| `dark:` | The style for a reader whose device asks for dark. Without it, they see the light one. |
+| `sites:` | Every other site the style loads from, such as one for its pictures and one for its letters. Each is `https://` and a host alone. Leave it out when everything is on the styles' own site. |
+| `credit:` | A link to each of those who made the map, shown on it. The service says whom to name. |
+
+What each link of `credit:` says goes in `shared/translations/`:
+
+```jadpo fragment
+translations {
+    maps: {
+        credit: {
+            maker: "© Example Maps"
+        }
+    }
+}
+```
+
+- **Pages with a map then ask only these sites,** and OpenFreeMap is never asked
+  for anything. A place shown as a link, with no map drawn, still opens
+  OpenStreetMap.
+- **Every visitor can read the addresses,** and a key in one with them. Use a key
+  made for web pages, and tell the service to take it only from your site's
+  address. Never put a secret one here.
+- **A site the style needs that isn't in `sites:` is refused by the browser,** and
+  its part of the map stays empty. The browser's console names it.
+- **You can serve the map yourself.** Put the style and its tiles on a site of
+  yours, let your app's address read them (`Access-Control-Allow-Origin`), and
+  name that site.
+
+An address that isn't a plain `https://` one, or a service with no `credit:`, is
+[`page.maps_invalid`](../errors/page.maps_invalid.md).
 
 ### Tell people about the map service
 
 The pictures of the map come from
 [OpenFreeMap](https://openfreemap.org), which is free, and needs no account or
-key. **Each visitor's own browser asks it for them,** so it is told the visitor's
+key, or from [the service you name](#your-own-map-service). **Each visitor's own browser asks it for them,** so it is told the visitor's
 IP address, your site's address and which part of the world they are looking at.
 It isn't told which page they are on, or anything else your app holds.
 
 You have to tell your visitors that, wherever your site says what happens to
 their data:
 
-- **In your privacy notice:** name OpenFreeMap, and say it receives a visitor's
-  IP address when they look at a map on your site. Its own
+- **In your privacy notice:** name the service, and say it receives a visitor's
+  IP address when they look at a map on your site. OpenFreeMap's own
   [privacy policy](https://openfreemap.org/privacy/) says what it keeps.
-- **In your terms,** if you have some: say that maps come from OpenFreeMap, and
-  link its [terms](https://openfreemap.org/tos/).
+- **In your terms,** if you have some: say where the maps come from, and link the
+  service's terms. These are [OpenFreeMap's](https://openfreemap.org/tos/).
 
-You could start from this:
+If you name a service of your own, its `sites:` may belong to several companies.
+Name each one. If you serve the map yourself, nobody else is told anything.
+
+You could start from this, with your own service's name in place of OpenFreeMap:
 
 > Some pages show a map. The map comes from OpenFreeMap, and your browser asks
 > for it directly, so OpenFreeMap receives your IP address and the area you look
@@ -2424,15 +2541,15 @@ map sees where that is, and the service is asked for the area around it.
 - **The map names who made it,** which its licence asks. `app.css` mustn't hide
   that line.
 - **OpenFreeMap promises nothing about being there.** The links are what a
-  visitor has when it isn't. You can't choose another service yet.
+  visitor has when it isn't. A service you pay may promise more.
 
 ### What a page with a map is sent
 
 | What | Why |
 |---|---|
-| `/_jadpo/map-<hash>.js`, about 3 KB compressed | Puts the page's places on the map. |
+| `/_jadpo/map-<hash>.js`, about 3 KB compressed | Puts the page's places on the map, and moves them. |
 | `/_jadpo/maplibre-<hash>.js` and `/_jadpo/maplibre-worker-<hash>.js`, about 420 KB compressed together | [MapLibre](https://maplibre.org), which draws it. Your app serves it, only once a map is nearly in view, and a browser keeps it. |
-| `connect-src` in the page's policy, with OpenFreeMap's address | Only a page with a map may ask that site for anything. |
+| `connect-src` in the page's policy, with OpenFreeMap's address or the sites `maps:` names | Only a page with a map may ask them for anything. |
 
 A program with no `map:` holds none of this. One with a map is about 1.5 MB
 bigger.
@@ -4230,6 +4347,9 @@ board WorkshopBoard {
 | `actions: { … }` | What can be done with a card. |
 | `at: OverhaulStage.queued` | The stage a button is offered at, or a list of them. Without it, the button is on every card. |
 | `goes_to: /overhauls/{overhaul_id}` | The page a card opens, if it opens one. |
+
+A board can also have a map above its cards, with a pin for each:
+[`map:`](#on-a-journey-a-board-or-a-front-page).
 
 A button takes everything [any button](#buttons) does. Its placeholders come
 from the row it is in, then from the card. `needs: BikePartRow.fitted` waits until
@@ -6631,7 +6751,7 @@ Each part is named as the page nests it, so a button at a stage of a journey is
 
 | In | What may differ |
 |---|---|
-| A page, a board or a journey | A part it shows, such as `show:`, `photo:` or `layout:`, a button, a link, a `component:`, and what `each:` holds |
+| A page, a board or a journey | A part it shows, such as `show:`, `photo:`, `map:` or `layout:`, a button, a link, a `component:`, and what `each:` holds |
 | A journey's form | One of its `steps:`, or a refusal in `if_refused:` |
 | `site:` | A link in `header:`, `sidebar:`, `footer:` or `notices:` |
 | A `component` | What one of its `settings:` is |
@@ -6897,7 +7017,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A list as a grid or as messages | Built, and drawn. |
 | Links to a record's files, and to where a place is | Built, and drawn. |
 | A map of where a record or a list's rows are, `map:` | Built, and drawn. |
-| A map on a journey or a board, and choosing the map service | Not built yet. |
+| A map on a journey, a board or a front page, and pins that move | Built, and drawn. |
+| Choosing the map service, `maps:` | Built. |
 | Sliders, stars and codes, `shown_as:`, and the two ends of a range, `up_to:` | Built, and drawn. |
 | Dates, times and date ranges in a form | Built, and drawn. |
 | Sending a file from a page, `from:` | Built, and drawn. |
@@ -6965,6 +7086,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`journey.stages_invalid`](../errors/journey.stages_invalid.md)
 - [`page.kept_invalid`](../errors/page.kept_invalid.md)
 - [`page.link_invalid`](../errors/page.link_invalid.md)
+- [`page.maps_invalid`](../errors/page.maps_invalid.md)
 - [`page.part_invalid`](../errors/page.part_invalid.md)
 - [`page.platform_invalid`](../errors/page.platform_invalid.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)
