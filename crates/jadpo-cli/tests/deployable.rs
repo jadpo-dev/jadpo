@@ -1902,6 +1902,56 @@ fn a_deployable_takes_a_file_from_a_page() {
     assert_eq!(ended(&mut child, 30), Some(0));
 }
 
+/// A shop's pages, as an app of its own is told them, compiled: it does all
+/// a customer does with no browser (`phone_apps.rs`).
+#[test]
+fn a_deployable_serves_an_app_of_its_own() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let mail = crate::support::fake_smtp::FakeSmtp::start();
+    let root = super::drawn_people::built_from(
+        "deployable/phone_app",
+        &super::phone_apps::files("native", mail.port),
+    );
+    migrated(&root);
+    jadpo(&root, &["records", "update"]);
+    jadpo(&root, &["build", "--json"]);
+    let server = jadpo_test::postgres::Server::start().expect("a server");
+    let database = server.create_database("phone_app").expect("a database");
+    apply(&database, &migrations(&root));
+    let url = as_url(&database);
+    let (mut child, lines) = start(
+        &root.join("build/target/shop/shop"),
+        &[
+            ("DATABASE_URL", url.as_str()),
+            ("HOST", "127.0.0.1"),
+            ("PORT", "0"),
+            ("SITE", super::phone_apps::SITE),
+        ],
+    );
+    let started = next(&lines, 60);
+    assert_eq!(started["event"], "runtime.started", "{started}");
+    let address = started["address"].as_str().expect("its address");
+    super::phone_apps::a_customer_does_it_all(
+        &|method, path, headers, body| exchanged_with(address, method, path, headers, body),
+        &mail,
+        &url,
+    );
+    let stopped = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(stopped.success());
+    assert_eq!(ended(&mut child, 30), Some(0));
+    // The token is only ever in the answer that gave it.
+    let logged: Vec<Value> = lines.iter().collect();
+    assert!(!logged.is_empty());
+    for line in logged {
+        assert!(!line.to_string().contains("jadpo_token_"), "{line}");
+    }
+}
+
 /// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim
 /// goes from its form to its end (`drawn_sign_in.rs`).
 #[test]

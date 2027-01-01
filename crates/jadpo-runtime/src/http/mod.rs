@@ -1057,10 +1057,13 @@ async fn respond(
         }
         // A button that is on every page belongs to none of them.
         if counts::is_press(request, app.table) {
-            return crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
+            let pressed =
+                crate::boxed(|| counts::press(app, executor, ctx, request, request_id)).await;
+            return data::onward(app, executor, request, pressed);
         }
         if language::is_pick(request, app.table) {
-            return language::pick(app, ctx, request, request_id);
+            let picked = language::pick(app, ctx, request, request_id);
+            return data::onward(app, executor, request, picked);
         }
         if let Some(path) = pages::is_photo(request) {
             return crate::boxed(|| {
@@ -1101,15 +1104,19 @@ async fn respond(
             if ready.is_some() {
                 reports::start(ctx, app, request, reports::Drawn::Page(number));
             }
-            return crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
-                .await;
+            let answered =
+                crate::boxed(|| pages::answer(app, executor, ctx, request, request_id, number))
+                    .await;
+            return data::onward(app, executor, request, answered);
         }
         if let Found::Form(number) = found {
             if ready.is_some() {
                 reports::start(ctx, app, request, reports::Drawn::Form(number));
             }
-            return crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
-                .await;
+            let answered =
+                crate::boxed(|| forms::answer(app, executor, ctx, request, request_id, number))
+                    .await;
+            return data::onward(app, executor, request, answered);
         }
         if let Found::SignIn { link } = found {
             return crate::boxed(|| {

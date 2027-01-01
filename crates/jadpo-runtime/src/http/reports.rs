@@ -33,6 +33,7 @@ use jadpo_std::pages::{Asks, PageButton, PageField, PagePlan, PageStage};
 use jadpo_value::Value;
 use serde_json::{Map, Value as Json, json};
 
+use super::forms::{GO, changes};
 use super::{App, Request, Response};
 use crate::logging::Hasher;
 use crate::observability::standins::{Held, Kind, StandIns};
@@ -1055,8 +1056,12 @@ pub(crate) fn reached(
             let mut calls = page.component.iter().flat_map(|held| &held.calls);
             let button = match field(super::component::CALL) {
                 Some((_, name)) => calls.find(|call| call.name == *name).map(|call| &call.name),
+                // Filling a basket, or taking a file away, presses nothing.
                 None => field("_press")
                     .and_then(|(_, at)| pressed(page, at))
+                    .filter(|(_, button)| {
+                        !field(GO).is_some_and(|(_, go)| changes(&button.fields, go))
+                    })
                     .map(|(_, button)| &button.name),
             };
             button.map(|button| of(PRESS, &page.name, Some(button)))

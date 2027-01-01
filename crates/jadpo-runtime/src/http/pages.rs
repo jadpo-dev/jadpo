@@ -20,7 +20,7 @@ use super::component;
 use super::counts::{self, around};
 use super::data;
 use super::done;
-use super::forms::{self, Answers, GO, In, Listed, REMOVE, Reader, Wrong};
+use super::forms::{self, Answers, GO, In, Listed, Reader, Wrong};
 use super::frame;
 use super::front;
 use super::html;
@@ -536,8 +536,8 @@ async fn pressed(
         )));
     };
     let mut answers = Answers::posted(&posted, button.fields.iter());
-    // Taking away a file that waits presses nothing.
-    if field(GO).is_some_and(|go| go.starts_with(REMOVE) && answers.change(go)) {
+    // Filling a basket, or taking away a file that waits, presses nothing.
+    if field(GO).is_some_and(|go| forms::changes(&button.fields, go) && answers.change(go)) {
         return Err(Box::new(Refusal {
             response: Response {
                 status: 200,
@@ -568,7 +568,7 @@ async fn pressed(
         let later = forms::not_asked(&button.fields, form, &answers);
         wrong.retain(|(name, _)| !later.contains(&name.as_str()));
         if wrong.is_empty()
-            && let Some(reader) = reader.filter(|_| forms::depends(&button.fields))
+            && let Some(reader) = reader.filter(|_| forms::offers(&button.fields))
         {
             let on = forms::On {
                 request,
@@ -1389,8 +1389,11 @@ pub(super) fn finish(
     let now = &sites.around;
     let frame = frame::of(table, name, locale, now);
     if let (Some(_), Some(page)) = (now.data, &body.data) {
-        let mut response =
-            data::finish(response, (name, page.clone()), frame.as_ref(), now, locale);
+        // What was sent is refused where it was, so the app keeps it.
+        let sign_in = super::sign_in_page::for_app(table, &now.here)
+            .filter(|_| response.status == 401 && name != super::sign_in_page::NAME);
+        let page = (name, page.clone());
+        let mut response = data::finish(response, page, frame.as_ref(), now, (locale, sign_in));
         told(&mut response, now);
         return response;
     }
@@ -1734,7 +1737,7 @@ fn of<'p>(
         card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
             Some((held, address)) => photo::card(reader, held, &record, address)?,
             None => match &page.picture {
-                Some(held) => Some(front::card(reader, held)?),
+                Some(held) => front::card(reader, held)?,
                 None => None,
             },
         },

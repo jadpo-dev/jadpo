@@ -296,6 +296,10 @@ type LineInput = Input {
 At least one thing has to be added, unless the field is optional. With `left:`,
 nobody goes on with more than there are.
 
+A button's `fields:` can have a basket too. Adding to it, or taking something
+out, only draws the page again. The route is called once the button itself is
+pressed.
+
 ### Choices that depend on an earlier answer
 
 What someone can choose may depend on what they chose before, as the sizes of
@@ -1770,6 +1774,8 @@ show_recipe: "{name}" {
 - **The card has the page's picture:** its [`photo:`](#photos), or the
   [`picture:`](#a-front-page) of a page of words or a list. There is nothing to
   write.
+- **An SVG isn't on a card,** since nothing that shows one draws it. The page is the
+  same, and its card has the title and the words alone.
 
 A card needs the picture's whole address, so your app has to say where it is.
 An app that signs people in has said so already, in the `origin:` of its
@@ -6204,6 +6210,8 @@ own sign-in page.
 - **If a session ends** while a page is open, pressing a button asks them to
   sign in and doesn't press it. Sending a form shows that they need to sign in,
   and the browser's back button returns to their answers.
+- **An app of your own** is asked the same as data, and keeps a token in place of
+  a cookie ([Signing in from an app](#signing-in-from-an-app)).
 - **Your own sign-in page is used instead** if one of the app's routes or
   journeys is at `/sign-in`, or at the path in `magic_link:`'s `link:`. It gets
   the address to go back to as `?return_to=`.
@@ -6690,7 +6698,7 @@ language [the reader's phone asks for](10-configuration-and-time.md).
 | Answer | When |
 |---|---|
 | The page's own status, as JSON | The page, or why its route refused, in its own words |
-| 401 with `sign_in` | Someone has to sign in first. `sign_in` is the address of the page that does it, which is always HTML. |
+| 401 with `sign_in` | Someone has to sign in first. `sign_in` is the address of the page that does it, [which the app asks for in the same way](#signing-in-from-an-app). It isn't there when an app can't sign anyone in. |
 | 404 | There is no such page on that platform |
 | 406 `invalid_request` | The `Accept` names a version there isn't, or no platform |
 
@@ -6716,11 +6724,76 @@ show in a web view. A card, a row or a price you draw yourself is sent as its
 values, with `drawn_by` and the component's name, and an app may draw those as it
 draws any other.
 
+### Signing in from an app
+
+A browser keeps a cookie. An app keeps an [API token](08-identity.md#api-tokens)
+instead, and sends it with each request as `Authorization: Bearer <token>`. Keep it
+where the phone keeps secrets: the Keychain on an iPhone, or a file locked by a key
+from Android's Keystore.
+
+An app signs someone in by the code in an email. That needs `api_token: {}` and
+`magic_link:` in `authentication.jadpo`. If an API your pages call lists its
+`authentication:`, it has to list `api_token` too.
+
+The sign-in page is a page like any other, so an app that can draw a form can
+already draw it:
+
+1. `GET` the address in `sign_in`. It asks for an `address`.
+2. Send that form. The page that answers asks for the `code` in the email.
+3. Send that one. A right code answers with the token, and where they were going:
+
+```json
+{ "version": 1, "token": "jadpo_token_…", "goes_to": "/orders" }
+```
+
+A wrong address or code answers with the page again and why, as it does in a
+browser. The limits on codes and emails are the same too.
+
+The token lasts 30 days. After that, or once it is ended, a page answers 401 with
+`sign_in` again, and the app should forget the token.
+
+### Sending from an app
+
+Everything an app needs to send is in the page. To press a button or send a form,
+`POST` to the page's own address with the same `Accept`, and a body of
+`application/x-www-form-urlencoded` that holds:
+
+- each name and value in `sends`, on the form and on the button pressed
+- an answer for each question in `asks`, by its `name`
+
+A button on every page, such as one to sign out, has the address to send to in `to`.
+
+| Answer | What the app does |
+|---|---|
+| 200 with `goes_to` | It worked. Open the page at that address. |
+| 200 with `leaves_for` | Open that address in a browser, such as a payment site's. Never send the token there. |
+| A page | Draw it. It is the form's next step, or the same page with why it was refused. |
+| 401 with `sign_in` | Nothing was done. Sign them in, then open the page again. |
+
+A browser is redirected where an app is told `goes_to`. Following a redirect, an app
+could lose its token on the way, or open another site unseen. Beside either address
+there can be:
+
+- `done`: the words the button has for [once it has
+  worked](#saying-that-it-worked)
+- `signed_out`: the session has ended, so forget the token
+
+Sending the same page's button or form twice does it once, as in a browser.
+
+**Something [kept between visits](#kept-between-visits),** such as a
+basket, is still a cookie. The app keeps it and sends it back, as most phones'
+own HTTP libraries do.
+
+**An app sends no `Origin`.** Every browser does when it posts, so a request with
+an `Origin` or a `Sec-Fetch-Site` of another site is refused, whatever it asks for.
+
 ### What an app can't do yet
 
-- **Sign in.** The cookie a browser keeps is the only session a page takes.
-- **Send a press or a form.** Everything to send is there, but no app has been made
-  to send it, and nothing tests that it works.
+- **Sign in with a provider or a passkey.** What those start is a browser's
+  session. Where they are the only ways in, `sign_in` isn't there.
+- **Open the email's link.** It opens in the phone's browser, and signs that in.
+- **Be signed in by an action of yours** that calls `sessions.start`. An app is
+  sent no session's cookie.
 
 ## Made for everyone
 <!-- topic: made-for-everyone -->
@@ -6850,6 +6923,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Pictures, questions and buttons in a component that have no words, refused | Built. |
 | Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, drawn on the web, and sent to an app as data. |
 | A page as data, for an app that asks | Built. |
+| Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
+| Signing in to an app with a provider or a passkey | Not built yet. |
 | Phone apps drawn from an app's pages | Not built yet. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser | Not built yet. |

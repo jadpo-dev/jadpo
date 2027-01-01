@@ -2387,3 +2387,68 @@ fn a_page_signs_someone_in_and_brings_them_back() {
     assert_eq!(spent.status, 401);
     assert!(text(&spent).contains("class=\"refused\""));
 }
+
+/// An app that is told pages as data signs someone in by the code alone,
+/// and is given a token and no cookie (area 22, "Signing in from an app";
+/// chunk PG23).
+#[test]
+fn an_app_signs_someone_in_from_a_page() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let live = Live::new("pages_app", Variant::Pages);
+    let ask = |method: &str, path: &str, more: &[(&str, &str)], body: &str| {
+        let mut headers = vec![crate::page_quality::AS_DATA];
+        if method == "POST" {
+            headers.push(("content-type", "application/x-www-form-urlencoded"));
+        }
+        headers.extend(more);
+        live.send(&request(method, path, &headers, body))
+    };
+    let asked = ask("GET", "/loans", &[], "");
+    assert_eq!(asked.status, 401);
+    let to = serde_json::json!({ "version": 1, "sign_in": "/sign-in?return_to=%2Floans" });
+    assert_eq!(json(&asked), to);
+
+    let post = |more: &[(&str, &str)], body: &str| ask("POST", "/sign-in", more, body);
+    let address = "return_to=%2Floans&address=ada%40notes.example";
+    // What says it is another site's is no app, whatever it asks for.
+    for elsewhere in [
+        ("origin", "https://evil.example"),
+        ("origin", "null"),
+        ("sec-fetch-site", "cross-site"),
+    ] {
+        assert_eq!(post(&[elsewhere], address).status, 403, "{elsewhere:?}");
+    }
+    assert!(live.mails().is_empty());
+
+    // The email's link is for a browser, and a code is used once.
+    assert_eq!(post(&[], address).status, 200);
+    let mail = live.last_mail("ada@notes.example");
+    let token = format!("token={}", mail.token());
+    assert_eq!(ask("POST", "/sign-in/confirm", &[], &token).status, 404);
+    let typed = format!("{address}&code={}", mail.code());
+    let done = post(&[], &typed);
+    assert_eq!(done.status, 200, "{}", text(&done));
+    let cookie = |(name, _): &(String, String)| name.eq_ignore_ascii_case("set-cookie");
+    assert!(!done.headers.iter().any(cookie), "{:?}", done.headers);
+    let stores = |(name, kept): &(String, String)| {
+        name.eq_ignore_ascii_case("cache-control") && kept.contains("no-store")
+    };
+    assert!(done.headers.iter().any(stores), "{:?}", done.headers);
+    let done = json(&done);
+    assert_eq!(done["goes_to"], "/loans");
+    assert_eq!(post(&[], &typed).status, 401);
+
+    // It is good for 30 days, and then the page asks again.
+    let token = done["token"].as_str().expect("a token");
+    let bearer = format!("Bearer {token}");
+    let signed = [("authorization", bearer.as_str())];
+    assert_eq!(ask("GET", "/loans", &signed, "").status, 200);
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    live.at(START + 29 * DAY);
+    assert_eq!(ask("GET", "/loans", &signed, "").status, 200);
+    live.at(START + 31 * DAY);
+    let ended = ask("GET", "/loans", &signed, "");
+    assert_eq!((ended.status, json(&ended)), (401, to));
+}
