@@ -480,10 +480,6 @@ fn a_page_s_button_asks_with_a_basket() {
     let gift = gift.expect("the gift").to_string();
     let name = names.find(|name| name.ends_with(".more"));
     let name = name.expect("the button").to_string();
-    // Return presses the button itself; it never adds what is first.
-    let first = form_of(&more, &name).split("<button ").nth(1);
-    assert!(!first.expect("a button").contains("_go"), "{more}");
-
     // Adding, counting and taking away only draw the basket again.
     let add = |bread: &str| format!("add:{bread}");
     let html = at(&press(&more, &name, &[], Some(&add(RYE))), 200, title);
@@ -530,6 +526,10 @@ fn a_page_s_button_asks_with_a_basket() {
     let dialog = before.rsplit("<dialog ").next().expect("a dialog");
     assert!(dialog.contains(" open>"), "{dialog}");
     assert_eq!(press(&html, &gift, &[], None).status, 303);
+
+    // Return presses the button itself; it never adds what is first.
+    let first = form_of(&more, &name).split("<button ").nth(1);
+    assert!(!first.expect("a button").contains("_go"), "{more}");
 
     // Only what is in a basket is added to one.
     let odd = [("_go", "add:extras.sliced")];

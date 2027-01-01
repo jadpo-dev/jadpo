@@ -1115,9 +1115,12 @@ impl Button<'_> {
             }
         };
         // What says which button it is, and that it is this page's, comes
-        // before any file, which is kept only once that is known. Pressing
-        // return presses this button, not one that takes a file away.
-        if self.files && self.waits.is_none() && self.goes_on.is_none() {
+        // before any file, which is kept only once that is known, and is sent
+        // as a basket is filled too. Pressing return presses this button, not
+        // one that takes a file away or fills a basket.
+        let basket = |asked: &Question| matches!(asked.asks, Asked::Basket(_));
+        let files = self.files && self.waits.is_none() && self.goes_on.is_none();
+        if files || self.asks.iter().any(basket) {
             put!(
                 out,
                 "<input type=\"hidden\" name=\"",

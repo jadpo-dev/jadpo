@@ -323,6 +323,47 @@ fn gone(asked: &PageField, answers: &Answers, listed: &Listed) -> bool {
     }
 }
 
+/// What is said of an answer that is [`gone`]: a basket is short of something
+/// it can name.
+fn says_gone(
+    reader: Reader<'_>,
+    asked: &PageField,
+    answers: &Answers,
+    listed: &Listed,
+) -> Option<String> {
+    let short = answers.picked(&asked.name).find_map(|(id, count)| {
+        let mut there = choices_of(listed, &asked.name).iter();
+        let choice = there.find(|choice| choice.id == id && choice.lacks(count))?;
+        let left = choice.short.as_ref().or(choice.left.as_ref())?;
+        Some(format!("{}: {left}", choice.name))
+    });
+    short.or_else(|| reader.wrong(asked, "variant"))
+}
+
+fn is_basket(asked: &PageField) -> bool {
+    matches!(asked.asks, Asks::Basket(_))
+}
+
+/// Whether what `fields` are chosen from is listed again as a button is
+/// pressed: when one depends on another's answer, and for a basket, which
+/// holds no more than there are.
+pub(super) fn offers(fields: &[PageField]) -> bool {
+    depends(fields) || fields.iter().any(is_basket)
+}
+
+/// Whether `go` only changes what has been answered for `fields`, which
+/// presses nothing: one more of something in a basket, or what is taken out
+/// of one, as is a file that waits.
+pub(super) fn changes(fields: &[PageField], go: &str) -> bool {
+    let adds = |held: &str| {
+        fields.iter().filter(|asked| is_basket(asked)).any(|asked| {
+            let id = held.strip_prefix(asked.name.as_str());
+            id.is_some_and(|id| id.starts_with('.'))
+        })
+    };
+    go.starts_with(REMOVE) || go.strip_prefix(ADD).is_some_and(adds)
+}
+
 pub(super) fn several(asked: &PageField) -> bool {
     matches!(asked.asks, Asks::Several(_) | Asks::Basket(_))
 }
@@ -1118,13 +1159,14 @@ impl<'a> On<'a> {
             let why = match offered(app, executor, ctx, self.asking(&ready, answers)).await {
                 Ok(listed) => {
                     let depended = |asked: &PageField| {
-                        !given(asked).is_empty()
+                        is_basket(asked)
+                            || !given(asked).is_empty()
                             || fields.iter().any(|held| given(held).contains(&asked.name))
                     };
                     for asked in ready {
                         if depended(asked)
                             && gone(asked, answers, &listed)
-                            && let Some(words) = self.reader.wrong(asked, "variant")
+                            && let Some(words) = says_gone(self.reader, asked, answers, &listed)
                         {
                             wrong.push((asked.name.clone(), words));
                         }
@@ -1974,15 +2016,7 @@ impl<'a> Drawing<'a> {
         if self.wrong.is_empty() && self.alert.is_none() {
             self.status = 422;
         }
-        // A basket is short of something it can name.
-        let short = answers.picked(&asked.name).find_map(|(id, count)| {
-            let mut there = choices_of(choices, &asked.name).iter();
-            let choice = there.find(|choice| choice.id == id && choice.lacks(count))?;
-            let left = choice.short.as_ref().or(choice.left.as_ref())?;
-            Some(format!("{}: {left}", choice.name))
-        });
-        let words = short.or_else(|| reader.wrong(asked, "variant"));
-        self.wrong = words
+        self.wrong = says_gone(reader, asked, answers, choices)
             .map(|words| (asked.name.clone(), words))
             .into_iter()
             .collect();
