@@ -153,7 +153,7 @@ impl<'a> App<'a> {
             let pair = cookie.split(';').next().expect("a cookie");
             let (name, value) = pair.split_once('=').expect("its value");
             // What signs a browser in is never given to an app.
-            assert!(!name.contains("leaf_session"), "{cookie}");
+            assert!(!name.contains("session"), "{cookie}");
             match value {
                 "" => self.cookies.remove(name),
                 _ => self.cookies.insert(name.to_string(), value.to_string()),
@@ -346,6 +346,30 @@ pub(crate) fn a_customer_does_it_all(exchange: Exchange<'_>, server: &FakeSmtp, 
         let wanted = if allowed { 422 } else { 403 };
         assert_eq!(status, wanted, "{headers:?}: {text}");
     }
+}
+
+/// Someone at `address` pays the claim at `page` from an app, in the
+/// claims of `drawn_sign_in.rs`. Theirs is the `count`th email.
+pub(crate) fn pays(
+    exchange: Exchange<'_>,
+    page: &str,
+    address: &str,
+    server: &FakeSmtp,
+    count: usize,
+) {
+    let mut app = App::new(exchange);
+    let (status, asked) = app.ask("GET", page, "");
+    assert_eq!(status, 401, "{asked}");
+    let at = asked["sign_in"].as_str().expect("where to sign in");
+    signs_in(&mut app, at, page, address, server, count);
+    let claim = app.opens(page);
+    assert_eq!(claim["title"], "Ready to pay", "{claim}");
+    let mut all = Vec::new();
+    presses(&claim, &mut all);
+    let pays = |press: &&Press| press.sends.iter().any(|(_, sent)| sent == "approved.pay");
+    let words = &all.iter().find(pays).expect("a button to pay").words;
+    let (status, went) = app.presses(page, &claim, words, &[]);
+    assert_eq!((status, &went["goes_to"]), (200, &page.into()), "{went}");
 }
 
 /// Gives each button a key of its own.

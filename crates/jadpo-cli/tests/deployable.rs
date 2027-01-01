@@ -1944,6 +1944,12 @@ fn a_deployable_serves_an_app_of_its_own() {
         .expect("kill runs");
     assert!(stopped.success());
     assert_eq!(ended(&mut child, 30), Some(0));
+    // The token is only ever in the answer that gave it.
+    let logged: Vec<Value> = lines.iter().collect();
+    assert!(!logged.is_empty());
+    for line in logged {
+        assert!(!line.to_string().contains("jadpo_token_"), "{line}");
+    }
 }
 
 /// Signing in from a page (area 22; chunk PG6b) compiled: an expense claim

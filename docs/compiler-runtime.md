@@ -3941,6 +3941,17 @@ the two to each other. `RouteTable::apps` holds the pages as each platform has
 them, when they differ from the web's, and `App::answering` answers an app's
 request from those, so nothing past it knows of platforms.
 
+**Signing in and sending from an app** (area 22, "Signing in from an app",
+"Sending from an app"; chunk PG23). `sign_in_page.rs` answers an app's steps as
+data and trades the code through the redeem route, which is there only with
+`api_token:`, so `for_app` also decides whether a 401 names a page to sign in at.
+`data::onward` wraps whatever answers a press, a form, a language or a button on
+every page: it takes off the session's cookies and turns a 303 into `goes_to` or
+`leaves_for`. `identity::sent_from_here` lets a request with no `Origin` through
+only for an app, and a route's own check of a cookie session is untouched. In
+`crates/jadpo-cli/tests/`, `phone_apps.rs` is such an app: it sends only what it
+was told to, and does all a shop's customer does.
+
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in
 the file, and the page `Reader` applies them whenever it reads a block, so a
