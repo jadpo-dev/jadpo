@@ -200,6 +200,32 @@
       copyButton(placeholder ? text + ' ' : text, what));
   }
 
+  // --- the pull request `jadpo review` fetched --------------------------------
+
+  const PULL = DATA.pull_request || null;
+  const BRAND = PULL ? 'jadpo review' : 'jadpo approval';
+  const shortCommit = (commit) => String(commit).slice(0, 7);
+
+  // Which pull request this is and what it is compared with, for the header.
+  function pullFacts() {
+    return ['pull request ' + PULL.number + ' at ', h('code', null, shortCommit(PULL.head)),
+      ', compared with ', h('code', null, PULL.onto), ' at ', h('code', null, shortCommit(PULL.base))];
+  }
+
+  // What a reviewer must know of how the report was made.
+  function pullNotes() {
+    if (!PULL) return [];
+    const note = (...words) => h('div', { class: 'banner warn', role: 'note' }, mark('warning'), h('p', null, words));
+    const changes = PULL.release_changes || [];
+    return [
+      changes.length ? note('This pull request changes which Jadpo runs the project: ',
+        said(changes.join(' and ')), '. The report was written by Jadpo ' + PULL.release + ', which the base runs with. ',
+        h('span', { class: 'muted' }, 'What only the other release reads or refuses isn’t judged here.')) : null,
+      PULL.base_guessed ? note('The git host didn’t say which branch this merges into, so it is compared with the default branch. ',
+        h('span', { class: 'muted' }, 'Name another with ', h('code', null, '--base'), '.')) : null,
+    ];
+  }
+
   if (DATA.blocked) {
     renderBlocked(DATA.blocked);
     return;
@@ -343,11 +369,12 @@
 
   function renderTop() {
     const facts = h('span', { class: 'facts' });
-    if (compared) add(facts, ['compared with ', h('code', null, R.before.described)]);
+    if (PULL) add(facts, pullFacts());
+    else if (compared) add(facts, ['compared with ', h('code', null, R.before.described)]);
     else add(facts, 'nothing to compare with');
     add(top, [
       h('button', { class: 'tool route-toggle', type: 'button', 'aria-controls': 'route', 'aria-expanded': 'false', 'aria-label': 'The change, in order', onclick: () => toggleRail() }, mark('route')),
-      h('span', { class: 'brand' }, 'jadpo approval'), facts,
+      h('span', { class: 'brand' }, BRAND), facts,
       h('span', { class: 'tools' }, themeButton(() => drawEdges()),
         h('button', { class: 'tool', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'Keys', onclick: () => openKeys() }, h('span', { class: 'wide' }, 'keys'), h('kbd', null, '?'))),
     ]);
@@ -417,6 +444,7 @@
           : [mark('success', 'success'), 'Nothing to decide yet']),
         h('p', { class: 'lede' }, 'There is nothing to compare with (', R.before.not_judged_because,
           '), so this holds only what a person decides of what the app starts with. Once a commit holds it, the report says what each change does.'),
+        pullNotes(),
       ]);
       return intro;
     }
@@ -431,6 +459,7 @@
       facts,
       SAID.traffic ? h('p', { class: 'facts evidence' }, h('b', null, 'traffic'), ' ', said(SAID.traffic)) : null,
       SAID.queries ? h('p', { class: 'facts evidence' }, h('b', null, 'queries'), ' ', said(SAID.queries)) : null,
+      pullNotes(),
     ]);
     if (baseErrors) {
       intro.append(h('div', { class: 'banner warn', role: 'note' }, mark('warning'), h('p', null,
@@ -1794,16 +1823,17 @@
   function renderBlocked(blocked) {
     const errors = blocked.errors || [];
     doc.getElementById('app').append(
-      h('header', { class: 'top' }, h('span', { class: 'brand' }, 'jadpo approval'), h('span', { class: 'facts' }, 'not written'), h('span', { class: 'tools' }, themeButton())),
+      h('header', { class: 'top' }, h('span', { class: 'brand' }, BRAND), h('span', { class: 'facts' }, PULL ? pullFacts() : 'not written'), h('span', { class: 'tools' }, themeButton())),
       h('main', { class: 'stage', id: 'walk', tabindex: '-1' },
         h('section', { class: 'intro' },
           h('h1', { class: 'headline' }, mark('failure', 'failure'), 'Approval not written: ' + plural(errors.length, 'error')),
-          h('p', { class: 'lede' }, 'What a change does can only be worked out from a source that reads, so there is no report until these are fixed. Nothing on this page is from an earlier run.')),
+          h('p', { class: 'lede' }, 'What a change does can only be worked out from a source that reads, so there is no report until these are fixed. Nothing on this page is from an earlier run.'),
+          pullNotes()),
         h('div', { class: 'rows' }, errors.map((e) => h('div', { class: 'row' },
           h('span', { class: 'sign del', 'aria-hidden': 'true' }, mark('failure', 'failure')),
           h('div', { class: 'main' }, said(e.message, true), h('p', { class: 'detail' }, h('code', null, e.rule))),
           h('div', { class: 'tail' }, e.file ? h('span', { class: 'place static' }, breakable(e.line ? e.file + ':' + e.line : e.file)) : null)))),
-        h('footer', { class: 'close plain' }, h('p', null, command('jadpo check', null, 'the command'), ' shows each error in full; then run ', h('code', null, 'jadpo approval'), ' again.'))));
+        h('footer', { class: 'close plain' }, h('p', null, command('jadpo check', null, 'the command'), ' shows each error in full; then run ', h('code', null, PULL ? 'jadpo review ' + PULL.number : 'jadpo approval'), ' again.'))));
     doc.body.append(live, toast);
   }
 })();

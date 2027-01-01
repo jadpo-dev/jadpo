@@ -1084,7 +1084,7 @@ commands = ["migrate", "seed", "call", "config", "translations"]
 [[group.page.section]]
 id = "commands-for-records-findings-and-review"
 title = "Commands for records, findings and review"
-commands = ["api", "client", "records", "acceptance", "approval", "declines", "fix", "suggest"]
+commands = ["api", "client", "records", "acceptance", "approval", "review", "declines", "fix", "suggest"]
 
 [[group.page.section]]
 id = "commands-for-background-work"

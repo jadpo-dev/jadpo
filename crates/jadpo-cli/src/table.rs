@@ -1936,6 +1936,66 @@ pub static COMMANDS: &[Command] = &[
         run: commands::approval,
     },
     Command {
+        name: "review",
+        synonyms: &[],
+        group: "Change safely",
+        summary: "Open a pull request's review page",
+        description: "Fetches a pull request into a worktree of its own and opens the page that shows \
+                      what it does, decisions first (Debugging). Your checkout, its branch and your \
+                      uncommitted work are never touched. The report is jadpo approval's, compared \
+                      with the commit the pull request left its base branch at, and written by the \
+                      Jadpo release that commit runs with, since a pull request can change which \
+                      release its project names; the page says when it does. Nothing in the pull \
+                      request is run, no git hook or filter of yours runs on it, and one whose \
+                      jadpo.lock links a package to a folder outside the worktree is refused. The \
+                      page opens in your browser from a terminal; --no-open only writes it. <pr> is \
+                      a number, looked for on origin, or the pull request's address, looked for on \
+                      the remote it names.",
+        arguments: &[Argument {
+            name: "pr",
+            description: "The pull request's number or address",
+            required: true,
+            values: Values::Id,
+        }],
+        flags: &[
+            Flag {
+                name: "--base",
+                value: Some("branch"),
+                description: "The branch it merges into, when not found",
+                values: &[],
+            },
+            Flag {
+                name: "--no-open",
+                value: None,
+                description: "Write the page without opening it",
+                values: &[],
+            },
+        ],
+        examples: &[
+            Example {
+                description: "Review pull request 41",
+                command: "jadpo review 41",
+            },
+            Example {
+                description: "Review one into a release branch, without opening the page",
+                command: "jadpo review 41 --base release-2 --no-open",
+            },
+        ],
+        arguments_rule: &rule::CLI_REVIEW_ARGUMENTS,
+        raises: &[
+            &rule::ACCEPTANCE_BASE_MISSING,
+            &rule::REVIEW_FETCH_FAILED,
+            &rule::REVIEW_LINK_OUTSIDE,
+            &rule::REVIEW_NOT_WRITTEN,
+            &rule::REVIEW_WORKTREE_CHANGED,
+            &rule::TOOLCHAIN_ARTIFACT_WRITE_FAILED,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+            &rule::TOOLCHAIN_VERSION_NEWER,
+            &rule::TOOLCHAIN_VERSION_OLDER,
+        ],
+        run: commands::review,
+    },
+    Command {
         name: "schedules",
         synonyms: &[],
         group: "Production",

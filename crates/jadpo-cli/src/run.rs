@@ -660,6 +660,8 @@ pub fn spinner(args: &[String], env: &Environment) -> jadpo_term::Spinner {
         (Some("ci"), None) => "Running CI",
         // Checking, then building the before side once per commit (chunk V2).
         (Some("approval"), _) => "Checking",
+        // Then making the worktree and the report, which it says (chunk U2).
+        (Some("review"), _) => "Fetching the pull request",
         // Checking, writing the Rust, then cargo (chunk 8.1o).
         (Some("build"), _) => "Building",
         // Rebuilding each event's commit once (chunk E0e); not while text
