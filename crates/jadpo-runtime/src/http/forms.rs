@@ -11,14 +11,18 @@ use jadpo_std::pages::{
     PageSegment, PageStep,
 };
 use jadpo_std::translation::TranslationEntry;
-use jadpo_std::{HttpMethod, LocalePlan, Num, email::escape_html};
+use jadpo_std::{HttpMethod, LocalePlan, Num};
 use jadpo_value::json::Path;
 use jadpo_value::{Money, Rounding, Value, money};
 
 use super::fields;
+use super::html;
 use super::look::Sites;
 use super::pages::{
-    Body, CSRF, Cache, ELSEWHERE, KEY, alert, called, field, finish, message, tag, translated, why,
+    CSRF, Cache, ELSEWHERE, KEY, called, field, finish, message, tag, translated, why,
+};
+use super::parts::{
+    self, Agreed, Asked, Basket, Kind, Line, Page, Part, Question, Rows, Shot, Waiting,
 };
 use super::photo;
 use super::sent_files::{self, Held, Posted, Unkept, file};
@@ -30,7 +34,7 @@ use super::{
 use crate::{Ctx, Executor};
 
 /// The step whose answers are being sent; [`CHECK`] where they are checked.
-const STEP: &str = "_step";
+pub(super) const STEP: &str = "_step";
 /// Which way to go: [`NEXT`], [`BACK`], [`SEND`], or [`CHANGE`] and the
 /// answer to go back to.
 pub(super) const GO: &str = "_go";
@@ -39,16 +43,13 @@ pub(super) const GO: &str = "_go";
 const CHECKED: &str = "_checked";
 
 /// The start of the name something agreed to is sent under.
-const AGREED: &str = "_agreed.";
+pub(super) const AGREED: &str = "_agreed.";
 
 const CHECK: &str = "_check";
-const NEXT: &str = "next";
-const BACK: &str = "back";
-const SEND: &str = "send";
-const CHANGE: &str = "change.";
-
-/// What ends a question asked as several choices.
-const FIELDSET_END: &str = "</fieldset>";
+pub(super) const NEXT: &str = "next";
+pub(super) const BACK: &str = "back";
+pub(super) const SEND: &str = "send";
+pub(super) const CHANGE: &str = "change.";
 
 /// What a form's own buttons are held in, side by side.
 pub(super) const BUTTONS: &str = "<div class=\"buttons\">";
@@ -262,7 +263,7 @@ impl Answers {
 
 /// What a press in a basket adds to or takes from, by the name its count is
 /// sent under.
-const ADD: &str = "add:";
+pub(super) const ADD: &str = "add:";
 pub(super) const REMOVE: &str = "remove:";
 
 /// The most different things one answer holds: far more than anybody picks,
@@ -357,8 +358,8 @@ pub(super) struct Choice {
     left: Option<String>,
     /// None are left.
     gone: bool,
-    /// Its picture, drawn; empty when its list shows none.
-    photo: String,
+    /// Its picture; none when its list shows none.
+    photo: Option<Shot>,
     /// How many are, and what each costs, to work out a basket by.
     many: Option<i64>,
     cost: Option<Money>,
@@ -590,15 +591,7 @@ impl Reader<'_> {
     }
 
     /// Where a file is chosen, what it may be, and the one that waits.
-    fn file(
-        &self,
-        file: &PageFile,
-        (name, id): (&str, &str),
-        around: (&str, &str),
-        answers: &Answers,
-        (mut described, wrong): (Vec<String>, bool),
-    ) -> Option<String> {
-        let (label, about) = around;
+    fn file(&self, file: &PageFile, name: &str, answers: &Answers) -> Option<Asked> {
         let limit = shown_size(file.max_size);
         let takes = match file.types.is_empty() {
             true => self.own("page_file_size", &[("limit", &limit)])?,
@@ -607,28 +600,17 @@ impl Reader<'_> {
                 &[("types", &kinds(file)), ("limit", &limit)],
             )?,
         };
-        described.push(format!("{id}-takes"));
-        let mut waits = String::new();
-        if let Some(held) = answers.held(name) {
-            let remove = self.own("page_file_remove", &[])?;
-            let called = match held.name.is_empty() {
-                true => self.own("page_file_unnamed", &[])?,
-                false => held.name.clone(),
-            };
-            waits = format!(
-                "<p class=\"file\" id=\"{id}-held\">{}<span>{}</span> {}</p>",
-                hidden(name, &held.sealed),
-                escape_html(&called),
-                button(
-                    &format!("{REMOVE}{name}"),
-                    "link",
-                    &remove,
-                    Some(&format!("{remove}: {called}")),
-                ),
-            );
-            described.push(format!("{id}-held"));
-        }
-        let more = pointing(&described, wrong);
+        let held = match answers.held(name) {
+            Some(held) => Some(Waiting {
+                sealed: held.sealed.clone(),
+                name: match held.name.is_empty() {
+                    true => self.own("page_file_unnamed", &[])?,
+                    false => held.name.clone(),
+                },
+                remove: self.own("page_file_remove", &[])?,
+            }),
+            None => None,
+        };
         let accept: Vec<String> = file
             .types
             .iter()
@@ -639,16 +621,13 @@ impl Reader<'_> {
                 Some(format!("{media},{}", endings(variant)))
             })
             .collect();
-        let accept = match accept.is_empty() {
-            true => String::new(),
-            false => format!(" accept=\"{}\"", accept.join(",")),
-        };
-        let most = file.max_size;
-        let over = escape_html(&self.unkept(file, Unkept::TooLarge)?);
-        Some(format!(
-            "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<p class=\"hint\" id=\"{id}-takes\">{}</p>{waits}<input type=\"file\" id=\"{id}\" name=\"{name}\"{accept} data-most=\"{most}\" data-over=\"{over}\"{more}></div>",
-            escape_html(&takes)
-        ))
+        Some(Asked::File {
+            takes,
+            accept: accept.join(","),
+            most: file.max_size,
+            over: self.unkept(file, Unkept::TooLarge)?,
+            held,
+        })
     }
 
     /// What someone is told of the end of a range that is before its start.
@@ -732,22 +711,10 @@ impl Reader<'_> {
         Some(out)
     }
 
-    /// One answer to fill in, its problem beside it. `at` keeps its ids
-    /// apart from those of the page's other forms.
-    pub fn control(
-        &self,
-        at: &str,
-        asked: &PageField,
-        answers: &Answers,
-        wrong: &[Wrong],
-        listed: &Listed,
-    ) -> Option<String> {
-        self.picked(at, asked, answers, wrong, listed, In::Form)
-    }
-
-    /// The same, drawn as what it is `within` asks for it. The two ends of a
-    /// range are drawn one after the other, in one place.
-    pub fn picked(
+    /// One answer to fill in, its problem beside it, as what it is `within`
+    /// asks for it. `at` keeps its ids apart from those of the page's other
+    /// forms.
+    pub fn question(
         &self,
         at: &str,
         asked: &PageField,
@@ -755,312 +722,186 @@ impl Reader<'_> {
         wrong: &[Wrong],
         listed: &Listed,
         within: In,
-    ) -> Option<String> {
-        let drawn = self.drawn(at, asked, answers, wrong, listed, within)?;
-        let open = if asked.low {
-            "<div class=\"range\">"
-        } else {
-            ""
-        };
-        let close = asked.from.as_ref().map_or("", |_| "</div>");
-        Some(format!("{open}{drawn}{close}"))
+    ) -> Option<Question> {
+        let told = wrong.iter().find(|(field, _)| *field == asked.name);
+        Some(Question {
+            id: format!("{at}{}", asked.name),
+            name: asked.name.clone(),
+            label: self.says(&asked.label)?,
+            hint: match &asked.hint {
+                Some(hint) => Some(self.says(hint)?),
+                None => None,
+            },
+            wrong: told.map(|(_, told)| told.clone()),
+            low: asked.low,
+            high: asked.from.is_some(),
+            asks: self.asked(asked, answers, listed, within)?,
+            element: None,
+        })
     }
 
-    fn drawn(
+    /// What `asked` is answered with.
+    fn asked(
         &self,
-        at: &str,
         asked: &PageField,
         answers: &Answers,
-        wrong: &[Wrong],
         listed: &Listed,
         within: In,
-    ) -> Option<String> {
+    ) -> Option<Asked> {
         let (search, any) = match within {
             In::Form => (false, None),
             In::Search { any } => (true, any),
         };
-        let name = &asked.name;
-        let id = format!("{at}{name}");
-        let label = escape_html(&self.says(&asked.label)?);
-        let mut about = String::new();
-        let mut described = Vec::new();
-        if let Some(hint) = &asked.hint {
-            let hint = escape_html(&self.says(hint)?);
-            about = format!("<p class=\"hint\" id=\"{id}-hint\">{hint}</p>");
-            described.push(format!("{id}-hint"));
-        }
-        let told = wrong.iter().find(|(field, _)| field == name);
-        if let Some((_, told)) = told {
-            about.push_str(&format!(
-                "<p class=\"wrong\" id=\"{id}-wrong\">{}</p>",
-                escape_html(told)
-            ));
-            described.push(format!("{id}-wrong"));
-        }
-        let more = pointing(&described, told.is_some());
-        let around = fields::Around {
-            id: &id,
-            label: &label,
-            about: &about,
-            more: &more,
-            search,
-        };
-        if let Some(control) = fields::control(*self, asked, answers, &around) {
+        if let Some(control) = fields::control(*self, asked, answers, search) {
             return control;
         }
+        let name = &asked.name;
         let answer = answers.get(name);
-        let value = escape_html(answer);
-        let typed = |kind: &str| {
-            format!(
-                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<input id=\"{id}\" name=\"{name}\" {kind} value=\"{value}\"{more}></div>"
-            )
+        let line = |kind| {
+            Some(Asked::Line {
+                kind,
+                value: answer.to_string(),
+            })
         };
         let (asks, many) = match &asked.asks {
             Asks::Several(of) => (of.as_ref(), true),
             asks => (asks, false),
         };
-        let options = match asks {
+        let picked = |value: &str, gone: bool| match many {
+            true => !gone && answers.picked(name).any(|(held, _)| held == value),
+            false => value == answer,
+        };
+        let plain = |value: &str, name: String| parts::Choice {
+            value: value.to_string(),
+            name,
+            price: None,
+            left: None,
+            gone: false,
+            photo: None,
+            picked: picked(value, false),
+        };
+        let choices: Vec<parts::Choice> = match asks {
             Asks::Several(_) => return None,
             Asks::Basket(basket) => {
-                let inside = self.basket(&id, name, basket, answers, choices_of(listed, name))?;
-                return Some(format!(
-                    "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}{inside}</fieldset>"
-                ));
+                let choices = choices_of(listed, name);
+                return self
+                    .basket(name, basket, answers, choices)
+                    .map(Asked::Basket);
             }
-            Asks::File(file) => {
-                let at = (name.as_str(), id.as_str());
-                let about = (label.as_str(), about.as_str());
-                return self.file(file, at, about, answers, (described, told.is_some()));
+            Asks::File(file) => return self.file(file, name, answers),
+            Asks::Text if fields::long(asked).is_some() || answer.contains('\n') => {
+                return Some(Asked::Lines {
+                    value: answer.to_string(),
+                    room: fields::room(*self, asked)?,
+                });
             }
-            Asks::Text => {
-                let long = fields::long(asked).is_some();
-                if long || answer.contains('\n') {
-                    let room = fields::room(*self, asked, &id)?;
-                    let (counted, more) = match room.is_empty() {
-                        true => ("", more),
-                        false => {
-                            described.push(format!("{id}-most"));
-                            (" data-counted", pointing(&described, told.is_some()))
-                        }
-                    };
-                    // A browser drops one line's end after the tag.
-                    return Some(format!(
-                        "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<textarea id=\"{id}\" name=\"{name}\" rows=\"5\"{counted}{more}>\n{value}</textarea>{room}</div>"
-                    ));
-                }
-                return Some(typed("type=\"text\""));
-            }
-            // Checked here, in the app's words, not the browser's.
-            Asks::Email => {
-                return Some(typed(
-                    "type=\"text\" inputmode=\"email\" autocomplete=\"email\" autocapitalize=\"none\" spellcheck=\"false\"",
-                ));
-            }
-            Asks::Url => {
-                return Some(typed(
-                    "type=\"text\" inputmode=\"url\" autocapitalize=\"none\" spellcheck=\"false\"",
-                ));
-            }
-            Asks::Date => return Some(typed("type=\"date\"")),
-            Asks::Time => return Some(typed("type=\"time\"")),
-            Asks::Moment => return Some(typed("type=\"datetime-local\"")),
-            Asks::Dates => return fields::dates(*self, asked, answers, &around),
-            Asks::Whole { .. } => return Some(typed("type=\"text\" inputmode=\"numeric\"")),
-            Asks::Decimal => return Some(typed("type=\"text\" inputmode=\"decimal\"")),
+            Asks::Text => return line(Kind::Text),
+            Asks::Email => return line(Kind::Email),
+            Asks::Url => return line(Kind::Url),
+            Asks::Date => return line(Kind::Date),
+            Asks::Time => return line(Kind::Time),
+            Asks::Moment => return line(Kind::Moment),
+            Asks::Dates => return fields::dates(*self, asked, answers),
+            Asks::Whole { .. } => return line(Kind::Whole),
+            Asks::Decimal => return line(Kind::Decimal),
             Asks::Flag => vec![
-                ("yes", escape_html(&self.own("page_yes", &[])?), false, ""),
-                ("no", escape_html(&self.own("page_no", &[])?), false, ""),
+                plain("yes", self.own("page_yes", &[])?),
+                plain("no", self.own("page_no", &[])?),
             ],
             Asks::Value { values, words } => values
                 .iter()
-                .map(|value| {
-                    let called = called(words, value, self.locale, self.plan)?;
-                    Some((value.as_str(), escape_html(&called), false, ""))
-                })
+                .map(|value| Some(plain(value, called(words, value, self.locale, self.plan)?)))
                 .collect::<Option<_>>()?,
             Asks::Record(choices) => {
                 let found = choices_of(listed, name);
                 if found.is_empty() {
-                    let none = escape_html(&self.says(&choices.none)?);
-                    return Some(format!(
-                        "<div class=\"field\"><p class=\"label\">{label}</p>{about}<p class=\"none\">{none}</p></div>"
-                    ));
+                    return Some(Asked::Nothing(self.says(&choices.none)?));
                 }
                 found
                     .iter()
-                    .map(|choice| {
-                        let mut words = escape_html(&choice.name);
-                        for (class, text) in [("price", &choice.price), ("left", &choice.left)] {
-                            if let Some(text) = text {
-                                let text = escape_html(text);
-                                words.push_str(&format!(" <span class=\"{class}\">{text}</span>"));
-                            }
-                        }
-                        (
-                            choice.id.as_str(),
-                            words,
-                            choice.gone,
-                            choice.photo.as_str(),
-                        )
+                    .map(|choice| parts::Choice {
+                        value: choice.id.clone(),
+                        name: choice.name.clone(),
+                        price: choice.price.clone(),
+                        left: choice.left.clone(),
+                        gone: choice.gone,
+                        photo: choice.photo.clone(),
+                        picked: picked(&choice.id, choice.gone),
                     })
                     .collect()
             }
         };
         // A picture has no place in a closed list, nor has a component.
-        let pictured = options.iter().any(|(.., photo)| !photo.is_empty())
+        let pictured = choices.iter().any(|choice| choice.photo.is_some())
             || matches!(asks, Asks::Record(choices) if choices.component.is_some());
         let brief = !many
             && any.is_none()
             && matches!(asks, Asks::Record(choices) if choices.component.is_none())
-            && choices_of(listed, name)
+            && choices
                 .iter()
                 .all(|one| one.price.is_none() && one.name.chars().count() <= BRIEF);
+        if many {
+            return Some(Asked::Several { search, choices });
+        }
         let shown = if brief { BRIEF_SHOWN } else { SHOWN };
-        if !many && (any.is_some() || (options.len() > shown && !pictured)) {
-            let choose = match any {
+        if any.is_none() && (choices.len() <= shown || pictured) {
+            return Some(Asked::One { brief, choices });
+        }
+        Some(Asked::List {
+            choose: match any {
                 Some(any) => any,
                 None => self.own("page_choose", &[])?,
-            };
-            let choose = escape_html(&choose);
-            let nothing = match options.len() > fields::SEARCHED {
-                true => format!(
-                    " data-search=\"{}\"",
-                    escape_html(&self.own("page_no_match", &[])?)
-                ),
-                false => String::new(),
-            };
-            let mut out = format!(
-                "<div class=\"field\"><label for=\"{id}\">{label}</label>{about}<div class=\"combo\"><select id=\"{id}\" name=\"{name}\"{nothing}{more}><option value=\"\">{choose}</option>"
-            );
-            for (value, words, gone, _) in options {
-                let words = plain(&words);
-                let picked = if value == answer { " selected" } else { "" };
-                let held = if gone { " disabled" } else { "" };
-                let value = escape_html(value);
-                out.push_str(&format!(
-                    "<option value=\"{value}\"{picked}{held}>{words}</option>"
-                ));
-            }
-            out.push_str("</select></div></div>");
-            return Some(out);
-        }
-        let look = if brief { " brief" } else { "" };
-        let mut out = format!(
-            "<fieldset class=\"field\"{more}><legend>{label}</legend>{about}<div class=\"choices{look}\">"
-        );
-        for (at, (value, words, gone, photo)) in options.into_iter().enumerate() {
-            let held = if gone { " disabled" } else { "" };
-            if many {
-                let ticked = answers.picked(name).any(|(held, _)| held == value);
-                let picked = if ticked && !gone { " checked" } else { "" };
-                let value = escape_html(value);
-                // A search's address reads as its route's does.
-                let sent = match search {
-                    true => format!("name=\"{name}\" value=\"{value}\""),
-                    false => format!("name=\"{name}.{value}\" value=\"1\""),
-                };
-                out.push_str(&format!(
-                    "<div class=\"choice\"><input type=\"checkbox\" id=\"{id}-{at}\" {sent}{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
-                ));
-                continue;
-            }
-            let picked = if value == answer { " checked" } else { "" };
-            let value = escape_html(value);
-            out.push_str(&format!(
-                "<div class=\"choice\"><input type=\"radio\" id=\"{id}-{at}\" name=\"{name}\" value=\"{value}\"{picked}{held}>{photo}<label for=\"{id}-{at}\">{words}</label></div>"
-            ));
-        }
-        out.push_str("</div></fieldset>");
-        Some(out)
+            },
+            no_match: match choices.len() > fields::SEARCHED {
+                true => Some(self.own("page_no_match", &[])?),
+                false => None,
+            },
+            choices,
+        })
     }
 
     /// What is picked and how many of each, what it comes to, and the rest
     /// of what there is to add.
     fn basket(
         &self,
-        id: &str,
         name: &str,
         basket: &PageBasket,
         answers: &Answers,
         choices: &[Choice],
-    ) -> Option<String> {
-        let mut lines = String::new();
-        let mut rest = String::new();
-        for (at, choice) in choices.iter().enumerate() {
-            let mut words = format!(
-                "{}<span class=\"name\">{}</span>",
-                choice.photo,
-                escape_html(&choice.name)
-            );
-            if let Some(price) = &choice.price {
-                words.push_str(&format!(
-                    " <span class=\"price\">{}</span>",
-                    escape_html(price)
-                ));
-            }
+    ) -> Option<Basket> {
+        let lines = choices.iter().map(|choice| {
             let held = format!("{name}.{}", choice.id);
             let count = answers.get(&held);
             let left = match &choice.short {
-                Some(short) if choice.lacks(count) => Some((short, "wrong")),
-                _ => choice.left.as_ref().map(|left| (left, "left")),
+                Some(short) if choice.lacks(count) => Some((short.clone(), true)),
+                _ => choice.left.clone().map(|left| (left, false)),
             };
-            if let Some((left, class)) = left {
-                words.push_str(&format!(
-                    " <span class=\"{class}\">{}</span>",
-                    escape_html(left)
-                ));
-            }
-            // Each button names what it is about, for whoever hears it alone.
-            let press = |go: &str, look: &str, says: &TranslationEntry| {
-                let says = self.said(says, &choice.item)?;
-                let called = match says.contains(&choice.name) {
+            let press = match count.is_empty() {
+                false => Some(&basket.remove),
+                true if choice.gone => None,
+                true => Some(&basket.add),
+            };
+            Some(Line {
+                name: choice.name.clone(),
+                photo: choice.photo.clone(),
+                price: choice.price.clone(),
+                left,
+                count: match count.is_empty() {
                     true => None,
-                    false => Some(format!("{says}: {}", choice.name)),
-                };
-                Some(button(
-                    &escape_html(&format!("{go}{held}")),
-                    look,
-                    &says,
-                    called.as_deref(),
-                ))
-            };
-            if !count.is_empty() {
-                let how = self.said(&basket.counted, &choice.item)?;
-                lines.push_str(&format!(
-                    "<li class=\"line\">{words}<div class=\"count\"><label for=\"{id}-{at}\" aria-label=\"{}\">{}</label><input id=\"{id}-{at}\" name=\"{}\" type=\"text\" inputmode=\"numeric\" autocomplete=\"off\" value=\"{}\">{}</div></li>",
-                    escape_html(&format!("{how}: {}", choice.name)),
-                    escape_html(&how),
-                    escape_html(&held),
-                    escape_html(count),
-                    press(REMOVE, "link", &basket.remove)?,
-                ));
-            } else if choice.gone {
-                rest.push_str(&format!("<li class=\"line\">{words}</li>"));
-            } else {
-                rest.push_str(&format!(
-                    "<li class=\"line\">{words}{}</li>",
-                    press(ADD, "secondary", &basket.add)?
-                ));
-            }
-        }
-        let mut out = match lines.is_empty() {
-            true => format!(
-                "<p class=\"none\">{}</p>",
-                escape_html(&self.says(&basket.choices.none)?)
-            ),
-            false => format!("<ul class=\"basket\">{lines}</ul>"),
-        };
-        if let Some((total, words)) = self.total(name, basket, answers, choices) {
-            out.push_str(&format!(
-                "<p class=\"total\"><span>{}</span> <output>{}</output></p>",
-                escape_html(&words),
-                escape_html(&total)
-            ));
-        }
-        if !rest.is_empty() {
-            out.push_str(&format!("<ul class=\"basket\">{rest}</ul>"));
-        }
-        Some(out)
+                    false => Some((count.to_string(), self.said(&basket.counted, &choice.item)?)),
+                },
+                press: match press {
+                    Some(words) => Some(self.said(words, &choice.item)?),
+                    None => None,
+                },
+                held,
+            })
+        });
+        Some(Basket {
+            lines: lines.collect::<Option<_>>()?,
+            none: self.says(&basket.choices.none)?,
+            total: self.total(name, basket, answers, choices),
+        })
     }
 
     /// What everything picked costs together, and what that is called;
@@ -1159,12 +1000,9 @@ impl Reader<'_> {
     }
 }
 
-/// How a form is sent that asks for a file among `fields`.
-pub(super) fn in_parts(fields: &[PageField]) -> &'static str {
-    match fields.iter().any(|asked| file(asked).is_some()) {
-        true => " enctype=\"multipart/form-data\"",
-        false => "",
-    }
+/// Whether a file is asked for among `fields`.
+pub(super) fn asks_file(fields: &[PageField]) -> bool {
+    fields.iter().any(|asked| file(asked).is_some())
 }
 
 /// What the kinds of file `file` takes are called, everywhere alike.
@@ -1184,35 +1022,6 @@ fn endings(variant: &str) -> String {
         "json_lines" => ".jsonl,.ndjson".to_string(),
         other => format!(".{other}"),
     }
-}
-
-/// The attributes that point what is answered with to what is said about
-/// it, and say that it is wrong.
-fn pointing(described: &[String], wrong: bool) -> String {
-    let mut out = String::new();
-    if !described.is_empty() {
-        out = format!(" aria-describedby=\"{}\"", described.join(" "));
-    }
-    if wrong {
-        out.push_str(" aria-invalid=\"true\"");
-    }
-    out
-}
-
-/// `words` without the tags this module put in it: an option holds only
-/// text.
-fn plain(words: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for c in words.chars() {
-        match c {
-            '<' => inside = true,
-            '>' if inside => inside = false,
-            c if !inside => out.push(c),
-            _ => {}
-        }
-    }
-    out
 }
 
 /// Whether `asked` is answered in parts, each sent as its name, a dot and
@@ -1235,12 +1044,12 @@ fn choices_of<'l>(listed: &'l Listed, name: &str) -> &'l [Choice] {
 }
 
 /// The picture of the choice `id` for the answer `name`, when it has one.
-pub(super) fn pictured<'l>(listed: &'l Listed, name: &str, id: &str) -> Option<&'l str> {
+pub(super) fn pictured<'l>(listed: &'l Listed, name: &str, id: &str) -> Option<&'l Shot> {
     choices_of(listed, name)
         .iter()
         .find(|choice| choice.id == id)
-        .map(|choice| choice.photo.as_str())
-        .filter(|photo| photo.starts_with("<img "))
+        .and_then(|choice| choice.photo.as_ref())
+        .filter(|photo| matches!(photo, Shot::Photo { .. }))
 }
 
 /// A page whose buttons ask for something, as one caller asked for it.
@@ -1366,15 +1175,15 @@ pub(super) fn ready<'f>(
 /// What a button's form says it asked for, of what depends on an answer: a
 /// press without one of those has left it out, and any other has yet to be
 /// asked for it.
-const ASKED: &str = "_asked";
+pub(super) const ASKED: &str = "_asked";
 
-/// What says that a button asked for each of `ready`, of those that depend
-/// on an answer.
-pub(super) fn now_asked(ready: &[&PageField]) -> String {
+/// Those of `ready` that depend on an answer, which a button says it has
+/// asked for.
+pub(super) fn now_asked(ready: &[&PageField]) -> Vec<String> {
     ready
         .iter()
         .filter(|asked| !given(asked).is_empty())
-        .map(|asked| hidden(ASKED, &asked.name))
+        .map(|asked| asked.name.clone())
         .collect()
 }
 
@@ -1523,15 +1332,6 @@ async fn offered(
     Ok(out)
 }
 
-/// Something agreed to: the field it is sent as, what it is called and says,
-/// and what is sent.
-struct Agreed {
-    name: String,
-    label: String,
-    says: String,
-    sent: String,
-}
-
 /// What `route` answers now, with the cookies its call set. What the browser
 /// keeps is made if it has none, as sending the form would.
 async fn answered_now(
@@ -1572,13 +1372,13 @@ async fn answered_now(
 
 /// What a form lists as its answers are checked, from what its route
 /// `answered`.
-async fn listed_above(
+async fn listed_above<'p>(
     executor: &dyn Executor,
     ctx: &mut Ctx<'_>,
     reader: Reader<'_>,
-    shows: &PageChecked,
+    shows: &'p PageChecked,
     answered: &[u8],
-) -> Option<(String, Option<Box<crate::Fault>>)> {
+) -> Option<(Rows<'p>, Option<Box<crate::Fault>>)> {
     let json: serde_json::Value = serde_json::from_slice(answered).ok()?;
     let mut cards = super::cards::Cards::default();
     cards
@@ -1687,10 +1487,7 @@ fn rows(
                 price,
                 left,
                 gone,
-                photo: match &choices.photo {
-                    Some(photo) => photo::drawn(reader, photo, &item, true)?,
-                    None => String::new(),
-                },
+                photo: photo::of_many(reader, choices.photo.as_ref(), &item)?,
                 many,
                 cost,
                 short,
@@ -1738,8 +1535,8 @@ struct Drawing<'a> {
     alert: Option<String>,
     /// What is shown where the answers are checked, as it is now.
     agreed: Vec<Agreed>,
-    /// What is listed above them there, as HTML.
-    above: String,
+    /// What is listed above them there.
+    above: Option<Rows<'a>>,
     /// Each question a component of the app's own draws, as it drew it.
     elements: Vec<(String, String)>,
     checked: bool,
@@ -1896,7 +1693,7 @@ async fn stepped(
         wrong: Vec::new(),
         alert: None,
         agreed: Vec::new(),
-        above: String::new(),
+        above: None,
         elements: Vec::new(),
         checked: field(CHECKED).is_some(),
         key,
@@ -2017,7 +1814,7 @@ async fn stepped(
                                         let above =
                                             listed_above(executor, ctx, reader, shows, &body).await;
                                         above.map(|(above, fault)| {
-                                            drawing.above = above;
+                                            drawing.above = Some(above);
                                             broken = broken.take().or(fault);
                                         })
                                     }
@@ -2074,7 +1871,7 @@ async fn stepped(
             }
         }
     }
-    let Some(body) = drawing.draw(reader, &choices) else {
+    let Some(body) = drawing.page(reader, &choices).map(html::body) else {
         return refused(cant(request_id));
     };
     let step = match drawing.at {
@@ -2113,7 +1910,7 @@ fn first_wrong(
     })
 }
 
-impl Drawing<'_> {
+impl<'a> Drawing<'a> {
     /// The steps whose choices are needed to draw where someone is, in
     /// order: its own, those it depends on, and the one `left` for it.
     fn depends_on(&self, left: Option<At>) -> Vec<usize> {
@@ -2212,7 +2009,7 @@ impl Drawing<'_> {
         self.code.clone_from(&refusal.response.code);
         self.alert = None;
         self.agreed.clear();
-        self.above.clear();
+        self.above = None;
         self.wrong = vec![(name.clone(), words)];
         true
     }
@@ -2307,44 +2104,23 @@ impl Drawing<'_> {
         ));
     }
 
-    fn draw(&self, reader: Reader<'_>, listed: &Listed) -> Option<Body> {
+    /// Where someone is in the form. What was read for it alone goes into
+    /// it, so it is asked for once.
+    fn page(&mut self, reader: Reader<'_>, listed: &Listed) -> Option<Page<'a>> {
         let form = self.form;
-        let mut above = match &self.alert {
-            Some(why) => alert(why),
-            None if !self.wrong.is_empty() => alert(&reader.own("page_check_answers", &[])?),
-            None => String::new(),
-        };
-        let mut out = String::new();
-        let (title, name) = match self.at {
-            At::Step(at) => {
-                let step = form.steps.get(at)?;
-                if form.steps.len() > 1 {
-                    let (at, of) = ((at + 1).to_string(), form.steps.len().to_string());
-                    let step = reader.own("page_step", &[("step", &at), ("steps", &of)])?;
-                    above.push_str(&format!(
-                        "<p class=\"step\">{}</p><progress value=\"{at}\" max=\"{of}\" aria-hidden=\"true\"></progress>",
-                        escape_html(&step)
-                    ));
-                }
-                if let Some(say) = &step.words.say {
-                    out.push_str(&format!("<p>{}</p>", escape_html(&reader.says(say)?)));
-                }
-                (reader.says(&step.words.title)?, step.name.as_str())
+        let mut above = Vec::new();
+        match &self.alert {
+            Some(why) => above.push(Part::Alert(why.clone())),
+            None if !self.wrong.is_empty() => {
+                above.push(Part::Alert(reader.own("page_check_answers", &[])?));
             }
-            At::Check => (reader.says(&form.check)?, CHECK),
-        };
-        let fields = match self.at {
-            At::Step(at) => form.steps.get(at)?.fields.as_slice(),
-            At::Check => &[],
-        };
-        out.push_str(&format!("<form method=\"post\"{}>", in_parts(fields)));
-        out.push_str(&hidden(STEP, name));
-        out.push_str(&hidden(KEY, &self.key));
-        if let Some(csrf) = self.csrf {
-            out.push_str(&hidden(CSRF, csrf));
+            None => {}
         }
+        let mut inside = Vec::new();
+        let mut sends = vec![(KEY.to_string(), self.key.clone())];
+        sends.extend(self.csrf.map(|csrf| (CSRF.to_string(), csrf.to_string())));
         if self.checked {
-            out.push_str(&hidden(CHECKED, "1"));
+            sends.push((CHECKED.to_string(), "1".to_string()));
         }
         // What the other steps were answered goes with this one.
         for (at, step) in form.steps.iter().enumerate() {
@@ -2355,113 +2131,92 @@ impl Drawing<'_> {
                 for (name, answer) in self.answers.all(asked) {
                     if !answer.trim().is_empty() {
                         let answer = self.answers.drawn(name, answer.trim());
-                        out.push_str(&hidden(&escape_html(name), answer));
+                        sends.push((name.clone(), answer.to_string()));
                     }
                 }
             }
         }
-        match self.at {
-            At::Step(at) => self.step(reader, at, form.steps.get(at)?, listed, &mut out)?,
-            At::Check => self.check(reader, listed, &mut out)?,
-        }
-        out.push_str("</form>");
-        Some(Body {
+        let back = Some(reader.own("page_back", &[])?);
+        let (title, drawn) = match self.at {
+            At::Step(at) => {
+                let step = form.steps.get(at)?;
+                if form.steps.len() > 1 {
+                    let (at, of) = (at + 1, form.steps.len());
+                    let args = [("step", &*at.to_string()), ("steps", &*of.to_string())];
+                    let says = reader.own("page_step", &args)?;
+                    above.push(Part::Step { says, at, of });
+                }
+                if let Some(say) = &step.words.say {
+                    inside.push(Part::Say(reader.says(say)?));
+                }
+                let drawn = parts::Form {
+                    step: &step.name,
+                    sends,
+                    files: asks_file(&step.fields),
+                    at: self.step(reader, step, listed)?,
+                    on: reader.own("page_continue", &[])?,
+                    back: back.filter(|_| at > 0),
+                };
+                (reader.says(&step.words.title)?, drawn)
+            }
+            At::Check => {
+                let drawn = parts::Form {
+                    step: CHECK,
+                    sends,
+                    files: false,
+                    at: self.check(reader, listed)?,
+                    on: reader.says(&form.send)?,
+                    back,
+                };
+                (reader.says(&form.check)?, drawn)
+            }
+        };
+        inside.push(Part::Form(drawn));
+        Some(Page {
             about: String::new(),
             card: None,
             main: String::new(),
             above,
-            title: escape_html(&title),
-            inside: out,
+            title,
+            inside,
         })
     }
 
     fn step(
-        &self,
+        &mut self,
         reader: Reader<'_>,
-        at: usize,
         step: &PageStep,
         listed: &Listed,
-        out: &mut String,
-    ) -> Option<()> {
-        // Pressing return in a basket goes on, as anywhere else, and never
-        // adds what happens to come first.
-        if step.fields.iter().any(|asked| {
-            matches!(asked.asks, Asks::Basket(_)) || self.answers.held(&asked.name).is_some()
-        }) {
-            out.push_str(&format!(
-                "<button type=\"submit\" class=\"first\" name=\"{GO}\" value=\"{NEXT}\" tabindex=\"-1\" aria-hidden=\"true\"></button>"
-            ));
-        }
+    ) -> Option<parts::At<'a>> {
+        let mut asks = Vec::new();
         for asked in &step.fields {
-            let control = reader.control("", asked, self.answers, &self.wrong, listed)?;
-            let element = self.elements.iter().find(|(name, _)| *name == asked.name);
-            // Beside what it stands in for, under the same question.
-            match element.zip(control.strip_suffix(FIELDSET_END)) {
-                Some(((_, element), control)) => {
-                    out.push_str(control);
-                    out.push_str(element);
-                    out.push_str(FIELDSET_END);
-                }
-                None => out.push_str(&control),
-            }
+            let mut question =
+                reader.question("", asked, self.answers, &self.wrong, listed, In::Form)?;
+            let mut elements = self.elements.iter_mut();
+            let element = elements.find(|(name, _)| *name == asked.name);
+            question.element = element.map(|(_, element)| std::mem::take(element));
+            asks.push(question);
         }
-        // Pressing return presses the first button, so going on is first.
-        out.push_str(BUTTONS);
-        out.push_str(&button(
-            NEXT,
-            "primary",
-            &reader.own("page_continue", &[])?,
-            None,
-        ));
-        if at > 0 {
-            out.push_str(&button(BACK, "quiet", &reader.own("page_back", &[])?, None));
-        }
-        out.push_str("</div>");
-        Some(())
+        let first = step.fields.iter().any(|asked| {
+            matches!(asked.asks, Asks::Basket(_)) || self.answers.held(&asked.name).is_some()
+        });
+        Some(parts::At::Step { asks, first })
     }
 
-    fn check(&self, reader: Reader<'_>, listed: &Listed, out: &mut String) -> Option<()> {
-        let change = reader.own("page_change", &[])?;
-        out.push_str(&self.above);
-        out.push_str("<dl class=\"answers\">");
-        for asked in self.form.steps.iter().flat_map(|step| &step.fields) {
+    fn check(&mut self, reader: Reader<'_>, listed: &Listed) -> Option<parts::At<'a>> {
+        let form: &'a PageForm = self.form;
+        let mut answers = Vec::new();
+        for asked in form.steps.iter().flat_map(|step| &step.fields) {
             let label = reader.says(&asked.label)?;
             let answer = reader.answered(asked, self.answers, listed)?;
-            out.push_str(&format!(
-                "<div><dt>{}</dt><dd>{}</dd><dd>{}</dd></div>",
-                escape_html(&label),
-                escape_html(&answer).replace('\n', "<br>"),
-                button(
-                    &format!("{CHANGE}{}", asked.name),
-                    "link",
-                    &change,
-                    Some(&format!("{change}: {label}")),
-                )
-            ));
+            answers.push((asked.name.as_str(), label, answer));
         }
-        for agreed in &self.agreed {
-            out.push_str(&format!(
-                "<div><dt>{}</dt><dd><strong>{}</strong></dd></div>",
-                escape_html(&agreed.label),
-                escape_html(&agreed.says)
-            ));
-        }
-        out.push_str("</dl>");
-        // What is sent is what was shown, so the route can tell it changed.
-        for agreed in &self.agreed {
-            let name = format!("{AGREED}{}", agreed.name);
-            out.push_str(&hidden(&name, &agreed.sent));
-        }
-        out.push_str(BUTTONS);
-        out.push_str(&button(
-            SEND,
-            "primary",
-            &reader.says(&self.form.send)?,
-            None,
-        ));
-        out.push_str(&button(BACK, "quiet", &reader.own("page_back", &[])?, None));
-        out.push_str("</div>");
-        Some(())
+        Some(parts::At::Check {
+            above: self.above.take(),
+            change: reader.own("page_change", &[])?,
+            answers,
+            agreed: std::mem::take(&mut self.agreed),
+        })
     }
 }
 
@@ -2503,21 +2258,9 @@ pub(super) fn about(
     out
 }
 
+/// `value`, sent as `name` with the form it is in, as HTML.
 pub(super) fn hidden(name: &str, value: &str) -> String {
-    format!(
-        "<input type=\"hidden\" name=\"{name}\" value=\"{}\">",
-        escape_html(value)
-    )
-}
-
-fn button(go: &str, look: &str, words: &str, called: Option<&str>) -> String {
-    let called = called.map_or_else(String::new, |called| {
-        format!(" aria-label=\"{}\"", escape_html(called))
-    });
-    format!(
-        "<button type=\"submit\" class=\"{look}\" name=\"{GO}\" value=\"{go}\"{called}>{}</button>",
-        escape_html(words)
-    )
+    html::drawn(|out| html::hidden(out, name, value))
 }
 
 /// The form's route called with every answer.
@@ -2601,14 +2344,6 @@ mod tests {
         assert!(answers.change("remove:lines.a"));
         assert_eq!(held(&answers), [pair("b", "1")]);
         assert!(!answers.change("next"));
-    }
-
-    #[test]
-    fn a_line_that_opens_holds_only_text() {
-        assert_eq!(
-            plain("Sam &lt;b&gt; <span class=\"price\">£3</span>"),
-            "Sam &lt;b&gt; £3"
-        );
     }
 
     #[test]

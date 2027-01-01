@@ -3921,6 +3921,16 @@ chosen from the plan and never by what a client sends. Proved by
 `crates/jadpo-cli/tests/` by `drawn_board.rs`, `drawn_rows.rs` and
 `drawn_lists.rs`.
 
+**Drawing a page** (area 22, "Drawing pages"). A page is described before it is
+drawn. `http/parts.rs` holds what one can say and ask: its words in the reader's
+language, its records as they are shown, its questions, buttons and links, none
+of it HTML. `pages.rs`, `front.rs` and `forms.rs` make those from the plan and
+what the route answered, with `listing.rs`, `board.rs`, `table.rs` and one file
+for each of the smaller parts, and `html.rs` alone writes them as HTML and
+escapes them. An app's own template goes with the part it draws, and `html.rs`
+puts Jadpo's pieces at its marks. What every page has around it is still written
+as HTML in `pages.rs`, and the sign-in page in `sign_in_page.rs`.
+
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in
 the file, and the page `Reader` applies them whenever it reads a block, so a

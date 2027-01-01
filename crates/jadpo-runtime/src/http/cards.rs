@@ -9,6 +9,7 @@
 //! its marks, so none is found in a piece put into it.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use jadpo_std::LocalePlan;
 use jadpo_std::pages::{PageCard, PageFact, PageList, PagePlan};
@@ -18,6 +19,7 @@ use serde_json::Value as Json;
 use super::forms::Reader;
 use super::listing;
 use super::pages::{field, stage, translated};
+use super::parts::Template;
 use super::table;
 use crate::Outcome;
 use crate::ctx::Ctx;
@@ -31,7 +33,7 @@ const MARK: (char, char) = ('\u{e000}', '\u{e001}');
 /// was given, on which alone it depends.
 #[derive(Default)]
 pub(super) struct Cards {
-    drawn: HashMap<(u32, String), String>,
+    drawn: HashMap<(u32, String), Arc<str>>,
     /// Jadpo's own are drawn when one of the app's fails, so only whoever
     /// runs the app is told.
     pub fault: Option<Box<crate::Fault>>,
@@ -202,7 +204,7 @@ impl Cards {
         match executor.run(ctx, part.template, args).await {
             Outcome::Value(Value::Text(html)) => {
                 let html = super::moves::finished(html.to_string());
-                self.drawn.insert(key, html);
+                self.drawn.insert(key, html.into());
             }
             // One card in Jadpo's look among the app's own would read as a
             // difference between the records.
@@ -214,46 +216,31 @@ impl Cards {
         }
     }
 
-    /// Whether `card` draws the record `sent`.
-    pub fn has(&self, card: &PageCard, sent: &Json) -> bool {
-        !self.drawn.is_empty() && self.drawn.contains_key(&(card.template, sent.to_string()))
+    /// What the template of `part` drew for `key`; `None` when Jadpo draws
+    /// it.
+    pub fn template<'p>(&self, part: Option<&'p PageCard>, key: &str) -> Option<Template<'p>> {
+        let card = part.filter(|_| !self.drawn.is_empty())?;
+        let html = self.drawn.get(&(card.template, key.to_string()))?.clone();
+        Some(Template { card, html })
     }
 
-    /// `part` as its template draws it for `key`, with each of `pieces`
-    /// where that puts it; `None` when Jadpo draws it.
-    pub fn part(&self, part: Option<&PageCard>, key: &str, pieces: &Pieces<'_>) -> Option<String> {
-        if self.drawn.is_empty() {
-            return None;
-        }
-        let part = part?;
-        let html = self.drawn.get(&(part.template, key.to_string()))?;
-        Some(filled(html, &part.pieces, pieces))
+    /// The same for the record `sent`.
+    pub fn of_record<'p>(&self, card: Option<&'p PageCard>, sent: &Json) -> Option<Template<'p>> {
+        let card = card.filter(|_| !self.drawn.is_empty())?;
+        self.template(Some(card), &sent.to_string())
     }
 
-    /// The record `sent` as `card` draws it. All of it opens the record, by
-    /// its name's link and no other that the template writes.
-    pub fn drawn(&self, card: &PageCard, sent: &Json, pieces: &Pieces<'_>) -> Option<String> {
-        if self.drawn.is_empty() {
-            return None;
-        }
-        self.part(Some(card), &sent.to_string(), &opening(pieces))
-    }
-
-    /// The same for a row of a table, whose cells are each told their
-    /// column by what `column` gives for its place.
-    pub fn row(
-        &self,
-        card: &PageCard,
-        sent: &Json,
-        pieces: &Pieces<'_>,
-        column: &dyn Fn(usize) -> String,
-    ) -> Option<String> {
-        if self.drawn.is_empty() {
-            return None;
-        }
-        let html = self.drawn.get(&(card.template, sent.to_string()))?;
-        let html = in_columns(html, column);
-        Some(filled(&html, &card.pieces, &opening(pieces)))
+    /// `part`, which is given nothing, with each of `pieces` where its
+    /// template puts it; `None` when Jadpo draws it.
+    pub fn part(&self, part: Option<&PageCard>, pieces: &Pieces<'_>) -> Option<String> {
+        let own = self.template(part, "")?;
+        let mut out = String::new();
+        filled(&mut out, &own.html, &own.card.pieces, &|out, name| {
+            if let Some((_, piece)) = pieces.iter().find(|(piece, _)| *piece == name) {
+                out.push_str(piece);
+            }
+        });
+        Some(out)
     }
 }
 
@@ -268,21 +255,10 @@ fn any(list: &PageList) -> bool {
         || list.facts.iter().any(|fact| fact.drawn.is_some())
 }
 
-/// `pieces`, with the link in a record's name marked as what opens it.
-fn opening<'p>(pieces: &Pieces<'p>) -> Vec<(&'p str, String)> {
-    let mut out = pieces.to_vec();
-    for (name, piece) in &mut out {
-        if *name == "name" {
-            *piece = piece.replacen("<a ", "<a data-opens ", 1);
-        }
-    }
-    out
-}
-
 /// The cells `html` is, the first the row's heading and each of the rest
 /// told its column. The compiler holds a row's template to having no other
 /// `<td`, and what a record holds is escaped.
-fn in_columns(html: &str, column: &dyn Fn(usize) -> String) -> String {
+pub(super) fn in_columns(html: &str, column: &dyn Fn(usize) -> String) -> String {
     let mut parts = html.split("<td");
     let mut out = parts.next().unwrap_or_default().to_string();
     for (at, cell) in parts.enumerate() {
@@ -324,23 +300,24 @@ fn given(
     Some(args)
 }
 
-/// `html` with each of `pieces` at its mark, `names` being what the marks
-/// stand for. What is put in is never read for marks.
-fn filled(html: &str, names: &[String], pieces: &Pieces<'_>) -> String {
+/// Writes `html` to `out`, with what `piece` writes for a name at each mark,
+/// `names` being what the marks stand for. What is put in is never read for
+/// marks.
+pub(super) fn filled(
+    out: &mut String,
+    html: &str,
+    names: &[String],
+    piece: &dyn Fn(&mut String, &str),
+) {
     let mut parts = html.split(MARK.0);
-    let mut out = parts.next().unwrap_or_default().to_string();
+    out.push_str(parts.next().unwrap_or_default());
     for part in parts {
         let (at, rest) = part.split_once(MARK.1).unwrap_or(("", part));
-        let name = at.parse::<usize>().ok().and_then(|at| names.get(at));
-        if let Some((_, piece)) = pieces
-            .iter()
-            .find(|(piece, _)| name.is_some_and(|name| name == piece))
-        {
-            out.push_str(piece);
+        if let Some(name) = at.parse::<usize>().ok().and_then(|at| names.get(at)) {
+            piece(out, name);
         }
         out.push_str(rest);
     }
-    out
 }
 
 /// `sent` with neither character of a mark in any text it holds.
@@ -366,26 +343,22 @@ mod tests {
     #[test]
     fn pieces_go_at_their_marks_and_are_never_read_for_more() {
         let names = ["name".to_string(), "photo".to_string()];
-        let pieces = [
-            ("photo", "<img>".to_string()),
-            ("name", "<b>\u{e000}1\u{e001}</b>".to_string()),
-            ("price", "£1".to_string()),
-        ];
+        let filled = |html: &str| {
+            let mut out = String::new();
+            super::filled(&mut out, html, &names, &|out, piece| {
+                out.push_str(match piece {
+                    "photo" => "<img>",
+                    _ => "<b>\u{e000}1\u{e001}</b>",
+                });
+            });
+            out
+        };
         assert_eq!(
-            filled(
-                "<i>\u{e000}1\u{e001}</i>\u{e000}0\u{e001}!",
-                &names,
-                &pieces
-            ),
+            filled("<i>\u{e000}1\u{e001}</i>\u{e000}0\u{e001}!"),
             "<i><img></i><b>\u{e000}1\u{e001}</b>!"
         );
-        let link = [("name", "<a href=\"/x\">X</a>".to_string())];
-        assert_eq!(
-            filled("\u{e000}0\u{e001}", &names, &opening(&link)),
-            "<a data-opens href=\"/x\">X</a>"
-        );
         // A mark for nothing the template puts somewhere holds nothing.
-        assert_eq!(filled("a\u{e000}9\u{e001}b", &names, &pieces), "ab");
+        assert_eq!(filled("a\u{e000}9\u{e001}b"), "ab");
     }
 
     #[test]

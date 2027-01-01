@@ -5,13 +5,14 @@
 //! good.
 
 use jadpo_std::email::escape_html;
-use jadpo_std::pages::{AppPicture, PagePicture, PagePlan, PageSection, PageWords};
+use jadpo_std::pages::{AppPicture, PagePicture, PagePlan, PageSection};
 
 use super::cards::Cards;
 use super::forms::{Reader, call};
 use super::kept::{Reads, reads};
 use super::listing;
-use super::pages::{Body, Card, laid_out, paragraphs};
+use super::pages::Card;
+use super::parts::{Image, Page, Part, Picture, Section};
 use super::{App, Request, Response, limited_request};
 use crate::ctx::Ctx;
 use crate::executor::Executor;
@@ -65,130 +66,105 @@ pub(super) async fn listed(
     out
 }
 
-/// What comes before the title of a page with a picture: the title is in the
-/// same part as the picture beside it.
-pub(super) const BESIDE: &str = "<div class=\"front\"><div>";
-
-/// What ends that part, after what is said under the title.
-pub(super) fn beside(reader: Reader<'_>, held: &PagePicture) -> Option<String> {
-    Some(format!("</div>{}</div>", picture(reader, held, true)?))
-}
-
 /// What the page of words `page` says and shows; `about` is what it is
 /// about, given the text under its title.
-pub(super) fn body(
-    reader: Reader<'_>,
-    page: &PagePlan,
+pub(super) fn of<'p>(
+    reader: Reader<'p>,
+    page: &'p PagePlan,
     listed: &Listed,
     about: &dyn Fn(&str) -> Option<String>,
-) -> Option<Body> {
+) -> Option<Page<'p>> {
     let words = &page.stages.first()?.words;
     let say = match &words.say {
         Some(say) => reader.says(say)?,
         None => String::new(),
     };
+    let about = about(&say)?;
     let (buttons, links) = listing::link_parts(reader, &page.links, None, false)?;
-    let mut inside = format!("{}{buttons}", paragraphs(&say));
-    let mut above = String::new();
+    let mut inside = vec![Part::Text(say), Part::LinkButtons(buttons)];
     if let Some(held) = &page.picture {
-        above.push_str(BESIDE);
-        inside.push_str(&beside(reader, held)?);
+        inside.push(Part::Beside(picture(reader, held, true)?));
     }
     let mut folded = Vec::new();
-    for (at, section) in page.sections.iter().enumerate() {
+    for (at, held) in page.sections.iter().enumerate() {
         let answered = listed.answers.get(at).and_then(Option::as_ref);
+        let Some(held) = section(reader, held, answered, &listed.cards)? else {
+            continue;
+        };
         match page.layout {
-            Some(_) => folded.extend(under(reader, section, answered, &listed.cards)?),
-            None => inside.push_str(&part(reader, section, answered, &listed.cards)?),
+            Some(_) => folded.push(under(held)),
+            None => inside.push(Part::Section(held)),
         }
     }
     if let Some(layout) = page.layout {
-        inside.push_str(&laid_out(layout, &folded));
+        inside.push(Part::Folded {
+            layout,
+            headed: true,
+            parts: folded,
+        });
     }
-    inside.push_str(&links);
-    Some(Body {
-        about: about(&say)?,
+    inside.push(Part::Links(links));
+    Some(Page {
+        about,
         card: match &page.picture {
             Some(held) => Some(card(reader, held)?),
             None => None,
         },
         main: String::new(),
-        above,
-        title: escape_html(&reader.says(&words.title)?),
+        above: Vec::new(),
+        title: reader.says(&words.title)?,
         inside,
     })
 }
 
-/// A section's heading, and all that opens under it; nothing for one whose
-/// records couldn't be listed.
-fn under(
-    reader: Reader<'_>,
-    section: &PageSection,
-    answered: Option<&serde_json::Value>,
-    cards: &Cards,
-) -> Option<Option<(String, String)>> {
-    let PageWords { title, say } = &section.words;
-    let mut inside = match say {
-        Some(say) => paragraphs(&reader.says(say)?),
-        None => String::new(),
-    };
-    if let Some((_, list)) = &section.list {
-        let Some(answered) = answered else {
-            return Some(None);
-        };
-        let rows = listing::laid(
-            reader,
-            list,
-            answered,
-            (None, None, Some(cards)),
-            &listing::Alone,
-        )?;
-        inside.push_str(&rows);
-    }
-    if let Some(held) = &section.picture {
-        inside.push_str(&picture(reader, held, false)?);
-    }
-    let (buttons, links) = listing::link_parts(reader, &section.links, None, false)?;
-    inside.push_str(&(buttons + &links));
-    let title = escape_html(&reader.says(title)?);
-    Some(Some((format!("<h2>{title}</h2>"), inside)))
+/// A section's heading, and all that opens under it.
+fn under(held: Section<'_>) -> (String, Vec<Part<'_>>) {
+    let mut inside = Vec::new();
+    inside.extend(held.say.map(Part::Text));
+    inside.extend(held.rows.map(Part::Rows));
+    inside.extend(held.picture.map(Part::Picture));
+    inside.extend([Part::LinkButtons(held.buttons), Part::Links(held.links)]);
+    (held.title, inside)
 }
 
-/// One section, with the records `answered` holds when it lists some.
-fn part(
-    reader: Reader<'_>,
-    section: &PageSection,
+/// One section, with the records `answered` holds when it lists some;
+/// `None` within for one whose records couldn't be listed.
+#[allow(clippy::option_option)]
+fn section<'p>(
+    reader: Reader<'p>,
+    section: &'p PageSection,
     answered: Option<&serde_json::Value>,
     cards: &Cards,
-) -> Option<String> {
-    let PageWords { title, say } = &section.words;
-    let mut words = format!("<h2>{}</h2>", escape_html(&reader.says(title)?));
-    if let Some(say) = say {
-        words.push_str(&paragraphs(&reader.says(say)?));
-    }
+) -> Option<Option<Section<'p>>> {
+    let rows = match (&section.list, answered) {
+        (Some((_, list)), Some(answered)) => {
+            let with = (None, None, Some(cards));
+            Some(listing::laid(
+                reader,
+                list,
+                answered,
+                with,
+                &listing::Alone,
+            )?)
+        }
+        (Some(_), None) => return Some(None),
+        (None, _) => None,
+    };
     let (buttons, links) = listing::link_parts(reader, &section.links, None, false)?;
-    if let Some((_, list)) = &section.list {
-        let Some(answered) = answered else {
-            return Some(String::new());
-        };
-        let rows = listing::laid(
-            reader,
-            list,
-            answered,
-            (None, None, Some(cards)),
-            &listing::Alone,
-        )?;
-        return Some(format!(
-            "<section class=\"picked\">{words}{rows}{buttons}{links}</section>"
-        ));
-    }
-    Some(match &section.picture {
-        Some(held) => format!(
-            "<section class=\"beside\"><div>{words}{buttons}{links}</div>{}</section>",
-            picture(reader, held, false)?
-        ),
-        None => format!("<section>{words}{buttons}{links}</section>"),
-    })
+    Some(Some(Section {
+        title: reader.says(&section.words.title)?,
+        say: match &section.words.say {
+            Some(say) => Some(reader.says(say)?),
+            None => None,
+        },
+        rows,
+        picture: match &section.picture {
+            Some(held) => Some(picture(reader, held, false)?),
+            None => None,
+        },
+        buttons,
+        links,
+    }))
 }
 
 /// The app's own picture, for a card of the page.
@@ -205,38 +181,34 @@ pub(super) fn card(reader: Reader<'_>, held: &PagePicture) -> Option<Card> {
     })
 }
 
-/// One of the app's own pictures, whose size is said so that nothing moves
-/// as it arrives. The first on a page is asked for before the rest, which
-/// wait until someone is near them.
-fn picture(reader: Reader<'_>, held: &PagePicture, first: bool) -> Option<String> {
-    let find = |at: u32| reader.app.table.pictures.get(at as usize);
-    let own = find(held.file)?;
-    let phone = match held.phone {
-        Some(at) => {
-            let AppPicture {
-                path,
-                width,
-                height,
-                ..
-            } = find(at)?;
-            format!(
-                "<source media=\"(max-width:40rem)\" srcset=\"{path}\" width=\"{width}\" height=\"{height}\">"
-            )
-        }
-        None => String::new(),
+/// One of the app's own pictures, the `first` on its page or not.
+pub(super) fn picture<'p>(
+    reader: Reader<'p>,
+    held: &PagePicture,
+    first: bool,
+) -> Option<Picture<'p>> {
+    let find = |at: u32| {
+        let AppPicture {
+            path,
+            width,
+            height,
+            ..
+        } = reader.app.table.pictures.get(at as usize)?;
+        Some(Image {
+            path,
+            width: *width,
+            height: *height,
+        })
     };
-    let when = if first {
-        "fetchpriority=\"high\""
-    } else {
-        "loading=\"lazy\""
-    };
-    Some(format!(
-        "<picture>{phone}<img class=\"picture\" src=\"{}\" width=\"{}\" height=\"{}\" alt=\"{}\" {when} decoding=\"async\"></picture>",
-        own.path,
-        own.width,
-        own.height,
-        escape_html(&reader.says(&held.words)?)
-    ))
+    Some(Picture {
+        file: find(held.file)?,
+        phone: match held.phone {
+            Some(at) => Some(find(at)?),
+            None => None,
+        },
+        shows: reader.says(&held.words)?,
+        first,
+    })
 }
 
 /// The answer to `request` when it is for one of the app's own `pictures`.

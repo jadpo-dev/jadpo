@@ -7,7 +7,7 @@
 use jadpo_std::components::PageComponent;
 use jadpo_std::http::{CSRF_HEADER, RouteTable, Segment};
 use jadpo_std::pages::{
-    AppPicture, BESIDE, ButtonLook, PageAtOnce, PageBecomes, PageButton, PageCard, PageField,
+    AppPicture, BESIDE, PageAtOnce, PageBecomes, PageButton, PageCard, PageFact, PageField,
     PageLayout, PageLeave, PageLink, PageNeed, PagePlan, PageSegment, PageSite, PageStage,
     SITE_ICONS, page_class,
 };
@@ -20,13 +20,15 @@ use super::cards::{Cards, Pieces};
 use super::component;
 use super::counts::{self, around};
 use super::done;
-use super::forms::{self, Answers, GO, Listed, REMOVE, Reader, Wrong};
+use super::forms::{self, Answers, GO, In, Listed, REMOVE, Reader, Wrong};
 use super::front;
+use super::html::{self, Esc, put};
 use super::kept::{self, Reads};
 use super::language;
 use super::leaving::{self, Leaving};
 use super::listing::{self, Searched};
 use super::look::{FONT_PATH, Sites, look, policy};
+use super::parts::{self, After, Button, Buttons, Dialog, Page, Part, Shot};
 use super::script::{Added, added};
 use super::sent_files;
 use super::trie::{Found, Methods, segments};
@@ -849,14 +851,14 @@ fn nothing(
         .zip(page.nothing.as_ref())
         .and_then(|(plan, words)| {
             let title = Reader { app, locale, plan }.says(words)?;
-            Some(Body {
+            Some(html::body(Page {
                 about: String::new(),
                 card: None,
                 main: String::new(),
-                above: String::new(),
-                title: escape_html(&title),
-                inside: listing::links(Reader { app, locale, plan }, page, None)?,
-            })
+                above: Vec::new(),
+                title,
+                inside: listing::links(Reader { app, locale, plan }, page, None)?.into(),
+            }))
         });
     let Some(mut drawn) = drawn else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
@@ -893,9 +895,8 @@ fn plain(
     request_id: &str,
 ) -> Response {
     let drawn = reader.zip(listed).and_then(|(reader, listed)| {
-        front::body(reader, page, listed, &|say| {
-            about(reader, page, &Value::None, say)
-        })
+        let about = |say: &str| about(reader, page, &Value::None, say);
+        front::of(reader, page, listed, &about).map(html::body)
     });
     let Some(drawn) = drawn else {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
@@ -933,47 +934,7 @@ fn about(reader: Reader<'_>, page: &PagePlan, record: &Value, say: &str) -> Opti
         None => say.to_string(),
     };
     let lines: Vec<&str> = text.split_whitespace().collect();
-    Some(escape_html(&lines.join(" ")))
-}
-
-/// `parts`, each a heading and what is under it, as HTML. Each is a
-/// `details`, so it opens with no script and from a keyboard, and finding a
-/// word on the page opens the part that has it. Of tabs one is open, and on a
-/// narrow screen, or in a browser that can't put them side by side, they are
-/// one above the other.
-pub(super) fn laid_out(layout: PageLayout, parts: &[(String, String)]) -> String {
-    if parts.is_empty() {
-        return String::new();
-    }
-    let (class, name) = match layout {
-        PageLayout::Columns => {
-            let parts = parts
-                .iter()
-                .map(|(title, text)| format!("<section>{title}{text}</section>"));
-            return format!("<div class=\"columns\">{}</div>", parts.collect::<String>());
-        }
-        PageLayout::Accordion => ("accordion", ""),
-        PageLayout::Tabs => ("tabs", " name=\"tabs\""),
-    };
-    let mut out = format!("<div class=\"{class}\">");
-    for (at, (title, text)) in parts.iter().enumerate() {
-        let open = match layout {
-            PageLayout::Tabs if at == 0 => " open",
-            _ => "",
-        };
-        out.push_str(&format!(
-            "<details{name}{open}><summary>{title}</summary><div>{text}</div></details>"
-        ));
-    }
-    out + "</div>"
-}
-
-/// `text`, a paragraph for each of its lines.
-pub(super) fn paragraphs(text: &str) -> String {
-    text.lines()
-        .filter(|line| !line.trim().is_empty())
-        .map(|line| format!("<p>{}</p>", escape_html(line)))
-        .collect()
+    Some(lines.join(" "))
 }
 
 /// One button of a page: its stage, its name, and what its row filled in.
@@ -1291,7 +1252,10 @@ fn drawn(
 ) -> Response {
     let api = &shown.page.api;
     let body = if response.status == 200 {
-        let drawn = locales.and_then(|plan| body(app, shown, &response.body, locale, plan));
+        let drawn = locales.and_then(|plan| {
+            let page = of(app, shown, &response.body, locale, plan)?;
+            Some(html::body(page))
+        });
         match drawn {
             Some(mut drawn) => {
                 let after =
@@ -1368,7 +1332,7 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
     let fields: Vec<&PageField> = find.fields.iter().collect();
     let wrong = forms::about(reader, &fields, &[], &page.api, answered.as_ref());
     let title = reader.says(&page.stages.first()?.words.title)?;
-    let above = match wrong.is_empty() {
+    let refused = match wrong.is_empty() {
         true => why(
             reader.app,
             &page.api,
@@ -1378,14 +1342,15 @@ fn search_again(reader: Reader<'_>, shown: &Shown<'_>, response: &Response) -> O
         ),
         false => reader.own("page_check_answers", &[])?,
     };
-    Some(Body {
+    let find = listing::find(reader, find, shown.searched, &wrong, shown.listed)?;
+    Some(html::body(Page {
         about: String::new(),
         card: None,
         main: String::new(),
-        above: alert(&above),
-        title: escape_html(&title),
-        inside: listing::find(reader, find, shown.searched, &wrong, shown.listed)?,
-    })
+        above: vec![Part::Alert(refused)],
+        title,
+        inside: vec![Part::Find(find)],
+    }))
 }
 
 /// The language a request is answered in.
@@ -1598,13 +1563,13 @@ fn empty<'p>(component: &'p PageComponent, answered: &[u8]) -> Option<&'p Transl
 
 /// The page at the stage its route answered; `None` when the answer isn't
 /// one the page was checked against.
-fn body(
-    app: &App<'_>,
-    shown: &Shown<'_>,
+fn of<'p>(
+    app: &'p App<'_>,
+    shown: &'p Shown<'_>,
     answered: &[u8],
     locale: u32,
-    plan: &LocalePlan,
-) -> Option<Body> {
+    plan: &'p LocalePlan,
+) -> Option<Page<'p>> {
     let Shown {
         page,
         people,
@@ -1619,119 +1584,100 @@ fn body(
         Some(entry) => reader.said(entry, &record)?,
         None => String::new(),
     };
+    let about = about(reader, page, &record, &say)?;
     let sent: serde_json::Value = serde_json::from_slice(answered).ok()?;
-    let mut inside = String::new();
-    if let Some(price) = &page.price {
-        inside = price::drawn(reader, price, &record, Some(shown.cards))?;
+    let cards = Some(shown.cards);
+    let mut inside = Vec::new();
+    if let Some(held) = &page.price {
+        inside.extend(price::of(reader, held, &record, cards)?.map(Part::Price));
     }
     if !say.is_empty() {
-        inside.push_str(&format!("<p>{}</p>", escape_html(&say)));
+        inside.push(Part::Say(say));
     }
-    let mut above = String::new();
     if let Some(held) = &page.picture {
-        above.push_str(front::BESIDE);
-        inside.push_str(&front::beside(reader, held)?);
+        inside.push(Part::Beside(front::picture(reader, held, true)?));
     }
     if let Some(held) = &page.photo {
-        let own = photo::drawn(reader, held, &record, false)?;
         let follows = held.follows.as_ref();
-        let lead = match follows {
-            Some(answer) => followed(shown, stage, answer, &own, &sent),
-            None => own,
-        };
-        inside.push_str(&match &held.more {
-            Some(more) => photo::several(reader, more, &record, lead, &escape_html(&title))?,
-            None => lead,
+        inside.push(Part::Photos {
+            title: title.clone(),
+            own: photo::of(reader, held, &record, false)?,
+            follows: follows.and_then(|answer| followed(shown, stage, answer, &sent)),
+            more: match &held.more {
+                Some(more) => photo::rest(reader, more, &record)?,
+                None => Vec::new(),
+            },
         });
     }
     if let Some(held) = &page.map {
-        inside.push_str(&map::of_record(reader, held, &record)?);
+        inside.extend(map::of_record(reader, held, &record)?.map(Part::Map));
     }
     if let Some(find) = &page.find {
-        inside.push_str(&listing::find(
-            reader,
-            find,
-            shown.searched,
-            &[],
-            shown.listed,
-        )?);
+        let find = listing::find(reader, find, shown.searched, &[], shown.listed)?;
+        inside.push(Part::Find(find));
     }
     if page.board.is_none() {
         if let (Some(found), Some(counts)) = (shown.found, &page.found) {
-            let words = escape_html(&reader.said(&counts.words, found)?);
-            inside.push_str(&format!("<p class=\"found\">{words}</p>"));
+            inside.push(Part::Found(reader.said(&counts.words, found)?));
         }
         if let (Some(chart), Some(list)) = (&page.chart, &page.list) {
-            inside.push_str(&chart::of(reader, chart, list, &sent)?);
+            inside.extend(chart::of(reader, chart, list, &sent)?.map(Part::Chart));
         }
-        inside.push_str(&listing::sorts(reader, shown)?);
+        inside.extend(listing::sorts(reader, shown)?);
     }
     if let Some(list) = &page.list {
         if let Some(held) = &list.map {
-            inside.push_str(&map::of_rows(reader, held, list, &sent)?);
+            inside.extend(map::of_rows(reader, held, list, &sent)?.map(Part::Map));
         }
-        inside.push_str(&listing::rows(reader, shown, list, &sent, None)?);
+        inside.extend(listing::rows(reader, shown, list, &sent)?);
     }
     if let Some(board) = &page.board {
-        inside.push_str(&super::board::drawn(reader, shown, board, &sent)?);
+        inside.extend(super::board::of(reader, shown, board, &sent)?);
     }
     if let Some(component) = &page.component {
-        match empty(component, answered) {
-            Some(none) => inside.push_str(&listing::none(reader, none)?),
-            None => inside.push_str(shown.element.as_deref()?),
-        }
+        inside.push(match empty(component, answered) {
+            Some(none) => Part::Nothing(reader.says(none)?),
+            None => Part::Own(shown.element.as_deref()?),
+        });
         let more = component.more.as_ref();
-        inside.push_str(&listing::more(reader, shown, more, &sent)?);
+        inside.extend(listing::more(reader, shown, more, &sent)?);
     }
     // What is said at length comes after what can be done.
-    let mut texts_said = String::new();
-    match page.layout {
-        Some(layout) => {
-            let (texts, facts): (Vec<_>, Vec<_>) =
-                page.facts.iter().cloned().partition(|fact| fact.text);
-            inside.push_str(&listing::facts(reader, &facts, &record, Some(shown.cards))?);
-            let mut parts = Vec::new();
-            for fact in &texts {
-                let value = field(&record, &fact.field)?;
-                if !matches!(value, Value::None) {
-                    let hint = match &fact.hint {
-                        Some(hint) => paragraphs(&reader.says(hint)?),
-                        None => String::new(),
-                    };
-                    let title = escape_html(&reader.says(&fact.label)?);
-                    parts.push((
-                        match layout {
-                            PageLayout::Columns => format!("<h2>{title}</h2>"),
-                            _ => title,
-                        },
-                        paragraphs(&reader.shows(value)?) + &hint,
-                    ));
-                }
+    let apart = |fact: &&PageFact| fact.text && page.layout.is_some();
+    let facts = page.facts.iter().filter(|fact| !apart(fact));
+    inside.push(Part::Facts(listing::facts(reader, facts, &record, cards)?));
+    let offered = stage.buttons.iter().filter(|b| b.shown_to(people));
+    let buttons =
+        offered.map(|button| press(reader, shown, &stage.name, button, (&record, &sent), None));
+    inside.push(Part::Buttons(Buttons {
+        all: buttons.collect::<Option<_>>()?,
+        ..Buttons::default()
+    }));
+    if let Some(layout) = page.layout {
+        let mut parts = Vec::new();
+        for fact in page.facts.iter().filter(apart) {
+            let value = field(&record, &fact.field)?;
+            if matches!(value, Value::None) {
+                continue;
             }
-            texts_said = laid_out(layout, &parts);
+            let mut said = vec![Part::Text(reader.shows(value)?)];
+            if let Some(hint) = &fact.hint {
+                said.push(Part::Text(reader.says(hint)?));
+            }
+            parts.push((reader.says(&fact.label)?, said));
         }
-        None => inside.push_str(&listing::facts(
-            reader,
-            &page.facts,
-            &record,
-            Some(shown.cards),
-        )?),
+        inside.push(Part::Folded {
+            layout,
+            headed: matches!(layout, PageLayout::Columns),
+            parts,
+        });
     }
-    let mut buttons = String::new();
-    for button in stage.buttons.iter().filter(|b| b.shown_to(people)) {
-        let drawn = press(reader, shown, &stage.name, button, (&record, &sent), None)?;
-        buttons.push_str(&(drawn.press + &drawn.dialog));
-    }
-    if !buttons.is_empty() {
-        inside.push_str(&format!("<div class=\"buttons\">{buttons}</div>"));
-    }
-    inside.push_str(&texts_said);
     if let Some(timeline) = &page.timeline {
-        inside.push_str(&timeline::drawn(reader, timeline, &record)?);
+        inside.extend(timeline::of(reader, timeline, &record)?);
     }
-    inside.push_str(&listing::links(reader, page, Some((&record, &sent)))?);
-    Some(Body {
-        about: about(reader, page, &record, &say)?,
+    inside.extend(listing::links(reader, page, Some((&record, &sent)))?);
+    Some(Page {
+        about,
         card: match page.photo.as_ref().zip(shown.shared.as_deref()) {
             Some((held, address)) => photo::card(reader, held, &record, address)?,
             None => match &page.picture {
@@ -1740,28 +1686,25 @@ fn body(
             },
         },
         main: scripted(page, refresh_on.as_deref(), shown.csrf),
-        above,
-        title: escape_html(&title),
+        above: Vec::new(),
+        title,
         inside,
     })
 }
 
-/// The picture of what someone has chosen for `answer`, or the page's `own`
-/// while they have chosen nothing or that has none. The page's script puts
-/// one in place of the other as they choose, so it has both.
+/// The `answer` the page's own picture follows, and the picture of what
+/// someone has chosen for it, when that has one; `None` when no button asks
+/// for it.
 fn followed(
     shown: &Shown<'_>,
     stage: &PageStage,
     answer: &str,
-    own: &str,
     sent: &serde_json::Value,
-) -> String {
+) -> Option<(String, Option<Shot>)> {
     let asks = |button: &PageButton| {
         button.shown_to(shown.people) && button.fields.iter().any(|field| field.name == answer)
     };
-    let Some(first) = stage.buttons.iter().find(|button| asks(button)) else {
-        return own.to_string();
-    };
+    let first = stage.buttons.iter().find(|button| asks(button))?;
     let pressed = shown.refused.filter(|refused| {
         let button = refused.button.as_ref().and_then(|held| held.of(shown.page));
         button.is_some_and(asks)
@@ -1776,11 +1719,7 @@ fn followed(
             forms::pictured(shown.listed, answer, starting.get(answer))
         }
     };
-    format!(
-        "<div data-follows=\"{}\">{}<template>{own}</template></div>",
-        escape_html(answer),
-        chosen.unwrap_or(own)
-    )
+    Some((answer.to_string(), chosen.cloned()))
 }
 
 /// What a page with something for its script to do says on its `main`: its
@@ -1804,72 +1743,52 @@ fn scripted(page: &PagePlan, live: Option<&str>, csrf: Option<&str>) -> String {
     out
 }
 
-/// A button, drawn.
-struct Drawn {
-    press: String,
-    /// The dialog it opens, which is never inside a menu: that closes as the
-    /// dialog opens.
-    dialog: String,
-    /// Whether it asks something where it is.
-    asks: bool,
-}
-
 /// Where a dialog that is open again says why its press was refused.
-const REFUSED_HERE: &str = "<!--refused-->";
+pub(super) const REFUSED_HERE: &str = "<!--refused-->";
 
-/// One button, a form of its own: it is sent to the page's own address,
-/// which an `action` left out means.
-fn press(
+/// One button of `stage`, for `row` when it is one's: its place, and what
+/// that fills in.
+fn press<'p>(
     reader: Reader<'_>,
-    shown: &Shown<'_>,
-    stage: &str,
-    button: &PageButton,
+    shown: &Shown<'p>,
+    stage: &'p str,
+    button: &'p PageButton,
     (record, sent): (&Value, &serde_json::Value),
     row: Option<(&str, Vec<(String, String)>)>,
-) -> Option<Drawn> {
+) -> Option<Button<'p>> {
     let name = &button.name;
     // What keeps its ids and its key apart from every other button's.
     let (own, about, row) = match row {
-        Some((at, row)) => (format!("{name}-{at}"), format!("row-{at}"), row),
-        None => (name.clone(), String::new(), Vec::new()),
+        Some((at, row)) => (format!("{name}-{at}"), Some(format!("row-{at}")), row),
+        None => (name.clone(), None, Vec::new()),
     };
-    let mut told = match about.is_empty() {
-        true => String::new(),
-        false => format!(" aria-describedby=\"{about}\""),
-    };
-    let label = escape_html(&reader.said(&button.words, record)?);
-    let look = button.look.class();
-    // The page's script leaves the sending of one that leads to another site
-    // to the browser: it could read no answer from there.
-    let how = match (button.keep_offline, &button.leaves_for) {
-        (true, _) => " data-keep",
-        (false, Some(_)) => " data-leaves",
-        (false, None) => "",
-    };
-    let now = button.at_once.as_ref().map_or("", |_| " data-now");
     // The answer the page's address holds, once someone chooses another.
-    let mut opens = button.fields.iter().filter(|_| about.is_empty());
+    let mut opens = button.fields.iter().filter(|_| about.is_none());
     let opens = opens.find(|asked| forms::starts_first(asked));
-    let opens = opens.map_or(String::new(), |asked| {
-        format!(" data-opens=\"{}\"", escape_html(&asked.name))
-    });
-    let how = format!("{how}{now}{opens}");
-    let mut out = String::new();
-    let mut again = false;
-    let mut held = String::new();
-    let mut waits = String::new();
-    let mut says = label.clone();
-    // The dialog it asks in, open again once a press of it has come back.
-    let mut dialog = button.dialog.as_ref();
+    let mut out = Button {
+        stage,
+        name,
+        label: reader.said(&button.words, record)?,
+        look: button.look,
+        keeps: button.keep_offline,
+        leaves: button.leaves_for.is_some(),
+        at_once: button.at_once.is_some(),
+        opens: opens.map(|asked| asked.name.as_str()),
+        waits: None,
+        asks: Vec::new(),
+        asked: Vec::new(),
+        goes_on: None,
+        fields: !button.fields.is_empty(),
+        files: forms::asks_file(&button.fields),
+        sends: Vec::new(),
+        dialog: None,
+        own,
+        about,
+    };
     if let Some(needs) = &button.needs
         && !met(needs, record)?
     {
-        let why = escape_html(&reader.said(&needs.words, record)?);
-        waits = format!("<p class=\"needs\" id=\"needs-{own}\">{why}</p>");
-        held = " disabled".to_string();
-        let which = format!("needs-{own} {about}");
-        told = format!(" aria-describedby=\"{}\"", which.trim_end());
-        dialog = None;
+        out.waits = Some(reader.said(&needs.words, record)?);
     } else {
         // What was filled in to press this button is drawn again.
         let nothing = (
@@ -1885,91 +1804,54 @@ fn press(
                     .is_some_and(|at| at.stage == stage && at.name == *name && at.row == row)
             })
             .map(|refused| (&refused.answers, &refused.wrong));
-        again = pressed.is_some();
         let (answers, wrong) = pressed.unwrap_or((&nothing.0, &nothing.1));
         let listed = shown.offered.filter(|_| pressed.is_some());
         let listed = listed.unwrap_or(shown.listed);
-        let at = format!("{own}-");
+        let at = format!("{}-", out.own);
         // What depends on an answer is asked once that has been given, not
         // for what it starts as, which nothing was listed for.
         let unasked = Answers::default();
         let given = pressed.map_or(&unasked, |(answers, _)| answers);
         let ready = forms::ready(&button.fields, given, wrong, Some(listed));
-        for asked in &ready {
-            out.push_str(&reader.control(&at, asked, answers, wrong, listed)?);
-        }
+        let asks = ready
+            .iter()
+            .map(|asked| reader.question(&at, asked, answers, wrong, listed, In::Form));
+        out.asks = asks.collect::<Option<_>>()?;
         if forms::depends(&button.fields) {
-            out.push_str(&forms::now_asked(&ready));
+            out.asked = forms::now_asked(&ready);
             // Until it has asked for everything, a press only asks for more.
             if ready.len() < button.fields.len() {
-                let on = escape_html(&reader.own("page_continue", &[])?);
-                held = format!(" aria-label=\"{on}: {label}\"");
-                says = on;
+                out.goes_on = Some(reader.own("page_continue", &[])?);
             }
+        }
+        // The dialog it asks in, open again once a press of it has come
+        // back.
+        if let Some(dialog) = &button.dialog {
+            let open = pressed.is_some();
+            out.dialog = Some(Dialog {
+                title: reader.said(&dialog.words.title, record)?,
+                say: match &dialog.words.say {
+                    Some(say) => Some(reader.said(say, record)?),
+                    None => None,
+                },
+                back: reader.own("page_go_back", &[])?,
+                side: dialog.side,
+                open,
+                refused: open && shown.refused.is_some_and(Refusal::sent),
+            });
         }
     }
     // Each its own key, so trying one button never uses up another's.
-    let key = shown.key.as_ref().map(|key| format!("{key}-{own}"));
-    let controls = std::mem::take(&mut out);
-    for (field, value) in [(KEY, key.as_deref()), (CSRF, shown.csrf)] {
-        if let Some(value) = value {
-            out.push_str(&forms::hidden(field, value));
-        }
+    let key = shown.key.as_ref().map(|key| format!("{key}-{}", out.own));
+    let csrf = shown.csrf.map(str::to_string);
+    for (field, value) in [(KEY, key), (CSRF, csrf)] {
+        out.sends
+            .extend(value.map(|value| (field.to_string(), value)));
     }
-    for (param, value) in &row {
-        out.push_str(&forms::hidden(&format!("{ROW}{param}"), value));
-    }
-    // What says which button it is, and that it is this page's, comes before
-    // any file, which is kept only once that is known. Pressing return
-    // presses this button, not one that takes a file away.
-    let parts = forms::in_parts(&button.fields);
-    if !parts.is_empty() && held.is_empty() {
-        let mut first = forms::hidden(PRESS, &format!("{stage}.{name}"));
-        first.push_str("<button type=\"submit\" class=\"first\" tabindex=\"-1\" aria-hidden=\"true\"></button>");
-        out = first + &out + &controls;
-    } else {
-        out = controls + &out;
-    }
-    if let Some(dialog) = dialog {
-        let id = format!("dialog-{own}");
-        let title = escape_html(&reader.said(&dialog.words.title, record)?);
-        let mut top = format!("<h2 id=\"{id}-title\">{title}</h2>");
-        if let Some(say) = &dialog.words.say {
-            top.push_str(&paragraphs(&reader.said(say, record)?));
-        }
-        let back = escape_html(&reader.own("page_go_back", &[])?);
-        let place = if dialog.side { " side" } else { "" };
-        let (open, why) = match (again, shown.refused.is_some_and(Refusal::sent)) {
-            (true, true) => (" open", REFUSED_HERE),
-            (true, false) => (" open", ""),
-            _ => ("", ""),
-        };
-        // In it, the button is what it was opened for.
-        let does = match button.look {
-            ButtonLook::Secondary => ButtonLook::Primary,
-            look => look,
-        }
-        .class();
-        let press = format!(
-            "<button type=\"button\" class=\"{look}\" command=\"show-modal\" commandfor=\"{id}\" aria-haspopup=\"dialog\"{told}>{label}</button>"
-        );
-        let dialog = format!(
-            "<dialog class=\"dialog{place}\" id=\"{id}\" aria-labelledby=\"{id}-title\" closedby=\"any\"{open}>{why}<form method=\"post\"{parts}{how}>{top}{out}<div class=\"buttons\"><button type=\"button\" class=\"secondary\" command=\"close\" commandfor=\"{id}\">{back}</button><button type=\"submit\" class=\"{does}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}>{says}</button></div></form></dialog>"
-        );
-        return Some(Drawn {
-            press,
-            dialog,
-            asks: false,
-        });
-    }
-    let press = format!(
-        "<form method=\"post\"{parts}{how}>{out}<button type=\"submit\" class=\"{look}\" name=\"{PRESS}\" value=\"{stage}.{name}\"{held}{told}>{says}</button>{waits}</form>"
-    );
-    Some(Drawn {
-        press,
-        dialog: String::new(),
-        asks: !button.fields.is_empty(),
-    })
+    let row = row.into_iter();
+    out.sends
+        .extend(row.map(|(param, value)| (format!("{ROW}{param}"), value)));
+    Some(out)
 }
 
 /// One row of a list, or a board's card: its place in it, what it holds,
@@ -1983,14 +1865,14 @@ pub(super) struct Row<'a> {
 
 /// The buttons of `row`, which the board's `card` holds when that is
 /// another: those offered at the stage the card is at.
-pub(super) fn row_buttons(
+pub(super) fn row_buttons<'p>(
     reader: Reader<'_>,
-    shown: &Shown<'_>,
-    buttons: &[PageButton],
+    shown: &Shown<'p>,
+    buttons: &'p [PageButton],
     row: Row<'_>,
     card: Option<Row<'_>>,
-) -> Option<String> {
-    let mut drawn = Vec::new();
+) -> Option<Buttons<'p>> {
+    let mut all = Vec::new();
     let holds = card.unwrap_or(row);
     let stage = match card.is_none() && shown.page.board.is_some() {
         true => CARD,
@@ -2013,30 +1895,15 @@ pub(super) fn row_buttons(
             .collect::<Option<_>>()?;
         let about = Some((row.at, filled));
         let sent = (row.item, row.sent);
-        drawn.push(press(reader, shown, stage, button, sent, about)?);
+        all.push(press(reader, shown, stage, button, sent, about)?);
     }
-    // More than fit beside each other: those after the first are in a menu,
-    // but for one that asks something where it is.
-    let folds = drawn.len() > BESIDE;
-    let (mut beside, mut others, mut dialogs) = (String::new(), String::new(), String::new());
-    for (at, button) in drawn.into_iter().enumerate() {
-        match folds && at > 0 && !button.asks {
-            true => others.push_str(&button.press),
-            false => beside.push_str(&button.press),
-        }
-        dialogs.push_str(&button.dialog);
-    }
-    if !others.is_empty() {
-        let id = format!("others-{stage}-{}", row.at);
-        let more = escape_html(&reader.own("page_others", &[])?);
-        beside.push_str(&format!(
-            "<button type=\"button\" class=\"secondary\" popovertarget=\"{id}\" aria-describedby=\"row-{}\">{more}</button><div popover class=\"others\" id=\"{id}\">{others}</div>",
-            row.at
-        ));
-    }
-    Some(match beside.is_empty() {
-        true => beside,
-        false => format!("<div class=\"buttons\">{beside}{dialogs}</div>"),
+    Some(Buttons {
+        others: match all.len() > BESIDE {
+            true => Some(reader.own("page_others", &[])?),
+            false => None,
+        },
+        row: Some((stage, row.at.to_string())),
+        all,
     })
 }
 
@@ -2044,15 +1911,15 @@ pub(super) fn row_buttons(
 /// the row or the card `row`, `drawn` with what that changes: the page's
 /// script puts one in place of the row as its button is pressed, until the
 /// server has answered. Nothing in one is drawn ahead again.
-pub(super) fn after(
-    shown: &Shown<'_>,
+pub(super) fn after<'p>(
+    shown: &Shown<'p>,
     buttons: &[PageButton],
     stage: &str,
     row: Row<'_>,
     holds: Row<'_>,
-    drawn: &dyn Fn(&Shown<'_>, &serde_json::Value) -> Option<String>,
-) -> Option<String> {
-    let mut out = String::new();
+    drawn: &dyn Fn(&Shown<'p>, &serde_json::Value) -> Option<parts::Row<'p>>,
+) -> Option<Vec<After<'p>>> {
+    let mut out = Vec::new();
     if shown.foretold {
         return Some(out);
     }
@@ -2071,11 +1938,13 @@ pub(super) fn after(
         let Some(at_once) = button.at_once.as_ref().filter(|_| offered && !blocked) else {
             continue;
         };
-        let html = match becomes(at_once, row.sent) {
-            Some(sent) => drawn(&shown.ahead(), &sent)?,
-            None => String::new(),
-        };
-        out.push_str(&then(stage, button, &html));
+        out.push(After {
+            press: format!("{stage}.{}", button.name),
+            row: match becomes(at_once, row.sent) {
+                Some(sent) => Some(Box::new(drawn(&shown.ahead(), &sent)?)),
+                None => None,
+            },
+        });
     }
     Some(out)
 }
@@ -2099,20 +1968,16 @@ fn record_after(
             .and_then(|at_once| becomes(at_once, &sent))
         {
             let sent = sent.to_string();
-            let held = body(app, &shown.ahead(), sent.as_bytes(), locale, plan)?;
-            let html = format!("<h1>{}</h1>{}", held.title, held.inside);
-            out.push_str(&then(&stage.name, button, &html));
+            let ahead = shown.ahead();
+            let held = of(app, &ahead, sent.as_bytes(), locale, plan)?;
+            let press = format!("{}.{}", stage.name, button.name);
+            html::then(&mut out, &press, |out| {
+                put!(out, "<h1>", Esc(&held.title), "</h1>");
+                html::parts(out, &held.inside);
+            });
         }
     }
     Some(out)
-}
-
-/// What the page's script finds by the button it is for.
-fn then(stage: &str, button: &PageButton, html: &str) -> String {
-    format!(
-        "<template data-then=\"{stage}.{}\">{html}</template>",
-        button.name
-    )
 }
 
 /// `sent` with what `at_once` changes of it; `None` once it is gone.
@@ -2461,7 +2326,7 @@ impl Around {
             false => navigation(upper, || own(site, "page_menu", locale)),
         };
         let part = |part: &Option<PageCard>, pieces: &Pieces<'_>| {
-            let html = now.drawn.part(part.as_ref(), "", pieces)?;
+            let html = now.drawn.part(part.as_ref(), pieces)?;
             Some((format!(" {}", part.as_ref()?.class), html))
         };
         let pieces = [("name", home), ("search", search_box), ("links", menu)];

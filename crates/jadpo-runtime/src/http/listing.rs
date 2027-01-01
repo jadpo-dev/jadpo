@@ -6,19 +6,21 @@
 
 use std::cmp::Ordering;
 
-use jadpo_std::email::escape_html;
 use jadpo_std::http::{Codec, CodecId};
 use jadpo_std::pages::{
-    Asks, FOLDED, PageCard, PageFact, PageField, PageFind, PageFound, PageLink, PageList,
-    PageOpens, PagePlan, PageRows, PageSegment, PageSort, PageTone, PageWords,
+    Asks, FOLDED, PageFact, PageField, PageFind, PageFound, PageLink, PageList, PageOpens,
+    PagePlan, PageRows, PageSegment, PageSort, PageTone, PageWords,
 };
 use jadpo_std::translation::TranslationEntry;
 use jadpo_value::json::Path;
-use jadpo_value::{Decimal, Record, Value, order as value_order};
+use jadpo_value::{Decimal, Value, order as value_order};
 
-use super::cards::{Cards, Pieces};
+use super::cards::Cards;
 use super::forms::{self, Answers, In, Listed, Reader, Wrong};
 use super::pages::{EACH, Row, Shown, after, called, field, row_buttons};
+use super::parts::{
+    self, After, Buttons, Fact, File, Find, Held, Link, Name, Order, Part, Rows, Said,
+};
 use super::{App, Request, Response, percent_encode};
 use super::{map, photo, price, table};
 use crate::{Ctx, Executor};
@@ -209,38 +211,33 @@ pub(super) fn find(
     searched: &Searched,
     wrong: &[Wrong],
     listed: &Listed,
-) -> Option<String> {
+) -> Option<Find> {
     let answers = &searched.answers;
-    let words = escape_html(&reader.says(&find.find)?);
-    let mut out = "<form method=\"get\" class=\"find\">".to_string();
-    for (name, value) in searched.picked() {
-        out.push_str(&forms::hidden(name, value));
-    }
+    let mut asks = Vec::new();
     for asked in &find.fields {
         let any = find.any.iter().find(|(name, _)| *name == asked.name);
         let any = match any {
             Some((_, words)) => Some(reader.says(words)?),
             None => None,
         };
-        out.push_str(&reader.picked("find-", asked, answers, wrong, listed, In::Search { any })?);
+        asks.push(reader.question("find-", asked, answers, wrong, listed, In::Search { any })?);
     }
-    out.push_str(&format!(
-        "<button type=\"submit\" class=\"secondary\">{words}</button></form>"
-    ));
-    if find.fields.len() < FOLDED {
-        return Some(out);
-    }
-    let filters = escape_html(&reader.own("page_filters", &[])?);
-    // On a narrow screen they would push what is listed out of sight, so
-    // they fold away there, unless one of them needs putting right.
-    let used = match answers.given(&find.fields) {
-        0 => String::new(),
-        used => format!(" <span>({used})</span>"),
-    };
-    let open = if wrong.is_empty() { "" } else { " open" };
-    Some(format!(
-        "<details class=\"filters\"{open}><summary>{filters}{used}</summary>{out}</details>"
-    ))
+    Some(Find {
+        words: reader.says(&find.find)?,
+        picked: searched
+            .picked()
+            .map(|(name, value)| (name, value.to_string()))
+            .collect(),
+        asks,
+        filters: match find.fields.len() < FOLDED {
+            true => None,
+            false => Some((
+                reader.own("page_filters", &[])?,
+                answers.given(&find.fields),
+            )),
+        },
+        wrong: !wrong.is_empty(),
+    })
 }
 
 /// `answered`, the list `page` loads, in the order that was picked;
@@ -288,11 +285,13 @@ fn in_order(a: Option<&Value>, b: Option<&Value>, desc: bool) -> Ordering {
     }
 }
 
-/// The orders a page's list or cards can be put in, each a link.
-pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
+/// The orders a page's list or cards can be put in, each a link; none when
+/// it has none.
+#[allow(clippy::option_option)]
+pub(super) fn sorts<'p>(reader: Reader<'_>, shown: &Shown<'_>) -> Option<Option<Part<'p>>> {
     let page = shown.page;
     let Some((label, orders)) = &page.sort else {
-        return Some(String::new());
+        return Some(None);
     };
     let searched = shown.searched;
     let by = order(page, searched)?;
@@ -300,33 +299,25 @@ pub(super) fn sorts(reader: Reader<'_>, shown: &Shown<'_>) -> Option<String> {
         let list = page.list.as_ref().filter(|list| table::is_one(list));
         list.is_some_and(|list| list.facts.iter().any(|fact| fact.field == field))
     };
-    let mut out = format!(
-        "<p class=\"sorts\"><span>{}</span>",
-        escape_html(&reader.says(label)?)
-    );
-    for held in orders {
-        let to = searched.board(page, searched.only.as_deref(), Some(&held.name));
-        out.push_str(&format!(
-            " <a{} href=\"{}\"{}>{}</a>",
-            // A table's own heading sorts by it, where there is room for one.
-            if headed(&held.field) {
-                " data-headed"
-            } else {
-                ""
-            },
-            escape_html(&to),
-            current(held.name == by.name),
-            escape_html(&reader.says(&held.words)?)
-        ));
-    }
-    out.push_str("</p>");
-    Some(out)
+    let orders = orders.iter().map(|held| {
+        Some(Order {
+            to: searched.board(page, searched.only.as_deref(), Some(&held.name)),
+            here: held.name == by.name,
+            headed: headed(&held.field),
+            words: reader.says(&held.words)?,
+        })
+    });
+    Some(Some(Part::Sorts {
+        label: reader.says(label)?,
+        orders: orders.collect::<Option<_>>()?,
+    }))
 }
 
-/// Whether the page is in the order of `named`, as its heading says it, and
-/// what its heading leads to: the first order by it, or the other way round
-/// when the page has both. `None` when no order is by it.
-pub(super) fn heading(shown: &Shown<'_>, named: &str) -> Option<(&'static str, String)> {
+/// What a column's heading leads to, the first order by `named` or the
+/// other way round when the page has both, and whether the page is in that
+/// order now, from the last to the first or not. `None` when no order is by
+/// it.
+pub(super) fn heading(shown: &Shown<'_>, named: &str) -> Option<(String, Option<bool>)> {
     let (page, searched) = (shown.page, shown.searched);
     let (_, orders) = page.sort.as_ref()?;
     let by = order(page, searched).filter(|by| by.field == named);
@@ -335,27 +326,8 @@ pub(super) fn heading(shown: &Shown<'_>, named: &str) -> Option<(&'static str, S
         Some(by) => ways.find(|held| held.desc != by.desc).unwrap_or(by),
         None => ways.next()?,
     };
-    let sorted = match by {
-        None => "",
-        Some(by) if by.desc => " aria-sort=\"descending\"",
-        Some(_) => " aria-sort=\"ascending\"",
-    };
     let to = searched.board(page, searched.only.as_deref(), Some(&to.name));
-    Some((sorted, to))
-}
-
-/// Says that a link leads to what is shown already.
-pub(super) fn current(is: bool) -> &'static str {
-    match is {
-        true => " aria-current=\"true\"",
-        false => "",
-    }
-}
-
-/// `words`, said where a list would be.
-pub(super) fn none(reader: Reader<'_>, words: &TranslationEntry) -> Option<String> {
-    let words = escape_html(&reader.says(words)?);
-    Some(format!("<p class=\"none\">{words}</p>"))
+    Some((to, by.map(|by| by.desc)))
 }
 
 /// The items of what a route that returns a list, or a page of one,
@@ -364,76 +336,97 @@ pub(super) fn items(answered: &serde_json::Value) -> Option<&Vec<serde_json::Val
     answered.get("items").unwrap_or(answered).as_array()
 }
 
-/// A list's rows, each opening its own page, and the way to the rest;
-/// `card` is the board's card that holds them.
-pub(super) fn rows(
+/// A list's rows, each opening its own page, and the way to the rest.
+pub(super) fn rows<'p>(
     reader: Reader<'_>,
-    shown: &Shown<'_>,
-    list: &PageList,
+    shown: &Shown<'p>,
+    list: &'p PageList,
+    answered: &serde_json::Value,
+) -> Option<Vec<Part<'p>>> {
+    let mut out = Vec::new();
+    if table::is_one(list) {
+        out.extend(table::of(reader, shown, list, answered)?);
+    } else {
+        out.push(Part::Rows(pressed(reader, shown, list, answered, None)?));
+    }
+    out.extend(more(reader, shown, list.more.as_ref(), answered)?);
+    Some(out)
+}
+
+/// The rows of `list` that a board's `card` holds.
+pub(super) fn of_card<'p>(
+    reader: Reader<'_>,
+    shown: &Shown<'p>,
+    list: &'p PageList,
+    answered: &serde_json::Value,
+    card: Row<'_>,
+) -> Option<Rows<'p>> {
+    pressed(reader, shown, list, answered, Some(card))
+}
+
+fn pressed<'p>(
+    reader: Reader<'_>,
+    shown: &Shown<'p>,
+    list: &'p PageList,
     answered: &serde_json::Value,
     card: Option<Row<'_>>,
-) -> Option<String> {
+) -> Option<Rows<'p>> {
     let around = Pressed {
         reader,
         shown,
         list,
         card,
     };
-    let mut out = match card {
-        None if table::is_one(list) => table::drawn(reader, shown, list, answered)?,
-        _ => laid(
-            reader,
-            list,
-            answered,
-            (card, shown.user, Some(shown.cards)),
-            &around,
-        )?,
-    };
-    out.push_str(&more(reader, shown, list.more.as_ref(), answered)?);
-    Some(out)
+    let with = (card, shown.user, Some(shown.cards));
+    laid(reader, list, answered, with, &around)
 }
 
 /// What a list's row has besides what it shows.
-pub(super) trait Around {
+pub(super) trait Around<'p> {
     /// Its buttons.
-    fn buttons(&self, row: Row<'_>) -> Option<String>;
+    fn buttons(&self, row: Row<'_>) -> Option<Buttons<'p>>;
     /// What those that show their result straight away will make of it.
-    fn after(&self, row: Row<'_>) -> Option<String>;
+    fn after(&self, row: Row<'_>) -> Option<Vec<After<'p>>>;
 }
 
 /// A row with no buttons.
 pub(super) struct Alone;
 
-impl Around for Alone {
-    fn buttons(&self, _: Row<'_>) -> Option<String> {
-        Some(String::new())
+impl<'p> Around<'p> for Alone {
+    fn buttons(&self, _: Row<'_>) -> Option<Buttons<'p>> {
+        Some(Buttons::default())
     }
 
-    fn after(&self, _: Row<'_>) -> Option<String> {
-        Some(String::new())
+    fn after(&self, _: Row<'_>) -> Option<Vec<After<'p>>> {
+        Some(Vec::new())
     }
 }
 
 /// The rows of a page whose list has buttons.
-struct Pressed<'a> {
+struct Pressed<'a, 'p> {
     reader: Reader<'a>,
-    shown: &'a Shown<'a>,
-    list: &'a PageList,
+    shown: &'a Shown<'p>,
+    list: &'p PageList,
     card: Option<Row<'a>>,
 }
 
-impl Around for Pressed<'_> {
-    fn buttons(&self, row: Row<'_>) -> Option<String> {
+impl<'p> Around<'p> for Pressed<'_, 'p> {
+    fn buttons(&self, row: Row<'_>) -> Option<Buttons<'p>> {
         row_buttons(self.reader, self.shown, &self.list.buttons, row, self.card)
     }
 
-    fn after(&self, row: Row<'_>) -> Option<String> {
+    fn after(&self, row: Row<'_>) -> Option<Vec<After<'p>>> {
         let holds = self.card.unwrap_or(row);
         let buttons = &self.list.buttons;
         after(self.shown, buttons, EACH, row, holds, &|shown, sent| {
-            let around = Pressed { shown, ..*self };
-            let drawn = (shown.user, Some(shown.cards));
-            laid_row(self.reader, self.list, (row.at, sent), drawn, &around)
+            let around = Pressed {
+                reader: self.reader,
+                shown,
+                list: self.list,
+                card: self.card,
+            };
+            let with = (shown.user, Some(shown.cards));
+            laid_row(self.reader, self.list, (row.at, sent), with, &around)
         })
     }
 }
@@ -452,126 +445,72 @@ pub(super) fn held<'a>(
 /// The rows of `list`, each with what `around` gives it, or what is said
 /// when there are none. `user` is its reader's own `id`, by which their own
 /// messages are told from the rest, and `cards` those the app draws itself.
-pub(super) fn laid(
+pub(super) fn laid<'p>(
     reader: Reader<'_>,
-    list: &PageList,
+    list: &'p PageList,
     answered: &serde_json::Value,
     (card, user, cards): (Option<Row<'_>>, Option<&Value>, Option<&Cards>),
-    around: &dyn Around,
-) -> Option<String> {
-    let rows = held(list, answered)?;
-    let mut out = String::new();
-    if let (true, Some(words)) = (rows.is_empty(), &list.none) {
-        out.push_str(&none(reader, words)?);
-    } else if !rows.is_empty() {
-        out.push_str(match &list.laid_out {
-            None => "<ul class=\"rows\">",
-            Some(PageRows::Grid) => "<ul class=\"rows grid\">",
-            Some(PageRows::Row) => "<div class=\"across\"><ul class=\"rows\">",
-            Some(PageRows::Messages(_)) => "<ul class=\"rows messages\">",
-        });
-        for (at, sent) in rows.iter().enumerate() {
-            let at = match card {
-                Some(card) => format!("{}-{at}", card.at),
-                None => at.to_string(),
-            };
-            out.push_str(&laid_row(reader, list, (&at, sent), (user, cards), around)?);
-        }
-        out.push_str("</ul>");
-        if matches!(list.laid_out, Some(PageRows::Row)) {
-            // The page's script shows them, and only when there is more to see.
-            let arrow = |to: &str, key: &str| {
-                let called = escape_html(&reader.own(key, &[])?);
-                Some(format!(
-                    "<button type=\"button\" value=\"{to}\" aria-label=\"{called}\"></button>"
-                ))
-            };
-            let (back, on) = (arrow("-1", "page_row_back")?, arrow("1", "page_row_on")?);
-            out.push_str(&format!(
-                "<div class=\"arrows\" hidden>{back}{on}</div></div>"
-            ));
-        }
+    around: &dyn Around<'p>,
+) -> Option<Rows<'p>> {
+    let held = held(list, answered)?;
+    let mut rows = Vec::with_capacity(held.len());
+    for (at, sent) in held.iter().enumerate() {
+        let at = match card {
+            Some(card) => format!("{}-{at}", card.at),
+            None => at.to_string(),
+        };
+        rows.push(laid_row(reader, list, (&at, sent), (user, cards), around)?);
     }
-    Some(out)
+    let slides = !rows.is_empty() && matches!(list.laid_out, Some(PageRows::Row));
+    Some(Rows {
+        laid_out: list.laid_out.as_ref(),
+        none: match &list.none {
+            Some(words) if rows.is_empty() => Some(reader.says(words)?),
+            _ => None,
+        },
+        arrows: match slides {
+            true => Some((
+                reader.own("page_row_back", &[])?,
+                reader.own("page_row_on", &[])?,
+            )),
+            false => None,
+        },
+        rows,
+    })
 }
 
 /// One row of `list`, at `at`.
-fn laid_row(
+fn laid_row<'p>(
     reader: Reader<'_>,
-    list: &PageList,
+    list: &'p PageList,
     (at, sent): (&str, &serde_json::Value),
     (user, cards): (Option<&Value>, Option<&Cards>),
-    around: &dyn Around,
-) -> Option<String> {
-    let item = item(reader, list.item, sent)?;
-    let row = Row {
-        at,
-        item: &item,
-        sent,
-    };
+    around: &dyn Around<'p>,
+) -> Option<parts::Row<'p>> {
+    let item = &item(reader, list.item, sent)?;
+    let row = Row { at, item, sent };
     let own = match &list.laid_out {
-        Some(PageRows::Messages(by)) => user.is_some() && user == field(&item, by),
+        Some(PageRows::Messages(by)) => user.is_some() && user == field(item, by),
         _ => false,
     };
-    let pieces = [
-        (
-            "photo",
-            match &list.photo {
-                Some(photo) => photo::drawn(reader, photo, &item, true)?,
-                None => String::new(),
-            },
-        ),
-        (
-            "name",
-            name(
-                reader,
-                &list.each,
-                list.opens.as_ref(),
-                row,
-                ("span", !list.buttons.is_empty()),
-            )?,
-        ),
-        ("say", say(reader, &list.each, &item)?),
-        (
-            "price",
-            match &list.price {
-                Some(price) => price::drawn(reader, price, &item, cards)?,
-                None => String::new(),
-            },
-        ),
-        ("facts", facts(reader, &list.facts, &item, cards)?),
-        ("buttons", around.buttons(row)?),
-    ];
-    let drawn = list.card.as_ref().zip(cards);
-    Some(one(drawn, sent, own, &pieces, &around.after(row)?))
-}
-
-/// One card: as the app draws it when it does, with `pieces` where its
-/// template puts them, or `pieces` in their own order; `after` is what its
-/// buttons will make of it.
-pub(super) fn one(
-    drawn: Option<(&PageCard, &Cards)>,
-    sent: &serde_json::Value,
-    own: bool,
-    pieces: &Pieces<'_>,
-    after: &str,
-) -> String {
-    let html = drawn.and_then(|(card, cards)| {
-        let html = cards.drawn(card, sent, pieces)?;
-        Some((card.class.as_str(), html))
-    });
-    let (class, html) = match html {
-        Some((class, html)) if own => (format!("own {class}"), html),
-        Some((class, html)) => (class.to_string(), html),
-        None => (
-            if own { "own" } else { "" }.to_string(),
-            pieces.iter().map(|(_, piece)| piece.as_str()).collect(),
-        ),
-    };
-    match class.is_empty() {
-        true => format!("<li>{html}{after}</li>"),
-        false => format!("<li class=\"{class}\">{html}{after}</li>"),
-    }
+    let named = !list.buttons.is_empty();
+    Some(parts::Row {
+        at: at.to_string(),
+        own,
+        photo: photo::of_many(reader, list.photo.as_ref(), item)?,
+        name: name(reader, &list.each, list.opens.as_ref(), row, named)?,
+        say: say(reader, &list.each, item)?,
+        price: match &list.price {
+            Some(price) => price::of(reader, price, item, cards)?,
+            None => None,
+        },
+        facts: facts(reader, &list.facts, item, cards)?,
+        cells: Vec::new(),
+        rows: None,
+        buttons: around.buttons(row)?,
+        drawn: cards.and_then(|cards| cards.of_record(list.card.as_ref(), sent)),
+        after: around.after(row)?,
+    })
 }
 
 /// One row, read as its route wrote it.
@@ -584,58 +523,51 @@ fn read(app: &App<'_>, codec: CodecId, sent: &serde_json::Value) -> Option<Value
         .read(codec, sent, &Path::default(), &mut Vec::new())
 }
 
-/// What `row` is called, a link when it opens a page and in `element` when
-/// it doesn't. It has an `id` when its buttons need one, so a screen reader
-/// can say which row each is for.
+/// What `row` is called, and the page it opens when it opens one. `named` is
+/// whether its buttons say which row they are for.
 pub(super) fn name(
     reader: Reader<'_>,
     each: &PageWords,
     opens: Option<&PageOpens>,
     row: Row<'_>,
-    (element, id): (&str, bool),
-) -> Option<String> {
-    let title = escape_html(&reader.said(&each.title, row.item)?);
-    let id = match id {
-        true => format!(" id=\"row-{}\"", row.at),
-        false => String::new(),
-    };
-    Some(match opens {
-        Some(opens) if names_all(opens, row.sent) => {
-            let to = escape_html(&leads_to(opens, row.sent)?);
-            let link = |id: &str| format!("<a href=\"{to}\"{id}>{title}</a>");
-            match element {
-                "span" => link(&id),
-                _ => format!("<{element}{id}>{}</{element}>", link("")),
-            }
-        }
-        _ => format!("<{element}{id}>{title}</{element}>"),
+    named: bool,
+) -> Option<Name> {
+    Some(Name {
+        title: reader.said(&each.title, row.item)?,
+        to: match opens {
+            Some(opens) if names_all(opens, row.sent) => Some(leads_to(opens, row.sent)?),
+            _ => None,
+        },
+        named,
+        heading: false,
     })
 }
 
-/// The text under what `item` is called; empty when there is none.
-pub(super) fn say(reader: Reader<'_>, each: &PageWords, item: &Value) -> Option<String> {
+/// The text under what `item` is called; `None` within when there is none.
+#[allow(clippy::option_option)]
+pub(super) fn say(reader: Reader<'_>, each: &PageWords, item: &Value) -> Option<Option<String>> {
     Some(match &each.say {
-        Some(say) => format!("<p>{}</p>", escape_html(&reader.said(say, item)?)),
-        None => String::new(),
+        Some(say) => Some(reader.said(say, item)?),
+        None => None,
     })
 }
 
-/// The link to the rows after those `answered` holds.
-pub(super) fn more(
+/// The link to the rows after those `answered` holds, when there are more.
+#[allow(clippy::option_option)]
+pub(super) fn more<'p>(
     reader: Reader<'_>,
     shown: &Shown<'_>,
     more: Option<&(String, TranslationEntry)>,
     answered: &serde_json::Value,
-) -> Option<String> {
+) -> Option<Option<Part<'p>>> {
     let next = answered.get("next").and_then(|next| next.as_str());
     let Some(((name, words), next)) = more.zip(next) else {
-        return Some(String::new());
+        return Some(None);
     };
-    Some(format!(
-        "<p class=\"more\"><a href=\"{}\" rel=\"next\">{}</a></p>",
-        escape_html(&shown.searched.on(shown.page, name, next)),
-        escape_html(&reader.says(words)?)
-    ))
+    Some(Some(Part::More {
+        to: shown.searched.on(shown.page, name, next),
+        words: reader.says(words)?,
+    }))
 }
 
 /// A value a row sent, as an address writes it.
@@ -696,105 +628,88 @@ fn leads_to(opens: &PageOpens, record: &serde_json::Value) -> Option<String> {
     Some(to)
 }
 
-/// The name `label` of what `field` holds, and a small button that opens
-/// what explains it, never on a line of its own. The browser opens and closes it, and puts it beside its
-/// button.
-fn explained(field: &str, label: &str, hint: &str) -> String {
-    format!(
-        "<span id=\"show-{field}\">{label}</span><button type=\"button\" class=\"explain\" popovertarget=\"hint-{field}\" aria-labelledby=\"show-{field}\" aria-describedby=\"hint-{field}\"></button><span popover id=\"hint-{field}\">{hint}</span>"
-    )
-}
-
 /// The fields a page shows beside their names; one with nothing in it is
 /// left out.
-pub(super) fn facts(
+pub(super) fn facts<'p>(
     reader: Reader<'_>,
-    facts: &[PageFact],
+    facts: impl IntoIterator<Item = &'p PageFact>,
     record: &Value,
     cards: Option<&Cards>,
-) -> Option<String> {
-    let mut out = String::new();
+) -> Option<Vec<Fact<'p>>> {
+    let mut out = Vec::new();
     for fact in facts {
-        let Some(value) = value(reader, fact, record, cards)? else {
+        let Some(held) = value(reader, fact, record, cards)? else {
             continue;
         };
-        let mut label = escape_html(&reader.says(&fact.label)?);
-        if let Some(hint) = &fact.hint {
-            label = explained(&fact.field, &label, &escape_html(&reader.says(hint)?));
-        }
-        out.push_str(&format!("<div><dt>{label}</dt><dd>{value}</dd></div>"));
+        out.push(Fact {
+            field: &fact.field,
+            label: reader.says(&fact.label)?,
+            hint: match &fact.hint {
+                Some(hint) => Some(reader.says(hint)?),
+                None => None,
+            },
+            held,
+        });
     }
-    Some(match out.is_empty() {
-        true => out,
-        false => format!("<dl class=\"facts\">{out}</dl>"),
-    })
+    Some(out)
 }
 
-/// What `record` holds for `fact`, as its reader is shown it, escaped; the
-/// inner `None` when that is nothing.
+/// What `record` holds for `fact`, as its reader is shown it; the inner
+/// `None` when that is nothing.
 #[allow(clippy::option_option)]
-pub(super) fn value(
+pub(super) fn value<'p>(
     reader: Reader<'_>,
-    fact: &PageFact,
+    fact: &'p PageFact,
     record: &Value,
     cards: Option<&Cards>,
-) -> Option<Option<String>> {
+) -> Option<Option<Held<'p>>> {
     let held = field(record, &fact.field)?;
-    let said = match held {
+    let text = |text| Held::Said(Said { text, at: None });
+    Some(Some(match held {
         // Its words are always there, so its colour is never the only sign.
-        Value::Variant(at) => {
-            let said = called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?;
-            return Some(Some(tag(fact, &at.name, &escape_html(&said), cards)));
-        }
+        Value::Variant(at) => Held::Tag {
+            said: called(fact.values.as_ref()?, &at.name, reader.locale, reader.plan)?,
+            tone: tone(&fact.tones, &at.name),
+            drawn: cards.and_then(|cards| cards.template(fact.drawn.as_ref(), &at.name)),
+        },
         Value::None => return Some(None),
-        Value::Record(link) if link.get("url").is_some() => return Some(Some(file(reader, held)?)),
-        Value::Record(place) if place.get("latitude").is_some() => {
-            return Some(Some(on_a_map(reader, place)?));
-        }
+        Value::Record(link) if link.get("url").is_some() => Held::Files(vec![file(reader, held)?]),
+        // The link to a map with the place in the middle of it.
+        Value::Record(place) if place.get("latitude").is_some() => Held::Place {
+            elsewhere: map::elsewhere(place)?,
+            words: reader.own("page_map", &[])?,
+        },
         Value::List(files) if files.is_empty() => return Some(None),
         Value::List(files) => {
-            let links = files.iter().map(|held| file(reader, held));
-            return Some(Some(links.collect::<Option<Vec<_>>>()?.join("<br>")));
+            let files = files.iter().map(|held| file(reader, held));
+            Held::Files(files.collect::<Option<_>>()?)
         }
-        Value::Bool(true) => reader.own("page_yes", &[])?,
-        Value::Bool(false) => reader.own("page_no", &[])?,
-        value => reader.shows(value)?,
-    };
-    let said = escape_html(&said);
-    Some(Some(match held {
-        Value::Instant(at) => local(*at, &said),
-        _ => said,
+        Value::Bool(true) => text(reader.own("page_yes", &[])?),
+        Value::Bool(false) => text(reader.own("page_no", &[])?),
+        value => Held::Said(said(reader, value)?),
     }))
 }
 
-/// `said`, what `value` is called, as a tag: coloured by what it means for
-/// its record when it is a stage, and grey when it isn't.
-/// As the app draws it when it does, from `cards`.
-fn tag(fact: &PageFact, value: &str, said: &str, cards: Option<&Cards>) -> String {
-    let tone = tone(&fact.tones, value);
-    let own = cards.zip(fact.drawn.as_ref()).and_then(|(cards, own)| {
-        let html = cards.part(Some(own), value, &[("name", said.to_string())])?;
-        Some((own.class.as_str(), html))
-    });
-    match own {
-        Some((class, html)) => format!("<span class=\"tag {class}\"{tone}>{html}</span>"),
-        None => format!("<span class=\"tag\"{tone}>{said}</span>"),
-    }
+/// `value` as its reader is shown it, and the moment it is when it is one.
+pub(super) fn said(reader: Reader<'_>, value: &Value) -> Option<Said> {
+    Some(Said {
+        text: reader.shows(value)?,
+        at: match value {
+            Value::Instant(at) => Some(jadpo_std::format_instant(*at)),
+            _ => None,
+        },
+    })
 }
 
-/// The attribute the look colours `value` by.
-pub(super) fn tone(tones: &[(String, PageTone)], value: &str) -> &'static str {
-    match tones.iter().find(|(held, _)| held == value) {
-        Some((_, PageTone::Waits)) => " data-tone=\"waits\"",
-        Some((_, PageTone::Goal)) => " data-tone=\"goal\"",
-        Some((_, PageTone::Stopped)) => " data-tone=\"stopped\"",
-        None => "",
-    }
+/// What `value` means for the record at it, when it is a stage.
+pub(super) fn tone(tones: &[(String, PageTone)], value: &str) -> Option<PageTone> {
+    let tone = tones.iter().find(|(held, _)| held == value);
+    tone.map(|(_, tone)| *tone)
 }
 
 /// The link to `held`, a file as its route wrote it: its name, and how big it
 /// is, so nobody on a slow connection opens a large one unwarned.
-fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
+fn file(reader: Reader<'_>, held: &Value) -> Option<File> {
     let Value::Record(link) = held else {
         return None;
     };
@@ -816,40 +731,23 @@ fn file(reader: Reader<'_>, held: &Value) -> Option<String> {
         }
         size => (Decimal::new((size + 999) / 1000, 0), "KB"),
     };
-    let many = reader.shows(&Value::Decimal(many))?;
-    Some(format!(
-        "<a class=\"attached\" href=\"{}\">{}</a> <small>{many}&nbsp;{unit}</small>",
-        escape_html(url),
-        escape_html(&name)
-    ))
-}
-
-/// The link to a map with `place` in the middle of it. The map's site is told
-/// nothing of the page it was opened from.
-fn on_a_map(reader: Reader<'_>, place: &Record) -> Option<String> {
-    Some(format!(
-        "<a href=\"{}\" rel=\"noreferrer\">{}</a>",
-        map::elsewhere(place)?,
-        escape_html(&reader.own("page_map", &[])?)
-    ))
-}
-
-/// The moment `at`, `said` already. The page's script writes it in its
-/// reader's own time zone, which no server is told.
-pub(super) fn local(at: i64, said: &str) -> String {
-    let at = jadpo_std::format_instant(at);
-    format!("<time data-local datetime=\"{at}\">{said}</time>")
+    Some(File {
+        url: url.to_string(),
+        name,
+        many: reader.shows(&Value::Decimal(many))?,
+        unit,
+    })
 }
 
 /// The other pages `page` leads to: those that look like buttons first,
-/// unless it is `empty`, when there is nothing yet to go on with.
-pub(super) fn links(
+/// unless there is no `record`, when there is nothing yet to go on with.
+pub(super) fn links<'p>(
     reader: Reader<'_>,
     page: &PagePlan,
     record: Option<(&Value, &serde_json::Value)>,
-) -> Option<String> {
+) -> Option<[Part<'p>; 2]> {
     let (buttons, links) = link_parts(reader, &page.links, record, record.is_none())?;
-    Some(buttons + &links)
+    Some([Part::LinkButtons(buttons), Part::Links(links)])
 }
 
 /// Those that look like buttons, and the rest.
@@ -858,8 +756,8 @@ pub(super) fn link_parts(
     held: &[PageLink],
     record: Option<(&Value, &serde_json::Value)>,
     empty: bool,
-) -> Option<(String, String)> {
-    let (mut buttons, mut links) = (String::new(), String::new());
+) -> Option<(Vec<Link>, Vec<Link>)> {
+    let (mut buttons, mut links) = (Vec::new(), Vec::new());
     for link in held {
         let (to, words) = match (&link.opens, record) {
             (None, _) => (link.to.clone(), reader.says(&link.words)?),
@@ -868,20 +766,16 @@ pub(super) fn link_parts(
             }
             (Some(_), _) => continue,
         };
-        let (to, words) = (escape_html(&to), escape_html(&words));
-        match link.primary.filter(|_| !empty) {
-            Some(primary) => {
-                let look = if primary { "primary" } else { "secondary" };
-                buttons.push_str(&format!("<a class=\"{look}\" href=\"{to}\">{words}</a>"));
-            }
-            None => links.push_str(&format!("<li><a href=\"{to}\">{words}</a></li>")),
-        }
-    }
-    if !buttons.is_empty() {
-        buttons = format!("<div class=\"buttons\">{buttons}</div>");
-    }
-    if !links.is_empty() {
-        links = format!("<ul class=\"links\">{links}</ul>");
+        let primary = link.primary.filter(|_| !empty);
+        let into = match primary {
+            Some(_) => &mut buttons,
+            None => &mut links,
+        };
+        into.push(Link {
+            to,
+            words,
+            primary: primary.unwrap_or_default(),
+        });
     }
     Some((buttons, links))
 }

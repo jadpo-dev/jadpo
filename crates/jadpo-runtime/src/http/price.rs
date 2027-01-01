@@ -2,43 +2,36 @@
 
 use std::cmp::Ordering;
 
-use jadpo_std::email::escape_html;
 use jadpo_std::pages::PagePrice;
 use jadpo_value::{Value, money};
 
 use super::cards::Cards;
 use super::forms::Reader;
 use super::pages::field;
+use super::parts::Price;
 
-/// The price of `record`, and the old one crossed out when that was more;
-/// nothing when it has no price. `cards` holds how the app draws one, when it
-/// does.
-pub(super) fn drawn(
+/// The price of `record`, and the old one when that was more; `None` within
+/// when it has no price. `cards` holds how the app draws one, when it does.
+#[allow(clippy::option_option)]
+pub(super) fn of<'p>(
     reader: Reader<'_>,
-    price: &PagePrice,
+    price: &'p PagePrice,
     record: &Value,
     cards: Option<&Cards>,
-) -> Option<String> {
+) -> Option<Option<Price<'p>>> {
     let Value::Money(now) = field(record, &price.field)? else {
-        return Some(String::new());
+        return Some(None);
     };
-    let now_said = escape_html(&reader.shows(&Value::Money(*now))?);
-    let mut was_said = String::new();
-    if let Some((was, words)) = &price.was
-        && let Value::Money(was) = field(record, was)?
-        && matches!(money::compare(*was, *now), Ok(Ordering::Greater))
+    let mut was = None;
+    if let Some((held, words)) = &price.was
+        && let Value::Money(held) = field(record, held)?
+        && matches!(money::compare(*held, *now), Ok(Ordering::Greater))
     {
-        let words = escape_html(&reader.said(words, record)?);
-        was_said = format!("<s>{words}</s>");
+        was = Some(reader.said(words, record)?);
     }
-    if let Some((cards, own)) = cards.zip(price.drawn.as_ref()) {
-        let pieces = [("now", now_said.clone()), ("was", was_said.clone())];
-        if let Some(html) = cards.part(Some(own), "", &pieces) {
-            return Some(format!("<div class=\"cost {}\">{html}</div>", own.class));
-        }
-    }
-    if !was_said.is_empty() {
-        was_said.insert(0, ' ');
-    }
-    Some(format!("<p class=\"cost\">{now_said}{was_said}</p>"))
+    Some(Some(Price {
+        now: reader.shows(&Value::Money(*now))?,
+        was,
+        drawn: cards.and_then(|cards| cards.template(price.drawn.as_ref(), "")),
+    }))
 }
