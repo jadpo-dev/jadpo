@@ -537,6 +537,15 @@ routes ApiPrints {
     see_covers: "Covers" {
         none: "The wall is bare"
     }
+    see_hours: "When to come" {
+        say: "Ten until four."
+        picture: "A clock"
+    }
+    see_drawn: "All of them" {
+        picture: "A clock"
+        each: "{title}"
+        none: "The wall is bare"
+    }
     see_prints: "On the wall" {
         each: "{title}" {
             say: "By {artist}, {stage}"
@@ -747,6 +756,19 @@ pub(crate) fn files(s3: bool, target: Option<&str>) -> Vec<(&'static str, String
     files.push((
         "domains/gallery/pictures/door.png",
         crate::drawn_kept::png(200, 100),
+    ));
+    files.push((
+        "domains/gallery/pages/see_hours.jadpo",
+        "/// When it opens.\npage SeeHours {\n    path: /hours\n    picture: \"clock.svg\"\n}\n"
+            .into(),
+    ));
+    files.push((
+        "domains/gallery/pages/see_drawn.jadpo",
+        "/// Every print, under a drawing.\npage SeeDrawn {\n    path: /drawn\n    load: GET /api/prints\n    picture: \"clock.svg\"\n}\n".into(),
+    ));
+    files.push((
+        "domains/gallery/pictures/clock.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><circle cx=\"40\" cy=\"40\" r=\"30\"/></svg>\n".into(),
     ));
     files.push((".env.local", format!("SITE={SITE}\n")));
     files
@@ -981,6 +1003,15 @@ fn a_card_shows_the_picture(send: Send<'_>, id: &str, site: Option<&str>) {
         rest.contains(".png\"><meta property=\"og:image:alt\" content=\"The &quot;front&quot; door\"><meta name=\"twitter:card\" content=\"summary_large_image\"><meta property=\"og:image:width\" content=\"200\"><meta property=\"og:image:height\" content=\"100\">"),
         "{html}"
     );
+    // Nothing that shows a card draws an SVG, so a page with one has none, and
+    // is the same page.
+    for (page, title) in [("/hours", "When to come"), ("/drawn", "All of them")] {
+        let (status, _, html) = get(page);
+        assert_eq!(status, 200, "{page}: {html}");
+        assert!(html.contains(&format!("<h1>{title}</h1>")), "{html}");
+        assert!(html.contains("src=\"/_jadpo/clock-"), "{html}");
+        assert!(!html.contains("og:image"), "{page}: {html}");
+    }
     // Its section says what each record costs.
     assert!(
         html.contains("<section class=\"picked\"><h2>Just hung</h2>")
