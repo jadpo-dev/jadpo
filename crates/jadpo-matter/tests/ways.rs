@@ -268,6 +268,7 @@ fn a_device_found_both_ways_goes_by_the_radio_and_over_ip_while_that_is_gone() {
     assert!(controller.watch(Watch {
         node_id: LAMP,
         clusters: vec![ON_OFF],
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 60_000,
     }));
@@ -326,6 +327,7 @@ fn a_subscription_moves_when_the_radio_goes() {
     assert!(controller.watch(Watch {
         node_id: LAMP,
         clusters: vec![ON_OFF],
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 60_000,
     }));

@@ -108,6 +108,10 @@ pub struct ReportEndpoint {
 pub struct Watch {
     pub node_id: i64,
     pub clusters: Vec<u32>,
+    /// Where the app takes where people are, each endpoint with each of its
+    /// clusters Jadpo has no types for: the controller knows which of them
+    /// say it.
+    pub positions: Vec<(u16, u32)>,
     pub min_interval_ms: u64,
     pub max_interval_ms: u64,
 }

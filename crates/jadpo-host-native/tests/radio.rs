@@ -257,6 +257,7 @@ fn a_thread_device_pairs_onto_jadpos_network_and_answers_and_reports_through_its
     let watch = |node_id: u64| Watch {
         node_id,
         clusters: vec![ON_OFF],
+        positions: Vec::new(),
         min_interval_ms: 0,
         max_interval_ms: 4_000,
     };
@@ -591,6 +592,7 @@ mod shared {
         assert!(ours.watch(Watch {
             node_id: LAMP,
             clusters: vec![ON_OFF],
+            positions: Vec::new(),
             min_interval_ms: 0,
             max_interval_ms: 4_000,
         }));

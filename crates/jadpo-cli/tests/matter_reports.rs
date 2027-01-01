@@ -580,6 +580,7 @@ fn a_presence_sensor_reports_and_one_an_earlier_release_paired_does_too() {
     let presence = |after: usize| change(&dev, &url, ("OccupancySensing", &sensor, after), any);
     let light = |after: usize| change(&dev, &url, ("IlluminanceMeasurement", &sensor, after), any);
 
+    let asked = device.said("locating");
     let first = presence(0);
     assert_eq!(first["state"]["occupancy"], json!([]), "{first}");
     assert_eq!(first["state"]["hold_time_limits"]["hold_time_max"], "PT5M");
@@ -593,6 +594,31 @@ fn a_presence_sensor_reports_and_one_an_earlier_release_paired_does_too() {
     assert_eq!(changed(&there), ["occupancy"]);
     device.tell("occupied 0", "occupied");
     assert_eq!(presence(2)["state"]["occupancy"], json!([]));
+
+    // Where people are, from the sensor's own way of saying it.
+    let place = |person: &Value| {
+        assert_eq!(person["across"]["unit"], "metre", "{person}");
+        (
+            person["number"].as_i64().expect("a number"),
+            quantity(&person["across"], "metre"),
+            quantity(&person["away"], "metre"),
+        )
+    };
+    assert_eq!(asked, 3_600, "it is asked for as long as it may be");
+    device.tell("people 4,-231,667 0,141,100", "people");
+    let placed = events(&url, "PositionsChanged", 1, SOON);
+    assert_eq!(placed[0]["endpoint"]["device_id"], sensor.as_str());
+    assert_eq!(placed[0]["endpoint"]["number"], 1);
+    let people = placed[0]["people"].as_array().expect("people");
+    let people: Vec<_> = people.iter().map(place).collect();
+    assert_eq!(people, [(0, 1.41, 1.0), (4, -2.31, 6.67)]);
+    // The same again isn't news, and no one is an empty list.
+    device.tell("people 0,141,100 4,-231,667", "people");
+    std::thread::sleep(Duration::from_secs(2));
+    device.tell("people", "people");
+    let placed = events(&url, "PositionsChanged", 2, SOON);
+    assert_eq!(placed.len(), 2, "{placed:?}");
+    assert_eq!(placed[1]["people"], json!([]));
 
     // Too dark to measure is 0 lux, and no reading is none.
     device.tell("light 0", "light");
@@ -659,6 +685,7 @@ fn a_presence_sensor_reports_and_one_an_earlier_release_paired_does_too() {
     assert_eq!(seen.status, 200, "{}\n{}", seen.text(), dev.log());
     assert_eq!(seen.json(), json!({"parts": 2}));
     let mut device = Device::start("presence_sensor", &flags);
+    device.said("locating");
     let known = events(&url, "DeviceChanged", 1, SOON);
     let endpoint = &known[0]["device"]["endpoints"][0];
     assert_eq!(endpoint["features"]["occupancy_sensing"], json!(["radar"]));
@@ -666,6 +693,10 @@ fn a_presence_sensor_reports_and_one_an_earlier_release_paired_does_too() {
     device.tell("occupied 1", "occupied");
     let there = change(&dev, &url, ("OccupancySensing", &sensor, before + 1), any);
     assert_eq!(there["state"]["occupancy"], json!(["occupied"]), "{there}");
+    device.tell("people 1,-5,70", "people");
+    let placed = events(&url, "PositionsChanged", 3, SOON);
+    let one = placed[2]["people"].as_array().expect("people");
+    assert_eq!(one.iter().map(place).collect::<Vec<_>>(), [(1, -0.05, 0.7)]);
 }
 
 /// A simulated device reports as one on the network does: what it is as

@@ -211,6 +211,16 @@ public type Device = Object {
     paired_at: Instant
 }
 
+/// Where a sensor says a person is, on the floor in front of it.
+public type Position = Object {
+    /// The sensor's number for them while it follows them. It may give them another, or give theirs to someone else.
+    number: Int
+    /// How far they are to one side of the sensor, or to the other when it is negative.
+    across: Length
+    /// How far they are out in front of it.
+    away: Length
+}
+
 /// A pairing's id, given as `home.devices.pair` starts it.
 public type PairingId = Uuid {}
 

@@ -125,8 +125,8 @@ pub const BORDER_ROUTER_DEVICE: &str = "/dev/net/tun";
 pub const OPENTHREAD_FLAGS: &str = "-DOPENTHREAD_CONFIG_LOG_LEVEL_DYNAMIC_ENABLE=1 -DOPENTHREAD_CONFIG_LOG_LEVEL_INIT=OT_LOG_LEVEL_NONE -DOPENTHREAD_CONFIG_MLE_MAX_CHILDREN=64 -DOPENTHREAD_CONFIG_PLATFORM_INFO=PACKAGE_NAME";
 
 /// The identity keys of `Matter.DeviceAdded`, `Matter.PairingFailed`,
-/// `Matter.DeviceChanged`, `Matter.DeviceRemoved` and
-/// `Matter.ReachabilityChanged`, each `None` where the connection's entry
+/// `Matter.DeviceChanged`, `Matter.DeviceRemoved`,
+/// `Matter.ReachabilityChanged` and `Matter.PositionsChanged`, each `None` where the connection's entry
 /// in `receiving:` doesn't list it (chunks MT3 and MT6), of
 /// `Matter.CommandRecorded` (chunk MT5), `None` where the app's code names
 /// it nowhere, and of the cluster reports the entry lists.
@@ -141,6 +141,9 @@ pub struct MatterEvents {
     pub recorded: Option<String>,
     #[serde(default)]
     pub reachability: Option<String>,
+    /// `Matter.PositionsChanged`, which has Jadpo ask for positions.
+    #[serde(default)]
+    pub positions: Option<String>,
     /// Each `Matter.<Cluster>.Changed` listed: its cluster's id, and its
     /// identity key, in the clusters' order.
     #[serde(default)]
@@ -354,6 +357,19 @@ pub const PAIRING_FAILED: &str = "Matter.PairingFailed";
 pub const DEVICE_CHANGED: &str = "Matter.DeviceChanged";
 pub const DEVICE_REMOVED: &str = "Matter.DeviceRemoved";
 pub const REACHABILITY_CHANGED: &str = "Matter.ReachabilityChanged";
+pub const POSITIONS_CHANGED: &str = "Matter.PositionsChanged";
+
+/// How the controller hands over where a sensor says people are (area 11,
+/// "Where people are"): as a report of a cluster no device has, whose one
+/// attribute lists the people, each a struct of the sensor's number for
+/// them and their centimetres across from it and away from it.
+pub mod positions {
+    pub const POSITIONS: u32 = 0xFFFF_FC00;
+    pub const PEOPLE: u32 = 0;
+    pub const NUMBER: u8 = 0;
+    pub const ACROSS: u8 = 1;
+    pub const AWAY: u8 = 2;
+}
 
 /// How many devices one page of `home.devices.list()` holds.
 pub const PAGE_SIZE: usize = 100;

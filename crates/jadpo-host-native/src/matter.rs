@@ -638,6 +638,11 @@ impl Controller for Shared {
             handle.watch(jadpo_matter::Watch {
                 node_id,
                 clusters: watch.clusters,
+                positions: watch
+                    .positions
+                    .into_iter()
+                    .filter(|(_, cluster)| jadpo_matter::positions::is_source(*cluster))
+                    .collect(),
                 min_interval_ms: watch.min_interval_ms,
                 max_interval_ms: watch.max_interval_ms,
             });
@@ -1417,6 +1422,17 @@ fn element(tlv: jadpo_matter::Tlv) -> jadpo_std::matter::Element {
         Tlv::List(items) => Element::List(items.into_iter().map(element).collect()),
     }
 }
+
+// The controller and the runtime name a report of positions alike.
+const _: () = {
+    use jadpo_matter::positions as controller;
+    use jadpo_std::matter::positions as runtime;
+    assert!(controller::POSITIONS == runtime::POSITIONS);
+    assert!(controller::PEOPLE == runtime::PEOPLE);
+    assert!(controller::NUMBER == runtime::NUMBER);
+    assert!(controller::ACROSS == runtime::ACROSS);
+    assert!(controller::AWAY == runtime::AWAY);
+};
 
 fn answered(answered: jadpo_matter::Answered) -> jadpo_std::matter::Answered {
     use jadpo_std::matter::Answered as Ended;
