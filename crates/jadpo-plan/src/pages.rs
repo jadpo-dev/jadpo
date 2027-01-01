@@ -626,6 +626,7 @@ fn sign_in(
         Some(SignInByEmail {
             ask: runs(&Run::MagicLink(MagicLinkStep::Request))?,
             confirm: runs(&Run::MagicLink(MagicLinkStep::Confirm))?,
+            redeem: runs(&Run::MagicLink(MagicLinkStep::Redeem)),
             link: links
                 .link
                 .split('/')

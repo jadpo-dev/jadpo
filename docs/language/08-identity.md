@@ -4399,7 +4399,8 @@ second factor, and `primary` otherwise:
 
 Your own mobile and command-line clients sign in with an API token. With magic
 links, the generated `POST /auth/magic-link/redeem` trades a code for one
-([Magic links](#magic-links)). When your app checks the person itself, its
+([Magic links](#magic-links)). An app that reads your pages gets one from
+the sign-in page ([Signing in from an app](22-pages.md#signing-in-from-an-app)). When your app checks the person itself, its
 action issues the token and returns it. That is the one time anyone sees it:
 
 ```jadpo fragment

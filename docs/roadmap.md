@@ -404,12 +404,18 @@ them to be built without waiting for a look at each (2026-12-28).
   offline is sent after the browser has been closed and opened again, and one
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
-- [ ] **PG23 Signing in and sending from an app** `opus · high`, the second part
-  of phone apps: an app that was told a page as data signs someone in, then sends
-  its presses and forms, with the session kept as a phone keeps a secret. Done
-  when a test does all a shop's customer does with no browser. After it: an app
-  for each phone. Rows: area 22, "Phone apps drawn from an app's pages", "Words
-  that differ on a platform".
+- [ ] **PG24 An app for each phone** `opus · high` **needs a maintainer** to
+  choose which phone comes first, and to agree to what building for it downloads:
+  built: an app is told each page as data, signs someone in by an email's code,
+  and sends its presses and forms. Left: the apps that draw it, with words that
+  differ on a platform. Done when a shop's customer does all they do on a phone,
+  in an app built from the shop's pages alone. Rows: area 22, "Phone apps drawn
+  from an app's pages", "Words that differ on a platform".
+- [ ] **PG25 Other ways to sign in to an app** `opus · high`, after PG24: a
+  provider and a passkey each start a browser's session now. Left: both give an
+  app its token, through what each phone has for them. Done when an app whose only
+  way in is a provider signs someone in, and one whose only way is a passkey does.
+  Rows: area 22, "Signing in to an app with a provider or a passkey".
 
 ## Analytics
 
