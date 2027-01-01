@@ -59,8 +59,8 @@ fn worker_policy(table: &RouteTable) -> String {
 
 /// The script that puts a page's places on a map.
 const SCRIPT: &str = include_str!("map.min.js");
-const SCRIPT_PATH: &str = "/_jadpo/map-0fac7111.js";
-const SCRIPT_HASH: &str = "sha256-D6xxEcGaDEIFr27QmA2TiMPnU2GBFQOiRQAipD/SZA0=";
+const SCRIPT_PATH: &str = "/_jadpo/map-164f0547.js";
+const SCRIPT_HASH: &str = "sha256-Fk8FRx5SGL1L92Ov+uDGgBbjKho2dPrH8LLlnk/Ml7Y=";
 
 /// The library, which that script fetches once a map is nearly in view.
 #[derive(Debug)]
@@ -257,7 +257,7 @@ fn credit(reader: Reader<'_>) -> Option<Option<Vec<(String, String)>>> {
 fn given(reader: Reader<'_>) -> Option<String> {
     let table = reader.app.table;
     let service = service(table);
-    let given = serde_json::json!({
+    let mut given = serde_json::json!({
         "library": LIBRARY_PATH,
         "hash": LIBRARY_HASH,
         "worker": worker_path(table),
@@ -269,6 +269,11 @@ fn given(reader: Reader<'_>) -> Option<String> {
             "out": reader.own("page_map_out", &[])?,
         },
     });
+    // Jadpo's own choice is too dark to read as it is. A style an app names is
+    // shown as whoever made it drew it.
+    if table.maps.is_some() {
+        given["as_it_is"] = true.into();
+    }
     Some(given.to_string())
 }
 

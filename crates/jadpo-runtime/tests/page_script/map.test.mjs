@@ -66,7 +66,8 @@ globalThis.jadpoMapLibrary = { Map: Drawn, Marker, LngLatBounds: Bounds, setWork
 `;
 
 const escape = (text) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-const given = (library) => escape(JSON.stringify({
+const given = (library, more) => escape(JSON.stringify({
+  ...more,
   library,
   hash: hash(LIBRARY),
   worker: '/worker.js',
@@ -77,11 +78,11 @@ const given = (library) => escape(JSON.stringify({
 const SHOPS = [['Old Town', '-3.19,55.94', '/shops/1'], ['Leith &amp; Shore', '-3.16,55.97']];
 // The map of `places`, each a name, where it is and the page it opens, and the
 // rows under it.
-const drawn = (library, places) => {
+const drawn = (library, places, more) => {
   if (!places.length) return '<p>No shops.</p>';
   const link = ([name, at, to], nth) => `<li><a href="https://elsewhere.test/${nth + 1}" rel="noreferrer" data-at="${at}"${to ? ` data-to="${to}"` : ''}>${name}</a></li>`;
   const row = ([name, , to]) => (to ? `<li><a href="${to}">${name}</a></li>` : '');
-  return `<div class="map" data-start="map" data-given="${given(library)}"><p>Open a map</p><ul>${places.map(link).join('')}</ul><small lang="en" hidden><a href="https://maps.test">Who made it</a></small></div><ul class="rows">${places.map(row).join('')}</ul>`;
+  return `<div class="map" data-start="map" data-given="${given(library, more)}"><p>Open a map</p><ul>${places.map(link).join('')}</ul><small lang="en" hidden><a href="https://maps.test">Who made it</a></small></div><ul class="rows">${places.map(row).join('')}</ul>`;
 };
 
 let chrome;
@@ -111,7 +112,7 @@ before(async () => {
     const words = ['sending', 'lost', 'waiting', 'stale', 'changed', 'updated'].map((word) => ` data-${word}="${word}"`).join('');
     const above = request.url === '/far' ? '<p>Down.</p>'.repeat(200) : '';
     const library = request.url === '/lost' ? '/missing.js' : '/library.js';
-    response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Shops</title><style>${LOOK}</style></head><body><main><h1>Shops</h1>${above}${drawn(library, shops)}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/page.js" integrity="${hash(PAGE)}" data-page="one" defer></script><script src="/map.js" integrity="${hash(MAP)}" defer></script></body></html>`);
+    response.end(`<!doctype html><html lang="en-GB"><head><meta charset="utf-8"><title>Shops</title><style>${LOOK}</style></head><body><main><h1>Shops</h1>${above}${drawn(library, shops, request.url === '/own' ? { as_it_is: true } : {})}</main><div data-notice${words}><div role="status"><p></p><p data-report></p></div><button type="button" hidden>Load it</button></div><script src="/page.js" integrity="${hash(PAGE)}" data-page="one" defer></script><script src="/map.js" integrity="${hash(MAP)}" defer></script></body></html>`);
   });
   await new Promise((done) => { server.listen(0, '127.0.0.1', done); });
   site = `http://127.0.0.1:${server.address().port}`;
@@ -196,6 +197,18 @@ test('it changes with the light, and stays while the page brings itself up to da
   await tab.see(`window.box.remove(); jadpo.refresh()`);
   await tab.sees('window.removed === true');
 }));
+
+// Only Jadpo's own choice of map is made lighter on a dark page.
+for (const [path, filter] of [['/', 'brightness(1.9)'], ['/own', 'none']]) {
+  test(`on a dark page ${path} has its canvas with the filter ${filter}`, () => on(async (tab) => {
+    await tab.sees(DRAWN);
+    const seen = async (value) => {
+      await tab.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+      return tab.see(`getComputedStyle(document.querySelector('.map canvas')).filter`);
+    };
+    assert.deepEqual([await seen('dark'), await seen('light')], [filter, 'none']);
+  }, path));
+}
 
 // A page that is brought up to date keeps its map, where its reader has moved
 // it, and only its pins change.

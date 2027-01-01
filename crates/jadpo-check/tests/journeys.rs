@@ -179,7 +179,7 @@ fn a_journey_and_a_stage_say_where_its_record_is() {
     for (items, stage) in [
         ("    map: OrderView.paid\n", ""),
         ("", "            map: OrderView.paid\n"),
-        ("", "            map: Order.stage\n"),
+        (place, "            map: Order.stage\n"),
     ] {
         one(
             &mapped(items, stage),

@@ -370,6 +370,43 @@ fn a_journey_has_a_map_and_a_stage_one_of_its_own() {
     crate::page_quality::hold();
 }
 
+/// One stage's map is enough for the page to be let ask for it.
+#[test]
+fn a_map_at_one_stage_alone_is_let_in() {
+    const JOURNEY: &str = "domains/bakery/journeys/follow_van.jadpo";
+    let only = |text: &str| {
+        let text = text.replace("    map: VanView.place\n    rows:", "    rows:");
+        text.replace("    each: {\n        map: StopView.place\n    }\n", "")
+            .replace("{ StopView, VanView }", "{ VanView }")
+    };
+    let files: Vec<(&str, String)> = FILES
+        .iter()
+        .filter(|(path, _)| !path.contains("/pages/"))
+        .map(|&(path, text)| {
+            let text = match path {
+                JOURNEY => only(text),
+                "domains/bakery/translations/en_gb.jadpo" => {
+                    format!("{}}}\n", text.split_once("    van_board").expect("it").0)
+                }
+                _ => text.to_string(),
+            };
+            (path, text)
+        })
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (html, policy) = page(&files, &van(1));
+    assert_eq!(places(&html), [["-3.5,55.9\">Open a map"]]);
+    assert!(html.contains("<script src=\"/_jadpo/map-"), "{html}");
+    assert!(
+        policy.contains("connect-src 'self' https://tiles.openfreemap.org; worker-src 'self'"),
+        "{policy}"
+    );
+    crate::page_quality::hold();
+}
+
 #[test]
 fn a_board_has_one_map_with_a_pin_for_each_card() {
     let (_dir, root) = project(FILES);
@@ -409,6 +446,7 @@ fn a_section_has_a_map_of_what_it_lists() {
     assert_eq!(places(section).len(), 1);
     assert_eq!(places(section)[0].len(), 2);
     assert!(section.contains(">Cy</a>"), "{section}");
+    assert!(!html.contains("as_it_is"), "{html}");
     assert!(
         policy.contains("connect-src 'self' https://tiles.openfreemap.org;"),
         "{policy}"
@@ -516,6 +554,7 @@ fn an_app_that_names_a_service_has_its_pages_ask_only_that_one() {
         assert!(!policy.contains("openfreemap"), "{policy}");
         assert!(!html.contains("openfreemap"), "{html}");
         for given in [
+            "&quot;as_it_is&quot;:true",
             "&quot;light&quot;:&quot;https://maps.example.com/styles/light?key=a1&amp;size=2&quot;",
             "&quot;dark&quot;:&quot;https://maps.example.com/styles/dark?key=a1&quot;",
             "<small hidden><a href=\"https://www.example.com/about?a=1&amp;b=2\" rel=\"noreferrer\">© Example &lt;Maps&gt; &amp; &quot;Co&quot;</a> <a href=\"https://data.example.com\" rel=\"noreferrer\">Example Data</a></small>",

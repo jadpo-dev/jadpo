@@ -18,7 +18,7 @@
 .map[data-drawn]>div{visibility:visible}
 .map canvas{position:absolute;inset:0 auto auto 0}
 .map canvas:focus-visible{outline-offset:-3px}
-@media(prefers-color-scheme:dark){.map canvas{filter:brightness(1.9)}}
+@media(prefers-color-scheme:dark){.map>div:not([data-as-it-is]) canvas{filter:brightness(1.9)}}
 .map .maplibregl-canvas-container{cursor:grab}
 .map .maplibregl-canvas-container:active{cursor:grabbing}
 .map .maplibregl-canvas{touch-action:pan-x pan-y}
@@ -83,6 +83,7 @@
     const style = () => (dark.matches ? given.dark : given.light);
     const restyle = () => map?.setStyle(style());
     const box = document.createElement('div');
+    box.toggleAttribute('data-as-it-is', !!given.as_it_is);
     let map;
     let library; // Once the map is drawn.
     let moved = false; // Whether its reader has chosen what it shows.
