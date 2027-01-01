@@ -13,7 +13,7 @@ use super::kept::{Reads, reads};
 use super::listing;
 use super::pages::Card;
 use super::parts::{Image, Page, Part, Picture, Script, Section};
-use super::{App, Request, Response, limited_request};
+use super::{App, Request, Response, limited_request, map};
 use crate::ctx::Ctx;
 use crate::executor::Executor;
 
@@ -122,6 +122,7 @@ pub(super) fn of<'p>(
 fn under(held: Section<'_>) -> (String, Vec<Part<'_>>) {
     let mut inside = Vec::new();
     inside.extend(held.say.map(Part::Text));
+    inside.extend(held.map.map(Part::Map));
     inside.extend(held.rows.map(Part::Rows));
     inside.extend(held.picture.map(Part::Picture));
     inside.extend([Part::LinkButtons(held.buttons), Part::Links(held.links)]);
@@ -137,8 +138,12 @@ fn section<'p>(
     answered: Option<&serde_json::Value>,
     cards: &Cards,
 ) -> Option<Option<Section<'p>>> {
+    let mut places = None;
     let rows = match (&section.list, answered) {
         (Some((_, list)), Some(answered)) => {
+            if let Some(held) = &list.map {
+                places = map::of_list(reader, held, list, answered)?;
+            }
             let with = (None, None, Some(cards));
             Some(listing::laid(
                 reader,
@@ -158,6 +163,7 @@ fn section<'p>(
             Some(say) => Some(reader.says(say)?),
             None => None,
         },
+        map: places,
         rows,
         picture: match &section.picture {
             Some(held) => Some(picture(reader, held, false)?),

@@ -187,24 +187,7 @@ fn part(part: &Part<'_>) -> Option<Json> {
             "picture",
             with(picture(one), json!({ "beside_title": true })),
         ),
-        Part::Map(map) => (
-            "map",
-            held([
-                ("title", json!(map.called)),
-                (
-                    "places",
-                    each(&map.places, |place| {
-                        held([
-                            ("title", json!(place.called)),
-                            ("latitude", json!(place.latitude)),
-                            ("longitude", json!(place.longitude)),
-                            ("to", json!(place.to)),
-                            ("elsewhere", json!(place.elsewhere)),
-                        ])
-                    }),
-                ),
-            ]),
-        ),
+        Part::Map(one) => ("map", map(one)),
         Part::Find(one) => ("find", find(one)),
         Part::Chart(chart) => (
             "chart",
@@ -526,10 +509,31 @@ fn value(value: &Held<'_>) -> Json {
     }
 }
 
+/// Its places. An app draws them on a map of its own, so neither the service
+/// the web's come from nor who made those is in it.
+fn map(map: &super::parts::Map) -> Json {
+    held([
+        ("title", json!(map.called)),
+        (
+            "places",
+            each(&map.places, |place| {
+                held([
+                    ("title", json!(place.called)),
+                    ("latitude", json!(place.latitude)),
+                    ("longitude", json!(place.longitude)),
+                    ("to", json!(place.to)),
+                    ("elsewhere", json!(place.elsewhere)),
+                ])
+            }),
+        ),
+    ])
+}
+
 fn section(section: &Section<'_>) -> Json {
     held([
         ("title", json!(section.title)),
         ("say", json!(section.say)),
+        ("map", if_any(section.map.as_ref(), map)),
         ("rows", if_any(section.rows.as_ref(), rows)),
         ("picture", if_any(section.picture.as_ref(), picture)),
         ("buttons", each(&section.buttons, link)),

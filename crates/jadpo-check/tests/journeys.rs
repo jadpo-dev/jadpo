@@ -144,6 +144,63 @@ fn a_journey_lists_what_its_record_holds() {
     );
 }
 
+/// The problems of the journey once it holds `items`, its `placed` stage holds
+/// `stage`, and its route says where the order is.
+fn mapped(items: &str, stage: &str) -> Vec<String> {
+    let journey = JOURNEY
+        .replace("{ Order }\n", "{ Order }\nuse orders/types { OrderView }\n")
+        .replace("    stages:", &format!("{items}\n    stages:"))
+        .replace(
+            "        placed: {\n",
+            &format!("        placed: {{\n{stage}"),
+        );
+    let edited: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| {
+            let placed = "    paid: Bool\n    place: Point?\n    shop: Point\n";
+            (*path, text.replace("    paid: Bool\n", placed))
+        })
+        .collect();
+    let mut files = vec![APP, (PATH, &journey)];
+    files.extend(edited.iter().map(|(path, text)| (*path, text.as_str())));
+    let mut found = support::problems(Layout::Project, &files);
+    found.retain(|problem| problem.starts_with(PATH) || problem.contains("translation"));
+    found
+}
+
+#[test]
+fn a_journey_and_a_stage_say_where_its_record_is() {
+    let none = Vec::<String>::new();
+    let place = "    map: OrderView.place\n";
+    let shop = "            map: OrderView.shop\n";
+    assert_eq!(mapped(place, ""), none);
+    assert_eq!(mapped("", shop), none);
+    assert_eq!(mapped(place, shop), none);
+    for (items, stage) in [
+        ("    map: OrderView.paid\n", ""),
+        ("", "            map: OrderView.paid\n"),
+        (place, "            map: Order.stage\n"),
+    ] {
+        one(
+            &mapped(items, stage),
+            "page.part_invalid",
+            "`map:` isn't a place the page is given",
+        );
+    }
+    // A phone may show another, or none.
+    let on = |part: &str| {
+        format!(
+            "    platform_overrides: {{ ios: {{ stages: {{ placed: {{ map: {part} }} }} }} }}\n"
+        )
+    };
+    assert_eq!(mapped(&on("none"), shop), none);
+    one(
+        &mapped(&on("OrderView.paid"), shop),
+        "page.part_invalid",
+        "On iOS, `map:` isn't a place the page is given",
+    );
+}
+
 #[test]
 fn every_stage_is_covered() {
     one(

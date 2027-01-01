@@ -16,9 +16,9 @@ pub const SCRIPT: &str = include_str!("page.min.js");
 
 /// Where it is served: the start of its SHA-256 is in its name, so a browser
 /// can keep it for good.
-pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-351e16fd.js";
+pub(super) const SCRIPT_PATH: &str = "/_jadpo/page-1801abab.js";
 /// All of its SHA-256, by which a page's policy lets it in, and no other.
-const SCRIPT_HASH: &str = "sha256-NR4W/XdiuzeKVsZkGmMMqYZjs/QVKCnqK0QYSkWYQc4=";
+const SCRIPT_HASH: &str = "sha256-GAGrq5OV5jG02B/JMv/i/PnbM/r3EjIrnuY/7apOq5Y=";
 
 /// How what it says looks.
 const STYLE: &str = include_str!("script.css");
@@ -145,7 +145,7 @@ pub(super) fn added(
         )
     );
     let (policy, map_tag) = match map::on(table, name) {
-        true => map::let_in(&policy),
+        true => map::let_in(table, &policy),
         false => (policy, String::new()),
     };
     // The policy names every style and script of the page by its hash, so

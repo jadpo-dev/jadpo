@@ -2923,6 +2923,10 @@ pub struct RouteTable {
     /// What every page has at its top and its foot.
     #[serde(default)]
     pub site: Option<crate::pages::PageSite>,
+    /// Where its pages' maps come from, when it says and one has a map;
+    /// `None` for the service Jadpo starts with.
+    #[serde(default)]
+    pub maps: Option<crate::pages::PageMaps>,
     /// What each browser holds between visits for its pages' routes.
     #[serde(default)]
     pub keeps: Vec<crate::pages::PageKept>,

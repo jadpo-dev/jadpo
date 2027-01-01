@@ -34,6 +34,7 @@ use crate::journeys::{
     site_on,
 };
 use crate::lookups::{Lookup, Name, file_at};
+use crate::maps::{MAPS, credit_key, has_maps};
 use crate::types::{Def, Ty, TypeView};
 
 /// The block that holds what a journey says at each stage.
@@ -76,24 +77,20 @@ pub(super) fn scopes(db: &dyn Db, project: Project) -> BTreeSet<String> {
         .flatten()
         .filter(|symbol| has_words(symbol))
         .filter_map(|symbol| scope_of(&symbol.ownership))
-        .chain(has_site(db, project).then(|| SHARED.to_string()))
+        .chain((has_site(db, project) || has_maps(db, project)).then(|| SHARED.to_string()))
         .collect()
 }
 
 /// The member that nests what every page says.
 pub const SITE: &str = "site";
 
-/// What `application { site: }` says on every page: the site's name, and
-/// each link's. It is in no declaration, so its words stand at `site:`.
-fn site_words(db: &dyn Db, project: Project, platform: Platform, out: &mut Vec<Subject>) {
-    let Some(read) = site_on(db, project, platform) else {
-        return;
-    };
-    let symbol = Symbol {
-        name: SITE.to_string(),
+/// The section `name` of `application { }`, which its words are about.
+fn section(name: &str, at: &Span) -> Symbol {
+    Symbol {
+        name: name.to_string(),
         kind: ItemKind::Page,
         public: false,
-        path: read.at.path.clone(),
+        path: at.path.clone(),
         index: Symbol::PROVIDED,
         library: None,
         ownership: Ownership::Shared,
@@ -102,8 +99,40 @@ fn site_words(db: &dyn Db, project: Project, platform: Platform, out: &mut Vec<S
         transitions: Vec::new(),
         provided: None,
         scope: None,
-        canonical: SITE.to_string(),
+        canonical: name.to_string(),
+    }
+}
+
+/// What `application { maps: }` says under each map: who made it.
+fn map_words(db: &dyn Db, project: Project, out: &mut Vec<Subject>) {
+    let read = crate::maps::maps(db, project);
+    let Some(at) = &read.at else {
+        return;
     };
+    let symbol = section(MAPS, at);
+    let nothing = Shown {
+        of: MAPS.to_string(),
+        fields: Vec::new(),
+        ..Shown::default()
+    };
+    let mut say = sayer(out, &symbol, at);
+    for name in &read.credits {
+        say(
+            credit_key(name),
+            Kind::PageWords,
+            &nothing,
+            format!("Who made the app's maps, under each one: the link `{name}`."),
+        );
+    }
+}
+
+/// What `application { site: }` says on every page: the site's name, and
+/// each link's. It is in no declaration, so its words stand at `site:`.
+fn site_words(db: &dyn Db, project: Project, platform: Platform, out: &mut Vec<Subject>) {
+    let Some(read) = site_on(db, project, platform) else {
+        return;
+    };
+    let symbol = section(SITE, &read.at);
     let nothing = Shown {
         of: SITE.to_string(),
         fields: Vec::new(),
@@ -191,6 +220,7 @@ pub(super) fn journey_keys<'db>(
         .into_iter()
         .map(|symbol| to_snake(&symbol.name))
         .chain((scope.text(db) == SHARED && has_site(db, project)).then(|| SITE.to_string()))
+        .chain((scope.text(db) == SHARED && has_maps(db, project)).then(|| MAPS.to_string()))
         .collect()
 }
 
@@ -206,6 +236,9 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             site_words(db, project, *platform, &mut said);
             also(&mut out.list, said);
         }
+    }
+    if scope.text(db) == SHARED && out.get(MAPS).is_none() {
+        map_words(db, project, &mut out.list);
     }
     for symbol in journeys(db, project, scope.text(db)) {
         let key = to_snake(&symbol.name);

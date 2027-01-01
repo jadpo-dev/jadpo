@@ -64,6 +64,7 @@ pub mod locales;
 pub mod lookups;
 pub mod mail;
 pub mod mail_health;
+pub mod maps;
 pub mod matter;
 pub mod mqtt;
 mod naming;
@@ -594,6 +595,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(bot_check::mappings(db, project).problems.iter().cloned());
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(theme::theme(db, project).problems.iter().cloned());
+        out.extend(maps::maps(db, project).problems.iter().cloned());
         out.extend(analytics::analytics(db, project).problems.iter().cloned());
         out.extend(journeys::kept_records(db, project).problems.iter().cloned());
         out.extend(journeys::site_problems(db, project));

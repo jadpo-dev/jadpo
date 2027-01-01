@@ -386,14 +386,6 @@ The chunks are taken in order, each its own pull request. None merges into
 from the one before. Richard asked for
 them to be built without waiting for a look at each (2026-12-28).
 
-- [ ] **PG15 A map on a page** `opus · high`: built: `map:` draws where a record is,
-  or a pin for each row of a list. The pictures come from OpenFreeMap, which
-  only such a page's policy lets in, and MapLibre, which the app serves, draws
-  them. Each pin is a link, and the links stay with no script or no answer from
-  the service. Left: a map on a journey or a board, a pin that moves without the
-  map being drawn again, and naming another service.
-  Rows: area 22, "A map on a journey or a board, and choosing the map
-  service".
 - [ ] **PG20 Offline presses that outlive their tab** `opus · high` **needs a
   maintainer** to choose: built: `show_at_once:` shows a button's result as it is
   pressed, and a press made offline is kept for 7 days for someone signed in.

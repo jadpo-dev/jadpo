@@ -579,6 +579,11 @@ fn what_a_front_page_cant_have_is_told() {
             "goes_to: /recipes/{recipe_id}\n                actions: {\n                    cook: {\n                        on_press: POST /api/recipes\n                    }\n                }\n",
             "A list's `each:` in a section doesn't take `actions`",
         ),
+        (
+            "goes_to: /recipes/{recipe_id}\n",
+            "goes_to: /recipes/{recipe_id}\n                map: RecipeRow.name\n",
+            "page.part_invalid: `map:` isn't a place the page is given",
+        ),
     ] {
         assert_eq!(FRONT.matches(from).count(), 1, "{from}");
         let found = with_pictures(&FRONT.replace(from, to)).join("\n");
