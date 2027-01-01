@@ -424,12 +424,24 @@ fn map_of(out: &mut String, held: &Map) {
         }
         None => held.places.iter().for_each(|place| link(out, place)),
     }
-    put!(
-        out,
-        "<small lang=\"en\" hidden>",
-        map::credit(),
-        "</small></div>"
-    );
+    match &held.credit {
+        None => put!(out, "<small lang=\"en\" hidden>", map::CREDIT),
+        Some(links) => {
+            out.push_str("<small hidden>");
+            for (at, (words, to)) in links.iter().enumerate() {
+                put!(
+                    out,
+                    if at == 0 { "" } else { " " },
+                    "<a href=\"",
+                    Esc(to),
+                    "\" rel=\"noreferrer\">",
+                    Esc(words),
+                    "</a>"
+                );
+            }
+        }
+    }
+    out.push_str("</small></div>");
 }
 
 /// The form a page is searched with.
@@ -956,6 +968,7 @@ fn section(out: &mut String, held: &Section<'_>) {
         (Some(list), _) => {
             out.push_str("<section class=\"picked\">");
             words(out);
+            held.map.iter().for_each(|held| map_of(out, held));
             rows(out, list);
             leads(out);
         }

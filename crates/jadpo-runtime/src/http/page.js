@@ -4,7 +4,9 @@
 // `data-live` as an address, which is always one of this site.
 //
 // - `data-start="name"`: work of the feature `name`, begun by the function it
-//   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it.
+//   gave `jadpo.start(name, begin)`. `begin(element)` may return what stops it,
+//   or `{ stop, renew }`: `renew(theirs)` is then given the element a newer page
+//   has in its place, so it stays and only what differs in it changes.
 // - `data-press`: the forms in it are sent from the page, without leaving it.
 // - `data-csrf`, on `main`: whose session drew it, as its forms send it back.
 // - `data-keep`, on such a form: a press the connection loses is kept, and sent
@@ -222,7 +224,7 @@
 
   const features = new Map();
   const works = new Map();
-  const served = new WeakMap(); // A component's element as the server drew it.
+  const served = new WeakMap(); // What has `data-given`, as the server drew it.
   function attempt(work, element) {
     try {
       return work(element);
@@ -231,9 +233,10 @@
     }
   }
   function sweep() {
-    for (const [el, stop] of works) {
+    for (const [el, work] of works) {
       if (el.isConnected) continue;
       works.delete(el);
+      const stop = work?.stop ?? work;
       if (typeof stop === 'function') attempt(stop);
     }
     for (const el of document.querySelectorAll('[data-start]')) {
@@ -293,16 +296,18 @@
     return '';
   }
   // Two called the same are left out: what is typed never goes to another.
-  function index(root) {
+  // So is what is in `kept`, which stays where it is.
+  function index(root, kept) {
     const found = new Map();
     for (const el of root.querySelectorAll(`[id],a,button,details,summary,${FIELDS}`)) {
+      if (kept.some((one) => holds(one, el))) continue;
       const name = called(el);
       if (name) found.set(name, found.has(name) ? null : el);
     }
     return found;
   }
-  function pairs(old, next) {
-    const [from, to] = [index(old), index(next)];
+  function pairs(old, next, kept) {
+    const [from, to] = [old, next].map((root, at) => index(root, kept.map((pair) => pair[at])));
     return (el) => {
       const name = called(el);
       return (from.get(name) === el && to.get(name)) || null;
@@ -351,14 +356,29 @@
     return document.activeElement === el;
   }
 
-  // Each component drawn just as it was: its element stays, so whatever
-  // someone is doing in it isn't begun again.
+  // Each component drawn just as it was, and each that can show what is new:
+  // its element stays, so whatever someone is doing in it isn't begun again.
   function same(old, next) {
-    const drawnNow = [...next.querySelectorAll('[data-given]')];
-    return [...old.querySelectorAll('[data-given]')].flatMap((mine) => {
-      const theirs = drawnNow.find((el) => el.outerHTML === served.get(mine));
+    const [before, now] = [old, next].map((root) => [...root.querySelectorAll('[data-given]')]);
+    const taken = new Set();
+    return before.flatMap((mine) => {
+      let theirs = now.find((el) => !taken.has(el) && el.outerHTML === served.get(mine));
+      if (!theirs && works.get(mine)?.renew) {
+        const [ours, newer] = [before, now].map((all) => all.filter((el) => el.dataset.start === mine.dataset.start));
+        const el = ours.length === newer.length && newer[ours.indexOf(mine)];
+        if (el && !taken.has(el) && el.dataset.given === mine.dataset.given) theirs = el;
+      }
+      taken.add(theirs);
       return theirs ? [[mine, theirs]] : [];
     });
+  }
+  function renewed(kept) {
+    for (const [mine, theirs] of kept) {
+      const html = theirs.outerHTML;
+      if (html === served.get(mine)) continue;
+      served.set(mine, html);
+      attempt(works.get(mine).renew, theirs);
+    }
   }
 
   // The first answer `next` asks for that the button just pressed, in `form`,
@@ -486,6 +506,9 @@
     const saved = seen && form && !next.querySelector('.refused') ? fields(old).filter((field) => field.form === form && !ticked(field) && field.name && field.value) : [];
     const [heading, newer] = [old, next].map((root) => root.querySelector('h1')?.textContent);
     const text = old.textContent;
+    const kept = same(old, next);
+    const pair = pairs(old, next, kept);
+    renewed(kept);
     const active = document.activeElement;
     const inside = old.contains(active);
     const mine = form && (!inside || holds(form, active));
@@ -494,8 +517,6 @@
       && [active.selectionStart, active.selectionEnd, active.selectionDirection];
     const selection = marked(old);
     const [left, top] = [scrollX, scrollY];
-    const pair = pairs(old, next);
-    const kept = same(old, next);
     // A row's button is found by the row it is for, wherever that is now.
     const again = (el) => el.name === '_press' && el.form && [...next.querySelectorAll('button[name="_press"]')].find((held) => held.form && pressed(held) === pressed(el));
     // Something added to a basket has a count in its place, and something taken
@@ -749,8 +770,8 @@
       }
       else if (got.moved || got.by !== drawn || !got.main) leave(got.address);
       else {
-        const pair = pairs(page(), got.main);
         const kept = same(page(), got.main);
+        const pair = pairs(page(), got.main, kept);
         const lost = fields(page()).filter((field) => !kept.some(([mine]) => holds(mine, field))).some((field) => halfway(field) || (changed(field) && !pair(field) && !(picking && ticked(field))));
         if (!lost) {
           swap(got);
@@ -1078,7 +1099,11 @@
     const { code, message, details } = got.json?.error ?? {};
     throw refusal(message || words.lost, { code, details });
   }
-  function component(name, begin) {
+  function component(name, work) {
+    const begin = (...given) => {
+      const stop = work(...given);
+      return typeof stop === 'function' ? stop : undefined;
+    };
     start(name, (el) => {
       const given = JSON.parse(el.getAttribute('data-given'));
       const filled = (pieces) => (values = {}) => pieces.map((piece, at) => (at % 2 ? String(values[piece] ?? '') : piece)).join('');

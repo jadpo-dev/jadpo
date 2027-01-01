@@ -9,7 +9,7 @@ use jadpo_value::Value;
 use super::forms::Reader;
 use super::pages::{CARD, Row, Shown, after, called, field, row_buttons};
 use super::parts::{self, Count, Part};
-use super::{listing, photo};
+use super::{listing, map, photo};
 
 /// The cards of `board`, whose route `answered`.
 pub(super) fn of<'p>(
@@ -35,6 +35,10 @@ pub(super) fn of<'p>(
     if every.is_empty() {
         out.push(Part::Nothing(reader.says(&board.none)?));
     } else {
+        if let Some(held) = &board.map {
+            let called = (&board.card.title, board.opens.as_ref());
+            out.extend(map::of_rows(reader, held, called, &every)?.map(Part::Map));
+        }
         let cards = every.iter().enumerate().map(|(place, (item, sent))| {
             let place = place.to_string();
             card(reader, shown, board, (&place, item, sent))
