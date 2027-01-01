@@ -74,7 +74,7 @@ pub(crate) type Exchange<'a> =
     &'a dyn Fn(&str, &str, &[(&str, &str)], &str) -> (u16, String, String);
 
 /// The value of each header `name`.
-fn headers<'h>(head: &'h str, name: &str) -> Vec<&'h str> {
+pub(crate) fn headers<'h>(head: &'h str, name: &str) -> Vec<&'h str> {
     head.lines()
         .filter_map(|line| line.split_once(':'))
         .filter(|(held, _)| held.trim().eq_ignore_ascii_case(name))
@@ -137,7 +137,7 @@ impl Browser<'_> {
 }
 
 /// The text of the `count`th email, once it has arrived.
-fn mail(server: &FakeSmtp, count: usize) -> String {
+pub(crate) fn mail(server: &FakeSmtp, count: usize) -> String {
     let started = Instant::now();
     loop {
         if let Some(mail) = server.received().get(count - 1) {
@@ -157,7 +157,7 @@ fn mail(server: &FakeSmtp, count: usize) -> String {
     }
 }
 
-fn after<'t>(text: &'t str, mark: &str, length: usize) -> &'t str {
+pub(crate) fn after<'t>(text: &'t str, mark: &str, length: usize) -> &'t str {
     let (_, rest) = text
         .split_once(mark)
         .unwrap_or_else(|| panic!("no `{mark}`: {text}"));

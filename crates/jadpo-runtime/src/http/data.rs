@@ -12,17 +12,20 @@ use jadpo_value::Value;
 use serde_json::{Map, Value as Json, json};
 
 use super::counts;
+use super::done;
 use super::forms::{
-    ADD, AGREED, ASKED, BACK, CHANGE, GO, NEXT, REMOVE, SEND, STEP, SWITCH_NO, SWITCH_YES,
+    ADD, AGREED, ASKED, BACK, CHANGE, GO, NEXT, REMOVE, Reader, SEND, STEP, SWITCH_NO, SWITCH_YES,
 };
 use super::frame::{Frame, FrameLink};
-use super::pages::{CSRF, KEY, PRESS, tag};
+use super::magic_links::site_path;
+use super::pages::{CSRF, KEY, PRESS, locale, tag};
 use super::parts::{
     After, Asked, At, Basket, Button, Buttons, Choice, Element, Fact, Find, Form, Held, Image,
     Kind, Line, Link, Page, Part, Picture, Price, Question, Row, Rows, Said, Section, Shot, Table,
     Template,
 };
-use super::{Request, Response, language};
+use super::{App, Request, Response, identity, language};
+use crate::Executor;
 
 /// What an app asks for in its `Accept`, with the version it reads and the
 /// platform it is on.
@@ -969,7 +972,7 @@ pub(super) fn finish(
     (name, page): (&str, Json),
     frame: Option<&Frame<'_>>,
     now: &counts::Around,
-    locale: u32,
+    (locale, sign_in): (u32, Option<String>),
 ) -> Response {
     let rtl = matches!(
         jadpo_value::locale::direction(locale),
@@ -982,6 +985,7 @@ pub(super) fn finish(
             ("language", json!(tag(locale))),
             ("right_to_left", json!(rtl)),
             ("done", json!(now.done)),
+            ("sign_in", json!(sign_in)),
         ]),
         with(
             page,
@@ -996,6 +1000,75 @@ pub(super) fn finish(
 pub(super) fn sign_in(refused: &Response, to: &str) -> Response {
     let mut response = refused.clone();
     answer(&mut response, &json!({ "version": 1, "sign_in": to }));
+    response
+}
+
+/// One step of signing in: what it `says`, and the question it asks. `again`
+/// is what starts afresh.
+pub(super) fn signing_in(
+    title: &str,
+    says: Option<&str>,
+    asks: &Question,
+    (sends, on): (&[(&str, &str)], &str),
+    again: Option<(&[(&str, &str)], &str)>,
+) -> Json {
+    let form = |asks: &[&Question], sends: &[(&str, &str)], on: &str| {
+        held([
+            ("kind", json!("form")),
+            ("asks", asks.iter().map(|one| question(one)).collect()),
+            ("sends", each(sends, |(name, value)| sent(name, value))),
+            ("on", json!({ "words": on })),
+        ])
+    };
+    let says = says.map(|says| json!({ "kind": "say", "says": says }));
+    let again = again.map(|(sends, on)| form(&[], sends, on));
+    let parts = says.into_iter().chain([form(&[asks], sends, on)]);
+    json!({ "title": title, "parts": parts.chain(again).collect::<Json>() })
+}
+
+/// Someone signed in: the token the app sends from now on, and where they
+/// were going.
+pub(super) fn signed_in(mut answered: Response, token: &str, to: &str) -> Response {
+    answered.status = 200;
+    let body = json!({ "version": 1, "token": token, "goes_to": to });
+    answer(&mut answered, &body);
+    answered
+}
+
+/// `response` for whoever sent `request`. A browser follows a redirect; an
+/// app is told where to go, since what follows one for it may leave its token
+/// behind, or open another site where its reader can't see which.
+pub(super) fn onward(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    request: &Request,
+    mut response: Response,
+) -> Response {
+    if !asked(request).is_ok_and(|asks| asks.is_some()) {
+        return response;
+    }
+    let ended = identity::without_session(app.table.identity.as_ref(), &mut response.headers);
+    if response.status != 303 {
+        return response;
+    }
+    let at = |(name, _): &(String, String)| name.eq_ignore_ascii_case("location");
+    let Some(at) = response.headers.iter().position(at) else {
+        return response;
+    };
+    let (_, to) = response.headers.remove(at);
+    let locales = executor.plan().locales;
+    let locale = locale(locales, request);
+    let reader = locales.map(|plan| Reader { app, locale, plan });
+    let done = done::now(reader, &mut response);
+    let here = site_path(&to);
+    let body = held([
+        ("version", json!(1)),
+        ("done", json!(done)),
+        ("signed_out", json!(ended)),
+        (if here { "goes_to" } else { "leaves_for" }, json!(to)),
+    ]);
+    response.status = 200;
+    answer(&mut response, &body);
     response
 }
 

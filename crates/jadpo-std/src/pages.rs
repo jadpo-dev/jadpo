@@ -762,6 +762,9 @@ pub struct SignInPage {
 pub struct SignInByEmail {
     pub ask: u32,
     pub confirm: u32,
+    /// What trades a code for an API token, which an app of its own keeps;
+    /// none when the program issues no tokens.
+    pub redeem: Option<u32>,
     /// The path the email's link opens, by segment.
     pub link: Vec<String>,
 }

@@ -48,7 +48,9 @@ pub(super) fn sent(
         return;
     }
     let by_address = request.method != "POST" && request.query.is_none();
-    if !script && !by_address && identity::csrf_token(table, request).is_some() {
+    let signed_in =
+        identity::csrf_token(table, request).is_some() || request.header("authorization").is_some();
+    if !script && !by_address && signed_in {
         return;
     }
     response
