@@ -136,6 +136,7 @@ fn helped(db: &dyn Db, project: Project, platform: Platform) -> Vec<String> {
                 })
                 || of(&journey.output, &journey.facts)
                 || journey.timeline.is_some()
+                || journey.has_map()
                 || journey.rows.as_ref().is_some_and(listed)
                 || journey.refresh_on.is_some()
                 || buttons.any(helps)

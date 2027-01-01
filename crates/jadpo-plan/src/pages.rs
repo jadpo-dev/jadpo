@@ -29,10 +29,10 @@ use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageAtOnce, PageBasket, PageBecomes,
     PageBoard, PageButton, PageCard, PageChart, PageChecked, PageChoices, PageCounts, PageDialog,
     PageFact, PageField, PageFind, PageForm, PageFound, PageKept, PageLayout, PageLeave, PageLeft,
-    PageLink, PageLinkCount, PageList, PageNeed, PageOpens, PagePerson, PagePhoto, PagePhotos,
-    PagePicture, PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection, PageSegment,
-    PageSite, PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords, SITE_ICONS,
-    SignInByEmail, SignInPage,
+    PageLink, PageLinkCount, PageList, PageMaps, PageNeed, PageOpens, PagePerson, PagePhoto,
+    PagePhotos, PagePicture, PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection,
+    PageSegment, PageSite, PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords,
+    SITE_ICONS, SignInByEmail, SignInPage,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -167,6 +167,7 @@ impl Pages<'_> {
             table.pictures.clear();
             return;
         }
+        table.maps = maps(db, project, table);
         table.keeps = keeps(db, project, table);
         table.files = files(db, project);
         table.enums = enums(db, project, table);
@@ -408,6 +409,29 @@ fn enums(db: &dyn Db, project: Project, table: &RouteTable) -> Vec<(String, Tran
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out.dedup_by(|a, b| a.0 == b.0);
     out
+}
+
+/// Where the app says its pages' maps come from, once any has one.
+fn maps(db: &dyn Db, project: Project, table: &RouteTable) -> Option<PageMaps> {
+    let apps = table.apps.iter().flat_map(|app| &app.pages);
+    if !table.pages.iter().chain(apps).any(PagePlan::has_map) {
+        return None;
+    }
+    let named = jadpo_check::maps::maps(db, project).service.as_ref()?;
+    let scope = jadpo_check::translations::SHARED.to_string();
+    let words = &analyse(db, project, Name::new(db, scope)).pages;
+    // A checked project has the words of each.
+    let credit = named.credit.iter().filter_map(|(name, address)| {
+        let key = jadpo_check::maps::credit_key(name);
+        let entry = words.iter().find(|entry| entry.key == key)?;
+        Some((entry.clone(), address.clone()))
+    });
+    Some(PageMaps {
+        light: named.light.clone(),
+        dark: named.dark.clone(),
+        sites: named.sites.clone(),
+        credit: credit.collect(),
+    })
 }
 
 /// What every page has at its top and its foot, when the app says.
@@ -770,8 +794,8 @@ fn form_words(db: &dyn Db, project: Project, table: &RouteTable) -> Option<FormW
         || (drawn
             && (jadpo_check::journeys::any_asks(db, project)
                 || jadpo_check::journeys::any_leaves(db, project)
-                || jadpo_check::journeys::models(db, project)
-                    .any(|page| page.slides() || page.has_map())
+                || jadpo_check::journeys::models(db, project).any(|page| page.slides())
+                || jadpo_check::journeys::any_map(db, project)
                 || [LeadsOut::File, LeadsOut::Map]
                     .into_iter()
                     .any(|what| jadpo_check::journeys::any_leads_out(db, project, what))));
@@ -1250,6 +1274,7 @@ impl Page<'_> {
                             self.button(&at, button, pressers, place)
                         })
                         .collect(),
+                    map: stage.map.clone(),
                 })
             })
             .collect::<Option<Vec<PageStage>>>()?;
@@ -1285,7 +1310,7 @@ impl Page<'_> {
             chart: None,
             photo: self.photo(&key, &model.output, model.photo.as_ref())?,
             price: None,
-            map: None,
+            map: model.map.clone(),
             list: match &model.rows {
                 Some(rows) => {
                     let held = self.table.routes.get(self.load? as usize)?.output?;
@@ -1468,6 +1493,7 @@ impl Page<'_> {
             photo: self.photo(key, &board.item, board.photo.as_ref())?,
             facts: self.facts(key, &board.item, &board.facts)?,
             buttons: self.pressed(key, &board.buttons),
+            map: board.map.clone(),
             rows: match &board.rows {
                 Some(rows) => Some(self.list(key, &board.item, rows, item, None, None)?),
                 None => None,
@@ -1676,6 +1702,7 @@ impl Page<'_> {
                 seen_by: Vec::new(),
                 others: None,
                 buttons,
+                map: None,
             }],
             people: Vec::new(),
             api: self.api.clone(),

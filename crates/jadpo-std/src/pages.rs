@@ -92,6 +92,21 @@ pub struct PagePlan {
     pub links: Vec<PageLink>,
 }
 
+/// The map service an app names for its pages (area 22, "Your own map
+/// service"), which every map on them is then drawn from.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct PageMaps {
+    /// The style of its maps on a light page and a dark one.
+    pub light: String,
+    pub dark: String,
+    /// Every site a map is fetched from, each once: `https://` and a host,
+    /// with nothing after it.
+    pub sites: Vec<String>,
+    /// Who made the maps, each with the page that says so.
+    pub credit: Vec<(TranslationEntry, String)>,
+}
+
 /// One part of a page of words (area 22, "A front page").
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
 #[cfg_attr(feature = "testing", derive(serde::Deserialize))]
@@ -459,6 +474,10 @@ pub struct PageBoard {
     pub photo: Option<PagePhoto>,
     pub facts: Vec<PageFact>,
     pub buttons: Vec<PageButton>,
+    /// The field that says where each card's record is, on one map of them
+    /// all.
+    #[serde(default)]
+    pub map: Option<String>,
     /// The list each card holds.
     pub rows: Option<PageList>,
     pub count: Option<PageCounts>,
@@ -1092,6 +1111,9 @@ pub struct PageStage {
     pub others: Option<PageWords>,
     /// What can be done here, in the order written.
     pub buttons: Vec<PageButton>,
+    /// The field its map is of here, in place of the page's own.
+    #[serde(default)]
+    pub map: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
@@ -1172,9 +1194,15 @@ impl PageStage {
 }
 
 impl PagePlan {
-    /// Whether it has a map, of its record or of its rows.
+    /// Whether it has a map: of its record, at any stage, of its rows or
+    /// its cards, or of what one of its sections lists.
     pub fn has_map(&self) -> bool {
-        self.map.is_some() || self.list.as_ref().is_some_and(|list| list.map.is_some())
+        let sections = self.sections.iter().filter_map(|held| held.list.as_ref());
+        let mut lists = self.list.iter().chain(sections.map(|(_, list)| list));
+        self.map.is_some()
+            || self.stages.iter().any(|stage| stage.map.is_some())
+            || self.board.as_ref().is_some_and(|board| board.map.is_some())
+            || lists.any(|list| list.map.is_some())
     }
 
     /// Each of its buttons, at every stage and in every row.
