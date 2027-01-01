@@ -438,3 +438,16 @@ confirm.
 | What of a component an app wrote | Its values, and a mark that it is for a web view. Its HTML means nothing without the app's CSS and script. |
 | What is left out | Whatever is off, empty or unsaid, which is most of it. |
 | How it is kept the same as the HTML | Both are written from one description, and each page a test is sent is asked for as data too and compared. |
+
+## Signing in and sending from an app (chunk PG23)
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What an app keeps | An API token, which area 8 already has for an app's own mobile clients. It lasts 30 days. A cookie would need a second secret beside it, which is there only because browsers send cookies by themselves. |
+| How it is given one | By `/sign-in` itself, asked for as data. An app that can draw a form needs nothing more, and the code is traded by the route that already does it, with its limits. |
+| Which ways in | The code in an email. A provider and a passkey each need something of the phone's own, so they have a chunk of their own. |
+| What follows a press | 200 with `goes_to` or `leaves_for`, in place of 303. HTTP libraries differ on whether a redirect keeps the token, and would follow one to a payment site. |
+| A press from an app with no `Origin` | Allowed only when it asks for a page as data and has no `Sec-Fetch-Site` either. Every browser sends `Origin` when it posts, and a page on another site can't leave it out. |
+| The words of `done:` | Told in the same answer. A browser is sent a cookie to show them on the next page. |
+| Session cookies | Never sent to an app, so it can't end up with two sessions. |
+| A guest's basket | Still a cookie, which the app keeps. It isn't a secret that signs anyone in. |
