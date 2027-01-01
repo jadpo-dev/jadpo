@@ -1223,7 +1223,7 @@ rules! {
     REPLAY_NO_BROWSER: "replay.no_browser", area 14, Error, Human,
         "What a browser reported of a page couldn't be done again, because this machine has no Chrome to open the page in";
     REVIEW_FETCH_FAILED: "review.fetch_failed", area 14, Error, Agent,
-        "git couldn't fetch the pull request `jadpo review` names, or its remote has none of that number";
+        "The pull request `jadpo review` names couldn't be fetched, or its remote has none of that number";
     REVIEW_LINK_OUTSIDE: "review.link_outside", area 14, Error, Human,
         "A pull request's `jadpo.lock` links a package to a folder outside the pull request, which its review would read";
     REVIEW_NOT_WRITTEN: "review.not_written", area 14, Error, Human,
