@@ -46,7 +46,7 @@ fn the_page_shows_the_newest_mail_its_parts_and_its_health() {
             .iter()
             .zip([
                 jadpo_value::Value::text("hello@notes.example"),
-                jadpo_value::Value::text("ada@notes.example"),
+                jadpo_value::Value::text("mo@notes.example"),
                 jadpo_value::Value::text("Sign in <now>"),
                 jadpo_value::Value::text(
                     "<html><head></head><body><a href=\"http://localhost:5173/sign-in?token=abc\">Sign in</a> 123456</body></html>",
@@ -136,13 +136,13 @@ fn kept(name: &str, files: &[(&str, String)]) -> PathBuf {
 fn request(id: &str, status: u16, ms: u64) -> Value {
     json!({
         "requestId": id, "traceId": format!("{id:0<32}"), "at": "2026-12-01T09:00:00Z",
-        "method": "GET", "path": "/todos", "route": "GET /todos",
-        "routePlace": "domains/planning/routes/todos.jadpo:4",
-        "status": status, "code": (status >= 400).then_some("todo_gone"), "ms": ms,
+        "method": "GET", "path": "/gizmos", "route": "GET /gizmos",
+        "routePlace": "domains/planning/routes/gizmos.jadpo:4",
+        "status": status, "code": (status >= 400).then_some("gizmo_gone"), "ms": ms,
         "caller": null, "transactions": [], "emitted": [], "steps": [], "fault": null,
         "failure": null, "flags": { "queries": 1, "unindexed": [] },
-        "spans": [{ "kind": "read", "name": "open_todos", "parent": null, "startMs": 0, "ms": ms,
-            "rows": 2, "code": null, "statements": [{ "sql": "SELECT \"id\" FROM \"todo\" WHERE \"title\" = $1",
+        "spans": [{ "kind": "read", "name": "polished_gizmos", "parent": null, "startMs": 0, "ms": ms,
+            "rows": 2, "code": null, "statements": [{ "sql": "SELECT \"id\" FROM \"gizmo\" WHERE \"title\" = $1",
             "params": ["hmac-sha256:3f2a9c1e00aa"], "rows": 2 }] }]
     })
 }
@@ -170,9 +170,9 @@ fn faults_come_before_refusals_and_each_place_is_listed_once() {
     );
     let page = body(&get(&root, "/errors", None));
     let fault = page.find("internal_fault").expect("the fault");
-    let refusal = page.find("todo_gone").expect("the refusal");
+    let refusal = page.find("gizmo_gone").expect("the refusal");
     assert!(fault < refusal, "{page}");
-    assert_eq!(page.matches(">todo_gone<").count(), 1, "{page}");
+    assert_eq!(page.matches(">gizmo_gone<").count(), 1, "{page}");
     assert!(page.contains("2 times"), "{page}");
     assert!(page.contains("remind.jadpo:13"), "{page}");
     assert!(page.contains("href=\"/requests/req_aaaa0002\""), "{page}");
@@ -209,7 +209,7 @@ fn the_slowest_come_first_and_text_is_shown_as_its_mark() {
     let trace = body(&get(&root, "/requests/req_bbbb", None));
     assert!(trace.contains("$1 title</span> text #3f2a9c1e"), "{trace}");
     assert!(
-        trace.contains("jadpo watch route &quot;GET /todos&quot;"),
+        trace.contains("jadpo watch route &quot;GET /gizmos&quot;"),
         "{trace}"
     );
     assert_eq!(get(&root, "/requests/req_ffff", None).status, 404);
@@ -242,13 +242,13 @@ fn a_failed_tests_trace_is_listed_once_and_opened() {
     let root = kept(
         "tests",
         &[
-            ("build/test/traces/t-0000000a.json", trace("adds a todo")),
-            ("build/test/traces/t-0000000b.json", trace("adds a todo")),
+            ("build/test/traces/t-0000000a.json", trace("adds a gizmo")),
+            ("build/test/traces/t-0000000b.json", trace("adds a gizmo")),
             ("build/test/traces/t-0000000c.json", trace("finishes one")),
         ],
     );
     let page = body(&get(&root, "/tests", None));
-    assert_eq!(page.matches(">adds a todo<").count(), 1, "{page}");
+    assert_eq!(page.matches(">adds a gizmo<").count(), 1, "{page}");
     assert!(page.contains("the newest of 2"), "{page}");
     let one = get(&root, "/tests/t-0000000c", None);
     assert_eq!(one.status, 200);

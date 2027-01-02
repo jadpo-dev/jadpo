@@ -33,13 +33,22 @@ the fix itself.
 
 ## How to fix it
 
-Leave the argument out, and choose the request from the console's list:
+**If you want the console**, leave the argument out, and choose the request
+from its list:
 
 ```sh
 jadpo console
 ```
 
-To see one request without the browser, use `jadpo trace req_0b1e`.
+The console opens at its list of requests.
+
+**If you want one request**, `jadpo trace` shows it in the terminal:
+
+```sh
+jadpo trace req_0b1e
+```
+
+It prints that request's timeline, the same as the console's page for it.
 
 ## Related
 

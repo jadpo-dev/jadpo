@@ -41,11 +41,24 @@ jadpo dev
 Its ready screen gives the console's address, and `jadpo console` opens
 it.
 
-**If `jadpo dev` is running in another folder**, run `jadpo console`
-there. Each project has its own.
+**If `jadpo dev` is running for another project**, open the console from
+that project's folder, since each project has its own:
+
+```sh
+cd ../my-app
+jadpo console
+```
+
+The console that opens is that project's.
 
 **If you only want what a request did**, the last requests are kept after
-`jadpo dev` stops. `jadpo traces` lists them and `jadpo trace` shows one.
+`jadpo dev` stops. List them, then give one's id to `jadpo trace`:
+
+```sh
+jadpo traces
+```
+
+It lists them from the files on your machine, with nothing running.
 
 ## Related
 
