@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What an app with no `icon.png` has: a page on its brand's colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="@color/on_brand"
+        android:pathData="M42,34h24a4,4 0 0 1 4,4v32a4,4 0 0 1 -4,4h-24a4,4 0 0 1 -4,-4v-32a4,4 0 0 1 4,-4z" />
+    <path
+        android:fillColor="@color/brand"
+        android:pathData="M45,43h18v4h-18zM45,52h18v4h-18zM45,61h11v4h-11z" />
+</vector>

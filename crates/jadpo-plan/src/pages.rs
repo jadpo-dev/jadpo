@@ -318,7 +318,7 @@ fn served(db: &dyn Db, project: Project, path: &str) -> Option<AppPicture> {
 }
 
 /// The app's icon, in a folder of its own, by which its pages know it.
-fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
+pub(crate) fn site_icon(db: &dyn Db, project: Project) -> Option<AppPicture> {
     let icon = served(db, project, jadpo_db::SITE_ICON)?;
     let path = icon.path.replace("/_jadpo/icon-", SITE_ICONS);
     Some(AppPicture { path, ..icon })

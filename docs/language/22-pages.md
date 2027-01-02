@@ -6664,10 +6664,10 @@ For a part of a page Jadpo can't draw, write
 ## On phones and the web
 <!-- topic: page-platforms -->
 
-A page is described once for the web, iOS and Android. **Only the web is drawn so
-far**: Jadpo makes no phone app yet. What you write about phones is checked, and
-an app you make yourself is told it when it asks for
-[a page as data](#a-page-as-data).
+A page is described once for the web, iOS and Android. Jadpo draws it on the web,
+and in [an app for Android](#an-app-for-android). **It makes no app for iPhones
+yet**: what you write about `ios` is checked, and an app you make yourself is told
+it when it asks for [a page as data](#a-page-as-data).
 
 A page is on every platform until it says otherwise. `supported_platforms:` lists
 those it is on, and is always a list:
@@ -6774,6 +6774,124 @@ One language file has the words for every platform, so a button only one of them
 has needs its words too. A mistake in the two items themselves is
 [`page.platform_invalid`](../errors/page.platform_invalid.md).
 
+## An app for Android
+<!-- topic: android-app -->
+
+`jadpo pages android` makes an app of your pages, for Android phones. It draws each
+page with the phone's own buttons, lists, questions and menus, so there is nothing
+to design and no second copy of a page to keep up to date. Change a page on your
+server and the app shows the change the next time it is opened.
+
+Say what a phone knows the app by, in `app.jadpo`:
+
+```jadpo check project=android-app file=app.jadpo
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=android-app file=domains/shop/translations/en_gb.jadpo hidden
+translations {
+    welcome: "Welcome"
+}
+```
+
+```jadpo check project=android-app file=domains/shop/pages/welcome.jadpo hidden
+/// Where everyone starts.
+page Welcome {
+    path: /
+}
+```
+
+`application_id:` tells your app from every other on a phone and in the Play Store.
+It is usually your web address backwards, and **it can never change once the app is
+published**. Everything else comes from what you have already said:
+
+| In the app | Comes from |
+|---|---|
+| Its name | `display_name:` |
+| Its icon | [`icon.png`](#the-sites-icon), or a plain one in your brand colour |
+| Its colours, light and dark | [`theme: { brand: }`](#your-brand-colour) |
+| The page it opens on | The page at `/`, or else the first link in `header:` |
+| Its menu, search and languages | [`site:`](#a-header-and-footer) |
+| What it says itself, such as "Try again" | [Jadpo's own words](10-configuration-and-time.md#jadpos-and-packages-text), or yours in their place. In a language Jadpo has no words for, `jadpo check` lists the ones to write. |
+
+If your pages ask people to sign in, the app does it with the code in an email. That
+needs `magic_link:` and `api_token: {}` in `authentication { }`
+([Signing in from an app](#signing-in-from-an-app)). `jadpo check` tells you if
+either is missing.
+
+### Trying it
+
+With `jadpo dev` running, make the app, then build it onto a phone that is plugged
+in or an emulator:
+
+```sh
+jadpo pages android
+cd build/android
+adb reverse tcp:3000 tcp:3000
+./gradlew installDebug
+```
+
+`jadpo` writes a whole Android project to `build/android`, which Android Studio opens
+too. Building it needs Android's own tools, which Android Studio installs, and not
+`jadpo`. `adb reverse` lets the phone reach `jadpo dev` on your machine.
+
+**Don't edit what is in `build/android`.** It is written again each time.
+
+### Making it for customers
+
+Say where your pages are served:
+
+```sh
+jadpo pages android --site https://shop.example.com
+```
+
+The app then reads its pages from there and nowhere else, and only over `https://`.
+Build it with `./gradlew bundleRelease`, and sign it with a key of your own, as
+[Android describes](https://developer.android.com/studio/publish/app-signing). Each
+commit you build from is a later version than the one before, which the Play Store
+asks for.
+
+### What is different on a phone
+
+| On the web | In the app |
+|---|---|
+| A dialog | Comes up from the bottom of the screen |
+| A table | A card for each row, with what its columns are called |
+| A map | The places, each opened in the phone's own map app |
+| A link to another site, or a button that [leaves for one](#leaving-for-another-site) | Opens in the phone's browser, over the app. The page is read again when they close it. |
+| A page that [updates by itself](#pages-that-update-by-themselves) | Is read again every 10 seconds while it is open |
+| A [component of your own](#an-apps-own-components) | A button that opens the page in the browser |
+| Your `app.css` and the parts you draw yourself | Drawn the phone's way, in your brand colour |
+
+To leave a page out of the app, or change part of one,
+[say so on the page](#on-phones-and-the-web).
+
+Someone stays signed in for 30 days. What signs them in is locked by a key the phone
+never lets out, goes to your site alone, and is in no backup. If the phone loses its
+connection, the app says so and keeps what they have typed.
+
+### What the app can't do yet
+
+- Keep a press made with no connection and send it later: `keep_offline:` does
+  nothing there.
+- Open from a link to your site in an email or a message. Those open in the browser.
+  A payment site sends people to your site the same way once they have paid, where
+  the browser may ask them to sign in. Their order is right in the app as soon as they
+  close the browser, and a line on the page saying so helps.
+- Show a notification.
+
 ## A page as data
 <!-- topic: page-as-data -->
 
@@ -6781,8 +6899,8 @@ The address of a page answers an app with what the page says, as JSON, in place 
 HTML. The app draws it with its phone's own buttons and lists. Nothing is written
 in your project for it.
 
-**This is the first part of phone apps, and an early one.** Jadpo makes no app that
-reads it yet, and until it does, version 1 may still change.
+[The Android app](#an-app-for-android) Jadpo makes reads exactly this. Version 1 may
+still change until that app has been in a release.
 
 ### Asking for one
 
@@ -7119,7 +7237,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A page as data, for an app that asks | Built. |
 | Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
 | Signing in to an app with a provider or a passkey | Not built yet. |
-| Phone apps drawn from an app's pages | Not built yet. |
+| An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
+| An app for iPhones drawn from an app's pages | Not built yet. |
+| A link, a component and an offline press inside the Android app | Not built yet. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
@@ -7157,6 +7277,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 - [`page.link_invalid`](../errors/page.link_invalid.md)
 - [`page.maps_invalid`](../errors/page.maps_invalid.md)
 - [`page.part_invalid`](../errors/page.part_invalid.md)
+- [`page.phone_app_invalid`](../errors/page.phone_app_invalid.md)
 - [`page.platform_invalid`](../errors/page.platform_invalid.md)
 - [`theme.css_invalid`](../errors/theme.css_invalid.md)
 - [`theme.settings_invalid`](../errors/theme.settings_invalid.md)

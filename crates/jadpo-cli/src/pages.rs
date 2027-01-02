@@ -32,10 +32,19 @@ use crate::seed::Runs;
 use crate::table::Value;
 
 /// What `jadpo pages` does.
-pub const ACTIONS: &[Value] = &[Value {
-    name: "check",
-    description: "Check the pages for speed and accessibility",
-}];
+pub const ACTIONS: &[Value] = &[
+    Value {
+        name: "check",
+        description: "Check the pages for speed and accessibility",
+    },
+    Value {
+        name: "android",
+        description: "Write the project of an app for Android",
+    },
+];
+
+/// What each of them does, for whoever asked for neither.
+const DOES: &str = "`check` opens the app's pages and says what is wrong with them, and `android` makes an app for phones of them.";
 
 /// The most pages one fault is shown on; `--json` names them all.
 const MOST_SHOWN: usize = 3;
@@ -68,7 +77,7 @@ fn asked(call: &Call) -> Result<Asked, Box<Diagnostic>> {
     let Some((action, addresses)) = call.arguments.split_first() else {
         return Err(Box::new(arguments(
             "`jadpo pages` needs something to do",
-            "`check` opens the app's pages and says what is wrong with them.",
+            DOES,
             "Run `jadpo pages check`",
         )));
     };
@@ -80,7 +89,7 @@ fn asked(call: &Call) -> Result<Asked, Box<Diagnostic>> {
         };
         return Err(Box::new(arguments(
             format!("`{action}` isn't something `jadpo pages` does"),
-            "`check` opens the app's pages and says what is wrong with them.",
+            DOES,
             next,
         )));
     }
@@ -128,8 +137,32 @@ fn address(given: &str) -> Result<String, Box<Diagnostic>> {
     Ok(out)
 }
 
-/// `jadpo pages check [address…] [--as <user id>] [--url <url>]`.
+/// `jadpo pages check [address…] [--as <user id>] [--url <url>]`, and
+/// `jadpo pages android` ([`crate::phone_app`]).
 pub fn pages(call: &Call) -> Reply {
+    if call
+        .arguments
+        .first()
+        .is_some_and(|action| action == "android")
+    {
+        for flag in ["--as", "--url"] {
+            if call.value(flag).is_some() {
+                return Reply::failed(arguments(
+                    format!("`jadpo pages android` takes no `{flag}`"),
+                    "It reads your source and no database, and the app signs people in by itself.",
+                    format!("Leave out `{flag}`"),
+                ));
+            }
+        }
+        return crate::phone_app::android(call);
+    }
+    if call.value("--site").is_some() {
+        return Reply::failed(arguments(
+            "`--site` is for `jadpo pages android`",
+            "`jadpo pages check` opens the pages of the project you are in, never a site's.",
+            "Leave out `--site`",
+        ));
+    }
     let cwd = call.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let Some(root) = jadpo_db::find_root(&cwd) else {
         return crate::fmt::project_needed("pages check");

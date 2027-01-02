@@ -515,6 +515,26 @@ and the one `needed`. `data.pages` holds every address checked, and
 `data.notChecked` each page that wasn't, with its `path` and the `reason`.
 `data.stopped` says which limit stopped it, when one did.
 
+### `jadpo pages android`
+
+Writes the project of an app for Android that draws your pages to `build/android`
+([An app for Android](22-pages.md#an-app-for-android)).
+
+- `--site https://shop.example.com` is where your pages are served. Without it the
+  app reads them from `jadpo dev`, at `http://localhost:3000`.
+
+It builds nothing itself: Android Studio, or `./gradlew` in that folder, does that.
+What an earlier build left there is kept, so the next one is quicker.
+
+| Error | When |
+|---|---|
+| [`page.phone_app_invalid`](../errors/page.phone_app_invalid.md) | `phone_apps:` can't be made into an app as it is |
+| [`pages.app_not_written`](../errors/pages.app_not_written.md) | The project couldn't be written |
+| [`cli.pages_arguments`](../errors/cli.pages_arguments.md) | The application has no `phone_apps:`, or `--site` isn't a site's address |
+
+With `--json`, `data` holds the `folder`, the `application_id`, the `name`, the
+`site`, the page it opens on as `start`, and how many files `changed`.
+
 ## Commands for looking into and changing code
 <!-- topic: commands-for-looking-into-and-changing-code -->
 
@@ -5762,7 +5782,7 @@ other commands replace.
 | `cli.package_arguments` | `package` | A `jadpo package` command names no action, one it doesn't have, or a package the project doesn't hold |
 | `cli.package_not_openapi` | `package import` | A file given to `jadpo package import` is JSON but not an OpenAPI 3.0 or 3.1 document |
 | `cli.package_unreadable` | `package import` | A file given to `jadpo package import` isn't there, can't be read, or isn't JSON |
-| `cli.pages_arguments` | `pages` | A `jadpo pages` command names something other than `check`, an address that isn't one of the app's pages, or a user `--as` can't sign in as |
+| `cli.pages_arguments` | `pages` | A `jadpo pages` command names something other than `check` or `android`, an address that isn't one of the app's pages, a user `--as` can't sign in as, or a `--site` no app can be of |
 | `cli.presentation_arguments` | any command | A `--color` flag holds something other than `auto`, `always` or `never`, or nothing |
 | `cli.privacy_arguments` | `privacy` | A `jadpo privacy` command names an action it doesn't have, or a state or page `requests` doesn't list |
 | `cli.project_required` | any command | Command requires a project path |
@@ -5830,6 +5850,7 @@ against one.
 | `migration.extension_missing` | `migrate apply`, `seed`, `dev`, `test` | The project's migrations need a PostgreSQL extension, such as pgvector, that the database server doesn't offer or preload, or that the role applying them can't create |
 | `migration.extension_outdated` | `migrate apply`, `seed`, `dev`, `test` | The database server's PostgreSQL extension, such as pgvector, is older than the project's migrations and queries need |
 | `migration.store_diverged` | `migrate apply`, `seed`, `dev` | The migrations a database has applied don't match the project's: one has changed since it ran, the project doesn't have one, or one comes out of order |
+| `pages.app_not_written` | `pages android` | You ran `jadpo pages android`, and writing the app's project into `build/android` failed |
 | `pages.axe_unavailable` | `pages check` | The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read |
 | `pages.check_failed` | `pages check` | One of the app's pages is slow to load, or can't be used by everyone |
 | `pages.no_browser` | `pages check` | The app's pages couldn't be checked, because this machine has no Chrome to open them in |

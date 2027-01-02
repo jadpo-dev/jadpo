@@ -154,6 +154,7 @@ fn the_list_is_every_section_the_area_pages_give() {
             "keeps",
             "maps",
             "packages",
+            "phone_apps",
             "privacy",
             "publishing",
             "rate_limits",

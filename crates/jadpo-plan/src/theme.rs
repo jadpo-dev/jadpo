@@ -22,7 +22,7 @@ const PAGE_DARK: Shade = [0x12, 0x12, 0x12];
 /// The least contrast text may have, a little over WCAG AA's 4.5.
 const READABLE: f64 = 4.6;
 
-type Shade = [u8; 3];
+pub(crate) type Shade = [u8; 3];
 
 /// What is sent after Jadpo's look: the brand's shades, then, for an app
 /// with CSS of its own, every colour and size it may name and that CSS. It is
@@ -205,17 +205,17 @@ fn styles(brand: Shade) -> String {
 
 /// What one brand colour becomes on a light page or a dark one.
 #[derive(Debug)]
-struct Shades {
+pub(crate) struct Shades {
     /// The main button, the text on it, and the button pointed at.
-    button: Shade,
-    on_button: Shade,
+    pub(crate) button: Shade,
+    pub(crate) on_button: Shade,
     hover: Shade,
     /// A link, and a chosen option's mark.
-    mark: Shade,
+    pub(crate) mark: Shade,
 }
 
 impl Shades {
-    fn of(brand: Shade, dark: bool) -> Shades {
+    pub(crate) fn of(brand: Shade, dark: bool) -> Shades {
         let whole = Lch::of(brand);
         let page = if dark { PAGE_DARK } else { PAGE };
         // A pale brand keeps its colour and takes dark text.
@@ -285,7 +285,7 @@ impl Shades {
     }
 }
 
-fn hex([red, green, blue]: Shade) -> String {
+pub(crate) fn hex([red, green, blue]: Shade) -> String {
     format!("#{red:02x}{green:02x}{blue:02x}")
 }
 

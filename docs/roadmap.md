@@ -396,18 +396,29 @@ them to be built without waiting for a look at each (2026-12-28).
   offline is sent after the browser has been closed and opened again, and one
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
-- [ ] **PG24 An app for each phone** `opus · high` **needs a maintainer** to
-  choose which phone comes first, and to agree to what building for it downloads:
-  built: an app is told each page as data, signs someone in by an email's code,
-  and sends its presses and forms. Left: the apps that draw it, with words that
-  differ on a platform. Done when a shop's customer does all they do on a phone,
-  in an app built from the shop's pages alone. Rows: area 22, "Phone apps drawn
-  from an app's pages", "Words that differ on a platform".
-- [ ] **PG25 Other ways to sign in to an app** `opus · high`, after PG24: a
+- [ ] **PG25 Other ways to sign in to an app** `opus · high`: a
   provider and a passkey each start a browser's session now. Left: both give an
   app its token, through what each phone has for them. Done when an app whose only
   way in is a provider signs someone in, and one whose only way is a passkey does.
   Rows: area 22, "Signing in to an app with a provider or a passkey".
+- [ ] **PG26 Words that differ on a phone** `opus · medium`: built: a page's parts
+  differ on a platform, and its words don't. Left: a way to say one of them
+  differently there, such as "Tap" for "Click", in the files that hold the words,
+  falling back to the page's own. Done when a page says one thing on the web and
+  another in the Android app, in each language. Rows: area 22, "Words that differ on
+  a platform".
+- [ ] **PG27 The Android app, further** `opus · high`: built: an app that draws
+  every page, signs in and sends. Left: a link to the site that opens in the app, a
+  component of the app's own in a web view, and a press made offline kept and sent
+  later. Done when a link in an order's email opens that order in the app, and a
+  press made with no connection is done once it is back. Rows: area 22, "A link, a
+  component and an offline press inside the Android app".
+- [ ] **PG28 An app for iPhones** `opus · high` **needs a maintainer** to agree to
+  what building for it needs on the machine: built: the app for Android, from the
+  same data. Left: the same for an iPhone, as `jadpo pages ios` and `phone_apps: {
+  ios: }`. Done when a shop's customer does all they do on an iPhone, in an app built
+  from the shop's pages alone. Rows: area 22, "An app for iPhones drawn from an app's
+  pages".
 
 ## Analytics
 
