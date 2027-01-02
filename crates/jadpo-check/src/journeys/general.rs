@@ -705,12 +705,20 @@ pub fn chosen_at(db: &dyn Db, project: Project, segments: &[Segment]) -> Vec<Str
 
 /// Whether a page can show a field's value beside its name.
 pub(super) fn shown(lookup: &Lookup<'_>, ty: &Ty) -> bool {
-    if let Ty::Named(name) = lookup.structure(ty)
-        && let Some(Def::Enum { variants }) = lookup.def(&name)
+    let held = lookup.structure(ty);
+    if let Ty::Named(name) = &held
+        && let Some(Def::Enum { variants }) = lookup.def(name)
     {
         return variants
             .iter()
             .all(|variant| variant.fields.as_ref().is_none_or(Vec::is_empty));
+    }
+    // A time as a clock reads it, with no zone (area 19).
+    if let Ty::Opaque(name, args) = &held
+        && args.is_empty()
+        && matches!(name.as_str(), "LocalTime" | "LocalDateTime")
+    {
+        return true;
     }
     matches!(
         lookup.representation(ty),

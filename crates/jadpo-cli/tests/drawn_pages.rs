@@ -357,27 +357,27 @@ fn a_time_is_marked_to_be_written_where_its_reader_is() {
         (
             "domains/orders/types/order_view.jadpo",
             "    packed: Bool\n",
-            "    packed: Bool\n    ready_at: Instant\n    ready_on: CalendarDate\n",
+            "    packed: Bool\n    ready_at: Instant\n    ready_on: CalendarDate\n    opens: LocalTime\n    rings: LocalTime?\n    shuts: LocalDateTime\n",
         ),
         (
             "domains/orders/actions/show_order.jadpo",
             "        items: 1200\n",
-            "        items: 1200\n        ready_at: Instant(\"2026-12-04T23:05:00Z\")\n        ready_on: CalendarDate(\"2026-12-04\")\n",
+            "        items: 1200\n        ready_at: Instant(\"2026-12-04T23:05:00Z\")\n        ready_on: CalendarDate(\"2026-12-04\")\n        opens: LocalTime {\n            hour: 9\n            minute: 30\n            second: 0\n        }\n        rings: LocalTime {\n            hour: 7\n            minute: 5\n            second: 20\n        }\n        shuts: LocalDateTime {\n            date: CalendarDate(\"2026-12-05\")\n            time: LocalTime {\n                hour: 17\n                minute: 0\n                second: 0\n            }\n        }\n",
         ),
         (
             "domains/orders/journeys/place_order.jadpo",
             "    stages: Order.stage {\n",
-            "    show: [ready_at, ready_on]\n\n    stages: Order.stage {\n",
+            "    show: [ready_at, ready_on, opens, rings, shuts]\n\n    stages: Order.stage {\n",
         ),
         (
             "domains/orders/translations/en_gb.jadpo",
             "        stages: {\n",
-            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n        }\n        stages: {\n",
+            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n            opens: \"Opens\"\n            rings: \"Rings\"\n            shuts: \"Shuts\"\n        }\n        stages: {\n",
         ),
         (
             "domains/orders/translations/en_us.jadpo",
             "        stages: {\n",
-            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n        }\n        stages: {\n",
+            "        show: {\n            ready_at: \"Ready at\"\n            ready_on: \"Ready on\"\n            opens: \"Opens\"\n            rings: \"Rings\"\n            shuts: \"Shuts\"\n        }\n        stages: {\n",
         ),
     ] {
         let (_, text) = files
@@ -403,6 +403,14 @@ fn a_time_is_marked_to_be_written_where_its_reader_is() {
         html.contains("<dt>Ready on</dt><dd>4 Dec 2026</dd>"),
         "{html}"
     );
+    // Nor does a clock's own time have a zone to write it in.
+    for clock in [
+        "<dt>Opens</dt><dd>09:30</dd>",
+        "<dt>Rings</dt><dd>07:05:20</dd>",
+        "<dt>Shuts</dt><dd>5 December 2026 at 17:00</dd>",
+    ] {
+        assert!(html.contains(clock), "{clock}: {html}");
+    }
     // The page is sent the script that writes it, and only for that.
     assert!(html.contains("<script src=\"/_jadpo/page-"), "{html}");
     let (_dir, root) = project(FILES);

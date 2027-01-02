@@ -128,6 +128,40 @@ fn a_chart_draws_the_numbers_of_a_whole_list() {
 }
 
 #[test]
+fn a_page_shows_a_clocks_own_time() {
+    let clock = "LocalTime {\n            hour: 9\n            minute: 30\n            second: 0\n        }";
+    let dated = format!(
+        "LocalDateTime {{\n            date: \"2026-05-10\"\n            time: {clock}\n        }}"
+    );
+    for (ty, at) in [
+        ("LocalTime", clock),
+        ("LocalTime?", "none"),
+        ("LocalDateTime", &dated),
+    ] {
+        assert_eq!(
+            problems(&[
+                ("    names: List<Text>\n", &format!("    fired_at: {ty}\n")),
+                ("        names: []\n", &format!("        fired_at: {at}\n")),
+                (
+                    "    chart: {\n        across: PotView.dipped_on\n",
+                    "    chart: {\n        across: PotView.fired_at\n",
+                ),
+                (
+                    "    timeline: PotView.steps\n",
+                    "    timeline: PotView.steps\n    show: [fired_at]\n",
+                ),
+                (
+                    "        timeline: \"So far\"\n",
+                    "        timeline: \"So far\"\n        show: {\n            fired_at: \"Fired at\"\n        }\n",
+                ),
+            ]),
+            Vec::<String>::new(),
+            "{ty}"
+        );
+    }
+}
+
+#[test]
 fn both_need_their_words() {
     for (words, key) in [
         ("        timeline: \"So far\"\n", "see_newest.timeline"),
