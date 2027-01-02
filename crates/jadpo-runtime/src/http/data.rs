@@ -1031,12 +1031,15 @@ pub(super) fn signing_in(
     };
     let with = (!with.is_empty()).then(|| {
         let button = |(sends, words): &([(&str, &str); 2], &str)| {
-            json!({
-                "press": "with",
-                "words": words,
-                "look": "secondary",
-                "sends": each(sends, |(name, value)| sent(name, value)),
-            })
+            let needs = sends[0].1 == super::sign_in_page::PASSKEY;
+            held([
+                ("press", json!("with")),
+                ("words", json!(words)),
+                ("look", json!("secondary")),
+                ("sends", each(sends, |(name, value)| sent(name, value))),
+                // What an app that can't ask for one leaves out.
+                ("needs", json!(needs.then_some("passkey"))),
+            ])
         };
         json!({ "kind": "buttons", "buttons": each(with, button) })
     });
@@ -1067,6 +1070,24 @@ pub(super) fn signing_in_with(
     let body = json!({
         "version": 1,
         "leaves_for": address,
+        "comes_back": { "to": to, "sends": each(sends, |(name, value)| sent(name, value)) },
+    });
+    answered.status = 200;
+    answer(&mut answered, &body);
+    answered
+}
+
+/// Tells an app to ask the phone for a passkey, as `asks` says, and what to
+/// send to `to` with the one that someone chooses.
+pub(super) fn signing_in_by_passkey(
+    mut answered: Response,
+    asks: &Json,
+    to: &str,
+    sends: &[(&str, &str)],
+) -> Response {
+    let body = json!({
+        "version": 1,
+        "asks_passkey": asks,
         "comes_back": { "to": to, "sends": each(sends, |(name, value)| sent(name, value)) },
     });
     answered.status = 200;

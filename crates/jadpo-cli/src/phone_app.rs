@@ -488,6 +488,7 @@ mod tests {
         let links = AppLinks {
             application_id: "com.leaf.shop".to_string(),
             certificates: Vec::new(),
+            passkeys: false,
             pages: vec![
                 (Vec::new(), true),
                 (vec![fixed("orders"), fixed("all")], false),

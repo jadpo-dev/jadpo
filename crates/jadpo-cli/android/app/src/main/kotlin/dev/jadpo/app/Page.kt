@@ -131,6 +131,8 @@ sealed interface Answer {
         val token: String?,
         /** What to send once a browser has led back from `leavesFor`. */
         val comesBack: JSONObject? = null,
+        /** What to ask the phone for, when someone signs in with a passkey. */
+        val asksPasskey: JSONObject? = null,
     ) : Answer
 
     /** Someone has to sign in first, at the page at `at`. */
@@ -160,7 +162,8 @@ fun answerOf(status: Int, type: String?, body: String): Answer {
     page.text("sign_in")?.let { if (isHere(it)) return Answer.SignIn(it) }
     val to = page.text("goes_to")
     val leaves = page.text("leaves_for")
-    if (to != null || leaves != null) {
+    val passkey = page.held("asks_passkey")
+    if (to != null || leaves != null || passkey != null) {
         return Answer.Onward(
             to?.takeIf(::isHere),
             leaves?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
@@ -168,6 +171,7 @@ fun answerOf(status: Int, type: String?, body: String): Answer {
             page.yes("signed_out"),
             page.text("token"),
             page.held("comes_back"),
+            passkey,
         )
     }
     return if (page.has("title") || page.has("parts")) Answer.Shown(page, status < 400) else Answer.Failed(Trouble.NO_ANSWER)

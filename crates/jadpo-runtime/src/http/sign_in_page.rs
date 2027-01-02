@@ -9,7 +9,7 @@ use std::sync::Arc;
 use jadpo_std::LocalePlan;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{RouteTable, site_path};
-use jadpo_std::pages::{AppLinks, SIGN_IN, SignInPage, SignInWith};
+use jadpo_std::pages::{AppLinks, SIGN_IN, SignInPage, SignInWith, SignInWithPasskey};
 use serde_json::{Value as Json, json};
 
 use super::data::{self, Platform};
@@ -141,7 +141,8 @@ pub(super) fn for_app(table: &RouteTable, platform: Platform, back: &str) -> Opt
         .email
         .as_ref()
         .is_some_and(|email| email.redeem.is_some());
-    (by_email || with_provider(page, platform)).then(|| address(back, None))
+    (by_email || with_provider(page, platform) || with_passkey(page, platform))
+        .then(|| address(back, None))
 }
 
 /// Whether the app on `platform` can be given a token by a provider, which
@@ -149,6 +150,17 @@ pub(super) fn for_app(table: &RouteTable, platform: Platform, back: &str) -> Opt
 fn with_provider(page: &SignInPage, platform: Platform) -> bool {
     platform == Platform::Android && page.android.is_some()
 }
+
+/// Whether the app on `platform` can sign someone in with a passkey.
+fn with_passkey(page: &SignInPage, platform: Platform) -> bool {
+    platform == Platform::Android && page.passkey.is_some()
+}
+
+/// The way in that is a passkey, where a provider's is its number.
+pub(super) const PASSKEY: &str = "passkey";
+
+/// What an app sends of the passkey someone chose.
+const CREDENTIAL: &str = "credential";
 
 /// What a provider said of a sign-in, which an app sends on with what it kept.
 const SAID: [&str; 3] = ["state", CODE, ERROR];
@@ -286,6 +298,10 @@ pub(super) async fn answer(
         link,
         to_app: asks.is_some(),
         with: asks.is_none_or(|platform| with_provider(page, platform)),
+        passkey: page
+            .passkey
+            .as_ref()
+            .filter(|_| asks.is_some_and(|platform| with_passkey(page, platform))),
         phone: phone(app.table, ctx, request),
         request_id,
     };
@@ -340,6 +356,8 @@ struct At<'a> {
     to_app: bool,
     /// Whether the providers are among the ways in.
     with: bool,
+    /// What signs an app in with a passkey, when it can.
+    passkey: Option<&'a SignInWithPasskey>,
     phone: Option<Phone<'a>>,
     request_id: &'a str,
 }
@@ -428,6 +446,12 @@ impl At<'_> {
         let back = field(RETURN_TO)
             .filter(|path| site_path(path))
             .unwrap_or("/");
+        if let (Some(PASSKEY), Some(ways)) = (field(WITH), self.passkey) {
+            let given = field(BINDING).zip(field(CREDENTIAL).or(field(ERROR)));
+            return self
+                .by_passkey(executor, ctx, request, ways, given, back)
+                .await;
+        }
         if self.to_app && (field(TOKEN).is_some() || (field(WITH).is_some() && !self.with)) {
             return refused(INVALID_REQUEST);
         }
@@ -592,6 +616,81 @@ impl At<'_> {
         Sent::Draw(Box::new((answered, body)))
     }
 
+    /// A passkey route's answer: asked with nothing, or with what was sent and
+    /// the binding a browser has as a cookie.
+    async fn step(
+        &self,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        number: u32,
+        given: Option<(&Json, &str)>,
+    ) -> Response {
+        let Some((mut asked, found)) = call(self.app, &[], number, request, &[]) else {
+            return runtime_failure(ROUTE_NOT_FOUND, self.request_id, None);
+        };
+        asked.body.clear();
+        asked
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("cookie"));
+        let cookie = self.app.table.identity.as_ref();
+        let cookie = cookie.and_then(super::passkeys::binding_cookie);
+        if let Some(((sent, binding), cookie)) = given.zip(cookie) {
+            asked.body = sent.to_string().into_bytes();
+            asked.headers.extend([
+                ("content-type".to_string(), "application/json".to_string()),
+                (
+                    "cookie".to_string(),
+                    format!("{cookie}={}", percent_encode(binding)),
+                ),
+            ]);
+        }
+        crate::boxed(|| limited_request(self.app, executor, ctx, &asked, self.request_id, found))
+            .await
+    }
+
+    /// Asks the app for a passkey, or signs it in with the one someone chose:
+    /// what was `given` is the binding it was asked with and that.
+    async fn by_passkey(
+        &self,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        ways: &SignInWithPasskey,
+        given: Option<(&str, &str)>,
+        back: &str,
+    ) -> Sent {
+        let Some((binding, credential)) = given else {
+            let answered = self.step(executor, ctx, request, ways.options, None).await;
+            let read = read(&answered);
+            let binding = read.get(BINDING).and_then(Json::as_str);
+            if let (Some(asks), Some(binding)) = (read.get("publicKey"), binding) {
+                let sends = [(WITH, PASSKEY), (RETURN_TO, back), (BINDING, binding)];
+                let (asks, page) = (asks.clone(), format!("/{SIGN_IN}"));
+                return Sent::Done(Box::new(data::signing_in_by_passkey(
+                    answered, &asks, &page, &sends,
+                )));
+            }
+            let body = self.ask(back, "", Some(&self.why(&read)), None);
+            return Sent::Draw(Box::new((answered, body)));
+        };
+        // A phone with no passkey to give says so, which reads as one refused.
+        let credential = serde_json::from_str::<Json>(credential)
+            .ok()
+            .filter(Json::is_object)
+            .unwrap_or_else(|| json!({}));
+        let sent = json!({ CREDENTIAL: credential });
+        let answered = self
+            .step(executor, ctx, request, ways.answer, Some((&sent, binding)))
+            .await;
+        let read = read(&answered);
+        if let Some(token) = read.get(TOKEN).and_then(Json::as_str) {
+            return Sent::Done(Box::new(data::signed_in(answered, token, back)));
+        }
+        let body = self.ask(back, "", Some(&self.why(&read)), None);
+        Sent::Draw(Box::new((answered, body)))
+    }
+
     /// Route `number`'s answer to `body`, asked as this browser.
     async fn ran(
         &self,
@@ -657,6 +756,10 @@ impl At<'_> {
                         self.reader.own("page_sign_in_with", &[name])?,
                     ));
                 }
+            }
+            if self.passkey.is_some() {
+                let words = self.reader.own("page_sign_in_passkey", &[])?;
+                with.push((PASSKEY.to_string(), words));
             }
             let with: Vec<_> = with
                 .iter()

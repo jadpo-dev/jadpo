@@ -390,6 +390,40 @@ class PagesTest {
         assertEquals(listOf("/", "/sign-in?return_to=%2Forders"), open())
     }
 
+    private fun asksForPasskey() {
+        answer = {
+            when {
+                it.at == "/orders" && it.headers["authorization"] == null -> 401 to """{"sign_in":"/sign-in?return_to=%2Forders"}"""
+                it.method == "GET" -> 200 to """{"title":"${it.at}","parts":[]}"""
+                "credential=" in it.body -> 200 to """{"token":"new","goes_to":"/orders"}"""
+                "error=" in it.body -> 401 to """{"title":"Sign in","refused":"Try another","parts":[]}"""
+                else -> 200 to
+                    """{"asks_passkey":{"rpId":"shop.test"},"comes_back":{"to":"/sign-in","sends":[{"name":"binding","value":"b"}]}}"""
+            }
+        }
+        pages.begin()
+        pages.open("/orders")
+        pages.send(pages.top!!, "with", listOf("with" to "passkey"))
+        assertEquals("""{"rpId":"shop.test"}""", pages.asksPasskey)
+    }
+
+    @Test
+    fun aPasskeySignsSomeoneIn() {
+        asksForPasskey()
+        pages.withPasskey("""{"id":"a"}""")
+        assertEquals("binding=b&credential=%7B%22id%22%3A%22a%22%7D", got.last { it.method == "POST" }.body)
+        assertEquals("new", keeps.token)
+        assertEquals(listOf("/", "/orders"), open())
+    }
+
+    @Test
+    fun aPhoneWithNoPasskeySaysSo() {
+        asksForPasskey()
+        pages.withPasskey(null)
+        assertNull(keeps.token)
+        assertEquals("Try another", pages.top!!.page!!.text("refused"))
+    }
+
     @Test
     fun aRefusedDialogIsOpenAgain() {
         pages.begin()

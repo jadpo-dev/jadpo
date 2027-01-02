@@ -701,6 +701,7 @@ fn sign_in_with(
         change(&mut asserting);
         ceremonies.finish_sign_in(
             ORIGIN,
+            &[],
             TIMEOUT,
             &state,
             &asserting.answer(key),
@@ -883,8 +884,15 @@ fn the_test_authenticator_gets_the_same_answers_from_both() {
             assert_eq!(read.challenge, challenge_of(&options));
             assert_eq!(read.user_handle.as_deref(), Some(&HANDLE[..]));
             assert_eq!(read.credential_id, stored_now.credential_id);
-            let result =
-                ceremonies.finish_sign_in(ORIGIN, TIMEOUT, &state, &answer, stored_now, HANDLE);
+            let result = ceremonies.finish_sign_in(
+                ORIGIN,
+                &[],
+                TIMEOUT,
+                &state,
+                &answer,
+                stored_now,
+                HANDLE,
+            );
             if let Ok(updated) = &result {
                 *stored_now = updated.clone();
             }

@@ -164,6 +164,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if crate::phone_apps::phone_apps(db, project).android.is_some() {
         out.insert(Feature::PhoneApp);
     }
+    if crate::phone_apps::takes_passkeys(db, project) {
+        out.insert(Feature::PhonePasskey);
+    }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);
     }
@@ -866,7 +869,7 @@ pub fn failure_texts(
 /// The wording of why someone wasn't signed in, for the page they sign in on.
 pub fn sign_in_texts(db: &dyn Db, project: Project) -> Vec<super::failures::FailureText> {
     let on = features(db, project);
-    let ways = [Feature::MagicLink, Feature::Providers].into_iter();
+    let ways = [Feature::MagicLink, Feature::Providers, Feature::Passkey].into_iter();
     texts_of(db, project, &ways.filter(|way| on.contains(way)).collect())
 }
 

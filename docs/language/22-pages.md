@@ -6836,6 +6836,11 @@ and `magic_link:` or `providers:` in its `sign_in:`
 ([Signing in from an app](#signing-in-from-an-app)). `jadpo check` tells you if
 either is missing.
 
+Someone who has a passkey for your site can use it in the app, on Android 14 and
+later. Say what the app is [signed with](#opening-links-in-the-app), and have
+`passkey:` in `sign_in:`. A phone asks your site about that over `https://`, so a
+passkey can't be tried with `jadpo dev`.
+
 A provider's page opens in the phone's browser, which then goes back to the app.
 There is nothing to add at the provider: the address it returns to is
 [the one your site uses](08-identity.md#providers).
@@ -6964,7 +6969,7 @@ came of it. If it was let go of, it says that it may not have been sent.
 ### What the app can't do yet
 
 - Show a notification.
-- Let someone sign in with a passkey.
+- Add a passkey. Someone adds theirs on your site, and can then use it in the app.
 
 ## A page as data
 <!-- topic: page-as-data -->
@@ -7094,6 +7099,21 @@ app is called, because that is how the browser finds it:
 What is in `sends` is known to the app alone, so another app that learns the `code`
 can't sign in with it. A sign-in lasts ten minutes and ends once.
 
+**With a passkey,** the sign-in page has a button that says `"needs": "passkey"`.
+Leave it out if the phone can't ask for one. It is there for an app for Android
+when `sign_in:` has `passkey:` and the app has its
+[`certificates:`](#opening-links-in-the-app):
+
+1. Press the button. The answer has `asks_passkey`, which is what the site asks for,
+   and a `comes_back` as above.
+2. Give `asks_passkey` to the phone's Credential Manager, as JSON. It shows the
+   passkeys the person has for your site.
+3. Send everything in `sends`, and what the phone answered as `credential`, to `to`.
+   If it had none to give, send `error` in its place, and the page says so.
+
+Your server accepts the answer only from an app signed with one of your
+`certificates:`, as it accepts a browser's only from your own site.
+
 The token lasts 30 days. After that, or once it is ended, a page answers 401 with
 `sign_in` again, and the app should forget the token.
 
@@ -7134,8 +7154,10 @@ an `Origin` or a `Sec-Fetch-Site` of another site is refused, whatever it asks f
 
 ### What an app can't do yet
 
-- **Sign in with a passkey,** or with a provider from an iPhone. Where those are the
-  only ways in, `sign_in` isn't there.
+- **Add a passkey.** That needs a browser's session, since a passkey outlives the
+  token that would have added it.
+- **Sign in with a provider or a passkey from an iPhone.** Where a provider is the
+  only way in, `sign_in` isn't there.
 - **Open the email's link.** It opens in the phone's browser, and signs that in.
 - **Be signed in by an action of yours** that calls `sessions.start`. An app is
   sent no session's cookie.
@@ -7344,7 +7366,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | A page as data, for an app that asks | Built. |
 | Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
 | Signing in to the Android app with a provider | Built, in `jadpo dev`, native deployables and Workers. |
-| Signing in to an app with a passkey | Not built yet. |
+| Signing in to the Android app with a passkey | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
 | Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |

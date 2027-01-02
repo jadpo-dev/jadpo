@@ -117,6 +117,7 @@ pub(crate) fn links(db: &dyn Db, project: Project, table: &RouteTable) -> Option
     Some(AppLinks {
         application_id: app.application_id.clone(),
         certificates: app.certificates.clone(),
+        passkeys: jadpo_check::phone_apps::takes_passkeys(db, project),
         pages,
     })
 }

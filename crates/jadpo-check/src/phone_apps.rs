@@ -371,11 +371,25 @@ impl Reader<'_> {
             self.report(
                 "Nobody could sign in from the app",
                 (at, "no `magic_link:` or `providers:` to sign in with"),
-                "An app signs someone in by the code in an email, or through a provider such as Google. It can't use a passkey yet.",
+                "An app signs someone in by the code in an email, or through a provider such as Google.",
                 "Add `magic_link:` or `providers:` to `sign_in:` in `authentication { }`",
             );
         }
     }
+}
+
+/// Whether the Android app signs people in with a passkey. The site knows
+/// the app by its certificates, and gives it a token to keep.
+pub fn takes_passkeys(db: &dyn Db, project: Project) -> bool {
+    let signed = phone_apps(db, project)
+        .android
+        .as_ref()
+        .is_some_and(|app| !app.certificates.is_empty());
+    let identity = crate::identity::identity(db, project);
+    signed
+        && *crate::journeys::signs_in(db, project)
+        && identity.passkeys().is_some()
+        && identity.method(AuthenticationMethod::ApiToken).is_some()
 }
 
 #[cfg(test)]
