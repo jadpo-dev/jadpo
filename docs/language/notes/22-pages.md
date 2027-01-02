@@ -499,13 +499,67 @@ for Richard to confirm.
 | Where it goes | `build/android`, written again each time and never edited. An app someone wants to change by hand is a different product, and would stop being kept up to date. |
 | Whether Jadpo builds it too | No. Android's tools are large and change often, and the project carries Gradle's own small starter, which fetches the rest. |
 | What it is drawn with | Jetpack Compose and Material 3, Google's own. A page then has the phone's questions, menus and way back with nothing to keep up, and is read aloud as other apps are. |
-| What else it is made of | Nothing but those and Kotlin. Pictures, requests and JSON use what every Android phone has, so there is little to update. |
+| What else it is made of | Nothing but those, Kotlin and Google's library for passkeys. Pictures, requests and JSON use what every Android phone has, so there is little to update. |
 | Which phones | Android 8 and later, which is nearly all of them. |
 | Which site it reads | One, fixed as it is built, over `https://`. Only `http://localhost` is let through without, for `jadpo dev`. The token is sent nowhere else, and no redirect is followed. |
 | The version | The minute the commit was made, which the Play Store needs to go up each time, and its date for people to read. |
-| Apps nobody could sign in to | Refused by `jadpo check` when the pages sign people in and there is no `api_token:` or no `magic_link:`. |
+| Apps nobody could sign in to | Refused by `jadpo check` when the pages sign people in and there is no `api_token:`, or neither `magic_link:` nor `providers:`. |
 | What someone types | Kept when a press fails, when they sign in on the way, and when the phone closes the app behind them. |
 | A page that updates by itself | Read again every 10 seconds while it is looked at. A socket would use more of the battery, and needs code of its own. |
 | A table on a narrow screen | A card for each row. |
-| A component of the app's own | A button that opens the page in the browser, until PG27. |
+| A component of the app's own | Shown in its place, as below. |
 | What keeps its colours the web's | A test that compares the app's with `look.css`. |
+
+## Opening links in the Android app (chunk PG27)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| The name | `certificates:` beside `application_id:`, a list of SHA-256s as Google's own tools print them. With none, the app opens no links and the server says nothing about it. |
+| Who tells a phone | The server itself, at `/.well-known/assetlinks.json`, unless the app has a route there. |
+| Which links | Those of the pages the app has. Each page's address is in the app, so a page with a new address needs a new version of it. |
+| The link that signs someone in | Left to the browser. The app signs people in by the code. |
+| A browser that keeps the page | Its sign-in page offers "Open in the app" on an Android phone, as browsers let a press out where they keep a redirect. |
+| Where a link opens | Over what is open in the app, so the way back is to what someone was doing. Back from paying, the order that is open is read again. |
+
+## Signing in to the Android app with a provider (chunk PG25)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where the provider's page opens | In the phone's browser. Google refuses a web view, where an app could read what is typed. |
+| The address the provider returns to | The site's own, so nothing is registered a second time. The site's page then opens the app. |
+| How the browser opens the app | By its `application_id:`, as `com.leaf.shop://signed-in`. Unlike a link to the site it needs no `certificates:`, and works with `jadpo dev`. |
+| Another app that takes that address | Gets a code it can't use. Only the app that began a sign-in holds what ends it, which never goes through the browser. |
+| A browser that ends an app's sign-in, or an app a browser's | Refused, both ways. |
+| If the phone closes the app meanwhile | It still works: what ends the sign-in is kept locked, as the token is. |
+| Why a sign-in failed | The language files' words, on the web too, where it said only "This page can't be shown." |
+| An iPhone | Offered no provider until there is an app for it. |
+
+## Signing in to the Android app with a passkey (chunk PG25)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What it needs | `passkey:` in `sign_in:` and the app's `certificates:`. There is nothing else to say. |
+| How the phone is asked | Google's `androidx.credentials`, which shows the phone's own sheet with whichever password managers someone has. |
+| Which phones | Android 14 and later. Before that it needs Google's own services on the phone and a second library. An older phone isn't shown the button, and `passkey:` always has `magic_link:` beside it. |
+| Whose answers are accepted | Only an app's signed with one of `certificates:`, for a sign-in an app began, and only the site's for one a browser began. |
+| Adding a passkey in the app | Not offered: an API token can't add one, as before. |
+| A phone with none to give | Said as for a passkey that is refused, which offers the email. |
+
+## Components and offline presses in the Android app (chunk PG27)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a component is shown | In a web view that holds the component alone, as the server draws it. The title, questions and buttons around it stay the phone's. |
+| Who sends its calls | The app. The web view is given no token, keeps no cookie and opens no other page. |
+| A picture in it that needs someone signed in | Not shown, since the web view is nobody. |
+| When a kept press is sent | As soon as the phone says there is a connection, with the app closed too. Not after the phone has been restarted, until the app is next open. |
+| Where it is kept | On the phone, locked by the key that locks the token. |
+| How long, and whose | As on the web: 7 days, or 20 hours with nobody signed in, and let go of when that changes. |

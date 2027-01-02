@@ -2869,7 +2869,8 @@ the stage, and one `Instant` or `CalendarDate`, when it was. Anything else is
 `chart:` draws a number from every row a page lists, `up:`, against what each is
 of, `across:`.
 
-- **A date or a time makes a line,** in the order of time and spaced by it.
+- **A date or a time makes a line,** in the order of time and spaced by it. A
+  `LocalTime` is a place in one day.
   Anything else makes a bar for each row, in the order of the list.
 - **`up:` is a whole number, a `Decimal`, `Money` or a `Duration`.** Nought is
   always on the chart, so no difference looks larger than it is. A row with
@@ -5493,6 +5494,9 @@ writes it again in the reader's own, as "5 December 2026 at 08:05 GMT+9". Either
 way it names the zone. These stay as they were sent:
 
 - **A `CalendarDate`,** which is the same day everywhere.
+- **A `LocalTime` or a `LocalDateTime`,** which is what a clock there reads,
+  such as when a shop opens: "09:30", or "4 December 2026 at 09:30", with no
+  zone. Its seconds are shown only when it has some.
 - **A time inside a sentence or a choice,** such as "Come back at {ready_at}",
   which says UTC. Show the time in `show:` when its reader's own matters.
 
@@ -6826,10 +6830,20 @@ published**. Everything else comes from what you have already said:
 | Its menu, search and languages | [`site:`](#a-header-and-footer) |
 | What it says itself, such as "Try again" | [Jadpo's own words](10-configuration-and-time.md#jadpos-and-packages-text), or yours in their place. In a language Jadpo has no words for, `jadpo check` lists the ones to write. |
 
-If your pages ask people to sign in, the app does it with the code in an email. That
-needs `magic_link:` and `api_token: {}` in `authentication { }`
+If your pages ask people to sign in, the app does it with the code in an email, or
+with a provider such as Google. That needs `api_token: {}` in `authentication { }`,
+and `magic_link:` or `providers:` in its `sign_in:`
 ([Signing in from an app](#signing-in-from-an-app)). `jadpo check` tells you if
 either is missing.
+
+Someone who has a passkey for your site can use it in the app, on Android 14 and
+later. Say what the app is [signed with](#opening-links-in-the-app), and have
+`passkey:` in `sign_in:`. A phone asks your site about that over `https://`, so a
+passkey can't be tried with `jadpo dev`.
+
+A provider's page opens in the phone's browser, which then goes back to the app.
+There is nothing to add at the provider: the address it returns to is
+[the one your site uses](08-identity.md#providers).
 
 ### Trying it
 
@@ -6863,6 +6877,66 @@ Build it with `./gradlew bundleRelease`, and sign it with a key of your own, as
 commit you build from is a later version than the one before, which the Play Store
 asks for.
 
+### Opening links in the app
+
+A link to one of your pages, in an email or a message, can open in the app. So can
+the page a payment site sends people back to. Say what the app is signed with:
+
+```jadpo check project=android-links file=app.jadpo
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+            certificates: [
+                "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+            ]
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=android-links file=domains/shop/translations/en_gb.jadpo hidden
+translations {
+    welcome: "Welcome"
+}
+```
+
+```jadpo check project=android-links file=domains/shop/pages/welcome.jadpo hidden
+/// Where everyone starts.
+page Welcome {
+    path: /
+}
+```
+
+`certificates:` is the SHA-256 of each certificate the app is signed with. It is no
+secret. Anyone can sign an app that says it is yours, and this is how a phone knows
+which one is. List each that applies:
+
+| The app comes from | Its SHA-256 is |
+|---|---|
+| The Play Store | In the Play Console, under app signing. Google signs what it hands out, so this isn't the key you upload with. |
+| `./gradlew installDebug`, on your own phone | Printed by `./gradlew signingReport` in `build/android` |
+
+Then run `jadpo pages android` again, and deploy. Your server tells phones about the
+app at `/.well-known/assetlinks.json`, which needs no route of yours. A phone reads
+it when the app is installed, so deploy first.
+
+- Only the pages the app has open in it. One that is
+  [only on the web](#on-phones-and-the-web) opens in the browser, and so does
+  the link that signs someone in, which is for the browser that asked for it.
+- A browser sometimes keeps a page it was sent to, and that browser may not be signed
+  in. On an Android phone, its sign-in page then starts with **Open in the app**,
+  which goes straight to the page they came for. With no app on the phone, it opens
+  the Play Store.
+- `http://localhost` can't be checked by a phone, so there it asks each time which app
+  to use.
+
 ### What is different on a phone
 
 | On the web | In the app |
@@ -6872,7 +6946,8 @@ asks for.
 | A map | The places, each opened in the phone's own map app |
 | A link to another site, or a button that [leaves for one](#leaving-for-another-site) | Opens in the phone's browser, over the app. The page is read again when they close it. |
 | A page that [updates by itself](#pages-that-update-by-themselves) | Is read again every 10 seconds while it is open |
-| A [component of your own](#an-apps-own-components) | A button that opens the page in the browser |
+| A [component of your own](#an-apps-own-components) | The same component, in its place on the page |
+| A press [with no connection](#pressing-with-no-connection), for a button with `keep_offline: true` | Is kept, and sent once the phone has a connection again, with the app closed too |
 | Your `app.css` and the parts you draw yourself | Drawn the phone's way, in your brand colour |
 
 To leave a page out of the app, or change part of one,
@@ -6882,15 +6957,19 @@ Someone stays signed in for 30 days. What signs them in is locked by a key the p
 never lets out, goes to your site alone, and is in no backup. If the phone loses its
 connection, the app says so and keeps what they have typed.
 
+A component of your own is shown as the web has it, with your `app.css`, and its
+calls are sent by the app. It is never given what signs someone in, so a picture in it
+that only someone signed in may see isn't shown. A question of a form that
+[a component draws](#drawing-a-question-yourself) is asked the phone's way.
+
+What is kept for later belongs to whoever pressed it, for as long as
+[on the web](#pressing-with-no-connection). The app says that it is waiting, and what
+came of it. If it was let go of, it says that it may not have been sent.
+
 ### What the app can't do yet
 
-- Keep a press made with no connection and send it later: `keep_offline:` does
-  nothing there.
-- Open from a link to your site in an email or a message. Those open in the browser.
-  A payment site sends people to your site the same way once they have paid, where
-  the browser may ask them to sign in. Their order is right in the app as soon as they
-  close the browser, and a line on the page saying so helps.
 - Show a notification.
+- Add a passkey. Someone adds theirs on your site, and can then use it in the app.
 
 ## A page as data
 <!-- topic: page-as-data -->
@@ -6957,8 +7036,16 @@ What says nothing is left out, so a name that isn't there means no, none or empt
 | `at` | Beside a time: the moment itself, for the app to write in the reader's own time zone |
 
 **A component of your own isn't words or buttons,** so an app can't draw it. It is
-marked `"web_view": true`, with its name and the data it is `given`, for the app to
-show in a web view. A card, a row or a price you draw yourself is sent as its
+marked `"web_view": true`, with its name and the data it is `given`. Its `document` is
+the component by itself as HTML, for the app to show in a web view at the page's own
+address. A script in it can send nothing by itself. It hands each call to
+`window.jadpoApp` on Android, or to the message handler `jadpoApp` on an iPhone, as
+JSON with `call`, `sent`, `key` and `number`. The app sends the first three to the
+page's address as `_call`, `_sent` and `_key`, and then runs `jadpo.answer(number, got)`
+in the web view. `got` holds the `status`, the answer's `json`, and `unsettled: true` if
+the answer had the header `jadpo-unsettled`. It is `null` when none came back.
+
+A card, a row or a price you draw yourself is sent as its
 values, with `drawn_by` and the component's name, and an app may draw those as it
 draws any other.
 
@@ -6969,8 +7056,9 @@ instead, and sends it with each request as `Authorization: Bearer <token>`. Keep
 where the phone keeps secrets: the Keychain on an iPhone, or a file locked by a key
 from Android's Keystore.
 
-An app signs someone in by the code in an email. That needs `api_token: {}` and
-`magic_link:` in `authentication.jadpo`. If an API your pages call lists its
+An app signs someone in by the code in an email, or with a provider. That needs
+`api_token: {}` in `authentication.jadpo`, and `magic_link:` or `providers:` in its
+`sign_in:`. If an API your pages call lists its
 `authentication:`, it has to list `api_token` too.
 
 The sign-in page is a page like any other, so an app that can draw a form can
@@ -6986,6 +7074,45 @@ already draw it:
 
 A wrong address or code answers with the page again and why, as it does in a
 browser. The limits on codes and emails are the same too.
+
+**With a provider,** such as Google, the sign-in page has a button in `buttons`.
+Only an app for Android is offered one, and only when `application_id:` says what the
+app is called, because that is how the browser finds it:
+
+1. Press the button. The answer has where to go, and what will end the sign-in:
+
+```json
+{
+  "version": 1,
+  "leaves_for": "https://accounts.google.com/…",
+  "comes_back": { "to": "/sign-in", "sends": [{ "name": "binding", "value": "…" }] }
+}
+```
+
+2. Keep `comes_back` where the token is kept, and open `leaves_for` in the phone's
+   browser, never in a web view of the app's own. Google refuses those.
+3. The browser opens the app at `com.leaf.shop://signed-in?state=…&code=…`, by its
+   `application_id:`. It has `error` in place of `code` if they were turned away.
+4. Send everything in `sends`, with that `state` and `code` or `error`, to `to`. The
+   answer is the token, as above, or the sign-in page and why.
+
+What is in `sends` is known to the app alone, so another app that learns the `code`
+can't sign in with it. A sign-in lasts ten minutes and ends once.
+
+**With a passkey,** the sign-in page has a button that says `"needs": "passkey"`.
+Leave it out if the phone can't ask for one. It is there for an app for Android
+when `sign_in:` has `passkey:` and the app has its
+[`certificates:`](#opening-links-in-the-app):
+
+1. Press the button. The answer has `asks_passkey`, which is what the site asks for,
+   and a `comes_back` as above.
+2. Give `asks_passkey` to the phone's Credential Manager, as JSON. It shows the
+   passkeys the person has for your site.
+3. Send everything in `sends`, and what the phone answered as `credential`, to `to`.
+   If it had none to give, send `error` in its place, and the page says so.
+
+Your server accepts the answer only from an app signed with one of your
+`certificates:`, as it accepts a browser's only from your own site.
 
 The token lasts 30 days. After that, or once it is ended, a page answers 401 with
 `sign_in` again, and the app should forget the token.
@@ -7027,8 +7154,10 @@ an `Origin` or a `Sec-Fetch-Site` of another site is refused, whatever it asks f
 
 ### What an app can't do yet
 
-- **Sign in with a provider or a passkey.** What those start is a browser's
-  session. Where they are the only ways in, `sign_in` isn't there.
+- **Add a passkey.** That needs a browser's session, since a passkey outlives the
+  token that would have added it.
+- **Sign in with a provider or a passkey from an iPhone.** Where a provider is the
+  only way in, `sign_in` isn't there.
 - **Open the email's link.** It opens in the phone's browser, and signs that in.
 - **Be signed in by an action of yours** that calls `sessions.start`. An app is
   sent no session's cookie.
@@ -7236,10 +7365,12 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, drawn on the web, and sent to an app as data. |
 | A page as data, for an app that asks | Built. |
 | Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
-| Signing in to an app with a provider or a passkey | Not built yet. |
+| Signing in to the Android app with a provider | Built, in `jadpo dev`, native deployables and Workers. |
+| Signing in to the Android app with a passkey | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
+| Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |
-| A link, a component and an offline press inside the Android app | Not built yet. |
+| A component and an offline press inside the Android app | Built. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |

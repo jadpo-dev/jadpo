@@ -1,11 +1,10 @@
 package dev.jadpo.app
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -44,6 +43,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,15 +73,14 @@ import org.json.JSONObject
 
 /** What outlives the screen being turned. */
 class Held(app: android.app.Application) : AndroidViewModel(app) {
-    private val keeps = Kept(app)
-    private val site = Site(BuildConfig.SITE, keeps) {
-        val all = app.resources.configuration.locales
-        (0 until all.size()).joinToString { at ->
-            all[at].toLanguageTag() + if (at == 0) "" else ";q=0.${(10 - at).coerceAtLeast(1)}"
-        }
+    private val shared = Shared.of(app)
+    val pictures = Pictures(shared.site)
+    val pages = Pages(shared.site, shared.keeps, BuildConfig.START, viewModelScope, Dispatchers.IO, shared.waiting)
+
+    override fun onCleared() {
+        // What is sent from now on is told when the app is next open.
+        shared.waiting.heard = null
     }
-    val pictures = Pictures(site)
-    val pages = Pages(site, keeps, BuildConfig.START, viewModelScope, Dispatchers.IO)
 }
 
 class MainActivity : ComponentActivity() {
@@ -91,8 +90,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         savedInstanceState?.getString(OPEN)?.let(held.pages::again)
+        // One the phone opens again is as it was left, whatever first opened it.
+        if (savedInstanceState == null) follow(intent)
         held.pages.begin()
-        setContent { Whole(held.pages, held.pictures, ::leave) }
+        setContent { Whole(held.pages, held.pictures, ::openOutside) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    private fun follow(intent: Intent?) {
+        intent?.getStringExtra(LINK)?.takeIf(::isHere)?.let(held.pages::arrive)
+        intent?.getStringExtra(SAID)?.let(held.pages::signedIn)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -101,21 +112,13 @@ class MainActivity : ComponentActivity() {
         held.pages.kept().takeIf { it.length < 100_000 }?.let { outState.putString(OPEN, it) }
     }
 
-    /** Opens `to` in whatever app the phone has for it. */
-    private fun leave(to: String) {
-        try {
-            val asked = Intent(Intent.ACTION_VIEW, Uri.parse(to))
-            // A browser then opens over the app, with a cross that leads back to it.
-            if (to.startsWith("http")) asked.putExtras(Bundle().apply { putBinder(TAB, null) })
-            startActivity(asked)
-        } catch (_: ActivityNotFoundException) {
-            // There is nothing on the phone to open it with.
-        }
-    }
+    companion object {
+        /** The address on the site that a link opened the app at. */
+        const val LINK = "link"
 
-    private companion object {
-        const val OPEN = "open"
-        const val TAB = "android.support.customtabs.extra.SESSION"
+        /** What a provider said of a sign-in, as its page led back with it. */
+        const val SAID = "said"
+        private const val OPEN = "open"
     }
 }
 
@@ -132,9 +135,11 @@ private fun Whole(pages: Pages, pictures: Pictures, leave: (String) -> Unit) {
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             // Something may have happened since, such as paying on another site.
             if (before) pages.top?.let { pages.read(it, quiet = true) }
+            pages.flush()
             before = true
             while (true) {
                 delay(AGAIN)
+                pages.flush()
                 pages.top?.let { if (it.page?.has("live") == true && !it.loading) pages.read(it, quiet = true) }
             }
         }
@@ -145,6 +150,13 @@ private fun Whole(pages: Pages, pictures: Pictures, leave: (String) -> Unit) {
             leave(it)
         }
     }
+    val activity = LocalActivity.current
+    LaunchedEffect(pages.asksPasskey) {
+        pages.asksPasskey?.let { asks ->
+            if (activity != null) askForPasskey(activity, asks, pages::withPasskey)
+            pages.asksPasskey = null
+        }
+    }
     Look(page?.text("language"), page?.yes("right_to_left")) {
         CompositionLocalProvider(LocalPictures provides pictures) {
             BackHandler(pages.open.size > 1) { pages.back() }
@@ -153,6 +165,13 @@ private fun Whole(pages: Pages, pictures: Pictures, leave: (String) -> Unit) {
                 pages.done?.let {
                     bar.showSnackbar(it)
                     pages.done = null
+                }
+            }
+            val missed = words(R.string.app_not_sent)
+            LaunchedEffect(pages.waiting.missed) {
+                if (pages.waiting.missed) {
+                    pages.waiting.told()
+                    pages.done = missed
                 }
             }
             val site = page?.held("site")
@@ -269,7 +288,6 @@ private fun Item(link: JSONObject, weight: FontWeight?, press: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Shown(pages: Pages, entry: Entry, inside: PaddingValues) {
     val page = entry.page
@@ -285,6 +303,7 @@ private fun Shown(pages: Pages, entry: Entry, inside: PaddingValues) {
                 CircularProgressIndicator(Modifier.semantics { contentDescription = says })
             } else {
                 Text(saying(trouble))
+                if (pages.waiting.all.isNotEmpty()) Hint(words(R.string.app_waiting))
                 Pressed(words(R.string.app_try_again), "secondary", fill = false) { pages.read(entry) }
                 if (trouble == Trouble.TOO_OLD) Plain(words(R.string.app_open_browser)) { pages.outside(entry.at) }
             }
@@ -292,6 +311,18 @@ private fun Shown(pages: Pages, entry: Entry, inside: PaddingValues) {
         return
     }
     val doing = Doing(pages, entry)
+    val owns = remember(entry) { Owns() }
+    DisposableEffect(owns) { onDispose(owns::end) }
+    LaunchedEffect(page) { owns.only(documents(page)) }
+    CompositionLocalProvider(LocalOwns provides owns) { Drawn(doing, page, inside) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Drawn(doing: Doing, page: JSONObject, inside: PaddingValues) {
+    val pages = doing.pages
+    val entry = doing.entry
+    val trouble = entry.trouble
     PullToRefreshBox(
         isRefreshing = entry.loading,
         onRefresh = { pages.read(entry) },
@@ -311,10 +342,19 @@ private fun Shown(pages: Pages, entry: Entry, inside: PaddingValues) {
                     item { Notices(notices, pages) }
                 }
             }
-            if (trouble != null) {
+            if (pages.waiting.all.isNotEmpty()) {
                 item {
                     Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-                        Alert(saying(trouble))
+                        Hint(words(R.string.app_waiting))
+                    }
+                }
+            }
+            // What was refused in a dialog is said there.
+            val refused = page.text("refused").takeIf { entry.asking == null }
+            if (trouble != null || refused != null) {
+                item {
+                    Box(Modifier.padding(horizontal = 20.dp).padding(bottom = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+                        Alert(if (trouble != null) saying(trouble) else refused ?: "")
                     }
                 }
             }

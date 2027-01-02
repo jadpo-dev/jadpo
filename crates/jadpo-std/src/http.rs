@@ -728,6 +728,10 @@ pub struct PasskeyPlan {
     /// device lists a new passkey under (chunk 5.5z2). `None` without
     /// magic links, when the subject is listed instead.
     pub address: Option<String>,
+    /// The SHA-256 of each certificate the application's Android app is
+    /// signed with, `14:6D:…`, which a passkey's answer there names in place
+    /// of the site. Empty when the app can't sign in with one.
+    pub app_certificates: Vec<String>,
 }
 
 /// The routes `sign_in: { magic_link: }` generates (area 8, "Magic
@@ -1842,6 +1846,10 @@ pub fn builtin_object_fields(name: &str) -> Option<&'static [(&'static str, crat
 
 /// What an API token starts with, before its 64 hexadecimal digits.
 pub const API_TOKEN_PREFIX: &str = "jadpo_token_";
+
+/// What an Android app's origin starts with, before the SHA-256 of the
+/// certificate it is signed with.
+pub const ANDROID_ORIGIN: &str = "android:apk-key-hash:";
 
 /// What a service key starts with, before its 64 hexadecimal digits.
 pub const SERVICE_KEY_PREFIX: &str = "jadpo_key_";
@@ -2959,6 +2967,10 @@ pub struct RouteTable {
     /// from the web's.
     #[serde(default)]
     pub apps: Vec<AppPages>,
+    /// The app for Android that links to the site open in (area 22, "Opening
+    /// links in the app"; chunk PG27), when it says what it is signed with.
+    #[serde(default)]
+    pub android: Option<crate::pages::AppLinks>,
 }
 
 /// What of a [`RouteTable`] is its pages', as one platform has them.

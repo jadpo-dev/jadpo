@@ -160,6 +160,12 @@ impl Planner<'_> {
                     address: identity
                         .magic_links()
                         .and_then(|magic| self.address_lookup(user?, &magic.address)),
+                    app_certificates: {
+                        let app = jadpo_check::phone_apps::phone_apps(db, project);
+                        let takes = jadpo_check::phone_apps::takes_passkeys(db, project);
+                        let app = app.android.as_ref().filter(|_| takes);
+                        app.map_or_else(Vec::new, |app| app.certificates.clone())
+                    },
                 })
             }),
             magic_links: identity.magic_links().and_then(|magic| {

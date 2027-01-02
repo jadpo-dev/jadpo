@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use jadpo_diag::{Diagnostic, rule};
 use jadpo_plan::phone_app::AndroidApp;
+use jadpo_std::pages::{AppLinks, PageSegment};
 use jadpo_term::{Block, Fact, Json, Outcome, Screen};
 
 use crate::run::{Call, Reply, Text};
@@ -43,6 +44,7 @@ const LEFT: [&str; 6] = [
 ];
 
 const ICON: &str = "app/src/main/res/drawable/app_icon.xml";
+const MANIFEST: &str = "app/src/main/AndroidManifest.xml";
 const PICTURE: &str = "app/src/main/res/drawable-nodpi/app_picture.png";
 
 fn arguments(
@@ -226,13 +228,87 @@ fn files(app: &AndroidApp, site: &str, made: Option<i64>) -> BTreeMap<String, Ve
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\">\n{front}</adaptive-icon>\n"
     );
     out.insert(ICON.to_string(), icon.into_bytes());
+    if let Some(bytes) = out.get_mut(MANIFEST) {
+        let links = app.links.iter().map(|links| opener(links, site));
+        let back = app.with_provider.then(|| BACK.to_string());
+        let opener = opening(&links.chain(back).collect::<String>());
+        *bytes = String::from_utf8_lossy(bytes)
+            .replace("        <!-- links -->\n", &opener)
+            .into_bytes();
+    }
+    let links = app.links.iter().flat_map(|links| &links.pages);
+    let links: Vec<String> = links
+        .map(|(path, has)| format!("{}{}", if *has { '+' } else { '-' }, address(path, "{}")))
+        .collect();
     let (code, name) = version(made);
     let own = format!(
-        "# Written by `jadpo pages android`, which writes it again each time.\napplication_id={}\nversion_code={code}\nversion_name={name}\nsite={site}\nstart={}\n",
-        app.application_id, app.start,
+        "# Written by `jadpo pages android`, which writes it again each time.\napplication_id={}\nversion_code={code}\nversion_name={name}\nsite={site}\nstart={}\nlinks={}\n",
+        app.application_id,
+        app.start,
+        links.join(" "),
     );
     out.insert("jadpo.properties".to_string(), own.into_bytes());
     out
+}
+
+/// The address `path` is of, with `blank` for each placeholder.
+fn address(path: &[PageSegment], blank: &str) -> String {
+    let parts = path.iter().map(|segment| match segment {
+        PageSegment::Fixed(text) => text.as_str(),
+        PageSegment::Param(_) => blank,
+    });
+    format!("/{}", parts.collect::<Vec<_>>().join("/"))
+}
+
+/// What the manifest says a browser leads back to once a provider has signed
+/// someone in. The address is the app's own name, which the link names too.
+const BACK: &str = "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"${applicationId}\" android:host=\"signed-in\" />\n            </intent-filter>\n";
+
+/// What the manifest says is opened from outside the app, by each of `filters`.
+fn opening(filters: &str) -> String {
+    if filters.is_empty() {
+        return String::new();
+    }
+    format!(
+        "        <activity\n            android:name=\".LinkActivity\"\n            android:excludeFromRecents=\"true\"\n            android:exported=\"true\"\n            android:taskAffinity=\"\"\n            android:theme=\"@android:style/Theme.NoDisplay\">\n{filters}        </activity>\n"
+    )
+}
+
+/// What the manifest says opens the links to `site`: each page's address, as
+/// Android matches one. Only a site on the web can be asked whether it has
+/// this app, which `autoVerify` does when the app is installed.
+fn opener(links: &AppLinks, site: &str) -> String {
+    let (scheme, host) = site.split_once("://").unwrap_or(("https", site));
+    let (host, port) = host.split_once(':').unwrap_or((host, ""));
+    let verify = match scheme {
+        "https" => " android:autoVerify=\"true\"",
+        _ => "",
+    };
+    let port = match port {
+        "" => String::new(),
+        port => format!(" android:port=\"{port}\""),
+    };
+    let paths: String = links
+        .pages
+        .iter()
+        .filter(|(_, has)| *has)
+        .map(|(path, _)| {
+            let blank = path
+                .iter()
+                .any(|part| matches!(part, PageSegment::Param(_)));
+            let (name, path) = match blank {
+                true => ("pathPattern", address(path, ".*")),
+                false => ("path", address(path, "")),
+            };
+            format!(
+                "                <data android:{name}=\"{}\" />\n",
+                quoted(&path)
+            )
+        })
+        .collect();
+    format!(
+        "            <intent-filter{verify}>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"{scheme}\" />\n                <data android:host=\"{host}\"{port} />\n{paths}            </intent-filter>\n"
+    )
 }
 
 /// What tells a later version from this one, and what people are shown: the
@@ -401,6 +477,45 @@ mod tests {
             "http://localhost.example.com",
         ] {
             assert_eq!(site(given), None, "{given}");
+        }
+    }
+
+    /// An opener names the app's own pages and no other.
+    #[test]
+    fn only_the_apps_pages_open_in_it() {
+        let fixed = |text: &str| PageSegment::Fixed(text.to_string());
+        let blank = || PageSegment::Param("id".to_string());
+        let links = AppLinks {
+            application_id: "com.leaf.shop".to_string(),
+            certificates: Vec::new(),
+            passkeys: false,
+            pages: vec![
+                (Vec::new(), true),
+                (vec![fixed("orders"), fixed("all")], false),
+                (vec![fixed("orders"), blank()], true),
+            ],
+        };
+        let all = opener(&links, "https://shop.example.com:8443");
+        for line in [
+            "android:autoVerify=\"true\"",
+            "android:host=\"shop.example.com\" android:port=\"8443\"",
+            "android:path=\"/\"",
+            "android:pathPattern=\"/orders/.*\"",
+        ] {
+            assert!(all.contains(line), "{line}: {all}");
+        }
+        assert!(!all.contains("/orders/all"), "{all}");
+        assert!(!opener(&links, "http://localhost:3000").contains("autoVerify"));
+        for (address, opens) in [
+            ("/", true),
+            ("/orders/all", false),
+            ("/orders/7?paid=1", true),
+            ("/orders/", false),
+            ("/orders", false),
+            ("/orders/7/more", false),
+            ("orders/7", false),
+        ] {
+            assert_eq!(links.opens(address), opens, "{address}");
         }
     }
 

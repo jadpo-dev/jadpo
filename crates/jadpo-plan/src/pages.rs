@@ -22,8 +22,8 @@ use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
 use jadpo_std::http::{
-    AppPages, Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable,
-    Run,
+    AppPages, Codec, CodecId, IdentityPlan, MagicLinkStep, PasskeyStep, PrincipalKind,
+    ProviderStep, RouteTable, Run,
 };
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageAtOnce, PageBasket, PageBecomes,
@@ -32,7 +32,7 @@ use jadpo_std::pages::{
     PageLink, PageLinkCount, PageList, PageMaps, PageNeed, PageOpens, PagePerson, PagePhoto,
     PagePhotos, PagePicture, PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection,
     PageSegment, PageSite, PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords,
-    SITE_ICONS, SignInByEmail, SignInPage,
+    SITE_ICONS, SignInByEmail, SignInPage, SignInWith, SignInWithPasskey,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -167,6 +167,7 @@ impl Pages<'_> {
             table.pictures.clear();
             return;
         }
+        table.android = crate::phone_app::links(db, project, table);
         table.maps = maps(db, project, table);
         table.keeps = keeps(db, project, table);
         table.files = files(db, project);
@@ -185,7 +186,11 @@ impl Pages<'_> {
     fn on(&self, table: &RouteTable, platform: Platform) -> AppPages {
         let (db, project) = (self.db, self.project);
         let (pages, forms) = pages(self, table, platform);
-        let sign_in = sign_in(table, self.identity, &pages, &forms);
+        let app = jadpo_check::phone_apps::phone_apps(db, project)
+            .android
+            .as_ref()
+            .map(|app| app.application_id.clone());
+        let sign_in = sign_in(table, self.identity, &pages, &forms, app.as_deref());
         let refusals = refusals(
             db,
             project,
@@ -605,6 +610,7 @@ fn sign_in(
     identity: Option<&IdentityPlan>,
     pages: &[PagePlan],
     forms: &[PageForm],
+    app: Option<&str>,
 ) -> Option<SignInPage> {
     let needs = |number: u32| {
         table
@@ -636,17 +642,20 @@ fn sign_in(
         })
     });
     let named = identity.providers.iter().flat_map(|plan| &plan.providers);
-    let providers: Vec<(String, u32)> = (0u32..)
+    let providers: Vec<SignInWith> = (0u32..)
         .zip(named)
         .filter_map(|(at, provider)| {
-            let start = runs(&Run::Provider(at, ProviderStep::Start))?;
-            Some((company(&provider.name), start))
+            Some(SignInWith {
+                name: company(&provider.name),
+                start: runs(&Run::Provider(at, ProviderStep::Start))?,
+                callback: runs(&Run::Provider(at, ProviderStep::Callback))?,
+            })
         })
         .collect();
     let first = email
         .as_ref()
         .map(|email| email.ask)
-        .or_else(|| providers.first().map(|(_, start)| *start))?;
+        .or_else(|| providers.first().map(|with| with.start))?;
     Some(SignInPage {
         api: table
             .apis
@@ -654,6 +663,19 @@ fn sign_in(
             .name
             .clone(),
         email,
+        android: app
+            .filter(|_| identity.api_tokens && !providers.is_empty())
+            .map(str::to_string),
+        passkey: identity
+            .passkeys
+            .as_ref()
+            .filter(|passkeys| !passkeys.app_certificates.is_empty())
+            .and_then(|_| {
+                Some(SignInWithPasskey {
+                    options: runs(&Run::Passkey(PasskeyStep::SignInOptions))?,
+                    answer: runs(&Run::Passkey(PasskeyStep::SignIn))?,
+                })
+            }),
         providers,
     })
 }
@@ -699,8 +721,16 @@ fn refusals(
             Some(table.apis.get(route.api as usize)?.name.as_str())
         })
         .collect();
-    texts(db, project)
-        .into_iter()
+    let mut all = texts(db, project);
+    if let Some(sign_in) = sign_in {
+        let held = all.entry(sign_in.api.clone()).or_default();
+        for text in jadpo_check::translations::jadpo::sign_in_texts(db, project) {
+            if !held.iter().any(|seen| seen.code == text.code) {
+                held.push(text);
+            }
+        }
+    }
+    all.into_iter()
         .filter(|(api, _)| {
             pages.iter().any(|page| page.api == *api)
                 || forms.iter().any(|form| form.api == *api)

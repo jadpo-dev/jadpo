@@ -4002,7 +4002,14 @@ every page: it takes off the session's cookies and turns a 303 into `goes_to` or
 `leaves_for`. `identity::sent_from_here` lets a request with no `Origin` through
 only for an app, and a route's own check of a cookie session is untouched. In
 `crates/jadpo-cli/tests/`, `phone_apps.rs` is such an app: it sends only what it
-was told to, and does all a shop's customer does.
+was told to, and does all a shop's customer does. A provider's sign-in (chunk PG25)
+runs through its own two routes: a `state` that starts with `app-` was begun by an
+app, which is given the binding a browser has as a cookie. The callback in a browser
+then only leads to the app (`back_in_app`), and `ended` runs it again as the app, for
+a token. `dev_provider_sign_in.rs` is the app there. A passkey runs through its
+own two routes too: `PasskeyPlan::app_certificates` says whose answers are taken from
+an app, by the origin Android gives one (`ANDROID_ORIGIN`), and `phone_apps.rs` signs
+in with one.
 
 **An app for Android** (area 22, "An app for Android"; chunk PG24).
 `crates/jadpo-cli/android/` is a whole Android project that draws any page from its
@@ -4015,7 +4022,14 @@ writes both to `build/android`. Jadpo's words for it are the messages of
 `Feature::PhoneApp`. Proved by the project's own unit tests, which
 `.github/workflows/android.yml` runs when it changes, and by
 `crates/jadpo-cli/tests/pages_android.rs`. What an app sends and is told is proved
-by `phone_apps.rs` there.
+by `phone_apps.rs` there. Links that open in the app (chunk PG27) are
+`RouteTable::android`, an `AppLinks` of `jadpo-std`: each page's address in the order
+routes are matched, and whether the app has it. The server answers `ASSET_LINKS` from
+it and its sign-in page offers the app, and the same list goes in the app's manifest
+and to `hasPage` in `Links.kt`. A component goes to an app as a document of its own,
+which `inside.rs` draws, with `inside.js` in place of the page's script: `Own.kt` shows
+it and sends its calls. What is pressed with no connection is `Waiting.kt`'s, and
+`SendService` has the phone send it.
 
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in

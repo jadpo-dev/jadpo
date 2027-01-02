@@ -370,17 +370,13 @@ fn jadpo_dev_signs_a_member_of_staff_in_with_google_through_the_chooser() {
     crate::page_quality::hold();
 }
 
-/// Jadpo's own sign-in page offers the company (area 22, "Signing in from a
-/// page"; chunk PG6b), and what goes wrong there is said on it.
-#[test]
-fn a_page_signs_someone_in_with_google_and_brings_them_back() {
-    if !jadpo_test::live() {
-        return;
-    }
-    let dir = tempdir::Dir::new("dev-provider-pages");
+/// The desk with pages of its own to sign in from, whose files `changed`
+/// may alter.
+fn pages_project(name: &str, changed: fn(&str, String) -> String) -> (tempdir::Dir, PathBuf) {
+    let dir = tempdir::Dir::new(name);
     let root = dir.path().join("desk");
     for (path, text) in FILES {
-        write(&root, path, text);
+        write(&root, path, &changed(path, (*text).to_string()));
     }
     for (path, text) in crate::magic_links::loans() {
         write(
@@ -407,7 +403,8 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
         &root,
         "app.jadpo",
         &format!(
-            "{app}\nlocales {{\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}}\n"
+            "{}\nlocales {{\n    default: Locale.en_gb\n    supported: [Locale.en_gb]\n}}\n",
+            changed("app.jadpo", (*app).to_string())
         ),
     );
     for args in [
@@ -418,6 +415,17 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
         let done = jadpo(&root, args);
         assert_eq!(done.code, 0, "{}{}", done.stdout, done.stderr);
     }
+    (dir, root)
+}
+
+/// Jadpo's own sign-in page offers the company (area 22, "Signing in from a
+/// page"; chunk PG6b), and what goes wrong there is said on it.
+#[test]
+fn a_page_signs_someone_in_with_google_and_brings_them_back() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = pages_project("dev-provider-pages", |_, text| text);
     let dev = Dev::start(&root);
     librarian(dev.url(), "ann@desk.example", "Ann");
 
@@ -425,7 +433,8 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
     assert_eq!(away.status, 303, "{away:?}");
     let page = away.header("location").expect("to sign in").to_string();
     assert_eq!(page, "/sign-in?return_to=%2Floans");
-    // A provider signs in a browser, so an app is told of nowhere to go.
+    // There is no app to bring back from a provider, so one that asks is told
+    // of nowhere to go.
     let told = dev.send("GET", "/loans", &[crate::page_quality::AS_DATA], "");
     let says: serde_json::Value = serde_json::from_str(told.body()).expect("JSON");
     assert_eq!(told.status, 401, "{says}");
@@ -496,9 +505,156 @@ fn a_page_signs_someone_in_with_google_and_brings_them_back() {
     );
     let page = dev.send("GET", &page, &[], "");
     assert!(
-        page.body().contains("class=\"refused\" role=\"alert\""),
+        page.body().contains(
+            "class=\"refused\" role=\"alert\">We couldn&#39;t sign you in with that account. Try again.</p>"
+        ),
         "{}",
         page.body()
     );
+    crate::page_quality::hold();
+}
+
+/// The same, for the desk's own Android app, which a provider is the only
+/// way into (area 22, "Signing in from an app"; chunk PG25). The browser
+/// that comes back only leads to the app, and only the app that started a
+/// sign-in can end it.
+#[test]
+fn an_app_signs_someone_in_with_google_and_keeps_a_token() {
+    if !jadpo_test::live() {
+        return;
+    }
+    let (_dir, root) = pages_project("dev-provider-app", |path, text| {
+        match path {
+        "app.jadpo" => text.replacen(
+            "application {\n",
+            "application {\n    phone_apps: {\n        android: {\n            application_id: \"com.desk.loans\"\n        }\n    }\n",
+            1,
+        ),
+        "authentication.jadpo" => text.replacen(
+            "authentication {\n",
+            "authentication {\n    api_token: {}\n",
+            1,
+        ),
+        _ => text,
+    }
+    });
+    let dev = Dev::start(&root);
+    librarian(dev.url(), "ann@desk.example", "Ann");
+    let json = |reply: &Reply| -> serde_json::Value {
+        serde_json::from_str(reply.body()).unwrap_or_else(|_| panic!("{reply:?}"))
+    };
+    let ask = |path: &str, sent: Option<&str>, token: Option<&str>| {
+        let bearer = token.map(|token| format!("Bearer {token}"));
+        let mut headers = vec![(
+            "accept",
+            "application/vnd.jadpo.page+json; version=1; platform=android",
+        )];
+        headers.extend(bearer.iter().map(|held| ("authorization", held.as_str())));
+        let method = if sent.is_some() { "POST" } else { "GET" };
+        if sent.is_some() {
+            headers.push(("content-type", "application/x-www-form-urlencoded"));
+        }
+        let reply = dev.send(method, path, &headers, sent.unwrap_or_default());
+        assert!(reply.headers("set-cookie").is_empty(), "{reply:?}");
+        (reply.status, json(&reply))
+    };
+    let form = |sends: &serde_json::Value| -> String {
+        let all = sends.as_array().expect("what to send").iter();
+        let all: Vec<String> = all
+            .map(|one| {
+                let text = |name: &str| one[name].as_str().expect("text").replace('/', "%2F");
+                format!("{}={}", text("name"), text("value"))
+            })
+            .collect();
+        all.join("&")
+    };
+
+    // An app on an iPhone has no name to be brought back to.
+    let told = json(&dev.send("GET", "/loans", &[crate::page_quality::AS_DATA], ""));
+    assert!(told.get("sign_in").is_none(), "{told}");
+
+    let (status, told) = ask("/loans", None, None);
+    let page = "/sign-in?return_to=%2Floans";
+    assert_eq!((status, &told["sign_in"]), (401, &page.into()), "{told}");
+    let (_, page) = ask(page, None, None);
+    let button = &page["parts"][0]["buttons"][0];
+    assert_eq!(button["words"], "Continue with Google", "{page}");
+    assert_eq!(page["parts"].as_array().map(Vec::len), Some(1), "{page}");
+
+    // Pressed, it has the app open Google's page, and keep what ends this.
+    let press = || {
+        let (status, away) = ask("/sign-in", Some(&form(&button["sends"])), None);
+        assert_eq!(status, 200, "{away}");
+        let to = away["leaves_for"].as_str().expect("Google's page");
+        let path = to.strip_prefix(&dev.sign_in_page()).expect("the chooser");
+        assert_eq!(away["comes_back"]["to"], "/sign-in", "{away}");
+        (path.to_string(), form(&away["comes_back"]["sends"]))
+    };
+    // The browser signs nobody in: it opens the app, by its name.
+    let back = |callback: &str| {
+        let back = dev.send("GET", callback, &[], "");
+        assert_eq!(back.status, 200, "{back:?}");
+        assert!(back.headers("set-cookie").is_empty(), "{back:?}");
+        assert_eq!(back.header("cache-control"), Some("no-store"));
+        let to = back
+            .header("refresh")
+            .and_then(|to| to.strip_prefix("0;url="));
+        let to = to.expect("to the app");
+        let link = to.replace('&', "&amp;");
+        assert!(
+            back.body()
+                .contains(&format!("href=\"{link}\">Open in the app</a>")),
+            "{}",
+            back.body()
+        );
+        let said = to.strip_prefix("intent://signed-in?").and_then(|to| {
+            to.strip_suffix("#Intent;scheme=com.desk.loans;package=com.desk.loans;end")
+        });
+        said.unwrap_or_else(|| panic!("{to}")).to_string()
+    };
+    let add = "choice=add&name=Ann%20Example&email=ann%40desk.example&email_verified=true&subject=104829365172093846251";
+    let (path, kept) = press();
+    let said = back(&choose(&dev, &path, add));
+    let (status, went) = ask("/sign-in", Some(&format!("{kept}&{said}")), None);
+    assert_eq!(
+        (status, &went["goes_to"]),
+        (200, &"/loans".into()),
+        "{went}"
+    );
+    let token = went["token"].as_str().expect("a token");
+    assert!(token.starts_with("jadpo_token_"), "{went}");
+    let (status, loans) = ask("/loans", None, Some(token));
+    assert_eq!(status, 200, "{loans}");
+
+    // Once used, it is no more use.
+    let refused = |sent: &str| {
+        let (status, page) = ask("/sign-in", Some(sent), None);
+        assert!((400..500).contains(&status), "{status} {page}");
+        let why = "We couldn't sign you in with that account. Try again.";
+        assert_eq!(page["refused"], why, "{page}");
+        assert!(page.get("token").is_none(), "{page}");
+    };
+    refused(&format!("{kept}&{said}"));
+
+    // Someone who learns what the browser was told can't end it, and neither
+    // can an app that started another.
+    let known = "account=104829365172093846251";
+    let (path, _) = press();
+    let (_, other) = press();
+    let callback = choose(&dev, &path, known);
+    refused(&format!("{other}&{}", back(&callback)));
+    // Nor can a browser, whose own cookie holds what an app keeps.
+    let (path, kept) = press();
+    let callback = choose(&dev, &path, known);
+    let binding = kept.split("binding=").nth(1).expect("the binding");
+    let cookie = format!("desk_session_provider={binding}");
+    let reply = dev.send("GET", &callback, &[("cookie", &cookie)], "");
+    assert!(reply.headers("set-cookie").is_empty(), "{reply:?}");
+
+    // Turned away there, they can try again.
+    let (path, kept) = press();
+    let said = back(&choose(&dev, &path, "choice=cancel"));
+    assert!(said.contains("error=access_denied"), "{said}");
+    refused(&format!("{kept}&{said}"));
     crate::page_quality::hold();
 }

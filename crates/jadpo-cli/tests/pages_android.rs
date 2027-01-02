@@ -15,7 +15,7 @@ const APP: &str = "application {\n    display_name: \"Tom & Jo's \\\"Leaf\\\"\"\
 const FILES: &[(&str, &str)] = &[
     (
         "translations/fr_fr.jadpo",
-        "translations {\n    jadpo: {\n        app_back: \"Retour\"\n        app_choose_file: \"Choisir un fichier\"\n        app_close: \"Fermer\"\n        app_fewer: \"Un de moins\"\n        app_loading: \"Chargement\"\n        app_menu: \"Menu\"\n        app_more: \"Un de plus\"\n        app_offline: \"Vous \u{ea}tes hors ligne.\"\n        app_on_map: \"Voir sur la carte\"\n        app_open_browser: \"Ouvrir dans le navigateur\"\n        app_too_old: \"Mettez l\u{2019}application \u{e0} jour.\"\n        app_try_again: \"R\u{e9}essayer\"\n        app_unavailable: \"Indisponible pour le moment.\"\n    }\n}\n",
+        "translations {\n    jadpo: {\n        app_back: \"Retour\"\n        app_waiting: \"En attente de connexion.\"\n        app_not_sent: \"Rien n\u{2019}a \u{e9}t\u{e9} envoy\u{e9}.\"\n        app_choose_file: \"Choisir un fichier\"\n        app_close: \"Fermer\"\n        app_fewer: \"Un de moins\"\n        app_loading: \"Chargement\"\n        app_menu: \"Menu\"\n        app_more: \"Un de plus\"\n        app_offline: \"Vous \u{ea}tes hors ligne.\"\n        app_on_map: \"Voir sur la carte\"\n        app_open_browser: \"Ouvrir dans le navigateur\"\n        app_too_old: \"Mettez l\u{2019}application \u{e0} jour.\"\n        app_try_again: \"R\u{e9}essayer\"\n        app_unavailable: \"Indisponible pour le moment.\"\n        page_open_app: \"Ouvrir dans l\u{2019}application\"\n    }\n}\n",
     ),
     (
         "domains/shop/pages/when_we_open.jadpo",
@@ -92,6 +92,40 @@ fn the_project_is_the_apps_own() {
     }
     assert!(!held(&root, "app/src/main/res/values/colors.xml").contains("#0b7a63"));
     assert!(held(&root, "app/src/main/res/drawable/app_icon.xml").contains("no_picture"));
+}
+
+/// With what it is signed with, the links to its pages open in it (chunk
+/// PG27). Without, the phone is told of none.
+#[test]
+fn its_own_links_open_in_it() {
+    let (_dir, root) = project(APP);
+    let args = ["pages", "android", "--site", "https://leaf.example.com"];
+    let manifest = "app/src/main/AndroidManifest.xml";
+    let done = jadpo(&root, &args);
+    assert_eq!(done.code, 0, "{}", said(&done));
+    assert!(held(&root, "jadpo.properties").contains("\nlinks=\n"));
+    let without = held(&root, manifest);
+    assert!(!without.contains("LinkActivity"), "{without}");
+    assert!(!without.contains("links -->"), "{without}");
+
+    let id = "application_id: \"com.leaf.shop\"\n";
+    let signed = format!(
+        "{id}            certificates: [\"{}\"]\n",
+        ["a1"; 32].join(":")
+    );
+    crate::http::write(&root, "app.jadpo", &APP.replace(id, &signed));
+    let done = jadpo(&root, &args);
+    assert_eq!(done.code, 0, "{}", said(&done));
+    assert!(held(&root, "jadpo.properties").contains("\nlinks=+/hours\n"));
+    let with = held(&root, manifest);
+    for line in [
+        "android:name=\".LinkActivity\"",
+        "<intent-filter android:autoVerify=\"true\">",
+        "<data android:host=\"leaf.example.com\" />",
+        "<data android:path=\"/hours\" />",
+    ] {
+        assert!(with.contains(line), "{line}: {with}");
+    }
 }
 
 #[test]

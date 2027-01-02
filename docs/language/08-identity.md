@@ -1427,6 +1427,9 @@ Your page then reads the session with its own requests. The session's
 cookie is `SameSite=Strict`, so a browser doesn't send it on the
 navigation that came back from the provider.
 
+Your [Android app](22-pages.md#signing-in-from-an-app) goes through the same two
+routes, and is given an API token in place of a session.
+
 #### What Jadpo checks
 
 - The authorization code flow with PKCE (`S256`), a `state` that works
@@ -2384,9 +2387,10 @@ Set-Cookie: notes_session=...; notes_session_csrf=...
   request.
 - On success the passkey's counter, backup state and last use are
   updated, a browser session starts as `sessions.start` starts one, and
-  `<cookie>_passkey` is cleared. A passkey signs in a browser session
-  only. Your own mobile and command-line clients sign in with a magic
-  link's code.
+  `<cookie>_passkey` is cleared. These routes sign in a browser session
+  only, but for your [Android app](22-pages.md#signing-in-from-an-app), which is
+  given an API token. Your own command-line clients sign in with a magic link's
+  code.
 
 ### Adding a passkey
 

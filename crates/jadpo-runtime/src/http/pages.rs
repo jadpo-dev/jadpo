@@ -1390,7 +1390,9 @@ pub(super) fn finish(
     let frame = frame::of(table, name, locale, now);
     if let (Some(_), Some(page)) = (now.data, &body.data) {
         // What was sent is refused where it was, so the app keeps it.
-        let sign_in = super::sign_in_page::for_app(table, &now.here)
+        let sign_in = now
+            .data
+            .and_then(|platform| super::sign_in_page::for_app(table, platform, &now.here))
             .filter(|_| response.status == 401 && name != super::sign_in_page::NAME);
         let page = (name, page.clone());
         let mut response = data::finish(response, page, frame.as_ref(), now, (locale, sign_in));

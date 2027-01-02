@@ -77,7 +77,7 @@ function told(html, data) {
   const all = [];
   const shown = [];
   // What isn't for its reader, and what is told of it elsewhere.
-  const unseen = new Set(['kind', 'url', 'to', 'page', 'language', 'file', 'given', 'component', 'drawn_by', 'laid_out', 'tone', 'look', 'press', 'sends', 'name', 'value', 'at', 'accept', 'question', 'opens', 'live', 'latitude', 'longitude', 'range', 'sorted', 'sorts', 'elsewhere', 'home', 'across', 'up', 'ends', 'most', 'goes_on', 'over']);
+  const unseen = new Set(['kind', 'url', 'to', 'page', 'language', 'file', 'given', 'document', 'component', 'drawn_by', 'laid_out', 'tone', 'look', 'press', 'sends', 'name', 'value', 'at', 'accept', 'question', 'opens', 'live', 'latitude', 'longitude', 'range', 'sorted', 'sorts', 'elsewhere', 'home', 'across', 'up', 'ends', 'most', 'goes_on', 'over']);
   const walk = (held, key) => {
     if (held && typeof held === 'object') {
       for (const [name, one] of Object.entries(held)) {

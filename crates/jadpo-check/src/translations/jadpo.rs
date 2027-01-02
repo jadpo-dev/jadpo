@@ -164,6 +164,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if crate::phone_apps::phone_apps(db, project).android.is_some() {
         out.insert(Feature::PhoneApp);
     }
+    if crate::phone_apps::takes_passkeys(db, project) {
+        out.insert(Feature::PhonePasskey);
+    }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);
     }
@@ -854,27 +857,43 @@ pub fn failure_texts(
     db: &dyn Db,
     project: Project,
 ) -> BTreeMap<String, Vec<super::failures::FailureText>> {
-    let analysis = analyse(db, project);
-    let mut out = BTreeMap::new();
-    for api in apis(db, project) {
-        let on = api_features(db, project, &api);
-        let mut texts: Vec<super::failures::FailureText> = analysis
-            .failures
-            .iter()
-            .filter(|words| {
-                jadpo_text::message_named(&words.code).is_some_and(|message| message.enabled(&on))
-            })
-            .map(|words| super::failures::FailureText {
-                name: None,
-                code: words.code.clone(),
-                formats: words.formats.clone(),
-                wordings: words.wordings.clone(),
-            })
-            .collect();
-        texts.sort_by(|a, b| a.code.cmp(&b.code));
-        out.insert(api, texts);
-    }
-    out
+    apis(db, project)
+        .into_iter()
+        .map(|api| {
+            let on = api_features(db, project, &api);
+            (api, texts_of(db, project, &on))
+        })
+        .collect()
+}
+
+/// The wording of why someone wasn't signed in, for the page they sign in on.
+pub fn sign_in_texts(db: &dyn Db, project: Project) -> Vec<super::failures::FailureText> {
+    let on = features(db, project);
+    let ways = [Feature::MagicLink, Feature::Providers, Feature::Passkey].into_iter();
+    texts_of(db, project, &ways.filter(|way| on.contains(way)).collect())
+}
+
+/// The wording of Jadpo's failures that come with `on`, in code order.
+fn texts_of(
+    db: &dyn Db,
+    project: Project,
+    on: &BTreeSet<Feature>,
+) -> Vec<super::failures::FailureText> {
+    let mut texts: Vec<super::failures::FailureText> = analyse(db, project)
+        .failures
+        .iter()
+        .filter(|words| {
+            jadpo_text::message_named(&words.code).is_some_and(|message| message.enabled(on))
+        })
+        .map(|words| super::failures::FailureText {
+            name: None,
+            code: words.code.clone(),
+            formats: words.formats.clone(),
+            wordings: words.wordings.clone(),
+        })
+        .collect();
+    texts.sort_by(|a, b| a.code.cmp(&b.code));
+    texts
 }
 
 /// The member name a record and a list use for one of Jadpo's messages.

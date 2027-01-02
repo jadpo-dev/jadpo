@@ -111,6 +111,9 @@ pub enum Feature {
     /// The app is made for a phone (area 22, "An app for Android"; chunk
     /// PG24): what it says around the words of a page.
     PhoneApp,
+    /// That app signs people in with a passkey (area 22, "Signing in from an
+    /// app"; chunk PG25).
+    PhonePasskey,
 }
 
 impl Feature {
@@ -151,6 +154,7 @@ impl Feature {
             Feature::Notices => "Notices that take turns",
             Feature::Sliding => "Rows that slide",
             Feature::PhoneApp => "Phone apps",
+            Feature::PhonePasskey => "Passkeys in phone apps",
         }
     }
 
@@ -190,6 +194,7 @@ impl Feature {
             Feature::Notices => "notices",
             Feature::Sliding => "sliding",
             Feature::PhoneApp => "phone_app",
+            Feature::PhonePasskey => "phone_passkey",
         }
     }
 
@@ -229,10 +234,11 @@ impl Feature {
             Feature::Notices => "every page has several notices",
             Feature::Sliding => "a page has a row that slides",
             Feature::PhoneApp => "the application is made for a phone",
+            Feature::PhonePasskey => "its app for a phone signs people in with a passkey",
         }
     }
 
-    pub const ALL: [Feature; 33] = [
+    pub const ALL: [Feature; 34] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -266,6 +272,7 @@ impl Feature {
         Feature::Notices,
         Feature::Sliding,
         Feature::PhoneApp,
+        Feature::PhonePasskey,
     ];
 }
 
@@ -403,7 +410,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 150] = [
+pub static MESSAGES: [Message; 154] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1110,6 +1117,13 @@ pub static MESSAGES: [Message; 150] = [
         "Continue with {provider}",
     ),
     message(
+        "page_sign_in_passkey",
+        Feature::PhonePasskey,
+        &[],
+        "The button in a phone's app that signs in with a passkey.",
+        "Sign in with a passkey",
+    ),
+    message(
         "page_sign_in_address",
         Feature::PageSignIn,
         &[],
@@ -1362,6 +1376,20 @@ pub static MESSAGES: [Message; 150] = [
         "You seem to be offline. Check your connection and try again.",
     ),
     message(
+        "app_waiting",
+        Feature::PhoneApp,
+        &[],
+        "Said while a button that was pressed with no connection waits for one, and is then sent by itself.",
+        "There's no connection, so what you pressed is waiting. We'll send it as soon as we can.",
+    ),
+    message(
+        "app_not_sent",
+        Feature::PhoneApp,
+        &[],
+        "Said when something pressed with no connection was given up on, because it waited too long or someone else signed in.",
+        "Something you pressed with no connection may not have been sent. Check, and press it again.",
+    ),
+    message(
         "app_unavailable",
         Feature::PhoneApp,
         &[],
@@ -1388,6 +1416,13 @@ pub static MESSAGES: [Message; 150] = [
         &[],
         "The button that opens the page in the phone's browser, which shows what the app can't.",
         "Open in your browser",
+    ),
+    message(
+        "page_open_app",
+        Feature::PhoneApp,
+        &[],
+        "The button on a page in a phone's browser that opens the same page in the app.",
+        "Open in the app",
     ),
     message(
         "app_choose_file",

@@ -45,6 +45,8 @@ pub(super) struct Element {
     pub class: String,
     pub html: String,
     pub given: Option<serde_json::Value>,
+    /// It by itself, for an app to show among its own parts.
+    pub document: Option<String>,
 }
 
 /// One thing on a page, under the one before it.

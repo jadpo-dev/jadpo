@@ -292,6 +292,7 @@ pub async fn fetch(
             (Some(ceremonies), Some(state), Some(credential), Some(stored)) => {
                 match ceremonies.finish_sign_in(
                     &param("origin"),
+                    &[],
                     300_000,
                     &state,
                     &credential,

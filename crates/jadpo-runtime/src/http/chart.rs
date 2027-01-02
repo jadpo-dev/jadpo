@@ -83,6 +83,14 @@ fn time(value: &Value) -> Option<f64> {
     match value {
         Value::Date(days) => Some(f64::from(*days)),
         Value::Instant(at) => Some(*at as f64),
+        // In milliseconds, from midnight or from the first day there is.
+        Value::Record(held) if &*held.ty == "LocalTime" => {
+            jadpo_value::calendar::clock_of(value).ok().map(f64::from)
+        }
+        Value::Record(held) if &*held.ty == "LocalDateTime" => {
+            let (day, clock) = jadpo_value::calendar::local_date_time(value).ok()?;
+            Some(f64::from(day) * 86_400_000.0 + f64::from(clock))
+        }
         _ => None,
     }
 }

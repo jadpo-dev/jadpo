@@ -71,6 +71,39 @@ locales {
 A word Java or Kotlin keeps for itself, such as `new` or `in`, can't be one of its
 parts.
 
+**If it is about `certificates:`**, list the SHA-256 of each certificate the app is
+signed with, once each. It is 32 pairs of digits and letters from A to F, with colons
+between:
+
+```jadpo fragment
+            certificates: [
+                "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+            ]
+```
+
+```jadpo check project=e-page-phone-app-invalid-certificates file=app.jadpo hidden
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+            certificates: [
+                "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+            ]
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+The Play Console shows it under app signing, and `./gradlew signingReport` prints the
+one your own machine signs with. A SHA-1, which is shorter, isn't enough
+([Opening links in the app](../language/22-pages.md#opening-links-in-the-app)).
+
 **If the app needs a name**, add `display_name:`:
 
 ```jadpo fragment

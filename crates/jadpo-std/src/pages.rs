@@ -772,8 +772,31 @@ pub struct SignInPage {
     /// The API those routes are in, whose failures' wording it says.
     pub api: String,
     pub email: Option<SignInByEmail>,
-    /// Each provider's name as people know it, and its start route.
-    pub providers: Vec<(String, u32)>,
+    pub providers: Vec<SignInWith>,
+    /// What the application's Android app is called, `com.leaf.shop`, when a
+    /// provider can give it a token: a provider's sign-in ends in a browser,
+    /// which then opens the app by this name.
+    pub android: Option<String>,
+    /// The routes that sign someone in to the Android app with a passkey.
+    pub passkey: Option<SignInWithPasskey>,
+}
+
+/// What gives the Android app a token for a passkey.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct SignInWithPasskey {
+    pub options: u32,
+    pub answer: u32,
+}
+
+/// A provider someone can sign in with, and the routes that do it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct SignInWith {
+    /// As people know it: `Google`.
+    pub name: String,
+    pub start: u32,
+    pub callback: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
@@ -787,6 +810,74 @@ pub struct SignInByEmail {
     /// The path the email's link opens, by segment.
     pub link: Vec<String>,
 }
+
+/// A phone's app that links to the site open in (area 22, "Opening links in
+/// the app"; chunk PG27).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct AppLinks {
+    /// `com.leaf.shop`.
+    pub application_id: String,
+    /// The SHA-256 of each certificate it is signed with: `14:6D:…`.
+    pub certificates: Vec<String>,
+    /// Whether the app signs people in with the site's passkeys, which a
+    /// phone lets it use only when the site says so.
+    pub passkeys: bool,
+    /// Each page's address, and whether the app has that page. The first
+    /// that an address is one of decides, so a fixed part comes before a
+    /// placeholder.
+    pub pages: Vec<(Vec<PageSegment>, bool)>,
+}
+
+impl AppLinks {
+    /// Whether the app opens `address`, a path with or without what it is
+    /// searched by.
+    pub fn opens(&self, address: &str) -> bool {
+        let path = address.split(['?', '#']).next().unwrap_or_default();
+        let Some(path) = path.strip_prefix('/') else {
+            return false;
+        };
+        let parts: Vec<&str> = match path {
+            "" => Vec::new(),
+            path => path.split('/').collect(),
+        };
+        let is = |segments: &[PageSegment]| {
+            segments.len() == parts.len()
+                && segments
+                    .iter()
+                    .zip(&parts)
+                    .all(|(segment, part)| match segment {
+                        PageSegment::Fixed(text) => text == part,
+                        PageSegment::Param(_) => !part.is_empty(),
+                    })
+        };
+        self.pages
+            .iter()
+            .find(|(segments, _)| is(segments))
+            .is_some_and(|(_, has)| *has)
+    }
+
+    /// What the site says of the app, which a phone reads before it opens
+    /// the site's links in it.
+    pub fn vouches(&self) -> String {
+        let mut relation = vec!["delegate_permission/common.handle_all_urls"];
+        if self.passkeys {
+            relation.push("delegate_permission/common.get_login_creds");
+        }
+        serde_json::json!([{
+            "relation": relation,
+            "target": {
+                "namespace": "android_app",
+                "package_name": self.application_id,
+                "sha256_cert_fingerprints": self.certificates,
+            },
+        }])
+        .to_string()
+    }
+}
+
+/// Where a phone looks for what [`AppLinks::vouches`] says.
+pub const ASSET_LINKS: &str = "/.well-known/assetlinks.json";
 
 /// The address of [`SignInPage`].
 pub const SIGN_IN: &str = "sign-in";

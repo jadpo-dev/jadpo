@@ -197,7 +197,9 @@ fn client_data(bytes: &[u8]) -> Option<ClientData> {
         Some(_) => return None,
     }
     let origin = text("origin")?;
-    origin_of(&origin)?;
+    if !origin.starts_with(jadpo_std::http::ANDROID_ORIGIN) {
+        origin_of(&origin)?;
+    }
     Some(ClientData {
         kind: text("type")?,
         challenge: member_bytes(&object, "challenge")?,
@@ -670,6 +672,7 @@ impl Passkeys for WebAuthn {
     fn finish_sign_in(
         &self,
         origin: &str,
+        apps: &[String],
         _timeout_ms: u32,
         state: &str,
         credential: &str,
@@ -688,9 +691,17 @@ impl Passkeys for WebAuthn {
         let client = client_data(&answer.client_data).ok_or(PasskeyError::Rejected)?;
         let auth = auth_data(&answer.auth_data).ok_or(PasskeyError::Rejected)?;
         let counter = auth.counter;
+        let from = match apps {
+            [] => client_checks(&client, "webauthn.get", &challenge, &site),
+            apps => {
+                client.kind == "webauthn.get"
+                    && client.challenge == challenge
+                    && apps.contains(&client.origin)
+            }
+        };
         let went_back = (counter > 0 || stored.sign_count > 0) && counter <= stored.sign_count;
         if answer.raw_id != stored.credential_id
-            || !client_checks(&client, "webauthn.get", &challenge, &site)
+            || !from
             || auth.rp_id_hash != sha256(site.id.as_bytes())
             || !auth.has(USER_PRESENT)
             || !auth.has(USER_VERIFIED)

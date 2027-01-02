@@ -105,6 +105,18 @@ fun choosing(address: String, name: String, value: String): String {
 fun isHere(to: String): Boolean =
     to.startsWith("/") && !to.startsWith("//") && !to.startsWith("/\\") && to.none { it < ' ' }
 
+/** The components of the app's own that are anywhere on `page`. */
+fun documents(page: JSONObject): Set<String> {
+    fun of(one: Any?): List<String> = when (one) {
+        is JSONObject -> listOfNotNull(one.text("document")) + one.keys().asSequence().flatMap { of(one.get(it)) }
+        is JSONArray -> (0 until one.length()).flatMap { of(one.get(it)) }
+        else -> emptyList()
+    }
+    return of(page.opt("parts")).toSet()
+}
+
+fun pathOf(at: String) = at.substringBefore('?')
+
 /** What the site answered. */
 sealed interface Answer {
     /** A page to draw, which says so itself when something was refused and it isn't `well`. */
@@ -117,6 +129,10 @@ sealed interface Answer {
         val done: String?,
         val signedOut: Boolean,
         val token: String?,
+        /** What to send once a browser has led back from `leavesFor`. */
+        val comesBack: JSONObject? = null,
+        /** What to ask the phone for, when someone signs in with a passkey. */
+        val asksPasskey: JSONObject? = null,
     ) : Answer
 
     /** Someone has to sign in first, at the page at `at`. */
@@ -146,13 +162,16 @@ fun answerOf(status: Int, type: String?, body: String): Answer {
     page.text("sign_in")?.let { if (isHere(it)) return Answer.SignIn(it) }
     val to = page.text("goes_to")
     val leaves = page.text("leaves_for")
-    if (to != null || leaves != null) {
+    val passkey = page.held("asks_passkey")
+    if (to != null || leaves != null || passkey != null) {
         return Answer.Onward(
             to?.takeIf(::isHere),
             leaves?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
             page.text("done"),
             page.yes("signed_out"),
             page.text("token"),
+            page.held("comes_back"),
+            passkey,
         )
     }
     return if (page.has("title") || page.has("parts")) Answer.Shown(page, status < 400) else Answer.Failed(Trouble.NO_ANSWER)

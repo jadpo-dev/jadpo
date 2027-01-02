@@ -549,3 +549,42 @@ fn a_list_s_numbers_are_a_chart_with_a_table_to_read() {
     );
     crate::page_quality::hold();
 }
+
+#[test]
+fn a_chart_across_a_clocks_own_time_is_a_line() {
+    let at = |hour: u32, minute: u32| {
+        format!(
+            "dived_on: LocalTime {{\n                hour: {hour}\n                minute: {minute}\n                second: 0\n            }}"
+        )
+    };
+    let mut files: Vec<(&str, String)> = FILES
+        .iter()
+        .map(|(path, text)| (*path, (*text).to_string()))
+        .collect();
+    for (from, to) in [
+        (
+            "    dived_on: CalendarDate\n",
+            "    dived_on: LocalTime\n".to_string(),
+        ),
+        ("dived_on: CalendarDate(\"2026-05-20\")", at(14, 0)),
+        ("dived_on: CalendarDate(\"2026-05-10\")", at(9, 0)),
+        ("dived_on: CalendarDate(\"2026-05-12\")", at(10, 0)),
+    ] {
+        let mut held = files.iter_mut().filter(|(_, text)| text.contains(from));
+        let (_, text) = held.next().unwrap_or_else(|| panic!("nothing has {from}"));
+        *text = text.replacen(from, &to, 1);
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    has(
+        &text(&get_with(&root, "/dives", &[])),
+        &[
+            "points=\"0.00,100.00 20.00,50.00 100.00,0.00\"",
+            "<th scope=\"row\">09:00</th><td>0</td>",
+        ],
+    );
+    crate::page_quality::hold();
+}
