@@ -2869,7 +2869,8 @@ the stage, and one `Instant` or `CalendarDate`, when it was. Anything else is
 `chart:` draws a number from every row a page lists, `up:`, against what each is
 of, `across:`.
 
-- **A date or a time makes a line,** in the order of time and spaced by it.
+- **A date or a time makes a line,** in the order of time and spaced by it. A
+  `LocalTime` is a place in one day.
   Anything else makes a bar for each row, in the order of the list.
 - **`up:` is a whole number, a `Decimal`, `Money` or a `Duration`.** Nought is
   always on the chart, so no difference looks larger than it is. A row with
@@ -5493,6 +5494,9 @@ writes it again in the reader's own, as "5 December 2026 at 08:05 GMT+9". Either
 way it names the zone. These stay as they were sent:
 
 - **A `CalendarDate`,** which is the same day everywhere.
+- **A `LocalTime` or a `LocalDateTime`,** which is what a clock there reads,
+  such as when a shop opens: "09:30", or "4 December 2026 at 09:30", with no
+  zone. Its seconds are shown only when it has some.
 - **A time inside a sentence or a choice,** such as "Come back at {ready_at}",
   which says UTC. Show the time in `show:` when its reader's own matters.
 
