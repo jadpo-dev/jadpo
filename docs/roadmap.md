@@ -282,25 +282,8 @@ Each capability comes with its fake and its conformance suite.
 
 ## The console and production
 
-- [ ] **V1 The developer console** `opus · high` **needs a maintainer**
-  to approve its design first: area 17, "The developer
-  console" and "The request timeline in `jadpo dev`"; area 16, "The inbox
-  page" and "In development"; area 13, "Keeping a failed test's database:
-  `--keep-failed`". The local page: recent requests and their timelines,
-  each with a trace page, errors grouped by place, slow routes and
-  queries, `jadpo dev`'s telemetry, a failed test's kept trace, and the
-  dev inbox moved into it, each mail linking to its trace page. It only
-  reads. Done when a request to the golden todo opens from the console's
-  list to its trace.
-  Recommended: `jadpo dev` serves it on a port of its own and prints the
-  address, `jadpo console` opens that address in the browser, and it
-  reads only what `jadpo dev` keeps in `build/dev/` and the reports in
-  `build/report/`, acting through the commands it names.
-  Rows: area 17, "The developer console"; area 16, "The dev inbox", "The
-  `telemetry:` section"; area 13, "The trace `--keep-failed` keeps"; area
-  14, "Commands".
-- [ ] **V2 Background work and reports in the console** `opus · high`
-  after V1: area 17, "The developer console"; area 12, "Watching
+- [ ] **V2 Background work and reports in the console** `opus · high`:
+  area 17, "The developer console"; area 12, "Watching
   schedules" and "How a delivery runs"; area 15, "Deadlines and events".
   Each schedule's timeline of runs and ticks, deliveries with their
   attempts and states, the privacy requests, and the reports in
@@ -308,7 +291,7 @@ Each capability comes with its fake and its conformance suite.
   delivery show with the command that acts on each.
   Rows: area 12, "The console's timeline"; area 17, "The developer
   console".
-- [ ] **V3 The application graph** `opus · high` after V1: area 17, "The
+- [ ] **V3 The application graph** `opus · high`: area 17, "The
   application graph". Route to action to query to entity, and event to
   subscriber, drawn per domain and opened a level at a time, each node
   linked to its source and its `///` line, coloured by recent traffic,
@@ -419,7 +402,7 @@ collect little and to be easy to change, and a maintainer confirms them before a
 release says anything about consent.
 
 - [ ] **AN6 A page to explore it** `opus · high` **needs a maintainer** to
-  approve its design first, after V1: area 17, "The developer console". The
+  approve its design first: area 17, "The developer console". The
   same questions as `jadpo analytics`, by hand, split and filtered as someone
   looks. Recommended: a part of the developer console, reading only what that
   command reads.

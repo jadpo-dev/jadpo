@@ -4545,7 +4545,7 @@ machine ([The dev inbox and the health score](#the-dev-inbox-and-the-health-scor
 
 **In the browser.** `jadpo dev` serves the inbox beside the app. Each mail is
 shown as HTML and as text, in its locale, with its links working: a magic link
-opens the frontend's page, which signs in locally. Each mail also names the
+opens the frontend's page, which signs in locally. Each mail also links to the
 trace of the request that sent it.
 
 **From the command line,** so an agent can follow a sign-up or a privacy
@@ -7992,11 +7992,12 @@ call log never sees it.
 
 ### The inbox page
 
-`jadpo dev` serves the page on `127.0.0.1`, on the port after the app's, or on
-one the system chooses when that is taken. Its address is on the ready screen
-once the app sends mail, and it answers only requests addressed to `localhost`.
-The page is read-only, as the console is ([The developer
+The inbox is the Mail page of the developer console, which `jadpo dev` serves on
+the port after the app's, or on one the system chooses when that is taken ([The
+developer
 console](17-debugging-and-review.md#the-developer-console-and-the-application-graph)).
+Its address is on the ready screen once the app sends mail. Like the rest of the
+console, it only reads, and answers only requests addressed to `localhost`.
 
 It lists the mail newest first, and looks for new mail every two seconds. For
 the mail you choose it shows:
@@ -8005,8 +8006,8 @@ the mail you choose it shows:
 - its text;
 - its links, numbered, with the `jadpo email open` command for each;
 - its attachments and its health;
-- the command that shows the trace that sent it, `jadpo trace <trace id>`, with
-  a button that copies it. `jadpo email show` gives the same ([The request
+- the request that sent it, linked to its trace, and the command that shows the
+  same, `jadpo trace <trace id>`, with a button that copies it. `jadpo email show` gives the same ([The request
   timeline in `jadpo
   dev`](17-debugging-and-review.md#the-request-timeline-in-jadpo-dev)).
 
@@ -9337,7 +9338,7 @@ The errors this page describes are built with the feature they belong to.
 | Jadpo's own magic-link email | Built, at all five levels ([Jadpo's own magic-link email](#jadpos-own-magic-link-email), [Your own magic-link email](#your-own-magic-link-email)). |
 | The privacy emails | Built, each at the five levels ([Every built-in email](#every-built-in-email)). |
 | Mail packages | Built ([Mail packages, partials and `email.sent`](#mail-packages-partials-and-emailsent)). |
-| The dev inbox and the health score | Partly built: the inbox, `jadpo email`, the score and `jadpo email check-domain` ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)), with SpamAssassin's rules ([SpamAssassin in the health score](#spamassassin-in-the-health-score)). Not built yet: the inbox page as part of the developer console, with a trace page of its own to link each mail to. |
+| The dev inbox and the health score | Built: the inbox, `jadpo email`, the score and `jadpo email check-domain` ([The dev inbox and the health score](#the-dev-inbox-and-the-health-score)), with SpamAssassin's rules ([SpamAssassin in the health score](#spamassassin-in-the-health-score)). |
 | Rate limits | Partly built: the default limits, `rate_limit:` on a route or an API, [turning one off](#turning-a-limit-off-rate_limit-none), and both stores, [Redis](#the-redis-driver) and [Cloudflare's binding](#rate-limits-on-workers). The binding's windows, the Wrangler entries and what its documentation says of locations and accuracy aren't yet checked against the real edge. |
 | Caches | Built, in Redis natively and on Workers, and in `Driver.memory` natively ([Cache drivers and what a cache may hold](#cache-drivers-and-what-a-cache-may-hold), [How a cache is kept](#how-a-cache-is-kept)). |
 | Outside calls | Built ([How every outside call is made safe](#how-every-outside-call-is-made-safe)). |
@@ -9351,7 +9352,7 @@ The errors this page describes are built with the feature they belong to.
 | Analytics | Built ([Analytics](#analytics)). |
 | Trying versions on visitors | Built ([Trying versions on visitors](#trying-versions-on-visitors)). |
 | Outgoing webhooks | Built ([Outgoing webhooks](#outgoing-webhooks)). |
-| The `telemetry:` section | Partly built: sending traces, metrics and logs from a server and from a Worker, custom metrics, and reading them in development ([Telemetry](#telemetry)); [the manifest protocol](#the-manifest-protocol); and [trace context from outside](#trace-context-and-request-ids-from-outside) and [to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts). Not built yet: telemetry in the developer console. |
+| The `telemetry:` section | Built: sending traces, metrics and logs from a server and from a Worker, custom metrics, and reading them in development ([Telemetry](#telemetry)); [the manifest protocol](#the-manifest-protocol); and [trace context from outside](#trace-context-and-request-ids-from-outside) and [to the apps it trusts](#jadpos-own-calls-to-the-apps-it-trusts). |
 | Path IDs | Built ([Path IDs](#path-ids)), with path coverage in `jadpo test` and production counts in the approval report ([What the graph and production evidence add](17-debugging-and-review.md#what-the-graph-and-production-evidence-add)). |
 | Monitoring thresholds | Partly built: writing and checking thresholds, and the rules made from them ([What Jadpo generates from thresholds](#what-jadpo-generates-from-thresholds)). Not built yet: starting values from production, and an agent's proposals through the command line's JSON. |
 

@@ -90,6 +90,7 @@ mod config;
 mod config_push;
 mod conformance_runs;
 mod connections;
+mod console;
 mod contract_reports;
 mod contract_runs;
 mod conversions;

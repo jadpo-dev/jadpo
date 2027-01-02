@@ -1005,6 +1005,9 @@ pub fn document_of(
             }
         }
     }
+    // Each step's start is told from the first's, so a reader can draw
+    // them along one line.
+    let first = spans.iter().filter_map(|span| span.start_ms).min();
     let list: Vec<Json> = spans
         .iter()
         .enumerate()
@@ -1055,6 +1058,7 @@ pub fn document_of(
                 "place": place(span.frame()),
                 "site": site,
                 "parent": span.parent.and_then(|parent| parent.checked_sub(offset)),
+                "startMs": span.start_ms.zip(first).map(|(start, first)| start - first),
                 "ms": span.ms(),
                 "rows": span.rows,
                 "ended": ended,

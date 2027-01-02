@@ -240,6 +240,8 @@ rules! {
         "The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet";
     CLI_CONFIG_TTY_REQUIRED: "cli.config_tty_required", area 14, Error, Human,
         "You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script";
+    CLI_CONSOLE_ARGUMENTS: "cli.console_arguments", area 14, Error, Agent,
+        "A `jadpo console` command is given an argument, which it doesn't take";
     CLI_DECLINES_ARGUMENTS: "cli.declines_arguments", area 14, Error, Agent,
         "A `jadpo declines` command names no action, one it doesn't have, or a rule or path that isn't the project's";
     CLI_DELIVERIES_ARGUMENTS: "cli.deliveries_arguments", area 14, Error, Agent,
@@ -470,6 +472,8 @@ rules! {
         "A call through a connection whose credential is an OAuth grant reaches an operation whose scope the connection's `scopes:` doesn't ask for";
     CONNECTION_VALUE_INVALID: "connection.value_invalid", area 11, Error, Agent,
         "A connection's key holds a value it can't take, such as a credential that isn't a secret setting";
+    CONSOLE_NOT_RUNNING: "console.not_running", area 14, Error, Agent,
+        "No `jadpo dev` is serving the developer console of this project on this machine";
     CONSTANT_CYCLE: "constant.cycle", area 3, Error, Agent,
         "A constant's value depends on itself";
     CONSTANT_SIMILAR_EXISTS: "constant.similar_exists", area 3, Declinable, Agent,

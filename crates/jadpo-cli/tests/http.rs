@@ -453,21 +453,23 @@ impl Dev {
         self.out.text()
     }
 
-    /// A `GET` of `path` on the inbox's page (chunk 7.3c2), whose address
+    /// A `GET` of `path` on the developer console (chunk V1), whose address
     /// the listening line gives.
-    pub(super) fn inbox(&self, path: &str) -> Reply {
+    pub(super) fn console(&self, path: &str) -> Reply {
         let text = self.out.text();
         let line = text
             .lines()
             .find(|line| line.contains("\"listening\""))
             .expect("listening");
         let document: serde_json::Value = serde_json::from_str(line).expect("json");
-        let port: u16 = document["data"]["inbox"]
+        let port: u16 = document["data"]["console"]
             .as_str()
             .and_then(|url| url.rsplit(':').next())
             .and_then(|port| port.parse().ok())
-            .expect("the inbox's port");
-        send(port, "GET", path, &[], "")
+            .expect("the console's port");
+        let reply = send(port, "GET", path, &[], "");
+        crate::page_quality::drawn(path, &String::from_utf8_lossy(reply.bytes()));
+        reply
     }
 
     pub(super) fn send(

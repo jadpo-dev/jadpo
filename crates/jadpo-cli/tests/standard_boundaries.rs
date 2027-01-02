@@ -1000,6 +1000,10 @@ const MAY_ENCODE: &[(&str, &str)] = &[
         "writes when `jadpo dev`'s inbox caught a mail, its own time, never an app's value (chunk 7.3c2)",
     ),
     (
+        "crates/jadpo-cli/src/console/evidence.rs",
+        "shows when the app logged a line and when a test failed in the developer console, those records' own times, never an app's value (chunk V1)",
+    ),
+    (
         "crates/jadpo-cli/src/schedules.rs",
         "shows a schedule's own times (due, started, ended) to an operator, never an app's value (chunk 6.2b)",
     ),
