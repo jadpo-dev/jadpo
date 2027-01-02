@@ -155,6 +155,7 @@ impl Passkeys for Reference {
     fn finish_sign_in(
         &self,
         origin: &str,
+        _apps: &[String],
         timeout_ms: u32,
         state: &str,
         credential: &str,

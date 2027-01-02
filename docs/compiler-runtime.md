@@ -4006,7 +4006,10 @@ was told to, and does all a shop's customer does. A provider's sign-in (chunk PG
 runs through its own two routes: a `state` that starts with `app-` was begun by an
 app, which is given the binding a browser has as a cookie. The callback in a browser
 then only leads to the app (`back_in_app`), and `ended` runs it again as the app, for
-a token. `dev_provider_sign_in.rs` is the app there.
+a token. `dev_provider_sign_in.rs` is the app there. A passkey runs through its
+own two routes too: `PasskeyPlan::app_certificates` says whose answers are taken from
+an app, by the origin Android gives one (`ANDROID_ORIGIN`), and `phone_apps.rs` signs
+in with one.
 
 **An app for Android** (area 22, "An app for Android"; chunk PG24).
 `crates/jadpo-cli/android/` is a whole Android project that draws any page from its

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -147,6 +148,13 @@ private fun Whole(pages: Pages, pictures: Pictures, leave: (String) -> Unit) {
         pages.leaves?.let {
             pages.leaves = null
             leave(it)
+        }
+    }
+    val activity = LocalActivity.current
+    LaunchedEffect(pages.asksPasskey) {
+        pages.asksPasskey?.let { asks ->
+            if (activity != null) askForPasskey(activity, asks, pages::withPasskey)
+            pages.asksPasskey = null
         }
     }
     Look(page?.text("language"), page?.yes("right_to_left")) {

@@ -22,8 +22,8 @@ use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
 use jadpo_std::http::{
-    AppPages, Codec, CodecId, IdentityPlan, MagicLinkStep, PrincipalKind, ProviderStep, RouteTable,
-    Run,
+    AppPages, Codec, CodecId, IdentityPlan, MagicLinkStep, PasskeyStep, PrincipalKind,
+    ProviderStep, RouteTable, Run,
 };
 use jadpo_std::pages::{
     AppPicture, Asks, ButtonLook, FormWords, PageAgreed, PageAtOnce, PageBasket, PageBecomes,
@@ -32,7 +32,7 @@ use jadpo_std::pages::{
     PageLink, PageLinkCount, PageList, PageMaps, PageNeed, PageOpens, PagePerson, PagePhoto,
     PagePhotos, PagePicture, PagePlan, PagePrice, PageRefusal, PageRows, PageSearch, PageSection,
     PageSegment, PageSite, PageSort, PageStage, PageStep, PageTimeline, PageTone, PageWords,
-    SITE_ICONS, SignInByEmail, SignInPage, SignInWith,
+    SITE_ICONS, SignInByEmail, SignInPage, SignInWith, SignInWithPasskey,
 };
 use jadpo_std::translation::{ParamKind, TranslationEntry, TranslationParam, Wording};
 use jadpo_std::{AuthenticationMethod, Builtin, Ending};
@@ -666,6 +666,16 @@ fn sign_in(
         android: app
             .filter(|_| identity.api_tokens && !providers.is_empty())
             .map(str::to_string),
+        passkey: identity
+            .passkeys
+            .as_ref()
+            .filter(|passkeys| !passkeys.app_certificates.is_empty())
+            .and_then(|_| {
+                Some(SignInWithPasskey {
+                    options: runs(&Run::Passkey(PasskeyStep::SignInOptions))?,
+                    answer: runs(&Run::Passkey(PasskeyStep::SignIn))?,
+                })
+            }),
         providers,
     })
 }

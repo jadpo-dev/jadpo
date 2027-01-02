@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use jadpo_runtime::test_authenticator::TestAuthenticator;
+
 use crate::drawn_sign_in::{Exchange, after, headers, mail};
 use crate::page_quality::AS_DATA;
 use crate::support::fake_smtp::FakeSmtp;
@@ -325,6 +327,7 @@ pub(crate) fn a_customer_does_it_all(exchange: Exchange<'_>, server: &FakeSmtp, 
     assert!(!says(&app.opens("/teas"), "Your account"));
 
     a_link_opens_in_it(exchange, &order);
+    a_passkey_signs_in(exchange, server, 3);
 
     // A browser always says which site a form came from, so one that says
     // another, or nothing, is refused as it was.
@@ -361,7 +364,10 @@ fn a_link_opens_in_it(exchange: Exchange<'_>, order: &str) {
     assert_eq!(
         serde_json::from_str::<Value>(&said).expect("JSON"),
         serde_json::json!([{
-            "relation": ["delegate_permission/common.handle_all_urls"],
+            "relation": [
+                "delegate_permission/common.handle_all_urls",
+                "delegate_permission/common.get_login_creds",
+            ],
             "target": {
                 "namespace": "android_app",
                 "package_name": "com.leaf.shop",
@@ -387,6 +393,132 @@ fn a_link_opens_in_it(exchange: Exchange<'_>, order: &str) {
         assert_eq!(page.contains("intent:"), offered, "{back}: {page}");
         assert_eq!(page.contains(&link), offered, "{back}: {page}");
     }
+}
+
+/// Someone adds a passkey in a browser, and then signs in to the Android app
+/// with it (area 22, "Signing in from an app"; chunk PG25). Theirs is the
+/// `count`th email.
+fn a_passkey_signs_in(exchange: Exchange<'_>, server: &FakeSmtp, count: usize) {
+    let form = ("content-type", "application/x-www-form-urlencoded");
+    let from = ("origin", SITE);
+    let asked = "return_to=%2Faccount&address=cy%40leaf.example";
+    let (status, _, page) = exchange("POST", "/sign-in", &[form, from], asked);
+    assert_eq!(status, 200, "{page}");
+    let code = after(&mail(server, count), "code: ", 6).to_string();
+    let typed = format!("{asked}&code={code}");
+    let (status, head, page) = exchange("POST", "/sign-in", &[form, from], &typed);
+    assert_eq!(status, 303, "{page}");
+    let cookies: Vec<&str> = headers(&head, "set-cookie")
+        .into_iter()
+        .filter_map(|cookie| cookie.split(';').next())
+        .collect();
+    let csrf = cookies
+        .iter()
+        .find_map(|pair| pair.strip_prefix("leaf_session_csrf="));
+    let browser = [
+        from,
+        ("cookie", &cookies.join("; ")),
+        ("x-jadpo-csrf", csrf.expect("a CSRF token")),
+        ("content-type", "application/json"),
+    ];
+    let mut phone = TestAuthenticator::new(SITE);
+    let add = "/auth/passkey/register";
+    let (status, _, options) = exchange("POST", &format!("{add}/options"), &browser, "");
+    assert_eq!(status, 200, "{options}");
+    let made = phone.create(&options).expect("a passkey");
+    let made = format!("{{\"name\":\"Phone\",\"credential\":{made}}}");
+    let (status, _, kept) = exchange("POST", add, &browser, &made);
+    assert_eq!(status, 201, "{kept}");
+
+    let android = (
+        "accept",
+        "application/vnd.jadpo.page+json; version=1; platform=android",
+    );
+    let ask = |method: &str, path: &str, body: &str| -> (u16, Value) {
+        let (status, head, text) = exchange(method, path, &[android, form], body);
+        assert!(headers(&head, "set-cookie").is_empty(), "{head}");
+        (status, serde_json::from_str(&text).expect("JSON"))
+    };
+    // Only an app that the phone lets use one is offered it.
+    let passkey = "Sign in with a passkey";
+    let at = "/sign-in?return_to=%2Faccount";
+    assert!(!says(&App::new(exchange).opens(at), passkey));
+    let (_, page) = ask("GET", at, "");
+    let button = &page["parts"][0]["buttons"][0];
+    assert_eq!(
+        (&button["words"], &button["needs"]),
+        (&passkey.into(), &"passkey".into())
+    );
+    let press = || {
+        let (status, asks) = ask("POST", "/sign-in", &encoded(&sends(button)));
+        assert_eq!(
+            (status, &asks["comes_back"]["to"]),
+            (200, &"/sign-in".into()),
+            "{asks}"
+        );
+        assert_eq!(asks["asks_passkey"]["rpId"], "leaf.example", "{asks}");
+        let options = serde_json::json!({ "publicKey": asks["asks_passkey"] });
+        (options.to_string(), sends(&asks["comes_back"]))
+    };
+    let ends = |kept: &[(String, String)], name: &str, given: String| {
+        let all = [kept, &[(name.to_string(), given)]].concat();
+        ask("POST", "/sign-in", &encoded(&all))
+    };
+    let refused = |(status, page): (u16, Value)| {
+        assert_eq!(status, 401, "{page}");
+        assert!(
+            page["refused"]
+                .as_str()
+                .is_some_and(|why| why.contains("passkey")),
+            "{page}"
+        );
+        assert!(page.get("token").is_none(), "{page}");
+    };
+
+    // The app is known by the certificate it is signed with, and no other
+    // app nor a browser is.
+    let ours = format!("android:apk-key-hash:{}", "oaGh".repeat(10) + "oaE");
+    let other = format!("android:apk-key-hash:{}", "oaGh".repeat(10) + "oaI");
+    for from in [other.as_str(), SITE] {
+        let (options, kept) = press();
+        let given = phone.at(from).get(&options).expect("an answer");
+        refused(ends(&kept, "credential", given));
+    }
+    // One asked for by another phone is no use, and neither is none.
+    let (options, _) = press();
+    let (_, kept) = press();
+    let given = phone.at(&ours).get(&options).expect("an answer");
+    refused(ends(&kept, "credential", given));
+    refused(ends(&kept, "error", "none".to_string()));
+
+    let (options, kept) = press();
+    let given = phone.at(&ours).get(&options).expect("an answer");
+    let (status, went) = ends(&kept, "credential", given.clone());
+    assert_eq!(
+        (status, &went["goes_to"]),
+        (200, &"/account".into()),
+        "{went}"
+    );
+    refused(ends(&kept, "credential", given));
+    let mut app = App::new(exchange);
+    app.token = went["token"].as_str().map(str::to_string);
+    assert!(says(&app.opens("/account"), "cy@leaf.example"));
+
+    // What the app signs is no use in a browser.
+    let start = "/auth/passkey/sign-in";
+    let (status, head, options) = exchange("POST", &format!("{start}/options"), &[from], "");
+    assert_eq!(status, 200, "{options}");
+    let cookie = headers(&head, "set-cookie").concat();
+    let cookie = cookie.split(';').next().expect("the binding").to_string();
+    let given = phone.at(&ours).get(&options).expect("an answer");
+    let sent = [
+        from,
+        ("cookie", &cookie),
+        ("content-type", "application/json"),
+    ];
+    let given = format!("{{\"credential\":{given}}}");
+    let (status, _, text) = exchange("POST", start, &sent, &given);
+    assert!(status == 401 && text.contains("passkey_rejected"), "{text}");
 }
 
 /// Someone at `address` pays the claim at `page` from an app, in the
@@ -574,6 +706,7 @@ authentication {
         magic_link: {
             link: "/sign-in/confirm"
         }
+        passkey: {}
     }
     on_first_sign_in: accounts.create_member
 }

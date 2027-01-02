@@ -72,6 +72,9 @@ class Pages(
     /** An address to open outside the app. */
     var leaves by mutableStateOf<String?>(null)
 
+    /** A passkey the phone is to be asked for, as a browser would be. */
+    var asksPasskey by mutableStateOf<String?>(null)
+
     val top: Entry? get() = open.lastOrNull()
 
     init {
@@ -137,13 +140,20 @@ class Pages(
 
     /** Ends the sign-in that a provider's page led back from, which said `said` of it: `state=a&code=b`. */
     fun signedIn(said: String) {
-        val kept = keeps.signingIn?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
-        val to = kept.text("to")?.takeIf(::isHere) ?: return
         val sent = said.split('&').mapNotNull { one ->
             val name = one.substringBefore('=')
             val value = runCatching { URLDecoder.decode(one.substringAfter('=', ""), "UTF-8") }.getOrNull()
             if (name in SAID && value != null) name to value else null
         }
+        comesBack(sent)
+    }
+
+    /** Ends the sign-in that asked for a passkey with the one someone chose, or with none when the phone had none to give. */
+    fun withPasskey(chosen: String?) = comesBack(listOf(if (chosen != null) "credential" to chosen else "error" to "none"))
+
+    private fun comesBack(sent: List<Sent>) {
+        val kept = keeps.signingIn?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val to = kept.text("to")?.takeIf(::isHere) ?: return
         val entry = top?.takeIf { pathOf(it.at) == to } ?: Entry(to).also(open::add)
         send(entry, "signing in", kept.sends() + sent, to = to)
     }
@@ -314,6 +324,7 @@ class Pages(
         }
         answer.comesBack?.let { keeps.signingIn = it.toString() }
         answer.leavesFor?.let { leaves = it }
+        answer.asksPasskey?.let { asksPasskey = it.toString() }
         val to = answer.to?.substringBefore('#')
         when {
             to == null -> if (from != null) read(from, quiet = true) else if (open.isEmpty()) open(start)

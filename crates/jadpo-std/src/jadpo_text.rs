@@ -111,6 +111,9 @@ pub enum Feature {
     /// The app is made for a phone (area 22, "An app for Android"; chunk
     /// PG24): what it says around the words of a page.
     PhoneApp,
+    /// That app signs people in with a passkey (area 22, "Signing in from an
+    /// app"; chunk PG25).
+    PhonePasskey,
 }
 
 impl Feature {
@@ -151,6 +154,7 @@ impl Feature {
             Feature::Notices => "Notices that take turns",
             Feature::Sliding => "Rows that slide",
             Feature::PhoneApp => "Phone apps",
+            Feature::PhonePasskey => "Passkeys in phone apps",
         }
     }
 
@@ -190,6 +194,7 @@ impl Feature {
             Feature::Notices => "notices",
             Feature::Sliding => "sliding",
             Feature::PhoneApp => "phone_app",
+            Feature::PhonePasskey => "phone_passkey",
         }
     }
 
@@ -229,10 +234,11 @@ impl Feature {
             Feature::Notices => "every page has several notices",
             Feature::Sliding => "a page has a row that slides",
             Feature::PhoneApp => "the application is made for a phone",
+            Feature::PhonePasskey => "its app for a phone signs people in with a passkey",
         }
     }
 
-    pub const ALL: [Feature; 33] = [
+    pub const ALL: [Feature; 34] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -266,6 +272,7 @@ impl Feature {
         Feature::Notices,
         Feature::Sliding,
         Feature::PhoneApp,
+        Feature::PhonePasskey,
     ];
 }
 
@@ -403,7 +410,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 153] = [
+pub static MESSAGES: [Message; 154] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1108,6 +1115,13 @@ pub static MESSAGES: [Message; 153] = [
         &[("provider", ParamKind::Text)],
         "The button that signs in through another company, such as Google.",
         "Continue with {provider}",
+    ),
+    message(
+        "page_sign_in_passkey",
+        Feature::PhonePasskey,
+        &[],
+        "The button in a phone's app that signs in with a passkey.",
+        "Sign in with a passkey",
     ),
     message(
         "page_sign_in_address",

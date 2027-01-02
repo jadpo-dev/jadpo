@@ -714,9 +714,14 @@ pub trait Passkeys {
     /// `state`, the user handle `user_handle` and the stored key, its
     /// counter, backup state and eligibility updated. A counter that
     /// didn't go up, when either is above zero, is `Rejected`.
+    ///
+    /// The answer names `origin`, as a browser's does. Where `apps` names
+    /// any, it is an app's in place of a browser's, and names one of those.
+    #[allow(clippy::too_many_arguments)]
     fn finish_sign_in(
         &self,
         origin: &str,
+        apps: &[String],
         timeout_ms: u32,
         state: &str,
         credential: &str,

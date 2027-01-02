@@ -2387,9 +2387,10 @@ Set-Cookie: notes_session=...; notes_session_csrf=...
   request.
 - On success the passkey's counter, backup state and last use are
   updated, a browser session starts as `sessions.start` starts one, and
-  `<cookie>_passkey` is cleared. A passkey signs in a browser session
-  only. Your own mobile and command-line clients sign in with a magic
-  link's code.
+  `<cookie>_passkey` is cleared. These routes sign in a browser session
+  only, but for your [Android app](22-pages.md#signing-in-from-an-app), which is
+  given an API token. Your own command-line clients sign in with a magic link's
+  code.
 
 ### Adding a passkey
 

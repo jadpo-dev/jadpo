@@ -499,7 +499,7 @@ for Richard to confirm.
 | Where it goes | `build/android`, written again each time and never edited. An app someone wants to change by hand is a different product, and would stop being kept up to date. |
 | Whether Jadpo builds it too | No. Android's tools are large and change often, and the project carries Gradle's own small starter, which fetches the rest. |
 | What it is drawn with | Jetpack Compose and Material 3, Google's own. A page then has the phone's questions, menus and way back with nothing to keep up, and is read aloud as other apps are. |
-| What else it is made of | Nothing but those and Kotlin. Pictures, requests and JSON use what every Android phone has, so there is little to update. |
+| What else it is made of | Nothing but those, Kotlin and Google's library for passkeys. Pictures, requests and JSON use what every Android phone has, so there is little to update. |
 | Which phones | Android 8 and later, which is nearly all of them. |
 | Which site it reads | One, fixed as it is built, over `https://`. Only `http://localhost` is let through without, for `jadpo dev`. The token is sent nowhere else, and no redirect is followed. |
 | The version | The minute the commit was made, which the Play Store needs to go up each time, and its date for people to read. |
@@ -537,6 +537,19 @@ Chosen by Claude, for Richard to confirm.
 | If the phone closes the app meanwhile | It still works: what ends the sign-in is kept locked, as the token is. |
 | Why a sign-in failed | The language files' words, on the web too, where it said only "This page can't be shown." |
 | An iPhone | Offered no provider until there is an app for it. |
+
+## Signing in to the Android app with a passkey (chunk PG25)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| What it needs | `passkey:` in `sign_in:` and the app's `certificates:`. There is nothing else to say. |
+| How the phone is asked | Google's `androidx.credentials`, which shows the phone's own sheet with whichever password managers someone has. |
+| Which phones | Android 14 and later. Before that it needs Google's own services on the phone and a second library. An older phone isn't shown the button, and `passkey:` always has `magic_link:` beside it. |
+| Whose answers are accepted | Only an app's signed with one of `certificates:`, for a sign-in an app began, and only the site's for one a browser began. |
+| Adding a passkey in the app | Not offered: an API token can't add one, as before. |
+| A phone with none to give | Said as for a passkey that is refused, which offers the email. |
 
 ## Components and offline presses in the Android app (chunk PG27)
 

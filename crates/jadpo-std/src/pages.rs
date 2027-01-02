@@ -777,6 +777,16 @@ pub struct SignInPage {
     /// provider can give it a token: a provider's sign-in ends in a browser,
     /// which then opens the app by this name.
     pub android: Option<String>,
+    /// The routes that sign someone in to the Android app with a passkey.
+    pub passkey: Option<SignInWithPasskey>,
+}
+
+/// What gives the Android app a token for a passkey.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct SignInWithPasskey {
+    pub options: u32,
+    pub answer: u32,
 }
 
 /// A provider someone can sign in with, and the routes that do it.
@@ -810,6 +820,9 @@ pub struct AppLinks {
     pub application_id: String,
     /// The SHA-256 of each certificate it is signed with: `14:6D:…`.
     pub certificates: Vec<String>,
+    /// Whether the app signs people in with the site's passkeys, which a
+    /// phone lets it use only when the site says so.
+    pub passkeys: bool,
     /// Each page's address, and whether the app has that page. The first
     /// that an address is one of decides, so a fixed part comes before a
     /// placeholder.
@@ -847,8 +860,12 @@ impl AppLinks {
     /// What the site says of the app, which a phone reads before it opens
     /// the site's links in it.
     pub fn vouches(&self) -> String {
+        let mut relation = vec!["delegate_permission/common.handle_all_urls"];
+        if self.passkeys {
+            relation.push("delegate_permission/common.get_login_creds");
+        }
         serde_json::json!([{
-            "relation": ["delegate_permission/common.handle_all_urls"],
+            "relation": relation,
             "target": {
                 "namespace": "android_app",
                 "package_name": self.application_id,

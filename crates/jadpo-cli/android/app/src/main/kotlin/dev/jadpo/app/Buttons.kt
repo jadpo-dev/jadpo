@@ -136,7 +136,8 @@ class Doing(val pages: Pages, val entry: Entry) {
 /** The buttons of a page or of one row, the first of them the one most people want. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Buttons(all: List<JSONObject>, doing: Doing, fill: Boolean) {
+fun Buttons(given: List<JSONObject>, doing: Doing, fill: Boolean) {
+    val all = given.filter { it.text("needs")?.let(::phoneHas) ?: true }
     if (all.isEmpty()) return
     val inMenu = all.filter { it.has("menu") }
     val beside = all - inMenu.toSet()

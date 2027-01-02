@@ -119,7 +119,7 @@ pub(super) fn stop(failure: (u16, &str, &str), request_id: &str) -> Stop {
 }
 
 /// The cookie binding a sign-in challenge to its browser: `<cookie>_passkey`.
-fn binding_cookie(plan: &IdentityPlan) -> Option<String> {
+pub(super) fn binding_cookie(plan: &IdentityPlan) -> Option<String> {
     plan.cookie
         .as_ref()
         .map(|cookie| format!("{cookie}_passkey"))
@@ -176,6 +176,9 @@ async fn run(
         passkeys,
         json: &app.json,
         origin,
+        to_app: !passkeys.app_certificates.is_empty()
+            && plan.api_tokens
+            && super::sign_in_page::by_app(request),
         ceremonies,
         executor,
         request_id,
@@ -199,6 +202,9 @@ pub(super) struct Site<'s> {
     pub(super) passkeys: &'s PasskeyPlan,
     pub(super) json: &'s crate::JsonCodecs<'s>,
     pub(super) origin: &'s str,
+    /// Whether the application's own app asks, which keeps a token and no
+    /// cookie.
+    pub(super) to_app: bool,
     pub(super) ceremonies: &'s dyn Passkeys,
     pub(super) executor: &'s dyn Executor,
     pub(super) request_id: &'s str,
@@ -276,6 +282,34 @@ impl Site<'_> {
     fn same_site(&self, request: &Request) -> Result<(), Stop> {
         let from = request.header("origin").and_then(super::signed::origin_of);
         if from.as_deref() == Some(self.origin) {
+            Ok(())
+        } else {
+            Err(self.fail(CSRF_REJECTED))
+        }
+    }
+
+    /// What the app that asks calls itself in a passkey's answer, by each
+    /// certificate it may be signed with; none for a browser.
+    fn app_origins(&self) -> Vec<String> {
+        let origin = |certificate: &String| {
+            let pairs = certificate.split(':');
+            let bytes: Option<Vec<u8>> = pairs
+                .map(|pair| u8::from_str_radix(pair, 16).ok())
+                .collect();
+            let hash = jadpo_value::encoding::to_base64url(&bytes?);
+            Some(format!("{}{hash}", jadpo_std::http::ANDROID_ORIGIN))
+        };
+        let signed = self.passkeys.app_certificates.iter();
+        signed.filter(|_| self.to_app).filter_map(origin).collect()
+    }
+
+    /// A sign-in starts and ends on the application's own site, or in its
+    /// own app, which has no `Origin` to name.
+    fn own_site(&self, ctx: &Ctx<'_>, request: &Request) -> Result<(), Stop> {
+        if !self.to_app {
+            return self.same_site(request);
+        }
+        if super::identity::sent_from_here(request, ctx.started().auth()) {
             Ok(())
         } else {
             Err(self.fail(CSRF_REJECTED))
@@ -464,7 +498,7 @@ impl Site<'_> {
         ctx: &mut Ctx<'_>,
         request: &Request,
     ) -> Result<Response, Stop> {
-        self.same_site(request)?;
+        self.own_site(ctx, request)?;
         self.no_body(request)?;
         let Some(cookie) = binding_cookie(self.plan) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED));
@@ -487,6 +521,14 @@ impl Site<'_> {
             self.passkeys.expires_after_ms,
         )
         .await?;
+        if self.to_app {
+            let options: Option<serde_json::Value> = serde_json::from_str(&options).ok();
+            let asks = options
+                .as_ref()
+                .and_then(|options| options.get("publicKey"));
+            let told = serde_json::json!({ "publicKey": asks, "binding": token });
+            return Ok(ok_json(200, told.to_string()));
+        }
         let age = self.passkeys.expires_after_ms / 1000;
         let mut response = ok_json(200, options);
         response.headers.push((
@@ -522,7 +564,7 @@ impl Site<'_> {
     }
 
     async fn signing_in(&self, ctx: &mut Ctx<'_>, request: &Request) -> Result<Response, Stopped> {
-        self.same_site(request)?;
+        self.own_site(ctx, request)?;
         let body = self.body(request, &["credential"])?;
         let credential = body
             .get("credential")
@@ -582,6 +624,7 @@ impl Site<'_> {
             .ceremonies
             .finish_sign_in(
                 self.origin,
+                &self.app_origins(),
                 self.timeout_ms(),
                 &taken.state,
                 &credential,
@@ -604,6 +647,11 @@ impl Site<'_> {
             (new_token(ctx), new_token(ctx), ctx.new_id())
         else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED).into());
+        };
+        let token = if self.to_app {
+            format!("{}{token}", jadpo_std::http::API_TOKEN_PREFIX)
+        } else {
+            token
         };
         let Some(database) = ctx.beside(&self.plan.store) else {
             return Err(self.fail(AUTHENTICATION_MISCONFIGURED).into());
@@ -637,7 +685,11 @@ impl Site<'_> {
                     SqlValue::Uuid(session),
                     SqlValue::Uuid(*user),
                     SqlValue::Text(text_verifier(&token)),
-                    SqlValue::Text(text_verifier(&csrf)),
+                    if self.to_app {
+                        SqlValue::Null(SqlType::Text)
+                    } else {
+                        SqlValue::Text(text_verifier(&csrf))
+                    },
                     SqlValue::Timestamp(now.saturating_mul(1000)),
                     SqlValue::Timestamp(
                         now.saturating_add(SESSION_LIFETIME_MS).saturating_mul(1000),
@@ -665,6 +717,10 @@ impl Site<'_> {
         sign_in_events::commit_with(ctx, self.executor, &self.plan.store, transaction, &[event])
             .await
             .map_err(|_| unavailable())?;
+        if self.to_app {
+            let told = serde_json::json!({ "token": token });
+            return Ok(ok_json(200, told.to_string()));
+        }
         let mut response = Response {
             status: 204,
             ..Response::default()
