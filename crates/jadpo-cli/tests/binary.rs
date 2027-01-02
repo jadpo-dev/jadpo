@@ -129,6 +129,7 @@ fn bash_completes_commands_and_values() {
             "incident",
             "path",
             "replay",
+            "console",
             "traces",
             "metrics",
             "logs",
