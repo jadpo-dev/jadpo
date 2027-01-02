@@ -203,6 +203,8 @@ impl Console {
         let root = self.root.as_path();
         let segments: Vec<&str> = request.path.trim_matches('/').split('/').collect();
         match segments.as_slice() {
+            // A browser asks for one unprompted, and there is none.
+            ["favicon.ico"] => return respond(204, "image/x-icon", Vec::new(), Vec::new()),
             ["state.json"] => {
                 let body = json!({ "pid": std::process::id(), "stamp": stamp(root) });
                 return respond(
@@ -305,7 +307,7 @@ fn framed(kept: &Kept, shown: &Shown, stamp: &str) -> Response {
         })
         .collect();
     let html = format!(
-        "<!doctype html>\n<html lang=\"en-GB\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><link rel=\"icon\" href=\"data:,\"><title>{title} · {project}</title><style>{STYLE}</style></head><body data-stamp=\"{stamp}\"><header class=\"bar\"><a class=\"home\" href=\"/\">{project}</a><span class=\"facts\">last {count} · on this machine only</span><span class=\"live\" id=\"live\" role=\"status\"></span></header><div class=\"body\"><nav class=\"pages\" id=\"pages\" aria-label=\"Console\"><ul>{pages}</ul></nav><main class=\"view\" id=\"view\"{follows}>{body}</main></div><script>{SCRIPT}</script></body></html>\n",
+        "<!doctype html>\n<html lang=\"en-GB\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>{title} · {project}</title><style>{STYLE}</style></head><body data-stamp=\"{stamp}\"><header class=\"bar\"><a class=\"home\" href=\"/\">{project}</a><span class=\"facts\">last {count} · on this machine only</span><span class=\"live\" id=\"live\" role=\"status\"></span></header><div class=\"body\"><nav class=\"pages\" id=\"pages\" aria-label=\"Console\"><ul>{pages}</ul></nav><main class=\"view\" id=\"view\"{follows}>{body}</main></div><script>{SCRIPT}</script></body></html>\n",
         title = esc(&shown.title),
         project = esc(&kept.project),
         count = counted(kept.requests.len(), "request", "requests"),
@@ -318,7 +320,7 @@ fn framed(kept: &Kept, shown: &Shown, stamp: &str) -> Response {
         html.into_bytes(),
         vec![(
             "content-security-policy".into(),
-            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".into(),
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'".into(),
         )],
     )
 }
