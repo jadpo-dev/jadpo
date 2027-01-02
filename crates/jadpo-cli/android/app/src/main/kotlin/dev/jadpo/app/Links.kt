@@ -65,22 +65,28 @@ private fun Context.browser(): String? {
 /**
  * What a link to the site opens, wherever it was pressed. It shows nothing
  * itself: the page opens in the app as it already is, over a browser the app
- * had opened, or in the browser when it isn't one of the app's.
+ * had opened, or in the browser when it isn't one of the app's. A provider's
+ * page leads back here too, once it has signed someone in.
  */
 class LinkActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val whole = intent?.dataString
+        val said = intent?.data?.takeIf { it.scheme == packageName && it.host == "signed-in" }?.encodedQuery
         val to = whole?.let { onSite(BuildConfig.SITE, it) }
         if (to != null && hasPage(BuildConfig.LINKS, to)) {
-            startActivity(
-                Intent(this, MainActivity::class.java)
-                    .putExtra(MainActivity.LINK, to)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
+            app(MainActivity.LINK, to)
+        } else if (said != null) {
+            app(MainActivity.SAID, said)
         } else if (to != null) {
             openOutside(whole)
         }
         finish()
     }
+
+    private fun app(name: String, value: String) = startActivity(
+        Intent(this, MainActivity::class.java)
+            .putExtra(name, value)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    )
 }

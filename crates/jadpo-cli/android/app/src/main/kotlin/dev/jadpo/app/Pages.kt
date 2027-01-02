@@ -12,6 +12,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLDecoder
+
+/** What a provider says of a sign-in, which is all of its address that is sent on. */
+private val SAID = setOf("state", "code", "error")
 
 /** One page someone has open, and what they have typed on it. */
 class Entry(at: String) {
@@ -129,6 +133,19 @@ class Pages(
         val now = top
         if (now != null && now.busy == null && pathOf(now.at) == pathOf(to.substringBefore('#'))) turn(now, to)
         else open(to)
+    }
+
+    /** Ends the sign-in that a provider's page led back from, which said `said` of it: `state=a&code=b`. */
+    fun signedIn(said: String) {
+        val kept = keeps.signingIn?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+        val to = kept.text("to")?.takeIf(::isHere) ?: return
+        val sent = said.split('&').mapNotNull { one ->
+            val name = one.substringBefore('=')
+            val value = runCatching { URLDecoder.decode(one.substringAfter('=', ""), "UTF-8") }.getOrNull()
+            if (name in SAID && value != null) name to value else null
+        }
+        val entry = top?.takeIf { pathOf(it.at) == to } ?: Entry(to).also(open::add)
+        send(entry, "signing in", kept.sends() + sent, to = to)
     }
 
     /** Opens `to` outside the app, where a page of the site's own is as the web has it. */
@@ -285,6 +302,9 @@ class Pages(
         answer.token?.let {
             waiting.forget()
             keeps.token = it
+            keeps.signingIn = null
+            // Nobody goes back to where they signed in.
+            if (from != null && from !== open.firstOrNull()) open.remove(from)
         }
         answer.done?.let { done = it }
         if (answer.signedOut) {
@@ -292,12 +312,13 @@ class Pages(
             over()
             return home(answer.to ?: start)
         }
+        answer.comesBack?.let { keeps.signingIn = it.toString() }
         answer.leavesFor?.let { leaves = it }
         val to = answer.to?.substringBefore('#')
         when {
             to == null -> if (from != null) read(from, quiet = true) else if (open.isEmpty()) open(start)
             // Someone who has gone on to another page meanwhile stays there.
-            from != null && from !== top -> Unit
+            from != null && from !== top && from in open -> Unit
             from != null && pathOf(from.at) == pathOf(to) -> {
                 from.at = to
                 read(from, quiet = true)

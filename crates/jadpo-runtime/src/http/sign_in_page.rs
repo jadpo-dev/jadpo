@@ -9,10 +9,10 @@ use std::sync::Arc;
 use jadpo_std::LocalePlan;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{RouteTable, site_path};
-use jadpo_std::pages::{AppLinks, SIGN_IN, SignInPage};
+use jadpo_std::pages::{AppLinks, SIGN_IN, SignInPage, SignInWith};
 use serde_json::{Value as Json, json};
 
-use super::data;
+use super::data::{self, Platform};
 use super::forms::{BUTTONS, Reader, call, hidden};
 use super::look::Sites;
 use super::pages::{
@@ -33,6 +33,8 @@ const RETURN_TO: &str = "return_to";
 const ADDRESS: &str = "address";
 const CODE: &str = "code";
 const TOKEN: &str = "token";
+/// What an app keeps of a sign-in with a provider until it ends.
+const BINDING: &str = "binding";
 /// The provider pressed, by its place.
 const WITH: &str = "with";
 /// Why a provider's sign-in came back with nobody signed in.
@@ -67,7 +69,11 @@ pub(super) fn instead(
     }
     // An app opens it itself.
     if by_app(request) {
-        return Some(data::sign_in(refused, &for_app(app.table, &back)?));
+        let platform = data::asked(request).ok().flatten()?;
+        return Some(data::sign_in(
+            refused,
+            &for_app(app.table, platform, &back)?,
+        ));
     }
     // The session's cookie is `SameSite=Strict`, so a browser leaves it out
     // when a link on another site, or a provider, opens the page. Opened
@@ -123,15 +129,79 @@ pub(super) fn instead(
     })
 }
 
-fn by_app(request: &Request) -> bool {
+pub(super) fn by_app(request: &Request) -> bool {
     data::asked(request).is_ok_and(|asks| asks.is_some())
 }
 
 /// Where an app signs someone in, and is then taken `back`; none when nothing
 /// gives it a token to keep.
-pub(super) fn for_app(table: &RouteTable, back: &str) -> Option<String> {
-    table.sign_in.as_ref()?.email.as_ref()?.redeem?;
-    Some(address(back, None))
+pub(super) fn for_app(table: &RouteTable, platform: Platform, back: &str) -> Option<String> {
+    let page = table.sign_in.as_ref()?;
+    let by_email = page
+        .email
+        .as_ref()
+        .is_some_and(|email| email.redeem.is_some());
+    (by_email || with_provider(page, platform)).then(|| address(back, None))
+}
+
+/// Whether the app on `platform` can be given a token by a provider, which
+/// needs its name to be brought back to.
+fn with_provider(page: &SignInPage, platform: Platform) -> bool {
+    platform == Platform::Android && page.android.is_some()
+}
+
+/// What a provider said of a sign-in, which an app sends on with what it kept.
+const SAID: [&str; 3] = ["state", CODE, ERROR];
+
+/// The page a browser shows once a provider has sent it back from a sign-in
+/// the Android app started: it leads to the app, with what the provider said.
+/// None for any other sign-in, and for the app itself.
+pub(super) fn back_in_app(
+    app: &App<'_>,
+    executor: &dyn Executor,
+    request: &Request,
+) -> Option<Response> {
+    // The pages that ask for it may be the app's alone.
+    let apps = app.table.apps.iter().map(|apps| &apps.sign_in);
+    let pages = apps.chain([&app.table.sign_in]).flatten();
+    let application_id = pages.filter_map(|page| page.android.as_ref()).next()?;
+    if by_app(request) {
+        return None;
+    }
+    let query = request.query.as_deref().and_then(super::query_values)?;
+    let said = |name: &str| match query.get(name).map(Vec::as_slice) {
+        Some([value]) => Some(value),
+        _ => None,
+    };
+    said("state").filter(|state| state.starts_with(super::provider_sign_in::APP))?;
+    let all: Vec<String> = SAID
+        .iter()
+        .filter_map(|name| Some(format!("{name}={}", percent_encode(said(name)?))))
+        .collect();
+    // Named in full, so that no other app on the phone is handed it.
+    let to = format!(
+        "intent://signed-in?{}#Intent;scheme={application_id};package={application_id};end",
+        all.join("&")
+    );
+    let locales = executor.plan().locales;
+    let locale = locale(locales, request);
+    let words = locales
+        .and_then(|plan| Reader { app, locale, plan }.own("page_open_app", &[]))
+        .unwrap_or_else(|| application_id.clone());
+    let mut response = finish(
+        app.table,
+        NAME,
+        ok(),
+        &leading(&to, &words),
+        locale,
+        Cache::Never,
+        &Sites::default(),
+    );
+    // A browser that opens an app only for what someone presses has the link.
+    response
+        .headers
+        .push(("refresh".to_string(), format!("0;url={to}")));
+    Some(response)
 }
 
 /// Where to sign in, and then be taken `back`.
@@ -205,8 +275,8 @@ pub(super) async fn answer(
         "GET"
     };
     let label = format!("{method} /{path}");
-    let to_app = by_app(request);
-    if to_app && (link || for_app(app.table, "/").is_none()) {
+    let asks = data::asked(request).ok().flatten();
+    if asks.is_some_and(|platform| link || for_app(app.table, platform, "/").is_none()) {
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     }
     let at = At {
@@ -214,7 +284,8 @@ pub(super) async fn answer(
         page,
         reader: Reader { app, locale, plan },
         link,
-        to_app,
+        to_app: asks.is_some(),
+        with: asks.is_none_or(|platform| with_provider(page, platform)),
         phone: phone(app.table, ctx, request),
         request_id,
     };
@@ -267,6 +338,8 @@ struct At<'a> {
     link: bool,
     /// Whether an app asks, which is given a token and no cookie.
     to_app: bool,
+    /// Whether the providers are among the ways in.
+    with: bool,
     phone: Option<Phone<'a>>,
     request_id: &'a str,
 }
@@ -355,7 +428,7 @@ impl At<'_> {
         let back = field(RETURN_TO)
             .filter(|path| site_path(path))
             .unwrap_or("/");
-        if self.to_app && (field(TOKEN).is_some() || field(WITH).is_some()) {
+        if self.to_app && (field(TOKEN).is_some() || (field(WITH).is_some() && !self.with)) {
             return refused(INVALID_REQUEST);
         }
         if let Some(token) = field(TOKEN) {
@@ -375,9 +448,23 @@ impl At<'_> {
                 .parse()
                 .ok()
                 .and_then(|at: usize| self.page.providers.get(at));
-            let Some((name, start)) = provider else {
+            let Some(SignInWith {
+                name,
+                start,
+                callback,
+            }) = provider
+            else {
                 return refused(INVALID_REQUEST);
             };
+            if let Some(binding) = field(BINDING).filter(|_| self.to_app) {
+                let said: Vec<(&str, &str)> = SAID
+                    .iter()
+                    .filter_map(|name| Some((*name, field(name)?)))
+                    .collect();
+                return self
+                    .ended(executor, ctx, request, *callback, binding, &said, back)
+                    .await;
+            }
             let sent = json!({ RETURN_TO: back });
             let mut answered = self.ran(executor, ctx, request, *start, &sent).await;
             let read = read(&answered);
@@ -389,6 +476,14 @@ impl At<'_> {
                 let body = self.ask(back, "", Some(&self.why(&read)), None);
                 return Sent::Draw(Box::new((answered, body)));
             };
+            if self.to_app {
+                let binding = read.get(BINDING).and_then(Json::as_str).unwrap_or_default();
+                let sends = [(WITH, at), (RETURN_TO, back), (BINDING, binding)];
+                let (to, page) = (address.to_string(), format!("/{SIGN_IN}"));
+                return Sent::Done(Box::new(data::signing_in_with(
+                    answered, &to, &page, &sends,
+                )));
+            }
             // The page's policy lets a form lead only to this site, so the
             // browser is sent on from an answer to it, not by a redirect.
             answered
@@ -439,6 +534,64 @@ impl At<'_> {
         Sent::Draw(Box::new((answered, body)))
     }
 
+    /// Ends the sign-in that the app holds `binding` of, with what the
+    /// provider `said` of it.
+    #[allow(clippy::too_many_arguments)]
+    async fn ended(
+        &self,
+        executor: &dyn Executor,
+        ctx: &mut Ctx<'_>,
+        request: &Request,
+        callback: u32,
+        binding: &str,
+        said: &[(&str, &str)],
+        back: &str,
+    ) -> Sent {
+        let asked = call(self.app, &[], callback, request, &[]);
+        let cookie = self
+            .app
+            .table
+            .identity
+            .as_ref()
+            .and_then(super::provider_sign_in::binding_cookie);
+        let (Some((mut asked, found)), Some(cookie)) = (asked, cookie) else {
+            let refused = runtime_failure(ROUTE_NOT_FOUND, self.request_id, None);
+            return Sent::Draw(Box::new((refused, None)));
+        };
+        let said: Vec<String> = said
+            .iter()
+            .map(|(name, value)| format!("{name}={}", percent_encode(value)))
+            .collect();
+        asked.query = Some(said.join("&"));
+        asked
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case("cookie"));
+        asked.headers.push((
+            "cookie".to_string(),
+            format!("{cookie}={}", percent_encode(binding)),
+        ));
+        let mut answered = crate::boxed(|| {
+            limited_request(self.app, executor, ctx, &asked, self.request_id, found)
+        })
+        .await;
+        let read = read(&answered);
+        if let Some(token) = read.get(TOKEN).and_then(Json::as_str) {
+            let to = read.get(RETURN_TO).and_then(Json::as_str).unwrap_or("/");
+            return Sent::Done(Box::new(data::signed_in(answered, token, to)));
+        }
+        // A browser is sent back to be told why, and an app is told here.
+        let why = match &answered.code {
+            Some(code) => self.why(&json!({ "error": { "code": code } })),
+            None => self.why(&read),
+        };
+        if answered.status < 400 {
+            answered.status = 403;
+        }
+        answered.headers.clear();
+        let body = self.ask(back, "", Some(&why), None);
+        Sent::Draw(Box::new((answered, body)))
+    }
+
     /// Route `number`'s answer to `body`, asked as this browser.
     async fn ran(
         &self,
@@ -485,8 +638,7 @@ impl At<'_> {
         })
     }
 
-    /// Every way in: each provider, then an email. An app has only the email:
-    /// what a provider starts is a browser's session.
+    /// Every way in: each provider, then an email.
     fn ask(
         &self,
         back: &str,
@@ -496,6 +648,28 @@ impl At<'_> {
     ) -> Option<Body> {
         let back = if site_path(back) { back } else { "/" };
         if self.to_app {
+            let mut with = Vec::new();
+            for (at, provider) in self.page.providers.iter().enumerate() {
+                if self.with {
+                    let name = ("provider", provider.name.as_str());
+                    with.push((
+                        at.to_string(),
+                        self.reader.own("page_sign_in_with", &[name])?,
+                    ));
+                }
+            }
+            let with: Vec<_> = with
+                .iter()
+                .map(|(at, words)| ([(WITH, at.as_str()), (RETURN_TO, back)], words.as_str()))
+                .collect();
+            let title = self.reader.own("page_sign_in", &[])?;
+            let email = self.page.email.as_ref();
+            if email.is_none_or(|email| email.redeem.is_none()) {
+                return Some(told(
+                    data::signing_in(&title, &with, None, None, None),
+                    refused,
+                ));
+            }
             let asks = self.asks(
                 ADDRESS,
                 "page_sign_in_address",
@@ -506,9 +680,8 @@ impl At<'_> {
                 },
             )?;
             let on = self.reader.own("page_sign_in_send", &[])?;
-            let title = self.reader.own("page_sign_in", &[])?;
-            let form = (&[(RETURN_TO, back)][..], on.as_str());
-            let data = data::signing_in(&title, None, &asks, form, None);
+            let form = (&asks, &[(RETURN_TO, back)][..], on.as_str());
+            let data = data::signing_in(&title, &with, None, Some(form), None);
             return Some(told(data, refused));
         }
         let mut inside = String::new();
@@ -522,7 +695,7 @@ impl At<'_> {
         let back = hidden(RETURN_TO, back);
         if !self.page.providers.is_empty() {
             inside.push_str(&format!("<form method=\"post\">{back}{BUTTONS}"));
-            for (at, (name, _)) in self.page.providers.iter().enumerate() {
+            for (at, SignInWith { name, .. }) in self.page.providers.iter().enumerate() {
                 let with = self
                     .reader
                     .own("page_sign_in_with", &[("provider", name)])?;
@@ -572,9 +745,13 @@ impl At<'_> {
             let words = |key: &str| self.reader.own(key, &[]);
             let (title, on) = (words("page_sign_in_sent")?, words("page_sign_in")?);
             let again = words("page_sign_in_again")?;
-            let form = (&[(RETURN_TO, back), (ADDRESS, address)][..], on.as_str());
+            let form = (
+                &asks,
+                &[(RETURN_TO, back), (ADDRESS, address)][..],
+                on.as_str(),
+            );
             let again = (&[(RETURN_TO, back)][..], again.as_str());
-            let data = data::signing_in(&title, Some(&to), &asks, form, Some(again));
+            let data = data::signing_in(&title, &[], Some(&to), Some(form), Some(again));
             return Some(told(data, refused));
         }
         let field = Field {

@@ -34,6 +34,9 @@ pub struct AndroidApp {
     /// The links to the site that open in it, for one that says what it is
     /// signed with.
     pub links: Option<AppLinks>,
+    /// Whether someone signs in to it with a provider, whose page opens in
+    /// the phone's browser and leads back.
+    pub with_provider: bool,
 }
 
 /// The app for Android of `project`, whose pages are in `table`. `None` when
@@ -63,6 +66,11 @@ pub fn android(db: &dyn Db, project: Project, table: &RouteTable) -> Option<Andr
         icon: crate::pages::site_icon(db, project).map(|icon| icon.bytes),
         start: start(table)?,
         links: table.android.clone(),
+        with_provider: {
+            let apps = table.apps.iter().filter(|apps| apps.platform == "android");
+            let pages = apps.map(|apps| &apps.sign_in).chain([&table.sign_in]);
+            pages.flatten().any(|page| page.android.is_some())
+        },
     })
 }
 

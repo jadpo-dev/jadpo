@@ -772,8 +772,21 @@ pub struct SignInPage {
     /// The API those routes are in, whose failures' wording it says.
     pub api: String,
     pub email: Option<SignInByEmail>,
-    /// Each provider's name as people know it, and its start route.
-    pub providers: Vec<(String, u32)>,
+    pub providers: Vec<SignInWith>,
+    /// What the application's Android app is called, `com.leaf.shop`, when a
+    /// provider can give it a token: a provider's sign-in ends in a browser,
+    /// which then opens the app by this name.
+    pub android: Option<String>,
+}
+
+/// A provider someone can sign in with, and the routes that do it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]
+#[cfg_attr(feature = "testing", derive(serde::Deserialize))]
+pub struct SignInWith {
+    /// As people know it: `Google`.
+    pub name: String,
+    pub start: u32,
+    pub callback: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, jadpo_std_derive::Decode)]

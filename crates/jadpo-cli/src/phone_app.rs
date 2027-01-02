@@ -229,10 +229,9 @@ fn files(app: &AndroidApp, site: &str, made: Option<i64>) -> BTreeMap<String, Ve
     );
     out.insert(ICON.to_string(), icon.into_bytes());
     if let Some(bytes) = out.get_mut(MANIFEST) {
-        let opener = app
-            .links
-            .as_ref()
-            .map_or_else(String::new, |links| opener(links, site));
+        let links = app.links.iter().map(|links| opener(links, site));
+        let back = app.with_provider.then(|| BACK.to_string());
+        let opener = opening(&links.chain(back).collect::<String>());
         *bytes = String::from_utf8_lossy(bytes)
             .replace("        <!-- links -->\n", &opener)
             .into_bytes();
@@ -259,6 +258,20 @@ fn address(path: &[PageSegment], blank: &str) -> String {
         PageSegment::Param(_) => blank,
     });
     format!("/{}", parts.collect::<Vec<_>>().join("/"))
+}
+
+/// What the manifest says a browser leads back to once a provider has signed
+/// someone in. The address is the app's own name, which the link names too.
+const BACK: &str = "            <intent-filter>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"${applicationId}\" android:host=\"signed-in\" />\n            </intent-filter>\n";
+
+/// What the manifest says is opened from outside the app, by each of `filters`.
+fn opening(filters: &str) -> String {
+    if filters.is_empty() {
+        return String::new();
+    }
+    format!(
+        "        <activity\n            android:name=\".LinkActivity\"\n            android:excludeFromRecents=\"true\"\n            android:exported=\"true\"\n            android:taskAffinity=\"\"\n            android:theme=\"@android:style/Theme.NoDisplay\">\n{filters}        </activity>\n"
+    )
 }
 
 /// What the manifest says opens the links to `site`: each page's address, as
@@ -294,7 +307,7 @@ fn opener(links: &AppLinks, site: &str) -> String {
         })
         .collect();
     format!(
-        "        <activity\n            android:name=\".LinkActivity\"\n            android:excludeFromRecents=\"true\"\n            android:exported=\"true\"\n            android:taskAffinity=\"\"\n            android:theme=\"@android:style/Theme.NoDisplay\">\n            <intent-filter{verify}>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"{scheme}\" />\n                <data android:host=\"{host}\"{port} />\n{paths}            </intent-filter>\n        </activity>\n"
+        "            <intent-filter{verify}>\n                <action android:name=\"android.intent.action.VIEW\" />\n                <category android:name=\"android.intent.category.DEFAULT\" />\n                <category android:name=\"android.intent.category.BROWSABLE\" />\n                <data android:scheme=\"{scheme}\" />\n                <data android:host=\"{host}\"{port} />\n{paths}            </intent-filter>\n"
     )
 }
 

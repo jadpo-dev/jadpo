@@ -367,12 +367,12 @@ impl Reader<'_> {
                 "Add `api_token: {}` to `authentication { }`, and to the `authentication:` of any API that lists its own",
             );
         }
-        if identity.magic_link_routes().is_none() {
+        if identity.magic_link_routes().is_none() && identity.providers.is_empty() {
             self.report(
                 "Nobody could sign in from the app",
-                (at, "no `magic_link:` to sign in with"),
-                "An app signs someone in by the code in an email. It can't go through a provider or use a passkey yet.",
-                "Add `magic_link:` to `sign_in:` in `authentication { }`",
+                (at, "no `magic_link:` or `providers:` to sign in with"),
+                "An app signs someone in by the code in an email, or through a provider such as Google. It can't use a passkey yet.",
+                "Add `magic_link:` or `providers:` to `sign_in:` in `authentication { }`",
             );
         }
     }

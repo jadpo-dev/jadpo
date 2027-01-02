@@ -36,6 +36,15 @@
 //!   sent anywhere else. GitHub never says how the person signed in, so
 //!   its sessions are `primary`.
 //!
+//! - **An app of its own** (area 22, "Signing in from an app"; chunk PG25)
+//!   starts one too, and the provider's page opens in the phone's browser,
+//!   which holds none of its cookies. The binding is given to the app in the
+//!   cookie's place, and the `state` begins with [`APP`]. The browser that
+//!   comes back with such a `state` is only led to the app, with what the
+//!   provider said. The app then calls the callback itself with the binding,
+//!   and is answered with an API token. So nothing read on the way, or kept
+//!   in the browser's history, signs anyone in.
+//!
 //! In tests and `jadpo dev` the local issuer stands in for the provider:
 //! its authorization and token endpoints are its own, answered in
 //! process, and nothing is fetched.
@@ -142,6 +151,9 @@ pub(crate) const SWEEP: &str = "DELETE FROM \"jadpo_provider_sign_ins\" WHERE \"
 /// expires.
 pub(crate) const TAKE: &str = "DELETE FROM \"jadpo_provider_sign_ins\" WHERE \"state\" = $1 AND \"provider\" = $2 RETURNING \"binding\", \"return_to\", \"expires_at\"";
 
+/// What the `state` of a sign-in an app started begins with.
+pub(crate) const APP: &str = "app-";
+
 /// The cookie binding a sign-in to the browser that started it.
 pub(crate) fn binding_cookie(plan: &IdentityPlan) -> Option<String> {
     plan.cookie
@@ -159,7 +171,12 @@ pub(crate) async fn answer(
     at: u32,
     step: ProviderStep,
 ) -> Response {
-    let mut response = match Site::of(app, executor, ctx, at) {
+    if step == ProviderStep::Callback
+        && let Some(response) = super::sign_in_page::back_in_app(app, executor, request)
+    {
+        return response;
+    }
+    let mut response = match Site::of(app, executor, ctx, request, at) {
         Some(site) => match step {
             ProviderStep::Start => site.start(ctx, request).await,
             ProviderStep::Callback => site.callback(ctx, request).await,
@@ -192,6 +209,8 @@ struct Site<'a> {
     origin: String,
     cookie: String,
     executor: &'a dyn Executor,
+    /// Whether an app asks, which keeps the binding and then a token.
+    to_app: bool,
 }
 
 impl<'a> Site<'a> {
@@ -199,6 +218,7 @@ impl<'a> Site<'a> {
         app: &'a App<'_>,
         executor: &'a dyn Executor,
         ctx: &mut Ctx<'_>,
+        request: &Request,
         at: u32,
     ) -> Option<Site<'a>> {
         let plan = app.table.identity.as_ref()?;
@@ -213,6 +233,7 @@ impl<'a> Site<'a> {
             origin: started.auth().origin()?.to_string(),
             cookie: binding_cookie(plan)?,
             executor,
+            to_app: plan.api_tokens && super::sign_in_page::by_app(request),
         })
     }
 
@@ -229,7 +250,12 @@ impl<'a> Site<'a> {
     }
 
     async fn start(&self, ctx: &mut Ctx<'_>, request: &Request) -> Result<Response, Stop> {
-        if request.header("origin") != Some(self.origin.as_str()) {
+        let from_here = if self.to_app {
+            super::identity::sent_from_here(request, ctx.started().auth())
+        } else {
+            request.header("origin") == Some(self.origin.as_str())
+        };
+        if !from_here {
             return Err(Stop::Fail(CSRF_REJECTED));
         }
         let return_to = return_to(request)?;
@@ -259,6 +285,11 @@ impl<'a> Site<'a> {
         let (Some(binding), Some(state), Some(id)) = (new_token(ctx), new_token(ctx), ctx.new_id())
         else {
             return Err(Stop::Fail(AUTHENTICATION_MISCONFIGURED));
+        };
+        let state = if self.to_app {
+            format!("{APP}{state}")
+        } else {
+            state
         };
         let (pkce, nonce) = derived(&binding, &state);
         let challenge =
@@ -334,20 +365,24 @@ impl<'a> Site<'a> {
         let address = format!("{authorization}{separator}{}", form(&query));
         let mut body = String::from("{\"address\":");
         jadpo_value::json::write_string(&address, &mut body);
+        let mut headers = vec![("content-type".to_string(), "application/json".to_string())];
+        if self.to_app {
+            body.push_str(",\"binding\":");
+            jadpo_value::json::write_string(&binding, &mut body);
+        } else {
+            headers.push((
+                "set-cookie".to_string(),
+                format!(
+                    "{}={binding}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
+                    self.cookie,
+                    SIGN_IN_MS / 1000
+                ),
+            ));
+        }
         body.push('}');
         Ok(Response {
             status: 200,
-            headers: vec![
-                ("content-type".to_string(), "application/json".to_string()),
-                (
-                    "set-cookie".to_string(),
-                    format!(
-                        "{}={binding}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
-                        self.cookie,
-                        SIGN_IN_MS / 1000
-                    ),
-                ),
-            ],
+            headers,
             body: body.into_bytes(),
             ..Response::default()
         })
@@ -366,6 +401,10 @@ impl<'a> Site<'a> {
         let Some(state) = one("state") else {
             return Err(self.redirect("/", PROVIDER_FAILED));
         };
+        // What an app started only it ends, and a browser only its own.
+        if state.starts_with(APP) != self.to_app {
+            return Err(self.redirect("/", PROVIDER_FAILED));
+        }
         let now = ctx.now();
         let unavailable = |site: &Site<'_>, to: &str| site.redirect(to, AUTHENTICATION_UNAVAILABLE);
         let database = ctx
@@ -659,6 +698,11 @@ impl<'a> Site<'a> {
         else {
             return Err(self.redirect(return_to, AUTHENTICATION_MISCONFIGURED));
         };
+        let token = if self.to_app {
+            format!("{}{token}", jadpo_std::http::API_TOKEN_PREFIX)
+        } else {
+            token
+        };
         let unavailable = || self.redirect(return_to, AUTHENTICATION_UNAVAILABLE);
         let database = ctx.beside(&self.plan.store).ok_or_else(unavailable)?;
         let mut transaction = database.begin().await.map_err(|_| unavailable())?;
@@ -669,7 +713,11 @@ impl<'a> Site<'a> {
                     SqlValue::Uuid(session),
                     SqlValue::Uuid(user),
                     SqlValue::Text(verifier(&token)),
-                    SqlValue::Text(verifier(&csrf)),
+                    if self.to_app {
+                        SqlValue::Null(jadpo_std::read::SqlType::Text)
+                    } else {
+                        SqlValue::Text(verifier(&csrf))
+                    },
                     SqlValue::Timestamp(now.saturating_mul(1000)),
                     SqlValue::Timestamp(
                         now.saturating_add(self.provider.session_ms)
@@ -700,6 +748,15 @@ impl<'a> Site<'a> {
         sign_in_events::commit_with(ctx, self.executor, &self.plan.store, transaction, &[event])
             .await
             .map_err(|_| unavailable())?;
+        if self.to_app {
+            let body = serde_json::json!({ "token": token, "return_to": return_to });
+            return Ok(Response {
+                status: 200,
+                headers: vec![("content-type".to_string(), "application/json".to_string())],
+                body: body.to_string().into_bytes(),
+                ..Response::default()
+            });
+        }
         let mut response = self.going(return_to, None);
         response.headers.extend(set_cookies_for(
             self.plan,

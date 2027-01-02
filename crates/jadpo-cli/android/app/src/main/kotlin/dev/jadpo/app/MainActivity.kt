@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
 
     private fun follow(intent: Intent?) {
         intent?.getStringExtra(LINK)?.takeIf(::isHere)?.let(held.pages::arrive)
+        intent?.getStringExtra(SAID)?.let(held.pages::signedIn)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -113,6 +114,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** The address on the site that a link opened the app at. */
         const val LINK = "link"
+
+        /** What a provider said of a sign-in, as its page led back with it. */
+        const val SAID = "said"
         private const val OPEN = "open"
     }
 }

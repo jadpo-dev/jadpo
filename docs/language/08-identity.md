@@ -1427,6 +1427,9 @@ Your page then reads the session with its own requests. The session's
 cookie is `SameSite=Strict`, so a browser doesn't send it on the
 navigation that came back from the provider.
 
+Your [Android app](22-pages.md#signing-in-from-an-app) goes through the same two
+routes, and is given an API token in place of a session.
+
 #### What Jadpo checks
 
 - The authorization code flow with PKCE (`S256`), a `state` that works
