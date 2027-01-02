@@ -8,7 +8,7 @@ use jadpo_db::{Db, Project};
 use jadpo_std::LocalePlan;
 use jadpo_std::http::RouteTable;
 use jadpo_std::jadpo_text::{Feature, MESSAGES};
-use jadpo_std::pages::{PagePlan, PageSegment};
+use jadpo_std::pages::{AppLinks, PageForm, PagePlan, PageSegment, SIGN_IN};
 use jadpo_std::translation::{Piece, Wording};
 
 use crate::theme::{Shades, hex};
@@ -31,6 +31,9 @@ pub struct AndroidApp {
     pub icon: Option<Vec<u8>>,
     /// The address of the page it opens on.
     pub start: String,
+    /// The links to the site that open in it, for one that says what it is
+    /// signed with.
+    pub links: Option<AppLinks>,
 }
 
 /// The app for Android of `project`, whose pages are in `table`. `None` when
@@ -59,7 +62,66 @@ pub fn android(db: &dyn Db, project: Project, table: &RouteTable) -> Option<Andr
         dark: shades(true),
         icon: crate::pages::site_icon(db, project).map(|icon| icon.bytes),
         start: start(table)?,
+        links: table.android.clone(),
     })
+}
+
+/// The app that links to the pages of `table` open in: the one for Android,
+/// once it says what it is signed with. Somewhere the web has a page and the
+/// app doesn't is told apart, and so is signing in, which is each one's own.
+pub(crate) fn links(db: &dyn Db, project: Project, table: &RouteTable) -> Option<AppLinks> {
+    let app = jadpo_check::phone_apps::phone_apps(db, project)
+        .android
+        .as_ref()
+        .filter(|app| !app.certificates.is_empty())?;
+    let addresses = |pages: &[PagePlan], forms: &[PageForm]| -> Vec<Vec<PageSegment>> {
+        let fixed = |path: &Vec<String>| path.iter().cloned().map(PageSegment::Fixed).collect();
+        let pages = pages.iter().map(|page| page.segments.clone());
+        pages
+            .chain(forms.iter().map(|form| fixed(&form.path)))
+            .collect()
+    };
+    let web = addresses(&table.pages, &table.forms);
+    let own = table.apps.iter().find(|apps| apps.platform == "android");
+    let has = own.map_or_else(|| web.clone(), |own| addresses(&own.pages, &own.forms));
+    let mut pages: Vec<(Vec<PageSegment>, bool)> = Vec::new();
+    let signing_in = table.sign_in.iter().flat_map(|page| {
+        let link = page.email.iter().map(|email| email.link.clone());
+        link.chain([vec![SIGN_IN.to_string()]])
+    });
+    let signing_in = signing_in.map(|path| path.into_iter().map(PageSegment::Fixed).collect());
+    let all = signing_in
+        .map(|path: Vec<PageSegment>| (path, false))
+        .chain(has.into_iter().map(|path| (path, true)))
+        .chain(web.into_iter().map(|path| (path, false)));
+    for (path, has) in all {
+        if !pages.iter().any(|(held, _)| alike(held, &path)) {
+            pages.push((path, has));
+        }
+    }
+    // The earliest fixed part wins, as it does when a page is asked for.
+    let blanks = |path: &[PageSegment]| -> Vec<bool> {
+        path.iter()
+            .map(|segment| matches!(segment, PageSegment::Param(_)))
+            .collect()
+    };
+    pages.sort_by_key(|(path, _)| blanks(path));
+    Some(AppLinks {
+        application_id: app.application_id.clone(),
+        certificates: app.certificates.clone(),
+        pages,
+    })
+}
+
+/// Whether two addresses are the same but for what their placeholders are
+/// called.
+fn alike(one: &[PageSegment], other: &[PageSegment]) -> bool {
+    one.len() == other.len()
+        && one.iter().zip(other).all(|pair| match pair {
+            (PageSegment::Fixed(one), PageSegment::Fixed(other)) => one == other,
+            (PageSegment::Param(_), PageSegment::Param(_)) => true,
+            _ => false,
+        })
 }
 
 /// What the app says in each language it is finished in.
@@ -68,10 +130,12 @@ fn words(db: &dyn Db, project: Project) -> Vec<(String, Vec<(String, String)>)> 
     let mut out: Vec<(u32, Vec<(String, String)>)> = Vec::new();
     for entry in &jadpo_check::translations::jadpo::analysis(db, project).entries {
         let key = entry.key.strip_prefix("jadpo.").unwrap_or_default();
+        // What a browser says of the app isn't the app's to say.
+        let own = key.starts_with("app_");
         let ours = MESSAGES
             .iter()
             .any(|message| message.feature == Feature::PhoneApp && message.key == key);
-        if !ours {
+        if !(own && ours) {
             continue;
         }
         for (locale, wording) in &entry.wordings {

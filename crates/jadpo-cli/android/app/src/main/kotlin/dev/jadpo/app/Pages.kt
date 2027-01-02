@@ -87,6 +87,16 @@ class Pages(
         read(entry)
     }
 
+    /**
+     * Opens the page at `to`, which a link somewhere else leads to. The page
+     * open already is read again when it is the one, such as after paying for it.
+     */
+    fun arrive(to: String) {
+        val now = top
+        if (now != null && now.busy == null && pathOf(now.at) == pathOf(to.substringBefore('#'))) turn(now, to)
+        else open(to)
+    }
+
     /** Opens `to` outside the app, where a page of the site's own is as the web has it. */
     fun outside(to: String) {
         leaves = site.whole(to)

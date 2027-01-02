@@ -78,3 +78,37 @@ fn what_it_doesnt_have_is_refused_by_name() {
 fn an_app_needs_a_name_to_go_under_its_icon() {
     assert_eq!(wrong("", GOOD), ["An app for a phone needs a name"]);
 }
+
+/// Links to the site open in the app once the site can say whose it is
+/// (chunk PG27).
+#[test]
+fn a_certificate_is_told_by_its_sha_256() {
+    let with = |list: &str| {
+        format!(
+            "android: {{\n            application_id: \"com.leaf.shop\"\n            certificates: {list}\n        }}"
+        )
+    };
+    let one = ["a1"; 32].join(":");
+    let good = with(&format!("[\"{one}\"]"));
+    assert_eq!(told(NAMED, &good), Vec::<String>::new());
+    for (list, title) in [
+        (
+            "[]".to_string(),
+            "`certificates:` isn't a list of certificates",
+        ),
+        (
+            format!("\"{one}\""),
+            "`certificates:` isn't a list of certificates",
+        ),
+        (
+            format!("[\"{}\"]", ["a1"; 20].join(":")),
+            "This isn't the SHA-256 of a certificate",
+        ),
+        (
+            format!("[\"{one}\", \"{}\"]", one.to_uppercase()),
+            "A certificate is listed twice",
+        ),
+    ] {
+        assert_eq!(wrong(NAMED, &with(&list)), [title], "{list}");
+    }
+}

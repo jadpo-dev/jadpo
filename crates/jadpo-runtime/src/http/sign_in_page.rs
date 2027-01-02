@@ -9,7 +9,7 @@ use std::sync::Arc;
 use jadpo_std::LocalePlan;
 use jadpo_std::email::escape_html;
 use jadpo_std::http::{RouteTable, site_path};
-use jadpo_std::pages::{SIGN_IN, SignInPage};
+use jadpo_std::pages::{AppLinks, SIGN_IN, SignInPage};
 use serde_json::{Value as Json, json};
 
 use super::data;
@@ -215,6 +215,7 @@ pub(super) async fn answer(
         reader: Reader { app, locale, plan },
         link,
         to_app,
+        phone: phone(app.table, ctx, request),
         request_id,
     };
     let (response, body) = if request.method == "POST" {
@@ -266,7 +267,51 @@ struct At<'a> {
     link: bool,
     /// Whether an app asks, which is given a token and no cookie.
     to_app: bool,
+    phone: Option<Phone<'a>>,
     request_id: &'a str,
+}
+
+/// An Android phone's browser, on a site whose links open in an app.
+struct Phone<'a> {
+    links: &'a AppLinks,
+    /// Where the site is, as `https` and a host.
+    site: (&'static str, String),
+}
+
+/// The phone `request` comes from, if it is one that may have the app.
+fn phone<'a>(table: &'a RouteTable, ctx: &Ctx<'_>, request: &Request) -> Option<Phone<'a>> {
+    let links = table.android.as_ref()?;
+    request
+        .header("user-agent")
+        .filter(|agent| agent.contains("Android"))?;
+    let started = ctx.started();
+    let host = request.header("host");
+    let (scheme, host) = match started.address().and_then(|own| own.split_once("://")) {
+        Some(("https", host)) => ("https", host),
+        Some((_, host)) => ("http", host),
+        None => ("https", host?),
+    };
+    Some(Phone {
+        links,
+        site: (scheme, host.trim_end_matches('/').to_string()),
+    })
+}
+
+impl Phone<'_> {
+    /// What opens `back` in the app, for a page the app has. A browser often
+    /// keeps where another site sends it, such as back from paying, and opens
+    /// the app only for what someone presses. With no app on the phone, this
+    /// opens the store.
+    fn opens(&self, back: &str) -> Option<String> {
+        let (scheme, host) = &self.site;
+        let back = back.split('#').next().unwrap_or_default();
+        self.links.opens(back).then(|| {
+            format!(
+                "intent://{host}{back}#Intent;scheme={scheme};package={};end",
+                self.links.application_id
+            )
+        })
+    }
 }
 
 impl At<'_> {
@@ -466,8 +511,15 @@ impl At<'_> {
             let data = data::signing_in(&title, None, &asks, form, None);
             return Some(told(data, refused));
         }
-        let back = hidden(RETURN_TO, back);
         let mut inside = String::new();
+        let opens = self.phone.as_ref().and_then(|phone| phone.opens(back));
+        if let Some((to, words)) = opens.zip(self.own("page_open_app")) {
+            inside.push_str(&format!(
+                "{BUTTONS}<a class=\"secondary\" href=\"{}\">{words}</a></div>",
+                escape_html(&to)
+            ));
+        }
+        let back = hidden(RETURN_TO, back);
         if !self.page.providers.is_empty() {
             inside.push_str(&format!("<form method=\"post\">{back}{BUTTONS}"));
             for (at, (name, _)) in self.page.providers.iter().enumerate() {

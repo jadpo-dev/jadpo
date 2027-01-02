@@ -6863,6 +6863,66 @@ Build it with `./gradlew bundleRelease`, and sign it with a key of your own, as
 commit you build from is a later version than the one before, which the Play Store
 asks for.
 
+### Opening links in the app
+
+A link to one of your pages, in an email or a message, can open in the app. So can
+the page a payment site sends people back to. Say what the app is signed with:
+
+```jadpo check project=android-links file=app.jadpo
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+            certificates: [
+                "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+            ]
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+```jadpo check project=android-links file=domains/shop/translations/en_gb.jadpo hidden
+translations {
+    welcome: "Welcome"
+}
+```
+
+```jadpo check project=android-links file=domains/shop/pages/welcome.jadpo hidden
+/// Where everyone starts.
+page Welcome {
+    path: /
+}
+```
+
+`certificates:` is the SHA-256 of each certificate the app is signed with. It is no
+secret. Anyone can sign an app that says it is yours, and this is how a phone knows
+which one is. List each that applies:
+
+| The app comes from | Its SHA-256 is |
+|---|---|
+| The Play Store | In the Play Console, under app signing. Google signs what it hands out, so this isn't the key you upload with. |
+| `./gradlew installDebug`, on your own phone | Printed by `./gradlew signingReport` in `build/android` |
+
+Then run `jadpo pages android` again, and deploy. Your server tells phones about the
+app at `/.well-known/assetlinks.json`, which needs no route of yours. A phone reads
+it when the app is installed, so deploy first.
+
+- Only the pages the app has open in it. One that is
+  [only on the web](#on-phones-and-the-web) opens in the browser, and so does
+  the link that signs someone in, which is for the browser that asked for it.
+- A browser sometimes keeps a page it was sent to, and that browser may not be signed
+  in. On an Android phone, its sign-in page then starts with **Open in the app**,
+  which goes straight to the page they came for. With no app on the phone, it opens
+  the Play Store.
+- `http://localhost` can't be checked by a phone, so there it asks each time which app
+  to use.
+
 ### What is different on a phone
 
 | On the web | In the app |
@@ -6886,10 +6946,6 @@ connection, the app says so and keeps what they have typed.
 
 - Keep a press made with no connection and send it later: `keep_offline:` does
   nothing there.
-- Open from a link to your site in an email or a message. Those open in the browser.
-  A payment site sends people to your site the same way once they have paid, where
-  the browser may ask them to sign in. Their order is right in the app as soon as they
-  close the browser, and a line on the page saying so helps.
 - Show a notification.
 
 ## A page as data
@@ -7238,8 +7294,9 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
 | Signing in to an app with a provider or a passkey | Not built yet. |
 | An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
+| Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |
-| A link, a component and an offline press inside the Android app | Not built yet. |
+| A component and an offline press inside the Android app | Not built yet. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |

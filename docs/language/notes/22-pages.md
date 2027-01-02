@@ -509,3 +509,16 @@ for Richard to confirm.
 | A table on a narrow screen | A card for each row. |
 | A component of the app's own | A button that opens the page in the browser, until PG27. |
 | What keeps its colours the web's | A test that compares the app's with `look.css`. |
+
+## Opening links in the Android app (chunk PG27)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| The name | `certificates:` beside `application_id:`, a list of SHA-256s as Google's own tools print them. With none, the app opens no links and the server says nothing about it. |
+| Who tells a phone | The server itself, at `/.well-known/assetlinks.json`, unless the app has a route there. |
+| Which links | Those of the pages the app has. Each page's address is in the app, so a page with a new address needs a new version of it. |
+| The link that signs someone in | Left to the browser. The app signs people in by the code. |
+| A browser that keeps the page | Its sign-in page offers "Open in the app" on an Android phone, as browsers let a press out where they keep a redirect. |
+| Where a link opens | Over what is open in the app, so the way back is to what someone was doing. Back from paying, the order that is open is read again. |

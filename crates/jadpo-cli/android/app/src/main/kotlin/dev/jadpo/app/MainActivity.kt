@@ -1,8 +1,6 @@
 package dev.jadpo.app
 
-import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -91,8 +89,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         savedInstanceState?.getString(OPEN)?.let(held.pages::again)
+        // One the phone opens again is as it was left, whatever first opened it.
+        if (savedInstanceState == null) follow(intent)
         held.pages.begin()
-        setContent { Whole(held.pages, held.pictures, ::leave) }
+        setContent { Whole(held.pages, held.pictures, ::openOutside) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    private fun follow(intent: Intent?) {
+        intent?.getStringExtra(LINK)?.takeIf(::isHere)?.let(held.pages::arrive)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -101,21 +110,10 @@ class MainActivity : ComponentActivity() {
         held.pages.kept().takeIf { it.length < 100_000 }?.let { outState.putString(OPEN, it) }
     }
 
-    /** Opens `to` in whatever app the phone has for it. */
-    private fun leave(to: String) {
-        try {
-            val asked = Intent(Intent.ACTION_VIEW, Uri.parse(to))
-            // A browser then opens over the app, with a cross that leads back to it.
-            if (to.startsWith("http")) asked.putExtras(Bundle().apply { putBinder(TAB, null) })
-            startActivity(asked)
-        } catch (_: ActivityNotFoundException) {
-            // There is nothing on the phone to open it with.
-        }
-    }
-
-    private companion object {
-        const val OPEN = "open"
-        const val TAB = "android.support.customtabs.extra.SESSION"
+    companion object {
+        /** The address on the site that a link opened the app at. */
+        const val LINK = "link"
+        private const val OPEN = "open"
     }
 }
 

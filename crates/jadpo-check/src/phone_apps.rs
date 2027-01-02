@@ -17,6 +17,11 @@ use crate::tree::{self, name_text, node_span};
 const PHONE_APPS: &str = "phone_apps";
 const ANDROID: &str = "android";
 const ID: &str = "application_id";
+const CERTIFICATES: &str = "certificates";
+
+/// More than an app is ever signed with: a store's key, an upload key and
+/// each maker's own.
+const MOST_CERTIFICATES: usize = 20;
 
 /// The words Java and Kotlin keep, which no part of an id may be.
 const KEPT: [&str; 64] = [
@@ -100,6 +105,10 @@ pub struct Android {
     /// What every phone, and the store, tells it from other apps by:
     /// `com.leaf.shop`.
     pub application_id: String,
+    /// The SHA-256 of each certificate the app is signed with, as Android
+    /// writes it: `14:6D:…`. With any, links to the site open in the app
+    /// (chunk PG27).
+    pub certificates: Vec<String>,
 }
 
 /// `application { phone_apps: }`.
@@ -140,6 +149,16 @@ fn is_id(id: &str) -> bool {
     };
     id.len() <= 150 && id.contains('.') && id.split('.').all(part)
 }
+
+/// `given` as Android writes a certificate's SHA-256: 32 pairs of capital
+/// letters and digits with `:` between.
+fn fingerprint(given: &str) -> Option<String> {
+    let pair = |pair: &str| pair.len() == 2 && pair.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let whole = given.split(':').count() == 32 && given.split(':').all(pair);
+    whole.then(|| given.to_ascii_uppercase())
+}
+
+const CERTIFIED: &str = "An Android phone opens a link to your site in your app only when your site names the app and the certificate it is signed with. That is public, and it is the certificate's SHA-256: 32 pairs of letters and digits with `:` between.";
 
 struct Reader<'r> {
     path: &'r str,
@@ -214,15 +233,29 @@ impl Reader<'_> {
             "Write `application_id: \"com.leaf.shop\"` with your own web address backwards";
         let mut id = None;
         let mut given = false;
+        let mut certificates = None;
         for (key, entry) in tree::members(member.block()) {
             let name = name_text(&key).unwrap_or_default();
             let span = node_span(self.path, key.syntax());
+            if name == CERTIFICATES {
+                if certificates.is_some() {
+                    self.report(
+                        "`certificates:` is given twice",
+                        (span, "given again"),
+                        CERTIFIED,
+                        "Put them all in one `certificates:`",
+                    );
+                } else {
+                    certificates = Some(self.certificates(&entry, span));
+                }
+                continue;
+            }
             if name != ID {
                 self.report(
                     format!("`{name}` isn't something `android:` has"),
                     (span, "not a setting"),
-                    "`android:` holds `application_id:`. The app's name, colours, icon and words are those of its pages.",
-                    match nearest(&name, [ID]) {
+                    "`android:` holds `application_id:`, and `certificates:` if links to your site open in the app. The app's name, colours, icon and words are those of its pages.",
+                    match nearest(&name, [ID, CERTIFICATES]) {
                         Some(meant) => format!("Write `{meant}:`"),
                         None => format!("Remove `{name}:`"),
                     },
@@ -262,7 +295,50 @@ impl Reader<'_> {
                 NEXT,
             );
         }
-        id.map(|application_id| Android { application_id })
+        id.map(|application_id| Android {
+            application_id,
+            certificates: certificates.unwrap_or_default(),
+        })
+    }
+
+    /// `certificates: ["14:6D:…"]`.
+    fn certificates(&mut self, entry: &ast::Member, at: Span) -> Vec<String> {
+        const NEXT: &str = "Copy the SHA-256 from App signing in the Play Console, or from `./gradlew signingReport` for an app you put on your own phone";
+        let written: Vec<ast::Expr> = match entry.value() {
+            Some(ast::Expr::ListExpr(list)) => list.exprs().collect(),
+            _ => Vec::new(),
+        };
+        if written.is_empty() || written.len() > MOST_CERTIFICATES {
+            self.report(
+                "`certificates:` isn't a list of certificates",
+                (at, "1 to 20 of them, in `[ ]`"),
+                CERTIFIED,
+                NEXT,
+            );
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for value in &written {
+            match literal_text(value).as_deref().and_then(fingerprint) {
+                Some(one) if out.contains(&one) => self.report(
+                    "A certificate is listed twice",
+                    (node_span(self.path, value.syntax()), "listed already"),
+                    CERTIFIED,
+                    "Remove one of them",
+                ),
+                Some(one) => out.push(one),
+                None => self.report(
+                    "This isn't the SHA-256 of a certificate",
+                    (
+                        node_span(self.path, value.syntax()),
+                        "not 32 pairs like `14:6D`",
+                    ),
+                    CERTIFIED,
+                    NEXT,
+                ),
+            }
+        }
+        out
     }
 
     /// What else the application says that its apps can't do without.
@@ -304,7 +380,24 @@ impl Reader<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{KEPT, is_id};
+    use super::{KEPT, fingerprint, is_id};
+
+    #[test]
+    fn a_certificate_is_known_by_its_sha_256_alone() {
+        let whole = vec!["a1"; 32].join(":");
+        assert_eq!(fingerprint(&whole), Some(whole.to_uppercase()));
+        // Of 20 pairs is a SHA-1, which Android shows beside it.
+        for wrong in [
+            String::new(),
+            whole.replace(':', ""),
+            vec!["a1"; 20].join(":"),
+            vec!["g1"; 32].join(":"),
+            format!("{whole}:"),
+            format!(" {whole}"),
+        ] {
+            assert_eq!(fingerprint(&wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn an_id_is_one_android_takes() {

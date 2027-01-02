@@ -403,7 +403,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 150] = [
+pub static MESSAGES: [Message; 151] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1388,6 +1388,13 @@ pub static MESSAGES: [Message; 150] = [
         &[],
         "The button that opens the page in the phone's browser, which shows what the app can't.",
         "Open in your browser",
+    ),
+    message(
+        "page_open_app",
+        Feature::PhoneApp,
+        &[],
+        "The button on a page in a phone's browser that opens the same page in the app.",
+        "Open in the app",
     ),
     message(
         "app_choose_file",

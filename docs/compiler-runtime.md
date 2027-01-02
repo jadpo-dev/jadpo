@@ -4015,7 +4015,11 @@ writes both to `build/android`. Jadpo's words for it are the messages of
 `Feature::PhoneApp`. Proved by the project's own unit tests, which
 `.github/workflows/android.yml` runs when it changes, and by
 `crates/jadpo-cli/tests/pages_android.rs`. What an app sends and is told is proved
-by `phone_apps.rs` there.
+by `phone_apps.rs` there. Links that open in the app (chunk PG27) are
+`RouteTable::android`, an `AppLinks` of `jadpo-std`: each page's address in the order
+routes are matched, and whether the app has it. The server answers `ASSET_LINKS` from
+it and its sign-in page offers the app, and the same list goes in the app's manifest
+and to `hasPage` in `Links.kt`.
 
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in

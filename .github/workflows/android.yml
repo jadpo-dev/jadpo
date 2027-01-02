@@ -33,7 +33,7 @@ jobs:
       - name: Write what is an application's own
         working-directory: crates/jadpo-cli/android
         run: |
-          printf 'application_id=com.leaf.shop\nversion_code=1\nversion_name=0.1\nsite=http://localhost:3000\nstart=/\n' > jadpo.properties
+          printf 'application_id=com.leaf.shop\nversion_code=1\nversion_name=0.1\nsite=http://localhost:3000\nstart=/\nlinks=+/ +/orders/{}\n' > jadpo.properties
           cp app/src/main/res/drawable/no_picture.xml app/src/main/res/drawable/app_icon.xml
           {
             echo '<resources>'

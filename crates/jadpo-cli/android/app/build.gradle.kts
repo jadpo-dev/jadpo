@@ -28,6 +28,7 @@ android {
         versionName = own("version_name")
         buildConfigField("String", "SITE", quoted(own("site")))
         buildConfigField("String", "START", quoted(own("start")))
+        buildConfigField("String", "LINKS", quoted(own("links")))
     }
 
     buildTypes {

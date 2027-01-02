@@ -2959,6 +2959,10 @@ pub struct RouteTable {
     /// from the web's.
     #[serde(default)]
     pub apps: Vec<AppPages>,
+    /// The app for Android that links to the site open in (area 22, "Opening
+    /// links in the app"; chunk PG27), when it says what it is signed with.
+    #[serde(default)]
+    pub android: Option<crate::pages::AppLinks>,
 }
 
 /// What of a [`RouteTable`] is its pages', as one platform has them.

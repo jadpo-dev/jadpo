@@ -324,6 +324,8 @@ pub(crate) fn a_customer_does_it_all(exchange: Exchange<'_>, server: &FakeSmtp, 
     assert_eq!(app.ask("GET", "/account", "").0, 401);
     assert!(!says(&app.opens("/teas"), "Your account"));
 
+    a_link_opens_in_it(exchange, &order);
+
     // A browser always says which site a form came from, so one that says
     // another, or nothing, is refused as it was.
     let form = [
@@ -345,6 +347,45 @@ pub(crate) fn a_customer_does_it_all(exchange: Exchange<'_>, server: &FakeSmtp, 
         let (status, _, text) = exchange("POST", "/sign-in", headers, "address=ada");
         let wanted = if allowed { 422 } else { 403 };
         assert_eq!(status, wanted, "{headers:?}: {text}");
+    }
+}
+
+/// A phone asks the site whether the app is its own before it opens the
+/// site's links in it, and a browser there is offered the app where it would
+/// have to sign in again (area 22, "Opening links in the app"; chunk PG27).
+fn a_link_opens_in_it(exchange: Exchange<'_>, order: &str) {
+    let (status, head, said) = exchange("GET", "/.well-known/assetlinks.json", &[], "");
+    assert_eq!(status, 200, "{said}");
+    assert_eq!(headers(&head, "content-type"), ["application/json"]);
+    let certificate = ["A1"; 32].join(":");
+    assert_eq!(
+        serde_json::from_str::<Value>(&said).expect("JSON"),
+        serde_json::json!([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": "com.leaf.shop",
+                "sha256_cert_fingerprints": [certificate],
+            },
+        }])
+    );
+    let phone = ("user-agent", "Mozilla/5.0 (Linux; Android 16) Chrome/150.0");
+    let other = ("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 20_0)");
+    let link = format!(
+        "href=\"intent://leaf.example{order}#Intent;scheme=https;package=com.leaf.shop;end\""
+    );
+    for (agent, back, offered) in [
+        (phone, order, true),
+        (other, order, false),
+        // No page of the app's, and another site's.
+        (phone, "/orders/a/b", false),
+        (phone, "//evil.example/orders", false),
+    ] {
+        let to = format!("/sign-in?return_to={}", back.replace('/', "%2F"));
+        let (status, _, page) = exchange("GET", &to, &[agent], "");
+        assert_eq!(status, 200, "{page}");
+        assert_eq!(page.contains("intent:"), offered, "{back}: {page}");
+        assert_eq!(page.contains(&link), offered, "{back}: {page}");
     }
 }
 
@@ -435,6 +476,12 @@ const FILES: &[(&str, &str)] = &[
 use shop/types { BasketView }
 
 application {
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+            certificates: ["a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1:a1"]
+        }
+    }
     display_name: "Leaf"
     connections: {
         mail: {

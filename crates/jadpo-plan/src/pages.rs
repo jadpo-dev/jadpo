@@ -167,6 +167,7 @@ impl Pages<'_> {
             table.pictures.clear();
             return;
         }
+        table.android = crate::phone_app::links(db, project, table);
         table.maps = maps(db, project, table);
         table.keeps = keeps(db, project, table);
         table.files = files(db, project);

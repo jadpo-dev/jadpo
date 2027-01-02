@@ -92,6 +92,26 @@ class PagesTest {
     }
 
     @Test
+    fun aLinkOpensThePageOverWhatIsOpen() {
+        pages.begin()
+        pages.open("/shirt")
+        pages.top!!.answers[answerAt("buy", "size")] = listOf("size" to "m")
+        pages.arrive("/orders/7?paid=1#top")
+        assertEquals(listOf("/", "/shirt", "/orders/7?paid=1"), open())
+        pages.back()
+        assertEquals(listOf("size" to "m"), pages.top!!.answers[answerAt("buy", "size")])
+    }
+
+    @Test
+    fun comingBackFromPayingReadsTheOrderThatIsOpen() {
+        pages.begin()
+        pages.open("/orders/7")
+        pages.arrive("/orders/7?paid=1")
+        assertEquals(listOf("/", "/orders/7?paid=1"), open())
+        assertEquals("/orders/7?paid=1", got.last().at)
+    }
+
+    @Test
     fun aRedirectIsNotFollowed() {
         answer = { 303 to "" }
         pages.begin()
