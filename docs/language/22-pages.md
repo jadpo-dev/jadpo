@@ -6830,10 +6830,15 @@ published**. Everything else comes from what you have already said:
 | Its menu, search and languages | [`site:`](#a-header-and-footer) |
 | What it says itself, such as "Try again" | [Jadpo's own words](10-configuration-and-time.md#jadpos-and-packages-text), or yours in their place. In a language Jadpo has no words for, `jadpo check` lists the ones to write. |
 
-If your pages ask people to sign in, the app does it with the code in an email. That
-needs `magic_link:` and `api_token: {}` in `authentication { }`
+If your pages ask people to sign in, the app does it with the code in an email, or
+with a provider such as Google. That needs `api_token: {}` in `authentication { }`,
+and `magic_link:` or `providers:` in its `sign_in:`
 ([Signing in from an app](#signing-in-from-an-app)). `jadpo check` tells you if
 either is missing.
+
+A provider's page opens in the phone's browser, which then goes back to the app.
+There is nothing to add at the provider: the address it returns to is
+[the one your site uses](08-identity.md#providers).
 
 ### Trying it
 
@@ -6959,7 +6964,7 @@ came of it. If it was let go of, it says that it may not have been sent.
 ### What the app can't do yet
 
 - Show a notification.
-- Let someone sign in with a provider or a passkey.
+- Let someone sign in with a passkey.
 
 ## A page as data
 <!-- topic: page-as-data -->
@@ -7046,8 +7051,9 @@ instead, and sends it with each request as `Authorization: Bearer <token>`. Keep
 where the phone keeps secrets: the Keychain on an iPhone, or a file locked by a key
 from Android's Keystore.
 
-An app signs someone in by the code in an email. That needs `api_token: {}` and
-`magic_link:` in `authentication.jadpo`. If an API your pages call lists its
+An app signs someone in by the code in an email, or with a provider. That needs
+`api_token: {}` in `authentication.jadpo`, and `magic_link:` or `providers:` in its
+`sign_in:`. If an API your pages call lists its
 `authentication:`, it has to list `api_token` too.
 
 The sign-in page is a page like any other, so an app that can draw a form can
@@ -7063,6 +7069,30 @@ already draw it:
 
 A wrong address or code answers with the page again and why, as it does in a
 browser. The limits on codes and emails are the same too.
+
+**With a provider,** such as Google, the sign-in page has a button in `buttons`.
+Only an app for Android is offered one, and only when `application_id:` says what the
+app is called, because that is how the browser finds it:
+
+1. Press the button. The answer has where to go, and what will end the sign-in:
+
+```json
+{
+  "version": 1,
+  "leaves_for": "https://accounts.google.com/…",
+  "comes_back": { "to": "/sign-in", "sends": [{ "name": "binding", "value": "…" }] }
+}
+```
+
+2. Keep `comes_back` where the token is kept, and open `leaves_for` in the phone's
+   browser, never in a web view of the app's own. Google refuses those.
+3. The browser opens the app at `com.leaf.shop://signed-in?state=…&code=…`, by its
+   `application_id:`. It has `error` in place of `code` if they were turned away.
+4. Send everything in `sends`, with that `state` and `code` or `error`, to `to`. The
+   answer is the token, as above, or the sign-in page and why.
+
+What is in `sends` is known to the app alone, so another app that learns the `code`
+can't sign in with it. A sign-in lasts ten minutes and ends once.
 
 The token lasts 30 days. After that, or once it is ended, a page answers 401 with
 `sign_in` again, and the app should forget the token.
@@ -7104,8 +7134,8 @@ an `Origin` or a `Sec-Fetch-Site` of another site is refused, whatever it asks f
 
 ### What an app can't do yet
 
-- **Sign in with a provider or a passkey.** What those start is a browser's
-  session. Where they are the only ways in, `sign_in` isn't there.
+- **Sign in with a passkey,** or with a provider from an iPhone. Where those are the
+  only ways in, `sign_in` isn't there.
 - **Open the email's link.** It opens in the phone's browser, and signs that in.
 - **Be signed in by an action of yours** that calls `sessions.start`. An app is
   sent no session's cookie.
@@ -7313,7 +7343,8 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Which platforms a page is on, and what differs there, `supported_platforms:` and `platform_overrides:` | Built, drawn on the web, and sent to an app as data. |
 | A page as data, for an app that asks | Built. |
 | Signing in by an email's code from an app, and sending its presses and forms | Built, in `jadpo dev`, native deployables and Workers. |
-| Signing in to an app with a provider or a passkey | Not built yet. |
+| Signing in to the Android app with a provider | Built, in `jadpo dev`, native deployables and Workers. |
+| Signing in to an app with a passkey | Not built yet. |
 | An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
 | Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |

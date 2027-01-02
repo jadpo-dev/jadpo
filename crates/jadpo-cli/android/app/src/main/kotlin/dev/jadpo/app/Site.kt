@@ -24,6 +24,9 @@ interface Keeps {
 
     /** What waits for a connection. */
     var waiting: String?
+
+    /** What ends a sign-in that has gone to a provider's page, or `null`. */
+    var signingIn: String?
 }
 
 /**

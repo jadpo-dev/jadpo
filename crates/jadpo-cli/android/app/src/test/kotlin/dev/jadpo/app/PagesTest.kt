@@ -19,6 +19,7 @@ private class InMemory : Keeps {
     override var token: String? = null
     override var cookies: Map<String, Pair<String, Long>> = emptyMap()
     override var waiting: String? = null
+    override var signingIn: String? = null
 }
 
 /** What the site was sent. */
@@ -337,6 +338,56 @@ class PagesTest {
         assertEquals("Too late", entry.page!!.text("refused"))
         pages.read(entry)
         assertNull(entry.page!!.text("refused"))
+    }
+
+    private fun goesToGoogle() {
+        answer = {
+            when {
+                it.at == "/orders" && it.headers["authorization"] == null -> 401 to """{"sign_in":"/sign-in?return_to=%2Forders"}"""
+                it.method == "GET" -> 200 to """{"title":"${it.at}","parts":[]}"""
+                "code=" in it.body -> 200 to """{"token":"new","goes_to":"/orders"}"""
+                "error=" in it.body -> 403 to """{"title":"Sign in","refused":"Try again","parts":[]}"""
+                else -> 200 to
+                    """{"leaves_for":"https://google.test/","comes_back":{"to":"/sign-in","sends":[{"name":"binding","value":"b"}]}}"""
+            }
+        }
+        pages.begin()
+        pages.open("/orders")
+        pages.send(pages.top!!, "with", listOf("with" to "0"))
+        assertEquals("https://google.test/", pages.leaves)
+    }
+
+    @Test
+    fun aProviderLeadsBackSignedIn() {
+        goesToGoogle()
+        pages.signedIn("state=app-1&code=a%2Fb&binding=x&with=9")
+        assertEquals("binding=b&state=app-1&code=a%2Fb", got.last { it.method == "POST" }.body)
+        assertEquals("new", keeps.token)
+        assertNull(keeps.signingIn)
+        assertEquals(listOf("/", "/orders"), open())
+        // Led back to again, such as from the browser's history, it does nothing.
+        val before = got.size
+        pages.signedIn("state=app-1&code=a%2Fb")
+        assertEquals(before, got.size)
+    }
+
+    @Test
+    fun aProviderLeadsBackToAnAppThePhoneHadPutAway() {
+        goesToGoogle()
+        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined)
+        pages.signedIn("state=app-1&code=a")
+        pages.begin()
+        assertEquals("new", keeps.token)
+        assertEquals("/orders", pages.top!!.at)
+    }
+
+    @Test
+    fun aProviderThatRefusedSaysSo() {
+        goesToGoogle()
+        pages.signedIn("state=app-1&error=access_denied")
+        assertNull(keeps.token)
+        assertEquals("Try again", pages.top!!.page!!.text("refused"))
+        assertEquals(listOf("/", "/sign-in?return_to=%2Forders"), open())
     }
 
     @Test

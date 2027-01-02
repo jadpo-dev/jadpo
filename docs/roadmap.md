@@ -380,10 +380,9 @@ them to be built without waiting for a look at each (2026-12-28).
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
 - [ ] **PG25 Other ways to sign in to an app** `opus · high`: a
-  provider and a passkey each start a browser's session now. Left: both give an
-  app its token, through what each phone has for them. Done when an app whose only
-  way in is a provider signs someone in, and one whose only way is a passkey does.
-  Rows: area 22, "Signing in to an app with a provider or a passkey".
+  provider signs someone in to the Android app. Left: a passkey gives an app its
+  token, through what each phone has for them. Done when an app whose only way in is
+  a passkey signs someone in. Rows: area 22, "Signing in to an app with a passkey".
 - [ ] **PG26 Words that differ on a phone** `opus · medium`: built: a page's parts
   differ on a platform, and its words don't. Left: a way to say one of them
   differently there, such as "Tap" for "Click", in the files that hold the words,

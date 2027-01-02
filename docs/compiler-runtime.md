@@ -4002,7 +4002,11 @@ every page: it takes off the session's cookies and turns a 303 into `goes_to` or
 `leaves_for`. `identity::sent_from_here` lets a request with no `Origin` through
 only for an app, and a route's own check of a cookie session is untouched. In
 `crates/jadpo-cli/tests/`, `phone_apps.rs` is such an app: it sends only what it
-was told to, and does all a shop's customer does.
+was told to, and does all a shop's customer does. A provider's sign-in (chunk PG25)
+runs through its own two routes: a `state` that starts with `app-` was begun by an
+app, which is given the binding a browser has as a cookie. The callback in a browser
+then only leads to the app (`back_in_app`), and `ended` runs it again as the app, for
+a token. `dev_provider_sign_in.rs` is the app there.
 
 **An app for Android** (area 22, "An app for Android"; chunk PG24).
 `crates/jadpo-cli/android/` is a whole Android project that draws any page from its

@@ -42,10 +42,17 @@ class Kept(context: Context) : Keeps {
 
     /** It may hold what someone typed, so it is locked as their token is. */
     override var waiting: String?
-        get() = held.getString(WAITING, null)?.let { runCatching { unlocked(it) }.getOrNull() }
-        set(all) {
-            held.edit().putString(WAITING, all?.let { runCatching { locked(it) }.getOrNull() }).apply()
-        }
+        get() = secret(WAITING)
+        set(all) = keep(WAITING, all)
+
+    override var signingIn: String?
+        get() = secret(SIGNING_IN)
+        set(all) = keep(SIGNING_IN, all)
+
+    private fun secret(name: String) = held.getString(name, null)?.let { runCatching { unlocked(it) }.getOrNull() }
+
+    private fun keep(name: String, text: String?) =
+        held.edit().putString(name, text?.let { runCatching { locked(it) }.getOrNull() }).apply()
 
     @Volatile
     override var cookies: Map<String, Pair<String, Long>> = read()
@@ -98,6 +105,7 @@ class Kept(context: Context) : Keeps {
         const val KEY = "token"
         const val TOKEN = "token"
         const val WAITING = "waiting"
+        const val SIGNING_IN = "signing_in"
         const val COOKIES = "cookies"
         const val CIPHER = "AES/GCM/NoPadding"
         const val IV = 12

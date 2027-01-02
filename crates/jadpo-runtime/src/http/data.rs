@@ -1008,13 +1008,17 @@ pub(super) fn sign_in(refused: &Response, to: &str) -> Response {
     response
 }
 
+/// A question on the way in, what is sent beside its answer, and what the
+/// button that sends it says.
+type EmailForm<'a> = (&'a Question, &'a [(&'a str, &'a str)], &'a str);
+
 /// One step of signing in: what it `says`, and the question it asks. `again`
 /// is what starts afresh.
 pub(super) fn signing_in(
     title: &str,
+    with: &[([(&str, &str); 2], &str)],
     says: Option<&str>,
-    asks: &Question,
-    (sends, on): (&[(&str, &str)], &str),
+    asks: Option<EmailForm<'_>>,
     again: Option<(&[(&str, &str)], &str)>,
 ) -> Json {
     let form = |asks: &[&Question], sends: &[(&str, &str)], on: &str| {
@@ -1025,9 +1029,21 @@ pub(super) fn signing_in(
             ("on", json!({ "words": on })),
         ])
     };
+    let with = (!with.is_empty()).then(|| {
+        let button = |(sends, words): &([(&str, &str); 2], &str)| {
+            json!({
+                "press": "with",
+                "words": words,
+                "look": "secondary",
+                "sends": each(sends, |(name, value)| sent(name, value)),
+            })
+        };
+        json!({ "kind": "buttons", "buttons": each(with, button) })
+    });
     let says = says.map(|says| json!({ "kind": "say", "says": says }));
+    let asks = asks.map(|(asks, sends, on)| form(&[asks], sends, on));
     let again = again.map(|(sends, on)| form(&[], sends, on));
-    let parts = says.into_iter().chain([form(&[asks], sends, on)]);
+    let parts = with.into_iter().chain(says).chain(asks);
     json!({ "title": title, "parts": parts.chain(again).collect::<Json>() })
 }
 
@@ -1036,6 +1052,24 @@ pub(super) fn signing_in(
 pub(super) fn signed_in(mut answered: Response, token: &str, to: &str) -> Response {
     answered.status = 200;
     let body = json!({ "version": 1, "token": token, "goes_to": to });
+    answer(&mut answered, &body);
+    answered
+}
+
+/// Tells an app to open the provider's page at `address`, and what to send to
+/// `to` once the browser has brought it back.
+pub(super) fn signing_in_with(
+    mut answered: Response,
+    address: &str,
+    to: &str,
+    sends: &[(&str, &str)],
+) -> Response {
+    let body = json!({
+        "version": 1,
+        "leaves_for": address,
+        "comes_back": { "to": to, "sends": each(sends, |(name, value)| sent(name, value)) },
+    });
+    answered.status = 200;
     answer(&mut answered, &body);
     answered
 }

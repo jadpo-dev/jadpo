@@ -503,7 +503,7 @@ for Richard to confirm.
 | Which phones | Android 8 and later, which is nearly all of them. |
 | Which site it reads | One, fixed as it is built, over `https://`. Only `http://localhost` is let through without, for `jadpo dev`. The token is sent nowhere else, and no redirect is followed. |
 | The version | The minute the commit was made, which the Play Store needs to go up each time, and its date for people to read. |
-| Apps nobody could sign in to | Refused by `jadpo check` when the pages sign people in and there is no `api_token:` or no `magic_link:`. |
+| Apps nobody could sign in to | Refused by `jadpo check` when the pages sign people in and there is no `api_token:`, or neither `magic_link:` nor `providers:`. |
 | What someone types | Kept when a press fails, when they sign in on the way, and when the phone closes the app behind them. |
 | A page that updates by itself | Read again every 10 seconds while it is looked at. A socket would use more of the battery, and needs code of its own. |
 | A table on a narrow screen | A card for each row. |
@@ -522,6 +522,21 @@ Chosen by Claude, for Richard to confirm.
 | The link that signs someone in | Left to the browser. The app signs people in by the code. |
 | A browser that keeps the page | Its sign-in page offers "Open in the app" on an Android phone, as browsers let a press out where they keep a redirect. |
 | Where a link opens | Over what is open in the app, so the way back is to what someone was doing. Back from paying, the order that is open is read again. |
+
+## Signing in to the Android app with a provider (chunk PG25)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| Where the provider's page opens | In the phone's browser. Google refuses a web view, where an app could read what is typed. |
+| The address the provider returns to | The site's own, so nothing is registered a second time. The site's page then opens the app. |
+| How the browser opens the app | By its `application_id:`, as `com.leaf.shop://signed-in`. Unlike a link to the site it needs no `certificates:`, and works with `jadpo dev`. |
+| Another app that takes that address | Gets a code it can't use. Only the app that began a sign-in holds what ends it, which never goes through the browser. |
+| A browser that ends an app's sign-in, or an app a browser's | Refused, both ways. |
+| If the phone closes the app meanwhile | It still works: what ends the sign-in is kept locked, as the token is. |
+| Why a sign-in failed | The language files' words, on the web too, where it said only "This page can't be shown." |
+| An iPhone | Offered no provider until there is an app for it. |
 
 ## Components and offline presses in the Android app (chunk PG27)
 

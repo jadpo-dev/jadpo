@@ -129,6 +129,8 @@ sealed interface Answer {
         val done: String?,
         val signedOut: Boolean,
         val token: String?,
+        /** What to send once a browser has led back from `leavesFor`. */
+        val comesBack: JSONObject? = null,
     ) : Answer
 
     /** Someone has to sign in first, at the page at `at`. */
@@ -165,6 +167,7 @@ fun answerOf(status: Int, type: String?, body: String): Answer {
             page.text("done"),
             page.yes("signed_out"),
             page.text("token"),
+            page.held("comes_back"),
         )
     }
     return if (page.has("title") || page.has("parts")) Answer.Shown(page, status < 400) else Answer.Failed(Trouble.NO_ANSWER)
