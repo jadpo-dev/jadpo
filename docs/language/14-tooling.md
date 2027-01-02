@@ -2355,6 +2355,7 @@ reach the files it keeps.
 | `jadpo trace` | What one request did, or a failed test's kept trace |
 | `jadpo path` | The way a request went, drawn from its path |
 | `jadpo replay` | Runs a failing request a deployment recorded, on your machine |
+| `jadpo console` | The developer console, in your browser |
 | `jadpo traces` | The requests `jadpo dev` traced |
 | `jadpo metrics` | The metrics of those requests, added up |
 | `jadpo logs` | The events the app logged under `jadpo dev` |
@@ -2508,6 +2509,18 @@ What a browser reported of a page is done again in Chrome instead
 
 `--json` gives the `recorded` and `replayed` results, whether they are the `same`,
 what `differs`, and what the replay gave the request.
+
+### `jadpo console`
+
+Opens the developer console `jadpo dev` is serving for this project in
+`$BROWSER` or the system's browser, and prints its address
+([The developer
+console](17-debugging-and-review.md#the-developer-console-and-the-application-graph)).
+`dashboard` is a synonym.
+
+It only prints the address with `--no-open` or `--json`, in CI, or where there is
+no terminal. With no `jadpo dev` running it is
+[`console.not_running`](../errors/console.not_running.md).
 
 ### `jadpo traces`, `jadpo metrics` and `jadpo logs`
 
@@ -3286,9 +3299,8 @@ A kind or a name the project doesn't have is
 nearest, and a timeout before enough runs is
 [`cli.watch_timed_out`](../errors/cli.watch_timed_out.md).
 
-Not built yet: the debugging commands of [Debugging and
-review](17-debugging-and-review.md), which are proposed there:
-`jadpo console` and `jadpo incidents`.
+Not built yet: `jadpo incidents`, which [Debugging and
+review](17-debugging-and-review.md) proposes.
 
 ## Formatting
 <!-- topic: formatting -->
@@ -5736,6 +5748,7 @@ other commands replace.
 | `cli.config_reset_refused` | `config` | A `jadpo config push --reset` would replace the key sealed fields are read with while the Worker holds no `_PREVIOUS` key to read them by |
 | `cli.config_rotation_unavailable` | `config` | The sealed rows `jadpo config rotation` counts couldn't be counted, because their database can't be reached or has no table for them yet |
 | `cli.config_tty_required` | `config` | You ran `jadpo config set`, or `jadpo config push` with values to ask for, where there is no terminal to type them at, such as from a coding agent or a script |
+| `cli.console_arguments` | `console` | A `jadpo console` command is given an argument, which it doesn't take |
 | `cli.declines_arguments` | `declines` | A `jadpo declines` command names no action, one it doesn't have, or a rule or path that isn't the project's |
 | `cli.deliveries_arguments` | `deliveries` | A `jadpo deliveries` command names an action it doesn't have, no id for one that needs it, or a state or page it doesn't list |
 | `cli.dev_arguments` | `dev` | A `jadpo dev` command names an action it doesn't have, `token` without a user's id, or a `--url` the project's several stores can't share |
@@ -5861,7 +5874,7 @@ Each row says what is built and what is specified but not built yet.
 | Error messages | Built: one error per mistake, in the field order [Error messages](#error-messages) gives, `impact` only when it says something, edits on the next step where one exists, and help links to each error's page on the site. |
 | JSON output | Built: every command takes `--json` and prints one envelope (`schemaVersion` 3) with `durationMs`, project-relative paths and `data.root`, line and column beside byte offsets, and camelCase keys, shortened unless `--full` is given; `jadpo test --json` is described in [Testing](13-testing.md) and under `testReport` in `jadpo help --json`. |
 | `build/` | Built: `jadpo check` writes `build/manifest.json`, the catalogues in `build/catalogue/`, the permissions, network, provider, personal-data, schema and query reports in `build/report/`, `diagnostics/`, `inventory/`, `audit/` and `compatibility/`, and the monitoring rules in `build/monitoring/`; `jadpo test` keeps its last run in `build/test/`. |
-| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, `console` and `incidents`. |
+| Commands | Partly built: each command [The `jadpo` command](#the-jadpo-command) and the topics after it describe. Not built yet: those in their "Not built yet" notes, and `incidents`. |
 | `jadpo matter` and `jadpo thread` | Built: `matter fabric new` and `fabric rotate`, and `fabric show`, `devices`, `devices show`, `pair` and `remove` with `--forget` and `--yes`, `log` with `--since`, `--device`, `--by` and `--follow`, `share` with `--window`, and `simulate` on `jadpo dev`, asking the running app over its socket, `pair` the code at a hidden prompt that goes nowhere but the socket, in a folder that is the user's alone; and `thread dataset fetch`, with `--border-router`, `--stdout` and `--json`, its code at a hidden prompt too; and `thread` on its own, with `--deployable` and `--json`, which shows the radio, the network and what Jadpo announces and publishes of it as its border router, or the border routers there are ([Commands for Matter devices and Thread](#commands-for-matter-devices-and-thread)). |
 | Language server | Built: diagnostics; hover, with a query's SQL and a route's full path; go to definition, from a `use` line too; find references; completion; formatting as `jadpo fmt`; quick fixes from each error's edit, promotion among them; the code actions under [Editor support](#editor-support); rename, running [`jadpo rename`](#jadpo-rename)'s code; and records' errors, outline, folding and file links. |
 | VS Code extension | Built: starts `jadpo lsp`, formats on save, highlights code and records, a status item naming the `jadpo` running, "Open Generated File", and packaging and publishing on each release to the VS Code Marketplace and Open VSX, which publishes through trusted publishing. |

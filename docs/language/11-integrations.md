@@ -7982,6 +7982,7 @@ listening on http://localhost:3918
     routes     2 routes
     settings   2 checked
     providers  couriers faked
+    console    http://localhost:3919 · what each request did
 serving: saves reload, press ctrl-c to quit
 req_58d4  POST /pickups                      201   9 ms   127.0.0.1
   └─ couriers.pickups.create · generated · answered

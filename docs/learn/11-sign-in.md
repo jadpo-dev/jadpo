@@ -258,7 +258,8 @@ listening on http://localhost:3000
     routes    8 routes
     settings  6 checked
     database  disposable PostgreSQL, gone when dev stops
-    inbox     http://localhost:3001 · mail caught, never sent
+    console   http://localhost:3001 · what each request did
+    inbox     http://localhost:3001/mail · mail caught, never sent
 serving: saves reload, press ctrl-c to quit
 ```
 
@@ -280,7 +281,7 @@ date: Thu, 29 Oct 2026 21:53:11 GMT
 
 The answer is the same whether or not the address has a user, so no one
 can use it to find out who has an account. Open the inbox at
-`http://localhost:3001` in a browser to read the email, or read it in a
+`http://localhost:3001/mail` in a browser to read the email, or read it in a
 terminal. Each caught email has an id, `mail_1` for the first:
 
 ```sh

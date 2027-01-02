@@ -1103,7 +1103,7 @@ title = "Commands for making and publishing packages"
 [[group.page.section]]
 id = "commands-for-services-calls-email-and-stored-data"
 title = "Commands for services, calls, email and stored data"
-commands = ["flags", "calls", "trace", "incident", "path", "replay", "traces", "metrics", "logs", "email", "files", "manifest"]
+commands = ["flags", "calls", "trace", "incident", "path", "replay", "console", "traces", "metrics", "logs", "email", "files", "manifest"]
 
 [[group.page.section]]
 id = "commands-for-batches-deploys-and-search-indexes"

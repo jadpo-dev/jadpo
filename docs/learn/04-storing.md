@@ -229,6 +229,7 @@ jadpo dev, started 21:27:33
 listening on http://localhost:3000
     routes    2 routes
     database  disposable PostgreSQL, gone when dev stops
+    console   http://localhost:3001 · what each request did
 serving: saves reload, press ctrl-c to quit
 ```
 

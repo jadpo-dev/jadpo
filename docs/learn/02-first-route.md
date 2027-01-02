@@ -299,7 +299,8 @@ jadpo dev
 ```text
 jadpo dev, started 21:06:47
 listening on http://localhost:3000
-    routes  2 routes
+    routes   2 routes
+    console  http://localhost:3001 · what each request did
 serving: saves reload, press ctrl-c to quit
 ```
 
