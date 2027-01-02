@@ -23,14 +23,16 @@ use jadpo_db::{Db, File, Folder, ItemKind, Ownership, Place, Project, Symbol, sy
 use jadpo_diag::Span;
 use jadpo_std::translation::ParamKind;
 
-use super::declared::{Class, Kind, Mode, SHARED, Subject, Subjects, classify, scope_of, subjects};
+use super::declared::{
+    Class, Kind, Mode, SHARED, Subject, Subjects, classify, language_files, scope_of, subjects,
+};
 use super::exchange::string_literal;
-use super::language::{LanguageFile, Member};
+use super::language::{LanguageFile, Member, language_file};
 use crate::case::to_snake;
 use crate::journeys::{
     Board, ButtonModel, FieldModel, FormModel, Link, Listing, PLACES, PageModel, Price, Shows,
     Timeline, asked_type, components, components_in, has_site, journeys_on, pages_on,
-    platforms::{Platform, platforms},
+    platforms::{OVERRIDES, Platform, platforms},
     site_on,
 };
 use crate::lookups::{Lookup, Name, file_at};
@@ -224,16 +226,68 @@ pub(super) fn journey_keys<'db>(
         .collect()
 }
 
+/// The platform that `key` says something else on, by its name, and the key
+/// of what the page says everywhere: `android` and `visit.links.book` for
+/// `visit.platform_overrides.android.links.book`.
+pub(super) fn overridden(key: &str) -> Option<(&str, String)> {
+    let (page, rest) = key.split_once('.')?;
+    let rest = rest.strip_prefix(OVERRIDES)?.strip_prefix('.')?;
+    Some(match rest.split_once('.') {
+        Some((platform, inner)) => (platform, format!("{page}.{inner}")),
+        None => (rest, page.to_string()),
+    })
+}
+
+/// What the language file `file` says on one platform alone, by its key.
+#[salsa::tracked(returns(ref))]
+pub(crate) fn overrides_in(db: &dyn Db, project: Project, file: File) -> BTreeSet<String> {
+    let read = language_file(db, project, file).as_ref();
+    read.into_iter()
+        .flat_map(|read| &read.members)
+        .filter(|member| overridden(&member.name).is_some())
+        .map(|member| member.name.clone())
+        .collect()
+}
+
+/// What of `said`, a page's words on `platform`, a language file says
+/// differently there.
+fn differs(said: &[Subject], platform: Platform, written: &BTreeSet<String>) -> Vec<Subject> {
+    if written.is_empty() {
+        return Vec::new();
+    }
+    said.iter()
+        .filter_map(|subject| {
+            let (page, rest) = match subject.key.split_once('.') {
+                Some((page, rest)) => (page, format!(".{rest}")),
+                None => (subject.key.as_str(), String::new()),
+            };
+            let key = format!("{page}.{OVERRIDES}.{}{rest}", platform.name());
+            let what = subject.description.as_deref().unwrap_or_default();
+            written.contains(&key).then(|| Subject {
+                key,
+                kind: Kind::PageOverride,
+                description: Some(format!("On {} alone. {what}", platform.called())),
+                ..subject.clone()
+            })
+        })
+        .collect()
+}
+
 /// Everything a scope's language files word: its [`subjects`], and its
 /// journeys' words. Code calls only the first, and reading a journey reads
 /// the routes, so what one call asks never depends on these.
 #[salsa::tracked(returns(ref))]
 pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subjects {
     let mut out = subjects(db, project, scope).clone();
+    let written: BTreeSet<String> = language_files(db, project, scope.text(db))
+        .into_iter()
+        .flat_map(|file| overrides_in(db, project, file).iter().cloned())
+        .collect();
     if scope.text(db) == SHARED && out.get(SITE).is_none() {
         for platform in platforms(db, project) {
             let mut said = Vec::new();
             site_words(db, project, *platform, &mut said);
+            out.list.extend(differs(&said, *platform, &written));
             also(&mut out.list, said);
         }
     }
@@ -261,7 +315,8 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                 continue;
             };
             out.components.push(key.clone());
-            let mut say = sayer(&mut out.list, symbol, &read.at);
+            let mut said = Vec::new();
+            let mut say = sayer(&mut said, symbol, &read.at);
             for (word, fills) in components::words(db, project, scope.text(db), read) {
                 let shown = Shown {
                     of: symbol.name.clone(),
@@ -278,6 +333,11 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
                     format!("What the component `{}` says as `{word}`.", symbol.name),
                 );
             }
+            drop(say);
+            for platform in platforms(db, project) {
+                out.list.extend(differs(&said, *platform, &written));
+            }
+            out.list.extend(said);
             continue;
         }
         // Every platform's words, since one language file words them all.
@@ -285,7 +345,10 @@ pub fn worded<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Subje
             let mut said = Vec::new();
             let place = (project, file, *platform);
             match drawn_words(db, place, (&lookup, &key), symbol, &mut said) {
-                Some(()) => also(&mut out.list, said),
+                Some(()) => {
+                    out.list.extend(differs(&said, *platform, &written));
+                    also(&mut out.list, said);
+                }
                 None if !out.unread.contains(&key) => out.unread.push(key.clone()),
                 None => {}
             }

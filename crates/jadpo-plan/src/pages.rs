@@ -16,8 +16,8 @@ use jadpo_check::journeys::{
 };
 use jadpo_check::lookups::{Lookup, Name, file_at};
 use jadpo_check::routes::Segment;
-use jadpo_check::translations::analyse;
 use jadpo_check::translations::failures::texts;
+use jadpo_check::translations::{analyse, words_on};
 use jadpo_check::types::{Ty, TypeView};
 use jadpo_db::{Db, ItemKind, Project, Symbol, symbols};
 use jadpo_graph::TypeRef;
@@ -200,7 +200,8 @@ impl Pages<'_> {
             sign_in.as_ref(),
             table,
         );
-        let around = [Part::Header, Part::Footer].map(|part| self.components.part(part, ""));
+        let around =
+            [Part::Header, Part::Footer].map(|part| self.components.part(platform, part, ""));
         let any = !(pages.is_empty() && forms.is_empty());
         AppPages {
             platform: platform.name().to_string(),
@@ -258,7 +259,7 @@ fn pages(of: &Pages<'_>, table: &RouteTable, platform: Platform) -> (Vec<PagePla
                 record,
                 table,
                 setting,
-                words: &analyse(db, project, Name::new(db, scope)).pages,
+                words: words_on(db, project, Name::new(db, scope), platform),
                 components,
             })
         })()
@@ -298,7 +299,7 @@ fn pages(of: &Pages<'_>, table: &RouteTable, platform: Platform) -> (Vec<PagePla
                 record: 0,
                 table,
                 setting,
-                words: &analyse(db, project, Name::new(db, scope)).pages,
+                words: words_on(db, project, Name::new(db, scope), platform),
                 components,
             }
             .general(model)
@@ -449,7 +450,7 @@ fn site(
 ) -> Option<PageSite> {
     let site = site_on(db, project, platform).as_ref()?;
     let scope = jadpo_check::translations::SHARED.to_string();
-    let words = &analyse(db, project, Name::new(db, scope)).pages;
+    let words = words_on(db, project, Name::new(db, scope), platform);
     let word = |key: String| words.iter().find(|entry| entry.key == key).cloned();
     // A link whose route this deployable doesn't serve says no number.
     let counted = |place: &str, link: &Link| {
@@ -1078,7 +1079,11 @@ impl Page<'_> {
             },
             photo: self.photo(key, &choices.item, choices.photo.as_ref())?,
             component: match &choices.component {
-                Some(used) => Some(Box::new(self.components.used(used, &|_| None)?)),
+                Some(used) => Some(Box::new(self.components.used(
+                    self.platform,
+                    used,
+                    &|_| None,
+                )?)),
                 None => None,
             },
             first: choices.first,
@@ -1355,7 +1360,10 @@ impl Page<'_> {
             sort: None,
             nothing: None,
             component: match &model.component {
-                Some(used) => Some(self.components.used(used, &|label| self.route(label))?),
+                Some(used) => Some(
+                    self.components
+                        .used(self.platform, used, &|label| self.route(label))?,
+                ),
                 None => None,
             },
             find: None,
@@ -1459,7 +1467,7 @@ impl Page<'_> {
                 Some(was) => Some((was.clone(), self.entry(&format!("{key}.price.was"))?)),
                 None => None,
             },
-            drawn: self.components.part(Part::Price, ""),
+            drawn: self.components.part(self.platform, Part::Price, ""),
         }))
     }
 
@@ -1487,7 +1495,7 @@ impl Page<'_> {
                         _ => Vec::new(),
                     },
                     drawn: match &ty {
-                        Ty::Named(ty) => self.components.part(Part::Tag, ty),
+                        Ty::Named(ty) => self.components.part(self.platform, Part::Tag, ty),
                         _ => None,
                     },
                 })
@@ -1517,7 +1525,7 @@ impl Page<'_> {
         let lookup = Lookup::new(self.db, self.project);
         Some(PageBoard {
             item,
-            card_drawn: self.components.part(Part::Card, &board.item),
+            card_drawn: self.components.part(self.platform, Part::Card, &board.item),
             card: self.words(&format!("{key}.card"))?,
             none: word("none")?,
             opens: board.opens.as_ref().map(opened),
@@ -1579,8 +1587,8 @@ impl Page<'_> {
         Some(PageList {
             field: rows.field.clone(),
             item,
-            card: self.components.part(Part::Card, &rows.item),
-            row: self.components.part(Part::Row, &rows.item),
+            card: self.components.part(self.platform, Part::Card, &rows.item),
+            row: self.components.part(self.platform, Part::Row, &rows.item),
             laid_out: None,
             each: self.words(&each)?,
             none,
@@ -1677,7 +1685,9 @@ impl Page<'_> {
         };
         let component = match &model.component {
             Some(used) => {
-                let mut held = self.components.used(used, &|label| self.route(label))?;
+                let mut held = self
+                    .components
+                    .used(self.platform, used, &|label| self.route(label))?;
                 if let Shows::Drawn { after, .. } = &model.shows {
                     held.none = Some(word("none")?);
                     if let Some(after) = after {

@@ -41,9 +41,17 @@ pub enum Kind {
     /// Something it may say besides, such as the text under a title: worded
     /// in every locale once any language file words it.
     PageText,
+    /// What it says in place of either on one platform: worded only where a
+    /// language differs there (area 22, "Words that differ on a platform").
+    PageOverride,
 }
 
 impl Kind {
+    /// Whether a page says it.
+    pub fn on_a_page(self) -> bool {
+        matches!(self, Kind::PageWords | Kind::PageText | Kind::PageOverride)
+    }
+
     /// The word for it in an error.
     pub fn word(self) -> &'static str {
         match self {
@@ -54,6 +62,7 @@ impl Kind {
             Kind::Kept => "kept record",
             Kind::PageWords => "page's words",
             Kind::PageText => "page's text",
+            Kind::PageOverride => "page's words on one platform",
         }
     }
 }
@@ -376,7 +385,7 @@ pub fn subjects<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Sub
             Kind::Enum => enum_subject(&lookup, &canonical, key, symbol, name_span),
             // Only ever made below, from an entity an erasure keeps, and in
             // [`super::pages`], from a journey.
-            Kind::Kept | Kind::PageWords | Kind::PageText => None,
+            Kind::Kept | Kind::PageWords | Kind::PageText | Kind::PageOverride => None,
             Kind::Message | Kind::Email | Kind::Failure => {
                 let fields = match lookup.def(&canonical) {
                     Some(Def::Fields { fields, .. }) => fields.clone(),

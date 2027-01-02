@@ -28,6 +28,7 @@ use jadpo_syntax::ast::AstNode;
 
 use super::declared::{Kind, SHARED, language_files, subjects};
 use super::language::{Body, language_file};
+use super::pages;
 use crate::config::singletons;
 use crate::lookups::Name;
 use crate::tree::{self, node_span};
@@ -270,7 +271,10 @@ pub fn standings<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> St
             if subject.broken || member.body == Body::Invalid {
                 continue;
             }
-            let Some(default) = default_file.member(&member.name) else {
+            // What differs on a platform is made from the page's own words
+            // where the default locale says nothing else there.
+            let ordinary = || default_file.member(&pages::overridden(&member.name)?.1);
+            let Some(default) = default_file.member(&member.name).or_else(ordinary) else {
                 continue;
             };
             if default.body == Body::Invalid {

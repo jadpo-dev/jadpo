@@ -11,7 +11,8 @@ often a name that was changed in the code and left behind here.
 
 A [journey](../language/22-pages.md#words) is worded under its own name, and
 only at the stages it has, so words for any other stage are refused the same
-way.
+way. So are words for [a platform](../language/22-pages.md#words-that-differ-on-a-platform)
+that doesn't show them.
 
 ## What it looks like
 

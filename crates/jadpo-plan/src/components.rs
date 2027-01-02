@@ -10,8 +10,9 @@ use jadpo_check::journeys::components::{
     parts::{self, Part},
     uses::UseModel,
 };
+use jadpo_check::journeys::platforms::Platform;
 use jadpo_check::lookups::Name;
-use jadpo_check::translations::{analyse, page_key};
+use jadpo_check::translations::{page_key, words_on};
 use jadpo_db::{Db, Project};
 use jadpo_graph::Key;
 use jadpo_std::components::{ComponentScript, PageCall, PageComponent, Setting};
@@ -49,6 +50,7 @@ impl<'a> Components<'a> {
     /// `None` where one isn't served.
     pub(crate) fn used(
         &self,
+        platform: Platform,
         used: &UseModel,
         route: &dyn Fn(&str) -> Option<u32>,
     ) -> Option<PageComponent> {
@@ -69,7 +71,7 @@ impl<'a> Components<'a> {
         let template = Name::new(db, read.template.clone()?);
         let checked = jadpo_check::types::template_body(db, project, template);
         let template = (self.callable)(checked.key.as_ref()?)?;
-        let words = &analyse(db, project, Name::new(db, used.domain.clone())).pages;
+        let words = words_on(db, project, Name::new(db, used.domain.clone()), platform);
         let word = |name: &str| {
             let key = format!("{}.{name}", page_key(&used.name));
             words.iter().find(|entry| entry.key == key).cloned()
@@ -119,13 +121,13 @@ impl<'a> Components<'a> {
     /// The app's own `part` for each `item`, which is empty for one that is
     /// given nothing; `None` when Jadpo draws it, or nothing this deployable
     /// serves shows it.
-    pub(crate) fn part(&self, part: Part, item: &str) -> Option<PageCard> {
+    pub(crate) fn part(&self, platform: Platform, part: Part, item: &str) -> Option<PageCard> {
         let (db, project) = (self.db, self.project);
         let read = parts::part_of(db, project, part, item)?;
         let model = read.model.as_ref()?;
         let template = Name::new(db, read.template.clone()?);
         let checked = jadpo_check::types::template_body(db, project, template);
-        let words = &analyse(db, project, Name::new(db, model.domain.clone())).pages;
+        let words = words_on(db, project, Name::new(db, model.domain.clone()), platform);
         let word = |name: &str| {
             let key = format!("{}.{name}", page_key(&model.name));
             words.iter().find(|entry| entry.key == key).cloned()

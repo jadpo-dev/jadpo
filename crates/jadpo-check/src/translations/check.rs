@@ -17,6 +17,7 @@ use jadpo_std::{LOCALES, LocalePlan};
 use super::declared::{Kind, Mode, Subject, Subjects, language_files};
 use super::language::{Body, LanguageFile, Member, Variant, Written, language_file};
 use super::pages::{self, worded};
+use crate::journeys::platforms::{OVERRIDES, Platform};
 use crate::locales::{Locales, locales};
 use crate::lookups::Name;
 
@@ -110,7 +111,7 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
         if subject.broken || (subject.kind != Kind::Message && !worded) {
             continue;
         }
-        if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+        if subject.kind.on_a_page() {
             out.pages.push(page_entry(subject, wordings));
             continue;
         }
@@ -119,6 +120,47 @@ pub fn analyse<'db>(db: &'db dyn Db, project: Project, scope: Name<'db>) -> Anal
             params: subject.call_params(),
             wordings,
         });
+    }
+    out
+}
+
+/// What a scope's pages say on `platform`: each language's own words, but
+/// where it says something else there.
+#[salsa::tracked(returns(ref))]
+pub fn words_on<'db>(
+    db: &'db dyn Db,
+    project: Project,
+    scope: Name<'db>,
+    platform: Platform,
+) -> Vec<TranslationEntry> {
+    let mut out = Vec::new();
+    let mut differs = Vec::new();
+    for entry in &analyse(db, project, scope).pages {
+        match pages::overridden(&entry.key) {
+            None => out.push(entry.clone()),
+            Some((on, own)) if on == platform.name() => differs.push((own, entry)),
+            Some(_) => {}
+        }
+    }
+    for (own, entry) in differs {
+        let Some(held) = out.iter_mut().find(|held| held.key == own) else {
+            // It is said on this platform alone.
+            out.push(TranslationEntry {
+                key: own,
+                ..entry.clone()
+            });
+            continue;
+        };
+        for (locale, wording) in &entry.wordings {
+            held.wordings.retain(|(other, _)| other != locale);
+            held.wordings.push((*locale, wording.clone()));
+        }
+        held.wordings.sort_by_key(|(locale, _)| *locale);
+        for param in &entry.params {
+            if !held.params.contains(param) {
+                held.params.push(param.clone());
+            }
+        }
     }
     out
 }
@@ -319,9 +361,82 @@ impl Ctx<'_> {
         self.subjects.components.iter().any(|key| key == block)
     }
 
+    /// Words for a platform that the page doesn't say there.
+    fn unknown_override(&self, file: &LanguageFile, member: &Member) -> Option<Diagnostic> {
+        let parts: Vec<&str> = member.name.split('.').collect();
+        let at = parts.iter().skip(1).position(|part| *part == OVERRIDES)? + 1;
+        let (page, name) = (parts[0], parts[parts.len() - 1]);
+        let problem = |message: String, label: &str| {
+            Diagnostic::new(&rule::TRANSLATION_MEMBER_UNKNOWN, message)
+                .at(member.key_span.clone(), label)
+        };
+        if at != 1 {
+            return Some(
+                problem(format!("`{}` words nothing", member.name), "nested too deep")
+                    .reason(format!(
+                        "What a page says differently on a platform goes in one `{OVERRIDES}:`, right inside the page's own words."
+                    ))
+                    .next(format!("Move it into `{OVERRIDES}:` inside `{page}`")),
+            );
+        }
+        let written = parts.get(2)?;
+        let names = Platform::ALL.map(Platform::name);
+        let Some(platform) = Platform::ALL
+            .into_iter()
+            .find(|held| held.name() == *written)
+        else {
+            let near = nearest(written, names.iter().copied());
+            return Some(
+                problem(
+                    format!("`{written}` isn't a platform"),
+                    "in no platform's words",
+                )
+                .reason("A page is on the web, iOS and Android: `web`, `ios` and `android`.")
+                .next(match near {
+                    Some(near) => format!("Write `{near}:` in place of `{written}:`"),
+                    None => "Name one of them".to_string(),
+                }),
+            );
+        };
+        let own = pages::overridden(&member.name)?.1;
+        let block = pages::parent(&own);
+        let (is, there) = match self.subjects.get(&own) {
+            Some(_) => (true, Vec::new()),
+            None => {
+                let all = self.subjects.list.iter();
+                let beside =
+                    all.filter(|held| pages::parent(&held.key) == block && !block.is_empty());
+                (false, beside.map(|held| pages::last(&held.key)).collect())
+            }
+        };
+        let near = nearest(name, there.iter().copied());
+        let problem = problem(
+            format!("On {}, `{own}` isn't said", platform.called()),
+            "the page never shows it there",
+        )
+        .reason(match is {
+            true => format!(
+                "The page has it on another platform only, so nobody on {} would read this.",
+                platform.called()
+            ),
+            false => format!(
+                "What is in `{OVERRIDES}:` stands in for the page's own words, so it nests as they do, and has the same names."
+            ),
+        });
+        Some(match near {
+            Some(near) => problem
+                .next(format!("Rename it to `{near}`"))
+                .edit(member.key_span.clone(), near),
+            None => problem.next(format!("Remove `{name}` from `{}`", file.path)),
+        })
+    }
+
     /// Words nested under a journey's name that its page never shows.
     fn unknown_words(&self, file: &LanguageFile, member: &Member) -> Diagnostic {
         let name = pages::last(&member.name);
+        if let Some(problem) = self.unknown_override(file, member) {
+            return problem;
+        }
         let beside: Vec<&str> = self
             .subjects
             .list
@@ -786,7 +901,7 @@ impl Ctx<'_> {
         for field in uses {
             used.push(field.name.clone());
             if let Some((_, kind)) = allowed.iter().find(|(name, _)| *name == field.name) {
-                if matches!(subject.kind, Kind::PageWords | Kind::PageText) {
+                if subject.kind.on_a_page() {
                     let of = subject.type_name.clone();
                     let at = written.range(field.start, field.end);
                     self.written.push((of, field.name.clone(), at));
@@ -861,9 +976,7 @@ impl Ctx<'_> {
                     .next(format!("Write `{{{near}}}` instead"))
                     .edit(written.range(field.start, field.end), format!("{{{near}}}")),
                 // Nothing is known before a form is sent.
-                None if names.is_empty()
-                    && matches!(subject.kind, Kind::PageWords | Kind::PageText) =>
-                {
+                None if names.is_empty() && subject.kind.on_a_page() => {
                     problem.next(format!("Remove `{{{}}}`", field.name))
                 }
                 None => problem.next(format!(
@@ -995,6 +1108,17 @@ pub(super) fn required<'a>(
             Kind::Enum | Kind::PageText => {
                 files.iter().any(|file| file.member(&subject.key).is_some())
             }
+            // A language that says nothing else there says what it says
+            // everywhere. Text the page has on this platform alone is as any
+            // other text is.
+            Kind::PageOverride => {
+                let worded = |key: &str| files.iter().any(|file| file.member(key).is_some());
+                worded(&subject.key)
+                    && pages::overridden(&subject.key).is_some_and(|(_, own)| {
+                        let own = subjects.get(&own);
+                        own.is_some_and(|own| own.kind == Kind::PageText && !worded(&own.key))
+                    })
+            }
             // A page is shown at any of its stages (area 22, "Words").
             Kind::PageWords => true,
             Kind::Failure => reachable.contains(&subject.type_name),
@@ -1031,7 +1155,7 @@ fn missing(file: &LanguageFile, subject: &Subject, locale: u32) -> Diagnostic {
         Kind::PageWords => format!(
             "A page holds no words, so what it says at each stage is in its domain's language files, in every supported locale that isn't in progress: someone reading in `Locale.{tag}` can open it at any stage."
         ),
-        Kind::PageText => format!(
+        Kind::PageText | Kind::PageOverride => format!(
             "Another language file has text here, so without it someone reading in `Locale.{tag}` would be told less."
         ),
         _ => format!(

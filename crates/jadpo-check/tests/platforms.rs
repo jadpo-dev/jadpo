@@ -225,3 +225,66 @@ fn two_pages_share_an_address_on_different_platforms() {
         "{found:#?}"
     );
 }
+
+/// What the record's page says with `items` after its own words.
+fn words(items: &str) -> Vec<String> {
+    let own = "            all: \"All recipes\"\n        }\n";
+    with(&[(WORDS, own, &format!("{own}{items}\n"))])
+}
+
+/// A page says something else on a platform (area 22, "Words that differ on a
+/// platform"; chunk PG26).
+#[test]
+fn a_page_says_something_else_on_a_platform() {
+    for said in [
+        "android: { links: { all: \"Tap for all\" } }",
+        "android: \"{name}, on a phone\" { show: { course: \"Type\" } } ios: { links: { all: \"Tap\" } }",
+        // Text the page has nowhere else.
+        "web: { say: \"On a big screen.\" }",
+    ] {
+        assert_eq!(
+            words(&format!("platform_overrides: {{ {said} }}")),
+            NONE,
+            "{said}"
+        );
+    }
+    let refused = |items: &str, message: &str| {
+        let found = words(items);
+        assert_eq!(found.len(), 1, "{items}: {found:#?}");
+        assert!(found[0].contains(message), "{items}: {found:#?}");
+    };
+    refused(
+        "platform_overrides: { windows: { links: { all: \"Click\" } } }",
+        "translation.member_unknown: `windows` isn't a platform",
+    );
+    refused(
+        "platform_overrides: { android: { links: { al: \"Tap\" } } }",
+        "translation.member_unknown: On Android, `show_recipe.links.al` isn't said",
+    );
+    refused(
+        "platform_overrides: { android: { links: { all: \"Tap {nam}\" } } }",
+        "translation.placeholder_unknown: ",
+    );
+    refused(
+        "find: { platform_overrides: { android: \"Tap\" } }",
+        "translation.member_unknown: `show_recipe.find.platform_overrides.android` words nothing",
+    );
+    // Nobody there has the link.
+    let taken = with(&[
+        (
+            RECORD,
+            "    show: ",
+            "    platform_overrides: { android: { links: { all: none } } }\n    show: ",
+        ),
+        (
+            WORDS,
+            "            all: \"All recipes\"\n        }\n",
+            "            all: \"All recipes\"\n        }\n        platform_overrides: { android: { links: { all: \"Tap\" } } }\n",
+        ),
+    ]);
+    assert_eq!(taken.len(), 1, "{taken:#?}");
+    assert!(
+        taken[0].contains("On Android, `show_recipe.links.all` isn't said"),
+        "{taken:#?}"
+    );
+}
