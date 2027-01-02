@@ -64,7 +64,7 @@ Build and check
   ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
-  pages         Check pages in a browser      check
+  pages         Check pages, make phone apps  check, android
 
 Data
   migrate       Write and apply migrations    new, apply, status
@@ -175,7 +175,7 @@ Build and check
   ci            Run what a change must pass   init
   fmt           Format source files
   package       Show, check, import and install packages
-  pages         Check pages in a browser      check
+  pages         Check pages, make phone apps  check · android
 
 Data
   migrate       Write and apply migrations    new · apply · status
@@ -901,7 +901,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "ci\tRun what a change must pass",
             "fmt\tFormat source files",
             "package\tShow, check, import and install packages",
-            "pages\tCheck pages in a browser",
+            "pages\tCheck pages, make phone apps",
             "migrate\tWrite and apply migrations",
             "seed\tFill the development database from a seed",
             "call\tRun one query or action on your machine",

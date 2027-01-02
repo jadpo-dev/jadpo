@@ -105,6 +105,7 @@ fn main() {
     for (folder, list, file) in &scaffolds {
         scaffold(folder, list, &out.join(file));
     }
+    android(&manifest.join("android"), &out.join("android.rs"));
     error_pages(&root.join("docs").join("errors"), &out);
     topic_pages(&root.join("docs").join("language"), &out);
     type_goldens(
@@ -310,6 +311,35 @@ fn scaffold(folder: &Path, list: &str, out: &Path) {
     }
     code.push_str("];\n");
     std::fs::write(out, code).expect("the scaffold's list");
+}
+
+/// The project `jadpo pages android` writes (`src/phone_app.rs`), but for
+/// what is the app's own: each file's path and bytes, in `android.rs`. What a
+/// build in this folder leaves behind isn't part of it.
+fn android(folder: &Path, out: &Path) {
+    println!("cargo::rerun-if-changed={}", folder.display());
+    let mut files = Vec::new();
+    walk(folder, &mut files);
+    files.sort();
+    let mut code = "pub const ANDROID: &[(&str, &[u8])] = &[\n".to_string();
+    for file in files {
+        let inside = file
+            .strip_prefix(folder)
+            .expect("inside the project")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let hidden = |part: &str| part.starts_with('.') || part == "build";
+        if inside.split('/').any(hidden) || inside == "jadpo.properties" {
+            continue;
+        }
+        println!("cargo::rerun-if-changed={}", file.display());
+        code.push_str(&format!(
+            "    ({inside:?}, include_bytes!({:?})),\n",
+            file.display().to_string()
+        ));
+    }
+    code.push_str("];\n");
+    std::fs::write(out, code).expect("the project's list");
 }
 
 /// Every file under `folder`, in no particular order.

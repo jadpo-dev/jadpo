@@ -299,7 +299,7 @@ rules! {
     CLI_PACKAGE_UNREADABLE: "cli.package_unreadable", area 14, Error, Agent,
         "A file given to `jadpo package import` isn't there, can't be read, or isn't JSON";
     CLI_PAGES_ARGUMENTS: "cli.pages_arguments", area 14, Error, Agent,
-        "A `jadpo pages` command names something other than `check`, an address that isn't one of the app's pages, or a user `--as` can't sign in as";
+        "A `jadpo pages` command names something other than `check` or `android`, an address that isn't one of the app's pages, a user `--as` can't sign in as, or a `--site` no app can be of";
     CLI_PATH_ARGUMENTS: "cli.path_arguments", area 14, Error, Agent,
         "A `jadpo path` command isn't given a build and a path, or the build isn't this source's, or the path isn't one of the build's";
     CLI_PRESENTATION_ARGUMENTS: "cli.presentation_arguments", area 14, Error, Agent,
@@ -1012,8 +1012,12 @@ rules! {
         "A site's `origin:` doesn't read a `Url` setting, or `browser_session:` says the app's address too";
     PAGE_PART_INVALID: "page.part_invalid", area 22, Error, Agent,
         "A page shows, searches by or does something the route it loads doesn't give or take";
+    PAGE_PHONE_APP_INVALID: "page.phone_app_invalid", area 22, Error, Agent,
+        "The app's `phone_apps:` can't be made into an app for a phone as it is written";
     PAGE_PLATFORM_INVALID: "page.platform_invalid", area 22, Error, Agent,
         "A page names a platform Jadpo doesn't have, or changes on one what can't differ between them";
+    PAGES_APP_NOT_WRITTEN: "pages.app_not_written", area 14, Error, Human,
+        "You ran `jadpo pages android`, and writing the app's project into `build/android` failed";
     PAGES_AXE_UNAVAILABLE: "pages.axe_unavailable", area 14, Error, Human,
         "The copy of axe-core that `jadpo pages check` checks accessibility with couldn't be fetched or read";
     PAGES_CHECK_FAILED: "pages.check_failed", area 14, Error, Agent,

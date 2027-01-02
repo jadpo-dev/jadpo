@@ -486,3 +486,26 @@ confirm.
 | The words of `done:` | Told in the same answer. A browser is sent a cookie to show them on the next page. |
 | Session cookies | Never sent to an app, so it can't end up with two sessions. |
 | A guest's basket | Still a cookie, which the app keeps. It isn't a secret that signs anyone in. |
+
+## An app for Android (chunk PG24)
+
+Richard chose Android before the iPhone (2027-01-01). The rest is chosen by Claude,
+for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| The names | `phone_apps: { android: { application_id: } }` in `app.jadpo`, and `jadpo pages android` with `--site`. |
+| What is made | A whole Android project, whose Kotlin is the same for every app. Only the name, icon, colours, words, id and site are written for one. So a page changed on the server needs no new app. |
+| Where it goes | `build/android`, written again each time and never edited. An app someone wants to change by hand is a different product, and would stop being kept up to date. |
+| Whether Jadpo builds it too | No. Android's tools are large and change often, and the project carries Gradle's own small starter, which fetches the rest. |
+| What it is drawn with | Jetpack Compose and Material 3, Google's own. A page then has the phone's questions, menus and way back with nothing to keep up, and is read aloud as other apps are. |
+| What else it is made of | Nothing but those and Kotlin. Pictures, requests and JSON use what every Android phone has, so there is little to update. |
+| Which phones | Android 8 and later, which is nearly all of them. |
+| Which site it reads | One, fixed as it is built, over `https://`. Only `http://localhost` is let through without, for `jadpo dev`. The token is sent nowhere else, and no redirect is followed. |
+| The version | The minute the commit was made, which the Play Store needs to go up each time, and its date for people to read. |
+| Apps nobody could sign in to | Refused by `jadpo check` when the pages sign people in and there is no `api_token:` or no `magic_link:`. |
+| What someone types | Kept when a press fails, when they sign in on the way, and when the phone closes the app behind them. |
+| A page that updates by itself | Read again every 10 seconds while it is looked at. A socket would use more of the battery, and needs code of its own. |
+| A table on a narrow screen | A card for each row. |
+| A component of the app's own | A button that opens the page in the browser, until PG27. |
+| What keeps its colours the web's | A test that compares the app's with `look.css`. |

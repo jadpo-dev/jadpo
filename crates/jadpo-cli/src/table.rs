@@ -1798,7 +1798,7 @@ pub static COMMANDS: &[Command] = &[
         name: "pages",
         synonyms: &["page"],
         group: "Build and check",
-        summary: "Check pages in a browser",
+        summary: "Check pages, make phone apps",
         description: "`check` opens the app's own pages in a headless Chrome and says what is slow \
                       to load, scrolls sideways or can't be used by everyone (Pages, \"Checking \
                       your own pages\"), naming the page and the element. It starts at every page \
@@ -1808,11 +1808,16 @@ pub static COMMANDS: &[Command] = &[
                       user, and keeps no session. The pages are drawn with the database on this \
                       machine, found as `jadpo seed` finds it, and a check changes nothing: no \
                       button is pressed and no form sent. axe-core, which checks accessibility, is \
-                      fetched from npm once; AXE names a copy to use instead, and CHROME a browser.",
+                      fetched from npm once; AXE names a copy to use instead, and CHROME a browser. \
+                      `android` writes the project of an app that draws the pages with an Android \
+                      phone's own buttons and lists (Pages, \"An app for Android\") to \
+                      build/android, which its own `./gradlew` builds. --site \
+                      <address> is where the pages are served; without it the app reads them from \
+                      `jadpo dev` on this machine.",
         arguments: &[
             Argument {
                 name: "action",
-                description: "What to do: check",
+                description: "What to do: check or android",
                 required: false,
                 values: Values::Fixed(crate::pages::ACTIONS),
             },
@@ -1836,6 +1841,12 @@ pub static COMMANDS: &[Command] = &[
                 description: "The database to draw from, on this machine",
                 values: &[],
             },
+            Flag {
+                name: "--site",
+                value: Some("address"),
+                description: "Where the Android app finds the pages",
+                values: &[],
+            },
         ],
         examples: &[
             Example {
@@ -1846,9 +1857,14 @@ pub static COMMANDS: &[Command] = &[
                 description: "Check one page as someone signed in",
                 command: "jadpo pages check /orders --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7",
             },
+            Example {
+                description: "Make the app for your live site",
+                command: "jadpo pages android --site https://shop.example.com",
+            },
         ],
         arguments_rule: &rule::CLI_PAGES_ARGUMENTS,
         raises: &[
+            &rule::PAGES_APP_NOT_WRITTEN,
             &rule::PAGES_AXE_UNAVAILABLE,
             &rule::PAGES_CHECK_FAILED,
             &rule::PAGES_NO_BROWSER,

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#0b7a63</color>
+    <color name="on_brand">#ffffff</color>
+    <color name="mark">#399880</color>
+    <color name="page">#121212</color>
+    <color name="panel">#1b1b1b</color>
+    <color name="line">#2e2e2e</color>
+    <color name="edge">#7d7d7d</color>
+    <color name="text">#f2f2f2</color>
+    <color name="muted">#a9a9a9</color>
+    <color name="second">#2c2c2c</color>
+    <color name="error">#ff9a9a</color>
+    <color name="error_soft">#331719</color>
+    <color name="goal">#7fd6a4</color>
+    <color name="goal_soft">#12301f</color>
+    <color name="waits">#f0c063</color>
+    <color name="waits_soft">#33260f</color>
+</resources>

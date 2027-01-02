@@ -4004,6 +4004,19 @@ only for an app, and a route's own check of a cookie session is untouched. In
 `crates/jadpo-cli/tests/`, `phone_apps.rs` is such an app: it sends only what it
 was told to, and does all a shop's customer does.
 
+**An app for Android** (area 22, "An app for Android"; chunk PG24).
+`crates/jadpo-cli/android/` is a whole Android project that draws any page from its
+data, and `build.rs` carries it in the binary. In its Kotlin, `Page.kt` holds what is
+read and sent and `Site.kt` the requests, neither knowing of Android; `Pages.kt`
+is what is open and where each answer leads; the rest draws. `phone_apps.rs` in
+`jadpo-check` reads `phone_apps:`, `phone_app.rs` in `jadpo-plan` gathers what is the
+app's own (in no plan, so no server carries it), and `phone_app.rs` in `jadpo-cli`
+writes both to `build/android`. Jadpo's words for it are the messages of
+`Feature::PhoneApp`. Proved by the project's own unit tests, which
+`.github/workflows/android.yml` runs when it changes, and by
+`crates/jadpo-cli/tests/pages_android.rs`. What an app sends and is told is proved
+by `phone_apps.rs` there.
+
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in
 the file, and the page `Reader` applies them whenever it reads a block, so a

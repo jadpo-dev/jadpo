@@ -93,6 +93,7 @@ mod package_search;
 mod page_report;
 mod pages;
 mod path;
+mod phone_app;
 mod privacy;
 mod production;
 mod provider_review;
