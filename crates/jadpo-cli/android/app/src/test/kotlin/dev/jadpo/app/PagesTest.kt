@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +18,7 @@ import java.net.InetSocketAddress
 private class InMemory : Keeps {
     override var token: String? = null
     override var cookies: Map<String, Pair<String, Long>> = emptyMap()
+    override var waiting: String? = null
 }
 
 /** What the site was sent. */
@@ -31,12 +33,19 @@ class PagesTest {
     private val got = mutableListOf<Got>()
     private var answer: (Got) -> Pair<Int, String> = { 200 to """{"title":"${it.at}","parts":[]}""" }
     private var cookie: String? = null
+    private var marked = false
     private lateinit var pages: Pages
     private lateinit var site: Site
 
     @Before
     fun start() {
         server = HttpServer.create(InetSocketAddress("localhost", 0), 0)
+        serve()
+        site = Site("http://localhost:${server.address.port}", keeps) { "en-GB" }
+        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined)
+    }
+
+    private fun serve() {
         server.createContext("/") { exchange ->
             val one = Got(
                 exchange.requestMethod,
@@ -48,13 +57,12 @@ class PagesTest {
             val (status, body) = answer(one)
             val bytes = body.toByteArray()
             exchange.responseHeaders.add("Content-Type", "application/vnd.jadpo.page+json")
+            if (marked) exchange.responseHeaders.add("jadpo-page", "a1")
             cookie?.let { exchange.responseHeaders.add("Set-Cookie", it) }
             exchange.sendResponseHeaders(status, bytes.size.toLong())
             exchange.responseBody.use { it.write(bytes) }
         }
         server.start()
-        site = Site("http://localhost:${server.address.port}", keeps) { "en-GB" }
-        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined)
     }
 
     @After
@@ -109,6 +117,110 @@ class PagesTest {
         pages.arrive("/orders/7?paid=1")
         assertEquals(listOf("/", "/orders/7?paid=1"), open())
         assertEquals("/orders/7?paid=1", got.last().at)
+    }
+
+    private val begin = JSONObject("""{"words":"Begin","keeps_offline":true,"sends":[{"name":"_press","value":"begin"},{"name":"_key","value":"k1"}]}""")
+
+    /** Presses `begin` on the job's page with the site out of reach. */
+    private fun pressedOffline(): Int {
+        keeps.token = "t"
+        pages.begin()
+        pages.open("/jobs/7")
+        val port = server.address.port
+        server.stop(0)
+        pages.send(pages.top!!, placeOf(begin.sends()), begin.sends(), button = begin)
+        return port
+    }
+
+    private fun back(port: Int) {
+        server = HttpServer.create(InetSocketAddress("localhost", port), 0)
+        serve()
+        got.clear()
+    }
+
+    @Test
+    fun aPressTheConnectionLostIsSentOnceItIsBack() {
+        val port = pressedOffline()
+        assertNull(pages.top!!.trouble)
+        assertTrue(pages.waiting.holds("/jobs/7?a=b", placeOf(begin.sends())))
+        // Pressed again, and tried again, it waits once.
+        pages.send(pages.top!!, placeOf(begin.sends()), begin.sends(), button = begin)
+        pages.flush()
+        assertEquals(1, pages.waiting.all.size)
+        back(port)
+        answer = { if (it.method == "POST") 200 to """{"goes_to":"/jobs/7","done":"Begun"}""" else 200 to """{"title":"${it.at}","parts":[]}""" }
+        // The app was closed meanwhile.
+        val again = Waiting(site, keeps, Dispatchers.Unconfined)
+        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, again)
+        pages.begin()
+        val sent = got.single { it.method == "POST" }
+        assertEquals("/jobs/7" to "_press=begin&_key=k1", sent.at to sent.body)
+        assertEquals("Begun", pages.done)
+        assertEquals(0, again.all.size)
+        assertNull(keeps.waiting)
+    }
+
+    @Test
+    fun aRefusalOfWhatWaitedIsSaid() {
+        val port = pressedOffline()
+        back(port)
+        answer = { if (it.method == "POST") 409 to """{"title":"Job","refused":"Too late","parts":[]}""" else 200 to """{"title":"${it.at}","parts":[]}""" }
+        pages.flush()
+        assertEquals("Too late", pages.top!!.page!!.text("refused"))
+        pages.waiting.keep("/jobs/7", "begin", listOf("_press" to "begin", "_key" to "k2"))
+        // Sent with the app closed, it is said when that is next open.
+        pages.waiting.heard = null
+        pages.flush()
+        assertEquals(0, pages.waiting.all.size)
+        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined)
+        pages.begin()
+        assertEquals("Too late", pages.done)
+        assertNull(keeps.waiting)
+    }
+
+    @Test
+    fun whatWaitsIsNobodyElses() {
+        val port = pressedOffline()
+        back(port)
+        answer = {
+            if (it.headers["authorization"] != null) 401 to """{"sign_in":"/sign-in"}"""
+            else 200 to """{"title":"${it.at}","parts":[]}"""
+        }
+        pages.home()
+        assertEquals(0, pages.waiting.all.size)
+        assertTrue(pages.waiting.missed)
+        assertEquals(0, got.count { it.method == "POST" && it.headers["authorization"] == null })
+    }
+
+    @Test
+    fun whatHasWaitedTooLongIsLetGo() {
+        var now = 0L
+        val waiting = Waiting(site, keeps, Dispatchers.Unconfined, { now })
+        waiting.keep("/jobs/7", "begin", begin.sends())
+        now = 21L * 60 * 60 * 1000
+        pages = Pages(site, keeps, "/", CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), Dispatchers.Unconfined, waiting)
+        pages.begin()
+        assertEquals(0, got.count { it.method == "POST" })
+        assertTrue(waiting.missed)
+    }
+
+    @Test
+    fun aComponentsCallIsSentAsWhoeverIsSignedIn() {
+        keeps.token = "t"
+        pages.begin()
+        pages.open("/board?q=a")
+        answer = { 409 to """{"error":{"code":"pile_closed","message":"Closed."}}""" }
+        val said = mutableListOf<JSONObject?>()
+        marked = true
+        pages.call(pages.top!!, "move", """{"pile_id":"p"}""", "k1", said::add)
+        assertEquals("/board?q=a" to "_call=move&_sent=%7B%22pile_id%22%3A%22p%22%7D&_key=k1", got.last().at to got.last().body)
+        assertEquals("Bearer t", got.last().headers["authorization"])
+        assertEquals(409, said.single()!!.getInt("status"))
+        assertEquals("Closed.", said.single()!!.held("json")!!.held("error")!!.text("message"))
+        // Something between here and the site answered in its place.
+        marked = false
+        pages.call(pages.top!!, "move", "{}", "k2", said::add)
+        assertNull(said.last())
     }
 
     @Test
@@ -213,6 +325,18 @@ class PagesTest {
         assertNull(entry.busy)
         assertTrue(entry.answers.isNotEmpty())
         assertEquals("/", entry.page!!.text("title"))
+    }
+
+    @Test
+    fun whyItWasRefusedOutlastsAReadNobodyAskedFor() {
+        pages.begin()
+        val entry = pages.top!!
+        answer = { if (it.method == "POST") 409 to """{"title":"Job","refused":"Too late","parts":[]}""" else 200 to """{"title":"Job","parts":[]}""" }
+        pages.send(entry, "begin", listOf("_press" to "begin"))
+        pages.read(entry, quiet = true)
+        assertEquals("Too late", entry.page!!.text("refused"))
+        pages.read(entry)
+        assertNull(entry.page!!.text("refused"))
     }
 
     @Test

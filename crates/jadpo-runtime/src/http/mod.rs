@@ -74,6 +74,7 @@ mod health;
 mod html;
 pub mod idempotency;
 pub mod identity;
+mod inside;
 #[cfg(test)]
 mod int_forms;
 mod kept;

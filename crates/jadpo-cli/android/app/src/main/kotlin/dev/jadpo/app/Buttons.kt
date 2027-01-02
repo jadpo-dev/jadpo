@@ -87,6 +87,9 @@ fun Sheet(title: String, shut: () -> Unit, content: @Composable ColumnScope.() -
 
 /** What a page's buttons need to do what they do. */
 class Doing(val pages: Pages, val entry: Entry) {
+    /** Whether `button` has been pressed, and that waits for a connection. */
+    fun waits(button: JSONObject) = button.yes("keeps_offline") && pages.waiting.holds(entry.at, placeOf(button.sends()))
+
     fun press(button: JSONObject) {
         val place = placeOf(button.sends())
         val asks = button.all("asks")
@@ -165,7 +168,7 @@ private fun One(button: JSONObject, doing: Doing, fill: Boolean) {
             Spacer(Modifier.height(4.dp))
         }
         val says = if (dialog == null) button.text("goes_on") ?: button.text("words") else button.text("words")
-        Pressed(says ?: "", button.text("look"), waits == null, entry.busy == place, fill, press)
+        Pressed(says ?: "", button.text("look"), waits == null && !doing.waits(button), entry.busy == place, fill, press)
         waits?.let { Hint(it) }
     }
 }
@@ -195,7 +198,7 @@ private fun Menu(all: List<JSONObject>, doing: Doing) {
                         open = false
                         if (button.has("dialog")) doing.entry.asking = placeOf(button.sends()) else doing.press(button)
                     },
-                    enabled = waits == null,
+                    enabled = waits == null && !doing.waits(button),
                 )
             }
         }
@@ -215,7 +218,9 @@ private fun Dialog(button: JSONObject, doing: Doing) {
         Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
             dialog.text("say")?.let { Text(it, color = shades.muted) }
             if (dialog.yes("refused")) {
-                entry.page?.all("parts")?.firstOrNull { it.text("kind") == "alert" }?.text("says")?.let { Alert(it) }
+                val page = entry.page
+                val why = page?.text("refused") ?: page?.all("parts")?.firstOrNull { it.text("kind") == "alert" }?.text("says")
+                why?.let { Alert(it) }
             }
             entry.trouble?.let { Alert(saying(it)) }
             val press = {
@@ -224,7 +229,7 @@ private fun Dialog(button: JSONObject, doing: Doing) {
             }
             Questions(button.all("asks"), doing.asking(button), press)
             val says = button.text("goes_on") ?: button.text("words") ?: ""
-            Pressed(says, button.text("look"), button.text("waits") == null, entry.busy == place, press = press)
+            Pressed(says, button.text("look"), button.text("waits") == null && !doing.waits(button), entry.busy == place, press = press)
             Pressed(dialog.text("back") ?: words(R.string.app_close), "secondary", press = shut)
         }
     }

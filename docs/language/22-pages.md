@@ -6932,7 +6932,8 @@ it when the app is installed, so deploy first.
 | A map | The places, each opened in the phone's own map app |
 | A link to another site, or a button that [leaves for one](#leaving-for-another-site) | Opens in the phone's browser, over the app. The page is read again when they close it. |
 | A page that [updates by itself](#pages-that-update-by-themselves) | Is read again every 10 seconds while it is open |
-| A [component of your own](#an-apps-own-components) | A button that opens the page in the browser |
+| A [component of your own](#an-apps-own-components) | The same component, in its place on the page |
+| A press [with no connection](#pressing-with-no-connection), for a button with `keep_offline: true` | Is kept, and sent once the phone has a connection again, with the app closed too |
 | Your `app.css` and the parts you draw yourself | Drawn the phone's way, in your brand colour |
 
 To leave a page out of the app, or change part of one,
@@ -6942,11 +6943,19 @@ Someone stays signed in for 30 days. What signs them in is locked by a key the p
 never lets out, goes to your site alone, and is in no backup. If the phone loses its
 connection, the app says so and keeps what they have typed.
 
+A component of your own is shown as the web has it, with your `app.css`, and its
+calls are sent by the app. It is never given what signs someone in, so a picture in it
+that only someone signed in may see isn't shown. A question of a form that
+[a component draws](#drawing-a-question-yourself) is asked the phone's way.
+
+What is kept for later belongs to whoever pressed it, for as long as
+[on the web](#pressing-with-no-connection). The app says that it is waiting, and what
+came of it. If it was let go of, it says that it may not have been sent.
+
 ### What the app can't do yet
 
-- Keep a press made with no connection and send it later: `keep_offline:` does
-  nothing there.
 - Show a notification.
+- Let someone sign in with a provider or a passkey.
 
 ## A page as data
 <!-- topic: page-as-data -->
@@ -7013,8 +7022,16 @@ What says nothing is left out, so a name that isn't there means no, none or empt
 | `at` | Beside a time: the moment itself, for the app to write in the reader's own time zone |
 
 **A component of your own isn't words or buttons,** so an app can't draw it. It is
-marked `"web_view": true`, with its name and the data it is `given`, for the app to
-show in a web view. A card, a row or a price you draw yourself is sent as its
+marked `"web_view": true`, with its name and the data it is `given`. Its `document` is
+the component by itself as HTML, for the app to show in a web view at the page's own
+address. A script in it can send nothing by itself. It hands each call to
+`window.jadpoApp` on Android, or to the message handler `jadpoApp` on an iPhone, as
+JSON with `call`, `sent`, `key` and `number`. The app sends the first three to the
+page's address as `_call`, `_sent` and `_key`, and then runs `jadpo.answer(number, got)`
+in the web view. `got` holds the `status`, the answer's `json`, and `unsettled: true` if
+the answer had the header `jadpo-unsettled`. It is `null` when none came back.
+
+A card, a row or a price you draw yourself is sent as its
 values, with `drawn_by` and the component's name, and an app may draw those as it
 draws any other.
 
@@ -7296,7 +7313,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | An app for Android drawn from an app's pages, `phone_apps:` and `jadpo pages android` | Built. |
 | Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |
-| A component and an offline press inside the Android app | Not built yet. |
+| A component and an offline press inside the Android app | Built. |
 | Words that differ on a platform | Not built yet. |
 | Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- To be told when there is a connection, for what waits for one. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- To find the phone's browser, which opens what of the site isn't in the app. -->
     <queries>
@@ -33,5 +35,9 @@
             </intent-filter>
         </activity>
         <!-- links -->
+        <service
+            android:name=".SendService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

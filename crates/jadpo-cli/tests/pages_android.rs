@@ -15,7 +15,7 @@ const APP: &str = "application {\n    display_name: \"Tom & Jo's \\\"Leaf\\\"\"\
 const FILES: &[(&str, &str)] = &[
     (
         "translations/fr_fr.jadpo",
-        "translations {\n    jadpo: {\n        app_back: \"Retour\"\n        app_choose_file: \"Choisir un fichier\"\n        app_close: \"Fermer\"\n        app_fewer: \"Un de moins\"\n        app_loading: \"Chargement\"\n        app_menu: \"Menu\"\n        app_more: \"Un de plus\"\n        app_offline: \"Vous \u{ea}tes hors ligne.\"\n        app_on_map: \"Voir sur la carte\"\n        app_open_browser: \"Ouvrir dans le navigateur\"\n        app_too_old: \"Mettez l\u{2019}application \u{e0} jour.\"\n        app_try_again: \"R\u{e9}essayer\"\n        app_unavailable: \"Indisponible pour le moment.\"\n        page_open_app: \"Ouvrir dans l\u{2019}application\"\n    }\n}\n",
+        "translations {\n    jadpo: {\n        app_back: \"Retour\"\n        app_waiting: \"En attente de connexion.\"\n        app_not_sent: \"Rien n\u{2019}a \u{e9}t\u{e9} envoy\u{e9}.\"\n        app_choose_file: \"Choisir un fichier\"\n        app_close: \"Fermer\"\n        app_fewer: \"Un de moins\"\n        app_loading: \"Chargement\"\n        app_menu: \"Menu\"\n        app_more: \"Un de plus\"\n        app_offline: \"Vous \u{ea}tes hors ligne.\"\n        app_on_map: \"Voir sur la carte\"\n        app_open_browser: \"Ouvrir dans le navigateur\"\n        app_too_old: \"Mettez l\u{2019}application \u{e0} jour.\"\n        app_try_again: \"R\u{e9}essayer\"\n        app_unavailable: \"Indisponible pour le moment.\"\n        page_open_app: \"Ouvrir dans l\u{2019}application\"\n    }\n}\n",
     ),
     (
         "domains/shop/pages/when_we_open.jadpo",

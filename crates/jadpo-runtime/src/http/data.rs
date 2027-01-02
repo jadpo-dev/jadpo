@@ -307,6 +307,7 @@ fn element(own: &Element) -> Json {
         ("component", json!(component(&own.class))),
         ("web_view", json!(true)),
         ("given", own.given.clone().unwrap_or_default()),
+        ("document", json!(own.document)),
     ])
 }
 

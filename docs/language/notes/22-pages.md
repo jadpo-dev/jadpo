@@ -507,7 +507,7 @@ for Richard to confirm.
 | What someone types | Kept when a press fails, when they sign in on the way, and when the phone closes the app behind them. |
 | A page that updates by itself | Read again every 10 seconds while it is looked at. A socket would use more of the battery, and needs code of its own. |
 | A table on a narrow screen | A card for each row. |
-| A component of the app's own | A button that opens the page in the browser, until PG27. |
+| A component of the app's own | Shown in its place, as below. |
 | What keeps its colours the web's | A test that compares the app's with `look.css`. |
 
 ## Opening links in the Android app (chunk PG27)
@@ -522,3 +522,16 @@ Chosen by Claude, for Richard to confirm.
 | The link that signs someone in | Left to the browser. The app signs people in by the code. |
 | A browser that keeps the page | Its sign-in page offers "Open in the app" on an Android phone, as browsers let a press out where they keep a redirect. |
 | Where a link opens | Over what is open in the app, so the way back is to what someone was doing. Back from paying, the order that is open is read again. |
+
+## Components and offline presses in the Android app (chunk PG27)
+
+Chosen by Claude, for Richard to confirm.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How a component is shown | In a web view that holds the component alone, as the server draws it. The title, questions and buttons around it stay the phone's. |
+| Who sends its calls | The app. The web view is given no token, keeps no cookie and opens no other page. |
+| A picture in it that needs someone signed in | Not shown, since the web view is nobody. |
+| When a kept press is sent | As soon as the phone says there is a connection, with the app closed too. Not after the phone has been restarted, until the app is next open. |
+| Where it is kept | On the phone, locked by the key that locks the token. |
+| How long, and whose | As on the web: 7 days, or 20 hours with nobody signed in, and let go of when that changes. |
