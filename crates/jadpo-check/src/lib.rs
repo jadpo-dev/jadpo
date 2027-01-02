@@ -80,6 +80,7 @@ pub mod personal_data;
 pub mod personal_held;
 pub mod personal_reads;
 pub mod persons;
+pub mod phone_apps;
 pub mod policy;
 pub mod polls;
 pub mod privacy;
@@ -596,6 +597,7 @@ fn every_problem(db: &dyn Db, project: Project) -> Vec<Diagnostic> {
         out.extend(bot_check::settings(db, project).problems.iter().cloned());
         out.extend(theme::theme(db, project).problems.iter().cloned());
         out.extend(maps::maps(db, project).problems.iter().cloned());
+        out.extend(phone_apps::phone_apps(db, project).problems.iter().cloned());
         out.extend(analytics::analytics(db, project).problems.iter().cloned());
         out.extend(journeys::kept_records(db, project).problems.iter().cloned());
         out.extend(journeys::site_problems(db, project));

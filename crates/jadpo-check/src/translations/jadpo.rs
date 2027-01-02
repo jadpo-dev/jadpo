@@ -161,6 +161,9 @@ pub fn features(db: &dyn Db, project: Project) -> BTreeSet<Feature> {
     if crate::journeys::models(db, project).any(|page| page.slides()) {
         out.insert(Feature::Sliding);
     }
+    if crate::phone_apps::phone_apps(db, project).android.is_some() {
+        out.insert(Feature::PhoneApp);
+    }
     if crate::journeys::any_leaves(db, project) {
         out.insert(Feature::Leaving);
     }

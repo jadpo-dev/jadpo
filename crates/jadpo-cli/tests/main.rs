@@ -233,6 +233,7 @@ mod packages;
 mod page_quality;
 mod page_reports;
 mod page_script;
+mod pages_android;
 mod pages_check;
 mod passkey_tokens;
 mod passkeys;

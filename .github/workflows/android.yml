@@ -1,0 +1,49 @@
+name: Android
+
+# The app `jadpo pages android` writes (docs/language/22-pages.md, "An app
+# for Android"), built and tested when its project changes. No Rust test
+# needs Android's tools, which every GitHub runner has.
+on:
+  pull_request:
+    paths:
+      - 'crates/jadpo-cli/android/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Gradle's own starter, as Gradle publishes its hash.
+      - name: Check the one file nobody can read
+        working-directory: crates/jadpo-cli/android/gradle/wrapper
+        run: echo '621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8  gradle-wrapper.jar' | sha256sum --check --strict
+      # What `src/phone_app.rs` writes beside the project for an application.
+      - name: Write what is an application's own
+        working-directory: crates/jadpo-cli/android
+        run: |
+          printf 'application_id=com.leaf.shop\nversion_code=1\nversion_name=0.1\nsite=http://localhost:3000\nstart=/\n' > jadpo.properties
+          cp app/src/main/res/drawable/no_picture.xml app/src/main/res/drawable/app_icon.xml
+          {
+            echo '<resources>'
+            grep -rhoE 'R\.string\.app_[a-z_]+|@string/app_[a-z_]+' app/src/main \
+              | sed -E 's/.*(app_[a-z_]+)/\1/' | sort -u \
+              | sed 's|.*|<string name="&">&</string>|'
+            echo '</resources>'
+          } > app/src/main/res/values/strings.xml
+      - name: Build it and run its tests
+        working-directory: crates/jadpo-cli/android
+        env:
+          JAVA_HOME: /usr/lib/jvm/temurin-21-jdk-amd64
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug

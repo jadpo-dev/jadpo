@@ -1,10 +1,12 @@
 # `cli.pages_arguments`
 
-A `jadpo pages` command names something other than `check`, an address that isn't one of the app's pages, or a user `--as` can't sign in as.
+A `jadpo pages` command names something other than `check` or `android`, an address that isn't one of the app's pages, a user `--as` can't sign in as, or a `--site` no app can be of.
 
 ## Why Jadpo refuses it
 
 `jadpo pages check` opens the pages of the project you are in, at the addresses you give. One that no `page` or `journey` answers has nothing to check: an API's route sends data, and a file is no page. `--as` signs in as a user who is in the database, as a route would sign them in.
+
+`jadpo pages android` makes an app of the pages. It needs `phone_apps:` in `app.jadpo`, and its `--site` is where the pages are served: the app sends what signs someone in there, so it has to be an `https://` address.
 
 ## What it looks like
 
@@ -81,7 +83,47 @@ jadpo pages check /hours --as 0192f0c4-7c1e-7a2b-9d3e-4f5a6b7c8da7
 
 The pages are opened as that user. An app whose `authentication { }` has no `browser_session:` signs nobody in to a page, so leave `--as` out there.
 
+**If there is no app for Android**, say what a phone knows it by, in `app.jadpo`:
+
+```jadpo fragment
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+        }
+    }
+}
+```
+
+```jadpo check project=e-cli-pages-arguments-android file=app.jadpo hidden
+application {
+    display_name: "Leaf"
+    phone_apps: {
+        android: {
+            application_id: "com.leaf.shop"
+        }
+    }
+}
+
+locales {
+    default: Locale.en_gb
+    supported: [Locale.en_gb]
+}
+```
+
+`jadpo pages android` then writes it to `build/android`.
+
+**If `--site` was refused**, give `https://` and the host, with nothing after it:
+
+```sh
+jadpo pages android --site https://shop.example.com
+```
+
+The app reads its pages from there.
+
 ## Related
 
 - [Checking your own pages](../language/22-pages.md#checking-your-own-pages)
 - [`jadpo pages check`](../language/14-tooling.md#jadpo-pages-check)
+- [An app for Android](../language/22-pages.md#an-app-for-android)

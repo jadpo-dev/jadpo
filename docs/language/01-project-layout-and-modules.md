@@ -531,6 +531,7 @@ the page that covers each:
 | `theme:` | The brand colour of the app's pages | [Your brand colour](22-pages.md#your-brand-colour) |
 | `keeps:` | What each browser holds between visits | [Kept between visits](22-pages.md#kept-between-visits) |
 | `maps:` | Where the maps on the app's pages come from | [Your own map service](22-pages.md#your-own-map-service) |
+| `phone_apps:` | What a phone knows the app made of your pages by | [An app for Android](22-pages.md#an-app-for-android) |
 
 `documents:` ([Documents](16-built-in-services.md#documents)) names the
 document layout and the connection that makes PDFs.

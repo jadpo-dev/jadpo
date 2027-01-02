@@ -565,6 +565,7 @@ topics = [
   "getting-around",
   "kept-between-visits",
   "page-platforms",
+  "android-app",
   "page-as-data",
 ]
 

@@ -54,6 +54,7 @@ mod mqtt;
 mod outgoing;
 mod page_script;
 mod pages;
+pub mod phone_app;
 mod policy;
 mod providers;
 mod purge;

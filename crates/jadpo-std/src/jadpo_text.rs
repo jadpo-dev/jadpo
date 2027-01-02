@@ -108,6 +108,9 @@ pub enum Feature {
     Notices,
     /// Rows laid out as `Layout.row`.
     Sliding,
+    /// The app is made for a phone (area 22, "An app for Android"; chunk
+    /// PG24): what it says around the words of a page.
+    PhoneApp,
 }
 
 impl Feature {
@@ -147,6 +150,7 @@ impl Feature {
             Feature::Trail => "Where a page is",
             Feature::Notices => "Notices that take turns",
             Feature::Sliding => "Rows that slide",
+            Feature::PhoneApp => "Phone apps",
         }
     }
 
@@ -185,6 +189,7 @@ impl Feature {
             Feature::Trail => "trail",
             Feature::Notices => "notices",
             Feature::Sliding => "sliding",
+            Feature::PhoneApp => "phone_app",
         }
     }
 
@@ -223,10 +228,11 @@ impl Feature {
             Feature::Trail => "every page shows what is above it",
             Feature::Notices => "every page has several notices",
             Feature::Sliding => "a page has a row that slides",
+            Feature::PhoneApp => "the application is made for a phone",
         }
     }
 
-    pub const ALL: [Feature; 32] = [
+    pub const ALL: [Feature; 33] = [
         Feature::Requests,
         Feature::SignIn,
         Feature::UserSignIn,
@@ -259,6 +265,7 @@ impl Feature {
         Feature::Trail,
         Feature::Notices,
         Feature::Sliding,
+        Feature::PhoneApp,
     ];
 }
 
@@ -396,7 +403,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 137] = [
+pub static MESSAGES: [Message; 150] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1318,6 +1325,97 @@ pub static MESSAGES: [Message; 137] = [
         &[],
         "The button that slides a row on, for whoever can't see its arrow.",
         "Next",
+    ),
+    message(
+        "app_menu",
+        Feature::PhoneApp,
+        &[],
+        "The button that opens the app's links, for whoever can't see its sign.",
+        "Menu",
+    ),
+    message(
+        "app_back",
+        Feature::PhoneApp,
+        &[],
+        "The button that goes back a page, for whoever can't see its arrow.",
+        "Back",
+    ),
+    message(
+        "app_close",
+        Feature::PhoneApp,
+        &[],
+        "The button that closes a question when the page gives it no words.",
+        "Close",
+    ),
+    message(
+        "app_loading",
+        Feature::PhoneApp,
+        &[],
+        "What a screen reader says while a page is fetched.",
+        "Loading",
+    ),
+    message(
+        "app_offline",
+        Feature::PhoneApp,
+        &[],
+        "Said when the phone can't reach the site. Nothing typed is lost.",
+        "You seem to be offline. Check your connection and try again.",
+    ),
+    message(
+        "app_unavailable",
+        Feature::PhoneApp,
+        &[],
+        "Said when the site answered with something the app can't show.",
+        "This isn't working at the moment. Try again in a few minutes.",
+    ),
+    message(
+        "app_try_again",
+        Feature::PhoneApp,
+        &[],
+        "The button that fetches a page again.",
+        "Try again",
+    ),
+    message(
+        "app_too_old",
+        Feature::PhoneApp,
+        &[],
+        "Said when the site no longer answers an app this old.",
+        "This app is too old to show this page. Update it, or open the page in your browser.",
+    ),
+    message(
+        "app_open_browser",
+        Feature::PhoneApp,
+        &[],
+        "The button that opens the page in the phone's browser, which shows what the app can't.",
+        "Open in your browser",
+    ),
+    message(
+        "app_choose_file",
+        Feature::PhoneApp,
+        &[],
+        "The button that chooses a file to send.",
+        "Choose a file",
+    ),
+    message(
+        "app_fewer",
+        Feature::PhoneApp,
+        &[],
+        "The button that takes one from a number, before what it counts.",
+        "One fewer",
+    ),
+    message(
+        "app_more",
+        Feature::PhoneApp,
+        &[],
+        "The button that adds one to a number, before what it counts.",
+        "One more",
+    ),
+    message(
+        "app_on_map",
+        Feature::PhoneApp,
+        &[],
+        "The link that shows a place in the phone's own map app.",
+        "Map",
     ),
 ];
 
