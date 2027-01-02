@@ -53,7 +53,7 @@ impl Platform {
 }
 
 pub(super) const SUPPORTED: &str = "supported_platforms";
-pub(super) const OVERRIDES: &str = "platform_overrides";
+pub(crate) const OVERRIDES: &str = "platform_overrides";
 
 /// What of a journey, a page or a board may differ, `*` being any name: what
 /// it shows and asks. Never where it is, what it loads or who may open it,
@@ -649,16 +649,15 @@ fn names_platforms(db: &dyn Db, _project: Project, file: File) -> bool {
 /// something says that another differs, since each would be told the same.
 #[salsa::tracked(returns(ref))]
 pub fn platforms(db: &dyn Db, project: Project) -> Vec<Platform> {
-    let named = project
-        .files(db)
-        .iter()
-        .any(|file| *names_platforms(db, project, *file))
-        || application(db, project).iter().any(|(_, key, member)| {
-            name_text(key).as_deref() == Some("site")
-                && tree::members(member.block())
-                    .iter()
-                    .any(|(name, _)| name_text(name).as_deref() == Some(OVERRIDES))
-        });
+    let named = project.files(db).iter().any(|file| {
+        *names_platforms(db, project, *file)
+            || !crate::translations::pages::overrides_in(db, project, *file).is_empty()
+    }) || application(db, project).iter().any(|(_, key, member)| {
+        name_text(key).as_deref() == Some("site")
+            && tree::members(member.block())
+                .iter()
+                .any(|(name, _)| name_text(name).as_deref() == Some(OVERRIDES))
+    });
     match named {
         true => Platform::ALL.to_vec(),
         false => vec![Platform::Web],

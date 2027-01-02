@@ -4040,6 +4040,15 @@ problem in what differs is where it is written. `pages_on`, `journeys_on` and
 `every_journey` are every platform's, for what an app has once, such as its words
 and pictures.
 
+**Words on a platform** (area 22, "Words that differ on a platform"; chunk PG26). A
+language file's words are members by their dotted keys, so
+`visit.platform_overrides.android.links.book` is one like any other.
+`translations/pages.rs` gives a page a subject of the kind `PageOverride` for each one
+a language file writes, and for no other, so a page that differs nowhere costs
+nothing. `words_on` is a scope's words with one platform's put in place of the page's
+own, each language by itself, and the plan reads only that. So nothing that draws or
+sends a page knows of it.
+
 **Analytics** (area 16, "Analytics"; chunks AN1 to AN5).
 `observability/analytics/` holds all of it. A request's `Ctx` carries what was
 seen (`Seen`): `limited_request` notes each route it calls, `http/forms.rs` each

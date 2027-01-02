@@ -225,7 +225,9 @@ fn required<'a>(
                     })
             }
             Kind::Failure => reachable.contains(&subject.type_name),
-            Kind::Email | Kind::Kept | Kind::PageWords | Kind::PageText => false,
+            Kind::Email | Kind::Kept | Kind::PageWords | Kind::PageText | Kind::PageOverride => {
+                false
+            }
         })
         .collect()
 }

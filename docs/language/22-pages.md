@@ -6691,19 +6691,6 @@ locales {
 }
 ```
 
-```jadpo check project=platforms file=domains/shop/translations/en_gb.jadpo hidden
-translations {
-    welcome: "Welcome" {
-        links: {
-            hours: "When we're open"
-            press: "For journalists"
-        }
-    }
-    hours: "When we're open"
-    press_office: "For journalists"
-}
-```
-
 ```jadpo check project=platforms file=domains/shop/pages/hours.jadpo hidden
 /// When the shop is open.
 page Hours {
@@ -6767,6 +6754,55 @@ and the stages a record goes through. For more than that, write two pages, each
 with its own `supported_platforms:`. They may have the same `path:` when they are
 never on the same platform.
 
+### Words that differ on a platform
+
+A page's words may differ too, such as "Tap" on a phone for "Click" on the web. Say
+so in the language file, under the same name, `platform_overrides:`. Here it is for
+the page above, in `domains/shop/translations/en_gb.jadpo`:
+
+```jadpo check project=platforms file=domains/shop/translations/en_gb.jadpo
+translations {
+    welcome: "Welcome" {
+        links: {
+            hours: "Click for when we're open"
+            press: "For journalists"
+        }
+        platform_overrides: {
+            android: {
+                links: {
+                    hours: "Tap for when we're open"
+                }
+            }
+        }
+    }
+    hours: "When we're open"
+    press_office: "For journalists"
+}
+```
+
+| Line | What it does |
+|---|---|
+| `platform_overrides: {` | Holds what this page says differently, at the end of the page's own words. |
+| `android: {` | The platform: `web`, `ios` or `android`. |
+| `links: {` | What is inside nests as the page's words do, with the same names. |
+| `hours: "Tap for when we're open"` | What the link says on Android, in place of the page's own words. |
+
+For a title, write it after the platform: `android: "Welcome in" { ... }`.
+
+- **Everything else stays as it is.** Only the words you write there change.
+- **Each language decides for itself.** One that says nothing else for Android says
+  there what it says everywhere. So a language whose word suits both needs nothing.
+- **It is for pages, boards, journeys, components and `site:`.** Emails, failures and
+  [Jadpo's own text](10-configuration-and-time.md#jadpos-and-packages-text) are the
+  same everywhere.
+- **It may write what the page's own words may,** such as `{name}`.
+- **A translation service is sent each one,** as
+  `shop.welcome.platform_overrides.android.links.hours`. A translation is stale once
+  the words it was made from change, as any other is.
+
+Words for a platform that doesn't show them are
+[`translation.member_unknown`](../errors/translation.member_unknown.md).
+
 ### What the compiler checks on each platform
 
 Every check of a page runs on what each platform ends up with. A form there still
@@ -6775,7 +6811,7 @@ problem that isn't on every platform the page is on says where it is, such as "O
 Android, `Hours` isn't there to open".
 
 One language file has the words for every platform, so a button only one of them
-has needs its words too. A mistake in the two items themselves is
+has needs its words too, among the page's own. A mistake in the two items themselves is
 [`page.platform_invalid`](../errors/page.platform_invalid.md).
 
 ## An app for Android
@@ -7371,7 +7407,7 @@ A feature not built yet is `toolchain.not_built_yet` where it is written.
 | Links to your pages that open in the Android app, `certificates:` | Built, in `jadpo dev`, native deployables and Workers. |
 | An app for iPhones drawn from an app's pages | Not built yet. |
 | A component and an offline press inside the Android app | Built. |
-| Words that differ on a platform | Not built yet. |
+| Words that differ on a platform, `platform_overrides:` in a language file | Built, on the web and in what an app is sent. |
 | Checking an app's own pages in a browser, `jadpo pages check` | Built. |
 | Keeping a look until you choose a newer one (`theme: { look: }`) | Built. There is one look so far. |
 

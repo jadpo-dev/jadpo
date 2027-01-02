@@ -335,3 +335,43 @@ fn a_record_is_not_cut_down_by_a_project_that_cannot_be_judged_for_now() {
         0
     );
 }
+
+/// What a page says on one platform alone is a translation like any other,
+/// made from the page's own words where the default locale says nothing else
+/// there (area 22, "Words that differ on a platform"; chunk PG26).
+#[test]
+fn words_for_a_platform_are_made_from_the_pages_own() {
+    let page = "/// The way in.\npage Home {\n    path: /\n}\n";
+    let member = "home.platform_overrides.android";
+    let found = |from: &str| {
+        let db = Database::default();
+        let files = [
+            ("app.jadpo", APP),
+            ("domains/greeting/pages/home.jadpo", page),
+            (
+                "domains/greeting/translations/en_gb.jadpo",
+                "translations {\n    home: \"Click here\"\n}\n",
+            ),
+            (
+                "domains/greeting/translations/fr_fr.jadpo",
+                "translations {\n    home: \"Cliquez ici\" {\n        platform_overrides: { android: \"Touchez ici\" }\n    }\n}\n",
+            ),
+        ];
+        let record = render(&[Entry {
+            locale: "fr_fr".to_string(),
+            member: member.to_string(),
+            from: hash(from),
+            wording: hash("Touchez ici"),
+            accepted: false,
+        }]);
+        let path = record_path("greeting");
+        let records = [(path.as_str(), record.as_str())];
+        let project = support::project_with_records(&db, Layout::Project, &files, &records);
+        let scope = Name::new(&db, "greeting".to_string());
+        let held = standings(&db, project, scope).list.iter();
+        let mut held = held.filter(|standing| standing.member == member);
+        held.next().map(|standing| standing.stale)
+    };
+    assert_eq!(found("Click here"), Some(false));
+    assert_eq!(found("Press here"), Some(true));
+}

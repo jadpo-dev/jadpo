@@ -123,3 +123,95 @@ fn an_app_says_what_it_reads_and_where_it_is() {
         );
     }
 }
+
+/// Each language says what it says on a platform, and a language that says
+/// nothing else there says what it does everywhere (area 22, "Words that
+/// differ on a platform"; chunk PG26).
+#[test]
+fn a_page_says_something_else_in_an_app() {
+    let app = "application {\n    apis: {\n        main: {\n            prefix: /api\n        }\n    }\n    site: {\n        header: {\n            hours: /hours\n        }\n    }\n}\n\nlocales {\n    default: Locale.en_gb\n    supported: [Locale.en_gb, Locale.de_de]\n}\n";
+    let page = "/// When the shop is open.\npage Hours {\n    path: /hours\n    links: {\n        again: /hours\n    }\n}\n";
+    let site = |name: &str, hours: &str, android: &str| {
+        format!(
+            "translations {{\n    site: \"{name}\" {{\n        header: {{\n            hours: \"{hours}\"\n        }}\n{android}    }}\n}}\n"
+        )
+    };
+    let words = |title: &str, again: &str, more: &str| {
+        format!(
+            "translations {{\n    hours: \"{title}\" {{\n        links: {{\n            again: \"{again}\"\n        }}\n        platform_overrides: {{\n{more}        }}\n    }}\n}}\n"
+        )
+    };
+    let files = [
+        ("app.jadpo", app.to_string()),
+        ("domains/shop/pages/hours.jadpo", page.to_string()),
+        (
+            "shared/translations/en_gb.jadpo",
+            site(
+                "Shop",
+                "Hours",
+                "        platform_overrides: {\n            android: {\n                header: {\n                    hours: \"Open\"\n                }\n            }\n        }\n",
+            ),
+        ),
+        ("translations/de_de.jadpo", "translations {\n    jadpo: {\n        page_skip: \"Zum Inhalt\"\n        page_language: \"Sprache\"\n    }\n}\n".to_string()),
+(
+            "shared/translations/de_de.jadpo",
+            site("Laden", "Zeiten", ""),
+        ),
+        (
+            "domains/shop/translations/en_gb.jadpo",
+            words(
+                "Opening hours",
+                "Click to look again",
+                "            android: \"Hours\" {\n                links: {\n                    again: \"Tap to look again\"\n                }\n            }\n",
+            ),
+        ),
+        (
+            "domains/shop/translations/de_de.jadpo",
+            words(
+                "Ge\u{f6}ffnet",
+                "Zum Neuladen klicken",
+                "            android: {\n                links: {\n                    again: \"Zum Neuladen tippen\"\n                }\n            }\n",
+            ),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(at, text)| (*at, text.as_str()))
+        .collect();
+    let (_dir, root) = project(&files);
+    let said = |platform: &str, language: &str| {
+        let accept = on(platform);
+        let asked = [("accept", accept.as_str()), ("accept-language", language)];
+        let answered = get_with(&root, "/hours", &asked);
+        serde_json::from_slice::<serde_json::Value>(&answered.body)
+            .expect("JSON")
+            .to_string()
+    };
+    let holds = |page: &str, all: [&str; 3]| {
+        for words in all {
+            assert!(page.contains(&format!("\"{words}\"")), "{words}: {page}");
+        }
+    };
+    holds(
+        &said("android", "en-GB"),
+        ["Hours", "Tap to look again", "Open"],
+    );
+    holds(
+        &said("ios", "en-GB"),
+        ["Opening hours", "Click to look again", "Hours"],
+    );
+    holds(
+        &said("android", "de-DE"),
+        ["Ge\u{f6}ffnet", "Zum Neuladen tippen", "Zeiten"],
+    );
+    holds(
+        &said("ios", "de-DE"),
+        ["Ge\u{f6}ffnet", "Zum Neuladen klicken", "Zeiten"],
+    );
+    let web = at(&get_with(&root, "/hours", &[]), 200, "Opening hours");
+    assert!(
+        web.contains("Click to look again") && !web.contains("Tap to"),
+        "{web}"
+    );
+    crate::page_quality::hold_the_web();
+}

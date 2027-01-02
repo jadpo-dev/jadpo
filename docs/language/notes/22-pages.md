@@ -538,6 +538,19 @@ Chosen by Claude, for Richard to confirm.
 | Why a sign-in failed | The language files' words, on the web too, where it said only "This page can't be shown." |
 | An iPhone | Offered no provider until there is an app for it. |
 
+## Words that differ on a platform (chunk PG26)
+
+Waiting for Richard to agree, above all to the first row.
+
+| Question | Recommendation, to confirm |
+|---|---|
+| How it is written | `platform_overrides:` in the language file, inside the page's own words, by the platform and then nested as they are. It is the name a page's parts differ by, so there is none to learn. |
+| The other way | Beside each wording, `book: "Click" { android: "Tap" }`. It is shorter, but that block holds `say:` and `hint:` already, and what differs on a platform would be spread about. |
+| A language that says nothing else there | Says its own ordinary words, never another language's. Nobody is made to word a page twice. |
+| Text a page has on one platform alone, such as a `say:` | Worded in every language once one has it, as any other text is. |
+| What has it | Pages, boards, journeys, components and `site:`. Emails, failures and Jadpo's own text don't. |
+| Saying one thing on both phones | Written twice, under `ios:` and `android:`, as what a page shows is. |
+
 ## Signing in to the Android app with a passkey (chunk PG25)
 
 Chosen by Claude, for Richard to confirm.

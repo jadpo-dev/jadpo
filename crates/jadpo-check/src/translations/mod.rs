@@ -45,7 +45,7 @@ pub use pages::{page_key, worded};
 pub const TRANSLATIONS: &str = "translations";
 pub use language::{Body, LanguageFile, Member, Variant, language_file};
 
-pub use check::analyse;
+pub use check::{analyse, words_on};
 
 /// The enums the wordings write whose values have no words of their own.
 fn unworded(

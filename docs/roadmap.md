@@ -379,12 +379,6 @@ them to be built without waiting for a look at each (2026-12-28).
   offline is sent after the browser has been closed and opened again, and one
   person's is never seen or sent by the next.
   Rows: area 22, "An offline press that outlives its tab".
-- [ ] **PG26 Words that differ on a phone** `opus · medium`: built: a page's parts
-  differ on a platform, and its words don't. Left: a way to say one of them
-  differently there, such as "Tap" for "Click", in the files that hold the words,
-  falling back to the page's own. Done when a page says one thing on the web and
-  another in the Android app, in each language. Rows: area 22, "Words that differ on
-  a platform".
 - [ ] **PG28 An app for iPhones** `opus · high` **needs a maintainer** to agree to
   what building for it needs on the machine: built: the app for Android, from the
   same data. Left: the same for an iPhone, signing in with a provider and a passkey
