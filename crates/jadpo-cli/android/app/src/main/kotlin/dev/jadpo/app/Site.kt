@@ -1,5 +1,7 @@
 package dev.jadpo.app
 
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -19,6 +21,9 @@ interface Keeps {
 
     /** What the site asked to be kept with nobody signed in, each with when it ends. */
     var cookies: Map<String, Pair<String, Long>>
+
+    /** What waits for a connection. */
+    var waiting: String?
 }
 
 /**
@@ -63,11 +68,33 @@ class Site(private val site: String, private val keeps: Keeps, private val langu
     private fun inQuotes(text: String) =
         text.replace("\r", "%0D").replace("\n", "%0A").replace("\"", "%22")
 
+    /** What the script of a component on the page at `to` is answered, or `null` when nothing of the site's came back. */
+    fun call(to: String, all: List<Sent>): JSONObject? {
+        val body = encoded(all).toByteArray()
+        return exchange(to, "application/x-www-form-urlencoded", { it.write(body) }) { connection, status, text ->
+            if (connection.getHeaderField("jadpo-page") == null) return@exchange null
+            val got = JSONObject().put("status", status).put("unsettled", connection.getHeaderField("jadpo-unsettled") != null)
+            if (text.isNotEmpty()) got.put("json", runCatching { JSONTokener(text).nextValue() }.getOrNull() ?: return@exchange null)
+            got
+        }
+    }
+
     private fun ask(to: String, type: String?, write: ((java.io.OutputStream) -> Unit)?): Answer {
         if (!isHere(to)) return Answer.Failed(Trouble.NO_ANSWER)
+        return exchange(to, type, write) { connection, status, text -> answerOf(status, connection.contentType, text) }
+            ?: Answer.Failed(Trouble.NO_CONNECTION)
+    }
+
+    /** What `read` makes of the site's answer, or `null` when there is none. */
+    private fun <T> exchange(
+        to: String,
+        type: String?,
+        write: ((java.io.OutputStream) -> Unit)?,
+        read: (HttpURLConnection, Int, String) -> T?,
+    ): T? {
+        if (!isHere(to)) return null
         return try {
-            val url = URL(site + to)
-            val connection = opened(url)
+            val connection = opened(URL(site + to))
             try {
                 connection.setRequestProperty("Accept", ACCEPT)
                 if (write != null) {
@@ -82,12 +109,12 @@ class Site(private val site: String, private val keeps: Keeps, private val langu
                 keep(connection)
                 val body = (if (status < 400) connection.inputStream else connection.errorStream)
                     ?.use { read(it, MOST_PAGE) } ?: ByteArray(0)
-                answerOf(status, connection.contentType, String(body, Charsets.UTF_8))
+                read(connection, status, String(body, Charsets.UTF_8))
             } finally {
                 connection.disconnect()
             }
         } catch (_: IOException) {
-            Answer.Failed(Trouble.NO_CONNECTION)
+            null
         }
     }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The scripts Jadpo's pages carry, as they are sent.
 
-`page.js`, `fields.js` and `map.js` in crates/jadpo-runtime/src/http/ are
+`page.js`, `fields.js`, `map.js` and `inside.js` in crates/jadpo-runtime/src/http/ are
 written for whoever reads them. What a page is sent is a copy with the comments
 and the indentation taken out, `page.min.js` beside each, named by its hash in
 the Rust that serves it. Nothing is renamed or joined, so a line in a browser's
@@ -23,6 +23,7 @@ SCRIPTS = [
     ('page', 'script.rs', 'SCRIPT_PATH', 'SCRIPT_HASH'),
     ('fields', 'fields.rs', 'FIELDS_PATH', 'FIELDS_HASH'),
     ('map', 'map.rs', 'SCRIPT_PATH', 'SCRIPT_HASH'),
+    ('inside', 'inside.rs', 'SCRIPT_PATH', 'SCRIPT_HASH'),
 ]
 # What a `/` after it begins a regular expression rather than divides.
 BEFORE_REGEX = set('(,=:[!&|?{};<>+-*%~^')

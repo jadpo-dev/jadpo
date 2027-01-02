@@ -4019,7 +4019,10 @@ by `phone_apps.rs` there. Links that open in the app (chunk PG27) are
 `RouteTable::android`, an `AppLinks` of `jadpo-std`: each page's address in the order
 routes are matched, and whether the app has it. The server answers `ASSET_LINKS` from
 it and its sign-in page offers the app, and the same list goes in the app's manifest
-and to `hasPage` in `Links.kt`.
+and to `hasPage` in `Links.kt`. A component goes to an app as a document of its own,
+which `inside.rs` draws, with `inside.js` in place of the page's script: `Own.kt` shows
+it and sends its calls. What is pressed with no connection is `Waiting.kt`'s, and
+`SendService` has the phone send it.
 
 **Pages on a platform** (area 22, "On phones and the web"; chunk PG21).
 `journeys/platforms.rs` reads both items into changes to blocks, each a place in

@@ -509,6 +509,54 @@ pub(crate) fn a_journey_and_a_long_list_have_components(
     assert!(!html.contains("More piles"), "{html}");
 }
 
+/// An app of its own shows the component by itself, and sends its calls
+/// (chunk PG27).
+fn an_app_has_it_as_a_document_of_its_own(send: Send<'_>) {
+    let as_data = crate::page_quality::AS_DATA;
+    let (status, _, text) = send("GET", "/board", &[as_data], "");
+    assert_eq!(status, 200, "{text}");
+    let page: Value = serde_json::from_str(&text).expect("JSON");
+    let parts = page["parts"].as_array().into_iter().flatten();
+    let mut own = parts.filter(|part| part["kind"] == "component");
+    let own = own.next().unwrap_or_else(|| panic!("none: {page}"));
+    assert_eq!(own["web_view"], true, "{own}");
+    let document = own["document"].as_str().expect("a document");
+    for held in [
+        "<main><div class=\"component-piles\" data-start=\"errands.piles\" ",
+        &format!("data-errand=\"{ERRAND}\""),
+        "; form-action 'none'",
+        "src=\"/_jadpo/errands-piles-",
+    ] {
+        assert!(document.contains(held), "{held}: {document}");
+    }
+    // It asks nothing of the site, and the page around it is the app's.
+    for left in [
+        "connect-src",
+        "frame-ancestors",
+        "<h1",
+        "csrf",
+        "/_jadpo/page-",
+    ] {
+        assert!(!document.contains(left), "{left}: {document}");
+    }
+    let call = |headers: &[(&str, &str)]| {
+        let mut all = vec![("content-type", "application/x-www-form-urlencoded")];
+        all.extend_from_slice(headers);
+        let values =
+            format!("%7B%22errand_id%22%3A%22{ERRAND}%22%2C%22pile_id%22%3A%22{TODO}%22%7D");
+        send(
+            "POST",
+            "/board",
+            &all,
+            &format!("_call=move&_sent={values}"),
+        )
+    };
+    let (status, head, text) = call(&[as_data]);
+    assert_eq!(status, 204, "{text}");
+    assert!(!line(&head, "jadpo-page").is_empty(), "{head}");
+    assert_eq!(call(&[]).0, 403);
+}
+
 #[test]
 fn jadpo_dev_draws_a_component_and_answers_its_calls() {
     if !jadpo_test::live() {
@@ -535,6 +583,7 @@ fn jadpo_dev_draws_a_component_and_answers_its_calls() {
     a_journey_and_a_long_list_have_components("http://localhost", send, &|sql| {
         crate::drawn_people::changed(&url, sql)
     });
+    an_app_has_it_as_a_document_of_its_own(send);
     // One address may send twenty reports a minute (chunk PG16).
     let here = [("origin", "http://localhost")];
     let report = |_| send("POST", "/_jadpo/report", &here, "{}").0;

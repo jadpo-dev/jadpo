@@ -19,6 +19,7 @@ use jadpo_value::{Fault, Value};
 use serde_json::{Map, Value as Json, json};
 
 use super::forms::Reader;
+use super::inside;
 use super::look::{Sites, policy};
 use super::pages::{CSRF, ELSEWHERE, KEY, asked, field, form, translated, why};
 use super::parts::Element;
@@ -39,7 +40,8 @@ const SENT: &str = "_sent";
 pub(super) enum Given<'a> {
     /// A page, with what keeps its calls to whoever opened that.
     Page(Option<&'a str>),
-    /// An app, which is told what the component is given.
+    /// An app, which is told what the component is given and has it as a
+    /// document of its own.
     App,
 }
 
@@ -73,8 +75,16 @@ pub(super) async fn element(
         data = data.get_mut("items").ok_or(None)?.take();
     }
     let Given::Page(csrf) = given else {
+        let place = Place::Page(None);
+        let read = (value, data.clone());
+        let html = drawn(app, executor, ctx, component, read, reader, place).await?;
+        let sites = Sites::new(ctx, app.table);
+        let locale = reader.locale;
         return Ok(Element {
             given: Some(data),
+            document: Some(inside::document(
+                app.table, &sites, component, &html, locale,
+            )),
             ..of(component, String::new())
         });
     };
@@ -126,6 +136,7 @@ fn of(component: &PageComponent, html: String) -> Element {
         class: component.class.clone(),
         html,
         given: None,
+        document: None,
     }
 }
 

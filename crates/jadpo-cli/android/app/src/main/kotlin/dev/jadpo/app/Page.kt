@@ -105,6 +105,18 @@ fun choosing(address: String, name: String, value: String): String {
 fun isHere(to: String): Boolean =
     to.startsWith("/") && !to.startsWith("//") && !to.startsWith("/\\") && to.none { it < ' ' }
 
+/** The components of the app's own that are anywhere on `page`. */
+fun documents(page: JSONObject): Set<String> {
+    fun of(one: Any?): List<String> = when (one) {
+        is JSONObject -> listOfNotNull(one.text("document")) + one.keys().asSequence().flatMap { of(one.get(it)) }
+        is JSONArray -> (0 until one.length()).flatMap { of(one.get(it)) }
+        else -> emptyList()
+    }
+    return of(page.opt("parts")).toSet()
+}
+
+fun pathOf(at: String) = at.substringBefore('?')
+
 /** What the site answered. */
 sealed interface Answer {
     /** A page to draw, which says so itself when something was refused and it isn't `well`. */

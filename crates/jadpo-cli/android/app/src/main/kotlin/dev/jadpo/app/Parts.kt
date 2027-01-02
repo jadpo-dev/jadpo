@@ -196,7 +196,12 @@ private fun Part(part: JSONObject, doing: Doing) {
         "link_buttons" -> LinkButtons(part.all("links"), pages)
         "links" -> Links(part.all("links"), pages)
         "form" -> FormOf(part, doing)
-        // Something of the app's own, or that a newer server has: the web has it.
+        "component" -> {
+            val document = part.text("document")
+            if (document != null) OwnPart(document, doing)
+            else Pressed(words(R.string.app_open_browser), "secondary") { pages.outside(entry.at) }
+        }
+        // Something that a newer server has: the web has it.
         else -> if (kind != null) {
             Pressed(words(R.string.app_open_browser), "secondary") { pages.outside(entry.at) }
         }

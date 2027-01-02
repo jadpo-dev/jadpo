@@ -58,6 +58,7 @@ class Pages(
     private val start: String,
     private val scope: CoroutineScope,
     private val away: CoroutineDispatcher,
+    val waiting: Waiting = Waiting(site, keeps, away),
 ) {
     val open = mutableStateListOf<Entry>()
 
@@ -69,7 +70,40 @@ class Pages(
 
     val top: Entry? get() = open.lastOrNull()
 
+    init {
+        waiting.heard = ::heard
+    }
+
+    /** Sends what waited for a connection, if there may be one. */
+    fun flush() {
+        if (waiting.all.isNotEmpty() && !waiting.isSending) scope.launch { waiting.flush() }
+    }
+
+    /** Shows what came of a press that had waited. */
+    private fun heard(press: Later, answer: Answer) {
+        val now = top?.takeIf { pathOf(it.at) == pathOf(press.at) && it.busy == null }
+        when (answer) {
+            is Answer.Shown -> {
+                val says = answer.page.text("refused") ?: answer.page.text("done")
+                if (now != null && now.asking == null) {
+                    now.reading++
+                    now.loading = false
+                    now.trouble = null
+                    now.page = answer.page
+                    answer.page.text("done")?.let { done = it }
+                } else says?.let { done = it }
+            }
+            is Answer.Onward -> {
+                answer.done?.let { done = it }
+                now?.let { read(it, quiet = true) }
+            }
+            is Answer.SignIn, is Answer.Failed -> now?.let { read(it, quiet = true) }
+        }
+    }
+
     fun begin() {
+        waiting.news().lastOrNull()?.let { done = it }
+        flush()
         if (open.isEmpty()) open(start)
     }
 
@@ -130,10 +164,12 @@ class Pages(
             val answer = asked { site.get(at) }
             if (entry.reading != reading || entry !in open) return@launch
             entry.loading = false
+            if (answer !is Answer.Failed) flush()
             when (answer) {
                 is Answer.Shown -> {
                     if (quiet && !answer.well && entry.page != null) return@launch
                     entry.trouble = null
+                    if (quiet) entry.page?.let { stillSays(it, answer.page) }
                     entry.page = answer.page
                     if (entry.asking == null) entry.asking = askedAgain(answer.page)
                     answer.page.text("done")?.let { done = it }
@@ -155,8 +191,14 @@ class Pages(
         val token = keeps.token
         val answer = withContext(away) { ask() }
         if (answer !is Answer.SignIn || token == null) return answer
-        if (keeps.token == token) keeps.token = null
+        if (keeps.token == token) over()
         return withContext(away) { ask() }
+    }
+
+    /** Nobody is signed in any more, and what they pressed isn't the next one's to send. */
+    private fun over() {
+        keeps.token = null
+        waiting.forget()
     }
 
     /** Opens the page that signs someone in, over `entry` if there was anything of it to see. */
@@ -178,7 +220,7 @@ class Pages(
         to: String? = null,
         button: JSONObject? = null,
     ) {
-        if (entry.busy != null) return
+        if (entry.busy != null || waiting.holds(entry.at, place)) return
         entry.busy = place
         entry.trouble = null
         entry.reading++
@@ -203,9 +245,16 @@ class Pages(
                     answer.page.text("done")?.let { done = it }
                     if (entry.asking == null && button?.yes("at_once") != true) entry.scroll.requestScrollToItem(0)
                 }
-                is Answer.Failed -> entry.trouble = answer.why
+                is Answer.Failed ->
+                    if (answer.why == Trouble.NO_CONNECTION && keeps(button, files)) {
+                        // What shows its result at once goes on doing so.
+                        if (shown != null && entry.page === before) entry.page = shown
+                        entry.asking = null
+                        entry.forget(place)
+                        waiting.keep(entry.at, place, all)
+                    } else entry.trouble = answer.why
                 is Answer.SignIn -> {
-                    if (keeps.token == token) keeps.token = null
+                    if (keeps.token == token) over()
                     if (entry === top) signIn(entry, answer.at)
                 }
                 is Answer.Onward -> {
@@ -217,13 +266,30 @@ class Pages(
         }
     }
 
+    /** Sends a call of a component's script on `entry`, and tells `then` what came of it, if anything did. */
+    fun call(entry: Entry, call: String, sent: String, key: String, then: (JSONObject?) -> Unit) {
+        val at = entry.at
+        scope.launch {
+            val got = withContext(away) { site.call(at, listOf("_call" to call, "_sent" to sent, "_key" to key)) }
+            then(got)
+            // Signed out meanwhile, they are asked to sign in again.
+            if (got?.optInt("status") == 401) read(entry)
+        }
+    }
+
+    private fun keeps(button: JSONObject?, files: Map<String, Chosen>) =
+        button?.yes("keeps_offline") == true && files.isEmpty()
+
     /** Goes where what was sent from `from` leads. */
     private fun onward(from: Entry?, answer: Answer.Onward) {
-        answer.token?.let { keeps.token = it }
+        answer.token?.let {
+            waiting.forget()
+            keeps.token = it
+        }
         answer.done?.let { done = it }
         if (answer.signedOut) {
             // What was open was theirs, and someone else may hold the phone next.
-            keeps.token = null
+            over()
             return home(answer.to ?: start)
         }
         answer.leavesFor?.let { leaves = it }
@@ -248,8 +314,6 @@ class Pages(
             }
         }
     }
-
-    private fun pathOf(at: String) = at.substringBefore('?')
 
     /** The open pages, to be opened again after the phone has put the app away. */
     fun kept(): String = JSONArray().also { all ->
@@ -278,6 +342,11 @@ class Pages(
         }
         top?.let { read(it) }
     }
+}
+
+/** Goes on saying on `page` why what was sent was refused, which the same page read again no longer says. */
+private fun stillSays(before: JSONObject, page: JSONObject) {
+    if (before.text("title") == page.text("title")) before.text("refused")?.let { page.put("refused", it) }
 }
 
 /** The place of the button whose questions `page` comes with open, since an answer was refused. */

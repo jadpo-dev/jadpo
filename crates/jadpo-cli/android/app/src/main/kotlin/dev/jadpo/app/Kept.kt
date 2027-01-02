@@ -40,6 +40,13 @@ class Kept(context: Context) : Keeps {
             held.edit().putString(TOKEN, locked).apply()
         }
 
+    /** It may hold what someone typed, so it is locked as their token is. */
+    override var waiting: String?
+        get() = held.getString(WAITING, null)?.let { runCatching { unlocked(it) }.getOrNull() }
+        set(all) {
+            held.edit().putString(WAITING, all?.let { runCatching { locked(it) }.getOrNull() }).apply()
+        }
+
     @Volatile
     override var cookies: Map<String, Pair<String, Long>> = read()
         set(all) {
@@ -90,6 +97,7 @@ class Kept(context: Context) : Keeps {
         const val STORE = "AndroidKeyStore"
         const val KEY = "token"
         const val TOKEN = "token"
+        const val WAITING = "waiting"
         const val COOKIES = "cookies"
         const val CIPHER = "AES/GCM/NoPadding"
         const val IV = 12

@@ -403,7 +403,7 @@ impl Message {
 }
 
 /// Every message, in the order `jadpo translations builtin` lists a feature's.
-pub static MESSAGES: [Message; 151] = [
+pub static MESSAGES: [Message; 153] = [
     failure(
         "invalid_request",
         Feature::Requests,
@@ -1360,6 +1360,20 @@ pub static MESSAGES: [Message; 151] = [
         &[],
         "Said when the phone can't reach the site. Nothing typed is lost.",
         "You seem to be offline. Check your connection and try again.",
+    ),
+    message(
+        "app_waiting",
+        Feature::PhoneApp,
+        &[],
+        "Said while a button that was pressed with no connection waits for one, and is then sent by itself.",
+        "There's no connection, so what you pressed is waiting. We'll send it as soon as we can.",
+    ),
+    message(
+        "app_not_sent",
+        Feature::PhoneApp,
+        &[],
+        "Said when something pressed with no connection was given up on, because it waited too long or someone else signed in.",
+        "Something you pressed with no connection may not have been sent. Check, and press it again.",
     ),
     message(
         "app_unavailable",

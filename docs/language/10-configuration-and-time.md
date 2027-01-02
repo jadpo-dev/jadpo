@@ -2800,7 +2800,7 @@ code:
 | Where a page is | a page leads to [those above it](22-pages.md#getting-around) | `page_breadcrumbs`, `page_home` |
 | Notices that take turns | the application has [two notices or more](22-pages.md#telling-everyone-something) | `page_notices_stop` |
 | Rows that slide | a page has [a row that slides](22-pages.md#a-row-that-slides) | `page_row_back`, `page_row_on` |
-| An app for Android | the application has [one](22-pages.md#an-app-for-android) | `app_menu`, `app_back`, `app_close`, `app_loading`, `app_offline`, `app_unavailable`, `app_try_again`, `app_too_old`, `app_open_browser`, `app_choose_file`, `app_fewer`, `app_more`, `app_on_map`, `page_open_app` |
+| An app for Android | the application has [one](22-pages.md#an-app-for-android) | `app_menu`, `app_back`, `app_close`, `app_loading`, `app_offline`, `app_waiting`, `app_not_sent`, `app_unavailable`, `app_try_again`, `app_too_old`, `app_open_browser`, `app_choose_file`, `app_fewer`, `app_more`, `app_on_map`, `page_open_app` |
 
 An API's file for clients holds the Jadpo failures of its own features. Your app
 needs wording for those of all its APIs together.
