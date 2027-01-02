@@ -1,7 +1,7 @@
 //! The dev inbox (area 16, "Email"; chunk 7.3c2): `jadpo dev` catches
 //! every mail the app sends whole, nothing leaving the machine, and an
 //! agent follows it from the command line while a person reads it on the
-//! inbox's page:
+//! console's mail page:
 //!
 //! - a route that emits an email has it caught, its SMTP connection's
 //!   password never given, and `jadpo dev`'s line for it names its id and
@@ -266,11 +266,25 @@ fn a_mail_the_app_sends_in_dev_is_caught_listed_shown_opened_and_cleared() {
     let traced = json(&root, &["trace", &trace]);
     assert_eq!(traced["traceId"], trace.as_str(), "{traced}");
     assert_eq!(traced["path"], "/members", "{traced}");
-    let page = dev.inbox("/mail/mail_1");
+    let page = dev.console("/mail/mail_1");
     assert!(
         page.body().contains(&format!("jadpo trace {trace}")),
         "{}",
         page.body()
+    );
+    // And links to that request's page in the console (chunk V1).
+    let request = traced["requestId"].as_str().expect("an id");
+    assert!(
+        page.body()
+            .contains(&format!("href=\"/requests/{request}\"")),
+        "{}",
+        page.body()
+    );
+    let sent_by = dev.console(&format!("/requests/{request}"));
+    assert!(
+        sent_by.body().contains("href=\"/mail/mail_1\""),
+        "{}",
+        sent_by.body()
     );
     let installed =
         jadpo_host_native::spamassassin::find(std::env::var_os("PATH").as_deref()).is_some();
@@ -292,7 +306,7 @@ fn a_mail_the_app_sends_in_dev_is_caught_listed_shown_opened_and_cleared() {
     assert!(!log.contains("Welcome, Ada"), "{log}");
     assert!(!log.contains("Hello, Ada"), "{log}");
     // The page.
-    let page = dev.inbox("/");
+    let page = dev.console("/mail");
     assert_eq!(page.status, 200);
     assert!(page.body().contains("Welcome, Ada"), "{}", page.body());
     assert!(
@@ -307,7 +321,7 @@ fn a_mail_the_app_sends_in_dev_is_caught_listed_shown_opened_and_cleared() {
             page.body()
         );
     }
-    let body = dev.inbox("/mail/mail_1/body");
+    let body = dev.console("/mail/mail_1/body");
     assert!(body.body().contains("Hello, Ada."), "{}", body.body());
     assert!(
         body.header("content-security-policy")

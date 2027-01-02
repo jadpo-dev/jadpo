@@ -3507,6 +3507,34 @@ pub static COMMANDS: &[Command] = &[
         run: commands::replay,
     },
     Command {
+        name: "console",
+        synonyms: &["dashboard"],
+        group: "Look things up",
+        summary: "Open the developer console",
+        description: "Opens the developer console `jadpo dev` serves while it runs (Debugging), in \
+                      your browser: the requests it answered and each one's trace, errors by where \
+                      they happened, the slowest routes and queries, the app's logs and metrics, \
+                      the mail caught and the traces failed tests kept. It only reads. --no-open \
+                      only prints its address, as --json and a run outside a terminal do.",
+        arguments: &[],
+        flags: &[Flag {
+            name: "--no-open",
+            value: None,
+            description: "Print the address without opening it",
+            values: &[],
+        }],
+        examples: &[Example {
+            description: "See what your app just did",
+            command: "jadpo console",
+        }],
+        arguments_rule: &rule::CLI_CONSOLE_ARGUMENTS,
+        raises: &[
+            &rule::CONSOLE_NOT_RUNNING,
+            &rule::TOOLCHAIN_PROJECT_NOT_FOUND,
+        ],
+        run: commands::console,
+    },
+    Command {
         name: "traces",
         synonyms: &[],
         group: "Look things up",

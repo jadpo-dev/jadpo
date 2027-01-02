@@ -84,6 +84,7 @@ Look things up
   incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
+  console       Open the developer console
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -194,6 +195,7 @@ Look things up
   incident      Explain a production event
   path          Draw the way a request went
   replay        Replay a request a deployment recorded
+  console       Open the developer console
   traces        List the requests jadpo dev traced
   metrics       Add up the metrics jadpo dev kept
   logs          List the log events jadpo dev kept
@@ -405,6 +407,7 @@ fn help_json_is_the_whole_command_reference() {
             "incident",
             "path",
             "replay",
+            "console",
             "traces",
             "metrics",
             "logs",
@@ -914,6 +917,7 @@ fn tab_at_the_top_level_lists_every_command_with_its_description() {
             "incident\tExplain a production event",
             "path\tDraw the way a request went",
             "replay\tReplay a request a deployment recorded",
+            "console\tOpen the developer console",
             "traces\tList the requests jadpo dev traced",
             "metrics\tAdd up the metrics jadpo dev kept",
             "logs\tList the log events jadpo dev kept",
@@ -1006,6 +1010,7 @@ fn tab_completes_argument_values() {
             "ci\tRun what a change must pass",
             "call\tRun one query or action on your machine",
             "calls\tShow provider calls in dev",
+            "console\tOpen the developer console",
             "client\tWrite a client for an API",
             "config\tCheck and set local settings",
             "completions\tTurn on Tab completion"

@@ -136,7 +136,8 @@ curl -X POST http://localhost:3000/todos \
 $ jadpo dev
 jadpo dev, started 02:47:52
 listening on http://localhost:3000
-    routes  2 routes
+    routes   2 routes
+    console  http://localhost:3001 · what each request did
 serving: saves reload, press ctrl-c to quit
 req_4035  POST /todos                        200   6 ms   127.0.0.1
 req_beb8  POST /todos                        422 invalid_input   0 ms   127.0.0.1
@@ -942,28 +943,58 @@ emits is delivered before the command ends.
 ## The developer console and the application graph
 <!-- topic: the-developer-console (was the-developer-console-and-mcp) -->
 
-The console, which isn't built yet, will show the same evidence as a web page. Your
-coding agent, such as Claude Code, Codex or Cursor, uses `jadpo` with `--json`, and
-`jadpo help --json` for the command reference, so it reads exactly what the page
-shows. Jadpo has no MCP server for its own tools.
+The console shows the same evidence as a web page on your machine. `jadpo dev`
+serves it while it runs, and its ready screen gives the address:
+
+```text
+    console    http://localhost:3001 · what each request did
+```
+
+`jadpo console` opens that address in your browser
+([`jadpo console`](14-tooling.md#jadpo-console)). Your coding agent, such as
+Claude Code, Codex or Cursor, uses `jadpo` with `--json`, and `jadpo help --json`
+for the command reference, so it reads exactly what the page shows. Jadpo has no
+MCP server for its own tools.
 
 ### What the console shows
 
-`jadpo dev` serves a local page on its own port. It shows recent requests
-and their timelines, errors grouped by place, slow routes and queries,
-schedule runs and deliveries with their attempts and states
-([How a delivery runs](12-jobs-and-events.md#how-a-delivery-runs)), and
-the reports in `build/report/`: permissions, personal data, schema and
-queries.
+| Page | What is on it |
+|---|---|
+| Requests | The last 500, newest first, with the failed ones and the flagged ones a click away. Each opens its trace |
+| A request's trace | What [`jadpo trace`](#the-request-timeline-in-jadpo-dev) prints, each step drawn along the time it took, with its SQL and the column each value was for, the mail it sent and the subscribers it ran |
+| Errors | One row for each code and place: faults first, then refusals, with how many times and the last request |
+| Slow | Routes and queries, slowest first, by the time half of them took no longer than. A query no index serves says so |
+| Logs and metrics | The rows of `jadpo logs` and `jadpo metrics` |
+| Mail | [The dev inbox](16-built-in-services.md#the-inbox-page), each mail linked to the request that sent it |
+| Failed tests | The traces [`jadpo test --keep-failed`](13-testing.md#keeping-a-failed-tests-database---keep-failed) kept |
 
-The console only reads. To retry or dismiss a delivery, you run
+An open list shows new requests as they are answered. Once `jadpo dev` stops, a
+page left open says so and stays as it was.
+
+Not built yet: schedule runs and deliveries with their attempts and states
+([How a delivery runs](12-jobs-and-events.md#how-a-delivery-runs)), and the
+reports in `build/report/`.
+
+### What it keeps private
+
+- It is served on `127.0.0.1` and answers only requests addressed to
+  `localhost`. A deployed app has no console.
+- Text your app was sent is never shown, only its mark, `text #3f2a9c1e`, which
+  is the same wherever that value appears. The trace names the `jadpo watch`
+  command that prints the words the next time.
+- A provider call's step names `jadpo calls show`, which has what was sent.
+- Caught mail is shown whole, since you need its links and codes.
+
+### It only reads
+
+The console changes nothing. Each page names the command that shows the same in
+a terminal, with a button that copies it. To retry or dismiss a delivery, you run
 `jadpo deliveries`
-([Commands for background work](14-tooling.md#commands-for-background-work)),
-and the console shows you how.
+([Commands for background work](14-tooling.md#commands-for-background-work)).
 
 ### The application graph
 
-The application graph is the compiler's call graph: route → action → query
+Not built yet. The application graph is the compiler's call graph: route → action → query
 → entity, and event → subscriber. It is drawn per domain and opened one
 level at a time, with each node linked to its source and its `///`
 description. In `jadpo dev`, nodes are coloured by recent traffic, failures
@@ -1765,5 +1796,5 @@ A personal value in a report follows the rules for
 | `jadpo test --keep-failed` | Built: keeps a failed test's trace in `build/test/traces/`, named in its report. |
 | `jadpo review <pr>` ([Reviewing a pull request](#reviewing-a-pull-request)) | Built, for git hosts that keep pull requests as GitHub does, under `refs/pull/`. |
 | A review page that follows an agent's edits, and what changed between its revisions | Not built yet. |
-| The developer console | Not built yet. |
+| The developer console | Partly built: requests and their traces, errors, slow routes and queries, logs and metrics, mail and failed tests' traces ([What the console shows](#what-the-console-shows)). Not built yet: schedule runs and deliveries, the reports in `build/report/`, and the application graph. |
 | `jadpo incidents` | Not built yet ([A deployment's recent failures](#a-deployments-recent-failures-jadpo-incidents)). |

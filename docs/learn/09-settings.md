@@ -192,6 +192,7 @@ listening on http://localhost:3000
     routes    6 routes
     settings  1 checked
     database  disposable PostgreSQL, gone when dev stops
+    console   http://localhost:3001 · what each request did
 serving: saves reload, press ctrl-c to quit
 ```
 

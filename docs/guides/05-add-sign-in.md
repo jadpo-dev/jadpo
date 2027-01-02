@@ -301,7 +301,8 @@ listening on http://localhost:3000
     routes    6 routes
     settings  6 checked
     database  disposable PostgreSQL, gone when dev stops
-    inbox     http://localhost:3001 · mail caught, never sent
+    console   http://localhost:3001 · what each request did
+    inbox     http://localhost:3001/mail · mail caught, never sent
     sign-in   http://localhost:3002 · test accounts in the provider's place
 serving: saves reload, press ctrl-c to quit
 ```
@@ -325,7 +326,7 @@ date: Sat, 31 Oct 2026 10:53:32 GMT
 
 The answer is the same whether or not the address has a member, so
 nobody can use it to find out who has joined. Read the email in the
-inbox at `http://localhost:3001`, or in a terminal:
+inbox at `http://localhost:3001/mail`, or in a terminal:
 
 ```sh
 jadpo email show mail_1

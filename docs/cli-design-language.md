@@ -218,7 +218,7 @@ Everything left out comes back with `--full`, in every mode.
 
 ## Pages
 
-The pages Jadpo writes or serves, the dev inbox and the review page
+The pages Jadpo writes or serves, the developer console and the review page
 (`build/review/approval.html`), carry the same tokens, symbols and voice
 into a browser.
 

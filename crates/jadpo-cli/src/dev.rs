@@ -1485,9 +1485,9 @@ pub fn serve_unwatched_to(
         }
     };
     let url = format!("http://localhost:{port}");
-    // The inbox's page, on its own port on this machine (chunk 7.3c2):
+    // The developer console, on its own port on this machine (chunk V1):
     // the next one up, or one the system chooses when that is taken.
-    let inbox = serve_inbox(&root, port);
+    let console = serve_console(&root, port, &url);
     let sign_in = match (page_listener, &page_seed) {
         (Some(listener), Some(seed)) => serve_sign_in(
             listener,
@@ -1518,9 +1518,12 @@ pub fn serve_unwatched_to(
             .collect();
         remember_stores(&root, &started);
     }
-    let inbox_url = inbox
+    let console_url = console
         .as_ref()
         .map(|server| format!("http://localhost:{}", server.address().port()));
+    if let Some(url) = &console_url {
+        crate::console::remember(&root, url);
+    }
     report_ready(
         &mut out,
         Some(&url),
@@ -1528,7 +1531,7 @@ pub fn serve_unwatched_to(
         databases,
         Some(&lock(&setup)),
         &services.shown(),
-        inbox_url.as_deref(),
+        console_url.as_deref(),
         sign_in.as_ref().and(page_url.as_deref()),
     );
     let mut current = first;
@@ -1551,8 +1554,9 @@ pub fn serve_unwatched_to(
         drain(&mut out);
         let Some(edits) = edits else {
             server.stop();
-            if let Some(inbox) = inbox {
-                inbox.stop();
+            if let Some(console) = console {
+                crate::console::forget(&root);
+                console.stop();
             }
             if let Some(sign_in) = sign_in {
                 sign_in.stop();
@@ -2634,7 +2638,7 @@ fn report_ready(
     databases: Databases,
     providers: Option<&crate::dev_calls::Setup>,
     services: &[crate::dev_services::Shown],
-    inbox: Option<&str>,
+    console: Option<&str>,
     sign_in: Option<&str>,
 ) {
     // The account-chooser page, once the app signs in through a provider.
@@ -2662,7 +2666,11 @@ fn report_ready(
                     services_json(services)
                 },
             ),
-            ("inbox", inbox.map_or(Json::Null, Json::from)),
+            ("console", console.map_or(Json::Null, Json::from)),
+            (
+                "inbox",
+                console.map_or(Json::Null, |url| format!("{url}/mail").into()),
+            ),
             ("signIn", sign_in.map_or(Json::Null, Json::from)),
             (
                 "tokens",
@@ -2698,14 +2706,18 @@ fn report_ready(
     if !services.is_empty() {
         rows.push(("services".to_string(), services_row(services)));
     }
-    // The inbox, once the app sends mail.
-    if let Some(inbox) = inbox
-        && ready.prepared.plan().events().emails.connection.is_some()
-    {
+    if let Some(console) = console {
         rows.push((
-            "inbox".to_string(),
-            format!("{inbox} · mail caught, never sent"),
+            "console".to_string(),
+            format!("{console} · what each request did"),
         ));
+        // The inbox, once the app sends mail.
+        if ready.prepared.plan().events().emails.connection.is_some() {
+            rows.push((
+                "inbox".to_string(),
+                format!("{console}/mail · mail caught, never sent"),
+            ));
+        }
     }
     if let Some(page) = sign_in {
         rows.push((
@@ -2745,18 +2757,16 @@ fn report_ready(
     let _ = out.err.flush();
 }
 
-/// Serves the inbox's page on this machine, on the port after `port`, or
-/// one the system chooses when that is taken; `None` when neither can be
-/// listened on, and the inbox is still read with `jadpo email`.
-fn serve_inbox(root: &Path, port: u16) -> Option<Server> {
-    let listener = port
-        .checked_add(1)
-        .filter(|_| port != 0)
-        .and_then(|next| TcpListener::bind(("127.0.0.1", next)).ok())
-        .or_else(|| TcpListener::bind(("127.0.0.1", 0)).ok())?;
-    let root = root.to_path_buf();
-    let make: MakeHandler =
-        Arc::new(move |_: &WorkerThread| Box::new(InboxHandler(root.clone())) as Box<dyn Handler>);
+/// Serves the developer console on this machine, on the port after `port`,
+/// or one the system chooses when that is taken, for the app at `app`;
+/// `None` when neither can be listened on, and the commands still read
+/// what it would show.
+fn serve_console(root: &Path, port: u16, app: &str) -> Option<Server> {
+    let listener = listen_beside(port, 1)?;
+    let console = crate::console::Console::new(root, app.to_string());
+    let make: MakeHandler = Arc::new(move |_: &WorkerThread| {
+        Box::new(ConsoleHandler(console.clone())) as Box<dyn Handler>
+    });
     jadpo_host_native::http::serve(listener, 1, make).ok()
 }
 
@@ -2844,15 +2854,15 @@ impl Handler for SignInHandler {
     }
 }
 
-/// Answers the inbox's page.
-struct InboxHandler(PathBuf);
+/// Answers the developer console's pages.
+struct ConsoleHandler(crate::console::Console);
 
-impl Handler for InboxHandler {
+impl Handler for ConsoleHandler {
     fn handle(
         &self,
         request: jadpo_runtime::http::Request,
     ) -> jadpo_runtime::LocalFuture<'_, jadpo_runtime::http::Response> {
-        let response = crate::inbox_page::answer(&self.0, &request);
+        let response = self.0.answer(&request);
         Box::pin(async move { response })
     }
 }

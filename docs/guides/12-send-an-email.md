@@ -447,7 +447,8 @@ listening on http://localhost:3000
     routes    2 routes
     settings  5 checked
     database  disposable PostgreSQL, gone when dev stops
-    inbox     http://localhost:3001 · mail caught, never sent
+    console   http://localhost:3001 · what each request did
+    inbox     http://localhost:3001/mail · mail caught, never sent
 serving: saves reload, press ctrl-c to quit
 ```
 
@@ -469,7 +470,7 @@ date: Wed, 04 Nov 2026 11:11:46 GMT
 {"id":"01a1a642-0154-75c8-92e7-42dc081a74a4","name":"Ann"}
 ```
 
-Open the inbox at `http://localhost:3001` to see each mail as HTML and as
+Open the inbox at `http://localhost:3001/mail` to see each mail as HTML and as
 text, or read it from the terminal, as a coding agent does:
 
 ```sh
@@ -554,9 +555,3 @@ email is sent.
 [The dev inbox and the health score](../language/16-built-in-services.md#the-dev-inbox-and-the-health-score),
 [Email subjects](../language/10-configuration-and-time.md#email-subjects) and
 [Erasure at providers](../language/15-personal-data.md#erasure-at-providers).
-
-## Not built yet
-
-- The inbox page links to no trace page of its own yet. A mail's `trace`
-  line is the command that shows what the request that sent it did:
-  `jadpo trace <trace id>`.

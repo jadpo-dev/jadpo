@@ -3695,6 +3695,14 @@ trace` reads. Every delivery attempt reaches the call log
 (`DeliveryAttempt`, with its event, trace and time), which `jadpo dev`
 keeps for the timeline of the request whose trace it carries.
 
+The developer console (area 17, "The developer console"; chunk V1) is
+`jadpo-cli`'s `console`, which `jadpo dev` serves on a thread of its own.
+Each page is drawn whole from the files when it is asked for, through the
+readers `jadpo trace`, `logs`, `metrics` and `email` use; its script asks
+`/state.json` for a stamp of those files every two seconds, and fetches
+the page again when it changes. A span's `startMs`, its offset from the
+first, places each step along its request's time.
+
 What else the timeline shows (chunk E2). A statement's parameters carry
 only SQL types, so the store's caller says which hold an enum's variant:
 the plan marks a variant a condition compares with

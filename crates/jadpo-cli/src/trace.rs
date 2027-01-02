@@ -461,7 +461,7 @@ impl Known {
 
 // --- reading ------------------------------------------------------------------
 
-fn lines(root: &Path, file: &str) -> Vec<Value> {
+pub(crate) fn lines(root: &Path, file: &str) -> Vec<Value> {
     let Ok(text) = std::fs::read_to_string(root.join(file)) else {
         return Vec::new();
     };
@@ -470,7 +470,7 @@ fn lines(root: &Path, file: &str) -> Vec<Value> {
         .collect()
 }
 
-fn spans(document: &Value) -> &[Value] {
+pub(crate) fn spans(document: &Value) -> &[Value] {
     document["spans"].as_array().map_or(&[], Vec::as_slice)
 }
 
@@ -494,44 +494,12 @@ pub fn trace(call: &Call) -> Reply {
         ));
     };
     let full = call.flag("--full");
-    let mut document = match find(&root, id) {
+    let document = match find(&root, id) {
         Ok(document) => document,
         Err(diagnostic) => return Reply::failed(*diagnostic),
     };
-    // A test's trace names its reads from the sources on disk.
-    if document.get("test").is_some() {
-        name_reads(
-            &mut document,
-            &|file| std::fs::read_to_string(root.join(file)).ok(),
-            None,
-        );
-    }
-    let request = document["requestId"].as_str().unwrap_or_default();
-    let calls: Vec<crate::dev_calls::Entry> = if request.is_empty() {
-        Vec::new()
-    } else {
-        crate::dev_calls::read(&root)
-            .into_iter()
-            .filter(|entry| entry.request_id.as_deref() == Some(request))
-            .collect()
-    };
-    let trace = document["traceId"].as_str().unwrap_or_default();
-    let mut deliveries: Vec<Value> = if trace.is_empty() || document.get("test").is_some() {
-        Vec::new()
-    } else {
-        lines(&root, DELIVERIES)
-            .into_iter()
-            .filter(|delivery| delivery["traceId"].as_str() == Some(trace))
-            .collect()
-    };
-    // A subscriber's run names its reads from the sources on disk.
-    for delivery in &mut deliveries {
-        name_reads(
-            delivery,
-            &|file| std::fs::read_to_string(root.join(file)).ok(),
-            None,
-        );
-    }
+    let calls = calls(&root, &document);
+    let deliveries = deliveries(&root, &document);
     let shown = Shown {
         document: &document,
         calls: &calls,
@@ -567,15 +535,58 @@ pub fn trace(call: &Call) -> Reply {
     Reply::screen(screen, crate::telemetry::to_json(&data))
 }
 
+/// The provider calls the request `document` is of made, from the call log.
+pub(crate) fn calls(root: &Path, document: &Value) -> Vec<crate::dev_calls::Entry> {
+    let request = document["requestId"].as_str().unwrap_or_default();
+    if request.is_empty() {
+        return Vec::new();
+    }
+    crate::dev_calls::read(root)
+        .into_iter()
+        .filter(|entry| entry.request_id.as_deref() == Some(request))
+        .collect()
+}
+
+/// Each attempt at a delivery the request `document` is of set off, its
+/// reads named from the sources on disk.
+pub(crate) fn deliveries(root: &Path, document: &Value) -> Vec<Value> {
+    let trace = document["traceId"].as_str().unwrap_or_default();
+    if trace.is_empty() || document.get("test").is_some() {
+        return Vec::new();
+    }
+    let mut deliveries: Vec<Value> = lines(root, DELIVERIES)
+        .into_iter()
+        .filter(|delivery| delivery["traceId"].as_str() == Some(trace))
+        .collect();
+    for delivery in &mut deliveries {
+        name_from_disk(root, delivery);
+    }
+    deliveries
+}
+
+/// [`name_reads`] from the sources on disk.
+fn name_from_disk(root: &Path, document: &mut Value) {
+    name_reads(
+        document,
+        &|file| std::fs::read_to_string(root.join(file)).ok(),
+        None,
+    );
+}
+
 /// The timeline `id` names: a kept test's, or a request's by any start of
 /// its request id or its trace's id, the newest when a start fits more
 /// than one request's trace.
-fn find(root: &Path, id: &str) -> Result<Value, Box<Diagnostic>> {
+pub(crate) fn find(root: &Path, id: &str) -> Result<Value, Box<Diagnostic>> {
     if id.starts_with("t-") {
         let path = root.join(TESTS).join(format!("{id}.json"));
         return std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
+            .map(|mut document: Value| {
+                // A test's trace names its reads from the sources on disk.
+                name_from_disk(root, &mut document);
+                document
+            })
             .ok_or_else(|| {
                 Box::new(arguments(
                     format!("No failed test's trace is kept as `{id}`"),
@@ -657,7 +668,7 @@ fn label(indent: usize, word: &str, token: Option<Token>) -> Vec<Bit> {
 }
 
 /// An id as a line shows it: `0192…a7` for a UUID.
-fn short(id: &str) -> String {
+pub(crate) fn short(id: &str) -> String {
     if id.len() == 36 && id.chars().filter(|c| *c == '-').count() == 4 {
         format!("{}…{}", &id[..4], &id[34..])
     } else {
@@ -666,13 +677,13 @@ fn short(id: &str) -> String {
 }
 
 /// A statement on one line, its runs of white space each one space.
-fn one_line(sql: &str) -> String {
+pub(crate) fn one_line(sql: &str) -> String {
     sql.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A statement as a line shows it: on one line, its selected columns as
 /// `…`.
-fn statement(sql: &str) -> String {
+pub(crate) fn statement(sql: &str) -> String {
     let sql = one_line(sql);
     if let Some(rest) = sql.strip_prefix("SELECT ")
         && let Some(at) = rest.find(" FROM ")
@@ -684,11 +695,11 @@ fn statement(sql: &str) -> String {
 
 /// An event's name as a line shows it: `TodoAdded` for
 /// `planning.TodoAdded`.
-fn event_name(name: &str) -> &str {
+pub(crate) fn event_name(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or(name)
 }
 
-fn plural(count: u64, one: &str, many: &str) -> String {
+pub(crate) fn plural(count: u64, one: &str, many: &str) -> String {
     if count == 1 {
         format!("1 {one}")
     } else {
@@ -787,7 +798,7 @@ impl Shown<'_> {
                 ]);
             }
         }
-        out.push(vec![text("  "), text(self.outcome())]);
+        out.push(vec![text("  "), text(outcome(document))]);
         for delivery in self.deliveries {
             let mut line = label(2, "then", None);
             line.push(text(format!(
@@ -1051,47 +1062,52 @@ impl Shown<'_> {
         if let Some(ms) = document["ms"].as_u64() {
             line.push(muted(format!("  {ms} ms")));
         }
-        let caller = match document["caller"].as_str() {
-            Some(caller) => match caller.split_once(' ') {
-                Some((kind, id)) => format!("as {kind} {}", short(id.trim_matches('"'))),
-                None => format!("as {caller}"),
-            },
-            None => "not signed in".to_string(),
-        };
+        let caller = caller(document);
         line.push(muted(format!("  {caller}")));
         line
     }
+}
 
-    /// `committed; emitted TodoAdded`, `rolled back; no events emitted`.
-    fn outcome(&self) -> String {
-        let transactions = self.document["transactions"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let wrote = |committed: bool| {
-            transactions
-                .iter()
-                .any(|end| end["wrote"] == true && end["committed"] == committed)
-        };
-        let written = if wrote(true) {
-            "committed"
-        } else if wrote(false) {
-            "rolled back"
-        } else {
-            "wrote nothing"
-        };
-        let emitted: Vec<&str> = self.document["emitted"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(event_name)
-            .collect();
-        if emitted.is_empty() {
-            format!("{written}; no events emitted")
-        } else {
-            format!("{written}; emitted {}", emitted.join(", "))
-        }
+/// Who a request ran as: `as user 0192…a7`, `not signed in`.
+pub(crate) fn caller(document: &Value) -> String {
+    match document["caller"].as_str() {
+        Some(caller) => match caller.split_once(' ') {
+            Some((kind, id)) => format!("as {kind} {}", short(id.trim_matches('"'))),
+            None => format!("as {caller}"),
+        },
+        None => "not signed in".to_string(),
+    }
+}
+
+/// `committed; emitted TodoAdded`, `rolled back; no events emitted`.
+pub(crate) fn outcome(document: &Value) -> String {
+    let transactions = document["transactions"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let wrote = |committed: bool| {
+        transactions
+            .iter()
+            .any(|end| end["wrote"] == true && end["committed"] == committed)
+    };
+    let written = if wrote(true) {
+        "committed"
+    } else if wrote(false) {
+        "rolled back"
+    } else {
+        "wrote nothing"
+    };
+    let emitted: Vec<&str> = document["emitted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(event_name)
+        .collect();
+    if emitted.is_empty() {
+        format!("{written}; no events emitted")
+    } else {
+        format!("{written}; emitted {}", emitted.join(", "))
     }
 }
 
@@ -1104,7 +1120,7 @@ fn timing(span: &Value) -> Vec<Bit> {
 }
 
 /// How deep span `at` is nested, from its parents.
-fn depth(spans: &[Value], at: usize) -> usize {
+pub(crate) fn depth(spans: &[Value], at: usize) -> usize {
     let mut depth = 0;
     let mut parent = spans[at]["parent"].as_u64();
     while let Some(up) = parent {
@@ -1166,7 +1182,7 @@ fn step_line(indent: usize, step: &Value) -> Line {
 }
 
 /// A parameter as a line shows it: a UUID or a hash shortened.
-fn shown_param(param: &str) -> String {
+pub(crate) fn shown_param(param: &str) -> String {
     if let Some(hash) = param.strip_prefix("hmac-sha256:") {
         return format!("#{}", &hash[..hash.len().min(8)]);
     }

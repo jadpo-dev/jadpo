@@ -503,12 +503,35 @@ struct View {
 
 /// One log record, as kept.
 #[derive(Clone, Debug, PartialEq)]
-struct Log {
-    at_ms: u128,
-    level: String,
-    event: String,
-    request_id: Option<String>,
+pub(crate) struct Log {
+    pub at_ms: u128,
+    pub level: String,
+    pub event: String,
+    pub request_id: Option<String>,
     fields: BTreeMap<String, Value>,
+}
+
+impl Log {
+    /// Its fields as a line shows them: `plan=paid items=3`.
+    pub(crate) fn fields(&self) -> String {
+        self.fields
+            .iter()
+            .filter(|(key, _)| key.as_str() != "request_id")
+            .map(|(key, value)| match value {
+                Value::String(text) => format!("{key}={text}"),
+                other => format!("{key}={other}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// Every log event kept, oldest first, and every metric added up, for the
+/// developer console (chunk V1).
+pub(crate) fn everything(root: &Path) -> (Vec<Log>, Vec<Series>) {
+    let view = View::read(root, &Filters::default(), None);
+    let series = series_of(&view.metrics);
+    (view.logs, series)
 }
 
 impl View {
@@ -833,12 +856,12 @@ const OWN_ATTRIBUTES: [&str; 12] = [
 ];
 
 /// One metric's series, added up over the requests listed.
-struct Series {
-    name: String,
+pub(crate) struct Series {
+    pub name: String,
     unit: Option<String>,
     shape: &'static str,
     labels: BTreeMap<String, Value>,
-    count: u64,
+    pub count: u64,
     total: f64,
     last: f64,
 }
@@ -848,7 +871,7 @@ impl Series {
     /// values alone, in the order a request reads (`POST /todos 201`,
     /// `action planning.create_todo value`), then the app's labels as
     /// `name=value`.
-    fn by(&self) -> String {
+    pub(crate) fn by(&self) -> String {
         if self.labels.is_empty() {
             return "–".to_string();
         }
@@ -885,7 +908,7 @@ impl Series {
 
     /// What it comes to: a histogram's mean, a sum's total, a gauge's
     /// last value; durations in milliseconds.
-    fn value(&self) -> String {
+    pub(crate) fn value(&self) -> String {
         let shown = |value: f64| -> String {
             match self.unit.as_deref() {
                 Some("s") => format!("{} ms", (value * 1000.0).round() as i64),
@@ -1085,17 +1108,7 @@ fn log_table(logs: &[Log]) -> Table {
                     .as_deref()
                     .map_or_else(|| "–".to_string(), short_request),
             ),
-            Cell::muted(
-                log.fields
-                    .iter()
-                    .filter(|(key, _)| key.as_str() != "request_id")
-                    .map(|(key, value)| match value {
-                        Value::String(text) => format!("{key}={text}"),
-                        other => format!("{key}={other}"),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            ),
+            Cell::muted(log.fields()),
         ]);
     }
     table
