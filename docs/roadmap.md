@@ -391,11 +391,11 @@ them to be built without waiting for a look at each (2026-12-28).
   another in the Android app, in each language. Rows: area 22, "Words that differ on
   a platform".
 - [ ] **PG27 The Android app, further** `opus · high`: built: an app that draws
-  every page, signs in and sends. Left: a link to the site that opens in the app, a
+  every page, signs in and sends, and links to the site that open in it. Left: a
   component of the app's own in a web view, and a press made offline kept and sent
-  later. Done when a link in an order's email opens that order in the app, and a
-  press made with no connection is done once it is back. Rows: area 22, "A link, a
-  component and an offline press inside the Android app".
+  later. Done when a shop's own component works inside the app, and a press made with
+  no connection is done once it is back. Rows: area 22, "A component and an offline
+  press inside the Android app".
 - [ ] **PG28 An app for iPhones** `opus · high` **needs a maintainer** to agree to
   what building for it needs on the machine: built: the app for Android, from the
   same data. Left: the same for an iPhone, as `jadpo pages ios` and `phone_apps: {

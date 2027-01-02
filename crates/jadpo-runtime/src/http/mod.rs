@@ -1411,6 +1411,23 @@ async fn route_request(
                 ..Response::default()
             };
         }
+        if let Some(links) = app.table.android.as_ref().filter(|_| {
+            request.path == jadpo_std::pages::ASSET_LINKS
+                && matches!(request.method.as_str(), "GET" | "HEAD")
+        }) {
+            return Response {
+                status: 200,
+                headers: [
+                    ("content-type", "application/json"),
+                    ("cache-control", "public, max-age=3600"),
+                    ("x-content-type-options", "nosniff"),
+                ]
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .into(),
+                body: links.vouches().into_bytes(),
+                ..Response::default()
+            };
+        }
         return runtime_failure(ROUTE_NOT_FOUND, request_id, None);
     };
     if request.method == "OPTIONS" {

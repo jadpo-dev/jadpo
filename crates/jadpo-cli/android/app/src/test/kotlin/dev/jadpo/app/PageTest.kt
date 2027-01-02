@@ -122,4 +122,29 @@ class PageTest {
         assertEquals("Off", after.text("title"))
         assertEquals("Leaf", after.held("site")!!.text("name"))
     }
+
+    @Test
+    fun theFirstAddressThatFitsSaysWhetherTheAppHasThePage() {
+        val links = "-/sign-in +/ -/orders/all +/orders/{} +/{}/sizes"
+        for (has in listOf("/", "/orders/7", "/orders/7?paid=1", "/orders/7#top", "/shirt/sizes")) {
+            assertTrue(has, hasPage(links, has))
+        }
+        for (not in listOf("/sign-in", "/orders/all", "/orders", "/orders/", "/orders/7/more", "", "//")) {
+            assertFalse(not, hasPage(links, not))
+        }
+        assertFalse(hasPage("", "/"))
+    }
+
+    @Test
+    fun onlyTheSitesOwnAddressesAreOnIt() {
+        val site = "https://shop.example.com"
+        assertEquals("/orders/7?a=b%20c", onSite(site, "https://shop.example.com/orders/7?a=b%20c#top"))
+        assertEquals("/", onSite(site, "https://SHOP.example.com"))
+        for (other in listOf(
+            "http://shop.example.com/", "https://shop.example.com:8443/", "https://shop.example.com.evil.example/",
+            "https://a@shop.example.com/", "https://shop.example.com//evil.example", "javascript:alert(1)", "not one",
+        )) {
+            assertNull(other, onSite(site, other))
+        }
+    }
 }
